@@ -345,10 +345,10 @@ pub fn render(units: &[(&str, &Abi)]) -> String {
 pub(crate) fn declarations(out: &mut String, units: &[(&str, &Abi)]) {
     let _ = writeln!(out, "typedef struct HybridContext HybridContext;");
     for s in units.iter().flat_map(|(_, u)| u.structs) {
-        let _ = writeln!(out, "typedef struct Soul{0} Soul{0};", s.name);
+        let _ = writeln!(out, "typedef struct Hybrid{0} Hybrid{0};", s.name);
     }
     for i in units.iter().flat_map(|(_, u)| u.interfaces) {
-        let _ = writeln!(out, "typedef struct Soul{0} Soul{0};", i.table);
+        let _ = writeln!(out, "typedef struct Hybrid{0} Hybrid{0};", i.table);
     }
     out.push('\n');
     let mut found = BTreeSet::new();

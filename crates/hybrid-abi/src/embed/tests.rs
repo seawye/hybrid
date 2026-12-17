@@ -74,7 +74,7 @@ pub(crate) fn check(snapshot: fn(&str, &Abi)) {
             for field in s.fields {
                 let _ = writeln!(
                     cases,
-                    "CHECK(offsetof(Soul{}, {}) == {});",
+                    "CHECK(offsetof(Hybrid{}, {}) == {});",
                     s.name, field.name, field.offset
                 );
             }
@@ -94,7 +94,7 @@ pub(crate) fn check(snapshot: fn(&str, &Abi)) {
                     .join(", ");
                 let _ = writeln!(
                     cases,
-                    "CHECK(offsetof(Soul{}, {}) == {});\nCHECK({table}->{}({args}) != HYBRID_STATUS_OK);",
+                    "CHECK(offsetof(Hybrid{}, {}) == {});\nCHECK({table}->{}({args}) != HYBRID_STATUS_OK);",
                     i.table, f.name, f.offset, f.name
                 );
             }
