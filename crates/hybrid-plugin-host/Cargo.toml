@@ -1,0 +1,34 @@
+[package]
+name = "hybrid-plugin-host"
+description = "Host for Hybrid plugins in any Rust server: loading and validation, event bus, scheduler, handle tables, lifecycle and crash attribution; the server answers the plugin API through traits."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["minecraft", "plugin", "server", "ffi", "bukkit"]
+categories = ["game-development", "api-bindings"]
+
+[dependencies]
+arc-swap.workspace = true
+hybrid-abi.workspace = true
+hybrid-nbt.workspace = true
+hybrid-platform.workspace = true
+log.workspace = true
+rustc-hash.workspace = true
+sha2.workspace = true
+toml.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+microbench.workspace = true
+
+[[bench]]
+name = "dispatch"
+harness = false
+
+[lints]
+workspace = true

@@ -51,10 +51,10 @@ def diagnose(args):
            'CARGO_HOME': os.getenv('CARGO_HOME', str(Path.home() / '.cargo')),
            'RUSTUP_HOME': os.getenv('RUSTUP_HOME', str(Path.home() / '.rustup')),
            'SWEEP_REFERENCES': str(base / 'references'), 'XDG_CACHE_HOME': str(home / '.cache')}
-    for k in ('CHECK_PLAN', 'CARGO_TARGET_DIR', 'SOULSHALE_CACHE', 'SOULSHALE_PARITY_PROFILE'):
+    for k in ('CHECK_PLAN', 'CARGO_TARGET_DIR', 'HYBRID_CACHE', 'HYBRID_PARITY_PROFILE'):
         env.pop(k, None)
     env['CARGO_TARGET_DIR'] = str(base / 'build')
-    env['SOULSHALE_DIAGNOSE'] = '1'
+    env['HYBRID_DIAGNOSE'] = '1'
     if (folder / 'steps.txt').exists() or (folder / 'done.txt').exists():
         steps = folder / 'steps.txt'
         if steps.exists():
@@ -95,7 +95,7 @@ def diagnose(args):
             rec = Path(args.extra[0]).resolve()
             require(rec.name == step and (rec / 'packets.jsonl').is_file(), 'recording mismatch')
             shutil.copytree(rec, job / step, ignore=shutil.ignore_patterns('replay'))
-            env['SOULSHALE_PARITY_PROFILE'] = 'release-fast'
+            env['HYBRID_PARITY_PROFILE'] = 'release-fast'
             commands = [['parity', 'replay', str(job / step), *recorded]]
         else:
             require(recorded[:2] == ['cargo', 'xtask'] and recorded[2] in

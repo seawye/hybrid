@@ -1,26 +1,26 @@
 # Voice chat
 
-The voice chat plugin `soulshale-voice` gives players with the
+The voice chat plugin `hybrid-voice` gives players with the
 [Simple Voice Chat](https://modrinth.com/plugin/simple-voice-chat) mod (2.6 versions, Fabric,
 NeoForge, Forge or Quilt) proximity voice chat: they hear the players around them, quieter with
-distance, and can talk in groups. It is a native Soulshale plugin, not part of the server: a
+distance, and can talk in groups. It is a native Hybrid plugin, not part of the server: a
 server without it has no voice chat and spends nothing on it. The plugin never decodes audio: it
 only passes each player's voice on to the players who should hear it.
 
 ## Install it
 
-1. Download `soulshale-<version>-mc<minecraft>-voice.soul` from the release of your server's
+1. Download `hybrid-<version>-mc<minecraft>-voice.hyb` from the release of your server's
    version (it holds the plugin for every system) and put it into the server's `plugins/`
    folder. Plugins need `plugins.enabled` (on by default); on Linux the server starts
-   `soulshale-gnu` for them, which the release archive holds.
+   `hybrid-gnu` for them, which the release archive holds.
 2. Restart the server. The log says `Voice chat (Simple Voice Chat 2.6 clients) on UDP ...`.
 3. Open UDP port **24454** (the default) in the firewall or router, next to the game's TCP port;
    in Docker publish it as UDP (`-p 24454:24454/udp`). Players need the mod; players without it
    play as usual.
 
-To build it yourself: `cargo build --release -p soulshale-voice`, then put
-`plugins/soulshale-voice/plugin.toml` and the library (`libsoulshale_voice.so`,
-`soulshale_voice.dll` or `libsoulshale_voice.dylib`) into `plugins/soulshale-voice/` of the server
+To build it yourself: `cargo build --release -p hybrid-voice`, then put
+`plugins/hybrid-voice/plugin.toml` and the library (`libhybrid_voice.so`,
+`hybrid_voice.dll` or `libhybrid_voice.dylib`) into `plugins/hybrid-voice/` of the server
 folder.
 
 `/voice` (also `/voice status`; operators, level 3, also from the console) shows whether the
@@ -30,18 +30,18 @@ connected, turned its voice off, and its group.
 ### From the built-in voice chat
 
 Earlier versions had the voice chat built in, turned on with `voice.enabled` in
-`soulshale.toml`. On its first start a newer server moves the `[voice]` section once into
-`plugins/soulshale-voice/config.toml` (when that file does not exist yet; `enabled` is dropped:
-the plugin runs when it is installed) and removes it from `soulshale.toml`, with one line in the
+`hybrid.toml`. On its first start a newer server moves the `[voice]` section once into
+`plugins/hybrid-voice/config.toml` (when that file does not exist yet; `enabled` is dropped:
+the plugin runs when it is installed) and removes it from `hybrid.toml`, with one line in the
 log. Install the plugin to keep the voice chat; the port and every other setting stay. Hosting
-panels that set `SOULSHALE_VOICE__PORT` and the other `SOULSHALE_VOICE__*` variables keep working:
+panels that set `HYBRID_VOICE__PORT` and the other `HYBRID_VOICE__*` variables keep working:
 the plugin reads them.
 
 ## Settings
 
-In `plugins/soulshale-voice/config.toml`, written with every key and its explanation on the first
-start. An environment variable `SOULSHALE_VOICE__<KEY>` (`SOULSHALE_VOICE__PORT`,
-`SOULSHALE_VOICE__MAX_DISTANCE`, ...) wins over the file.
+In `plugins/hybrid-voice/config.toml`, written with every key and its explanation on the first
+start. An environment variable `HYBRID_VOICE__<KEY>` (`HYBRID_VOICE__PORT`,
+`HYBRID_VOICE__MAX_DISTANCE`, ...) wins over the file.
 
 | Key | Default | What |
 |---|---|---|
@@ -76,7 +76,7 @@ All of them take effect after a restart. When `port` is Bedrock's UDP port (`bed
 The voice runs over UDP, next to the game connection, and the client sends it to the host it
 joined unless `host` says otherwise.
 
-- **Behind a proxy** (Velocity, BungeeCord, `soulshale-proxy`): the mod's plugin messages pass the
+- **Behind a proxy** (Velocity, BungeeCord, `hybrid-proxy`): the mod's plugin messages pass the
   proxy, but the voice does not. Either set `host` to an address where the client reaches this
   server's voice port directly, or forward the UDP port on the proxy's machine to this server.
   Several servers behind one proxy each need their own voice port.
@@ -93,7 +93,7 @@ this plugin, never both (both answer the mod and want the same UDP port).
 
 ## Plugins
 
-Other native plugins see the voice chat through three events (`soulshale.events` 1.13), each with
+Other native plugins see the voice chat through three events (`hybrid.events` 1.13), each with
 the player (`VoiceEvent`); the voice chat plugin fires them with `events.fire_voice` (1.33):
 
 - `VOICE_CONNECTED` (`event::VoiceConnected`): the player's voice connection is up.

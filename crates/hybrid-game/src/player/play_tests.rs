@@ -1,0 +1,956 @@
+//! Exploit tests of the block handlers: fast break, reach and hit position checks.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use hybrid_base::{BlockPos, Vec3};
+use hybrid_config::{GameMode, Profile};
+use hybrid_data::block::{BlockState, ids as blocks};
+use hybrid_protocol::SharedPacket;
+use hybrid_protocol::packets::play::serverbound::{DigAction, Hand, UseItemOn};
+
+use super::{Actor, Digging, GameData, PlayContext};
+use crate::block::place::util::StateExt;
+use crate::inventory::PlayerInventory;
+use crate::item::ItemStack;
+use crate::level::Level;
+use crate::player::sink::PacketSink;
+use crate::player::world::{PlayLevel, SoundSource};
+
+/// A stone floor at y = -1 and air above.
+#[derive(Default)]
+struct TestLevel {
+    world: Option<Box<Level>>,
+    changed: HashMap<BlockPos, BlockState>,
+    sounds: Vec<u16>,
+    seeds: crate::seeds::Seeds,
+}
+
+impl PlayLevel for TestLevel {
+    fn level(&self) -> Option<&Level> {
+        self.world.as_deref()
+    }
+    fn level_mut(&mut self) -> Option<&mut Level> {
+        self.world.as_deref_mut()
+    }
+    fn seeds(&self) -> &crate::seeds::Seeds {
+        &self.seeds
+    }
+    fn block(&self, pos: BlockPos) -> BlockState {
+        if let Some(level) = self.level() {
+            return level.block(pos);
+        }
+        self.changed.get(&pos).copied().unwrap_or(if pos.y == -1 {
+            blocks::STONE.default_state()
+        } else {
+            BlockState::AIR
+        })
+    }
+    fn is_loaded(&self, _: BlockPos) -> bool {
+        true
+    }
+    fn min_y(&self) -> i32 {
+        -64
+    }
+    fn max_y(&self) -> i32 {
+        319
+    }
+    fn set_block(&mut self, pos: BlockPos, state: BlockState, flags: u32) -> bool {
+        if let Some(level) = self.level_mut() {
+            return level.set_block(pos, state, flags);
+        }
+        self.changed.insert(pos, state);
+        true
+    }
+    fn level_event(&mut self, _: Option<i32>, _: i32, _: BlockPos, _: i32) {}
+    fn destroy_progress(&mut self, _: i32, _: BlockPos, _: i32) {}
+    fn play_sound(&mut self, _: Option<i32>, _: Vec3, sound: u16, _: SoundSource, _: f32, _: f32) {
+        self.sounds.push(sound);
+    }
+    fn spawn_item(&mut self, _: Vec3, _: ItemStack, _: Vec3, _: i16, _: Option<u128>) {}
+    fn is_unobstructed(&self, _: BlockState, _: BlockPos) -> bool {
+        true
+    }
+    fn random_float(&mut self) -> f32 {
+        0.5
+    }
+    fn random_double(&mut self) -> f64 {
+        0.5
+    }
+    fn random_boolean(&mut self) -> bool {
+        false
+    }
+    fn random_int(&mut self, _: i32) -> i32 {
+        0
+    }
+
+    fn lights_portal(&self, _: BlockPos, _: hybrid_base::Direction) -> bool {
+        false
+    }
+
+    fn end_portal_frame_filled(&mut self, _: BlockPos) {}
+}
+
+#[derive(Default)]
+struct Sink(Mutex<Vec<Vec<u8>>>);
+
+impl PacketSink for Sink {
+    fn send_body(&self, body: Vec<u8>) -> bool {
+        self.0.lock().unwrap().push(body);
+        true
+    }
+    fn send_shared(&self, _: &Arc<SharedPacket>) -> bool {
+        true
+    }
+    fn close(&self) {}
+    fn is_closed(&self) -> bool {
+        false
+    }
+    fn latency_ms(&self) -> u32 {
+        0
+    }
+}
+
+fn actor(data: Option<&hybrid_gamedata::GameData>, game_mode: GameMode) -> Actor {
+    Actor {
+        entity: None,
+        first_tick: false,
+        network_id: 1,
+        uuid: 1,
+        pos: Vec3::new(0.5, 0.0, 0.5),
+        eye_height: f64::from(1.62f32),
+        y_rot: 0.0,
+        x_rot: 90.0,
+        on_ground: true,
+        sneaking: false,
+        game_mode,
+        abilities: crate::survival::player::Abilities::of(game_mode),
+        permission_level: 0,
+        eyes_in_water: false,
+        dig_speed: None,
+        mining_fatigue: None,
+        respawn_here: None,
+        leads_mobs: false,
+        ranges: crate::player::play::interaction_ranges(
+            data,
+            &PlayerInventory::default(),
+            game_mode,
+        ),
+        own_mining: None,
+        luck: 0.0,
+        dead: false,
+    }
+}
+
+/// Runs `f` with a play context over `level` for a player in `game_mode` holding `held`.
+fn with_ctx(
+    data: Option<&hybrid_gamedata::GameData>,
+    level: &mut TestLevel,
+    game_mode: GameMode,
+    held: ItemStack,
+    f: impl FnOnce(&mut PlayContext<'_>),
+) -> PlayerInventory {
+    with_hooks(data, level, game_mode, held, &crate::hooks::NoHooks, f)
+}
+
+/// [`with_ctx`] with plugin hooks.
+fn with_hooks(
+    game_data: Option<&hybrid_gamedata::GameData>,
+    level: &mut TestLevel,
+    game_mode: GameMode,
+    held: ItemStack,
+    hooks: &dyn crate::hooks::GameHooks,
+    f: impl FnOnce(&mut PlayContext<'_>),
+) -> PlayerInventory {
+    let mut inventory = PlayerInventory::default();
+    inventory.items[0] = held;
+    let data = GameData::default();
+    let mut drops = Vec::new();
+    let mut swings = Vec::new();
+    let mut ctx = PlayContext {
+        hooks,
+        survival: None,
+        recipe_book: None,
+        level,
+        inventory: &mut inventory,
+        actor: actor(game_data, game_mode),
+        data: &data,
+        spawn_protected: &|_| false,
+        drops: &mut drops,
+        swings: &mut swings,
+        stats: None,
+        advancements: None,
+        connection: None,
+    };
+    f(&mut ctx);
+    inventory
+}
+
+const FLOOR: BlockPos = BlockPos::new(1, -1, 0);
+
+#[test]
+fn player_break_drops_contents_once_when_physics_replaces_the_barrel() {
+    use crate::hooks::{EventKind, GameHooks, NoHooks};
+    use hybrid_data::item::ids::DIAMOND;
+
+    struct Listen;
+    impl GameHooks for Listen {
+        fn wants(&self, kind: EventKind) -> bool {
+            kind == EventKind::BlockDrop
+        }
+    }
+
+    let listeners: [&dyn GameHooks; 2] = [&NoHooks, &Listen];
+    for hooks in listeners {
+        let mut behaviours = crate::block::Behaviours::vanilla();
+        let mut barrel = *behaviours.get(blocks::BARREL);
+        barrel.affect_neighbors_after_removal = Some(|level, _, pos, _| {
+            assert!(level.block(pos).is_air());
+            level.set_block_and_update(pos, blocks::STONE.default_state());
+        });
+        behaviours.set(blocks::BARREL, barrel);
+        let mut world = crate::level::tests::flat_level_with(behaviours);
+        world.set_block_and_update(FLOOR, blocks::BARREL.default_state());
+        let slots = crate::block::container::items_mut(&mut world, FLOOR).expect("barrel");
+        *slots.first_mut().expect("first slot") = ItemStack::new(DIAMOND.0, 64);
+        let mut level = TestLevel {
+            world: Some(Box::new(world)),
+            ..TestLevel::default()
+        };
+        with_hooks(
+            None,
+            &mut level,
+            GameMode::Survival,
+            ItemStack::EMPTY,
+            hooks,
+            |ctx| {
+                assert!(ctx.destroy_block(FLOOR, None));
+            },
+        );
+        let world = level.level().expect("world");
+        assert!(world.block(FLOOR).is(blocks::STONE));
+        assert!(world.block_entity(FLOOR).is_none());
+        let diamonds: i32 = world
+            .entities
+            .all_items()
+            .filter(|(_, item)| item.stack.item == DIAMOND.0)
+            .map(|(_, item)| item.stack.count)
+            .sum();
+        assert_eq!(diamonds, 64);
+    }
+}
+
+/// `anticheat.digging.fast-break-check` of a profile.
+fn profile_rule(profile: Profile) -> bool {
+    <hybrid_config::WorldRules as hybrid_config::RuleSet>::for_profile(profile)
+        .digging
+        .fast_break_check
+}
+
+/// A survival player that stops digging stone by hand at once does not break it with the stop
+/// (less than 70 % done). The delayed destroy that follows counts the ticks since the dig
+/// started (`incrementDestroyProgress(state, pos, gameTicks - delayedTickStart)`, since 26.4):
+/// the block breaks once the whole dig time is over.
+#[test]
+fn stopped_dig_finishes_like_vanilla() {
+    let game_data: Option<&hybrid_gamedata::GameData> = None;
+    for profile in Profile::ALL {
+        assert!(!profile_rule(profile), "{profile}");
+    }
+    let mut level = TestLevel::default();
+    let sink = Sink::default();
+    let mut digging = Digging::new();
+    with_ctx(
+        game_data,
+        &mut level,
+        GameMode::Survival,
+        ItemStack::EMPTY,
+        |ctx| {
+            digging.handle_action(ctx, DigAction::StartDestroyBlock, FLOOR, 1, 1, &sink);
+            digging.handle_action(ctx, DigAction::StopDestroyBlock, FLOOR, 1, 2, &sink);
+        },
+    );
+    assert!(level.block(FLOOR).is(blocks::STONE), "not with the stop");
+    // Stone by hand: 1.5 hardness, wrong tool → 1 / 1.5 / 100 per tick, 150 ticks.
+    for _ in 0..140 {
+        with_ctx(
+            game_data,
+            &mut level,
+            GameMode::Survival,
+            ItemStack::EMPTY,
+            |ctx| {
+                digging.tick(ctx, &sink);
+            },
+        );
+    }
+    assert!(
+        level.block(FLOOR).is(blocks::STONE),
+        "broke before its dig time"
+    );
+    for _ in 0..20 {
+        with_ctx(
+            game_data,
+            &mut level,
+            GameMode::Survival,
+            ItemStack::EMPTY,
+            |ctx| {
+                digging.tick(ctx, &sink);
+            },
+        );
+    }
+    assert!(
+        level.block(FLOOR).is_air(),
+        "delayed destroy did not finish"
+    );
+}
+
+/// `anticheat.digging.fast-break-check` (#180): a stop right after the start no longer breaks
+/// the block on the next tick; the client gets the block back once the latency allowance is
+/// over. A dig whose start reached the server late still finishes once the real progress is
+/// complete.
+#[test]
+fn fast_break_check_rejects_start_stop() {
+    let game_data: Option<&hybrid_gamedata::GameData> = None;
+    let mut level = TestLevel::default();
+    let sink = Sink::default();
+    let mut digging = Digging::new();
+    digging.fast_break_check = true;
+    let tick = |level: &mut TestLevel, digging: &mut Digging, n: u32| {
+        for _ in 0..n {
+            with_ctx(
+                game_data,
+                level,
+                GameMode::Survival,
+                ItemStack::EMPTY,
+                |ctx| {
+                    digging.tick(ctx, &sink);
+                },
+            );
+        }
+    };
+    tick(&mut level, &mut digging, 200);
+    with_ctx(
+        game_data,
+        &mut level,
+        GameMode::Survival,
+        ItemStack::EMPTY,
+        |ctx| {
+            digging.handle_action(ctx, DigAction::StartDestroyBlock, FLOOR, 1, 1, &sink);
+            digging.handle_action(ctx, DigAction::StopDestroyBlock, FLOOR, 1, 2, &sink);
+        },
+    );
+    let sent = sink.0.lock().unwrap().len();
+    tick(&mut level, &mut digging, 30);
+    assert!(
+        level.block(FLOOR).is(blocks::STONE),
+        "start-stop broke the block"
+    );
+    assert!(sink.0.lock().unwrap().len() > sent, "block not sent again");
+    tick(&mut level, &mut digging, 200);
+    assert!(
+        level.block(FLOOR).is(blocks::STONE),
+        "rejected dig finished later"
+    );
+    // Stone by hand takes 150 ticks; the server saw 80 of them before the stop.
+    with_ctx(
+        game_data,
+        &mut level,
+        GameMode::Survival,
+        ItemStack::EMPTY,
+        |ctx| {
+            digging.handle_action(ctx, DigAction::StartDestroyBlock, FLOOR, 1, 3, &sink);
+        },
+    );
+    tick(&mut level, &mut digging, 80);
+    with_ctx(
+        game_data,
+        &mut level,
+        GameMode::Survival,
+        ItemStack::EMPTY,
+        |ctx| {
+            digging.handle_action(ctx, DigAction::StopDestroyBlock, FLOOR, 1, 4, &sink);
+        },
+    );
+    assert!(level.block(FLOOR).is(blocks::STONE), "not with the stop");
+    tick(&mut level, &mut digging, 70);
+    assert!(
+        level.block(FLOOR).is_air(),
+        "lagged legit dig did not finish"
+    );
+}
+
+/// `anticheat.digging.fast-break-check`: a client that looks away while digging (abort) and
+/// back at the same block goes on digging it without a new start. Its stop counts from the
+/// start like in Vanilla instead of being rejected, which put the block back again and again.
+/// Once the block is gone, a new block at the same place needs its whole dig time again.
+#[test]
+fn fast_break_check_accepts_dig_resumed_after_abort() {
+    let game_data: Option<&hybrid_gamedata::GameData> = None;
+    let mut level = TestLevel::default();
+    let sink = Sink::default();
+    let mut digging = Digging::new();
+    digging.fast_break_check = true;
+    let act = |level: &mut TestLevel, digging: &mut Digging, action, seq| {
+        with_ctx(
+            game_data,
+            level,
+            GameMode::Survival,
+            ItemStack::EMPTY,
+            |ctx| {
+                digging.handle_action(ctx, action, FLOOR, 1, seq, &sink);
+            },
+        );
+    };
+    let tick = |level: &mut TestLevel, digging: &mut Digging, n: u32| {
+        for _ in 0..n {
+            with_ctx(
+                game_data,
+                level,
+                GameMode::Survival,
+                ItemStack::EMPTY,
+                |ctx| {
+                    digging.tick(ctx, &sink);
+                },
+            );
+        }
+    };
+    tick(&mut level, &mut digging, 200);
+    act(&mut level, &mut digging, DigAction::StartDestroyBlock, 1);
+    tick(&mut level, &mut digging, 20);
+    act(&mut level, &mut digging, DigAction::AbortDestroyBlock, 0);
+    // Stone by hand takes 150 ticks, counted again from the client's return.
+    tick(&mut level, &mut digging, 160);
+    act(&mut level, &mut digging, DigAction::StopDestroyBlock, 2);
+    tick(&mut level, &mut digging, 1);
+    assert!(level.block(FLOOR).is_air(), "resumed dig was rejected");
+    level.set_block(FLOOR, blocks::STONE.default_state(), 0);
+    act(&mut level, &mut digging, DigAction::StopDestroyBlock, 3);
+    tick(&mut level, &mut digging, 30);
+    assert!(
+        level.block(FLOOR).is(blocks::STONE),
+        "new block broke without its dig time"
+    );
+}
+
+/// Reach hacks: blocks beyond the interaction range can be neither broken nor used.
+#[test]
+fn out_of_reach_blocks_are_untouched() {
+    let data: Option<&hybrid_gamedata::GameData> = None;
+    let far = BlockPos::new(9, -1, 0);
+    let mut level = TestLevel::default();
+    let sink = Sink::default();
+    let mut digging = Digging::new();
+    with_ctx(
+        data,
+        &mut level,
+        GameMode::Creative,
+        ItemStack::EMPTY,
+        |ctx| {
+            digging.handle_action(ctx, DigAction::StartDestroyBlock, far, 1, 1, &sink);
+        },
+    );
+    assert!(level.block(far).is(blocks::STONE));
+    let stone = ItemStack::new(hybrid_data::item::ids::STONE.0, 1);
+    with_ctx(data, &mut level, GameMode::Creative, stone, |ctx| {
+        digging.use_item_on(ctx, &use_on(far, 0.5), &sink);
+    });
+    assert!(level.block(BlockPos::new(9, 0, 0)).is_air());
+    // In range it works.
+    let mut digging = Digging::new();
+    with_ctx(
+        data,
+        &mut level,
+        GameMode::Creative,
+        ItemStack::EMPTY,
+        |ctx| {
+            digging.handle_action(ctx, DigAction::StartDestroyBlock, FLOOR, 1, 1, &sink);
+        },
+    );
+    assert!(level.block(FLOOR).is_air());
+}
+
+fn use_on(pos: BlockPos, cursor_y: f32) -> UseItemOn {
+    UseItemOn {
+        hand: Hand::MainHand,
+        pos,
+        face: 1,
+        cursor_x: 0.5,
+        cursor_y,
+        cursor_z: 0.5,
+        inside: false,
+        world_border_hit: false,
+        sequence: 3,
+    }
+}
+
+/// Placing through walls with a forged hit location: a hit far outside the clicked block (or
+/// a NaN one) is rejected; a real hit places the block and survival players lose the item.
+#[test]
+fn forged_hit_locations_are_rejected() {
+    let data: Option<&hybrid_gamedata::GameData> = None;
+    let stone = ItemStack::new(hybrid_data::item::ids::STONE.0, 2);
+    let above = BlockPos::new(1, 0, 0);
+    for cursor_y in [3.0, f32::NAN, f32::INFINITY] {
+        let mut level = TestLevel::default();
+        let sink = Sink::default();
+        let mut digging = Digging::new();
+        with_ctx(data, &mut level, GameMode::Survival, stone.clone(), |ctx| {
+            digging.use_item_on(ctx, &use_on(FLOOR, cursor_y), &sink);
+        });
+        assert!(level.block(above).is_air(), "{cursor_y}");
+    }
+    let mut level = TestLevel::default();
+    let sink = Sink::default();
+    let mut digging = Digging::new();
+    let inventory = with_ctx(data, &mut level, GameMode::Survival, stone, |ctx| {
+        digging.use_item_on(ctx, &use_on(FLOOR, 1.0), &sink);
+    });
+    assert!(level.block(above).is(blocks::STONE));
+    assert_eq!(inventory.items[0].count, 1);
+}
+
+#[test]
+fn pending_teleport_keeps_block_and_stack_unchanged() {
+    let stone = ItemStack::new(hybrid_data::item::ids::STONE.0, 2);
+    let mut level = TestLevel::default();
+    let mut digging = Digging::new();
+    let inventory = with_ctx(None, &mut level, GameMode::Survival, stone, |ctx| {
+        digging.handle_use_item_on(ctx, &use_on(FLOOR, 1.0), &Sink::default(), true, None);
+    });
+    assert!(level.block(BlockPos::new(1, 0, 0)).is_air());
+    assert_eq!(inventory.items[0].count, 2);
+}
+
+#[test]
+fn creative_slot_reads_live_inventory_before_cancellation() {
+    use crate::hooks::{Event, EventKind, GameHooks, HookWorld, item_snbt};
+    use hybrid_data::item::ids::{DIAMOND, STONE};
+
+    struct Listener;
+    impl GameHooks for Listener {
+        fn wants(&self, kind: EventKind) -> bool {
+            kind == EventKind::InventoryCreative
+        }
+
+        fn event(&self, world: HookWorld<'_>, event: &mut Event) {
+            let (player, inventory) = world.player.expect("acting player's inventory");
+            assert_eq!(player, event.entity);
+            if event.item == item_snbt(&ItemStack::new(DIAMOND.0, 3)) {
+                assert_eq!(event.value, 36);
+                assert!(inventory.items[0].is_empty());
+                return;
+            }
+            assert_eq!(event.item, item_snbt(&ItemStack::new(STONE.0, 7)));
+            assert_eq!(inventory.items[0], ItemStack::new(DIAMOND.0, 3));
+            event.cancelled = true;
+        }
+    }
+
+    let mut digging = Digging::new();
+    let inventory = with_hooks(
+        None,
+        &mut TestLevel::default(),
+        GameMode::Creative,
+        ItemStack::EMPTY,
+        &Listener,
+        |ctx| {
+            assert!(digging.set_creative_slot(ctx, 36, ItemStack::new(DIAMOND.0, 3)));
+            assert!(!digging.set_creative_slot(ctx, 36, ItemStack::new(STONE.0, 7)));
+            assert!(!digging.set_creative_slot(ctx, -1, ItemStack::new(STONE.0, 7)));
+            assert_eq!(ctx.drops.as_slice(), []);
+        },
+    );
+    assert_eq!(inventory.items[0], ItemStack::new(DIAMOND.0, 3));
+}
+
+/// Creative stacks above the item's stack size are refused (`handleSetCreativeModeSlot`).
+#[test]
+fn oversized_creative_stacks_are_refused() {
+    let data: Option<&hybrid_gamedata::GameData> = None;
+    let mut level = TestLevel::default();
+    let mut digging = Digging::new();
+    let inventory = with_ctx(
+        data,
+        &mut level,
+        GameMode::Creative,
+        ItemStack::EMPTY,
+        |ctx| {
+            // Stone stacks to 64; a diamond sword to 1.
+            digging.set_creative_slot(
+                ctx,
+                36,
+                ItemStack::new(hybrid_data::item::ids::STONE.0, 65),
+            );
+            digging.set_creative_slot(
+                ctx,
+                37,
+                ItemStack::new(hybrid_data::item::ids::DIAMOND_SWORD.0, 2),
+            );
+            digging.set_creative_slot(
+                ctx,
+                38,
+                ItemStack::new(hybrid_data::item::ids::STONE.0, 64),
+            );
+        },
+    );
+    assert!(inventory.items[0].is_empty());
+    assert!(inventory.items[1].is_empty());
+    assert_eq!(inventory.items[2].count, 64);
+}
+
+#[test]
+fn pick_block_uses_live_slots_after_listener_writes() {
+    use crate::hooks::{Event, EventKind, GameHooks, LentPlay};
+    use hybrid_data::item::ids::{GOLD_INGOT, STONE};
+
+    struct Pick;
+    impl GameHooks for Pick {
+        fn wants(&self, kind: EventKind) -> bool {
+            kind == EventKind::PlayerPickBlock
+        }
+
+        fn event_play(&self, play: &mut dyn LentPlay, event: &mut Event) {
+            assert_eq!(event.extra, 12);
+            let inventory = play.inventory_mut();
+            inventory.items.swap(12, 14);
+            event.extra = 14;
+            event.value = 0;
+        }
+    }
+
+    let inventory = with_hooks(
+        None,
+        &mut TestLevel::default(),
+        GameMode::Survival,
+        ItemStack::new(GOLD_INGOT.0, 4),
+        &Pick,
+        |ctx| {
+            ctx.inventory.set(12, ItemStack::new(STONE.0, 7));
+            crate::player::PlayerData::placeholder()
+                .connection
+                .pick_item_from_block(BlockPos::new(0, -1, 0), false, ctx);
+        },
+    );
+    assert_eq!(inventory.get(0), &ItemStack::new(STONE.0, 7));
+    assert_eq!(inventory.get(14), &ItemStack::new(GOLD_INGOT.0, 4));
+    assert_eq!(inventory.items.iter().filter(|s| !s.is_empty()).count(), 2);
+}
+
+/// Creative slots are refused in survival (creative inventory packets from hacked clients).
+#[test]
+fn creative_slots_need_creative_mode() {
+    let data: Option<&hybrid_gamedata::GameData> = None;
+    let mut level = TestLevel::default();
+    let mut digging = Digging::new();
+    let inventory = with_ctx(
+        data,
+        &mut level,
+        GameMode::Survival,
+        ItemStack::EMPTY,
+        |ctx| {
+            digging.set_creative_slot(
+                ctx,
+                36,
+                ItemStack::new(hybrid_data::item::ids::STONE.0, 64),
+            );
+        },
+    );
+    assert!(inventory.items[0].is_empty());
+}
+
+/// `SolidBucketItem`: placing powder snow leaves an empty bucket (the full one in creative)
+/// and plays `item.bucket.empty_powder_snow`, not the block's place sound (#119).
+#[test]
+fn powder_snow_bucket_leaves_an_empty_bucket() {
+    let data: Option<&hybrid_gamedata::GameData> = None;
+    let bucket = ItemStack::new(hybrid_data::item::ids::POWDER_SNOW_BUCKET.0, 1);
+    let above = BlockPos::new(1, 0, 0);
+    for (mode, left) in [
+        (GameMode::Survival, hybrid_data::item::ids::BUCKET),
+        (
+            GameMode::Creative,
+            hybrid_data::item::ids::POWDER_SNOW_BUCKET,
+        ),
+    ] {
+        let mut level = TestLevel::default();
+        let sink = Sink::default();
+        let mut digging = Digging::new();
+        let inventory = with_ctx(data, &mut level, mode, bucket.clone(), |ctx| {
+            digging.use_item_on(ctx, &use_on(FLOOR, 1.0), &sink);
+        });
+        assert!(level.block(above).is(blocks::POWDER_SNOW), "{mode:?}");
+        assert_eq!(inventory.items[0].item, left.0, "{mode:?}");
+        assert_eq!(inventory.items[0].count, 1, "{mode:?}");
+        assert_eq!(
+            level.sounds,
+            vec![crate::block::sound_id("item.bucket.empty_powder_snow")],
+            "{mode:?}"
+        );
+    }
+}
+
+/// `GameMasterBlockItem`: command, structure, jigsaw and test blocks are only placed by
+/// creative players with permission level 2 (#119).
+#[test]
+fn game_master_blocks_need_creative_and_op() {
+    use hybrid_data::item::ids as items;
+    let data: Option<&hybrid_gamedata::GameData> = None;
+    let above = BlockPos::new(1, 0, 0);
+    for item in [
+        items::COMMAND_BLOCK,
+        items::CHAIN_COMMAND_BLOCK,
+        items::REPEATING_COMMAND_BLOCK,
+        items::STRUCTURE_BLOCK,
+        items::JIGSAW,
+        items::TEST_BLOCK,
+        items::TEST_INSTANCE_BLOCK,
+    ] {
+        for (mode, permission, placed) in [
+            (GameMode::Survival, 4, false),
+            (GameMode::Creative, 1, false),
+            (GameMode::Creative, 2, true),
+        ] {
+            let mut level = TestLevel::default();
+            let sink = Sink::default();
+            let mut digging = Digging::new();
+            let inventory = with_ctx(data, &mut level, mode, ItemStack::new(item.0, 1), |ctx| {
+                ctx.actor.permission_level = permission;
+                digging.use_item_on(ctx, &use_on(FLOOR, 1.0), &sink);
+            });
+            let what = format!("{} {mode:?} {permission}", item.name());
+            assert_eq!(!level.block(above).is_air(), placed, "{what}");
+            assert_eq!(inventory.items[0].count, 1, "{what}");
+        }
+    }
+}
+
+/// Plugin hooks that cancel every left click on a block (a selection wand) and remember the
+/// held item they were given.
+#[derive(Default)]
+struct DenyLeftClick(Mutex<Vec<String>>);
+
+impl crate::hooks::GameHooks for DenyLeftClick {
+    fn wants(&self, kind: crate::hooks::EventKind) -> bool {
+        kind == crate::hooks::EventKind::PlayerInteract
+    }
+
+    fn player_interact(
+        &self,
+        _: crate::hooks::HookWorld<'_>,
+        _: u128,
+        action: u32,
+        _: u32,
+        item: &crate::item::ItemStack,
+        _: Option<crate::hooks::InteractBlock>,
+    ) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .push(crate::item::item_id(item).name().to_owned());
+        action != crate::hooks::codes::interact::LEFT_CLICK_BLOCK
+    }
+}
+
+/// A cancelled `PlayerInteractEvent` `LEFT_CLICK_BLOCK` (`WorldEdit`'s wand setting pos1) keeps
+/// the block in creative (instant break) and in survival, and the client gets it back.
+#[test]
+fn cancelled_left_click_keeps_the_block() {
+    let data: Option<&hybrid_gamedata::GameData> = None;
+    let axe = ItemStack::new(hybrid_data::item::ids::WOODEN_AXE.0, 1);
+    for mode in [GameMode::Creative, GameMode::Survival] {
+        let hooks = DenyLeftClick::default();
+        let mut level = TestLevel::default();
+        let sink = Sink::default();
+        let mut digging = Digging::new();
+        with_hooks(data, &mut level, mode, axe.clone(), &hooks, |ctx| {
+            digging.handle_action(ctx, DigAction::StartDestroyBlock, FLOOR, 1, 1, &sink);
+            digging.handle_action(ctx, DigAction::StopDestroyBlock, FLOOR, 1, 2, &sink);
+        });
+        for _ in 0..200 {
+            with_hooks(data, &mut level, mode, axe.clone(), &hooks, |ctx| {
+                digging.tick(ctx, &sink);
+            });
+        }
+        assert!(level.block(FLOOR).is(blocks::STONE), "{mode:?}");
+        assert!(
+            !sink.0.lock().unwrap().is_empty(),
+            "{mode:?}: block not sent back"
+        );
+        assert_eq!(
+            hooks.0.lock().unwrap().first().map(String::as_str),
+            Some("minecraft:wooden_axe"),
+            "{mode:?}"
+        );
+    }
+}
+
+#[test]
+fn placement_does_not_consume_a_replaced_hand() {
+    use crate::hooks::{BlockPlaced, Event, EventKind, GameHooks, LentPlay};
+    use hybrid_data::item::ids::{DIAMOND, STONE};
+
+    struct Swap(EventKind);
+    impl GameHooks for Swap {
+        fn wants(&self, kind: EventKind) -> bool {
+            kind == self.0
+        }
+
+        fn event_play(&self, play: &mut dyn LentPlay, event: &mut Event) {
+            assert_eq!(event.kind, EventKind::BlockCanBuild);
+            play.inventory_mut().items[0] = ItemStack::new(DIAMOND.0, 3);
+        }
+
+        fn block_place(
+            &self,
+            play: &mut dyn LentPlay,
+            _: u128,
+            _: BlockPos,
+            _: BlockState,
+            _: &BlockPlaced<'_>,
+        ) -> bool {
+            play.inventory_mut().items[0] = ItemStack::new(DIAMOND.0, 3);
+            true
+        }
+    }
+
+    for kind in [EventKind::BlockCanBuild, EventKind::BlockPlace] {
+        let mut level = TestLevel::default();
+        let inventory = with_hooks(
+            None,
+            &mut level,
+            GameMode::Survival,
+            ItemStack::new(STONE.0, 2),
+            &Swap(kind),
+            |ctx| {
+                Digging::new().use_item_on(ctx, &use_on(FLOOR, 1.0), &Sink::default());
+            },
+        );
+        assert!(level.block(BlockPos::new(1, 0, 0)).is_air());
+        assert_eq!(inventory.items[0], ItemStack::new(DIAMOND.0, 3));
+    }
+}
+
+/// Plugin hooks that cancel every block placement or every interaction.
+struct Deny {
+    place: bool,
+    interact: bool,
+}
+
+impl crate::hooks::GameHooks for Deny {
+    fn wants(&self, kind: crate::hooks::EventKind) -> bool {
+        (self.interact && kind == crate::hooks::EventKind::PlayerInteract)
+            || (self.place && kind == crate::hooks::EventKind::BlockPlace)
+    }
+
+    fn block_place(
+        &self,
+        _: &mut dyn crate::hooks::LentPlay,
+        _: u128,
+        _: BlockPos,
+        _: BlockState,
+        _: &crate::hooks::BlockPlaced<'_>,
+    ) -> bool {
+        !self.place
+    }
+
+    fn player_interact(
+        &self,
+        _: crate::hooks::HookWorld<'_>,
+        _: u128,
+        _: u32,
+        _: u32,
+        _: &ItemStack,
+        _: Option<crate::hooks::InteractBlock>,
+    ) -> bool {
+        !self.interact
+    }
+}
+
+fn spawn_protected(_: BlockPos) -> bool {
+    true
+}
+
+/// How many `container_set_content` packets the player got.
+fn inventory_resends(sink: &Sink) -> usize {
+    use hybrid_protocol::Packet as _;
+    let id = hybrid_protocol::packets::play::clientbound::ContainerSetContent::ID;
+    sink.0
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|body| hybrid_protocol::codec::Reader::new(body).varint().ok() == Some(id))
+        .count()
+}
+
+/// A denied placement the client predicted keeps the stack. Spawn protection sends only the
+/// two block updates, like Vanilla 26.4 (no slot update: the client shows the predicted stack
+/// until the next sync); a placement or use a plugin cancelled sends the inventory again so
+/// the client does not keep the predicted stack.
+#[test]
+fn denied_placements_keep_the_stack() {
+    let data: Option<&hybrid_gamedata::GameData> = None;
+    let stone = ItemStack::new(hybrid_data::item::ids::STONE.0, 2);
+    let above = BlockPos::new(1, 0, 0);
+    let cases = [
+        (
+            "spawn protection",
+            Deny {
+                place: false,
+                interact: false,
+            },
+            true,
+            0,
+        ),
+        (
+            "BlockPlaceEvent",
+            Deny {
+                place: true,
+                interact: false,
+            },
+            false,
+            1,
+        ),
+        (
+            "PlayerInteractEvent",
+            Deny {
+                place: false,
+                interact: true,
+            },
+            false,
+            1,
+        ),
+    ];
+    for (what, hooks, protected, resends) in cases {
+        let mut level = TestLevel::default();
+        let sink = Sink::default();
+        let mut digging = Digging::new();
+        let inventory = with_hooks(
+            data,
+            &mut level,
+            GameMode::Survival,
+            stone.clone(),
+            &hooks,
+            |ctx| {
+                if protected {
+                    ctx.spawn_protected = &spawn_protected;
+                }
+                digging.use_item_on(ctx, &use_on(FLOOR, 1.0), &sink);
+            },
+        );
+        assert!(level.block(above).is_air(), "{what}");
+        assert_eq!(inventory.items[0].count, 2, "{what}");
+        assert_eq!(inventory_resends(&sink), resends, "{what}");
+    }
+    // `PlayerInteractEvent` `RIGHT_CLICK_AIR` cancelled: the caller sends the inventory again.
+    let hooks = Deny {
+        place: false,
+        interact: true,
+    };
+    let mut level = TestLevel::default();
+    let mut digging = Digging::new();
+    with_hooks(data, &mut level, GameMode::Survival, stone, &hooks, |ctx| {
+        assert!(digging.use_item(ctx, Hand::MainHand, 4, 0.0, 90.0));
+    });
+    assert!(digging.take_plugin_denied());
+    assert!(!digging.take_plugin_denied());
+}

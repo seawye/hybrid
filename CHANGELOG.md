@@ -1,6 +1,6 @@
 # Changelog
 
-The changes of each Soulshale release for players and server owners; the GitHub release of a
+The changes of each Hybrid release for players and server owners; the GitHub release of a
 version shows its section.
 
 ## 0.1.0-beta.34
@@ -9,8 +9,8 @@ version shows its section.
 
 - New 32-bit x86 downloads support Linux with glibc 2.28 or later and Windows 10 or Server 2016
   or later. Both require SSE2 and come without bundled plugins.
-- Applications can now run Soulshale as a native library on Linux, Windows and macOS. Each
-  `soulshale-embed` archive includes the C header. The library runs one server at a time
+- Applications can now run Hybrid as a native library on Linux, Windows and macOS. Each
+  `hybrid-embed` archive includes the C header. The library runs one server at a time
   with plugins disabled.
 
 ### Worlds
@@ -24,7 +24,7 @@ version shows its section.
   the server stops before opening either one.
 - Region files with missing padding at the end now load without regenerating the affected chunks.
 - If the server cannot read a chunk, it blocks writes to that chunk to prevent regeneration
-  from overwriting the original data. It also detects conflicting Anvil and Soulshale files
+  from overwriting the original data. It also detects conflicting Anvil and Hybrid files
   for the same region.
 - Unreadable chunks no longer stall startup. They and any neighbouring chunks that depend on
   them stay unloaded.
@@ -34,7 +34,7 @@ version shows its section.
   removing the originals.
 - Fixed lighting gaps in newly generated chunks, including chunks saved and reloaded before
   lighting finished.
-- When converting an Anvil world to the Soulshale format, the server now recalculates incomplete
+- When converting an Anvil world to the Hybrid format, the server now recalculates incomplete
   lighting during conversion if all eight neighbouring chunks are complete. This saves work
   when players first visit the area.
 
@@ -142,8 +142,8 @@ version shows its section.
 
 ### Important
 
-- Native plugin packages now have the file extension `.soul` instead of `.vlp`. The server loads
-  only `.soul` files from `plugins/`: rename an installed `<name>.vlp` to `<name>.soul` (or
+- Native plugin packages now have the file extension `.hyb` instead of `.vlp`. The server loads
+  only `.hyb` files from `plugins/`: rename an installed `<name>.vlp` to `<name>.hyb` (or
   download the package of the new release). Plugin folders with `plugin.toml` load as before.
 - Release downloads no longer include the single zip with every platform; download the package
   for your platform.
@@ -190,7 +190,7 @@ version shows its section.
 - A data pack with errors in its loot tables, predicates, item modifiers, recipes or
   advancements now stops the server from starting, like in Vanilla 26.4; the log lists every
   broken entry. `/reload` with such a pack keeps the old data. Start with
-  `soulshale run --safeMode` to load only the Vanilla data and fix or remove the pack.
+  `hybrid run --safeMode` to load only the Vanilla data and fix or remove the pack.
 
 ### Fixes
 
@@ -228,27 +228,27 @@ version shows its section.
 
 - The default profile `paper` is now called `balanced`: faster than Vanilla without changing
   anything players notice. Its values stay the same. The profile `technical` was removed (it had
-  Vanilla's values). A `soulshale.toml` with `profile = "paper"` or `"technical"` is rewritten
-  to `"balanced"` or `"vanilla"` on the next start; `SOULSHALE_PROFILE` still accepts the old
+  Vanilla's values). A `hybrid.toml` with `profile = "paper"` or `"technical"` is rewritten
+  to `"balanced"` or `"vanilla"` on the next start; `HYBRID_PROFILE` still accepts the old
   names with a warning.
-- `/soulshale tablist`, `/soulshale maintenance` and `/soulshale fork` were removed; plugins
+- `/hybrid tablist`, `/hybrid maintenance` and `/hybrid fork` were removed; plugins
   provide these. Their settings (`maintenance.*`, `backup.skip-forks`) are dropped from
-  `soulshale.toml` on the next start. A server that was in maintenance mode logs a warning and
+  `hybrid.toml` on the next start. A server that was in maintenance mode logs a warning and
   lets everyone join. Fork folders stay untouched but no longer load (the log names them); a
   player who was inside a fork joins at the spawn with their own inventory.
 - The voice chat for the Simple Voice Chat mod is now an optional plugin
-  (`soulshale-<version>-mc<minecraft>-voice.vlp` of the release, into `plugins/`) instead of a
+  (`hybrid-<version>-mc<minecraft>-voice.vlp` of the release, into `plugins/`) instead of a
   part of the server. Players hear and talk as before. On the next start the `[voice]` section of
-  `soulshale.toml` moves once into `plugins/soulshale-voice/config.toml`, with the same port and
-  settings; `/soulshale voice` is now `/voice` ([voice chat](docs/voice.md)).
-- Trimming barely visited chunks moved out of the server into the plugin `soulshale-trim`
-  (package `<release>-trim.vlp`): the command is now `/trim` instead of `/soulshale trim`, and
-  the offline command `soulshale trim` was removed. A `[trim]` section of `soulshale.toml` moves
-  once into `plugins/soulshale-trim/config.toml`; an unfinished trim goes on and existing undo
+  `hybrid.toml` moves once into `plugins/hybrid-voice/config.toml`, with the same port and
+  settings; `/hybrid voice` is now `/voice` ([voice chat](docs/voice.md)).
+- Trimming barely visited chunks moved out of the server into the plugin `hybrid-trim`
+  (package `<release>-trim.vlp`): the command is now `/trim` instead of `/hybrid trim`, and
+  the offline command `hybrid trim` was removed. A `[trim]` section of `hybrid.toml` moves
+  once into `plugins/hybrid-trim/config.toml`; an unfinished trim goes on and existing undo
   stores stay usable once the plugin is installed. The server still does the removal itself:
   only chunks that are not loaded, have no player near and were not saved since the scan.
 - New optional plugin for live server numbers in the tab list
-  (`soulshale-<version>-mc<minecraft>-tablist.vlp` of the release, into `plugins/`): the footer
+  (`hybrid-<version>-mc<minecraft>-tablist.vlp` of the release, into `plugins/`): the footer
   of every player's list shows the server's RAM and CPU (optionally the tick time), updated every
   minute ([tab-list numbers](docs/tablist.md)).
 
@@ -293,7 +293,7 @@ Version 0.1.0-beta.30 was skipped: its release build stopped before publishing.
 
 ### Other
 
-- Soulshale runs in a browser tab (experimental) and the core builds for WebAssembly and Windows.
+- Hybrid runs in a browser tab (experimental) and the core builds for WebAssembly and Windows.
 - Session recordings cover the Nether and the End.
 
 ## 0.1.0-beta.29
@@ -328,7 +328,7 @@ Version 0.1.0-beta.30 was skipped: its release build stopped before publishing.
 ### Performance
 
 - Entity lanes are off by default; they rarely applied in real worlds and cost time on every tick.
-  A `soulshale.toml` that sets `entity-lanes` keeps its value.
+  A `hybrid.toml` that sets `entity-lanes` keeps its value.
 - Large `/fill` commands run faster, and finding chunks that are ready to send costs much less.
 - Servers with 128 MiB size their world generation caches to the memory budget.
 
@@ -380,7 +380,7 @@ Version 0.1.0-beta.30 was skipped: its release build stopped before publishing.
 
 ### Server
 
-- New servers show "A Soulshale Server" as their default message of the day.
+- New servers show "A Hybrid Server" as their default message of the day.
 - An older Bukkit layer folder is moved away when the Open Bukkit Layer is installed, so only one
   layer starts.
 - Every server thread has a fixed stack size, and a run that ended without a shutdown is noted
@@ -391,7 +391,7 @@ Version 0.1.0-beta.30 was skipped: its release build stopped before publishing.
 
 ### Minecraft 26.4
 
-- Soulshale runs Minecraft Java 26.4. Worlds from 26.3 are upgraded when they load; world
+- Hybrid runs Minecraft Java 26.4. Worlds from 26.3 are upgraded when they load; world
   generation, biomes per block and the new blocks behave as in Vanilla 26.4.
 - Bedrock players join with Bedrock 26.70.
 
@@ -442,7 +442,7 @@ Version 0.1.0-beta.30 was skipped: its release build stopped before publishing.
 
 ### Installation
 
-- The server jar comes per system as well: `soulshale-<version>-mc<mc>-<os>-<arch>.jar` (for
+- The server jar comes per system as well: `hybrid-<version>-mc<mc>-<os>-<arch>.jar` (for
   example `…-linux-x86_64.jar`, 26 MB) holds only that system's programs. The jar for every
   system stays and shrinks from 176 MB to 83 MB: the programs are packed with xz. The first start
   of a release unpacks them in about two seconds; a jar for another system names the one to
@@ -452,8 +452,8 @@ Version 0.1.0-beta.30 was skipped: its release build stopped before publishing.
 
 ### Installation
 
-- New: `soulshale-<version>-mc<mc>.jar` for hosts that only start a server jar. Start it like any
-  server jar (`java -jar soulshale-….jar`); it unpacks the Soulshale program for the machine,
+- New: `hybrid-<version>-mc<mc>.jar` for hosts that only start a server jar. Start it like any
+  server jar (`java -jar hybrid-….jar`); it unpacks the Hybrid program for the machine,
   checks it and runs it, passing the console through.
 - When the Java that starts the jar is new enough for the Bukkit layer, plugins use it, so no
   second Java runtime is downloaded.
@@ -492,10 +492,10 @@ Version 0.1.0-beta.30 was skipped: its release build stopped before publishing.
 ### Performance and memory
 
 - Idle servers on hosts with transparent huge pages set to `always` (the default of several
-  server distributions) no longer grow to well over 100 MiB: Soulshale turns huge pages off for
+  server distributions) no longer grow to well over 100 MiB: Hybrid turns huge pages off for
   itself on small memory budgets and while idle, without any speed loss. The new setting
   `performance.memory.huge-pages` (`auto`, `always`, `never`) overrides the choice.
-- `soulshale memory` breaks the remaining memory down into program, allocator reserve, world
+- `hybrid memory` breaks the remaining memory down into program, allocator reserve, world
   generators, huge pages and other data.
 
 ### Fixes
@@ -518,9 +518,9 @@ Version 0.1.0-beta.30 was skipped: its release build stopped before publishing.
 
 - The Bukkit layer 0.1.28, built for the single plugin API version 1.
 
-- The proxy has its own Docker image, `thoenehannes/soulshale-proxy`, with the same tags as the
+- The proxy has its own Docker image, `seawye/hybrid-proxy`, with the same tags as the
   server image; the proxy documentation shows a Compose setup with a proxy and two servers.
-  `soulshale-proxy --version` prints its version.
+  `hybrid-proxy --version` prints its version.
 
 - The native plugin API has one stable version, 1.x: the former 2.x API is now 1.x, with the
   same interfaces, records and minor versions, and the old 1.x API is gone. Native plugins set
@@ -554,7 +554,7 @@ Version 0.1.0-beta.30 was skipped: its release build stopped before publishing.
 - Items, item meta and players saved by plugins are serialised under Paper's names again, and
   items saved by older versions stay readable.
 - Plugins that send a player back into the configuration phase get the same events as on Paper.
-- Plugins see the server as "Soulshale - Paper-compatible".
+- Plugins see the server as "Hybrid - Paper-compatible".
 - Plugins can raise the TNT limit per tick of a world (`spigotConfig.maxTntTicksPerTick`), as
   benchmark plugins do on Paper.
 - Plugins see all entities of a world, not only those near players, and replacing furnaces or
@@ -565,7 +565,7 @@ Version 0.1.0-beta.30 was skipped: its release build stopped before publishing.
 - World generators and background tasks of plugins (such as Iris) run at normal priority, so
   they are no longer slowed down by the server's own background work.
 - A console hint at start when a map plugin that reads region files itself (Pl3xMap, BlueMap,
-  squaremap, Dynmap, Chunky trim) runs on a world in Soulshale's own format, with how to switch
+  squaremap, Dynmap, Chunky trim) runs on a world in Hybrid's own format, with how to switch
   that world to Anvil.
 - Velocity modern forwarding passes skins through.
 
@@ -589,7 +589,7 @@ Version 0.1.0-beta.30 was skipped: its release build stopped before publishing.
 
 - WorldEdit, FastAsyncWorldEdit and WorldGuard start without errors again (in 0.1.0-beta.16
   WorldEdit fell back to its limited Bukkit mode).
-- Plugins built for Java 26 or 27 run: Soulshale now installs Java 27 for the Bukkit layer
+- Plugins built for Java 26 or 27 run: Hybrid now installs Java 27 for the Bukkit layer
   (Java 26 on macOS with Intel) and replaces an older runtime it installed itself. A Java set
   by the operator (`jvm.java-home`, `JAVA_HOME`) is still used as long as it is Java 25 or newer.
 - Libraries in plugins that load a Java agent at runtime can do so now. Plugins that rewrite
@@ -610,7 +610,7 @@ Version 0.1.0-beta.30 was skipped: its release build stopped before publishing.
   read from the wrong place.
 - GrimAC and other plugins that check the login no longer report an error at join.
 - Iris: no more "Unsupported Server Software" warning and no more trial chamber errors; plugins
-  see the server as "Soulshale (Paper-compatible)".
+  see the server as "Hybrid (Paper-compatible)".
 - `/summon` reports success when a plugin cancels the spawn, as on Paper.
 - More values and events match Paper.
 
@@ -623,7 +623,7 @@ Version 0.1.0-beta.30 was skipped: its release build stopped before publishing.
 - Fast flyers: chunks nobody needs any more are no longer generated, and far chunk work of fast
   flyers waits when all generator threads are busy (`performance.chunks.overload-flyer-radius`).
 - Paper profile: more savings under overload that keep farms and redstone working.
-- `/soulshale profile` and `/soul lag` show the time spent on spawning per mob category.
+- `/hybrid profile` and `/soul lag` show the time spent on spawning per mob category.
 
 ### Fixes
 
@@ -640,7 +640,7 @@ Version 0.1.0-beta.30 was skipped: its release build stopped before publishing.
 - Update without a kick: `/soul restart update [<seconds> [<reason>]]` switches to a new program
   file placed next to the current one as `<program>.new`; players stay connected and only see a
   short pause (Linux).
-- Update notice: the console says when a newer Soulshale version is out (`[updates] check`, on by
+- Update notice: the console says when a newer Hybrid version is out (`[updates] check`, on by
   default; only the public release list is read). Optional automatic download
   (`[updates] auto-update`, off by default): the new version is verified against its checksum,
   placed as `<program>.new` and used on the next start or with `/soul restart update`. The
@@ -671,7 +671,7 @@ Version 0.1.0-beta.30 was skipped: its release build stopped before publishing.
 ### Pterodactyl
 
 - Re-import the egg. Settings in the panel are now empty by default, so `server.properties` and
-  `soulshale.toml` decide; a value set in the panel still wins. At start, the console names every
+  `hybrid.toml` decide; a value set in the panel still wins. At start, the console names every
   panel value that replaces a different value from the files. On existing servers, clear the
   panel variables you want the files to decide.
 - Bedrock 1.26.60 and newer can join on the same port number as Java; the Bedrock port can also
@@ -700,7 +700,7 @@ Version 0.1.0-beta.30 was skipped: its release build stopped before publishing.
 
 - Built-in proximity voice chat for players with the Simple Voice Chat mod: groups (also with a
   password), whispering, range per world, encrypted voice packets. Off by default (it needs an
-  extra UDP port); turn it on in `[voice]` of `soulshale.toml` and check it with `/soul voice`.
+  extra UDP port); turn it on in `[voice]` of `hybrid.toml` and check it with `/soul voice`.
   Vanished players are only heard by those who may see them. Plugins get events when a player
   connects, disconnects and speaks.
 - `/soul trim`: removes chunks nobody really used (generated but hardly visited), with a preview
@@ -708,14 +708,14 @@ Version 0.1.0-beta.30 was skipped: its release build stopped before publishing.
   animals and the area around spawn, beds and portals are always kept. Trimmed chunks go to a
   trash first and come back with `/soul trim undo`.
 - `/soul schedule`: planned restarts, backups, announcements and commands (`[schedule]` in
-  `soulshale.toml`; daily times, weekdays, intervals or cron lines), with a countdown before a
+  `hybrid.toml`; daily times, weekdays, intervals or cron lines), with a countdown before a
   restart and commands to list, add, run, skip and pause tasks.
 - `/soul fork`: a test copy of a running world in seconds, with the same seed and generator,
   optionally in creative mode; teleport into it, reset or delete it with one click. Backups skip
   forks.
 - `generator-settings` in `server.properties` works for new flat worlds as in Vanilla (for
   example a void world).
-- Worlds in Soulshale's own format get a short `README-SOULSHALE.txt` that explains how to
+- Worlds in Hybrid's own format get a short `README-HYBRID.txt` that explains how to
   export them for Vanilla, Paper or Spigot.
 
 ### Server and plugins
@@ -769,19 +769,19 @@ Version 0.1.0-beta.30 was skipped: its release build stopped before publishing.
 - Faster start with Paper and Spigot plugins in small containers: the layer's class cache is
   now written with much less free memory (about 2.5 s faster with nine common plugins in a
   1.5 GiB container); with very little memory a partial cache is written.
-- Every `/soulshale plugins` command answers: `load`, `enable`, `disable` and `reload` confirm
+- Every `/hybrid plugins` command answers: `load`, `enable`, `disable` and `reload` confirm
   what they start and report the result with the plugin's version, and `load` without a file
-  lists the jars to pick. `/soulshale` commands that answer later now answer over RCON too.
-- Deleting `soulshale.toml` no longer makes Soulshale treat its own folder as a Spigot server:
+  lists the jars to pick. `/hybrid` commands that answer later now answer over RCON too.
+- Deleting `hybrid.toml` no longer makes Hybrid treat its own folder as a Spigot server:
   it writes the default file, and the Nether and the End stay where they are.
-- Windows: `/soulshale config set` and `/soulshale tunnel on` can change `soulshale.toml`
+- Windows: `/hybrid config set` and `/hybrid tunnel on` can change `hybrid.toml`
   again (they failed with "access denied").
 
 ## 0.1.0-beta.12
 
 ### Server and plugins
 
-- A vanished player (`/soulshale vanish`) gives itself away nowhere in the world any more, in
+- A vanished player (`/hybrid vanish`) gives itself away nowhere in the world any more, in
   every game mode: mobs ignore it, it triggers no pressure plates, tripwires, sculk or turtle
   eggs, does not count for sleeping, pushes and picks up nothing, projectiles pass through it,
   it opens containers silently, and its sounds, death and advancement messages reach only
@@ -791,34 +791,34 @@ Version 0.1.0-beta.30 was skipped: its release build stopped before publishing.
   not change since an earlier backup, such as most region files, are stored once
   (`backup.format = "incremental"`, the new default; `"zip"` keeps one archive per backup).
   Rotation (`backup.keep`) deletes only data no remaining backup needs.
-- `/soulshale backup restore <backup>` restores a backup at the next start after a
-  confirmation, keeping the current worlds as a backup first; `soulshale backup restore` does
-  it from the command line, in place or into a new folder. `/soulshale backup export` and
-  `soulshale backup export` write a backup as one zip archive.
+- `/hybrid backup restore <backup>` restores a backup at the next start after a
+  confirmation, keeping the current worlds as a backup first; `hybrid backup restore` does
+  it from the command line, in place or into a new folder. `/hybrid backup export` and
+  `hybrid backup export` write a backup as one zip archive.
 - Backups can be copied to S3-compatible storage (AWS S3, MinIO, Backblaze B2, Cloudflare R2) in
   the background after each backup (`backup.remote`).
-- Built-in lag finder: `/soulshale lag` (also `/soul lag`) measures for a few seconds which
+- Built-in lag finder: `/hybrid lag` (also `/soul lag`) measures for a few seconds which
   chunks, entity types, hoppers, redstone and other blocks, worlds and plugins take the tick
   time, ranked with milliseconds per tick and share of the tick. A click on a chunk teleports
   there, every ranking has pages, and nothing is measured while it is not running.
-- Play with friends without port forwarding: `/soulshale tunnel on` connects the server to the
-  default public relay, and friends join the address `/soulshale tunnel` shows (a click copies
-  it). The address stays the same, `/soulshale tunnel name <name>` picks an own one, and
+- Play with friends without port forwarding: `/hybrid tunnel on` connects the server to the
+  default public relay, and friends join the address `/hybrid tunnel` shows (a click copies
+  it). The address stays the same, `/hybrid tunnel name <name>` picks an own one, and
   `tunnel.relay` points the server at an own relay. Players keep their real addresses for bans
   and the whitelist; off, nothing runs.
 - The tunnel picks the best relay by itself: when the relay address stands for several relays,
   the server measures the way to each and how busy it is, connects to the best one with room and
   moves to the next one when its relay is down or full; `tunnel.relay-pin` keeps it on one relay.
-  `/soulshale tunnel` shows the relay in use, and says clearly when a relay gives generated
+  `/hybrid tunnel` shows the relay in use, and says clearly when a relay gives generated
   names only (with a button back to the generated name).
 - A built-in block log to undo griefing, like CoreProtect but without a plugin or database:
-  `/soulshale inspect` shows who changed a block and when, `/soulshale blocklog lookup` searches
-  by player, time, radius, action and block, and `/soulshale rollback` and `restore` undo and
+  `/hybrid inspect` shows who changed a block and when, `/hybrid blocklog lookup` searches
+  by player, time, radius, action and block, and `/hybrid rollback` and `restore` undo and
   redo changes after a preview, without stalling the server. It records blocks players break,
   place and change, container items, sign texts, explosions, fire, flowing water and lava,
   pistons and mobs, and keeps entries 30 days. On in every profile but `vanilla` and
   `technical` (`blocklog.enabled`).
-- Updates and restarts without kicking anyone: on Linux, `/soulshale restart` (`/soul restart`)
+- Updates and restarts without kicking anyone: on Linux, `/hybrid restart` (`/soul restart`)
   keeps the players connected (`restart.keep-players`, on by default). The server saves, starts
   its program again in the same process (a new binary at the same path, or one placed next to
   it as `<name>.new`) and hands it the connections; the players only see the world reload for a
@@ -839,7 +839,7 @@ Version 0.1.0-beta.30 was skipped: its release build stopped before publishing.
   almost no memory or CPU; the first player to join wakes it within about a second
   (`performance.sleep`; plugins keep it awake unless `with-plugins` is set).
 - Install with one line on Linux: `scripts/install.sh` downloads and checks the release,
-  installs it to `/opt/soulshale` with a system user and a systemd service; run it again to
+  installs it to `/opt/hybrid` with a system user and a systemd service; run it again to
   update.
 - The server answers the server list right after a start with a new world, before the spawn
   is ready, and starts faster with plugins.
@@ -873,16 +873,16 @@ Version 0.1.0-beta.30 was skipped: its release build stopped before publishing.
 ### Server and plugins
 
 - A vanished player can no longer be found by players who do not see it: it is missing from
-  `/list`, name suggestions, player names in commands such as `/msg` and `/soulshale ping`, and
+  `/list`, name suggestions, player names in commands such as `/msg` and `/hybrid ping`, and
   the locator bar.
-- `/soulshale pregen start` pregenerates the chunks of a square or circle around a position,
+- `/hybrid pregen start` pregenerates the chunks of a square or circle around a position,
   the spawn or the whole world border, with the radius in blocks or chunks. It shows the chunks
-  and the disk space they will take before `/soulshale pregen confirm` starts it, skips chunks
+  and the disk space they will take before `/hybrid pregen confirm` starts it, skips chunks
   that exist without loading them, and reports chunks per second, time left and disk space used
   to its starter and the console; `status` has buttons to pause, continue and cancel. Memory
   stays flat and players do not lag. `pregen.idle` (off by default) pregenerates around the
   spawn while nobody is online.
-- `/soulshale config` views and changes every setting of `soulshale.toml` in game and in the
+- `/hybrid config` views and changes every setting of `hybrid.toml` in game and in the
   console: browse the sections with each value and where it comes from, `get`, `set`, `reset`
   and `search` keys, with tab completion for keys and values. Changes are written into the file
   with its comments kept and apply at once, or after a restart where the setting needs one.
@@ -894,12 +894,12 @@ Version 0.1.0-beta.30 was skipped: its release build stopped before publishing.
   the layer writes its class cache. Benchmark plugins such as VoxelBench run all their tests:
   tick start and end events with real tick times, menus that switch, teleports between worlds
   and primed TNT behave like on Paper.
-- Portals can run a command of `soulshale-proxy` instead of travelling, for example a lobby
+- Portals can run a command of `hybrid-proxy` instead of travelling, for example a lobby
   portal that takes each player to their own world: `portals.proxy-command` on the server and
   `server-commands` in `proxy.toml`.
 - Spawn eggs spawn any entity type their `entity_data` names.
-- `/soulshale` and its commands share one clear, coloured style.
-- `/version` thanks the community that helped build Soulshale.
+- `/hybrid` and its commands share one clear, coloured style.
+- `/version` thanks the community that helped build Hybrid.
 - One download for every platform: a zip with the server binaries of all platforms.
 
 ### Performance and memory
@@ -926,19 +926,19 @@ Version 0.1.0-beta.30 was skipped: its release build stopped before publishing.
   spawns, and players who change dimension no longer see stale entities.
 - Worlds with large structures or broken generation steps no longer stop generating chunks, and
   flat worlds with non-solid layers start again.
-- On weak hardware Soulshale detects the machine at startup and adapts its defaults.
+- On weak hardware Hybrid detects the machine at startup and adapts its defaults.
 
 ### Proxy
 
 - Personal worlds: owners delete their world with `/world delete` after a confirmation, and
   `[worlds] max-changes-per-hour` limits how often a player may create and delete worlds
   (off by default), with a warning before the limit is reached.
-- `soulshale-proxy` upgrades without disconnecting players (`proxy upgrade`).
+- `hybrid-proxy` upgrades without disconnecting players (`proxy upgrade`).
 - `/world` and `/lobby` have a full command tree with tab completion and coloured answers.
 - Proxy admins (`admins` in `proxy.toml`, off by default): they join every personal world
   without an invite, follow any player with `/world follow <player>` as an unseen spectator,
-  are operators on the Soulshale servers behind the proxy while they play there (not saved in
-  `ops.json`), and their `/soulshale vanish` holds on every server, also set from the proxy
+  are operators on the Hybrid servers behind the proxy while they play there (not saved in
+  `ops.json`), and their `/hybrid vanish` holds on every server, also set from the proxy
   console with `vanish <player>` while they are offline. Vanished admins are left out of the
   proxy's server list, `glist` and player lists too.
 
@@ -993,8 +993,8 @@ Minecraft Java Edition 26.3.
   `System.err` appears in the log.
 - Faster start with Paper and Spigot plugins: the Bukkit layer keeps its prepared classes in a
   cache, so later starts skip that work.
-- New command `/soulshale plugins reload` loads all Paper and Spigot plugins anew while players
-  stay online, without leaving old classes in memory; `/soulshale plugins reload <plugin>`,
+- New command `/hybrid plugins reload` loads all Paper and Spigot plugins anew while players
+  stay online, without leaving old classes in memory; `/hybrid plugins reload <plugin>`,
   `disable`, `enable` and `load` manage single plugins.
 - BungeeCord and Waterfall: the server accepts BungeeCord forwarding (new keys
   `proxy.bungeecord` and `proxy.bungeeguard-tokens`, which replace the BungeeGuard plugin), and
@@ -1054,7 +1054,7 @@ Minecraft Java Edition 26.3.
   ViaBackwards and ViaRewind let older clients join.
 - Chunky and other pregenerators: pregeneration keeps running on an empty server with the
   default `pause-when-empty-seconds`.
-- Plugin API 2.0 (`soulshale-plugin` 2.0, with examples and guides): menus with containers
+- Plugin API 2.0 (`hybrid-plugin` 2.0, with examples and guides): menus with containers
   shared by all viewers, runtime recipes, advancements, the main scoreboard, dialogs, maps that
   plugins draw themselves, loot tables, raids, natural block breaks and drops, redstone signals,
   bone meal, lightning, entity actions (a creeper's explosion, shearing, villager trades and
@@ -1122,7 +1122,7 @@ Minecraft Java Edition 26.3.
   a dimension change, and an `ops.json` entry without a readable level gets level 0 like
   Vanilla.
 - `/seed` shows the real seed of worlds created with a random seed.
-- The short command alias is now `/soul` (`/ss` is removed).
+- The short command alias is now `/hyb` (`/ss` is removed).
 
 ### Performance and memory
 
@@ -1156,7 +1156,7 @@ Minecraft Java Edition 26.3.
 - Plugins can send and hold connections in any state (Paper's configuration tasks) and see the
   plugin channels a client registers.
 - Plugin ABI: 1.x is frozen at 1.30; ABI 2.0 is defined per area with a generated C header
-  (`include/soulshale.h`).
+  (`include/hybrid.h`).
 - A plugin that crashed the server stops the next start with an error that names it;
   `plugins.skip-crashed = true` skips it instead (replaces `plugins.safe-mode-after-crash`).
 - Worlds round-trip with Vanilla, Paper and Spigot: chunks of Paper and Starlight worlds stored
@@ -1196,9 +1196,9 @@ Minecraft Java Edition 26.3.
 
 - Every platform now also gets the bare server binary next to its archive: the Windows `.exe`
   and the Linux and macOS binaries download and start without unpacking.
-- The Windows `.exe` is code-signed (publisher: Open Source Developer Hannes Thöne).
+- The Windows `.exe` is code-signed (publisher: Open Source Developer Hybrid Contributors).
 - Every release archive, binary and the Docker image (`/licenses/`) carry THIRD-PARTY-LICENSES;
-  `soulshale license --third-party` prints it, and the first start writes `LICENSE`, `NOTICE`,
+  `hybrid license --third-party` prints it, and the first start writes `LICENSE`, `NOTICE`,
   `THIRD-PARTY-LICENSES` and `README.txt` into the server folder.
 
 ### Clients
@@ -1312,8 +1312,8 @@ Minecraft Java Edition 26.3.
   Simple Voice Chat, InvSee++ (offline players), NBT-API and Multiverse.
 - The first start in a Paper or Spigot server folder takes over its settings, worlds and plugins.
 - Operator tools: session recording saves what players did, and the replay viewer
-  (`/soulshale replay`) plays a recording again in a world of its own. Both are off by default;
-  see [Operator tools](https://docs.soulshale.org/guides/operator-tools).
+  (`/hybrid replay`) plays a recording again in a world of its own. Both are off by default;
+  see [Operator tools](https://github.com/seawye/hybrid#readme/guides/operator-tools).
 
 ## 0.1.0-beta.4
 
@@ -1322,8 +1322,8 @@ Minecraft Java Edition 26.3.
 ### Profiles
 
 - New servers now start with the `paper` profile: they behave like a default Paper server.
-  Set `profile = "vanilla"` in `soulshale.toml` (or `SOULSHALE_PROFILE=vanilla`) for behaviour
-  that aims to match Vanilla as exactly as possible. An existing `soulshale.toml` without a
+  Set `profile = "vanilla"` in `hybrid.toml` (or `HYBRID_PROFILE=vanilla`) for behaviour
+  that aims to match Vanilla as exactly as possible. An existing `hybrid.toml` without a
   `profile` gets `profile = "vanilla"` written into it once, so existing servers keep their
   behaviour.
 - New `crowd` profile for thousands of players in one place: the `performance` profile plus
@@ -1416,7 +1416,7 @@ Minecraft Java Edition 26.3.
 
 - Paper and Spigot plugins: drop the jars into `plugins/` and start. The server installs the
   Bukkit layer and, if needed, a Java runtime by itself, also in Docker, on Windows and macOS.
-- New `/soulshale` (`/vl`) admin command: status, TPS, MSPT, profiler, chunks, entities,
+- New `/hybrid` (`/vl`) admin command: status, TPS, MSPT, profiler, chunks, entities,
   memory, config reload and connection debug; `/plugins` and `/version` like Paper.
 - Console with a line editor, prompt and colours on every terminal; a clear message and a
   console prompt when the EULA is not yet accepted (the Windows window stays open).

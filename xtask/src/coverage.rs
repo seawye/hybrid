@@ -1,7 +1,7 @@
 //! `cargo xtask parity coverage` (#257): which of Vanilla's code the parity scenarios exercise.
 //!
 //! The scenario recorder plays every Vanilla-recorded scenario of
-//! `crates/soulshale-test/scenarios/` (fast and bulk tier) on the pinned jar with the JaCoCo
+//! `crates/hybrid-test/scenarios/` (fast and bulk tier) on the pinned jar with the JaCoCo
 //! agent (a tool only, downloaded from Maven Central into `target/vanilla/jacoco/`);
 //! `--fuzz-minutes N` adds a `parity fuzz` run under the same agent, `--generate <family>` (more
 //! than once) the generated scenarios of that family (`parity fuzz --generate`, compared too,
@@ -175,7 +175,7 @@ pub fn run_coverage(root: &Path, args: &[&str]) -> Result<()> {
                 .arg(format!("-Xmx{heap}"))
                 .arg("-cp")
                 .arg(&classpath)
-                .arg("dev.soulshale.extractor.golden.ScenarioRecorder");
+                .arg("dev.hybrid.extractor.golden.ScenarioRecorder");
             cmd
         };
         let failed = record_all(&java, &scenarios, &out, jobs);
@@ -724,7 +724,7 @@ fn exclude(classes: Vec<Class>) -> (Vec<Class>, Counts) {
 
 /// The systems in summary order: name and whether it counts as gameplay code. World generation
 /// has its own sweeps against Vanilla (`worldgen sweep`, `light sweep`); storage, network and
-/// infrastructure are no in-game behaviour. `crates/soulshale-test/src/fuzz.rs` weights its
+/// infrastructure are no in-game behaviour. `crates/hybrid-test/src/fuzz.rs` weights its
 /// behaviours by these names.
 const SYSTEMS: &[(&str, bool)] = &[
     ("entity AI", true),

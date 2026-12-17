@@ -8,17 +8,17 @@ use std::process::{Command, Stdio};
 use crate::Result;
 use crate::devenv::run;
 
-/// The local image name; pushing needs `$SOULSHALE_IMAGE` with the registry.
-pub const DEFAULT_IMAGE: &str = "soulshale";
+/// The local image name; pushing needs `$HYBRID_IMAGE` with the registry.
+pub const DEFAULT_IMAGE: &str = "hybrid";
 const DEFAULT_USER: &str = "deploy";
 const PASSWORD_ENV: &str = "PRIVATE_DOCKER_REPO_KEY";
 /// zig's clang turns off `evex512` for the x86-64 baseline, which breaks libdeflate's AVX-512
 /// functions; they are still only used when the CPU has AVX-512.
 const ZIG_X86_CFLAGS: (&str, &str) = ("CFLAGS_x86_64_unknown_linux_musl", "-mevex512");
-/// File name of the x86-64-v3 build (as in crates/soulshale/src/cpu.rs).
-const V3_BINARY: &str = "soulshale-x86-64-v3";
-/// File name of the glibc build that loads plugins (as in crates/soulshale/src/runtime.rs).
-const GNU_BINARY: &str = "soulshale-gnu";
+/// File name of the x86-64-v3 build (as in crates/hybrid/src/cpu.rs).
+const V3_BINARY: &str = "hybrid-x86-64-v3";
+/// File name of the glibc build that loads plugins (as in crates/hybrid/src/runtime.rs).
+const GNU_BINARY: &str = "hybrid-gnu";
 /// Docker platform architecture, Rust target of each image platform and its glibc target.
 const ARCHES: &[(&str, &str, &str)] = &[
     (
@@ -32,8 +32,8 @@ const ARCHES: &[(&str, &str, &str)] = &[
         "aarch64-unknown-linux-gnu",
     ),
 ];
-/// The file the server build embeds as its third-party licences (crates/soulshale/build.rs).
-const THIRD_PARTY_ENV: &str = "SOULSHALE_THIRD_PARTY_LICENSES";
+/// The file the server build embeds as its third-party licences (crates/hybrid/build.rs).
+const THIRD_PARTY_ENV: &str = "HYBRID_THIRD_PARTY_LICENSES";
 /// The glibc version the glibc build links against (zigbuild's target suffix).
 const GLIBC: &str = "2.28";
 
@@ -53,10 +53,10 @@ pub fn run_docker(root: &Path, args: &[&str]) -> Result<()> {
             _ => return Err(crate::USAGE.to_owned()),
         }
     }
-    let mut image = match std::env::var("SOULSHALE_IMAGE") {
+    let mut image = match std::env::var("HYBRID_IMAGE") {
         Ok(image) => image,
         Err(_) if push => {
-            return Err("--push needs $SOULSHALE_IMAGE (<registry>/<name>)".to_owned());
+            return Err("--push needs $HYBRID_IMAGE (<registry>/<name>)".to_owned());
         }
         Err(_) => DEFAULT_IMAGE.to_owned(),
     };
@@ -151,7 +151,7 @@ pub fn docker_host() -> Option<String> {
     if local {
         return None;
     }
-    let host = format!("ssh://{}", std::env::var("SOULSHALE_TEST_HOST").ok()?);
+    let host = format!("ssh://{}", std::env::var("HYBRID_TEST_HOST").ok()?);
     println!("no local Docker engine, building on {host}");
     Some(host)
 }
@@ -164,7 +164,7 @@ pub fn docker(host: Option<&str>) -> Command {
     cmd
 }
 
-/// Cross-compiles the static release binaries into `target/docker/<arch>/soulshale`, with the
+/// Cross-compiles the static release binaries into `target/docker/<arch>/hybrid`, with the
 /// third-party licences of the Linux targets embedded and in `<arch>/licenses/`.
 fn build_binaries(root: &Path) -> Result<()> {
     let licenses = root.join("target/docker/THIRD-PARTY-LICENSES");
@@ -179,7 +179,7 @@ fn build_binaries(root: &Path) -> Result<()> {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
     let mut cmd = Command::new(&cargo);
     cmd.current_dir(root)
-        .args(["zigbuild", "--release", "--locked", "-p", "soulshale"])
+        .args(["zigbuild", "--release", "--locked", "-p", "hybrid"])
         .env(ZIG_X86_CFLAGS.0, ZIG_X86_CFLAGS.1)
         .env(THIRD_PARTY_ENV, &licenses);
     for (_, triple, _) in ARCHES {
@@ -188,11 +188,11 @@ fn build_binaries(root: &Path) -> Result<()> {
     run(&mut cmd).map_err(|e| {
         format!("{e}\n(needs cargo-zigbuild, zig and the musl targets: see docs/development.md)")
     })?;
-    // The glibc builds that load plugins (crates/soulshale/src/runtime.rs); a cargo run of
+    // The glibc builds that load plugins (crates/hybrid/src/runtime.rs); a cargo run of
     // their own, so no more than two fat-LTO links run at once.
     let mut gnu = Command::new(&cargo);
     gnu.current_dir(root)
-        .args(["zigbuild", "--release", "--locked", "-p", "soulshale"])
+        .args(["zigbuild", "--release", "--locked", "-p", "hybrid"])
         .args(["--features", "release-allocator"])
         .env("CFLAGS_x86_64_unknown_linux_gnu", ZIG_X86_CFLAGS.1)
         .env(THIRD_PARTY_ENV, &licenses);
@@ -203,10 +203,10 @@ fn build_binaries(root: &Path) -> Result<()> {
         format!("{e}\n(needs the targets x86_64- and aarch64-unknown-linux-gnu: see docs/development.md)")
     })?;
     // amd64 also gets the x86-64-v3 build, which the baseline binary starts where the CPU has
-    // it (crates/soulshale/src/cpu.rs).
+    // it (crates/hybrid/src/cpu.rs).
     let mut v3 = Command::new(&cargo);
     v3.current_dir(root)
-        .args(["zigbuild", "--release", "--locked", "-p", "soulshale"])
+        .args(["zigbuild", "--release", "--locked", "-p", "hybrid"])
         .args(["--target", ARCHES[0].1, "--target-dir", "target/v3"])
         .env(ZIG_X86_CFLAGS.0, ZIG_X86_CFLAGS.1)
         .env("RUSTFLAGS", "-C target-cpu=x86-64-v3")
@@ -224,12 +224,12 @@ fn build_binaries(root: &Path) -> Result<()> {
         std::fs::copy(&licenses, dir.join("THIRD-PARTY-LICENSES"))
             .map_err(|e| format!("{}: {e}", licenses.display()))?;
         copy(
-            root.join("target").join(triple).join("release/soulshale"),
+            root.join("target").join(triple).join("release/hybrid"),
             arch,
-            "soulshale",
+            "hybrid",
         )?;
         copy(
-            root.join("target").join(gnu).join("release/soulshale"),
+            root.join("target").join(gnu).join("release/hybrid"),
             arch,
             GNU_BINARY,
         )?;
@@ -237,13 +237,13 @@ fn build_binaries(root: &Path) -> Result<()> {
     copy(
         root.join("target/v3")
             .join(ARCHES[0].1)
-            .join("release/soulshale"),
+            .join("release/hybrid"),
         ARCHES[0].0,
         V3_BINARY,
     )
 }
 
-/// Cross-compiles the static proxy binaries into `target/docker-proxy/<arch>/soulshale-proxy`,
+/// Cross-compiles the static proxy binaries into `target/docker-proxy/<arch>/hybrid-proxy`,
 /// with the proxy's third-party licences in `<arch>/licenses/`.
 fn build_proxy_binaries(root: &Path) -> Result<()> {
     let licenses = root.join("target/docker-proxy/THIRD-PARTY-LICENSES");
@@ -251,7 +251,7 @@ fn build_proxy_binaries(root: &Path) -> Result<()> {
     about.current_dir(root).args([
         "scripts/release/third-party-licenses.py",
         "--crate",
-        "soulshale-proxy",
+        "hybrid-proxy",
     ]);
     for (_, triple, _) in ARCHES {
         about.args(["--target", triple]);
@@ -260,7 +260,7 @@ fn build_proxy_binaries(root: &Path) -> Result<()> {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
     let mut cmd = Command::new(&cargo);
     cmd.current_dir(root)
-        .args(["zigbuild", "--release", "--locked", "-p", "soulshale-proxy"])
+        .args(["zigbuild", "--release", "--locked", "-p", "hybrid-proxy"])
         .env(ZIG_X86_CFLAGS.0, ZIG_X86_CFLAGS.1);
     for (_, triple, _) in ARCHES {
         cmd.args(["--target", triple]);
@@ -278,8 +278,8 @@ fn build_proxy_binaries(root: &Path) -> Result<()> {
         let from = root
             .join("target")
             .join(triple)
-            .join("release/soulshale-proxy");
-        std::fs::copy(&from, dir.join("soulshale-proxy"))
+            .join("release/hybrid-proxy");
+        std::fs::copy(&from, dir.join("hybrid-proxy"))
             .map_err(|e| format!("{}: {e}", from.display()))?;
     }
     Ok(())
@@ -288,7 +288,7 @@ fn build_proxy_binaries(root: &Path) -> Result<()> {
 /// `docker login` with the password from the environment, never on the command line.
 fn login(host: Option<&str>, registry: &str) -> Result<()> {
     let password = std::env::var(PASSWORD_ENV).map_err(|_| format!("{PASSWORD_ENV} is not set"))?;
-    let user = std::env::var("SOULSHALE_REGISTRY_USER").unwrap_or_else(|_| DEFAULT_USER.to_owned());
+    let user = std::env::var("HYBRID_REGISTRY_USER").unwrap_or_else(|_| DEFAULT_USER.to_owned());
     let mut child = docker(host)
         .args(["login", registry, "--username", &user, "--password-stdin"])
         .stdin(Stdio::piped())

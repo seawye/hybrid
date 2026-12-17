@@ -1,28 +1,28 @@
 <#
 .SYNOPSIS
-Signs soulshale.exe in the Windows archives of a release build, before it is published.
+Signs hybrid.exe in the Windows archives of a release build, before it is published.
 
 .DESCRIPTION
 The signing job of the release workflow runs this script on a Windows runner with the code
 signing certificate in Certum SimplySign (SimplySign Desktop, logged in). For every
-soulshale-*-windows-*.zip archive in -ArchiveDir it
+hybrid-*-windows-*.zip archive in -ArchiveDir it
 
-  1. signs soulshale.exe in the archive with signtool (SHA-256 file digest, RFC 3161
+  1. signs hybrid.exe in the archive with signtool (SHA-256 file digest, RFC 3161
      timestamp from Certum) and verifies the signature (signtool verify /pa),
   2. packs the archive again with the same layout and replaces the bare executable of the
-     archive (soulshale-*-windows-*.exe, named like the archive) with the signed soulshale.exe,
+     archive (hybrid-*-windows-*.exe, named like the archive) with the signed hybrid.exe,
 
 in place. Files of a published release are never replaced: signing happens only in the
 workflow, before the release, its checksums, attestations and signatures are made.
 
-An archive whose soulshale.exe already has a valid signature is left as it is (its bare
+An archive whose hybrid.exe already has a valid signature is left as it is (its bare
 executable is still replaced if that one is unsigned), so the script can run again after a
 failure.
 
 Steps and prerequisites: docs/development.md, "Signing the Windows build".
 
 .PARAMETER ArchiveDir
-A folder with soulshale-*-windows-*.zip archives (and their soulshale-*-windows-*.exe) to sign
+A folder with hybrid-*-windows-*.zip archives (and their hybrid-*-windows-*.exe) to sign
 in place.
 
 .PARAMETER CertificateSubject
@@ -60,7 +60,7 @@ param(
     [Parameter(Mandatory = $true, ParameterSetName = 'Thumbprint')]
     [string] $Thumbprint,
 
-    [string] $Repository = 'hthoene/soulshale',
+    [string] $Repository = 'seawye/hybrid',
 
     [string] $TimestampUrl = 'http://time.certum.pl',
 
@@ -159,19 +159,19 @@ Write-Host "               thumbprint $($certificate.Thumbprint), valid until $(
 # --- Unpack ----------------------------------------------------------------------------------
 
 if (-not $WorkDir) {
-    $WorkDir = Join-Path ([IO.Path]::GetTempPath()) 'soulshale-sign-local'
+    $WorkDir = Join-Path ([IO.Path]::GetTempPath()) 'hybrid-sign-local'
 }
 if (Test-Path -LiteralPath $WorkDir) { Remove-Item -LiteralPath $WorkDir -Recurse -Force }
 $unpack = Join-Path $WorkDir 'unpack'
 $out = Join-Path $WorkDir 'signed'
 New-Item -ItemType Directory -Path $unpack, $out -Force | Out-Null
 
-$zips = @(Get-ChildItem -LiteralPath $ArchiveDir -Filter 'soulshale-*-windows-*.zip')
-if ($zips.Count -eq 0) { Exit-WithFix "No soulshale-*-windows-*.zip in $ArchiveDir." 'Pass the folder holding the Windows zip archives.' }
+$zips = @(Get-ChildItem -LiteralPath $ArchiveDir -Filter 'hybrid-*-windows-*.zip')
+if ($zips.Count -eq 0) { Exit-WithFix "No hybrid-*-windows-*.zip in $ArchiveDir." 'Pass the folder holding the Windows zip archives.' }
 
 # --- Sign and pack ---------------------------------------------------------------------------
 
-# Puts the signed soulshale.exe of an archive under the name of its bare executable into $Out
+# Puts the signed hybrid.exe of an archive under the name of its bare executable into $Out
 # and returns its path.
 function Copy-SignedExe([string] $Exe, [string] $Bare, [string] $Out) {
     $signedExe = Join-Path $Out ([IO.Path]::GetFileName($Bare))
@@ -186,10 +186,10 @@ foreach ($zip in $zips) {
     Write-Step "Signing $($zip.Name)"
     $dir = Join-Path $unpack $zip.BaseName
     [IO.Compression.ZipFile]::ExtractToDirectory($zip.FullName, $dir)
-    # The layout of package.sh: one folder named like the archive holding soulshale.exe.
+    # The layout of package.sh: one folder named like the archive holding hybrid.exe.
     $roots = @(Get-ChildItem -LiteralPath $dir -Force)
     if ($roots.Count -ne 1 -or -not $roots[0].PSIsContainer) { throw "$($zip.Name): expected one top-level folder." }
-    $file = if ($zip.Name -like 'soulshale-embed-*') { 'soulshale.dll' } else { 'soulshale.exe' }
+    $file = if ($zip.Name -like 'hybrid-embed-*') { 'hybrid.dll' } else { 'hybrid.exe' }
     $exe = Join-Path $roots[0].FullName $file
     if (-not (Test-Path -LiteralPath $exe)) { throw "$($zip.Name): $($roots[0].Name)\$file not found." }
 
@@ -207,7 +207,7 @@ foreach ($zip in $zips) {
     for ($try = 1; ; $try++) {
         try {
             Invoke-Native $signtoolExe @('sign', '/sha1', $certificate.Thumbprint, '/fd', 'sha256',
-                '/tr', $TimestampUrl, '/td', 'sha256', '/d', 'Soulshale', '/du', "https://github.com/$Repository", $exe)
+                '/tr', $TimestampUrl, '/td', 'sha256', '/d', 'Hybrid', '/du', "https://github.com/$Repository", $exe)
             break
         } catch {
             if ($try -ge 4) { throw }

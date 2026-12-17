@@ -1,8 +1,8 @@
-Soulshale embedded server
+Hybrid embedded server
 
 Load the shared library once and keep it loaded until process exit.
-Get soulshale_embed_abi(1) and negotiate the server and connections tables
-described in soulshale_embed.h. Check the protocol before sending frames.
+Get hybrid_embed_abi(1) and negotiate the server and connections tables
+described in hybrid_embed.h. Check the protocol before sending frames.
 The host must obtain acceptance of the Minecraft EULA before starting.
 Give every server its own directory. A pinned server jar is optional.
 

@@ -1,4 +1,4 @@
-"""Starts soulshale.exe in a server folder, creates plot worlds with `/plotsquared setup` on its
+"""Starts hybrid.exe in a server folder, creates plot worlds with `/plotsquared setup` on its
 console, generates chunks in them, creates a world of the reentrancy test plugin and the worlds
 of its stress test when its jar is in plugins/ and stops the server. Fails (exit code 1) when
 the server ends on its own, a world does not load or its forced chunks are not generated, a JVM

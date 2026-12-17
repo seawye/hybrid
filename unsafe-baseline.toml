@@ -1,7 +1,7 @@
 # The `unsafe` keywords in the code of each crate (#915), checked by `cargo xtask lints`: a crate
 # may not gain any. After removing some, lower its count here in the same change; never raise it.
 # A crate not named here has none and forbids it (`#![forbid(unsafe_code)]`).
-"crates/soulshale" = 33
+"crates/hybrid" = 33
 # 51: + the function pointer type of hosting 1.2's hang report (`HangReportFn`), a C ABI
 # callback the host calls; like every callback type of the ABI it cannot be a safe `fn`.
 # 56: + the five function pointer types of slots 1.2's player data store (`PlayerData*Fn`).
@@ -9,42 +9,42 @@
 # 61: embedding entry, root functions and three callbacks.
 # 60: one shared immutable slice view and the population data callback.
 # 59: shared slice views and the location-aware permission callback.
-"crates/soulshale-abi" = 59
-"crates/soulshale-base" = 17
+"crates/hybrid-abi" = 59
+"crates/hybrid-base" = 17
 # Embedding FFI entry, shims, validated buffer access and callbacks.
-"crates/soulshale-embed" = 14
+"crates/hybrid-embed" = 14
 # 4: the levels a world lends to its command blocks while they run (`LentLevels`),
-# moved from soulshale-server with command execution.
-"crates/soulshale-command-exec" = 4
+# moved from hybrid-server with command execution.
+"crates/hybrid-command-exec" = 4
 # 15: + `pread`/`pwrite` of the WASI backend (positional file IO; std's WASI `FileExt` is
 # unstable).
 # 20: + the process inheritance (`process::inherit`) and the close-on-exec marks of a player
-# handover, moved from soulshale-base and soulshale-net.
+# handover, moved from hybrid-base and hybrid-net.
 # 52: + the fatal fault handlers and the library loading (`fault`, `dylib`), moved from
-# soulshale-plugin-host (which lost 28); the four more are the WASI backend's `Library` and
+# hybrid-plugin-host (which lost 28); the four more are the WASI backend's `Library` and
 # the symbol lookup every backend offers.
 # 80: + the WASI build's allocator (`wasi/alloc.rs`): a global allocator over the C library's
 # `malloc`, its intrusive free lists and the thread key that returns them when a thread ends.
 # 81: + the WASI build's `sbrk` (`wasi/brk.rs`), exported unmangled in place of the C library's.
 # 93: + the stack samples of the watchdog's hang report (`native/stack/linux.rs`): the
 # real-time signal handler, `tgkill`, the interrupted `ucontext` and the unwinder's C API.
-# 94: + the status events of the web shell's page (`wasi/browser.rs`, `soulshale_web.event`).
+# 94: + the status events of the web shell's page (`wasi/browser.rs`, `hybrid_web.event`).
 # 98: + the futex wait and wake of `thread::Event` and the two pointer steps of the lock-free
 # `thread::Inbox`: threads at the idle priority must never hold a lock a tick thread waits for
 # (priority inversion), and std offers neither a futex nor a lock-free list.
-"crates/soulshale-platform" = 98
+"crates/hybrid-platform" = 98
 # 125: + the SDK's player data store (`slots::player_data`): its five C callbacks and the
 # reads of the host's records and sinks in them.
-"crates/soulshale-plugin" = 125
-# 27: the plugin bridge's calls into the host's C views and buffers, moved from soulshale-server.
-"crates/soulshale-plugin-bridge" = 27
+"crates/hybrid-plugin" = 125
+# 27: the plugin bridge's calls into the host's C views and buffers, moved from hybrid-server.
+"crates/hybrid-plugin-bridge" = 27
 # 157: + the calls into a plugin's player data store and the push of its player list
 # (`player_data.rs`).
-"crates/soulshale-plugin-host" = 157
-"crates/soulshale-plugin-host/tests/plugins/conformance" = 21
-"crates/soulshale-proxy" = 3
-# 2: what stayed after the plugin bridge (27) moved to soulshale-plugin-bridge.
-"crates/soulshale-server" = 2
-"crates/soulshale-world" = 2
-"crates/soulshale-worldgen" = 2
+"crates/hybrid-plugin-host" = 157
+"crates/hybrid-plugin-host/tests/plugins/conformance" = 21
+"crates/hybrid-proxy" = 3
+# 2: what stayed after the plugin bridge (27) moved to hybrid-plugin-bridge.
+"crates/hybrid-server" = 2
+"crates/hybrid-world" = 2
+"crates/hybrid-worldgen" = 2
 "examples/service" = 6

@@ -29,14 +29,14 @@
     "bots": "tools/loadbot on the same machine over 127.0.0.1, on 2 CPUs (10,11) the server's profile leaves free (offline mode, no encryption)",
     "settings": "seed -578941029922802438, normal world, peaceful, view distance 10, simulation distance 10, offline mode, pause-when-empty off, a new world per scenario",
     "servers": {
-      "soulshale": "Soulshale dev , release-fast build, rule profile vanilla (game behaviour like Vanilla)",
-      "soulshale-paper": "the same Soulshale build with the rule profile balanced (faster than Vanilla without changes players notice: activation range, spawning and the like)",
+      "hybrid": "Hybrid dev , release-fast build, rule profile vanilla (game behaviour like Vanilla)",
+      "hybrid-paper": "the same Hybrid build with the rule profile balanced (faster than Vanilla without changes players notice: activation range, spawning and the like)",
       "paper": "Paper 26.3 build 262, default configuration (Paper's own optimisations on), Java 25, -Xms1G -Xmx6G",
       "vanilla": "Mojang's server.jar 26.3, Java 25, -Xms1G -Xmx6G",
       "velocity": "Velocity 4.3.1 build 45, Java 25, -Xms512M -Xmx2G, modern forwarding",
-      "soulshale-proxy": "soulshale-proxy from the same commit, modern forwarding"
+      "hybrid-proxy": "hybrid-proxy from the same commit, modern forwarding"
     },
-    "mspt": "Soulshale: every tick (tick log). Paper and Vanilla: `/tick query` every 5 s (P50/P95/P99/mean of the last 100 ticks), averaged over the window; max is the highest P99 window.",
+    "mspt": "Hybrid: every tick (tick log). Paper and Vanilla: `/tick query` every 5 s (P50/P95/P99/mean of the last 100 ticks), averaged over the window; max is the highest P99 window.",
     "noise": "±10 %"
   },
   "scenarios": {
@@ -77,7 +77,7 @@
           },
           "headline": 845.05
         },
-        "soulshale-paper": {
+        "hybrid-paper": {
           "version": "26.3",
           "protocol": 777,
           "cold_start_s": 0.617,
@@ -104,7 +104,7 @@
           },
           "headline": 57.62
         },
-        "soulshale": {
+        "hybrid": {
           "version": "26.3",
           "protocol": 777,
           "cold_start_s": 0.63,
@@ -191,7 +191,7 @@
           },
           "headline": null
         },
-        "soulshale-paper": {
+        "hybrid-paper": {
           "commands": 466,
           "mspt": {
             "source": "tick log",
@@ -225,7 +225,7 @@
           },
           "headline": 5.68
         },
-        "soulshale": {
+        "hybrid": {
           "commands": 466,
           "mspt": {
             "source": "tick log",
@@ -347,7 +347,7 @@
           },
           "headline": null
         },
-        "soulshale": {
+        "hybrid": {
           "commands": 505,
           "mspt": {
             "source": "tick log",
@@ -435,7 +435,7 @@
           },
           "headline": null
         },
-        "soulshale": {
+        "hybrid": {
           "commands": 2001,
           "mspt": {
             "source": "tick log",
@@ -523,7 +523,7 @@
           },
           "headline": null
         },
-        "soulshale": {
+        "hybrid": {
           "commands": 1025,
           "mspt": {
             "source": "tick log",
@@ -611,7 +611,7 @@
           },
           "headline": null
         },
-        "soulshale": {
+        "hybrid": {
           "commands": 6,
           "mspt": {
             "source": "tick log",
@@ -699,7 +699,7 @@
           },
           "headline": null
         },
-        "soulshale": {
+        "hybrid": {
           "commands": 204,
           "mspt": {
             "source": "tick log",
@@ -787,7 +787,7 @@
           },
           "headline": null
         },
-        "soulshale": {
+        "hybrid": {
           "commands": 30,
           "mspt": {
             "source": "tick log",
@@ -835,7 +835,7 @@
       "results": {
         "paper": {
           "status": "error",
-          "note": "\"ssh\" \"local\" \"soulshale-bench 'timed' 'paper' '600' '-' 'save-all' 'flush'\" failed: Traceback (most recent call last):",
+          "note": "\"ssh\" \"local\" \"hybrid-bench 'timed' 'paper' '600' '-' 'save-all' 'flush'\" failed: Traceback (most recent call last):",
           "limits": {
             "profile": "4c8g",
             "cpus": 4,
@@ -856,7 +856,7 @@
         },
         "vanilla": {
           "status": "error",
-          "note": "\"ssh\" \"local\" \"soulshale-bench 'timed' 'vanilla' '600' '-' 'save-all' 'flush'\" failed: Traceback (most recent call last):",
+          "note": "\"ssh\" \"local\" \"hybrid-bench 'timed' 'vanilla' '600' '-' 'save-all' 'flush'\" failed: Traceback (most recent call last):",
           "limits": {
             "profile": "4c8g",
             "cpus": 4,
@@ -875,7 +875,7 @@
           },
           "headline": null
         },
-        "soulshale": {
+        "hybrid": {
           "save_s": 0.654,
           "chunks_on_disk": 83666,
           "chunks_on_disk_per_save_s": 127929.66,
@@ -904,7 +904,7 @@
     },
     "pregen": {
       "title": "World pre-generation",
-      "what": "Generate the 101 × 101 chunks (10 201) around 0, 0 on 4 cores (Soulshale also on 1 and 2 threads), median of 3 runs. Soulshale: the chunk pipeline benchmark (`chunk_bench`: generation, light, storage, then loading the same chunks from disk). Paper: the Chunky plugin (radius 800, square) in the running server. Pumpkin has no pre-generation command (its chunk generation under load: Flying players).",
+      "what": "Generate the 101 × 101 chunks (10 201) around 0, 0 on 4 cores (Hybrid also on 1 and 2 threads), median of 3 runs. Hybrid: the chunk pipeline benchmark (`chunk_bench`: generation, light, storage, then loading the same chunks from disk). Paper: the Chunky plugin (radius 800, square) in the running server. Pumpkin has no pre-generation command (its chunk generation under load: Flying players).",
       "headline": {
         "label": "chunks generated per second",
         "unit": "chunks/s",
@@ -934,7 +934,7 @@
           },
           "headline": null
         },
-        "soulshale": {
+        "hybrid": {
           "method": "chunk_bench --radius 50 --threads 4 --pump --load",
           "chunks_per_s_by_threads": {
             "1": 111.8,
@@ -970,7 +970,7 @@
     },
     "proxy": {
       "title": "Proxy relay",
-      "what": "Players join through a proxy on 30900 into Soulshale on 30901 (modern forwarding) and walk randomly: cost of the proxy process.",
+      "what": "Players join through a proxy on 30900 into Hybrid on 30901 (modern forwarding) and walk randomly: cost of the proxy process.",
       "headline": {
         "label": "proxy CPU at 500 players",
         "unit": "%",
@@ -979,7 +979,7 @@
       "date": "20261127T202914Z",
       "commit": "5b96e7b75b36",
       "results": {
-        "soulshale-proxy": {
+        "hybrid-proxy": {
           "max_players_under_50ms": 0,
           "steps": [
             {
@@ -1200,7 +1200,7 @@
           },
           "headline": null
         },
-        "soulshale-paper": {
+        "hybrid-paper": {
           "max_players_under_50ms": 100,
           "steps": [
             {
@@ -1347,7 +1347,7 @@
           },
           "headline": 44.54
         },
-        "soulshale": {
+        "hybrid": {
           "max_players_under_50ms": 100,
           "steps": [
             {
@@ -1700,7 +1700,7 @@
           },
           "headline": null
         },
-        "soulshale-paper": {
+        "hybrid-paper": {
           "max_players_under_50ms": 0,
           "steps": [
             {
@@ -1816,7 +1816,7 @@
           },
           "headline": 500.73
         },
-        "soulshale": {
+        "hybrid": {
           "max_players_under_50ms": 0,
           "steps": [
             {
@@ -2055,7 +2055,7 @@
           },
           "headline": null
         },
-        "soulshale-paper": {
+        "hybrid-paper": {
           "max_players_under_50ms": 0,
           "steps": [
             {
@@ -2141,7 +2141,7 @@
           },
           "headline": null
         },
-        "soulshale": {
+        "hybrid": {
           "max_players_under_50ms": 0,
           "steps": [
             {
@@ -2240,7 +2240,7 @@
       "date": "20261127T202129Z",
       "commit": "5b96e7b75b36",
       "results": {
-        "soulshale": {
+        "hybrid": {
           "cpu_quota_percent": 100,
           "memory_limit_mib": 1024,
           "start_s": 5.681,
@@ -2414,7 +2414,7 @@
           },
           "headline": null
         },
-        "soulshale-paper": {
+        "hybrid-paper": {
           "max_players_under_50ms": 100,
           "steps": [
             {
@@ -2648,7 +2648,7 @@
           },
           "headline": 100
         },
-        "soulshale": {
+        "hybrid": {
           "max_players_under_50ms": 100,
           "steps": [
             {
@@ -2983,7 +2983,7 @@
           },
           "headline": null
         },
-        "soulshale-paper": {
+        "hybrid-paper": {
           "commands": 4005,
           "mspt": {
             "source": "tick log",
@@ -3017,7 +3017,7 @@
           },
           "headline": 18.46
         },
-        "soulshale": {
+        "hybrid": {
           "commands": 4005,
           "mspt": {
             "source": "tick log",
@@ -3139,7 +3139,7 @@
           },
           "headline": null
         },
-        "soulshale": {
+        "hybrid": {
           "commands": 4007,
           "mspt": {
             "source": "tick log",
@@ -3227,7 +3227,7 @@
           },
           "headline": null
         },
-        "soulshale": {
+        "hybrid": {
           "commands": 2195,
           "mspt": {
             "source": "tick log",
@@ -3315,7 +3315,7 @@
           },
           "headline": null
         },
-        "soulshale": {
+        "hybrid": {
           "commands": 1606,
           "mspt": {
             "source": "tick log",

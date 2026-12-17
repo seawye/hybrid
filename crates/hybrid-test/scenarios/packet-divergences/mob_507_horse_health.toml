@@ -1,0 +1,3 @@
+# Ticks whose packet stream differs from Vanilla's (hybrid-test packet_stream.rs).
+cause = "entity data, attributes and effects (other values or ticks)"
+ticks = "2"

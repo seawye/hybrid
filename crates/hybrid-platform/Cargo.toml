@@ -1,0 +1,80 @@
+[package]
+name = "hybrid-platform"
+description = "The platform layer of Hybrid: the one place that talks to the operating system (clock, threads, limits, files, network, process, libraries), with a backend per target."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords = ["minecraft", "server", "platform"]
+categories = ["os", "game-development"]
+
+[dependencies]
+# The system's random bytes (`random`).
+getrandom.workspace = true
+log.workspace = true
+# The socket types (`net`); on WASI the ones over the host's sockets (`--cfg tokio_unstable`).
+tokio = { workspace = true, features = ["net"] }
+
+[target.'cfg(unix)'.dependencies]
+# Thread priority, memory advice, the fatal signal handlers (`fault`).
+libc.workspace = true
+# The limit of open files, process CPU time, huge pages, the clock tick of `/proc`; free disk
+# space, descriptor flags and memory files (`process`).
+nix = { workspace = true, features = ["feature", "fs", "process", "resource", "time"] }
+
+[target.'cfg(any(unix, windows))'.dependencies]
+# Native plugins (`dylib`).
+libloading.workspace = true
+# The HTTP client (`http`).
+ureq.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Function names in stack samples (`stack`).
+rustc-demangle.workspace = true
+# `TCP_NOTSENT_LOWAT` of connections.
+socket2.workspace = true
+
+[target.'cfg(target_os = "wasi")'.dependencies]
+# Positional file IO (`pread`, `pwrite` of the WASI C library).
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# The memory limit of a job object, the figures of the process, the exception handlers
+# (`fault`).
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_IO",
+    "Win32_System_JobObjects",
+    "Win32_System_Kernel",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_ProcessStatus",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
+
+[features]
+embedding = []
+# The browser's host on WASI (the web shell): streams, name lookups and HTTP through its
+# imports. Ignored on other targets.
+browser = []
+# Tests only: `fs::faults` makes writes fail on purpose (a full disk). Never in a release build.
+fault-injection = []
+
+[dev-dependencies]
+# The harness of the facade benchmarks. Without a version, so `cargo publish` leaves it out.
+microbench.workspace = true
+
+[[bench]]
+name = "facades"
+harness = false
+
+[lints]
+workspace = true

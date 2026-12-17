@@ -1,3 +1,0 @@
-tick = 394
-cause = "Real-player session replay 30100/2026-12-01_20-19-35 (p1): while p1 swims up along a wall (horizontal collision at tick 392), Soulshale's player has 0.2 more exhaustion than Vanilla's at tick 394 (the cost of a sprint jump Vanilla does not count); not analysed. The mid-air lava damage of the same class (2026-11-29_09-06-15, 2026-12-12_20-56-24) was the missing way of the server's own step in the block effects, fixed"
-owner = "gameplay-developer (player exhaustion)"

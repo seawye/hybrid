@@ -1,0 +1,1008 @@
+//! Enchantment effects in combat (Vanilla `Enchantment` effect components and
+//! `EnchantmentHelper`), read from the `minecraft:enchantment` entries of the data packs, so
+//! data packs change and add them: `minecraft:damage`, `minecraft:knockback`,
+//! `minecraft:damage_protection`, `minecraft:armor_effectiveness`,
+//! `minecraft:smash_damage_per_fallen_block`, `minecraft:post_attack` (`ignite`,
+//! `apply_mob_effect`, `damage_entity`, `change_item_damage`),
+//! `minecraft:projectile_spawned` (`ignite`) and `minecraft:attributes`, and the ones of
+//! projectile weapons: `minecraft:crossbow_charge_time`, `minecraft:crossbow_charging_sounds`,
+//! `minecraft:projectile_count`, `minecraft:projectile_spread`, `minecraft:projectile_piercing`
+//! and `minecraft:ammo_use`.
+//!
+//! Requirements are the loot conditions enchantments use: `entity_properties`,
+//! `damage_source_properties`, `all_of`, `any_of`, `inverted`, `random_chance` and
+//! `match_tool` (by item only, for the item effects); other ones never hold.
+
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
+)]
+
+use serde_json::Value;
+use hybrid_base::random::RandomSource;
+pub use hybrid_item::item::slot_group_matches;
+
+use hybrid_item::item::EquipmentSlot;
+
+mod enchantments;
+pub use enchantments::slot_name;
+mod requirement;
+pub use requirement::*;
+
+use crate::predicate::{EntityFacts, EntityTags, SourceFacts};
+use hybrid_item::damage::DamageTypes;
+
+/// `LevelBasedValue`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LevelBased {
+    Constant(f32),
+    Linear {
+        base: f32,
+        per_level: f32,
+    },
+    Clamped {
+        value: Box<LevelBased>,
+        min: f32,
+        max: f32,
+    },
+    Fraction {
+        numerator: Box<LevelBased>,
+        denominator: Box<LevelBased>,
+    },
+    LevelsSquared {
+        added: f32,
+    },
+    Lookup {
+        values: Box<[f32]>,
+        fallback: Box<LevelBased>,
+    },
+    Exponent {
+        base: Box<LevelBased>,
+        power: Box<LevelBased>,
+    },
+}
+
+impl LevelBased {
+    /// Parses a level based value (a number is a constant).
+    pub fn parse(v: &Value) -> Option<LevelBased> {
+        let f = |v: &Value| v.as_f64().map(|x| x as f32);
+        if let Some(c) = f(v) {
+            return Some(LevelBased::Constant(c));
+        }
+        let o = v.as_object()?;
+        let sub = |k: &str| o.get(k).and_then(LevelBased::parse).map(Box::new);
+        Some(
+            match o.get("type")?.as_str()?.trim_start_matches("minecraft:") {
+                "linear" => LevelBased::Linear {
+                    base: f(o.get("base")?)?,
+                    per_level: f(o.get("per_level_above_first")?)?,
+                },
+                "clamped" => LevelBased::Clamped {
+                    value: sub("value")?,
+                    min: f(o.get("min")?)?,
+                    max: f(o.get("max")?)?,
+                },
+                "fraction" => LevelBased::Fraction {
+                    numerator: sub("numerator")?,
+                    denominator: sub("denominator")?,
+                },
+                "levels_squared" => LevelBased::LevelsSquared {
+                    added: f(o.get("added")?)?,
+                },
+                "lookup" => LevelBased::Lookup {
+                    values: o
+                        .get("values")?
+                        .as_array()?
+                        .iter()
+                        .map(f)
+                        .collect::<Option<Vec<_>>>()?
+                        .into(),
+                    fallback: sub("fallback")?,
+                },
+                "exponent" => LevelBased::Exponent {
+                    base: sub("base")?,
+                    power: sub("power")?,
+                },
+                _ => return None,
+            },
+        )
+    }
+
+    /// `calculate(level)`.
+    pub fn calculate(&self, level: i32) -> f32 {
+        let lf = level as f32;
+        match self {
+            LevelBased::Constant(c) => *c,
+            LevelBased::Linear { base, per_level } => base + per_level * (lf - 1.0),
+            LevelBased::Clamped { value, min, max } => value.calculate(level).clamp(*min, *max),
+            LevelBased::Fraction {
+                numerator,
+                denominator,
+            } => {
+                let d = denominator.calculate(level);
+                if d == 0.0 {
+                    0.0
+                } else {
+                    numerator.calculate(level) / d
+                }
+            }
+            LevelBased::LevelsSquared { added } => lf * lf + added,
+            LevelBased::Lookup { values, fallback } => usize::try_from(level - 1)
+                .ok()
+                .and_then(|i| values.get(i).copied())
+                .unwrap_or_else(|| fallback.calculate(level)),
+            LevelBased::Exponent { base, power } => hybrid_base::jmath::pow(
+                f64::from(base.calculate(level)),
+                f64::from(power.calculate(level)),
+            ) as f32,
+        }
+    }
+}
+
+/// `EnchantmentValueEffect`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ValueEffect {
+    Add(LevelBased),
+    Multiply(LevelBased),
+    Set(LevelBased),
+    RemoveBinomial(LevelBased),
+    /// `exponential` (`ScaleExponentially`): `value · base^exponent`.
+    Exponential {
+        base: LevelBased,
+        exponent: LevelBased,
+    },
+    AllOf(Vec<ValueEffect>),
+}
+
+impl ValueEffect {
+    fn parse(v: &Value) -> Option<ValueEffect> {
+        let o = v.as_object()?;
+        let lb = |k: &str| o.get(k).and_then(LevelBased::parse);
+        Some(
+            match o.get("type")?.as_str()?.trim_start_matches("minecraft:") {
+                "add" => ValueEffect::Add(lb("value")?),
+                "multiply" => ValueEffect::Multiply(lb("factor")?),
+                "set" => ValueEffect::Set(lb("value")?),
+                "remove_binomial" => ValueEffect::RemoveBinomial(lb("chance")?),
+                "exponential" => ValueEffect::Exponential {
+                    base: lb("base")?,
+                    exponent: lb("exponent")?,
+                },
+                "all_of" => ValueEffect::AllOf(
+                    o.get("effects")?
+                        .as_array()?
+                        .iter()
+                        .map(ValueEffect::parse)
+                        .collect::<Option<Vec<_>>>()?,
+                ),
+                _ => return None,
+            },
+        )
+    }
+
+    /// `process(level, random, value)`.
+    pub fn process(&self, level: i32, random: &mut dyn FloatRandom, value: f32) -> f32 {
+        match self {
+            ValueEffect::Add(v) => value + v.calculate(level),
+            ValueEffect::Multiply(v) => value * v.calculate(level),
+            ValueEffect::Set(v) => v.calculate(level),
+            ValueEffect::RemoveBinomial(chance) => {
+                remove_binomial(chance.calculate(level), random, value)
+            }
+            ValueEffect::Exponential { base, exponent } => {
+                // `(float) (inputValue * Math.pow(base, exponent))` in double.
+                let pow = hybrid_base::jmath::pow(
+                    f64::from(base.calculate(level)),
+                    f64::from(exponent.calculate(level)),
+                );
+
+                (f64::from(value) * pow) as f32
+            }
+            ValueEffect::AllOf(list) => list.iter().fold(value, |v, e| e.process(level, random, v)),
+        }
+    }
+}
+
+/// `RemoveBinomial.process(level, random, n)` with chance `p`: above 128 points (when both
+/// sides of the split are at least 20) one Gaussian draw, else one float draw per point that
+/// removes it below `p`.
+#[allow(
+    clippy::neg_cmp_op_on_partial_ord,
+    reason = "Java's negated comparison, which lets NaN through like Vanilla"
+)]
+pub fn remove_binomial(p: f32, random: &mut dyn FloatRandom, n: f32) -> f32 {
+    let mut drop: i32 = 0;
+    if !(n <= 128.0) && !(n * p < 20.0) && !(n * (1.0 - p) < 20.0) {
+        let miu = f64::from(n * p).floor();
+        let sigma = f64::from(n * p * (1.0 - p)).sqrt();
+        // `(int) Math.round(double)`, then `Math.clamp(long, 0, (int) n)`.
+        let rounded = (miu + random.next_gaussian() * sigma + 0.5).floor() as i64;
+        drop = rounded.clamp(0, i64::from(n as i32)) as i32;
+    } else {
+        let mut y = 0;
+        while (y as f32) < n {
+            if random.next_float() < p {
+                drop += 1;
+            }
+            y += 1;
+        }
+    }
+    n - drop as f32
+}
+
+/// The random numbers effects draw.
+pub trait FloatRandom {
+    fn next_float(&mut self) -> f32;
+    fn next_gaussian(&mut self) -> f64;
+}
+
+impl<R: RandomSource> FloatRandom for R {
+    #[inline]
+    fn next_float(&mut self) -> f32 {
+        RandomSource::next_float(self)
+    }
+    #[inline]
+    fn next_gaussian(&mut self) -> f64 {
+        RandomSource::next_gaussian(self)
+    }
+}
+
+/// A random that meets every chance condition (0 is below any chance) and draws nothing from
+/// the game's randoms: for values reported ahead of time, as the protection in the plugins'
+/// damage event.
+#[derive(Debug, Clone, Copy)]
+pub struct MetChances;
+
+impl FloatRandom for MetChances {
+    #[inline]
+    fn next_float(&mut self) -> f32 {
+        0.0
+    }
+    #[inline]
+    fn next_gaussian(&mut self) -> f64 {
+        0.0
+    }
+}
+
+/// Which entity of the context a requirement looks at (`LootContext.EntityTarget`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    This,
+    Attacker,
+    DirectAttacker,
+    AttackingPlayer,
+}
+
+impl Target {
+    fn parse(s: &str) -> Option<Target> {
+        Some(match s {
+            "this" => Target::This,
+            "attacker" => Target::Attacker,
+            "direct_attacker" => Target::DirectAttacker,
+            "attacking_player" => Target::AttackingPlayer,
+            _ => return None,
+        })
+    }
+}
+
+/// An effect with its requirements (`ConditionalEffect`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Conditional<T> {
+    pub effect: T,
+    pub requirements: Option<Requirement>,
+}
+
+/// `minecraft:post_attack` and `minecraft:projectile_spawned` entity effects the game runs.
+#[derive(Clone, Debug, PartialEq)]
+pub enum EntityEffect {
+    /// `ignite`: sets the affected entity on fire for the given seconds.
+    Ignite(LevelBased),
+    /// `apply_mob_effect`: one of the effects with a duration (seconds) and amplifier between
+    /// the bounds (Bane of Arthropods).
+    ApplyMobEffect {
+        effects: Vec<hybrid_item::effect::MobEffect>,
+        min_duration: LevelBased,
+        max_duration: LevelBased,
+        min_amplifier: LevelBased,
+        max_amplifier: LevelBased,
+    },
+    /// `damage_entity`: damage of a type between the bounds, caused by the enchanted item's
+    /// owner (Thorns).
+    DamageEntity {
+        damage_type: String,
+        min_damage: LevelBased,
+        max_damage: LevelBased,
+    },
+    /// `change_item_damage`: the enchanted item loses durability.
+    ChangeItemDamage(LevelBased),
+    /// `explode` with the trigger block interaction and no damage (Wind Burst): a wind burst
+    /// at the affected entity.
+    WindBurst {
+        radius: f32,
+        knockback: LevelBased,
+        sound: String,
+    },
+    /// `play_sound`: the sound of the enchantment level (the last one beyond the list), its
+    /// volume and pitch drawn from the entity's random.
+    PlaySound {
+        sounds: Vec<String>,
+        volume: super::world::FloatProvider,
+        pitch: super::world::FloatProvider,
+    },
+    /// `spawn_particles`.
+    SpawnParticles(Box<super::world::ParticleSpawn>),
+    /// The effects that change the world (`replace_block`, `replace_disk`,
+    /// `set_block_properties`, `run_function`, `summon_entity`, `explode`), run once the
+    /// level is at hand ([`super::world::EnchantAction`]).
+    World(Box<super::world::WorldEffect>),
+    /// `attribute` (location based effects only): a modifier while the effect is active.
+    Attribute(Box<LocationAttribute>),
+    /// `apply_exhaustion`: a player's food exhaustion grows.
+    ApplyExhaustion(LevelBased),
+    /// `apply_impulse`: a push along `direction` turned by the entity's look, scaled per
+    /// axis by `coordinate_scale` and by `magnitude` (Lunge).
+    ApplyImpulse {
+        direction: [f64; 3],
+        coordinate_scale: [f64; 3],
+        magnitude: LevelBased,
+    },
+    AllOf(Vec<EntityEffect>),
+    /// Definitions that are not understood (unknown types, unsupported parts).
+    Unsupported,
+}
+
+/// `EnchantmentAttributeEffect`: the modifier `id/<slot>` of an attribute.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LocationAttribute {
+    pub id: String,
+    pub attribute: &'static str,
+    pub amount: LevelBased,
+    /// `AttributeModifier.Operation` ordinal.
+    pub operation: u8,
+}
+
+impl EntityEffect {
+    fn parse(v: &Value) -> EntityEffect {
+        let Some(o) = v.as_object() else {
+            return EntityEffect::Unsupported;
+        };
+        match o
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim_start_matches("minecraft:")
+        {
+            "ignite" => o
+                .get("duration")
+                .and_then(LevelBased::parse)
+                .map_or(EntityEffect::Unsupported, EntityEffect::Ignite),
+            "apply_mob_effect" => Self::parse_apply_mob_effect(o),
+            "damage_entity" => {
+                let lb = |k: &str| o.get(k).and_then(LevelBased::parse);
+                match (
+                    o.get("damage_type").and_then(Value::as_str),
+                    lb("min_damage"),
+                    lb("max_damage"),
+                ) {
+                    (Some(t), Some(min_damage), Some(max_damage)) => EntityEffect::DamageEntity {
+                        damage_type: t.to_owned(),
+                        min_damage,
+                        max_damage,
+                    },
+                    _ => EntityEffect::Unsupported,
+                }
+            }
+            "change_item_damage" => o
+                .get("amount")
+                .and_then(LevelBased::parse)
+                .map_or(EntityEffect::Unsupported, EntityEffect::ChangeItemDamage),
+            "explode" => Self::parse_explode(o),
+            "play_sound" => Self::parse_play_sound(o),
+            "apply_exhaustion" => o
+                .get("amount")
+                .and_then(LevelBased::parse)
+                .map_or(EntityEffect::Unsupported, EntityEffect::ApplyExhaustion),
+            "apply_impulse" => Self::parse_apply_impulse(o),
+            "all_of" => EntityEffect::AllOf(
+                o.get("effects")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().map(EntityEffect::parse).collect())
+                    .unwrap_or_default(),
+            ),
+            "spawn_particles" => super::world::ParticleSpawn::parse(o)
+                .map_or(EntityEffect::Unsupported, |p| {
+                    EntityEffect::SpawnParticles(Box::new(p))
+                }),
+            "attribute" => Self::parse_attribute(o),
+            kind => super::world::WorldEffect::parse(kind, o)
+                .map_or(EntityEffect::Unsupported, |w| {
+                    EntityEffect::World(Box::new(w))
+                }),
+        }
+    }
+
+    fn parse_apply_mob_effect(o: &serde_json::Map<String, Value>) -> EntityEffect {
+        let names: Vec<&str> = match o.get("to_apply") {
+            Some(Value::String(s)) => vec![s.as_str()],
+            Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).collect(),
+            _ => Vec::new(),
+        };
+        let effects = names
+            .iter()
+            .filter_map(|n| hybrid_item::effect::MobEffect::by_name(n))
+            .collect();
+        let lb = |k: &str| o.get(k).and_then(LevelBased::parse);
+        match (
+            lb("min_duration"),
+            lb("max_duration"),
+            lb("min_amplifier"),
+            lb("max_amplifier"),
+        ) {
+            (Some(min_duration), Some(max_duration), Some(min_amplifier), Some(max_amplifier)) => {
+                EntityEffect::ApplyMobEffect {
+                    effects,
+                    min_duration,
+                    max_duration,
+                    min_amplifier,
+                    max_amplifier,
+                }
+            }
+            _ => EntityEffect::Unsupported,
+        }
+    }
+
+    fn parse_explode(o: &serde_json::Map<String, Value>) -> EntityEffect {
+        let trigger = o
+            .get("block_interaction")
+            .and_then(Value::as_str)
+            .is_some_and(|b| b == "trigger");
+        // The look of a wind charge burst (gusts, no block particles).
+        let wind_look = o.get("small_particle").and_then(|p| p.get("type"))
+            == Some(&Value::from("minecraft:gust_emitter_small"))
+            && o.get("large_particle").and_then(|p| p.get("type"))
+                == Some(&Value::from("minecraft:gust_emitter_large"))
+            && o.get("block_particles")
+                .is_none_or(|b| b.as_array().is_some_and(Vec::is_empty))
+            && o.get("offset").is_none()
+            && o.get("immune_blocks")
+                .is_none_or(|b| b.as_str() == Some("#minecraft:blocks_wind_charge_explosions"));
+        let harmless = o.get("attribute_to_user").is_none()
+            && o.get("damage_type").is_none()
+            && o.get("create_fire").is_none_or(|f| f == false);
+        match (
+            o.get("radius").and_then(LevelBased::parse),
+            o.get("knockback_multiplier").and_then(LevelBased::parse),
+            o.get("sound").and_then(Value::as_str),
+        ) {
+            (Some(radius), Some(knockback), Some(sound)) if trigger && harmless && wind_look => {
+                EntityEffect::WindBurst {
+                    radius: radius.calculate(1),
+                    knockback,
+                    sound: sound.to_owned(),
+                }
+            }
+            _ => super::world::WorldEffect::parse("explode", o)
+                .map_or(EntityEffect::Unsupported, |w| {
+                    EntityEffect::World(Box::new(w))
+                }),
+        }
+    }
+
+    fn parse_play_sound(o: &serde_json::Map<String, Value>) -> EntityEffect {
+        let f = |k: &str| o.get(k).map(super::world::FloatProvider::parse);
+        let sounds: Vec<String> = match o.get("sound") {
+            Some(Value::String(s)) => vec![s.clone()],
+            Some(Value::Array(a)) => a
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+            _ => Vec::new(),
+        };
+        let one = super::world::FloatProvider::Constant(1.0);
+        match (
+            f("volume").unwrap_or(Some(one.clone())),
+            f("pitch").unwrap_or(Some(one)),
+        ) {
+            (Some(volume), Some(pitch)) if !sounds.is_empty() => EntityEffect::PlaySound {
+                sounds,
+                volume,
+                pitch,
+            },
+            _ => EntityEffect::Unsupported,
+        }
+    }
+
+    fn parse_apply_impulse(o: &serde_json::Map<String, Value>) -> EntityEffect {
+        let vec3 = |k: &str| {
+            let a = o.get(k)?.as_array()?;
+            match a.as_slice() {
+                [x, y, z] => Some([x.as_f64()?, y.as_f64()?, z.as_f64()?]),
+                _ => None,
+            }
+        };
+        match (
+            vec3("direction"),
+            vec3("coordinate_scale"),
+            o.get("magnitude").and_then(LevelBased::parse),
+        ) {
+            (Some(direction), Some(coordinate_scale), Some(magnitude)) => {
+                EntityEffect::ApplyImpulse {
+                    direction,
+                    coordinate_scale,
+                    magnitude,
+                }
+            }
+            _ => EntityEffect::Unsupported,
+        }
+    }
+
+    fn parse_attribute(o: &serde_json::Map<String, Value>) -> EntityEffect {
+        let attribute = o.get("attribute").and_then(Value::as_str).and_then(|name| {
+            hybrid_data::entity::ATTRIBUTES
+                .iter()
+                .find(|a| hybrid_data::registry::is_identifier(a.name, name))
+                .map(|a| a.name)
+        });
+        let operation = o.get("operation").and_then(Value::as_str).and_then(|op| {
+            ["add_value", "add_multiplied_base", "add_multiplied_total"]
+                .iter()
+                .position(|x| *x == op)
+                .and_then(|i| u8::try_from(i).ok())
+        });
+        match (
+            o.get("id").and_then(Value::as_str),
+            attribute,
+            o.get("amount").and_then(LevelBased::parse),
+            operation,
+        ) {
+            (Some(id), Some(attribute), Some(amount), Some(operation)) => {
+                EntityEffect::Attribute(Box::new(LocationAttribute {
+                    id: hybrid_data::registry::qualify(id).into_owned(),
+                    attribute,
+                    amount,
+                    operation,
+                }))
+            }
+            _ => EntityEffect::Unsupported,
+        }
+    }
+
+    /// `PlaySoundEffect`'s sound for an enchantment level: the level's entry, the last one
+    /// beyond the list.
+    #[inline]
+    pub fn sound_of_level(sounds: &[String], level: i32) -> Option<&str> {
+        let i = usize::try_from(level.saturating_sub(1))
+            .unwrap_or(0)
+            .min(sounds.len().saturating_sub(1));
+        sounds.get(i).map(String::as_str)
+    }
+
+    /// The seconds the affected entity burns (the longest `ignite`), if any.
+    pub fn ignite_seconds(&self, level: i32) -> Option<f32> {
+        match self {
+            EntityEffect::Ignite(d) => Some(d.calculate(level)),
+            EntityEffect::AllOf(l) => l
+                .iter()
+                .filter_map(|e| e.ignite_seconds(level))
+                .reduce(f32::max),
+            _ => None,
+        }
+    }
+}
+
+/// Who is enchanted / affected by a post attack effect (`EnchantmentTarget`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Party {
+    Attacker,
+    DamagingEntity,
+    Victim,
+}
+
+impl Party {
+    fn parse(v: Option<&Value>) -> Option<Party> {
+        Some(match v?.as_str()? {
+            "attacker" => Party::Attacker,
+            "damaging_entity" => Party::DamagingEntity,
+            "victim" => Party::Victim,
+            _ => return None,
+        })
+    }
+}
+
+/// One `minecraft:post_attack` entry.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PostAttack {
+    pub enchanted: Party,
+    pub affected: Party,
+    pub effect: EntityEffect,
+    pub requirements: Option<Requirement>,
+}
+
+/// One `minecraft:equipment_drops` entry (`TargetedConditionalEffect.equipmentDropsCodec`:
+/// `enchanted` is the attacker or the victim, the affected party is always the victim).
+#[derive(Clone, Debug, PartialEq)]
+pub struct EquipmentDrop {
+    pub enchanted: Party,
+    pub effect: ValueEffect,
+    pub requirements: Option<Requirement>,
+}
+
+/// One `minecraft:attributes` entry.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AttributeEffect {
+    /// The modifier's id; the slot's name is appended (`idForSlot`).
+    pub id: String,
+    pub attribute: &'static str,
+    pub amount: LevelBased,
+    /// `AttributeModifier.Operation` ordinal.
+    pub operation: u8,
+}
+
+/// `CrossbowItem.ChargingSounds`: the sound ids of the loading stages.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ChargingSounds {
+    pub start: Option<String>,
+    pub mid: Option<String>,
+    pub end: Option<String>,
+}
+
+impl ChargingSounds {
+    fn parse(v: &Value) -> Option<ChargingSounds> {
+        let o = v.as_object()?;
+        let s = |k: &str| o.get(k).and_then(Value::as_str).map(str::to_owned);
+        Some(ChargingSounds {
+            start: s("start"),
+            mid: s("mid"),
+            end: s("end"),
+        })
+    }
+}
+
+/// The parsed combat effects of one enchantment.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Enchantment {
+    pub id: String,
+    /// `slots` as `EquipmentSlotGroup` ordinals.
+    pub slots: Vec<u8>,
+    pub damage: Vec<Conditional<ValueEffect>>,
+    pub knockback: Vec<Conditional<ValueEffect>>,
+    pub damage_protection: Vec<Conditional<ValueEffect>>,
+    /// `minecraft:damage_immunity` (Frost Walker against `#burn_from_stepping`).
+    pub damage_immunity: Vec<Conditional<()>>,
+    pub armor_effectiveness: Vec<Conditional<ValueEffect>>,
+    pub smash_damage_per_fallen_block: Vec<Conditional<ValueEffect>>,
+    pub post_attack: Vec<PostAttack>,
+    pub projectile_spawned: Vec<Conditional<EntityEffect>>,
+    pub attributes: Vec<AttributeEffect>,
+    /// `minecraft:crossbow_charge_time` (one effect without requirements).
+    pub crossbow_charge_time: Option<ValueEffect>,
+    /// `minecraft:crossbow_charging_sounds`, one entry per level.
+    pub crossbow_charging_sounds: Vec<ChargingSounds>,
+    pub projectile_count: Vec<Conditional<ValueEffect>>,
+    pub projectile_spread: Vec<Conditional<ValueEffect>>,
+    pub projectile_piercing: Vec<Conditional<ValueEffect>>,
+    pub ammo_use: Vec<Conditional<ValueEffect>>,
+    /// `minecraft:item_damage` (Unbreaking).
+    pub item_damage: Vec<Conditional<ValueEffect>>,
+    /// `minecraft:trident_spin_attack_strength` (Riptide).
+    pub trident_spin_attack_strength: Option<ValueEffect>,
+    /// `minecraft:trident_sound`, one sound per level.
+    pub trident_sound: Vec<String>,
+    /// `minecraft:trident_return_acceleration` (Loyalty).
+    pub trident_return_acceleration: Vec<Conditional<ValueEffect>>,
+    /// `minecraft:fishing_time_reduction` (Lure).
+    pub fishing_time_reduction: Vec<Conditional<ValueEffect>>,
+    /// `minecraft:fishing_luck_bonus` (Luck of the Sea).
+    pub fishing_luck_bonus: Vec<Conditional<ValueEffect>>,
+    /// `minecraft:hit_block` (Channeling on lightning rods).
+    pub hit_block: Vec<Conditional<EntityEffect>>,
+    /// `minecraft:post_piercing_attack` (Lunge).
+    pub post_piercing_attack: Vec<Conditional<EntityEffect>>,
+    pub block_experience: Vec<Conditional<ValueEffect>>,
+    /// `minecraft:mob_experience` (no Vanilla enchantment has it; data packs can add it).
+    pub mob_experience: Vec<Conditional<ValueEffect>>,
+    /// `minecraft:equipment_drops` (Looting).
+    pub equipment_drops: Vec<EquipmentDrop>,
+    /// `minecraft:prevent_armor_change` (Curse of Binding).
+    pub prevent_armor_change: bool,
+    /// `minecraft:prevent_equipment_drop` (Curse of Vanishing).
+    pub prevent_equipment_drop: bool,
+    /// `minecraft:tick` (Soul Speed's particles and sound).
+    pub tick: Vec<Conditional<EntityEffect>>,
+    /// `minecraft:location_changed` (Frost Walker, Soul Speed).
+    pub location_changed: Vec<Conditional<EntityEffect>>,
+}
+
+/// `EquipmentSlotGroup` names in ordinal order.
+const SLOT_GROUPS: [&str; 11] = [
+    "any", "mainhand", "offhand", "hand", "feet", "legs", "chest", "head", "armor", "body",
+    "saddle",
+];
+
+fn conditionals<T>(v: Option<&Value>, parse: impl Fn(&Value) -> Option<T>) -> Vec<Conditional<T>> {
+    v.and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            Some(Conditional {
+                effect: parse(e.get("effect")?)?,
+                requirements: e.get("requirements").map(Requirement::parse),
+            })
+        })
+        .collect()
+}
+
+impl Enchantment {
+    /// Parses an enchantment definition.
+    pub fn parse(id: &str, v: &Value) -> Enchantment {
+        let slots = match v.get("slots") {
+            Some(Value::String(s)) => vec![s.as_str()],
+            Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).collect(),
+            _ => Vec::new(),
+        }
+        .into_iter()
+        .filter_map(|s| SLOT_GROUPS.iter().position(|g| *g == s))
+        .filter_map(|i| u8::try_from(i).ok())
+        .collect();
+        let empty = Value::Null;
+        let effects = v.get("effects").unwrap_or(&empty);
+        let get = |k: &str| effects.get(k);
+        let values = |k: &str| conditionals(get(k), ValueEffect::parse);
+        let post_attack = get("minecraft:post_attack")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|e| {
+                Some(PostAttack {
+                    enchanted: Party::parse(e.get("enchanted"))?,
+                    affected: Party::parse(e.get("affected"))?,
+                    effect: EntityEffect::parse(e.get("effect")?),
+                    requirements: e.get("requirements").map(Requirement::parse),
+                })
+            })
+            .collect();
+        let equipment_drops = get("minecraft:equipment_drops")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|e| {
+                Some(EquipmentDrop {
+                    enchanted: Party::parse(e.get("enchanted"))
+                        .filter(|p| *p != Party::DamagingEntity)?,
+                    effect: ValueEffect::parse(e.get("effect")?)?,
+                    requirements: e.get("requirements").map(Requirement::parse),
+                })
+            })
+            .collect();
+        let attributes = get("minecraft:attributes")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|e| {
+                let name = e.get("attribute")?.as_str()?;
+                let attribute = hybrid_data::entity::ATTRIBUTES
+                    .iter()
+                    .find(|a| a.name == name)?
+                    .name;
+                let op = e.get("operation")?.as_str()?;
+                let operation = ["add_value", "add_multiplied_base", "add_multiplied_total"]
+                    .iter()
+                    .position(|x| *x == op)?;
+                Some(AttributeEffect {
+                    id: e.get("id")?.as_str()?.to_owned(),
+                    attribute,
+                    amount: LevelBased::parse(e.get("amount")?)?,
+                    operation: u8::try_from(operation).ok()?,
+                })
+            })
+            .collect();
+        Enchantment {
+            id: id.to_owned(),
+            slots,
+            damage: values("minecraft:damage"),
+            knockback: values("minecraft:knockback"),
+            damage_protection: values("minecraft:damage_protection"),
+            damage_immunity: conditionals(get("minecraft:damage_immunity"), |_| Some(())),
+            armor_effectiveness: values("minecraft:armor_effectiveness"),
+            smash_damage_per_fallen_block: values("minecraft:smash_damage_per_fallen_block"),
+            post_attack,
+            projectile_spawned: conditionals(get("minecraft:projectile_spawned"), |e| {
+                Some(EntityEffect::parse(e))
+            }),
+            attributes,
+            crossbow_charge_time: get("minecraft:crossbow_charge_time")
+                .and_then(ValueEffect::parse),
+            crossbow_charging_sounds: get("minecraft:crossbow_charging_sounds")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(ChargingSounds::parse).collect())
+                .unwrap_or_default(),
+            projectile_count: values("minecraft:projectile_count"),
+            projectile_spread: values("minecraft:projectile_spread"),
+            projectile_piercing: values("minecraft:projectile_piercing"),
+            ammo_use: values("minecraft:ammo_use"),
+            item_damage: values("minecraft:item_damage"),
+            trident_spin_attack_strength: get("minecraft:trident_spin_attack_strength")
+                .and_then(ValueEffect::parse),
+            trident_sound: get("minecraft:trident_sound")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            trident_return_acceleration: values("minecraft:trident_return_acceleration"),
+            fishing_time_reduction: values("minecraft:fishing_time_reduction"),
+            fishing_luck_bonus: values("minecraft:fishing_luck_bonus"),
+            hit_block: conditionals(get("minecraft:hit_block"), |e| Some(EntityEffect::parse(e))),
+            post_piercing_attack: conditionals(get("minecraft:post_piercing_attack"), |e| {
+                Some(EntityEffect::parse(e))
+            }),
+            block_experience: values("minecraft:block_experience"),
+            mob_experience: values("minecraft:mob_experience"),
+            equipment_drops,
+            prevent_armor_change: get("minecraft:prevent_armor_change").is_some(),
+            prevent_equipment_drop: get("minecraft:prevent_equipment_drop").is_some(),
+            tick: conditionals(get("minecraft:tick"), |e| Some(EntityEffect::parse(e))),
+            location_changed: conditionals(get("minecraft:location_changed"), |e| {
+                Some(EntityEffect::parse(e))
+            }),
+        }
+    }
+
+    /// Whether the enchantment works in an equipment slot (`matchingSlot`).
+    #[inline]
+    pub fn works_in(&self, slot: EquipmentSlot) -> bool {
+        self.slots.iter().any(|&g| slot_group_matches(g, slot))
+    }
+}
+
+/// The entities and damage of one enchantment evaluation (`Enchantment.damageContext`).
+pub struct EnchantContext<'a> {
+    pub types: &'a DamageTypes,
+    pub tags: &'a dyn EntityTags,
+    /// The victim (`this`).
+    pub this: Option<EntityFacts>,
+    pub attacker: Option<EntityFacts>,
+    pub direct_attacker: Option<EntityFacts>,
+    pub attacking_player: Option<EntityFacts>,
+    pub source: Option<SourceFacts>,
+    /// `weather_check`: the level rains / thunders.
+    pub raining: bool,
+    pub thundering: bool,
+    /// `location_check`: the block at the origin and whether it sees the sky.
+    pub location: Option<(hybrid_data::block::BlockState, bool)>,
+    /// `enchantment_active` of the location based effects.
+    pub enchantment_active: Option<bool>,
+    /// `block_state`: the hit block of `hit_block`.
+    pub block_state: Option<hybrid_data::block::BlockState>,
+}
+
+impl std::fmt::Debug for EnchantContext<'_> {
+    #[inline]
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EnchantContext")
+            .field("this", &self.this)
+            .field("source", &self.source)
+            .finish_non_exhaustive()
+    }
+}
+
+/// All enchantments of the data packs by registry id.
+#[derive(Clone, Debug, Default)]
+pub struct Enchantments {
+    pub list: Vec<Enchantment>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct NoTags;
+    impl EntityTags for NoTags {
+        fn entity_in_tag(&self, _: hybrid_data::entity::EntityTypeId, t: &str) -> bool {
+            t == "minecraft:sensitive_to_smite"
+        }
+    }
+
+    #[test]
+    fn level_based_values() {
+        let v: Value = serde_json::json!({"type": "minecraft:fraction",
+            "numerator": {"type": "minecraft:linear", "base": 1.0, "per_level_above_first": 1.0},
+            "denominator": {"type": "minecraft:linear", "base": 2.0, "per_level_above_first": 1.0}});
+        let lb = LevelBased::parse(&v).expect("parses");
+        assert!((lb.calculate(3) - 0.75).abs() < 1e-6);
+        let lin = LevelBased::Linear {
+            base: 1.0,
+            per_level: 0.5,
+        };
+        assert!((lin.calculate(5) - 3.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn smite_only_hits_undead() {
+        let data: Option<&crate::GameData> = None;
+        let json = serde_json::json!({"slots": ["mainhand"], "effects": {"minecraft:damage": [{
+            "effect": {"type": "minecraft:add", "value": {"type": "minecraft:linear", "base": 2.5, "per_level_above_first": 2.5}},
+            "requirements": {"type": "minecraft:entity_properties", "entity": "this",
+                "predicate": {"minecraft:entity_type": "#minecraft:sensitive_to_smite"}}}]}});
+        let e = Enchantment::parse("minecraft:smite", &json);
+        let types = DamageTypes::built_in();
+        let cx = EnchantContext {
+            types: &types,
+            tags: &NoTags,
+            this: Some(EntityFacts {
+                kind: Some(hybrid_data::entity::ids::ZOMBIE),
+                ..EntityFacts::default()
+            }),
+            attacker: None,
+            direct_attacker: None,
+            attacking_player: None,
+            source: None,
+            raining: false,
+            thundering: false,
+            location: None,
+            enchantment_active: None,
+            block_state: None,
+        };
+        let mut r = hybrid_base::random::LegacyRandom::new(1);
+        let c = &e.damage[0];
+        assert!(
+            c.requirements
+                .as_ref()
+                .is_some_and(|q| q.test(data, &cx, 2, &mut r))
+        );
+        assert!((c.effect.process(2, &mut r, 7.0) - 12.0).abs() < 1e-6);
+    }
+}
+
+#[cfg(test)]
+mod value_tests {
+    use super::*;
+
+    /// `ScaleExponentially.process`: 10 · 2^3 = 80 (I4-11 of #272).
+    #[test]
+    fn world_effects_parse() {
+        fn unsupported(e: &EntityEffect) -> bool {
+            match e {
+                EntityEffect::AllOf(l) => l.iter().any(unsupported),
+                EntityEffect::Unsupported => true,
+                _ => false,
+            }
+        }
+        let dir = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../hybrid-test/datapacks/enchant_effects/data/hybrid_test/enchantment/"
+        );
+        for name in ["blast", "stomp", "pulse", "shatter"] {
+            let text = hybrid_platform::fs::read_to_string(format!("{dir}{name}.json"))
+                .unwrap_or_default();
+            let json: Value = serde_json::from_str(&text).unwrap_or_default();
+            let e = Enchantment::parse(name, &json);
+            let effects: Vec<&EntityEffect> = e
+                .post_attack
+                .iter()
+                .map(|p| &p.effect)
+                .chain(e.tick.iter().map(|c| &c.effect))
+                .chain(e.location_changed.iter().map(|c| &c.effect))
+                .chain(e.hit_block.iter().map(|c| &c.effect))
+                .collect();
+            assert!(!effects.is_empty(), "{name}");
+            assert!(
+                !effects.iter().any(|e| unsupported(e)),
+                "{name}: {effects:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn exponential_value_effect() {
+        let e = serde_json::json!({"type": "minecraft:exponential", "base": 2.0, "exponent": 3.0});
+        let parsed = ValueEffect::parse(&e).expect("exponential");
+        let mut r = hybrid_base::random::LegacyRandom::new(0);
+        assert!((parsed.process(1, &mut r, 10.0) - 80.0).abs() < 1e-6);
+    }
+}

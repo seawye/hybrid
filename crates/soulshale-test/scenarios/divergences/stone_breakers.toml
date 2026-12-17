@@ -1,3 +1,0 @@
-tick = 0
-cause = "after loading the upgraded 1.15.2 world: the zombie villager at -20.26 15 12.52 is not seeded by the load contract in the Vanilla recording: its random is the 6th `ParityHooks.uniqueSeed()` plus 6 draws, where Soulshale seeds it with its UUID xor game time 0 as the contract says (#1113). Most likely it is a legacy chunk entity of the 1.15.2 chunk (`SerializableChunkData.postLoadChunk`, not a deferred `EntityStorage` load) created before `ParityHooks.seedLoads()`; fix in the recorder"
-owner = "game-systems-developer #1113 (recorder)"

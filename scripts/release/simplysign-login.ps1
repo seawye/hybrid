@@ -52,7 +52,7 @@ Add-Type @'
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
-public static class SoulshaleWindows {
+public static class HybridWindows {
     public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc proc, IntPtr lParam);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
@@ -83,13 +83,13 @@ public static class SoulshaleWindows {
 
 $shell = New-Object -ComObject WScript.Shell
 
-function Get-AppWindow { @([SoulshaleWindows]::Of([uint32] $script:app.Id)) }
+function Get-AppWindow { @([HybridWindows]::Of([uint32] $script:app.Id)) }
 
 function Select-AppWindow([IntPtr] $Handle) {
     for ($i = 0; $i -lt 10; $i++) {
-        [void] [SoulshaleWindows]::SetForegroundWindow($Handle)
+        [void] [HybridWindows]::SetForegroundWindow($Handle)
         Start-Sleep -Milliseconds 300
-        if ([SoulshaleWindows]::GetForegroundWindow() -eq $Handle) { return }
+        if ([HybridWindows]::GetForegroundWindow() -eq $Handle) { return }
     }
     Write-Host '::warning::Could not bring the SimplySign window to the foreground.'
 }

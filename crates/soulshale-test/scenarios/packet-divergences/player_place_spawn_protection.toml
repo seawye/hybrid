@@ -1,3 +1,0 @@
-# Ticks whose packet stream differs from Vanilla's (soulshale-test packet_stream.rs).
-cause = "advancement and recipe updates (recipes unlocked by inventory_changed come with the advancement processing after the players' tick, Vanilla unlocks them in the slot listener before the slot update)"
-ticks = "1"

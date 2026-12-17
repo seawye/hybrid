@@ -20,7 +20,7 @@ pub(crate) enum Data {
     Player,
     Seed,
     Plugin,
-    /// Not a Soulshale server with the base's plugin: no plugin check.
+    /// Not a Hybrid server with the base's plugin: no plugin check.
     Skip,
 }
 
@@ -327,10 +327,10 @@ pub(crate) fn all() -> Vec<Scenario> {
     let mut v = vec![
         // Config files deleted.
         edit(
-            "del-soulshale-toml",
+            "del-hybrid-toml",
             "config",
-            "delete soulshale.toml",
-            |s| del(s, "soulshale.toml"),
+            "delete hybrid.toml",
+            |s| del(s, "hybrid.toml"),
             OK,
         ),
         edit(
@@ -505,10 +505,10 @@ pub(crate) fn all() -> Vec<Scenario> {
             },
         ),
         edit(
-            "del-soulshale-dir",
+            "del-hybrid-dir",
             "world",
-            "delete world/soulshale/ (own-format metadata)",
-            |s| del(s, "world/soulshale"),
+            "delete world/hybrid/ (own-format metadata)",
+            |s| del(s, "world/hybrid"),
             OK,
         ),
         edit(
@@ -537,10 +537,10 @@ pub(crate) fn all() -> Vec<Scenario> {
         edit(
             "leftover-tmp",
             "world",
-            "leftover *.tmp files (soulshale.toml.tmp, level.dat.tmp, ...)",
+            "leftover *.tmp files (hybrid.toml.tmp, level.dat.tmp, ...)",
             |s| {
                 for f in [
-                    "soulshale.toml.tmp",
+                    "hybrid.toml.tmp",
                     "server.properties.tmp",
                     "world/level.dat.tmp",
                     "ops.json.tmp",
@@ -620,27 +620,27 @@ pub(crate) fn all() -> Vec<Scenario> {
         edit(
             "invalid-toml",
             "corrupt",
-            "soulshale.toml is no valid TOML",
-            |s| append_text(s, "soulshale.toml", "\nthis is [[ not toml\n"),
+            "hybrid.toml is no valid TOML",
+            |s| append_text(s, "hybrid.toml", "\nthis is [[ not toml\n"),
             Expect {
                 start: Start::Either,
-                log: &["soulshale.toml"],
+                log: &["hybrid.toml"],
                 ..OK
             },
         ),
         edit(
             "wrong-type-toml",
             "corrupt",
-            "soulshale.toml: a value of the wrong type",
+            "hybrid.toml: a value of the wrong type",
             |s| {
-                let p = s.join("soulshale.toml");
+                let p = s.join("hybrid.toml");
                 let text = crate::read(&p)?;
                 let text = text.replacen(
                     "[performance.autosave]\n",
                     "[performance.autosave]\ninterval = \"often\"\n",
                     1,
                 );
-                write_damaged(s, "soulshale.toml", text.as_bytes())
+                write_damaged(s, "hybrid.toml", text.as_bytes())
             },
             Expect {
                 start: Start::Either,
@@ -651,8 +651,8 @@ pub(crate) fn all() -> Vec<Scenario> {
         edit(
             "unknown-key-toml",
             "corrupt",
-            "soulshale.toml: an unknown key",
-            |s| append_text(s, "soulshale.toml", "\nrobustness-unknown-key = 1\n"),
+            "hybrid.toml: an unknown key",
+            |s| append_text(s, "hybrid.toml", "\nrobustness-unknown-key = 1\n"),
             starts_logged(&["robustness-unknown-key"]),
         ),
         edit(
@@ -732,10 +732,10 @@ pub(crate) fn all() -> Vec<Scenario> {
         ),
         // Permissions.
         edit(
-            "ro-soulshale-toml",
+            "ro-hybrid-toml",
             "readonly",
-            "soulshale.toml read-only",
-            |s| chmod(s, "soulshale.toml", 0o444),
+            "hybrid.toml read-only",
+            |s| chmod(s, "hybrid.toml", 0o444),
             OK,
         ),
         edit(

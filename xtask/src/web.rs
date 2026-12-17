@@ -1,4 +1,4 @@
-//! `cargo xtask web`: builds the web shell (`soulshale-web` for `wasm32-wasip1-threads` and
+//! `cargo xtask web`: builds the web shell (`hybrid-web` for `wasm32-wasip1-threads` and
 //! its JavaScript host) into `target/web/`, serves it locally with the headers its threads need,
 //! and runs the host's smoke test under Node, if asked several times with a fresh world each,
 //! or in a headless Chrome/Chromium (`--smoke-browser`) with the tab's own file system (OPFS).
@@ -75,7 +75,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
     if let Some(folder) = smoke {
         smoke_runs(
             root,
-            &out.join("soulshale-web.wasm"),
+            &out.join("hybrid-web.wasm"),
             Path::new(folder),
             runs,
         )?;
@@ -106,7 +106,7 @@ fn smoke_runs(root: &Path, wasm: &Path, folder: &Path, runs: u32) -> Result<()> 
             again.clone()
         };
         let status = Command::new("node")
-            .arg(root.join("crates/soulshale-web/web/test/smoke.mjs"))
+            .arg(root.join("crates/hybrid-web/web/test/smoke.mjs"))
             .arg(wasm)
             .arg(&dir)
             .status()
@@ -158,7 +158,7 @@ pub(crate) fn build(root: &Path) -> Result<PathBuf> {
     let status = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned()))
         .current_dir(root)
         .args(["build", "--locked", "--profile", "web", "--target", TARGET])
-        .args(["-p", "soulshale-web"])
+        .args(["-p", "hybrid-web"])
         .env("CC_wasm32_wasip1_threads", sdk.join("bin/clang"))
         .env("AR_wasm32_wasip1_threads", sdk.join("bin/llvm-ar"))
         .env(
@@ -174,9 +174,9 @@ pub(crate) fn build(root: &Path) -> Result<PathBuf> {
         std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
     let out = target.join("web");
     std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
-    let module = target.join(TARGET).join("web/soulshale-web.wasm");
-    copy(&module, &out.join("soulshale-web.wasm"))?;
-    let host = root.join("crates/soulshale-web/web");
+    let module = target.join(TARGET).join("web/hybrid-web.wasm");
+    copy(&module, &out.join("hybrid-web.wasm"))?;
+    let host = root.join("crates/hybrid-web/web");
     for name in HOST_FILES {
         copy(&host.join(name), &out.join(name))?;
     }
@@ -248,7 +248,7 @@ fn smoke_browser(root: &Path, out: &Path, chrome: Option<&str>) -> Result<()> {
     std::fs::create_dir_all(&test).map_err(|e| format!("{}: {e}", test.display()))?;
     for name in ["smoke.html", "smoke-browser.js"] {
         copy(
-            &root.join("crates/soulshale-web/web/test").join(name),
+            &root.join("crates/hybrid-web/web/test").join(name),
             &test.join(name),
         )?;
     }

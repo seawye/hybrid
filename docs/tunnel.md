@@ -7,7 +7,7 @@ without any router setup: the server connects **outward** to a relay, and friend
 address the relay gives it.
 
 ```
-friend ──▶ relay (<name>.tunnel.soulshale.org) ◀── your server at home
+friend ──▶ relay (<name>.localhost) ◀── your server at home
 ```
 
 ## Turn it on
@@ -15,22 +15,22 @@ friend ──▶ relay (<name>.tunnel.soulshale.org) ◀── your server at ho
 In game (operator, level 4) or in the console:
 
 ```
-/soulshale tunnel on
+/hybrid tunnel on
 ```
 
-After a moment `/soulshale tunnel` shows the address, for example
-`brave-otter-2741.tunnel.soulshale.org`. Click it to copy it, and give it to your friends: they add
+After a moment `/hybrid tunnel` shows the address, for example
+`brave-otter-2741.localhost`. Click it to copy it, and give it to your friends: they add
 it as a server address in Minecraft, like any other server. The address stays the same across
 restarts.
 
 | Command | What |
 |---|---|
-| `/soulshale tunnel` (`status`) | Whether the tunnel is on, the address (a click copies it), the relay, and why it waits or was refused. |
-| `/soulshale tunnel on` | Connects to the relay; also after every restart until it is turned off. |
-| `/soulshale tunnel off` | Disconnects. Players who joined through the tunnel are disconnected. |
-| `/soulshale tunnel name <name>` | An own name: friends join `<name>.tunnel.soulshale.org`. 3 to 32 characters, `a-z`, `0-9` and `-`. The name belongs to your server as long as it comes online now and then; if another server has it, or the relay does not allow it (offensive or impersonating names, or a relay that gives generated names only), the status says so. `/soulshale tunnel name` alone goes back to the name the relay generated. |
+| `/hybrid tunnel` (`status`) | Whether the tunnel is on, the address (a click copies it), the relay, and why it waits or was refused. |
+| `/hybrid tunnel on` | Connects to the relay; also after every restart until it is turned off. |
+| `/hybrid tunnel off` | Disconnects. Players who joined through the tunnel are disconnected. |
+| `/hybrid tunnel name <name>` | An own name: friends join `<name>.localhost`. 3 to 32 characters, `a-z`, `0-9` and `-`. The name belongs to your server as long as it comes online now and then; if another server has it, or the relay does not allow it (offensive or impersonating names, or a relay that gives generated names only), the status says so. `/hybrid tunnel name` alone goes back to the name the relay generated. |
 
-The commands change `tunnel.enabled` and `tunnel.name` in `soulshale.toml`; `/soulshale config`
+The commands change `tunnel.enabled` and `tunnel.name` in `hybrid.toml`; `/hybrid config`
 shows them as well.
 
 ## How it works and what it costs
@@ -54,7 +54,7 @@ A public relay may ask once, before the first tunnel, that a person confirms the
 Cloudflare Turnstile check), so it cannot be misused by automated servers. No account is
 needed:
 
-- The console and `/soulshale tunnel` show a link (`https://<relay>/captcha?t=...`). Open it in
+- The console and `/hybrid tunnel` show a link (`https://<relay>/captcha?t=...`). Open it in
   any browser, on any device, and solve the check. The server tries again every few seconds
   and connects by itself as soon as it is done.
 - The relay then gives the server a pass, kept in `tunnel.pass` in the server folder and
@@ -65,16 +65,16 @@ needed:
   skips it while the server still has a valid pass.
 
 The relay gives every server a readable generated name (`brave-otter-2741`); a relay may also
-turn own names off, then `/soulshale tunnel` says so and offers to go back to the generated name.
+turn own names off, then `/hybrid tunnel` says so and offers to go back to the generated name.
 
 ## Several relays
 
 The relay address may stand for several relays, for example one in Europe and one in America.
 The server then asks each of them how long the way is and how busy it is, connects to the best
 one with room, and moves to the next one by itself when its relay is down or full. The address
-your friends use stays the same on every relay. `/soulshale tunnel` shows which relay the server
+your friends use stays the same on every relay. `/hybrid tunnel` shows which relay the server
 uses and how many milliseconds away it is. To keep the server on one relay, put its id into
-`soulshale.toml`:
+`hybrid.toml`:
 
 ```toml
 [tunnel]
@@ -89,5 +89,5 @@ were, saved like after any rejoin. These transfers are let in also with `accepts
 off. When no other relay has room, the server stays where it is. Players on Minecraft before
 1.20.5 cannot be transferred and join again by themselves.
 
-The default relay is the default public relay of the Soulshale project. Players on a server
+The default relay is the default public relay of the Hybrid project. Players on a server
 that is also reachable directly (port forwarding, a hosting provider) do not need the tunnel.

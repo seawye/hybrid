@@ -5,16 +5,16 @@ name: Release
 # "Releases"). Pre-release versions become GitHub pre-releases. A manual run is a dry run: it
 # builds and uploads the archives as workflow artifacts and publishes nothing. The Docker Hub
 # image and the proxy image are built from the same Linux binaries (job docker, as OCI archives;
-# pushed by job publish on a tag). On a tag, soulshale.exe is code-signed before the
-# release is published (in the zip and as the bare soulshale-<version>-mc<mc>-windows-<arch>.exe;
-# every platform also gets its bare binary next to its archive, Linux also its bare soulshale-gnu
-# as soulshale-<version>-mc<mc>-linux-<arch>-gnu for plugins) when the release-signing environment holds the signing secrets
+# pushed by job publish on a tag). On a tag, hybrid.exe is code-signed before the
+# release is published (in the zip and as the bare hybrid-<version>-mc<mc>-windows-<arch>.exe;
+# every platform also gets its bare binary next to its archive, Linux also its bare hybrid-gnu
+# as hybrid-<version>-mc<mc>-linux-<arch>-gnu for plugins) when the release-signing environment holds the signing secrets
 # (docs/development.md, "Signing the Windows build"); without them it is published unsigned.
 # A tag also gets build provenance attestations of every release file and a keyless Sigstore
 # signature of SHA256SUMS (SHA256SUMS.sigstore.json) and of the Docker image. Next to the
-# per-platform files, soulshale-<version>-mc<mc>.jar starts the right one of them with `java -jar` (job jar; also one
-# jar per platform, soulshale-<version>-mc<mc>-<os>-<arch>.jar). The web bundle (the server in a
-# browser tab) comes as soulshale-<version>-mc<mc>-web.tar.gz with its manifest (job web).
+# per-platform files, hybrid-<version>-mc<mc>.jar starts the right one of them with `java -jar` (job jar; also one
+# jar per platform, hybrid-<version>-mc<mc>-<os>-<arch>.jar). The web bundle (the server in a
+# browser tab) comes as hybrid-<version>-mc<mc>-web.tar.gz with its manifest (job web).
 #
 # Only a pushed v* tag publishes, signs or pushes (meta's output `publish`); a manual run is a dry
 # run on any ref, also on a tag. Everything public (Docker tags, attestations and signatures, the
@@ -75,7 +75,7 @@ jobs:
         run: scripts/release/meta.sh ${TAG:+"$TAG"} | tee -a "$GITHUB_OUTPUT"
 
   # The Vanilla data of every pinned version, extracted from Mojang's server jars (#213) once per
-  # run and handed to every build as an artifact (SOULSHALE_DATA_DIR, checked against the pins
+  # run and handed to every build as an artifact (HYBRID_DATA_DIR, checked against the pins
   # by the build): builds that each fetched the jars, a JDK and ASM at the same moment ran into
   # rate limits. Not restored from a cache in a publishing run: a restored entry is trusted
   # unchecked, so the release extracts its data itself. A dry run shares the entry of the CI
@@ -92,8 +92,8 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: needs.meta.outputs.publish != 'true'
         with:
-          path: ~/.cache/soulshale/vanilla-data
-          key: vanilla-data-v2-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', '!tools/extractor/src/**/golden/**', 'crates/soulshale-datagen/src/cache.rs', 'crates/soulshale-datagen/src/vanilla.rs', 'crates/soulshale-datagen/src/normalize.rs', 'crates/soulshale-datagen/src/keep.rs') }}
+          path: ~/.cache/hybrid/vanilla-data
+          key: vanilla-data-v2-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', '!tools/extractor/src/**/golden/**', 'crates/hybrid-datagen/src/cache.rs', 'crates/hybrid-datagen/src/vanilla.rs', 'crates/hybrid-datagen/src/normalize.rs', 'crates/hybrid-datagen/src/keep.rs') }}
           restore-keys: vanilla-data-v2-
       # xtask through sccache, like the CI workflow builds it: the export starts without
       # compiling it first.
@@ -123,8 +123,8 @@ jobs:
   # the other; `package` packs them. 64-bit Linux: static musl binaries (jemalloc on x86_64, mimalloc on aarch64), linked with
   # cargo-zigbuild, so they run on any distribution, each on a runner of its own architecture (the
   # aarch64 cross builds on x86_64 took 26 to over 45 minutes); x86_64 also the x86-64-v3 build (AVX2),
-  # which the baseline binary starts on CPUs that have it (crates/soulshale/src/cpu.rs); plus
-  # soulshale-gnu (glibc 2.28), which loads plugins (crates/soulshale/src/runtime.rs). Every binary
+  # which the baseline binary starts on CPUs that have it (crates/hybrid/src/cpu.rs); plus
+  # hybrid-gnu (glibc 2.28), which loads plugins (crates/hybrid/src/runtime.rs). Every binary
   # of a platform embeds the third-party licences of all of that platform's targets (`licences`).
   # i686 uses one glibc binary on Linux and one MSVC executable on Windows, both without plugin bundles.
   # The jobs of the binaries that load plugins (`plugins`) also build the libraries of the
@@ -140,24 +140,24 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: linux, arch: i686, file: soulshale, runner: ubuntu-latest, target: i686-unknown-linux-gnu, glibc: ".2.28", features: release-allocator, zig: true, smoke: true, licences: i686-unknown-linux-gnu }
-          - { os: windows, arch: i686, file: soulshale.exe, runner: windows-latest, target: i686-pc-windows-msvc, smoke: true, licences: i686-pc-windows-msvc }
-          - { os: linux, arch: x86_64, file: soulshale, runner: ubuntu-latest, target: x86_64-unknown-linux-musl, zig: true, smoke: true, licences: x86_64-unknown-linux-musl x86_64-unknown-linux-gnu }
-          - { os: linux, arch: x86_64, file: soulshale-x86-64-v3, runner: ubuntu-latest, target: x86_64-unknown-linux-musl, zig: true, rustflags: -C target-cpu=x86-64-v3, licences: x86_64-unknown-linux-musl x86_64-unknown-linux-gnu }
-          - { os: linux, arch: x86_64, file: soulshale-gnu, runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, glibc: ".2.28", features: release-allocator, zig: true, smoke: true, plugins: true, licences: x86_64-unknown-linux-musl x86_64-unknown-linux-gnu }
-          - { os: linux, arch: aarch64, file: soulshale, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, zig: true, smoke: true, licences: aarch64-unknown-linux-musl aarch64-unknown-linux-gnu }
-          - { os: linux, arch: aarch64, file: soulshale-gnu, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, glibc: ".2.28", features: release-allocator, zig: true, smoke: true, plugins: true, licences: aarch64-unknown-linux-musl aarch64-unknown-linux-gnu }
+          - { os: linux, arch: i686, file: hybrid, runner: ubuntu-latest, target: i686-unknown-linux-gnu, glibc: ".2.28", features: release-allocator, zig: true, smoke: true, licences: i686-unknown-linux-gnu }
+          - { os: windows, arch: i686, file: hybrid.exe, runner: windows-latest, target: i686-pc-windows-msvc, smoke: true, licences: i686-pc-windows-msvc }
+          - { os: linux, arch: x86_64, file: hybrid, runner: ubuntu-latest, target: x86_64-unknown-linux-musl, zig: true, smoke: true, licences: x86_64-unknown-linux-musl x86_64-unknown-linux-gnu }
+          - { os: linux, arch: x86_64, file: hybrid-x86-64-v3, runner: ubuntu-latest, target: x86_64-unknown-linux-musl, zig: true, rustflags: -C target-cpu=x86-64-v3, licences: x86_64-unknown-linux-musl x86_64-unknown-linux-gnu }
+          - { os: linux, arch: x86_64, file: hybrid-gnu, runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, glibc: ".2.28", features: release-allocator, zig: true, smoke: true, plugins: true, licences: x86_64-unknown-linux-musl x86_64-unknown-linux-gnu }
+          - { os: linux, arch: aarch64, file: hybrid, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, zig: true, smoke: true, licences: aarch64-unknown-linux-musl aarch64-unknown-linux-gnu }
+          - { os: linux, arch: aarch64, file: hybrid-gnu, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, glibc: ".2.28", features: release-allocator, zig: true, smoke: true, plugins: true, licences: aarch64-unknown-linux-musl aarch64-unknown-linux-gnu }
           # The static proxy binaries, only for the proxy image (artifacts proxy-linux-<arch>).
-          - { os: linux, arch: x86_64, file: soulshale-proxy, package: soulshale-proxy, runner: ubuntu-latest, target: x86_64-unknown-linux-musl, zig: true, smoke: true, licences: x86_64-unknown-linux-musl }
-          - { os: linux, arch: aarch64, file: soulshale-proxy, package: soulshale-proxy, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, zig: true, smoke: true, licences: aarch64-unknown-linux-musl }
-          - { os: linux, arch: x86_64, file: libsoulshale.so, package: soulshale-embed, runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, glibc: ".2.28", zig: true, smoke: true, licences: x86_64-unknown-linux-gnu }
-          - { os: linux, arch: aarch64, file: libsoulshale.so, package: soulshale-embed, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, glibc: ".2.28", zig: true, smoke: true, licences: aarch64-unknown-linux-gnu }
-          - { os: windows, arch: x86_64, file: soulshale.dll, package: soulshale-embed, runner: windows-latest, target: x86_64-pc-windows-msvc, smoke: true, licences: x86_64-pc-windows-msvc }
-          - { os: macos, arch: aarch64, file: libsoulshale.dylib, package: soulshale-embed, runner: macos-latest, target: aarch64-apple-darwin, smoke: true, licences: aarch64-apple-darwin x86_64-apple-darwin }
-          - { os: macos, arch: x86_64, file: libsoulshale.dylib, package: soulshale-embed, runner: macos-latest, target: x86_64-apple-darwin, licences: aarch64-apple-darwin x86_64-apple-darwin }
-          - { os: windows, arch: x86_64, file: soulshale.exe, runner: windows-latest, target: x86_64-pc-windows-msvc, smoke: true, plugins: true, licences: x86_64-pc-windows-msvc }
-          - { os: macos, arch: aarch64, file: soulshale, runner: macos-latest, target: aarch64-apple-darwin, smoke: true, plugins: true, licences: aarch64-apple-darwin }
-          - { os: macos, arch: x86_64, file: soulshale, runner: macos-latest, target: x86_64-apple-darwin, plugins: true, licences: x86_64-apple-darwin }
+          - { os: linux, arch: x86_64, file: hybrid-proxy, package: hybrid-proxy, runner: ubuntu-latest, target: x86_64-unknown-linux-musl, zig: true, smoke: true, licences: x86_64-unknown-linux-musl }
+          - { os: linux, arch: aarch64, file: hybrid-proxy, package: hybrid-proxy, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, zig: true, smoke: true, licences: aarch64-unknown-linux-musl }
+          - { os: linux, arch: x86_64, file: libhybrid.so, package: hybrid-embed, runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, glibc: ".2.28", zig: true, smoke: true, licences: x86_64-unknown-linux-gnu }
+          - { os: linux, arch: aarch64, file: libhybrid.so, package: hybrid-embed, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, glibc: ".2.28", zig: true, smoke: true, licences: aarch64-unknown-linux-gnu }
+          - { os: windows, arch: x86_64, file: hybrid.dll, package: hybrid-embed, runner: windows-latest, target: x86_64-pc-windows-msvc, smoke: true, licences: x86_64-pc-windows-msvc }
+          - { os: macos, arch: aarch64, file: libhybrid.dylib, package: hybrid-embed, runner: macos-latest, target: aarch64-apple-darwin, smoke: true, licences: aarch64-apple-darwin x86_64-apple-darwin }
+          - { os: macos, arch: x86_64, file: libhybrid.dylib, package: hybrid-embed, runner: macos-latest, target: x86_64-apple-darwin, licences: aarch64-apple-darwin x86_64-apple-darwin }
+          - { os: windows, arch: x86_64, file: hybrid.exe, runner: windows-latest, target: x86_64-pc-windows-msvc, smoke: true, plugins: true, licences: x86_64-pc-windows-msvc }
+          - { os: macos, arch: aarch64, file: hybrid, runner: macos-latest, target: aarch64-apple-darwin, smoke: true, plugins: true, licences: aarch64-apple-darwin }
+          - { os: macos, arch: x86_64, file: hybrid, runner: macos-latest, target: x86_64-apple-darwin, plugins: true, licences: x86_64-apple-darwin }
     defaults:
       run:
         shell: bash
@@ -239,7 +239,7 @@ jobs:
             "$env:ProgramFiles\NASM" >> $env:GITHUB_PATH
           }
       # The third-party licences of the platform's targets: into the archive and embedded in the
-      # binaries (crates/soulshale/build.rs). Fails on a dependency without an allowed licence.
+      # binaries (crates/hybrid/build.rs). Fails on a dependency without an allowed licence.
       - name: Third-party licences
         run: |
           file="$PWD/target/THIRD-PARTY-LICENSES"
@@ -247,12 +247,12 @@ jobs:
           if [[ "${{ runner.os }}" == Windows ]]; then file="$(cygpath -m "$file")" python=python; fi
           targets=()
           for target in ${{ matrix.licences }}; do targets+=(--target "$target"); done
-          "$python" scripts/release/third-party-licenses.py --crate "${{ matrix.package || 'soulshale' }}" \
+          "$python" scripts/release/third-party-licenses.py --crate "${{ matrix.package || 'hybrid' }}" \
               "${targets[@]}" --output "$file"
-          echo "SOULSHALE_THIRD_PARTY_LICENSES=$file" >> "$GITHUB_ENV"
+          echo "HYBRID_THIRD_PARTY_LICENSES=$file" >> "$GITHUB_ENV"
       - name: Build
         env:
-          SOULSHALE_DATA_DIR: ${{ runner.temp }}/vanilla-data
+          HYBRID_DATA_DIR: ${{ runner.temp }}/vanilla-data
           EXTRA_RUSTFLAGS: ${{ matrix.rustflags }}
         run: |
           build=build
@@ -261,25 +261,25 @@ jobs:
           [[ -n "${{ matrix.features }}" ]] && features=(--features "${{ matrix.features }}")
           # Only when set: an empty RUSTFLAGS would still replace the target's rustflags.
           [[ -n "$EXTRA_RUSTFLAGS" ]] && export RUSTFLAGS="$EXTRA_RUSTFLAGS"
-          exe="${{ matrix.package || 'soulshale' }}"
+          exe="${{ matrix.package || 'hybrid' }}"
           cargo "$build" --release --locked -p "$exe" ${features[@]+"${features[@]}"} \
               --target "${{ matrix.target }}${{ matrix.glibc }}"
-          [[ "${{ matrix.os }}" == windows ]] && exe=soulshale.exe
+          [[ "${{ matrix.os }}" == windows ]] && exe=hybrid.exe
           mkdir -p bin
-          if [[ "${{ matrix.package }}" == soulshale-embed ]]; then
+          if [[ "${{ matrix.package }}" == hybrid-embed ]]; then
             exe="${{ matrix.file }}"
             if [[ "${{ matrix.os }}" == windows ]]; then
-              cp "target/${{ matrix.target }}/release/soulshale.dll.lib" bin/soulshale.lib
+              cp "target/${{ matrix.target }}/release/hybrid.dll.lib" bin/hybrid.lib
             fi
           fi
           cp "target/${{ matrix.target }}/release/$exe" "bin/${{ matrix.file }}"
-          cp "$SOULSHALE_THIRD_PARTY_LICENSES" bin/THIRD-PARTY-LICENSES
+          cp "$HYBRID_THIRD_PARTY_LICENSES" bin/THIRD-PARTY-LICENSES
       # The native binaries must at least start, with the licences embedded: the notices and the
       # generated third-party list (the proxy embeds none: they come next to it).
       - name: Smoke test
         if: matrix.smoke
         run: |
-          if [[ "${{ matrix.package }}" == soulshale-embed ]]; then
+          if [[ "${{ matrix.package }}" == hybrid-embed ]]; then
             [[ "${{ matrix.os }}" == windows ]] && export CC=clang
             scripts/release/embed-smoke.sh "bin/${{ matrix.file }}"
             exit 0
@@ -293,7 +293,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           # proxy-*: not part of the archives (package) and the size checks (size), which take bin-*.
-          name: ${{ matrix.package == 'soulshale-embed' && format('embed-{0}-{1}', matrix.os, matrix.arch) || matrix.package && format('proxy-{0}-{1}', matrix.os, matrix.arch) || format('bin-{0}-{1}-{2}', matrix.os, matrix.arch, matrix.file) }}
+          name: ${{ matrix.package == 'hybrid-embed' && format('embed-{0}-{1}', matrix.os, matrix.arch) || matrix.package && format('proxy-{0}-{1}', matrix.os, matrix.arch) || format('bin-{0}-{1}-{2}', matrix.os, matrix.arch, matrix.file) }}
           path: bin/*
           if-no-files-found: error
       # The first-party plugins (plugins/<name>) for this target, as their packages want them:
@@ -307,12 +307,12 @@ jobs:
           [[ "${{ matrix.zig }}" == true ]] && build=zigbuild
           [[ -n "$EXTRA_RUSTFLAGS" ]] && export RUSTFLAGS="$EXTRA_RUSTFLAGS"
           for name in trim voice tablist distant; do
-            cargo "$build" --release --locked -p "soulshale-$name" \
+            cargo "$build" --release --locked -p "hybrid-$name" \
                 --target "${{ matrix.target }}${{ matrix.glibc }}"
             case "${{ matrix.os }}" in
-              windows) lib="soulshale_$name.dll" ;;
-              macos) lib="libsoulshale_$name.dylib" ;;
-              *) lib="libsoulshale_$name.so" ;;
+              windows) lib="hybrid_$name.dll" ;;
+              macos) lib="libhybrid_$name.dylib" ;;
+              *) lib="libhybrid_$name.so" ;;
             esac
             mkdir -p "plugins-out/$name/native/${{ matrix.target }}"
             cp "target/${{ matrix.target }}/release/$lib" "plugins-out/$name/native/${{ matrix.target }}/"
@@ -329,7 +329,7 @@ jobs:
   # every system: plugin.toml,
   # LICENSE, NOTICE, THIRD-PARTY-LICENSES and each platform's library in native/<target>/ of a
   # zip, released as
-  # soulshale-<version>-mc<mc>-<name>.soul. Not in the archives: a server loads them only from
+  # hybrid-<version>-mc<mc>-<name>.hyb. Not in the archives: a server loads them only from
   # plugins/.
   plugins:
     name: First-party plugins
@@ -358,24 +358,24 @@ jobs:
                 aarch64-apple-darwin x86_64-apple-darwin; do
               ls "$out/native/$target/"* > /dev/null
             done
-            cp "plugins/soulshale-$name/plugin.toml" LICENSE NOTICE "$out/"
-            scripts/release/third-party-licenses.py --crate "soulshale-$name" \
+            cp "plugins/hybrid-$name/plugin.toml" LICENSE NOTICE "$out/"
+            scripts/release/third-party-licenses.py --crate "hybrid-$name" \
                 --target x86_64-unknown-linux-gnu --target aarch64-unknown-linux-gnu \
                 --target x86_64-pc-windows-msvc --target aarch64-apple-darwin \
                 --target x86_64-apple-darwin --output "$out/THIRD-PARTY-LICENSES"
-            (cd "$out" && zip -X -r -9 "../../dist/$NAME-$name.soul" .)
-            unzip -l "dist/$NAME-$name.soul"
+            (cd "$out" && zip -X -r -9 "../../dist/$NAME-$name.hyb" .)
+            unzip -l "dist/$NAME-$name.hyb"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: first-party-plugins
-          path: dist/*.soul
+          path: dist/*.hyb
           if-no-files-found: error
 
   # The web bundle (the server in a browser tab, docs/browser.md): the web shell's module and
   # runtime with manifest.json (version, commit, SHA-256 of every file), LICENSE, NOTICE and the
   # module's THIRD-PARTY-LICENSES (`cargo xtask web-bundle`), released as
-  # soulshale-<version>-mc<mc>-web.tar.gz and its manifest soulshale-<version>-mc<mc>-web.json.
+  # hybrid-<version>-mc<mc>-web.tar.gz and its manifest hybrid-<version>-mc<mc>-web.json.
   # Beside the platform builds; only publish waits for it.
   web:
     name: Web bundle
@@ -411,7 +411,7 @@ jobs:
           echo "WASI_SDK_PATH=$RUNNER_TEMP/$WASI_SDK" >> "$GITHUB_ENV"
       - name: Build the web bundle
         env:
-          SOULSHALE_DATA_DIR: ${{ runner.temp }}/vanilla-data
+          HYBRID_DATA_DIR: ${{ runner.temp }}/vanilla-data
           NAME: ${{ needs.meta.outputs.name }}
         run: |
           cargo xtask web-bundle "$RUNNER_TEMP/web"
@@ -438,13 +438,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: linux, arch: i686, main: soulshale }
-          - { os: windows, arch: i686, main: soulshale.exe }
-          - { os: linux, arch: x86_64, main: soulshale }
-          - { os: linux, arch: aarch64, main: soulshale }
-          - { os: windows, arch: x86_64, main: soulshale.exe }
-          - { os: macos, arch: aarch64, main: soulshale }
-          - { os: macos, arch: x86_64, main: soulshale }
+          - { os: linux, arch: i686, main: hybrid }
+          - { os: windows, arch: i686, main: hybrid.exe }
+          - { os: linux, arch: x86_64, main: hybrid }
+          - { os: linux, arch: aarch64, main: hybrid }
+          - { os: windows, arch: x86_64, main: hybrid.exe }
+          - { os: macos, arch: aarch64, main: hybrid }
+          - { os: macos, arch: x86_64, main: hybrid }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -466,16 +466,16 @@ jobs:
         run: |
           arch="${{ matrix.arch }}"
           case "${{ matrix.os }}" in
-            windows) lib=soulshale.dll ;;
-            linux) lib=libsoulshale.so ;;
+            windows) lib=hybrid.dll ;;
+            linux) lib=libhybrid.so ;;
             macos)
-              lib=libsoulshale.dylib
+              lib=libhybrid.dylib
               cmp library/THIRD-PARTY-LICENSES intel/THIRD-PARTY-LICENSES
               lipo -create "library/$lib" "intel/$lib" -output universal
               mv universal "library/$lib"
               arch=universal ;;
           esac
-          SOULSHALE_THIRD_PARTY_LICENSES=library/THIRD-PARTY-LICENSES scripts/release/package.sh \
+          HYBRID_THIRD_PARTY_LICENSES=library/THIRD-PARTY-LICENSES scripts/release/package.sh \
               --library "library/$lib" "${{ matrix.os }}" "$arch" dist
       - name: Package
         env:
@@ -497,12 +497,12 @@ jobs:
             file="${dir#bin/bin-"$PLATFORM"-}"
             [[ "$file" != "$MAIN_FILE" ]] && extra+=("$dir/$file")
           done
-          SOULSHALE_THIRD_PARTY_LICENSES="$main/THIRD-PARTY-LICENSES" scripts/release/package.sh \
+          HYBRID_THIRD_PARTY_LICENSES="$main/THIRD-PARTY-LICENSES" scripts/release/package.sh \
               "$main/$MAIN_FILE" ${{ matrix.os }} ${{ matrix.arch }} dist ${extra[@]+"${extra[@]}"}
           ls -l dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: soulshale-${{ matrix.os }}-${{ matrix.arch }}
+          name: hybrid-${{ matrix.os }}-${{ matrix.arch }}
           path: dist/*
           if-no-files-found: error
 
@@ -530,8 +530,8 @@ jobs:
           done
 
   # The Docker Hub images (linux/amd64, linux/arm64) from the Linux binaries of `build`
-  # (Dockerfile, BINARY=prebuilt): the server image <user>/soulshale and the proxy image
-  # <user>/soulshale-proxy (target proxy), with the same tags, checked like docker.yml's dry run.
+  # (Dockerfile, BINARY=prebuilt): the server image <user>/hybrid and the proxy image
+  # <user>/hybrid-proxy (target proxy), with the same tags, checked like docker.yml's dry run.
   # This job pushes nothing: it keeps both platforms of an image as one OCI archive (artifact
   # docker-<image>), and job publish pushes it byte for byte once everything else is made
   # (scripts/release/docker-publish.sh). Docker tags cannot hold the `+` of
@@ -550,7 +550,7 @@ jobs:
     environment: ${{ needs.meta.outputs.publish == 'true' && 'docker-hub' || '' }}
     env:
       LOGIN: ${{ needs.meta.outputs.publish == 'true' && secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
-      IMAGE_NAME: ${{ matrix.image == 'proxy' && 'soulshale-proxy' || 'soulshale' }}
+      IMAGE_NAME: ${{ matrix.image == 'proxy' && 'hybrid-proxy' || 'hybrid' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -566,7 +566,7 @@ jobs:
             dest="target/docker-proxy/${pair%%:*}" src="bin/proxy-linux-${pair#*:}"
             mkdir -p "$dest/licenses"
             cp "$src/THIRD-PARTY-LICENSES" "$dest/licenses/"
-            install -m 755 "$src/soulshale-proxy" "$dest/soulshale-proxy"
+            install -m 755 "$src/hybrid-proxy" "$dest/hybrid-proxy"
           done
           find target/docker-proxy -type f | sort
       - name: Binaries for the image
@@ -575,7 +575,7 @@ jobs:
           for pair in amd64:x86_64 arm64:aarch64; do
             dest="target/docker/${pair%%:*}" arch="${pair#*:}"
             mkdir -p "$dest/licenses"
-            cp "bin/bin-linux-$arch-soulshale/THIRD-PARTY-LICENSES" "$dest/licenses/"
+            cp "bin/bin-linux-$arch-hybrid/THIRD-PARTY-LICENSES" "$dest/licenses/"
             for dir in bin/bin-linux-"$arch"-*; do
               file="${dir#bin/bin-linux-"$arch"-}"
               cmp "$dest/licenses/THIRD-PARTY-LICENSES" "$dir/THIRD-PARTY-LICENSES"
@@ -677,7 +677,7 @@ jobs:
         run: |
           $present = @($env:HAS_USER, $env:HAS_TOTP | Where-Object { $_ -eq 'true' }).Count
           if ($present -eq 0) {
-            Write-Host "::notice::No signing secrets in the release-signing environment: soulshale.exe is published unsigned."
+            Write-Host "::notice::No signing secrets in the release-signing environment: hybrid.exe is published unsigned."
             "enabled=false" >> $env:GITHUB_OUTPUT
           } elseif ($present -eq 1) {
             Write-Host "::error::Only one of CERTUM_SIMPLYSIGN_USER and CERTUM_TOTP_URI is set in the release-signing environment; set both (or neither for an unsigned release)."
@@ -693,12 +693,12 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: steps.secrets.outputs.enabled == 'true'
         with:
-          name: soulshale-windows-x86_64
+          name: hybrid-windows-x86_64
           path: dist
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: steps.secrets.outputs.enabled == 'true'
         with:
-          name: soulshale-windows-i686
+          name: hybrid-windows-i686
           path: dist
       - name: Install SimplySign Desktop
         if: steps.secrets.outputs.enabled == 'true'
@@ -729,14 +729,14 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.secrets.outputs.enabled == 'true'
         with:
-          name: soulshale-windows-x86_64
+          name: hybrid-windows-x86_64
           path: dist/*-windows-x86_64.*
           if-no-files-found: error
           overwrite: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.secrets.outputs.enabled == 'true'
         with:
-          name: soulshale-windows-i686
+          name: hybrid-windows-i686
           path: dist/*-windows-i686.*
           if-no-files-found: error
           overwrite: true
@@ -748,7 +748,7 @@ jobs:
   # The server jars for hosts that only start jars (scripts/release/server-jar.sh,
   # docs/server-jar.md): the launcher of tools/jar-launcher with the programs of every platform's
   # archive (Windows signed on a tag), xz-packed, in one jar for all and one per platform, started
-  # once as a smoke test. Its artifact soulshale-jar joins the release
+  # once as a smoke test. Its artifact hybrid-jar joins the release
   # files in `publish` (SHA256SUMS, attestation); a dry run keeps it as that artifact. It runs
   # whenever the builds ended (also after a failed or timed-out one, whose job counts as
   # cancelled) and then fails naming the jobs and platform archives that are missing.
@@ -762,7 +762,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: soulshale-*
+          pattern: hybrid-*
           path: dist
           merge-multiple: true
       # sign is skipped in a dry run; on a tag it must have signed (or found no secrets).
@@ -784,7 +784,7 @@ jobs:
         run: JAVA_HOME="$JAVA_HOME_21_X64" scripts/release/server-jar.sh dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: soulshale-jar
+          name: hybrid-jar
           path: dist/*.jar
           if-no-files-found: error
 
@@ -817,7 +817,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: soulshale-*
+          pattern: hybrid-*
           path: dist
           merge-multiple: true
       # The web bundle and its manifest of job web.
@@ -830,7 +830,7 @@ jobs:
         with:
           name: first-party-plugins
           path: dist
-      # The images of job docker (image/soulshale.tar, image/soulshale-proxy.tar).
+      # The images of job docker (image/hybrid.tar, image/hybrid-proxy.tar).
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: docker-*
@@ -877,7 +877,7 @@ jobs:
           TAG: ${{ needs.meta.outputs.tag }}
         run: |
           if [[ -n "$PREFIX" ]]; then
-            for name in soulshale soulshale-proxy; do
+            for name in hybrid hybrid-proxy; do
               scripts/release/docker-publish.sh check "image/$name.tar" "$PREFIX/$name" "$DOCKER_TAGS"
             done
           fi
@@ -898,22 +898,22 @@ jobs:
           TAG: ${{ needs.meta.outputs.tag }}
           REPO: ${{ github.repository }}
         run: |
-          (cd dist && sha256sum soulshale-* > SHA256SUMS && cat SHA256SUMS)
+          (cd dist && sha256sum hybrid-* > SHA256SUMS && cat SHA256SUMS)
           {
             if [[ "$PRERELEASE" == true ]]; then
-              echo "**Beta of Soulshale $VERSION for Minecraft Java Edition $MC.** Back up your worlds; please report problems as issues."
+              echo "**Beta of Hybrid $VERSION for Minecraft Java Edition $MC.** Back up your worlds; please report problems as issues."
             else
-              echo "**Soulshale $VERSION for Minecraft Java Edition $MC.**"
+              echo "**Hybrid $VERSION for Minecraft Java Edition $MC.**"
             fi
             echo
             if [[ "$SIGNED" == true ]]; then
-              signature="\`soulshale.exe\` is code-signed (publisher: Open Source Developer Hannes Thöne)."
+              signature="\`hybrid.exe\` is code-signed (publisher: Open Source Developer Hybrid Contributors)."
             else
-              signature="\`soulshale.exe\` is not code-signed in this release; Windows SmartScreen may warn on the first start."
+              signature="\`hybrid.exe\` is not code-signed in this release; Windows SmartScreen may warn on the first start."
             fi
             echo "**32-bit x86** requires a Pentium 4 compatible CPU with SSE2. Choose \`linux-i686\` for 32-bit glibc 2.28+ (including distributions labelled \`i386\`) or \`windows-i686\` for Windows 10 / Server 2016 or newer. An actual 80386 cannot run these builds. Launcher jars and plugin downloads are for 64-bit systems only."
             echo
-            echo "Download the archive for your system, unpack it (Linux and macOS: \`tar -xf <file>.tar.xz\`) and start \`soulshale\` (\`soulshale.exe\` on Windows); the README.txt inside explains the first start. Or download only the program without unpacking (\`${NAME}-<os>-<arch>\`, Windows: \`${NAME}-windows-<arch>.exe\`), put it into its own folder and start it there; the first start writes LICENSE, NOTICE, THIRD-PARTY-LICENSES and README.txt next to it, \`--license\` prints the licence and \`--license --third-party\` the licences of the third-party software in it. On Linux and macOS make it executable once with \`chmod +x <file>\`; on macOS the binary is not signed, so also run \`xattr -d com.apple.quarantine <file>\` (or open it once with right-click > Open). Plugins on 64-bit Linux run on \`soulshale-gnu\`: the archive holds it; the single program downloads \`${NAME}-linux-<arch>-gnu\` of this release next to itself as \`soulshale-gnu\` when \`plugins/\` holds plugins (offline: put it there yourself). Hosts that only start a jar: \`${NAME}-<os>-<arch>.jar\` for the host's system or \`${NAME}.jar\` for every system (\`java -jar <file>.jar nogui\` starts the program for the machine; [docs](https://github.com/${REPO}/blob/${TAG}/docs/server-jar.md)). Licence: [LICENSE](https://github.com/${REPO}/blob/${TAG}/LICENSE), [NOTICE](https://github.com/${REPO}/blob/${TAG}/NOTICE). Docker: \`docker pull thoenehannes/soulshale:${VERSION}-mc${MC}\`. Trimming barely visited chunks (\`/trim\`): put \`${NAME}-trim.soul\` into \`plugins/\` ([docs](https://github.com/${REPO}/blob/${TAG}/docs/worlds.md#trimming-barely-visited-chunks)). Live RAM and CPU numbers in the tab list: \`${NAME}-tablist.soul\` ([docs](https://github.com/${REPO}/blob/${TAG}/docs/tablist.md)). Voice chat for the Simple Voice Chat mod: put \`${NAME}-voice.soul\` into \`plugins/\` ([docs](https://github.com/${REPO}/blob/${TAG}/docs/voice.md)). Distant terrain for the Distant Horizons mod: \`${NAME}-distant.soul\` ([docs](https://github.com/${REPO}/blob/${TAG}/docs/distant.md)). The server in a browser tab: \`${NAME}-web.tar.gz\` (the web bundle; \`${NAME}-web.json\` is its manifest with the SHA-256 of every file; [docs](https://github.com/${REPO}/blob/${TAG}/docs/browser.md)). Checksums: SHA256SUMS (signed with Sigstore: SHA256SUMS.sigstore.json; build provenance: \`gh attestation verify <file> --repo ${REPO}\`). $signature"
+            echo "Download the archive for your system, unpack it (Linux and macOS: \`tar -xf <file>.tar.xz\`) and start \`hybrid\` (\`hybrid.exe\` on Windows); the README.txt inside explains the first start. Or download only the program without unpacking (\`${NAME}-<os>-<arch>\`, Windows: \`${NAME}-windows-<arch>.exe\`), put it into its own folder and start it there; the first start writes LICENSE, NOTICE, THIRD-PARTY-LICENSES and README.txt next to it, \`--license\` prints the licence and \`--license --third-party\` the licences of the third-party software in it. On Linux and macOS make it executable once with \`chmod +x <file>\`; on macOS the binary is not signed, so also run \`xattr -d com.apple.quarantine <file>\` (or open it once with right-click > Open). Plugins on 64-bit Linux run on \`hybrid-gnu\`: the archive holds it; the single program downloads \`${NAME}-linux-<arch>-gnu\` of this release next to itself as \`hybrid-gnu\` when \`plugins/\` holds plugins (offline: put it there yourself). Hosts that only start a jar: \`${NAME}-<os>-<arch>.jar\` for the host's system or \`${NAME}.jar\` for every system (\`java -jar <file>.jar nogui\` starts the program for the machine; [docs](https://github.com/${REPO}/blob/${TAG}/docs/server-jar.md)). Licence: [LICENSE](https://github.com/${REPO}/blob/${TAG}/LICENSE), [NOTICE](https://github.com/${REPO}/blob/${TAG}/NOTICE). Docker: \`docker pull seawye/hybrid:${VERSION}-mc${MC}\`. Trimming barely visited chunks (\`/trim\`): put \`${NAME}-trim.soul\` into \`plugins/\` ([docs](https://github.com/${REPO}/blob/${TAG}/docs/worlds.md#trimming-barely-visited-chunks)). Live RAM and CPU numbers in the tab list: \`${NAME}-tablist.soul\` ([docs](https://github.com/${REPO}/blob/${TAG}/docs/tablist.md)). Voice chat for the Simple Voice Chat mod: put \`${NAME}-voice.soul\` into \`plugins/\` ([docs](https://github.com/${REPO}/blob/${TAG}/docs/voice.md)). Distant terrain for the Distant Horizons mod: \`${NAME}-distant.soul\` ([docs](https://github.com/${REPO}/blob/${TAG}/docs/distant.md)). The server in a browser tab: \`${NAME}-web.tar.gz\` (the web bundle; \`${NAME}-web.json\` is its manifest with the SHA-256 of every file; [docs](https://github.com/${REPO}/blob/${TAG}/docs/browser.md)). Checksums: SHA256SUMS (signed with Sigstore: SHA256SUMS.sigstore.json; build provenance: \`gh attestation verify <file> --repo ${REPO}\`). $signature"
             # The version's section of CHANGELOG.md, without its heading.
             changes="$(awk -v v="## $VERSION" '$0 == v { on = 1; next } on && /^## / { exit } on' CHANGELOG.md)"
             if [[ -n "${changes//[[:space:]]/}" ]]; then
@@ -930,7 +930,7 @@ jobs:
         if: needs.meta.outputs.publish == 'true'
         with:
           subject-path: |
-            dist/soulshale-*
+            dist/hybrid-*
             dist/SHA256SUMS
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         if: needs.meta.outputs.publish == 'true'
@@ -949,7 +949,7 @@ jobs:
         env:
           PREFIX: ${{ steps.registry.outputs.prefix }}
         run: |
-          for name in soulshale soulshale-proxy; do
+          for name in hybrid hybrid-proxy; do
             scripts/release/docker-publish.sh push "image/$name.tar" "$PREFIX/$name" "$DOCKER_TAGS"
           done
       # Keyless (GitHub OIDC): `cosign verify` checks it against this workflow. A failure is
@@ -959,7 +959,7 @@ jobs:
         env:
           PREFIX: ${{ steps.registry.outputs.prefix }}
         run: |
-          for name in soulshale soulshale-proxy; do
+          for name in hybrid hybrid-proxy; do
             digest="$(scripts/release/docker-publish.sh digest "image/$name.tar")"
             for wait in 15 45 120 0; do
               cosign sign --yes "$PREFIX/$name@$digest" && break
@@ -985,7 +985,7 @@ jobs:
             && gh release delete "$TAG" --yes
           for wait in 20 60 180 0; do
             gh release create "$TAG" dist/* "${flags[@]}" --verify-tag \
-                --title "Soulshale $VERSION for Minecraft $MC" \
+                --title "Hybrid $VERSION for Minecraft $MC" \
                 --notes-file notes.md --generate-notes && exit 0
             draft="$(gh release view "$TAG" --json isDraft -q .isDraft 2>/dev/null || true)"
             [[ "$draft" == false ]] && { echo "the release was published"; exit 0; }

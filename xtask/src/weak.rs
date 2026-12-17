@@ -2,7 +2,7 @@
 //!
 //! The server (built from this checkout) runs in its own directory with a fresh world under a
 //! limit of one CPU and 1 GiB: `systemd-run --scope` with `CPUQuota` and `MemoryMax` (as root,
-//! or through the `soulshale-limited` sudo helper), pinned to one CPU with
+//! or through the `hybrid-limited` sudo helper), pinned to one CPU with
 //! `taskset`; without systemd only the pinning applies and the result says so. Bots of
 //! `tools/loadbot` on the other CPUs play like a small survival server: explorers fly through
 //! new terrain, survival players walk, build, break and fight mobs near the spawn (difficulty
@@ -35,7 +35,7 @@ const SEED: &str = "-578941029922802438";
 /// terrain, so they do not depend on the world.
 const FARM: (i32, i32, i32) = (320, 240, 320);
 const REDSTONE: (i32, i32, i32) = (-384, 240, 320);
-/// Length of the phase profile (`/soulshale profile`) taken in the middle of the run.
+/// Length of the phase profile (`/hybrid profile`) taken in the middle of the run.
 const PROFILE_SECONDS: u64 = 120;
 /// Chunks a watcher receives after its teleport before the builds start (most of its view).
 const WATCHER_CHUNKS: u64 = 300;
@@ -50,7 +50,7 @@ fn thread_group(name: &str) -> usize {
     match name {
         "Server thread" => 0,
         n if n.starts_with("Compute") => 1,
-        n if n.starts_with("soulshale-net") => 2,
+        n if n.starts_with("hybrid-net") => 2,
         _ => 3,
     }
 }
@@ -119,7 +119,7 @@ struct Options {
     /// and no redstone (#852: 128-256 MiB machines).
     small: bool,
     binary: Option<PathBuf>,
-    /// A directory with `soulshale` and `loadbot`: nothing is built, results go below it.
+    /// A directory with `hybrid` and `loadbot`: nothing is built, results go below it.
     prebuilt: Option<PathBuf>,
     profile: &'static str,
     cpu: Option<u32>,
@@ -219,9 +219,9 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
             // are those of the server users run.
             build.extend([
                 "-p",
-                "soulshale",
+                "hybrid",
                 "--features",
-                "soulshale/release-allocator",
+                "hybrid/release-allocator",
             ]);
         }
         crate::devenv::run(Command::new(&cargo).current_dir(root).args(&build))?;
@@ -233,7 +233,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
     let server_bin = o
         .binary
         .clone()
-        .unwrap_or_else(|| bin_dir.join("soulshale"));
+        .unwrap_or_else(|| bin_dir.join("hybrid"));
     let server_bin =
         std::fs::canonicalize(&server_bin).map_err(|e| format!("{}: {e}", server_bin.display()))?;
     let loadbot = bin_dir.join("loadbot");
@@ -265,10 +265,10 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
         .join(",");
 
     let (mut cmd, limiter) = limited(server_cpu, o.memory_mib);
-    cmd.arg("env").arg("SOULSHALE_TICK_LOG=tick.log");
+    cmd.arg("env").arg("HYBRID_TICK_LOG=tick.log");
     for (key, value) in &o.rules {
         let name = key.to_uppercase().replace('.', "__").replace('-', "_");
-        cmd.arg(format!("SOULSHALE_{name}={value}"));
+        cmd.arg(format!("HYBRID_{name}={value}"));
     }
     cmd.arg(&server_bin)
         .current_dir(&dir)
@@ -407,16 +407,16 @@ fn limited(cpu: u32, memory_mib: u64) -> (Command, &'static str) {
         return (cmd, "systemd scope: CPUQuota 100 %, MemoryMax, pinned");
     }
     // The helper starts the scope as the calling user.
-    if works(Command::new("sudo").args(["-n", "soulshale-limited", &cpu.to_string(), "64", "true"]))
+    if works(Command::new("sudo").args(["-n", "hybrid-limited", &cpu.to_string(), "64", "true"]))
     {
         let mut cmd = Command::new("sudo");
         cmd.args([
             "-n",
-            "soulshale-limited",
+            "hybrid-limited",
             &cpu.to_string(),
             &memory_mib.to_string(),
         ]);
-        return (cmd, "soulshale-limited: CPUQuota 100 %, MemoryMax, pinned");
+        return (cmd, "hybrid-limited: CPUQuota 100 %, MemoryMax, pinned");
     }
     let mut cmd = Command::new(&pin[0]);
     cmd.args(&pin[1..]);
@@ -675,7 +675,7 @@ impl Run {
             }
             if profile_at.is_some_and(|t| self.now() >= t) {
                 profile_at = None;
-                self.console(&[format!("soulshale profile {PROFILE_SECONDS}")])?;
+                self.console(&[format!("hybrid profile {PROFILE_SECONDS}")])?;
             }
             if self.now() >= next_give {
                 next_give += GIVE_EVERY as f64;
@@ -683,7 +683,7 @@ impl Run {
             }
             if self.now() - minute_start >= 60.0 {
                 // The memory breakdown (chunks, entities, other) goes to the server log.
-                self.console(&["soulshale memory".to_owned()])?;
+                self.console(&["hybrid memory".to_owned()])?;
                 let end = self.now();
                 let w = self.window(minute_start, end);
                 println!(
@@ -977,13 +977,13 @@ fn clock_ticks() -> f64 {
         .unwrap_or(100.0)
 }
 
-/// The server process: `child` itself or its newest descendant named `soulshale` (the
+/// The server process: `child` itself or its newest descendant named `hybrid` (the
 /// child may be `sudo`).
 fn server_pid(child: u32) -> Option<u32> {
     let comm = |pid: u32| std::fs::read_to_string(format!("/proc/{pid}/comm")).ok();
     let mut todo = vec![child];
     while let Some(pid) = todo.pop() {
-        if comm(pid).is_some_and(|c| c.trim() == "soulshale") {
+        if comm(pid).is_some_and(|c| c.trim() == "hybrid") {
             return Some(pid);
         }
         let children = std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"));

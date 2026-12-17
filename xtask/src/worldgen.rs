@@ -4,8 +4,8 @@
 //!
 //! Compiles the Java harness on the pinned jar (like `golden regen`), lets
 //! `golden/WorldSweep.java` (`LightSweep.java`) generate the areas in Vanilla, then runs the
-//! ignored test `soulshale-worldgen/tests/vanilla_sweep.rs`
-//! (`soulshale-light/tests/vanilla_light_sweep.rs`), which does the same with Soulshale and
+//! ignored test `hybrid-worldgen/tests/vanilla_sweep.rs`
+//! (`hybrid-light/tests/vanilla_light_sweep.rs`), which does the same with Hybrid and
 //! compares chunk by chunk. Results go to `target/worldgen-sweep/` (`target/light-sweep/`),
 //! `summary.md`.
 
@@ -40,7 +40,7 @@ const WORLDGEN_KINDS: [&str; 7] = [
 ];
 
 /// The `minecraft:noise` generator of the `inline` kind, relative to the repository root.
-const INLINE_DIMENSION: &str = "crates/soulshale-worldgen/tests/data/inline_dimension.json";
+const INLINE_DIMENSION: &str = "crates/hybrid-worldgen/tests/data/inline_dimension.json";
 
 /// SplitMix64: the seeds and far areas from the start seed.
 fn mix(state: &mut u64) -> u64 {
@@ -55,7 +55,7 @@ fn mix(state: &mut u64) -> u64 {
 struct Sweep {
     /// Name in messages, e.g. `worldgen sweep`.
     name: &'static str,
-    /// Java class under `dev.soulshale.extractor.golden`.
+    /// Java class under `dev.hybrid.extractor.golden`.
     class: &'static str,
     /// Output under `target/`.
     out: &'static str,
@@ -79,7 +79,7 @@ pub fn sweep(root: &Path, args: &[&str]) -> Result<()> {
             name: "worldgen sweep",
             class: "WorldSweep",
             out: "worldgen-sweep",
-            package: "soulshale-worldgen",
+            package: "hybrid-worldgen",
             test: "vanilla_sweep",
             size: 16,
             kinds: &WORLDGEN_KINDS,
@@ -97,7 +97,7 @@ pub fn light_sweep(root: &Path, args: &[&str]) -> Result<()> {
             name: "light sweep",
             class: "LightSweep",
             out: "light-sweep",
-            package: "soulshale-light",
+            package: "hybrid-light",
             test: "vanilla_light_sweep",
             size: 6,
             kinds: &KINDS,
@@ -278,18 +278,18 @@ fn compare_areas(
                     s.spawn(move || {
                         let mut java = Command::new(java_tool("java"));
                         if let Some(packs) = packs {
-                            java.arg(format!("-Dsoulshale.datapacks={}", packs.display()));
+                            java.arg(format!("-Dhybrid.datapacks={}", packs.display()));
                         }
                         run(java
                             .current_dir(work_dir)
                             .arg("-Xmx3G")
                             .arg(format!(
-                                "-Dsoulshale.inline.dimension={}",
+                                "-Dhybrid.inline.dimension={}",
                                 root.join(INLINE_DIMENSION).display()
                             ))
                             .arg("-cp")
                             .arg(classpath)
-                            .arg(format!("dev.soulshale.extractor.golden.{}", sweep.class))
+                            .arg(format!("dev.hybrid.extractor.golden.{}", sweep.class))
                             .arg(vanilla)
                             .args(part))
                     })
@@ -324,9 +324,9 @@ fn compare_areas(
                 "--ignored",
                 "--nocapture",
             ])
-            .env("SOULSHALE_SWEEP_DIR", &vanilla)
-            .env("SOULSHALE_SWEEP_REPORT", &summary)
-            .envs(packs.map(|p| ("SOULSHALE_SWEEP_PACKS", p))),
+            .env("HYBRID_SWEEP_DIR", &vanilla)
+            .env("HYBRID_SWEEP_REPORT", &summary)
+            .envs(packs.map(|p| ("HYBRID_SWEEP_PACKS", p))),
     );
     if let Ok(text) = std::fs::read_to_string(&summary) {
         let text = text.replacen("\n\n", &format!("\n\n{header}"), 1);
@@ -361,7 +361,7 @@ const PACK_SETS: [(&str, &[&str], &str); 7] = [
 /// never committed), put into a `datapacks` folder and loaded on both sides like a new world's
 /// packs. The set `vanilla` (no packs, same areas) gives the speed without packs. Reports go to
 /// `target/worldgen-packs/<set>/summary.md`, an overview with load errors, differing areas and
-/// Soulshale's chunks per second to `target/worldgen-packs/summary.md`.
+/// Hybrid's chunks per second to `target/worldgen-packs/summary.md`.
 pub fn packs(root: &Path, args: &[&str]) -> Result<()> {
     let mut sets: Vec<&str> = PACK_SETS.iter().map(|s| s.0).collect();
     let mut seed = 514_i64;
@@ -418,20 +418,20 @@ pub fn packs(root: &Path, args: &[&str]) -> Result<()> {
         areas = vec![(-size / 2, -size / 2, size), (fx, fz, (size / 2).max(1))];
     }
     let key = golden::Key::current(root)?;
-    let cache = soulshale_datagen::cache::cache_root(root).join("worldgen-packs");
+    let cache = hybrid_datagen::cache::cache_root(root).join("worldgen-packs");
     std::fs::create_dir_all(&cache).map_err(|e| format!("{}: {e}", cache.display()))?;
     let base = root.join("target/worldgen-packs");
     let sweep = Sweep {
         name: "worldgen packs",
         class: "WorldSweep",
         out: "worldgen-packs",
-        package: "soulshale-worldgen",
+        package: "hybrid-worldgen",
         test: "vanilla_sweep",
         size,
         kinds: &WORLDGEN_KINDS,
     };
     let mut overview = String::from(
-        "# Worldgen data packs against Vanilla\n\n| set | packs | result | areas differing | Soulshale chunks/s |\n|---|---|---|---|---|\n",
+        "# Worldgen data packs against Vanilla\n\n| set | packs | result | areas differing | Hybrid chunks/s |\n|---|---|---|---|---|\n",
     );
     let mut failed = Vec::new();
     let mut baseline: Vec<(String, f64)> = Vec::new();
@@ -516,7 +516,7 @@ pub fn packs(root: &Path, args: &[&str]) -> Result<()> {
     }
 }
 
-/// From a sweep summary: "<differing> of <areas>" and Soulshale's chunks per second by kind
+/// From a sweep summary: "<differing> of <areas>" and Hybrid's chunks per second by kind
 /// (`Chunks/s: overworld 25.0, nether 40.1`).
 fn summary_numbers(summary: &str) -> (String, Vec<(String, f64)>) {
     let differing = summary

@@ -1,0 +1,17 @@
+{"format":1,
+"region":[[-16,-61,-16],[31,-58,31]],
+"palette":[
+"minecraft:grass_block[snowy=false]",
+"minecraft:air"],
+"frames":[
+{"tick":0,"blocks":[2304,0,6912,1],"block_ticks":[],"fluid_ticks":[],"entities":[],"level_rng":25214903917},
+{"tick":1,"changes":[],"block_ticks":[],"fluid_ticks":[],"entities":[],"level_rng":25214903917},
+{"tick":2,"changes":[],"block_ticks":[],"fluid_ticks":[],"entities":[["minecraft:player",4620974692658839552,-4589730970243956736,4620974692658839552,0,0,0,{"dim":"hybrid_test:inline_pools","name":"steve","rot":[0,0,0,0],"hp":1101004800}]],"level_rng":160450391059165},
+{"tick":3,"changes":[],"block_ticks":[],"fluid_ticks":[],"entities":[["minecraft:player",4620974692658839552,-4589730970243956736,4620974692658839552,0,0,0,{"dim":"hybrid_test:inline_pools","name":"steve","rot":[0,0,0,0],"hp":1101004800}]],"level_rng":70862860870477},
+{"tick":4,"changes":[],"block_ticks":[],"fluid_ticks":[],"entities":[["minecraft:player",4620974692658839552,-4589730970243956736,4620974692658839552,0,0,0,{"dim":"hybrid_test:inline_pools","name":"steve","rot":[0,0,0,0],"hp":1101004800}]],"level_rng":221724832337853},
+{"tick":5,"changes":[],"block_ticks":[],"fluid_ticks":[],"entities":[["minecraft:player",4620974692658839552,-4589730970243956736,4620974692658839552,0,0,0,{"dim":"hybrid_test:inline_pools","name":"steve","rot":[0,0,0,0],"hp":1101004800}]],"level_rng":275107455414317},
+{"tick":6,"changes":[],"block_ticks":[],"fluid_ticks":[],"entities":[["minecraft:player",4620974692658839552,-4589730970243956736,4620974692658839552,0,0,0,{"dim":"hybrid_test:inline_pools","name":"steve","rot":[0,0,0,0],"hp":1101004800}]],"level_rng":47849369814173},
+{"tick":7,"changes":[],"block_ticks":[],"fluid_ticks":[],"entities":[["minecraft:player",4620974692658839552,-4589730970243956736,4620974692658839552,0,0,0,{"dim":"hybrid_test:inline_pools","name":"steve","rot":[0,0,0,0],"hp":1101004800}]],"level_rng":151341207440653},
+{"tick":8,"changes":[],"block_ticks":[],"fluid_ticks":[],"entities":[["minecraft:player",4620974692658839552,-4589730970243956736,4620974692658839552,0,0,0,{"dim":"hybrid_test:inline_pools","name":"steve","rot":[0,0,0,0],"hp":1101004800}]],"level_rng":246142956652925},
+{"tick":9,"changes":[],"block_ticks":[],"fluid_ticks":[],"entities":[["minecraft:player",4620974692658839552,-4589730970243956736,4620974692658839552,0,0,0,{"dim":"hybrid_test:inline_pools","name":"steve","rot":[0,0,0,0],"hp":1101004800}]],"level_rng":258359234247149},
+{"tick":10,"changes":[],"block_ticks":[],"fluid_ticks":[],"entities":[["minecraft:player",4620974692658839552,-4589730970243956736,4620974692658839552,0,0,0,{"dim":"hybrid_test:inline_pools","name":"steve","rot":[0,0,0,0],"hp":1101004800}]],"level_rng":123442070330973}]}

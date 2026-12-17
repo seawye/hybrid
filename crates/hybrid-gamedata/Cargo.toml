@@ -1,0 +1,38 @@
+[package]
+name = "hybrid-gamedata"
+description = "The game data of a server and its evaluation: tags, loot tables, predicates, recipes, enchantments, trades, environment attributes and the other dynamic registries."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = false
+
+[dependencies]
+hybrid-base.workspace = true
+hybrid-block.workspace = true
+hybrid-command.workspace = true
+hybrid-config.workspace = true
+hybrid-data.workspace = true
+hybrid-datapack.workspace = true
+hybrid-item.workspace = true
+hybrid-nbt = { workspace = true, features = ["json"] }
+hybrid-platform = { workspace = true, optional = true }
+hybrid-protocol.workspace = true
+hybrid-world.workspace = true
+hybrid-worldgen.workspace = true
+log.workspace = true
+serde_json.workspace = true
+
+[features]
+# The Vanilla game data for the tests of the crates above (`test_support`).
+test-support = ["dep:hybrid-platform"]
+
+[dev-dependencies]
+hybrid-platform.workspace = true
+zip.workspace = true
+
+[lints]
+workspace = true

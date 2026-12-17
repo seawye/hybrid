@@ -1,5 +1,5 @@
 //! `cargo xtask multiversion real-clients`: real Minecraft Java clients of the supported older
-//! versions (and the current one as the baseline) against a local Soulshale (#462).
+//! versions (and the current one as the baseline) against a local Hybrid (#462).
 //!
 //! Every client is Mojang's own, downloaded from Mojang's version manifest into the cache
 //! (`<cache>/clients/`: jars, libraries, the asset index and the assets the client needs to
@@ -21,7 +21,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use soulshale_datagen::{cache, vanilla};
+use hybrid_datagen::{cache, vanilla};
 
 use crate::Result;
 
@@ -160,7 +160,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
         None => PathBuf::from("java"),
     };
 
-    let binary = soulshale_binary(root, o.binary.as_deref(), &o.profile)?;
+    let binary = hybrid_binary(root, o.binary.as_deref(), &o.profile)?;
     let server = Server::start(&binary, &work.join("server"), o.port, "")?;
     let queue = Mutex::new(clients.iter().enumerate().collect::<Vec<_>>());
     let results = Mutex::new(Vec::new());
@@ -227,8 +227,8 @@ pub(crate) fn server_lines(server_log: &str, r: &VersionResult) -> Vec<String> {
         .collect()
 }
 
-/// The Soulshale binary: `binary` if given, else built from this checkout with `profile`.
-pub(crate) fn soulshale_binary(
+/// The Hybrid binary: `binary` if given, else built from this checkout with `profile`.
+pub(crate) fn hybrid_binary(
     root: &Path,
     binary: Option<&Path>,
     profile: &str,
@@ -243,9 +243,9 @@ pub(crate) fn soulshale_binary(
             "--profile",
             profile,
             "-p",
-            "soulshale",
+            "hybrid",
         ]))?;
-        crate::target_dir(root).join(profile).join("soulshale")
+        crate::target_dir(root).join(profile).join("hybrid")
     };
     std::fs::canonicalize(&binary).map_err(|e| format!("{}: {e}", binary.display()))
 }
@@ -386,16 +386,16 @@ pub(crate) struct Server {
 }
 
 impl Server {
-    /// Starts Soulshale; `extra` is appended to the generated `server.properties`.
+    /// Starts Hybrid; `extra` is appended to the generated `server.properties`.
     pub(crate) fn start(binary: &Path, dir: &Path, port: u16, extra: &str) -> Result<Self> {
         let mut cmd = Command::new(binary);
-        cmd.env("SOULSHALE_PLUGINS__OPENBUKKIT__AUTO_SETUP", "false")
+        cmd.env("HYBRID_PLUGINS__OPENBUKKIT__AUTO_SETUP", "false")
             // Packets the multi-version layer drops are logged at debug level.
-            .env("SOULSHALE_LOG", "debug");
+            .env("HYBRID_LOG", "debug");
         Self::launch(cmd, dir, port, extra)
     }
 
-    /// Starts `cmd` in `dir` as the server (Soulshale or a Vanilla jar).
+    /// Starts `cmd` in `dir` as the server (Hybrid or a Vanilla jar).
     pub(crate) fn launch(mut cmd: Command, dir: &Path, port: u16, extra: &str) -> Result<Self> {
         if dir.exists() {
             vanilla::remove_dir(dir)?;

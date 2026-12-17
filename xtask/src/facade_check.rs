@@ -1,13 +1,13 @@
-//! The facade check, part of `cargo xtask lints`: the other crates reach `soulshale-game` only
+//! The facade check, part of `cargo xtask lints`: the other crates reach `hybrid-game` only
 //! through its top-level modules.
 //!
-//! - **Game:** a top-level module of `soulshale-game` keeps its child modules to itself
+//! - **Game:** a top-level module of `hybrid-game` keeps its child modules to itself
 //!   (`mod` or `pub(crate) mod`) and re-exports by name (`pub use child::Item;`) what the other
-//!   crates use, so `soulshale_game::mob::Kind` names a mob kind wherever it is defined inside
+//!   crates use, so `hybrid_game::mob::Kind` names a mob kind wherever it is defined inside
 //!   `mob`. A child stays a public module only as one of the [`NAMESPACES`]: families of items
 //!   whose names only read well with the module in front (`level::update::ALL`).
 //! - **Callers:** no other crate writes a path through a child module
-//!   (`soulshale_game::mob::fam::…`), also not inside a `use` group. The compiler refuses such a
+//!   (`hybrid_game::mob::fam::…`), also not inside a `use` group. The compiler refuses such a
 //!   path to a private module already; this check names the facade instead and also covers a child
 //!   that was made public again.
 //!
@@ -19,10 +19,10 @@ use std::path::{Path, PathBuf};
 use crate::Result;
 
 /// The game crate's sources, relative to the repository root.
-const GAME_SRC: &str = "crates/soulshale-game/src";
+const GAME_SRC: &str = "crates/hybrid-game/src";
 
 /// The game crate's own name in paths.
-const GAME: &str = "soulshale_game::";
+const GAME: &str = "hybrid_game::";
 
 /// The child modules that stay public namespaces (`top::child`), with the reason.
 const NAMESPACES: [(&str, &str); 4] = [
@@ -71,18 +71,18 @@ pub fn check(root: &Path) -> Result<()> {
             let internal = children.get(&top).is_some_and(|c| c.contains_key(&child));
             if internal && !is_namespace(&top, &child) {
                 problems.push(format!(
-                    "{place}:{line}: `soulshale_game::{top}::{child}::…` reaches past the facade: \
-                     use `soulshale_game::{top}::…` (re-export the item in `{top}`)"
+                    "{place}:{line}: `hybrid_game::{top}::{child}::…` reaches past the facade: \
+                     use `hybrid_game::{top}::…` (re-export the item in `{top}`)"
                 ));
             }
         }
     }
     if problems.is_empty() {
-        println!("lints: other crates use soulshale-game through its facade");
+        println!("lints: other crates use hybrid-game through its facade");
         Ok(())
     } else {
         Err(format!(
-            "lints: soulshale-game facade broken (see xtask/src/facade_check.rs):\n  {}",
+            "lints: hybrid-game facade broken (see xtask/src/facade_check.rs):\n  {}",
             problems.join("\n  ")
         ))
     }
@@ -206,7 +206,7 @@ fn code(text: &str) -> String {
 }
 
 /// The paths into the game that continue past a module below the top level:
-/// `soulshale_game::top::child::…`, also as `soulshale_game::top::{child::…}` in a group. Each
+/// `hybrid_game::top::child::…`, also as `hybrid_game::top::{child::…}` in a group. Each
 /// with its 1-based line, the top-level module and the child.
 fn deep_refs(text: &str) -> Vec<(usize, String, String)> {
     let code = code(text);
@@ -294,9 +294,9 @@ mod tests {
 
     #[test]
     fn finds_paths_through_child_modules() {
-        let text = "use soulshale_game::mob::fam::Kind;\nuse soulshale_game::mob::{Kind, \
-                    spawn::{a, b},\n    goals::Goal};\nfn f() { soulshale_game::level::Level::new(); \
-                    soulshale_game::mob::brain(x); }\n// soulshale_game::mob::nav::x\n";
+        let text = "use hybrid_game::mob::fam::Kind;\nuse hybrid_game::mob::{Kind, \
+                    spawn::{a, b},\n    goals::Goal};\nfn f() { hybrid_game::level::Level::new(); \
+                    hybrid_game::mob::brain(x); }\n// hybrid_game::mob::nav::x\n";
         let refs: Vec<(usize, String)> = deep_refs(text)
             .into_iter()
             .map(|(line, top, child)| (line, format!("{top}::{child}")))

@@ -1,15 +1,15 @@
 //! Control lines of the bots (`say` on stdin: chat, commands, block actions) and the
 //! `--log-chat` output.
 
-use soulshale_protocol::codec::{Encode, write_str, write_varint};
-use soulshale_protocol::ids;
-use soulshale_protocol::packets::play::serverbound::{
+use hybrid_protocol::codec::{Encode, write_str, write_varint};
+use hybrid_protocol::ids;
+use hybrid_protocol::packets::play::serverbound::{
     Attack, CommandSuggestion, ContainerClick, ContainerClose, ContainerInput, CustomClickAction,
     DigAction, Hand, HashedStack, Input, Interact, MoveFlags, MovePlayerPosRot, PickItemFromBlock,
     PlayerAction, PlayerActionPacket, PlayerCommand, PlayerInput, Punch, SetCarriedItem, UseItem,
     UseItemOn,
 };
-use soulshale_protocol::types::{BlockPos, Identifier, LpVec3, RawBytes, Vec3};
+use hybrid_protocol::types::{BlockPos, Identifier, LpVec3, RawBytes, Vec3};
 
 use crate::bot::{BotResult, Conn, body, next};
 

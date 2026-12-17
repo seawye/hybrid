@@ -1,19 +1,19 @@
 # syntax=docker/dockerfile:1.29.0@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 #
-# The Soulshale server image: one static (musl) binary on an empty base. /licenses/ holds the
+# The Hybrid server image: one static (musl) binary on an empty base. /licenses/ holds the
 # licences (LICENSE, NOTICE, THIRD-PARTY-LICENSES, THIRD-PARTY-IMAGE.txt).
 #
-#   docker build -t soulshale .                       builds the binary in the image
-#   docker build --target proxy -t soulshale-proxy .  the proxy image (soulshale-proxy)
+#   docker build -t hybrid .                       builds the binary in the image
+#   docker build --target proxy -t hybrid-proxy .  the proxy image (hybrid-proxy)
 #   cargo xtask docker [--proxy] [--push]             builds the binaries on the host (faster,
 #                                                     sccache) and uses BINARY=prebuilt
 #
 # The build stage runs on the build machine and cross-compiles for each target platform with
 # cargo-zigbuild, so multi-arch builds (linux/amd64, linux/arm64) need no emulation.
 #
-# Plugins: a static binary cannot load libraries, so the image also has `soulshale-gnu` (the same
+# Plugins: a static binary cannot load libraries, so the image also has `hybrid-gnu` (the same
 # commit linked against glibc 2.28) and the glibc files it and a Java runtime need. The static
-# binary starts it in its place only when plugins/ holds plugins (crates/soulshale/src/runtime.rs);
+# binary starts it in its place only when plugins/ holds plugins (crates/hybrid/src/runtime.rs);
 # without plugins nothing of it runs.
 
 ARG BINARY=build
@@ -59,17 +59,17 @@ RUN apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 instal
 ENV CARGO_NET_RETRY=10
 WORKDIR /src
 COPY . .
-# The commit shown by `soulshale --version` (the build context has no .git).
-ARG SOULSHALE_COMMIT=
-ENV SOULSHALE_COMMIT=${SOULSHALE_COMMIT}
+# The commit shown by `hybrid --version` (the build context has no .git).
+ARG HYBRID_COMMIT=
+ENV HYBRID_COMMIT=${HYBRID_COMMIT}
 
 FROM tools AS build
 ARG TARGETARCH
 # The build extracts the Vanilla data from Mojang's server jars (and downloads a JDK for that)
-# into ~/.cache/soulshale; the cache mount keeps both between builds.
+# into ~/.cache/hybrid; the cache mount keeps both between builds.
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
-    --mount=type=cache,target=/root/.cache/soulshale,id=soulshale-data,sharing=locked \
-    --mount=type=cache,target=/src/target,id=soulshale-target-${TARGETARCH} \
+    --mount=type=cache,target=/root/.cache/hybrid,id=hybrid-data,sharing=locked \
+    --mount=type=cache,target=/src/target,id=hybrid-target-${TARGETARCH} \
     case "${TARGETARCH}" in \
       amd64) triple=x86_64-unknown-linux-musl gnu=x86_64-unknown-linux-gnu evex=-mevex512 ;; \
       arm64) triple=aarch64-unknown-linux-musl gnu=aarch64-unknown-linux-gnu evex= ;; \
@@ -79,36 +79,36 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     && mkdir -p /out/licenses \
     && python3 scripts/release/third-party-licenses.py --target "${triple}" --target "${gnu}" \
        --output /out/licenses/THIRD-PARTY-LICENSES \
-    && export SOULSHALE_THIRD_PARTY_LICENSES=/out/licenses/THIRD-PARTY-LICENSES \
+    && export HYBRID_THIRD_PARTY_LICENSES=/out/licenses/THIRD-PARTY-LICENSES \
     # zig's clang turns off evex512 for the x86-64 baseline; libdeflate's AVX-512 code needs it.
-    && CFLAGS_x86_64_unknown_linux_musl=-mevex512 cargo zigbuild --release --locked -p soulshale --target "${triple}" \
-    && mkdir -p /out && cp "target/${triple}/release/soulshale" /out/soulshale \
+    && CFLAGS_x86_64_unknown_linux_musl=-mevex512 cargo zigbuild --release --locked -p hybrid --target "${triple}" \
+    && mkdir -p /out && cp "target/${triple}/release/hybrid" /out/hybrid \
     # Only for the x86-64 target: for arm64 the variable reaches the host's gcc (build scripts).
-    && CFLAGS_x86_64_unknown_linux_gnu="${evex}" cargo zigbuild --release --locked -p soulshale --features release-allocator --target "${gnu}.2.28" \
-    && cp "target/${gnu}/release/soulshale" /out/soulshale-gnu \
+    && CFLAGS_x86_64_unknown_linux_gnu="${evex}" cargo zigbuild --release --locked -p hybrid --features release-allocator --target "${gnu}.2.28" \
+    && cp "target/${gnu}/release/hybrid" /out/hybrid-gnu \
     # amd64: also the x86-64-v3 build (AVX2), which the baseline binary starts where the CPU has it.
     && if [ "${TARGETARCH}" = amd64 ]; then \
          RUSTFLAGS="-C target-cpu=x86-64-v3" CFLAGS_x86_64_unknown_linux_musl=-mevex512 \
-           cargo zigbuild --release --locked -p soulshale --target "${triple}" --target-dir target/v3 \
-         && cp "target/v3/${triple}/release/soulshale" /out/soulshale-x86-64-v3; \
+           cargo zigbuild --release --locked -p hybrid --target "${triple}" --target-dir target/v3 \
+         && cp "target/v3/${triple}/release/hybrid" /out/hybrid-x86-64-v3; \
        fi
 
 # The proxy: one static binary of its own, with its third-party licences.
 FROM tools AS proxy-build
 ARG TARGETARCH
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
-    --mount=type=cache,target=/root/.cache/soulshale,id=soulshale-data,sharing=locked \
-    --mount=type=cache,target=/src/target,id=soulshale-target-${TARGETARCH} \
+    --mount=type=cache,target=/root/.cache/hybrid,id=hybrid-data,sharing=locked \
+    --mount=type=cache,target=/src/target,id=hybrid-target-${TARGETARCH} \
     case "${TARGETARCH}" in \
       amd64) triple=x86_64-unknown-linux-musl ;; \
       arm64) triple=aarch64-unknown-linux-musl ;; \
       *) echo "unsupported architecture ${TARGETARCH}" >&2; exit 1 ;; \
     esac \
     && mkdir -p /out-proxy/licenses \
-    && python3 scripts/release/third-party-licenses.py --crate soulshale-proxy --target "${triple}" \
+    && python3 scripts/release/third-party-licenses.py --crate hybrid-proxy --target "${triple}" \
        --output /out-proxy/licenses/THIRD-PARTY-LICENSES \
-    && CFLAGS_x86_64_unknown_linux_musl=-mevex512 cargo zigbuild --release --locked -p soulshale-proxy --target "${triple}" \
-    && cp "target/${triple}/release/soulshale-proxy" /out-proxy/soulshale-proxy
+    && CFLAGS_x86_64_unknown_linux_musl=-mevex512 cargo zigbuild --release --locked -p hybrid-proxy --target "${triple}" \
+    && cp "target/${triple}/release/hybrid-proxy" /out-proxy/hybrid-proxy
 
 FROM scratch AS binary-build
 COPY --from=build /out/ /
@@ -129,7 +129,7 @@ RUN mkdir -p /rootfs/data /rootfs/tmp /rootfs/bin && chown 10001:10001 /rootfs/d
 
 FROM busybox:stable-musl@sha256:3c6ae8008e2c2eedd141725c30b20d9c36b026eb796688f88205845ef17aa213 AS busybox
 
-# The glibc files soulshale-gnu and the Open Bukkit Layer's Java runtime load, from Debian of the
+# The glibc files hybrid-gnu and the Open Bukkit Layer's Java runtime load, from Debian of the
 # target platform. Only copied, nothing runs, so no emulation.
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS debian
 FROM scratch AS glibc-amd64
@@ -146,7 +146,7 @@ COPY --from=debian /usr/lib/aarch64-linux-gnu/libc.so.6 /usr/lib/aarch64-linux-g
      /lib/aarch64-linux-gnu/
 FROM glibc-${TARGETARCH} AS glibc
 
-# The licences: Soulshale's, the third-party ones of the binaries (from the binary stage) and
+# The licences: Hybrid's, the third-party ones of the binaries (from the binary stage) and
 # those of the image's other programs, with Debian's copyright files of the glibc packages.
 FROM scratch AS licenses
 COPY LICENSE NOTICE scripts/docker/THIRD-PARTY-IMAGE.txt /licenses/
@@ -179,13 +179,13 @@ WORKDIR /data
 VOLUME /data
 EXPOSE 25577/tcp
 # /data holds proxy.toml (written with defaults on the first start) and forwarding.secret
-# (created with a random secret if missing). SOULSHALE_PROXY_SECRET sets the forwarding secret
-# instead of the file; SOULSHALE_LOG the log level. Console commands on standard input
+# (created with a random secret if missing). HYBRID_PROXY_SECRET sets the forwarding secret
+# instead of the file; HYBRID_LOG the log level. Console commands on standard input
 # (docker run -it, docker attach).
-ENV SOULSHALE_LOG=info
+ENV HYBRID_LOG=info
 # SIGTERM disconnects the players cleanly and exits.
 STOPSIGNAL SIGTERM
-ENTRYPOINT ["/soulshale-proxy"]
+ENTRYPOINT ["/hybrid-proxy"]
 CMD ["--dir", "/data"]
 
 FROM scratch
@@ -199,15 +199,15 @@ USER 10001:10001
 WORKDIR /data
 VOLUME /data
 EXPOSE 25565/tcp
-# Every key of soulshale.toml and server.properties can be set as SOULSHALE_<KEY>, e.g.
-# SOULSHALE_SERVER_PORT, SOULSHALE_MOTD, SOULSHALE_PERFORMANCE__TICK__PARALLEL_DIMENSIONS.
-# SOULSHALE_EULA=true accepts the Minecraft EULA. An empty variable is ignored.
-# The default profile is balanced; SOULSHALE_PROFILE=vanilla gives the most exact Vanilla behaviour.
-# Pterodactyl: the egg deploy/pterodactyl/egg-soulshale.json (STARTUP, /home/container).
-ENV SOULSHALE_LOG=info
+# Every key of hybrid.toml and server.properties can be set as HYBRID_<KEY>, e.g.
+# HYBRID_SERVER_PORT, HYBRID_MOTD, HYBRID_PERFORMANCE__TICK__PARALLEL_DIMENSIONS.
+# HYBRID_EULA=true accepts the Minecraft EULA. An empty variable is ignored.
+# The default profile is balanced; HYBRID_PROFILE=vanilla gives the most exact Vanilla behaviour.
+# Pterodactyl: the egg deploy/pterodactyl/egg-hybrid.json (STARTUP, /home/container).
+ENV HYBRID_LOG=info
 # The first start downloads the Vanilla jar and generates the spawn area.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5m --retries=3 \
-    CMD ["/soulshale", "health", "--dir", "/data"]
+    CMD ["/hybrid", "health", "--dir", "/data"]
 # SIGTERM saves all worlds and players, then exits; give it time (docker stop -t 60).
 STOPSIGNAL SIGTERM
 ENTRYPOINT ["/entrypoint.sh"]

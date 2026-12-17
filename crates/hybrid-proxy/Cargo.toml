@@ -1,0 +1,94 @@
+[package]
+name = "hybrid-proxy"
+description = "Velocity-compatible proxy in front of Hybrid and Paper servers: modern forwarding, server switching without reconnect, fallback on server loss."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = false
+
+[dependencies]
+# The fixed thread stack; on Unix also the process inheritance of `proxy upgrade`.
+hybrid-base.workspace = true
+hybrid-config.workspace = true
+hybrid-protocol.workspace = true
+hybrid-net.workspace = true
+hybrid-multiversion.workspace = true
+hybrid-bedrock.workspace = true
+hybrid-platform.workspace = true
+ctrlc.workspace = true
+env_logger.workspace = true
+flate2.workspace = true
+log.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["net"] }
+toml.workspace = true
+ureq.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+# System calls without `unsafe`: poll, signals.
+nix = { workspace = true, features = ["poll", "signal"] }
+
+# The allocator of the static (musl) builds, as in the server (crates/hybrid/src/alloc.rs):
+# musl's own is slow with many threads. jemalloc on x86-64, mimalloc on other architectures.
+[target.'cfg(all(target_env = "musl", target_arch = "x86_64"))'.dependencies]
+tikv-jemallocator = "0.6"
+
+[target.'cfg(all(target_env = "musl", not(target_arch = "x86_64")))'.dependencies]
+mimalloc = { version = "0.1", default-features = false }
+
+[dev-dependencies]
+hybrid-server.workspace = true
+
+# SEC-07: input-handling crate. Cargo cannot extend `[lints] workspace = true`,
+# so this repeats the workspace lints and adds the SEC-07 set.
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "warn"
+# Clean code (#502). `cargo xtask lints` runs clippy and fails on any warning.
+# Crash points: a server must keep running (tests are exempt, see clippy.toml).
+panic = "warn"
+todo = "warn"
+unimplemented = "warn"
+# Every `allow` names its reason.
+allow_attributes_without_reason = "warn"
+# Pedantic, curated: the few lints below are off because they are noise for this code base.
+pedantic = { level = "warn", priority = -1 }
+# `#[must_use]` on every pure function adds clutter without catching real mistakes.
+must_use_candidate = "allow"
+# Internal crates document their errors and panics where it matters, not on every function.
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+# Names like `chunk::ChunkSection` are the clearer ones in this code base.
+module_name_repetitions = "allow"
+# Constants are written exactly like in Vanilla's source, so they can be compared at a glance.
+unreadable_literal = "allow"
+# Code ported from Vanilla keeps its names (`x`, `y`, `z`, `i`, `j`, `k`; `x0`/`x1`, `dx`/`dz`)
+# for the same reason.
+many_single_char_names = "allow"
+similar_names = "allow"
+# Vanilla compares floats exactly (`== 0.0`, `!= 1.0F`); bit-exact parity needs the same
+# comparisons, so an epsilon would be the bug.
+float_cmp = "allow"
+# `#[inline(always)]` marks measured hot paths (noise sampling, light, block access); the lint's
+# general advice cannot see those measurements.
+inline_always = "allow"
+# Vanilla compares file names case-sensitively (`String.endsWith(".mca")`), and so do we: a
+# case-insensitive check would take files that Vanilla ignores.
+case_sensitive_file_extension_comparisons = "allow"
+manual_midpoint = "allow"
+struct_excessive_bools = "allow"
+match_same_arms = "allow"
+nonminimal_bool = "allow"
+unwrap_used = "deny"
+expect_used = "deny"
+indexing_slicing = "deny"
+arithmetic_side_effects = "deny"
+as_conversions = "deny"

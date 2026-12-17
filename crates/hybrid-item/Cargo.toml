@@ -1,0 +1,20 @@
+[package]
+name = "hybrid-item"
+description = "Items as values: item stacks and their data components, item NBT, consumables, status effect and potion data, damage types and the typed tags of the data packs."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = false
+
+[dependencies]
+hybrid-base.workspace = true
+hybrid-data.workspace = true
+hybrid-nbt = { workspace = true, features = ["json"] }
+hybrid-protocol.workspace = true
+
+[lints]
+workspace = true

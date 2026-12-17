@@ -89,7 +89,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
         build(root, binary.is_none(), loadbot.is_none())?;
     }
     let ctx = Ctx {
-        soulshale: binary.unwrap_or_else(|| bins.join("soulshale")),
+        hybrid: binary.unwrap_or_else(|| bins.join("hybrid")),
         loadbot: loadbot.unwrap_or_else(|| bins.join("loadbot")),
         out: crate::target_dir(root).join("idle-cpu"),
     };
@@ -111,11 +111,11 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
 }
 
 /// Builds the server like `cargo xtask size` (so CI reuses that build) and the load bot.
-pub(crate) fn build(root: &Path, soulshale: bool, loadbot: bool) -> Result<()> {
+pub(crate) fn build(root: &Path, hybrid: bool, loadbot: bool) -> Result<()> {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
     let mut steps: Vec<Vec<&str>> = Vec::new();
-    if soulshale {
-        steps.push(vec!["-p", "soulshale", "--features", "release-allocator"]);
+    if hybrid {
+        steps.push(vec!["-p", "hybrid", "--features", "release-allocator"]);
     }
     if loadbot {
         steps.push(vec!["-p", "loadbot"]);
@@ -135,7 +135,7 @@ pub(crate) fn build(root: &Path, soulshale: bool, loadbot: bool) -> Result<()> {
 }
 
 struct Ctx {
-    soulshale: PathBuf,
+    hybrid: PathBuf,
     loadbot: PathBuf,
     out: PathBuf,
 }
@@ -256,18 +256,18 @@ fn request(stream: &UnixStream, line: &str) -> Result<String> {
 fn spawn(ctx: &Ctx, name: &'static str, port: u16, env: &[(&str, String)]) -> Result<Instance> {
     let dir = ctx.out.join(name);
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let mut cmd = Command::new(&ctx.soulshale);
+    let mut cmd = Command::new(&ctx.hybrid);
     clean_env(&mut cmd);
     cmd.current_dir(&dir)
-        .env("SOULSHALE_EULA", "true")
-        .env("SOULSHALE_PROFILE", "vanilla")
-        .env("SOULSHALE_SERVER_IP", "127.0.0.1")
-        .env("SOULSHALE_SERVER_PORT", port.to_string())
-        .env("SOULSHALE_ONLINE_MODE", "false")
-        .env("SOULSHALE_LEVEL_SEED", SEED)
-        .env("SOULSHALE_VIEW_DISTANCE", "2")
-        .env("SOULSHALE_SIMULATION_DISTANCE", "2")
-        .env("SOULSHALE_ADMIN__CONTROL_SOCKET", "control.sock")
+        .env("HYBRID_EULA", "true")
+        .env("HYBRID_PROFILE", "vanilla")
+        .env("HYBRID_SERVER_IP", "127.0.0.1")
+        .env("HYBRID_SERVER_PORT", port.to_string())
+        .env("HYBRID_ONLINE_MODE", "false")
+        .env("HYBRID_LEVEL_SEED", SEED)
+        .env("HYBRID_VIEW_DISTANCE", "2")
+        .env("HYBRID_SIMULATION_DISTANCE", "2")
+        .env("HYBRID_ADMIN__CONTROL_SOCKET", "control.sock")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -276,7 +276,7 @@ fn spawn(ctx: &Ctx, name: &'static str, port: u16, env: &[(&str, String)]) -> Re
     }
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("{}: {e}", ctx.soulshale.display()))?;
+        .map_err(|e| format!("{}: {e}", ctx.hybrid.display()))?;
     let console = child.stdin.take();
     Ok(Instance {
         name,
@@ -298,11 +298,11 @@ fn start_all(ctx: &Ctx) -> Result<Vec<Instance>> {
         "awake",
         port,
         &[
-            ("SOULSHALE_ENABLE_RCON", "true".into()),
-            ("SOULSHALE_RCON__PORT", rcon_port.to_string()),
-            ("SOULSHALE_RCON__PASSWORD", PASSWORD.into()),
-            ("SOULSHALE_ENABLE_QUERY", "true".into()),
-            ("SOULSHALE_QUERY__PORT", port.to_string()),
+            ("HYBRID_ENABLE_RCON", "true".into()),
+            ("HYBRID_RCON__PORT", rcon_port.to_string()),
+            ("HYBRID_RCON__PASSWORD", PASSWORD.into()),
+            ("HYBRID_ENABLE_QUERY", "true".into()),
+            ("HYBRID_QUERY__PORT", port.to_string()),
         ],
     )?;
     let mut woken = spawn(
@@ -310,8 +310,8 @@ fn start_all(ctx: &Ctx) -> Result<Vec<Instance>> {
         "woken",
         free_port()?,
         &[
-            ("SOULSHALE_PAUSE_WHEN_EMPTY_SECONDS", "1".into()),
-            ("SOULSHALE_PERFORMANCE__SLEEP__AFTER", "1".into()),
+            ("HYBRID_PAUSE_WHEN_EMPTY_SECONDS", "1".into()),
+            ("HYBRID_PERFORMANCE__SLEEP__AFTER", "1".into()),
         ],
     )?;
     awake.wait_for("Done (")?;

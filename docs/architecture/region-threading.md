@@ -1,14 +1,14 @@
 # Tile region mode: one world on several cores
 
-Crates: `soulshale-game` (`level::tiles`, `mob::spawn`), `soulshale-server` (`world`, `compute`),
-`soulshale-config` (`performance.region-threading`).
+Crates: `hybrid-game` (`level::tiles`, `mob::spawn`), `hybrid-server` (`world`, `compute`),
+`hybrid-config` (`performance.region-threading`).
 
 A world ticks on one thread. With players spread out, most of that tick is work per simulated
 chunk: natural mob spawning and random ticks. The tile region mode spreads this work over the
 compute pool. It is a rule because it cannot be tick-exact with Vanilla: Vanilla draws one
 random stream in one world-wide order, and any parallel split changes who draws which number.
 It is on in the `balanced` profile (the default) and in `performance` and `crowd`; `vanilla`
-and `spigot` keep it off. A `soulshale.toml` that sets the key keeps its value
+and `spigot` keep it off. A `hybrid.toml` that sets the key keeps its value
 whatever the profile says.
 
 ```toml
@@ -17,7 +17,7 @@ enabled = true   # on in balanced, performance and crowd; off in vanilla, spigot
 tile-size = 16   # edge of a tile in chunks, 8 to 32
 ```
 
-Both keys can be set per world and are applied on `soulshale reload config`. Off, the world
+Both keys can be set per world and are applied on `hybrid reload config`. Off, the world
 ticks in Vanilla's serial order with the code path it always had.
 
 ## How it works
@@ -122,7 +122,7 @@ random, game rules) need an owner and routing of their own.
 
 Test server (4 cores), vanilla profile, one server process per run, bots spread over a new
 world within 1 500 blocks (`spread:1500`, the world is still being generated while measured).
-The rule was switched by `soulshale reload config` every 40 s in the order off, on, on, off,
+The rule was switched by `hybrid reload config` every 40 s in the order off, on, on, off,
 off, on; the table has the median of the three windows per setting (MSPT from the tick log).
 
 | Players | Rule | MSPT p50 | p95 | Server CPU per tick | RSS |
@@ -223,7 +223,7 @@ system's bookkeeping, scheduled ticks and the commit of random ticks. The seams 
   questions of a mob's tick (is it in a wall, which fluids push it) could be worked out ahead
   like the players', but the walk writes blocks (a sheep eats grass) and the world-wide stamp
   would then void every answer after the first change. This needs a change stamp per chunk
-  first (`soulshale-world`), so that an answer only depends on the chunks it read.
+  first (`hybrid-world`), so that an answer only depends on the chunks it read.
 - **Never.** Scheduled block and fluid ticks, block events and neighbour updates stay serial in
   every profile (see "What is never tiled").
 
@@ -246,4 +246,4 @@ answer of (memos, palette checks) asks `Chunks::reads_are_pure` first.
 3. Use `TileRun::applies`, `group` and `map`, apply the results in the order `map` returns
    them, and add a test that compares `inline_fork` with a fork on threads.
 4. Add the deviations to the table above and to the rule's doc comment in
-   `soulshale-config/src/catalogue.rs`.
+   `hybrid-config/src/catalogue.rs`.

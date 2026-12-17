@@ -21,7 +21,7 @@
 # builds an artifact for the test servers and never fails a run (continue-on-error).
 #
 # Missing tools are installed first (cargo-nextest, cargo-deny, cargo-about, cargo-xwin, the WASI
-# SDK, the rustup targets; Java 25 from SOULSHALE_JAVA_HOME, JAVA_HOME, ~/.local/jdk-25 or PATH).
+# SDK, the rustup targets; Java 25 from HYBRID_JAVA_HOME, JAVA_HOME, ~/.local/jdk-25 or PATH).
 # Ends with the time and result of every lane. Exit status: 0 when every lane passed, 1 when a
 # check failed, 75 when only the infrastructure failed (a tool that cannot be installed).
 # Keep in sync with ci.yml.
@@ -30,7 +30,7 @@ cd "$(dirname "$0")/.." || exit 2
 [ -f scripts/mem-guard.sh ] && . scripts/mem-guard.sh
 base=${CARGO_TARGET_DIR:-target}
 case $base in /*) ;; *) base=$PWD/$base ;; esac
-cache=${SOULSHALE_TRAIN_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/soulshale/train}
+cache=${HYBRID_TRAIN_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/hybrid/train}
 logs=$(mktemp -d) || exit 75
 trap 'rm -rf "$logs"' EXIT
 t0=$SECONDS
@@ -44,16 +44,16 @@ tools() {
         cargo install --locked --quiet "$tool" || return 75
     done
     rustup target add wasm32-wasip2 >/dev/null 2>&1 || return 75
-    if [ -z "${SOULSHALE_JAVA_HOME:-}" ]; then
+    if [ -z "${HYBRID_JAVA_HOME:-}" ]; then
         local home
         for home in "${JAVA_HOME:-}" "$HOME/.local/jdk-25" "$(dirname "$(dirname "$(readlink -f "$(command -v java)")")" 2>/dev/null)"; do
             [ -x "$home/bin/java" ] || continue
             "$home/bin/java" -version 2>&1 | head -n 1 | grep -qE '"(2[5-9]|[3-9][0-9])[".]' || continue
-            export SOULSHALE_JAVA_HOME=$home
+            export HYBRID_JAVA_HOME=$home
             break
         done
     fi
-    [ -n "${SOULSHALE_JAVA_HOME:-}" ] || { echo "!! INFRASTRUCTURE FAILURE: no Java 25 (set SOULSHALE_JAVA_HOME)"; return 75; }
+    [ -n "${HYBRID_JAVA_HOME:-}" ] || { echo "!! INFRASTRUCTURE FAILURE: no Java 25 (set HYBRID_JAVA_HOME)"; return 75; }
 }
 tools
 rc=$?
@@ -107,7 +107,7 @@ light() {
         . "$logs/worlds.env"
         set +a
         cargo nextest run "${opt[@]}" --profile ci --run-ignored only \
-            -E 'binary_id(soulshale-light::vanilla_world_light)'
+            -E 'binary_id(hybrid-light::vanilla_world_light)'
     )
 }
 tests_lane() {
@@ -127,7 +127,7 @@ lint_lane() {
     step env QUICK_CHECK_BASE='' QUICK_CHECK_SLOTS='' QUICK_CHECK_DEADLINE=0 bash scripts/quick-check.sh
     step cargo deny --log-level warn --all-features check
     step python3 scripts/release/third-party-licenses.py --output "$logs/THIRD-PARTY-LICENSES"
-    step cargo check --locked --target wasm32-wasip2 -p soulshale-plugin -p soulshale-conformance
+    step cargo check --locked --target wasm32-wasip2 -p hybrid-plugin -p hybrid-conformance
     return $lane_status
 }
 port_lane() {

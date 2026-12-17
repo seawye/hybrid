@@ -1,0 +1,24 @@
+[package]
+name = "hybrid-config"
+description = "Configuration: rule catalogue, profiles, `server.properties` and `hybrid.toml` loading, layering and reload."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = false
+
+[dependencies]
+hybrid-data.workspace = true
+hybrid-platform.workspace = true
+log.workspace = true
+toml.workspace = true
+toml_edit.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+embedding = []

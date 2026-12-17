@@ -1,6 +1,6 @@
 [package]
-name = "soulshale-example-generator"
-description = "Example Soulshale plugin: a flat chunk generator."
+name = "hybrid-example-generator"
+description = "Example Hybrid plugin: a flat chunk generator."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,7 +14,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-soulshale-plugin.workspace = true
+hybrid-plugin.workspace = true
 
 [lints]
 workspace = true

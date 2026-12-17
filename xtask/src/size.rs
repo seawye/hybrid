@@ -2,7 +2,7 @@
 //! [--update] [--warn]`: the binary size ratchet (#677).
 //!
 //! The release builds (fat LTO, one codegen unit) take too long for every check run, so CI
-//! builds `soulshale` with the `release-fast` profile (the release profile without LTO, with 16
+//! builds `hybrid` with the `release-fast` profile (the release profile without LTO, with 16
 //! codegen units, `release-allocator` on) for its own target and holds its stripped size against
 //! `size-baseline.toml` (`[release-fast]`, one entry per target). It is larger than the release
 //! binary of the same target but grows with it: new code and data show in both. The release
@@ -63,7 +63,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
         }
         _ => return Err(USAGE.to_owned()),
     };
-    let label = format!("soulshale ({what}, {key})");
+    let label = format!("hybrid ({what}, {key})");
     if update {
         table.insert(key, size);
         std::fs::write(&path, render(&baseline)).map_err(|e| format!("{BASELINE}: {e}"))?;
@@ -140,7 +140,7 @@ fn host_target() -> Result<String> {
         .ok_or_else(|| "rustc -vV names no host target".to_owned())
 }
 
-/// Builds `soulshale` with the release-fast profile and returns its stripped size.
+/// Builds `hybrid` with the release-fast profile and returns its stripped size.
 fn release_fast_size(root: &Path, target: &str) -> Result<u64> {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
     let status = Command::new(cargo)
@@ -151,7 +151,7 @@ fn release_fast_size(root: &Path, target: &str) -> Result<u64> {
             "release-fast",
             "--locked",
             "-p",
-            "soulshale",
+            "hybrid",
         ])
         .args(["--features", "release-allocator"])
         .status()
@@ -166,17 +166,17 @@ fn release_fast_size(root: &Path, target: &str) -> Result<u64> {
     let dir = target_dir.join("release-fast");
     if target.contains("windows") {
         // The symbols are in the .pdb next to it.
-        let exe = dir.join("soulshale.exe");
+        let exe = dir.join("hybrid.exe");
         return std::fs::metadata(&exe)
             .map(|m| m.len())
             .map_err(|e| format!("{}: {e}", exe.display()));
     }
     // release-fast keeps the symbols (profiling); the release profile strips them.
-    let stripped = dir.join("soulshale.size-stripped");
+    let stripped = dir.join("hybrid.size-stripped");
     let status = Command::new("strip")
         .arg("-o")
         .arg(&stripped)
-        .arg(dir.join("soulshale"))
+        .arg(dir.join("hybrid"))
         .status()
         .map_err(|e| format!("strip (binutils): {e}"))?;
     if !status.success() {

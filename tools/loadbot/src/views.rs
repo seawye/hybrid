@@ -6,10 +6,10 @@
 
 use std::collections::BTreeMap;
 
-use soulshale_protocol::Decode;
-use soulshale_protocol::codec::Reader;
-use soulshale_protocol::ids::play::clientbound as id;
-use soulshale_protocol::packets::play::clientbound::{
+use hybrid_protocol::Decode;
+use hybrid_protocol::codec::Reader;
+use hybrid_protocol::ids::play::clientbound as id;
+use hybrid_protocol::packets::play::clientbound::{
     Animate, BlockDestruction, BlockEntityData, BossEvent, BossEventOperation, ClearTitles,
     CommandSuggestions, CustomChatCompletions, EntityEvent, GameEvent, HurtAnimation,
     InitializeBorder, LevelEvent, MapItemData, PlayerInfoUpdate, PlayerLookAt, RemoveMobEffect,
@@ -18,8 +18,8 @@ use soulshale_protocol::packets::play::clientbound::{
     SetObjective, SetPlayerTeam, SetScore, StoreCookie, TakeItemEntity, TeamAction, TeamParameters,
     UpdateMobEffect, info_action,
 };
-use soulshale_protocol::packets::play::clientbound::{ObjectiveAction, ObjectiveParameters};
-use soulshale_protocol::text::Component;
+use hybrid_protocol::packets::play::clientbound::{ObjectiveAction, ObjectiveParameters};
+use hybrid_protocol::text::Component;
 
 /// The client's view of one bot.
 #[derive(Default)]
@@ -83,7 +83,7 @@ impl ClientView {
         self.events.push(line);
     }
 
-    fn read(&mut self, packet_id: i32, r: &mut Reader<'_>) -> soulshale_protocol::Result<()> {
+    fn read(&mut self, packet_id: i32, r: &mut Reader<'_>) -> hybrid_protocol::Result<()> {
         match packet_id {
             id::LOGIN => {
                 *self = Self {
@@ -282,7 +282,7 @@ impl ClientView {
         &mut self,
         packet_id: i32,
         r: &mut Reader<'_>,
-    ) -> soulshale_protocol::Result<()> {
+    ) -> hybrid_protocol::Result<()> {
         let border = self.border.get_or_insert(Border {
             size: 59_999_968.0,
             warning_blocks: 5,
@@ -325,7 +325,7 @@ impl ClientView {
         &self,
         packet_id: i32,
         r: &mut Reader<'_>,
-    ) -> soulshale_protocol::Result<Option<String>> {
+    ) -> hybrid_protocol::Result<Option<String>> {
         Ok(Some(match packet_id {
             id::ANIMATE => {
                 let a = Animate::decode(r)?;

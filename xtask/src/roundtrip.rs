@@ -1,4 +1,4 @@
-//! `cargo xtask roundtrip` (#476): world round trips between Soulshale and Vanilla, Paper and
+//! `cargo xtask roundtrip` (#476): world round trips between Hybrid and Vanilla, Paper and
 //! Spigot, compared record by record.
 //!
 //! A test world is built from the commands of `xtask/roundtrip/seed.commands` (block entities
@@ -14,12 +14,12 @@
 //! its baseline run did not, fails the run, and so does a compared run that did not happen.
 //!
 //! Two legs check what no Vanilla world made by the pinned server holds: `old` ([`old`]) loads
-//! worlds made by older releases (1.12 to 1.21) and compares Soulshale's upgrade with Vanilla's,
+//! worlds made by older releases (1.12 to 1.21) and compares Hybrid's upgrade with Vanilla's,
 //! `mod` ([`moddata`]) checks that data of mods and other servers survives untouched.
 //!
 //! The Vanilla jar is the pinned one (`target/vanilla/<version>/`), Paper's newest build of
 //! that version is downloaded from Paper's download API and Spigot is built once with
-//! `BuildTools`; both are cached in `<cache>/roundtrip/` (`~/.cache/soulshale/roundtrip/`),
+//! `BuildTools`; both are cached in `<cache>/roundtrip/` (`~/.cache/hybrid/roundtrip/`),
 //! nothing is committed (#213). Servers only listen on free local ports. Results go to
 //! `target/roundtrip/` (summary.md, one diff file per compared pair, the run folders).
 
@@ -56,35 +56,35 @@ const RUN_LIMIT: Duration = Duration::from_mins(15);
 
 /// The leg groups, in the order they run.
 const LEGS: &[(&str, &str)] = &[
-    ("anvil", "Vanilla world -> Soulshale (Anvil) -> Vanilla"),
+    ("anvil", "Vanilla world -> Hybrid (Anvil) -> Vanilla"),
     ("own", "Vanilla world -> own format -> export -> Vanilla"),
     (
         "made-anvil",
-        "world made by Soulshale (Anvil) -> Vanilla, -> Soulshale",
+        "world made by Hybrid (Anvil) -> Vanilla, -> Hybrid",
     ),
     (
         "made-own",
-        "world made by Soulshale (own format) -> export -> Vanilla",
+        "world made by Hybrid (own format) -> export -> Vanilla",
     ),
     (
         "paper",
-        "Paper world -> Soulshale (balanced profile) -> Paper",
+        "Paper world -> Hybrid (balanced profile) -> Paper",
     ),
     (
         "spigot",
-        "Spigot world (world_nether, world_the_end) -> Soulshale (spigot profile) -> Spigot",
+        "Spigot world (world_nether, world_the_end) -> Hybrid (spigot profile) -> Spigot",
     ),
     (
         "ticking",
-        "Vanilla world ticked unfrozen by Vanilla and by Soulshale",
+        "Vanilla world ticked unfrozen by Vanilla and by Hybrid",
     ),
     (
         "old",
-        "worlds of 1.20 to 1.21 upgraded by Vanilla and by Soulshale; 1.12 to 1.19 refused unchanged",
+        "worlds of 1.20 to 1.21 upgraded by Vanilla and by Hybrid; 1.12 to 1.19 refused unchanged",
     ),
     (
         "mod",
-        "Vanilla world with data of mods and other servers -> Soulshale keeps it untouched",
+        "Vanilla world with data of mods and other servers -> Hybrid keeps it untouched",
     ),
 ];
 
@@ -96,8 +96,8 @@ enum Kind {
     Vanilla,
     Paper,
     Spigot,
-    /// Soulshale with a rule profile and, for a new world, a world format.
-    Soulshale(&'static str, Option<&'static str>),
+    /// Hybrid with a rule profile and, for a new world, a world format.
+    Hybrid(&'static str, Option<&'static str>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -130,7 +130,7 @@ struct Ctx {
     paper_base: PathBuf,
     spigot_jar: Option<PathBuf>,
     spigot_base: PathBuf,
-    soulshale: PathBuf,
+    hybrid: PathBuf,
     loadbot: PathBuf,
     seed: String,
 }
@@ -184,7 +184,7 @@ pub fn run_roundtrip(root: &Path, args: &[&str]) -> Result<()> {
         );
     }
     let vanilla_work = golden::vanilla_work(root, &key)?;
-    let cache = soulshale_datagen::cache::cache_root(root).join("roundtrip");
+    let cache = hybrid_datagen::cache::cache_root(root).join("roundtrip");
     std::fs::create_dir_all(&cache).map_err(|e| format!("{}: {e}", cache.display()))?;
     let paper_jar = if needs("paper") {
         Some(paper_jar(&cache, &key.minecraft)?)
@@ -197,11 +197,11 @@ pub fn run_roundtrip(root: &Path, args: &[&str]) -> Result<()> {
         None
     };
 
-    println!("roundtrip: building soulshale and loadbot");
+    println!("roundtrip: building hybrid and loadbot");
     let mut build = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
     build
         .current_dir(root)
-        .args(["build", "-q", "-p", "soulshale", "-p", "loadbot"]);
+        .args(["build", "-q", "-p", "hybrid", "-p", "loadbot"]);
     if release {
         build.args(["--profile", "release-fast"]);
     }
@@ -218,7 +218,7 @@ pub fn run_roundtrip(root: &Path, args: &[&str]) -> Result<()> {
         paper_base: cache.join("paper-base"),
         spigot_jar,
         spigot_base: cache.join("spigot-base"),
-        soulshale: bin_dir.join("soulshale"),
+        hybrid: bin_dir.join("hybrid"),
         loadbot: bin_dir.join("loadbot"),
         seed: crate::read(&root.join("xtask/roundtrip/seed.commands"))?,
     };
@@ -230,7 +230,7 @@ pub fn run_roundtrip(root: &Path, args: &[&str]) -> Result<()> {
     {
         failures.push(format!("leg vanilla: {e}"));
     }
-    // The first leg alone: Soulshale fills the shared Vanilla data cache on its first run.
+    // The first leg alone: Hybrid fills the shared Vanilla data cache on its first run.
     if let Some(first) = legs.first()
         && let Err(e) = leg(&ctx, first)
     {
@@ -317,7 +317,7 @@ fn finish(
 
 /// Runs the servers of one leg group.
 fn leg(ctx: &Ctx, name: &str) -> Result<()> {
-    let v = Kind::Soulshale("vanilla", None);
+    let v = Kind::Hybrid("vanilla", None);
     match name {
         "vanilla" => {
             serve(ctx, Kind::Vanilla, "v0", Phase::Seed)?;
@@ -332,19 +332,19 @@ fn leg(ctx: &Ctx, name: &str) -> Result<()> {
         }
         "own" => {
             copy_worlds(ctx, "v0", "x2")?;
-            prepare_soulshale(ctx, &ctx.out.join("x2"), "vanilla")?;
-            soulshale_tool(ctx, "x2", &["convert", "--to", "soulshale"])?;
+            prepare_hybrid(ctx, &ctx.out.join("x2"), "vanilla")?;
+            hybrid_tool(ctx, "x2", &["convert", "--to", "hybrid"])?;
             serve(ctx, v, "x2", Phase::Load)?;
             let e = ctx.out.join("x2e");
             std::fs::create_dir_all(&e).map_err(|err| format!("{}: {err}", e.display()))?;
-            soulshale_tool(ctx, "x2", &["export", &e.to_string_lossy()])?;
+            hybrid_tool(ctx, "x2", &["export", &e.to_string_lossy()])?;
             copy_worlds(ctx, "x2e", "x2v")?;
             serve(ctx, Kind::Vanilla, "x2v", Phase::Load)
         }
         "made-anvil" => {
             serve(
                 ctx,
-                Kind::Soulshale("vanilla", Some("anvil")),
+                Kind::Hybrid("vanilla", Some("anvil")),
                 "n0",
                 Phase::Seed,
             )?;
@@ -353,7 +353,7 @@ fn leg(ctx: &Ctx, name: &str) -> Result<()> {
             copy_worlds(ctx, "n0", "n0x")?;
             serve(
                 ctx,
-                Kind::Soulshale("vanilla", Some("anvil")),
+                Kind::Hybrid("vanilla", Some("anvil")),
                 "n0x",
                 Phase::Load,
             )
@@ -361,13 +361,13 @@ fn leg(ctx: &Ctx, name: &str) -> Result<()> {
         "made-own" => {
             serve(
                 ctx,
-                Kind::Soulshale("vanilla", Some("soulshale")),
+                Kind::Hybrid("vanilla", Some("hybrid")),
                 "n1",
                 Phase::Seed,
             )?;
             let e = ctx.out.join("n1e");
             std::fs::create_dir_all(&e).map_err(|err| format!("{}: {err}", e.display()))?;
-            soulshale_tool(ctx, "n1", &["export", &e.to_string_lossy()])?;
+            hybrid_tool(ctx, "n1", &["export", &e.to_string_lossy()])?;
             copy_worlds(ctx, "n1e", "n1v")?;
             serve(ctx, Kind::Vanilla, "n1v", Phase::Load)
         }
@@ -376,7 +376,7 @@ fn leg(ctx: &Ctx, name: &str) -> Result<()> {
             copy_worlds(ctx, "p0", "pp")?;
             serve(ctx, Kind::Paper, "pp", Phase::Load)?;
             copy_worlds(ctx, "p0", "p0x")?;
-            serve(ctx, Kind::Soulshale("balanced", None), "p0x", Phase::Load)?;
+            serve(ctx, Kind::Hybrid("balanced", None), "p0x", Phase::Load)?;
             copy_worlds(ctx, "p0x", "p0xp")?;
             serve(ctx, Kind::Paper, "p0xp", Phase::Load)
         }
@@ -385,7 +385,7 @@ fn leg(ctx: &Ctx, name: &str) -> Result<()> {
             copy_worlds(ctx, "s0", "ss")?;
             serve(ctx, Kind::Spigot, "ss", Phase::Load)?;
             copy_worlds(ctx, "s0", "s0x")?;
-            serve(ctx, Kind::Soulshale("spigot", None), "s0x", Phase::Load)?;
+            serve(ctx, Kind::Hybrid("spigot", None), "s0x", Phase::Load)?;
             copy_worlds(ctx, "s0x", "s0xs")?;
             serve(ctx, Kind::Spigot, "s0xs", Phase::Load)
         }
@@ -434,7 +434,7 @@ fn pairs(legs: &[&str]) -> Vec<Pair> {
                 out.push(p(
                     "v0",
                     "x1",
-                    "Soulshale loads a Vanilla world",
+                    "Hybrid loads a Vanilla world",
                     VV,
                     Some(("x1", None)),
                 ));
@@ -466,14 +466,14 @@ fn pairs(legs: &[&str]) -> Vec<Pair> {
                 out.push(p(
                     "n0",
                     "n0v",
-                    "Vanilla loads a world Soulshale made (Anvil)",
+                    "Vanilla loads a world Hybrid made (Anvil)",
                     VV,
                     Some(("n0v", Some("vv"))),
                 ));
                 out.push(p(
                     "n0",
                     "n0x",
-                    "Soulshale loads it again",
+                    "Hybrid loads it again",
                     VV,
                     Some(("n0x", None)),
                 ));
@@ -481,7 +481,7 @@ fn pairs(legs: &[&str]) -> Vec<Pair> {
             "made-own" => out.push(p(
                 "n1e",
                 "n1v",
-                "Vanilla loads the export of a world Soulshale made (own format)",
+                "Vanilla loads the export of a world Hybrid made (own format)",
                 VV,
                 Some(("n1v", Some("vv"))),
             )),
@@ -496,7 +496,7 @@ fn pairs(legs: &[&str]) -> Vec<Pair> {
                 out.push(p(
                     "p0",
                     "p0x",
-                    "Soulshale (balanced profile) loads a Paper world",
+                    "Hybrid (balanced profile) loads a Paper world",
                     Some(("p0", "pp")),
                     Some(("p0x", None)),
                 ));
@@ -519,7 +519,7 @@ fn pairs(legs: &[&str]) -> Vec<Pair> {
                 out.push(p(
                     "s0",
                     "s0x",
-                    "Soulshale (spigot profile) loads a Spigot world",
+                    "Hybrid (spigot profile) loads a Spigot world",
                     Some(("s0", "ss")),
                     Some(("s0x", None)),
                 ));
@@ -542,7 +542,7 @@ fn pairs(legs: &[&str]) -> Vec<Pair> {
                 out.push(p(
                     "v0",
                     "xu",
-                    "Soulshale ticks the same world",
+                    "Hybrid ticks the same world",
                     Some(("v0", "vu")),
                     Some(("xu", None)),
                 ));
@@ -577,16 +577,16 @@ fn upgrade_pairs(leg: &str, out: &mut Vec<Pair>) {
                 ));
                 out.push(p(
                     r.vanilla,
-                    r.soulshale,
-                    "Soulshale upgrades the same old world",
+                    r.hybrid,
+                    "Hybrid upgrades the same old world",
                     base,
-                    Some((r.soulshale, None)),
+                    Some((r.hybrid, None)),
                 ));
                 if let Some(spigot) = r.spigot {
                     out.push(p(
-                        r.soulshale,
+                        r.hybrid,
                         spigot,
-                        "Soulshale upgrades it from Spigot's layout before 26.1 (player timers checked against live scores)",
+                        "Hybrid upgrades it from Spigot's layout before 26.1 (player timers checked against live scores)",
                         base,
                         Some((spigot, None)),
                     ));
@@ -597,14 +597,14 @@ fn upgrade_pairs(leg: &str, out: &mut Vec<Pair>) {
             out.push(p(
                 "v0",
                 "m1",
-                "baseline: Soulshale loads the Vanilla world",
+                "baseline: Hybrid loads the Vanilla world",
                 None,
                 None,
             ));
             out.push(p(
                 "m0",
                 "m0x",
-                "Soulshale loads it with data of mods and other servers",
+                "Hybrid loads it with data of mods and other servers",
                 Some(("v0", "m1")),
                 Some(("m0x", Some("m1"))),
             ));
@@ -751,7 +751,7 @@ fn copy_worlds(ctx: &Ctx, from: &str, to: &str) -> Result<()> {
         let n = name.to_string_lossy();
         if n.starts_with("world") && entry.path().is_dir() {
             copy_dir(&entry.path(), &to.join(&name))?;
-        } else if n == "soulshale.toml" {
+        } else if n == "hybrid.toml" {
             std::fs::copy(entry.path(), to.join(&name)).map_err(|e| format!("{n}: {e}"))?;
         }
     }
@@ -771,35 +771,35 @@ pub(crate) fn link(target: &Path, at: &Path) -> Result<()> {
     ));
 }
 
-/// The Soulshale run folder: the shared Vanilla data cache and the rule profile (unless the
+/// The Hybrid run folder: the shared Vanilla data cache and the rule profile (unless the
 /// copied world brought one).
-fn prepare_soulshale(ctx: &Ctx, dir: &Path, profile: &str) -> Result<()> {
+fn prepare_hybrid(ctx: &Ctx, dir: &Path, profile: &str) -> Result<()> {
     link(&ctx.out.join("cache"), &dir.join("cache"))?;
-    if !dir.join("soulshale.toml").exists() {
+    if !dir.join("hybrid.toml").exists() {
         crate::write(
-            &dir.join("soulshale.toml"),
+            &dir.join("hybrid.toml"),
             &format!("profile = \"{profile}\"\n"),
         )?;
     }
     Ok(())
 }
 
-/// A Soulshale command without a running server (convert, export) in run folder `name`.
-fn soulshale_tool(ctx: &Ctx, name: &str, args: &[&str]) -> Result<()> {
+/// A Hybrid command without a running server (convert, export) in run folder `name`.
+fn hybrid_tool(ctx: &Ctx, name: &str, args: &[&str]) -> Result<()> {
     let dir = ctx.out.join(name);
-    let mut cmd = Command::new(&ctx.soulshale);
+    let mut cmd = Command::new(&ctx.hybrid);
     clean_env(&mut cmd);
     cmd.current_dir(&dir)
-        .env("SOULSHALE_EULA", "true")
+        .env("HYBRID_EULA", "true")
         .args(args);
-    let out = cmd.output().map_err(|e| format!("soulshale: {e}"))?;
+    let out = cmd.output().map_err(|e| format!("hybrid: {e}"))?;
     let log = dir.join(format!("{}.log", args[0]));
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
     text.push_str(&String::from_utf8_lossy(&out.stderr));
     crate::write(&log, &text)?;
     if !out.status.success() {
         return Err(format!(
-            "soulshale {}: {}; see {}",
+            "hybrid {}: {}; see {}",
             args[0],
             out.status,
             log.display()
@@ -808,11 +808,11 @@ fn soulshale_tool(ctx: &Ctx, name: &str, args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// No `SOULSHALE_*` setting of the caller reaches the servers: the runs set their own.
+/// No `HYBRID_*` setting of the caller reaches the servers: the runs set their own.
 pub(crate) fn clean_env(cmd: &mut Command) {
     for (k, _) in std::env::vars_os() {
         let k_text = k.to_string_lossy();
-        if k_text.starts_with("SOULSHALE_") || k_text.starts_with("VANILLITE_") {
+        if k_text.starts_with("HYBRID_") || k_text.starts_with("HYBRID_") {
             cmd.env_remove(k);
         }
     }
@@ -995,18 +995,18 @@ fn serve(ctx: &Ctx, kind: Kind, name: &str, phase: Phase) -> Result<()> {
                 .arg(ctx.spigot_jar.as_ref().ok_or("no Spigot jar")?)
                 .arg("--nogui");
         }
-        Kind::Soulshale(profile, format) => {
-            prepare_soulshale(ctx, &dir, profile)?;
-            cmd = Command::new(&ctx.soulshale);
+        Kind::Hybrid(profile, format) => {
+            prepare_hybrid(ctx, &dir, profile)?;
+            cmd = Command::new(&ctx.hybrid);
             clean_env(&mut cmd);
-            cmd.env("SOULSHALE_EULA", "true")
-                .env("SOULSHALE_PLUGINS__OPENBUKKIT__AUTO_SETUP", "false");
+            cmd.env("HYBRID_EULA", "true")
+                .env("HYBRID_PLUGINS__OPENBUKKIT__AUTO_SETUP", "false");
             if let Some(f) = format {
-                cmd.env("SOULSHALE_STORAGE__WORLD_FORMAT", f);
+                cmd.env("HYBRID_STORAGE__WORLD_FORMAT", f);
             }
         }
     }
-    let java = !matches!(kind, Kind::Soulshale(..));
+    let java = !matches!(kind, Kind::Hybrid(..));
     if java {
         clean_env(&mut cmd);
     }
@@ -1018,11 +1018,11 @@ fn serve(ctx: &Ctx, kind: Kind, name: &str, phase: Phase) -> Result<()> {
             Phase::LoadRun => "loads and ticks the world",
         }
     );
-    // Soulshale runs console input given at the start in its first tick, like Vanilla: the
+    // Hybrid runs console input given at the start in its first tick, like Vanilla: the
     // game is frozen from the second tick on, and the first ticks no loaded chunk yet. The
     // others freeze over RCON as soon as it is up (their first tick takes longer).
-    let soulshale = matches!(kind, Kind::Soulshale(..));
-    let console = (soulshale && phase == Phase::Load).then_some("tick freeze");
+    let hybrid = matches!(kind, Kind::Hybrid(..));
+    let console = (hybrid && phase == Phase::Load).then_some("tick freeze");
     let mut server = Server::spawn(cmd, &dir, console)?;
     let result = session(
         ctx,
@@ -1088,7 +1088,7 @@ fn session(
         let _ = writeln!(rlog, "> {cmd}\n{}", reply.trim());
         Ok(())
     };
-    if phase == Phase::Load && !matches!(kind, Kind::Soulshale(..)) {
+    if phase == Phase::Load && !matches!(kind, Kind::Hybrid(..)) {
         rc(server, "tick freeze")?;
     }
     if !server.seen_word("Done (") {

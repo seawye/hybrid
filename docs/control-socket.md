@@ -3,14 +3,14 @@
 A Unix socket for panels and automation (Pterodactyl-style panels, hosting agents, scripts):
 commands with their feedback, the server's state, saves, backups, a world export, moving the
 players to another server, and the console lines as they come. Set its path in
-`soulshale.toml` (relative to the server folder):
+`hybrid.toml` (relative to the server folder):
 
 ```toml
 [admin]
 control-socket = "control.sock"
 ```
 
-or `SOULSHALE_ADMIN__CONTROL_SOCKET=/run/soulshale/survival.sock`. The server creates the
+or `HYBRID_ADMIN__CONTROL_SOCKET=/run/hybrid/survival.sock`. The server creates the
 socket (owner and group only, mode 0660; a stale socket file is replaced) and serves several
 clients at once. Unix only.
 

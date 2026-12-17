@@ -1,13 +1,13 @@
 # Server, configuration and tick loop
 
-Crates: `soulshale-server`, `soulshale-config`, binary `soulshale`.
+Crates: `hybrid-server`, `hybrid-config`, binary `hybrid`.
 
-## Configuration (`soulshale-config`)
+## Configuration (`hybrid-config`)
 
 - `server.properties` holds Vanilla's keys with Vanilla's meaning and defaults
-  (except `motd`: `A Soulshale Server`; a value in the file is kept). Like Vanilla,
+  (except `motd`: `A Hybrid Server`; a value in the file is kept). Like Vanilla,
   the file is written back on start with every known key; unknown keys are kept.
-- `soulshale.toml` holds everything Soulshale-specific: `profile`, rule overrides and
+- `hybrid.toml` holds everything Hybrid-specific: `profile`, rule overrides and
   per-world sections `[worlds."minecraft:the_nether"]`. It is created on first start with every
   rule commented out, documented, with its range.
 - Every deviation from Vanilla and every setting is one declaration in the `rules!` catalogue
@@ -17,15 +17,15 @@ Crates: `soulshale-server`, `soulshale-config`, binary `soulshale`.
   `balanced`, `crowd` on `performance`). The macro generates the typed structs, TOML access by
   dotted key and the `RuleInfo` table used for docs and validation.
 - Two rule sets: `ServerRules` (server scope) and `WorldRules` (overridable per world). Both
-  read from the top level of `soulshale.toml`; group keys must be unique across both.
+  read from the top level of `hybrid.toml`; group keys must be unique across both.
 - Performance knobs live under `performance.*` (`performance.threads`, `performance.tick`,
   `performance.autosave`, `performance.distances`, …). New systems add their knobs there.
 - Layers, lowest first: profile → global keys → world section → environment variables
-  `SOULSHALE_<KEY>` (dots become `__`, dashes `_`; `SOULSHALE_PROFILE` selects the profile).
+  `HYBRID_<KEY>` (dots become `__`, dashes `_`; `HYBRID_PROFILE` selects the profile).
 - Retired profile names (`RETIRED_PROFILES` in `rule.rs`: `paper` → `balanced`, `technical` →
-  `vanilla`) are rewritten in `soulshale.toml` once on start with an info line;
-  `SOULSHALE_PROFILE` still accepts them with a warning.
-- Rules without `restart = true` are hot-reloadable: `soulshale reload config` builds a new
+  `vanilla`) are rewritten in `hybrid.toml` once on start with an info line;
+  `HYBRID_PROFILE` still accepts them with a warning.
+- Rules without `restart = true` are hot-reloadable: `hybrid reload config` builds a new
   `Config` and swaps the world rules between ticks. Changed `restart` rules log a warning.
 - `Kind::Setting` marks operational settings that do not change game behaviour (thread
   counts, watchdog).
@@ -46,7 +46,7 @@ Crates: `soulshale-server`, `soulshale-config`, binary `soulshale`.
 plugin). It is filled at most once; a second fill is a startup error naming both. At the end
 of startup the server takes the filled implementation or installs the built-in one. Slot
 contracts live in the crate that owns them (`Scheduler` here; world-scoped slots in
-`soulshale_chunk::slots`; the `player-data` slot in `soulshale_storage::player_data`);
+`hybrid_chunk::slots`; the `player-data` slot in `hybrid_storage::player_data`);
 `ServerBuilder` gets one field and one method per slot.
 
 The `player-data` slot opens one store per server. Its writes run on the storage writer thread
@@ -91,14 +91,14 @@ the embedder's defaults through `Config::adapt_default`, values it fixes by assi
   priority that is preempted while it holds a lock gets next to no CPU on a busy host, and a
   tick thread waiting for that lock stalls for seconds. So tick threads never take a lock a
   worker may hold: background and plugin jobs are queued into a lock-free inbox
-  (`soulshale_platform::thread::Inbox`) and only the threads that run them lock the sorted queue
-  (`compute/pool.rs`); workers sleep on a futex event (`soulshale_platform::thread::Event`)
+  (`hybrid_platform::thread::Inbox`) and only the threads that run them lock the sorted queue
+  (`compute/pool.rs`); workers sleep on a futex event (`hybrid_platform::thread::Event`)
   that a queuing thread signals without a lock; the urgent queue's lock is taken at the tick
   threads' priority only (a debug assertion catches a lowered worker taking it); chunk job
   slots and the jobs left to a waiting world thread are atomics and an inbox
   (`world_setup/executor.rs`). The server and world threads, the chunk jobs' results (a world
   thread waits in them during synchronous loads) and the storage writer receive through a
-  mailbox (`soulshale_platform::thread::mailbox`): a std channel polled with `try_recv` plus an
+  mailbox (`hybrid_platform::thread::mailbox`): a std channel polled with `try_recv` plus an
   `Event`, so a send (the chunk wake-up from a worker, a plugin task) never takes the channel's
   waker lock that a sleeping receiver would hold. `compute/pool_tests.rs` checks that every tick-side pool call returns
   while the workers' locks are held.
@@ -132,7 +132,7 @@ the embedder's defaults through `Config::adapt_default`, values it fixes by assi
   world phase, post phase; each world: the last phase of its tick it finished, the laps of
   the tick profiler) and their stacks; after `max-tick-time` (server.properties, ≤ 0
   disables) it logs the same, writes the crash report with every thread's stack and exits
-  the process. Stacks are sampled in the process (`soulshale_platform::stack`; Linux: a
+  the process. Stacks are sampled in the process (`hybrid_platform::stack`; Linux: a
   real-time signal to the thread, named from the symbol tables), no debugger needed.
 - Mass block changes (`fill`, `clone`, `place`, the blocks of one explosion) run as one
   `Level::block_batch`: nothing moves between them, so the navigating mobs' path checks of

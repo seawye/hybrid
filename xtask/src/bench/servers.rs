@@ -3,53 +3,53 @@
 use crate::Result;
 use crate::loadtest::Target;
 
-/// The four compared servers, in pairs of the same game behaviour: Soulshale's `vanilla` rule
+/// The four compared servers, in pairs of the same game behaviour: Hybrid's `vanilla` rule
 /// profile next to Vanilla, its `balanced` profile next to Paper.
-pub(super) const WORLD_SERVERS: &[&str] = &["soulshale", "vanilla", "soulshale-paper", "paper"];
+pub(super) const WORLD_SERVERS: &[&str] = &["hybrid", "vanilla", "hybrid-paper", "paper"];
 
 /// Column order, display names and chart colours of the servers.
 pub(super) const SERVERS: &[(&str, &str, &str)] = &[
-    ("soulshale", "Soulshale (vanilla profile)", "#2f81f7"),
+    ("hybrid", "Hybrid (vanilla profile)", "#2f81f7"),
     ("vanilla", "Vanilla", "#3fb950"),
-    ("soulshale-paper", "Soulshale (balanced profile)", "#a371f7"),
+    ("hybrid-paper", "Hybrid (balanced profile)", "#a371f7"),
     ("paper", "PaperMC", "#f0883e"),
     (
-        "soulshale-performance",
-        "Soulshale (performance profile)",
+        "hybrid-performance",
+        "Hybrid (performance profile)",
         "#8b5a2b",
     ),
-    ("soulshale-proxy", "soulshale-proxy", "#d29922"),
+    ("hybrid-proxy", "hybrid-proxy", "#d29922"),
     ("velocity", "Velocity", "#6e7681"),
 ];
 
 /// A colour square per server for the legends (the nearest emoji to its chart colour).
 pub(super) fn square(server: &str) -> &'static str {
     match server {
-        "soulshale" => "🟦",
+        "hybrid" => "🟦",
         "vanilla" => "🟩",
-        "soulshale-paper" => "🟪",
+        "hybrid-paper" => "🟪",
         "paper" => "🟧",
-        "soulshale-performance" => "🟫",
-        "soulshale-proxy" => "🟨",
+        "hybrid-performance" => "🟫",
+        "hybrid-proxy" => "🟨",
         _ => "⬛",
     }
 }
 
-/// The pairs shown side by side: what they compare, Soulshale's server, the reference.
+/// The pairs shown side by side: what they compare, Hybrid's server, the reference.
 pub(super) const PAIRS: &[(&str, &str, &str)] = &[
     (
-        "Vanilla behaviour: Soulshale's `vanilla` profile vs Vanilla",
-        "soulshale",
+        "Vanilla behaviour: Hybrid's `vanilla` profile vs Vanilla",
+        "hybrid",
         "vanilla",
     ),
     (
-        "Optimised defaults: Soulshale's `balanced` profile vs PaperMC",
-        "soulshale-paper",
+        "Optimised defaults: Hybrid's `balanced` profile vs PaperMC",
+        "hybrid-paper",
         "paper",
     ),
     (
-        "Proxy: soulshale-proxy vs Velocity",
-        "soulshale-proxy",
+        "Proxy: hybrid-proxy vs Velocity",
+        "hybrid-proxy",
         "velocity",
     ),
 ];
@@ -68,30 +68,30 @@ pub(super) fn display(server: &str) -> &str {
         .map_or(server, |(_, name, _)| name)
 }
 
-/// The test server target and the Soulshale rule profile of a server id.
+/// The test server target and the Hybrid rule profile of a server id.
 pub(super) fn target_of(server: &str) -> Result<(Target, Option<&'static str>)> {
     Ok(match server {
         // Explicit (#319): the binary's default profile is balanced.
-        "soulshale" => (Target::Soulshale, Some("vanilla")),
-        "soulshale-paper" => (Target::Soulshale, Some("balanced")),
-        "soulshale-performance" => (Target::Soulshale, Some("performance")),
+        "hybrid" => (Target::Hybrid, Some("vanilla")),
+        "hybrid-paper" => (Target::Hybrid, Some("balanced")),
+        "hybrid-performance" => (Target::Hybrid, Some("performance")),
         "paper" => (Target::Paper, None),
         "vanilla" => (Target::Vanilla, None),
         "velocity" => (Target::Velocity, None),
-        "soulshale-proxy" => (Target::SoulshaleProxy, None),
+        "hybrid-proxy" => (Target::HybridProxy, None),
         s => return Err(format!("unknown server {s:?}")),
     })
 }
 
-/// The Soulshale rule profile variants: one binary, so each runs wherever one of them runs.
-const PROFILE_VARIANTS: &[&str] = &["soulshale", "soulshale-paper", "soulshale-performance"];
+/// The Hybrid rule profile variants: one binary, so each runs wherever one of them runs.
+const PROFILE_VARIANTS: &[&str] = &["hybrid", "hybrid-paper", "hybrid-performance"];
 
 /// The servers to measure in a scenario, and why requested servers are left out.
 ///
 /// Without `only`: the scenario's own list. With `only` (`--servers`): every requested server
-/// the scenario can run, in column order. A Soulshale profile variant runs in every scenario
+/// the scenario can run, in column order. A Hybrid profile variant runs in every scenario
 /// that runs one of them, unless the scenario ignores rule profiles (`profiles` false), where
-/// it would only repeat the `soulshale` measurement.
+/// it would only repeat the `hybrid` measurement.
 pub(super) fn select(
     scenario: &str,
     servers: &[&'static str],
@@ -101,7 +101,7 @@ pub(super) fn select(
     let Some(only) = only else {
         return (servers.to_vec(), Vec::new());
     };
-    let soulshale = servers.iter().any(|s| PROFILE_VARIANTS.contains(s));
+    let hybrid = servers.iter().any(|s| PROFILE_VARIANTS.contains(s));
     let mut run = Vec::new();
     let mut skipped = Vec::new();
     for requested in only {
@@ -114,12 +114,12 @@ pub(super) fn select(
             continue;
         };
         let variant = PROFILE_VARIANTS.contains(&id);
-        if servers.contains(&id) || (variant && soulshale && profiles) {
+        if servers.contains(&id) || (variant && hybrid && profiles) {
             run.push(id);
-        } else if variant && soulshale {
+        } else if variant && hybrid {
             skipped.push(format!(
                 "skip {scenario} on {id}: this scenario does not use rule profiles, \
-                 the result would be the same as soulshale's"
+                 the result would be the same as hybrid's"
             ));
         } else {
             skipped.push(format!(
@@ -143,26 +143,26 @@ mod tests {
 
     #[test]
     fn profile_variants_run_in_every_world_scenario() {
-        let o = only(&["soulshale-paper", "soulshale-performance"]);
+        let o = only(&["hybrid-paper", "hybrid-performance"]);
         let (run, skipped) = select("startup", WORLD_SERVERS, true, Some(&o));
-        assert_eq!(run, ["soulshale-paper", "soulshale-performance"]);
+        assert_eq!(run, ["hybrid-paper", "hybrid-performance"]);
         assert_eq!(skipped, Vec::<String>::new());
     }
 
     #[test]
     fn unavailable_servers_are_named() {
-        let o = only(&["soulshale-paper", "velocity", "vanilla"]);
+        let o = only(&["hybrid-paper", "velocity", "vanilla"]);
         let (run, skipped) = select(
             "pregen",
-            &["soulshale", "paper", "vanilla"],
+            &["hybrid", "paper", "vanilla"],
             false,
             Some(&o),
         );
         assert_eq!(run, ["vanilla"]);
         assert_eq!(skipped.len(), 2);
-        assert!(skipped[0].starts_with("skip pregen on soulshale-paper:"));
+        assert!(skipped[0].starts_with("skip pregen on hybrid-paper:"));
         assert!(skipped[1].starts_with("skip pregen on velocity:"));
-        let (run, skipped) = select("proxy", &["soulshale-proxy", "velocity"], true, Some(&o));
+        let (run, skipped) = select("proxy", &["hybrid-proxy", "velocity"], true, Some(&o));
         assert_eq!(run, ["velocity"]);
         assert_eq!(skipped.len(), 2);
     }

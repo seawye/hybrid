@@ -1,8 +1,8 @@
 # Scheduled tasks
 
-Soulshale runs restarts, backups, announcements and console commands at fixed times by itself,
-without cron and without a plugin. The tasks live in `soulshale.toml` under `[schedule]`; the
-command `/soulshale schedule` (`/soul schedule`) lists them with their next runs and adds,
+Hybrid runs restarts, backups, announcements and console commands at fixed times by itself,
+without cron and without a plugin. The tasks live in `hybrid.toml` under `[schedule]`; the
+command `/hybrid schedule` (`/soul schedule`) lists them with their next runs and adds,
 removes, pauses, skips or runs them.
 
 ## Configuration
@@ -45,12 +45,12 @@ Keys of a task (`[schedule.tasks.<name>]`, the name has 1 to 32 letters, digits,
 | `text` | text | `announce`: the message; `restart`: the reason in the countdown (optional). |
 | `command` | command line | `command`: run as the console, with or without `/`. |
 | `action-bar` | `true`/`false` (default `false`) | `announce`: above the hotbar instead of the chat. |
-| `paused` | `true`/`false` (default `false`) | A paused task does not run (`/soulshale schedule pause`). |
+| `paused` | `true`/`false` (default `false`) | A paused task does not run (`/hybrid schedule pause`). |
 | `catch-up` | `true`/`false` (default `true` for backups, else `false`) | A run missed while the server was off, asleep or suspended runs once after the start. Never for restarts. |
 | `wake` | `true`/`false` (default `false`) | Wakes a sleeping server (`performance.sleep`) to run. Without it a scheduled task wakes nothing. |
 | `countdown` | list like `schedule.countdown` | `restart`: its own countdown steps. |
 
-Changes to the file apply with `/soulshale reload config`; the commands below write the file
+Changes to the file apply with `/hybrid reload config`; the commands below write the file
 (its comments, order and formatting stay) and reload it themselves.
 
 ### Times
@@ -73,11 +73,11 @@ cron times (`cron 30 * * * *`) in both hours.
 
 ### Restarts and their countdown
 
-A restart task uses `/soulshale restart`: its countdown starts at the largest step before the
+A restart task uses `/hybrid restart`: its countdown starts at the largest step before the
 time (10 minutes by default), players see it in the chat and in the last ten seconds above the
 hotbar, then the server restarts (on Linux with `restart.keep-players` the players stay
-connected; see [Updating without downtime](updating.md)). `/soulshale restart cancel` or
-`/soulshale schedule skip <task>` cancel a running countdown; the next run stays. A restart
+connected; see [Updating without downtime](updating.md)). `/hybrid restart cancel` or
+`/hybrid schedule skip <task>` cancel a running countdown; the next run stays. A restart
 that was due while the server did not run is never caught up, and none starts while another
 restart is scheduled already.
 
@@ -101,13 +101,13 @@ All need permission level 4 by default; each action has its own permission node.
 
 | Command | Permission | |
 |---|---|---|
-| `/soulshale schedule [list [<page>]]` | `soulshale.command.schedule` | The time zone and every task with its type, time and next run (relative, the full date on hover); paused and skipped tasks are marked. Buttons run (`[skip]`, `[pause]`/`[resume]`) or fill in (`[run]`, `[remove]`) the actions. |
-| `/soulshale schedule add <name> restart\|backup <when>` | `soulshale.command.schedule.add` | Adds a restart or backup task, e.g. `/soul schedule add nightly restart daily 04:00`. |
-| `/soulshale schedule add <name> announce\|command "<when>" <text>` | `soulshale.command.schedule.add` | Adds an announcement or command task; the time in quotes, e.g. `/soul schedule add vote announce "every 30m" &6Vote for us!`. |
-| `/soulshale schedule remove <task>` | `soulshale.command.schedule.remove` | Removes the task (and cancels its running restart countdown). |
-| `/soulshale schedule run <task>` | `soulshale.command.schedule.run` | Runs the task now (a restart: its full countdown); its times stay. |
-| `/soulshale schedule skip <task>` | `soulshale.command.schedule.skip` | Skips the task's next run; again: no longer. During a restart countdown of the task: cancels it. |
-| `/soulshale schedule pause <task>`, `resume <task>` | `soulshale.command.schedule.pause` | Pauses the task (`paused = true` in the file) or resumes it. |
+| `/hybrid schedule [list [<page>]]` | `hybrid.command.schedule` | The time zone and every task with its type, time and next run (relative, the full date on hover); paused and skipped tasks are marked. Buttons run (`[skip]`, `[pause]`/`[resume]`) or fill in (`[run]`, `[remove]`) the actions. |
+| `/hybrid schedule add <name> restart\|backup <when>` | `hybrid.command.schedule.add` | Adds a restart or backup task, e.g. `/soul schedule add nightly restart daily 04:00`. |
+| `/hybrid schedule add <name> announce\|command "<when>" <text>` | `hybrid.command.schedule.add` | Adds an announcement or command task; the time in quotes, e.g. `/soul schedule add vote announce "every 30m" &6Vote for us!`. |
+| `/hybrid schedule remove <task>` | `hybrid.command.schedule.remove` | Removes the task (and cancels its running restart countdown). |
+| `/hybrid schedule run <task>` | `hybrid.command.schedule.run` | Runs the task now (a restart: its full countdown); its times stay. |
+| `/hybrid schedule skip <task>` | `hybrid.command.schedule.skip` | Skips the task's next run; again: no longer. During a restart countdown of the task: cancels it. |
+| `/hybrid schedule pause <task>`, `resume <task>` | `hybrid.command.schedule.pause` | Pauses the task (`paused = true` in the file) or resumes it. |
 
 Every answer says what happened or why not (unknown task, invalid time, a task of that name
 exists, the file could not be written). Tab completion offers the task names and examples of

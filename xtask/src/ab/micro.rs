@@ -76,11 +76,11 @@ pub(super) fn parse(inner: &[&str]) -> Result<Args> {
     if a.package.is_empty() || a.bench.is_empty() {
         return Err(USAGE.to_owned());
     }
-    if a.package == "soulshale-plugin-host" {
+    if a.package == "hybrid-plugin-host" {
         return Err(
             "ab micro: the dispatch bench needs its bench plugin next to it, which ab \
                     does not build: use `cargo xtask microbench ab <A> <B> -p \
-                    soulshale-plugin-host --host <host>`"
+                    hybrid-plugin-host --host <host>`"
                 .into(),
         );
     }
@@ -176,7 +176,7 @@ pub(super) fn measure(host: &str, a: &Args, label: &str) -> Result<Value> {
     let filter = a.filter.as_deref().unwrap_or_default();
     let cmd = format!(
         "cd {REMOTE}/run/{label} && cpus=$(python3 -c '{PIN}') && echo \"cpus $cpus\" && \
-         MICROBENCH_MEASURE_MS={MEASURE_MS} SOULSHALE_CACHE={REMOTE}/micro-cache \
+         MICROBENCH_MEASURE_MS={MEASURE_MS} HYBRID_CACHE={REMOTE}/micro-cache \
          taskset -c \"$cpus\" ./bench --bench '{filter}'"
     );
     let out = Command::new("ssh")
@@ -262,7 +262,7 @@ mod tests {
 
     /// Artifacts as `cargo bench --no-run` reports them, the package's binary after the bench.
     const MESSAGES: &str = concat!(
-        r#"{"reason":"compiler-artifact","target":{"kind":["lib"],"crate_types":["lib"],"name":"soulshale_test"},"executable":null}"#,
+        r#"{"reason":"compiler-artifact","target":{"kind":["lib"],"crate_types":["lib"],"name":"hybrid_test"},"executable":null}"#,
         "\n",
         r#"{"reason":"compiler-artifact","target":{"kind":["bench"],"crate_types":["bin"],"name":"tick"},"executable":"/t/release-fast/deps/tick-1a2b"}"#,
         "\n",

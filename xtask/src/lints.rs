@@ -9,7 +9,7 @@
 //! workspace ([`crate::crate_map`]), that no crate adds `minecraft:` by hand
 //! ([`crate::ident_check`]), the layer order of crates and game modules
 //! ([`crate::layer_check`]) and the facade of the game crate ([`crate::facade_check`]). A test
-//! harness binary (`crates/soulshale-test/src/bin/`) whose `main` ends in an unconditional
+//! harness binary (`crates/hybrid-test/src/bin/`) whose `main` ends in an unconditional
 //! `ExitCode::SUCCESS` fails it too: its exit status must come from what ran (#1036).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,15 +36,15 @@ const CRASH_LINTS: [&str; 5] = [
     "clippy::unimplemented",
 ];
 const EXEMPT_TARGETS: [&str; 4] = ["test", "bench", "example", "custom-build"];
-/// The thread rules of clippy.toml (every server thread through `soulshale_platform::thread::named`,
+/// The thread rules of clippy.toml (every server thread through `hybrid_platform::thread::named`,
 /// with its fixed stack) hold for the code of the server; tests (also test plugins under
 /// `tests/`), the tasks and tools of the developers (`xtask`, `tools/`) and the test harness
 /// start plain threads.
 const THREAD_RULES: [&str; 2] = ["std::thread::", "tokio::runtime::Builder"];
-const THREAD_EXEMPT_FILES: [&str; 3] = ["xtask/", "tools/", "crates/soulshale-test/"];
+const THREAD_EXEMPT_FILES: [&str; 3] = ["xtask/", "tools/", "crates/hybrid-test/"];
 
 /// The test harness binaries: their `main` must not end in an unconditional success.
-const HARNESS_BINS: &str = "crates/soulshale-test/src/bin";
+const HARNESS_BINS: &str = "crates/hybrid-test/src/bin";
 
 /// Warnings per file and lint, with the rendered messages to show.
 #[derive(Default)]

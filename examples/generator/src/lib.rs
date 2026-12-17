@@ -4,10 +4,10 @@
 
 #![forbid(unsafe_code)]
 
-use soulshale_plugin::BlockState;
-use soulshale_plugin::abi::slots::{GenStepMask, gen_step};
-use soulshale_plugin::prelude::*;
-use soulshale_plugin::slots::{self, ChunkGenerator, GenChunkView};
+use hybrid_plugin::BlockState;
+use hybrid_plugin::abi::slots::{GenStepMask, gen_step};
+use hybrid_plugin::prelude::*;
+use hybrid_plugin::slots::{self, ChunkGenerator, GenChunkView};
 
 struct Flat {
     /// Block state ids from the bottom up: one per layer.
@@ -17,7 +17,7 @@ struct Flat {
 impl ChunkGenerator for Flat {
     fn steps(&self) -> GenStepMask {
         GenStepMask {
-            size: soulshale_plugin::record_size::<GenStepMask>(),
+            size: hybrid_plugin::record_size::<GenStepMask>(),
             built_in: gen_step::BIOMES | gen_step::MOBS,
             plugin: gen_step::NOISE,
         }
@@ -52,4 +52,4 @@ impl Plugin for FlatPlugin {
     }
 }
 
-soulshale_plugin::export_plugin!(FlatPlugin);
+hybrid_plugin::export_plugin!(FlatPlugin);

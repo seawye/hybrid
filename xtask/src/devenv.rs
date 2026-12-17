@@ -7,7 +7,7 @@ use crate::Result;
 
 pub(crate) fn ab_hosts() -> Vec<String> {
     let mut hosts = Vec::new();
-    for key in ["SOULSHALE_AB_HOST", "SOULSHALE_NIGHTLY_HOST"] {
+    for key in ["HYBRID_AB_HOST", "HYBRID_NIGHTLY_HOST"] {
         if let Ok(host) = std::env::var(key)
             && !host.is_empty()
             && !hosts.contains(&host)
@@ -19,7 +19,7 @@ pub(crate) fn ab_hosts() -> Vec<String> {
 }
 
 pub(crate) fn runs_nightly(host: &str) -> bool {
-    std::env::var("SOULSHALE_NIGHTLY_HOST").is_ok_and(|h| h == host)
+    std::env::var("HYBRID_NIGHTLY_HOST").is_ok_and(|h| h == host)
 }
 
 /// Runs a command and fails if it does not succeed.
@@ -32,19 +32,19 @@ pub fn run(cmd: &mut Command) -> Result<()> {
     }
 }
 
-/// Builds the `soulshale` binary with `profile` and returns its path.
+/// Builds the `hybrid` binary with `profile` and returns its path.
 fn build(root: &Path, profile: &str) -> Result<PathBuf> {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
     run(Command::new(cargo).current_dir(root).args([
         "build",
         "--locked",
         "-p",
-        "soulshale",
+        "hybrid",
         "--profile",
         profile,
     ]))?;
     let dir = if profile == "dev" { "debug" } else { profile };
-    Ok(root.join("target").join(dir).join("soulshale"))
+    Ok(root.join("target").join(dir).join("hybrid"))
 }
 
 /// `cargo xtask dev [--release] [-- <server args>]`: builds and runs the server in `./run`.

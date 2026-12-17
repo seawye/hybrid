@@ -1,5 +1,5 @@
 //! `cargo xtask place-tags`: rewrites the built-in block tag lists of
-//! `crates/soulshale-game/src/block/place/tags.rs` from Vanilla's data pack.
+//! `crates/hybrid-game/src/block/place/tags.rs` from Vanilla's data pack.
 //!
 //! Each `Tag::new(<handle>, "<tag>", &[<block ids>])` there holds the tag's resolved block ids
 //! (protocol ids of `minecraft:block`), which move whenever a version inserts blocks. The lists
@@ -17,7 +17,7 @@ use crate::golden::{Key, vanilla_work};
 use crate::{Result, read, read_json, write};
 
 /// The file with the built-in lists, relative to the repository root.
-pub const TAGS_RS: &str = "crates/soulshale-game/src/block/place/tags.rs";
+pub const TAGS_RS: &str = "crates/hybrid-game/src/block/place/tags.rs";
 
 /// `cargo xtask place-tags`: the lists for the pinned version.
 pub fn run(root: &Path) -> Result<()> {

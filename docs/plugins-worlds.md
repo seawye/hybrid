@@ -25,12 +25,12 @@ if w.block(pos)? == BlockState::parse("minecraft:dirt")? {
   fastest, then z, then y); positions outside loaded chunks read as `BlockState::NONE` and are
   skipped when written. Keep boxes moderate and split large edits into slices.
 - `block_entity` and `merge_block_entity` read and change a block entity's data as SNBT.
-  Since `soulshale.blocks` 1.10 `entity_nbt_bytes` and `merge_entity_nbt_bytes` do the same with
+  Since `hybrid.blocks` 1.10 `entity_nbt_bytes` and `merge_entity_nbt_bytes` do the same with
   binary NBT, without formatting and parsing text.
-- Since `soulshale.blocks` 1.10 block entities have persistent data as entities and items do
+- Since `hybrid.blocks` 1.10 block entities have persistent data as entities and items do
   (`data`, `set_data`, `remove_data`, `data_keys`), saved in `PublicBukkitValues` as Bukkit
   servers save it.
-- Since `soulshale.blocks` 1.10 `heights` reads one of Vanilla's four heightmaps
+- Since `hybrid.blocks` 1.10 `heights` reads one of Vanilla's four heightmaps
   (`heightmap::WORLD_SURFACE`, `OCEAN_FLOOR`, `MOTION_BLOCKING`, `MOTION_BLOCKING_NO_LEAVES`)
   of a loaded chunk in one call: 256 heights, the first Y above the highest matching block.
 - `biome`, `set_biome`, `light`.
@@ -76,10 +76,10 @@ passengers, attributes and modifiers, effects, persistent data, equipment slots,
 import and export. `ctx.world(world).spawn(kind, pos, yaw, pitch, nbt)` spawns one;
 `entities_near` and `entities_in` find them.
 
-Since `soulshale.entities` 1.17 `get_many` reads several properties in one call, and
+Since `hybrid.entities` 1.17 `get_many` reads several properties in one call, and
 `nbt_bytes` and `merge_nbt_bytes` read and merge an entity's data as binary NBT.
 
-Since `soulshale.worlds` 1.17 `particles` and `play_sound` show particles or play a sound to the
+Since `hybrid.worlds` 1.17 `particles` and `play_sound` show particles or play a sound to the
 players of a world in range (Vanilla's range, or a `Broadcast::range` of the plugin's) in one
 call from any thread, as Bukkit's `World.spawnParticle` and `playSound` do.
 
@@ -97,7 +97,7 @@ and heroes, and sets a raid's bad omen level.
 
 ## Structure templates
 
-`raw::structures` (`soulshale.structures` 1.0) works with structure templates, the format of
+`raw::structures` (`hybrid.structures` 1.0) works with structure templates, the format of
 structure blocks and Vanilla's `.nbt` files, each step in one call: `load` reads template NBT
 (gzip or not), `capture` copies an area of a world (up to 512×384×512 blocks, with its
 entities on request), `find` takes one of the data packs or the world's `generated` folder,
@@ -118,8 +118,8 @@ colours of its own for that map, and the plugin sends its pixels and cursors wit
 
 ## Trimming chunks
 
-`raw::trim` (`soulshale.trim` 1.0) is the world storage side of removing barely visited
-chunks; the trim plugin (`plugins/soulshale-trim`) is its user. A plugin never writes region
+`raw::trim` (`hybrid.trim` 1.0) is the world storage side of removing barely visited
+chunks; the trim plugin (`plugins/hybrid-trim`) is its user. A plugin never writes region
 files: `scan_region` judges the stored chunks of a region (time players spent near them, block
 entities and entities of players, unknown or unreadable data) and gives each a fingerprint of
 its records; `places` and `poi_places` name the chunks that stay around places of players, the

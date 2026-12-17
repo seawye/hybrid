@@ -1,3 +1,0 @@
-tick = 382
-cause = "Session replay 30100/2026-12-07_13-35-54: p1 hits p0 with an empty hand while falling; p0 loses 0.4 health in Soulshale and 0.592 in Vanilla, that is 0.2 + 0.8 * s^2 with an attack strength s of 0.5 against 0.7: p1's attack strength ticker is one tick shorter in Soulshale. Its last swing was 13 ticks before, so something reset it a tick later than Vanilla (likely the main hand changing when p1 picks up the drop of the block it broke at tick 369); not analysed further"
-owner = "gameplay-developer (player attack strength, item pickup)"

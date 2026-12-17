@@ -7,9 +7,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use soulshale_plugin::abi::network::{packet_id, packet_state};
-use soulshale_plugin::network;
-use soulshale_plugin::prelude::*;
+use hybrid_plugin::abi::network::{packet_id, packet_state};
+use hybrid_plugin::network;
+use hybrid_plugin::prelude::*;
 
 /// Counters for the packet ids 0..256.
 struct Packets {
@@ -52,7 +52,7 @@ impl Plugin for Packets {
                         .collect();
                     top.sort_by_key(|&(_, count)| std::cmp::Reverse(count));
                     for (id, count) in top.into_iter().take(5).filter(|(_, c)| *c > 0) {
-                        let name = soulshale_plugin::raw::network::packet_name(
+                        let name = hybrid_plugin::raw::network::packet_name(
                             packet_state::PLAY,
                             0,
                             i32::try_from(id).unwrap_or(0),
@@ -66,4 +66,4 @@ impl Plugin for Packets {
     }
 }
 
-soulshale_plugin::export_plugin!(Packets);
+hybrid_plugin::export_plugin!(Packets);

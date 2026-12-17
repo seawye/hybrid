@@ -1,0 +1,8 @@
+# The package description for hosts that read one (plugins/host-conformance/plugin.toml).
+id = "host-conformance"
+name = "Host Conformance"
+version = "1.0.0"
+# Plugin API version the plugin needs.
+api = "1.0"
+# Base name of the library: libhybrid_host_conformance.so, hybrid_host_conformance.dll, ...
+library = "hybrid_host_conformance"

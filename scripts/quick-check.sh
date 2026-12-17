@@ -151,7 +151,7 @@ slot_check() {
     # under running checks, which then failed on missing dep-info files or rebuilt cold). It
     # ends at the latest 5 s after this script.
     mkdir -p "$target" || return 76
-    (cd "$target" && exec -a soulshale-check-busy bash -c 'while kill -0 "$1" 2>/dev/null; do sleep 5; done' hold $$) \
+    (cd "$target" && exec -a hybrid-check-busy bash -c 'while kill -0 "$1" 2>/dev/null; do sleep 5; done' hold $$) \
         </dev/null >/dev/null 2>&1 &
     git -C "$root/repo.git" fetch -q --no-tags "$src" "+HEAD:refs/slots/$i" || return 76
     merge_onto_dev "$root/repo.git" "$src" "$i" || return $?
@@ -312,9 +312,9 @@ step cargo xtask codegen --check
 step cargo xtask egg --check
 step cargo xtask golden check
 # The tests of ci.yml that compare committed generated files with their source (#7526): the ABI
-# snapshots and include/soulshale.h, and the SDK's event views. Two small crates, a few seconds.
-step cargo test --locked -q -p soulshale-abi --lib
-step cargo test --locked -q -p soulshale-plugin --test generated
+# snapshots and include/hybrid.h, and the SDK's event views. Two small crates, a few seconds.
+step cargo test --locked -q -p hybrid-abi --lib
+step cargo test --locked -q -p hybrid-plugin --test generated
 # Clippy with the clean-code rules (#502), over the packages the change can affect.
 if [ -n "${QUICK_CHECK_BASE:-}" ]; then
     step cargo xtask lints --since "$QUICK_CHECK_BASE"

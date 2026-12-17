@@ -4,5 +4,5 @@ name = "packets"
 version = "1.0.0"
 # Plugin API version the plugin needs.
 api = "1.0"
-# Base name of the library: libsoulshale_example_packets.so, soulshale_example_packets.dll, ...
-library = "soulshale_example_packets"
+# Base name of the library: libhybrid_example_packets.so, hybrid_example_packets.dll, ...
+library = "hybrid_example_packets"

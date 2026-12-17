@@ -4,7 +4,7 @@
 
 1. actionlint over .github/workflows (expressions, job references, runner labels and, where
    shellcheck is installed, the shell of every `run:`). The pinned release is downloaded once,
-   checked against its SHA-256, into ~/.cache/soulshale/tools.
+   checked against its SHA-256, into ~/.cache/hybrid/tools.
 2. `rustup toolchain install` with `--component`/`-c` but no toolchain name, in the workflows
    and the shell scripts: rustup then installs the toolchain of rust-toolchain.toml and silently
    ignores the components (`rustup component add <c>` installs them).
@@ -12,7 +12,7 @@
    [[bin]], [[test]], [[bench]] or [[example]] table): a merge can move a dependency line into
    the table above it, Cargo only warns, and the crate no longer builds where it uses it.
 4. The cache key of the Vanilla data (`vanilla-data-v2-`) in the workflows: one key everywhere,
-   hashing every input of the datagen cache entries (crates/soulshale-datagen/src/cache.rs and
+   hashing every input of the datagen cache entries (crates/hybrid-datagen/src/cache.rs and
    its PIPELINE files). A missing input lets the key hit while the entries in it are stale:
    every job would then extract the data itself.
 
@@ -60,7 +60,7 @@ def tracked(*patterns):
 
 def actionlint():
     """The pinned actionlint binary, downloaded on first use; None when it cannot be fetched."""
-    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "soulshale/tools"
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "hybrid/tools"
     binary = cache / f"actionlint-{ACTIONLINT}"
     if binary.is_file():
         return binary
@@ -142,7 +142,7 @@ def manifest_keys(path):
 
 def vanilla_data_keys():
     """Findings for `vanilla-data-v2-` keys that differ or miss an input of the cache entries."""
-    cache = ROOT / "crates/soulshale-datagen/src/cache.rs"
+    cache = ROOT / "crates/hybrid-datagen/src/cache.rs"
     source = cache.read_text()
     pipeline = re.search(r"const PIPELINE: &\[&str\] = &\[(.*?)\];", source, re.S)
     if not pipeline:

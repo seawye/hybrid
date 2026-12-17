@@ -1,27 +1,27 @@
 # Tab-list numbers
 
-The plugin `soulshale-tablist` shows live server numbers in the footer of every player's tab
+The plugin `hybrid-tablist` shows live server numbers in the footer of every player's tab
 list (the player list shown while the Tab key is held):
 
 > RAM 812 / 1536 MiB · CPU 0.4 / 1.5 cores
 
-It is a native Soulshale plugin, not part of the server: a server without it shows no footer and
+It is a native Hybrid plugin, not part of the server: a server without it shows no footer and
 spends nothing on it. It updates the footer on a timer (every 10 seconds by default) and sends
 the latest numbers to every player who joins; between updates it does nothing, there is no work
 per tick.
 
 ## Install it
 
-1. Download `soulshale-<version>-mc<minecraft>-tablist.soul` from the release of your server's
+1. Download `hybrid-<version>-mc<minecraft>-tablist.hyb` from the release of your server's
    version (it holds the plugin for every system) and put it into the server's `plugins/`
    folder. Plugins need `plugins.enabled` (on by default); on Linux the server starts
-   `soulshale-gnu` for them, which the release archive holds.
+   `hybrid-gnu` for them, which the release archive holds.
 2. Restart the server. The first numbers appear 5 seconds after the start, then every
    `interval` seconds.
 
-To build it yourself: `cargo build --release -p soulshale-tablist`, then put
-`plugins/soulshale-tablist/plugin.toml` and the library (`libsoulshale_tablist.so`,
-`soulshale_tablist.dll` or `libsoulshale_tablist.dylib`) into `plugins/soulshale-tablist/` of the
+To build it yourself: `cargo build --release -p hybrid-tablist`, then put
+`plugins/hybrid-tablist/plugin.toml` and the library (`libhybrid_tablist.so`,
+`hybrid_tablist.dll` or `libhybrid_tablist.dylib`) into `plugins/hybrid-tablist/` of the
 server folder.
 
 ## What it shows
@@ -40,7 +40,7 @@ the tick time instead, so it is never empty.
 
 ## Settings
 
-In `plugins/soulshale-tablist/config.toml`, written with every key and its explanation on the
+In `plugins/hybrid-tablist/config.toml`, written with every key and its explanation on the
 first start. All of them take effect after a restart.
 
 | Key | Default | What |

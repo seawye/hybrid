@@ -107,7 +107,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
         .as_secs();
     let dir = out.join(stamp.to_string());
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let cache = std::env::var_os("SOULSHALE_CACHE")
+    let cache = std::env::var_os("HYBRID_CACHE")
         .map_or_else(|| root.join("target/vanilla-cache"), PathBuf::from);
     let mut runs = Vec::new();
     for (i, set) in o.sets.iter().enumerate() {
@@ -228,7 +228,7 @@ impl Run {
             .arg(format!("--callgrind-out-file={}", self.out.display()))
             .arg(&self.bin)
             .args(test_args)
-            .env("SOULSHALE_CACHE", cache)
+            .env("HYBRID_CACHE", cache)
             .envs(self.set.iter().map(|(k, v)| (k, v)))
             .stdout(log)
             .stderr(err);

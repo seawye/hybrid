@@ -1,7 +1,7 @@
 name: Docker
 
 # Manual Docker Hub runs: rebuild or retag the images of an existing release, images of a commit,
-# or a dry run, for the server image (<user>/soulshale), the proxy image (<user>/soulshale-proxy,
+# or a dry run, for the server image (<user>/hybrid), the proxy image (<user>/hybrid-proxy,
 # Dockerfile target proxy) or both (input image). The images of a new release tag are built and
 # pushed by release.yml (job docker) from the release binaries. Needs the repository secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN;
 # without them the job skips. Publishing runs only from main or dev, with the secrets of the
@@ -65,7 +65,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
           build-args: |
             BINARY=build
-            SOULSHALE_COMMIT=${{ github.sha }}
+            HYBRID_COMMIT=${{ github.sha }}
           target: ${{ matrix.image == 'proxy' && 'proxy' || '' }}
           push: false
           cache-from: type=gha${{ matrix.image == 'proxy' && ',scope=proxy' || '' }}
@@ -77,13 +77,13 @@ jobs:
           platforms: linux/amd64
           build-args: |
             BINARY=build
-            SOULSHALE_COMMIT=${{ github.sha }}
+            HYBRID_COMMIT=${{ github.sha }}
           target: ${{ matrix.image == 'proxy' && 'proxy' || '' }}
           load: true
-          tags: soulshale-${{ matrix.image }}:dry-run
+          tags: hybrid-${{ matrix.image }}:dry-run
           cache-from: type=gha${{ matrix.image == 'proxy' && ',scope=proxy' || '' }}
       - name: Check the image
-        run: scripts/docker/check-image.sh "soulshale-${{ matrix.image }}:dry-run" "${{ matrix.image }}"
+        run: scripts/docker/check-image.sh "hybrid-${{ matrix.image }}:dry-run" "${{ matrix.image }}"
 
   # A publishing run from another ref fails here, before any job enters the docker-hub environment.
   ref:
@@ -113,7 +113,7 @@ jobs:
       id-token: write
     env:
       HAS_SECRETS: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
-      IMAGE_NAME: ${{ matrix.image == 'proxy' && 'soulshale-proxy' || 'soulshale' }}
+      IMAGE_NAME: ${{ matrix.image == 'proxy' && 'hybrid-proxy' || 'hybrid' }}
     steps:
       - name: Skip without Docker Hub secrets
         if: env.HAS_SECRETS != 'true'
@@ -207,7 +207,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
           build-args: |
             BINARY=build
-            SOULSHALE_COMMIT=${{ steps.source.outputs.commit }}
+            HYBRID_COMMIT=${{ steps.source.outputs.commit }}
           target: ${{ matrix.image == 'proxy' && 'proxy' || '' }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}

@@ -1,7 +1,7 @@
 # Embedding the server
 
-Build with `cargo build --release -p soulshale-embed`. The library uses the system
-allocator and unwinding. Release archives contain the [C header](../../crates/soulshale-abi/include/soulshale_embed.h)
+Build with `cargo build --release -p hybrid-embed`. The library uses the system
+allocator and unwinding. Release archives contain the [C header](../../crates/hybrid-abi/include/hybrid_embed.h)
 and a Linux shared object (x86-64 or arm64, glibc 2.28), Windows x64 DLL and import
 library, or universal macOS library. Load it once per process and keep it loaded.
 Native plugins, the Java plugin layer and the Bedrock frontend are disabled.
@@ -16,7 +16,7 @@ ignores process overrides. Explicit values take precedence. CPU workers and the
 memory budget are configurable. The budget guides caches and cannot cap the
 host's heap. The server leaves the current directory and process signals alone.
 
-The library exports `soulshale_embed_abi`. Check the returned pointer, size and
+The library exports `hybrid_embed_abi`. Check the returned pointer, size and
 version, then request each area by name, exact major and minimum minor. Tables
 and root strings are read-only and permanent. Within a major, fields and functions
 may only be appended. Zero initialize input records and set their byte sizes.
@@ -25,7 +25,7 @@ the call. Outputs require exclusive access. Strings are UTF-8 byte ranges.
 All buffers remain with their allocator. On failure call `last_error` on the same
 thread, retrying with the reported length if necessary.
 
-The registry in `soulshale-embed` issues nonrepeating 64-bit handles. It allows
+The registry in `hybrid-embed` issues nonrepeating 64-bit handles. It allows
 one instance from start through release. The server thread owns the server and
 the session guard. The guard drains helper threads and retires pack snapshots
 and mounted files even when startup fails. Ordinary executable builds retain
@@ -55,13 +55,13 @@ stay in the normal server loop.
 
 ## Host examples
 
-The [C conformance host](../../crates/soulshale-abi/conformance/embed_host.c)
+The [C conformance host](../../crates/hybrid-abi/conformance/embed_host.c)
 shows loading, negotiation, login and teardown. Run
-`scripts/release/embed-smoke.sh target/release/libsoulshale.so` after building.
+`scripts/release/embed-smoke.sh target/release/libhybrid.so` after building.
 The Linux memory check compares resident memory after two and five cycles,
-allowing allocator retention. The ABI declarations in `soulshale-abi/src/embed`
+allowing allocator retention. The ABI declarations in `hybrid-abi/src/embed`
 generate the header, C cases and three snapshots. Record compatible extensions
-with `SOULSHALE_BLESS=1 cargo test -p soulshale-abi`.
+with `HYBRID_BLESS=1 cargo test -p hybrid-abi`.
 
 A Java host can map the C structures and function pointers with JNA. This sketch
 assumes local wrappers for the tables that check status and retain callbacks.
@@ -69,14 +69,14 @@ Keep the library in a static field. Use native-size lengths and direct buffers.
 
 ```java
 interface LibraryApi extends Library {
-    Pointer soulshale_embed_abi(short major);
+    Pointer hybrid_embed_abi(short major);
 }
-static final LibraryApi LIB = Native.load("soulshale", LibraryApi.class);
+static final LibraryApi LIB = Native.load("hybrid", LibraryApi.class);
 
 void play(StartOptions options) {
-    Root root = new Root(LIB.soulshale_embed_abi((short) 1));
-    Server api = root.server("soulshale.embed.server", 1, 0);
-    Connections io = root.connections("soulshale.embed.connections", 1, 0);
+    Root root = new Root(LIB.hybrid_embed_abi((short) 1));
+    Server api = root.server("hybrid.embed.server", 1, 0);
+    Connections io = root.connections("hybrid.embed.connections", 1, 0);
     long server = api.start(options);
     try {
         api.waitReady(server, 180000);

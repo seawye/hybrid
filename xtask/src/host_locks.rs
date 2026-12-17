@@ -2,7 +2,7 @@
 //!
 //! Plugin code must never run while the host holds a lock (it may call back into the locked
 //! system, or wait for a thread that waits for the lock). Debug builds check every call into a
-//! plugin against the locks this thread holds (`soulshale_plugin_host::lockcheck`); that sees
+//! plugin against the locks this thread holds (`hybrid_plugin_host::lockcheck`); that sees
 //! only `CheckedMutex` and `CheckedRwLock`, so the host's code may use no plain `std::sync`
 //! lock besides the files listed here.
 
@@ -12,16 +12,16 @@ use std::process::Command;
 use crate::Result;
 
 /// The plugin host's sources.
-const CRATE: &str = "crates/soulshale-plugin-host/src/";
+const CRATE: &str = "crates/hybrid-plugin-host/src/";
 
 /// Files that may use plain locks, with the reason.
 const ALLOWED: &[(&str, &str)] = &[
     (
-        "crates/soulshale-plugin-host/src/lockcheck.rs",
+        "crates/hybrid-plugin-host/src/lockcheck.rs",
         "the checked locks themselves",
     ),
     (
-        "crates/soulshale-plugin-host/src/serial_lock.rs",
+        "crates/hybrid-plugin-host/src/serial_lock.rs",
         "the plugin's own lock, held for its calls by design, and its wait registry, held for \
          no call",
     ),

@@ -1,16 +1,16 @@
-//! `cargo xtask bench`: the benchmark suite. Every scenario runs against Soulshale and the
+//! `cargo xtask bench`: the benchmark suite. Every scenario runs against Hybrid and the
 //! reference servers (Paper, Vanilla; Velocity for the proxy) on the benchmark server
-//! configured by `SOULSHALE_BENCH_HOST` with
-//! the same settings (`soulshale-bench props`: seed, normal world, peaceful, view and
+//! configured by `HYBRID_BENCH_HOST` with
+//! the same settings (`hybrid-bench props`: seed, normal world, peaceful, view and
 //! simulation distance 10, offline mode) and a fresh world per scenario. The load bots
 //! (`tools/loadbot`) run on the benchmark server too, as in `cargo xtask loadtest`.
 //!
 //! Results: `target/bench/<time>/results.json` (full), raw per-server files under
-//! /opt/soulshale/bench/suite/<time>/ on the test server, and with `--publish` the summaries in
+//! /opt/hybrid/bench/suite/<time>/ on the test server, and with `--publish` the summaries in
 //! `benchmarks/results/latest.json` and `history.json` plus the generated
 //! `benchmarks/README.md` that the documentation reads.
 //!
-//! Every server runs under the same fixed hardware profile (`soulshale-bench limit`, 4c8g; the
+//! Every server runs under the same fixed hardware profile (`hybrid-bench limit`, 4c8g; the
 //! weak scenario 1c1g), and every run records the test server's hardware and per server the
 //! host load. A hardware change starts a new baseline: runs are only compared within one, and
 //! runs on an overloaded host are marked unreliable.
@@ -60,7 +60,7 @@ mod setups;
 pub use setups::*;
 
 const RESULTS: &str = "benchmarks/results";
-const REMOTE_RESULTS: &str = "/opt/soulshale/bench/suite";
+const REMOTE_RESULTS: &str = "/opt/hybrid/bench/suite";
 /// History entries kept in `history.json` (one per run).
 const HISTORY_MAX: usize = 120;
 /// Corner of the build area of the command-built scenarios (x, y, z): high above the terrain.
@@ -100,10 +100,10 @@ enum Kind {
     Pregen,
     /// `save-all flush` after bots flew through new terrain.
     Save,
-    /// Soulshale's chunk throughput: pre-generation, teleports and flight over an existing
+    /// Hybrid's chunk throughput: pre-generation, teleports and flight over an existing
     /// world ([`chunks`]).
     Chunks,
-    /// Small container (a hardware profile of `soulshale-bench limit`); idle RSS, then one bot
+    /// Small container (a hardware profile of `hybrid-bench limit`); idle RSS, then one bot
     /// through the steps with the movement checks on.
     Weak {
         limits: &'static str,
@@ -291,12 +291,12 @@ const SCENARIOS: &[Scenario] = &[
     Scenario {
         name: "pregen",
         title: "World pre-generation",
-        what: "Generate the 101 × 101 chunks (10 201) around 0, 0 on 4 cores (Soulshale also on \
+        what: "Generate the 101 × 101 chunks (10 201) around 0, 0 on 4 cores (Hybrid also on \
                1 and 2 threads), median of 3 runs. \
-               Soulshale: the chunk pipeline benchmark (`chunk_bench`: generation, light, \
+               Hybrid: the chunk pipeline benchmark (`chunk_bench`: generation, light, \
                storage, then loading the same chunks from disk). Paper: the Chunky plugin \
                (radius 800, square) in the running server, with as many chunk worker threads \
-               as CPUs (`chunk-system.worker-threads`). Soulshale's rule profile does not \
+               as CPUs (`chunk-system.worker-threads`). Hybrid's rule profile does not \
                change chunk generation. Vanilla has no pre-generation command: `tick freeze`, \
                then `forceload add` over the chunks within 48 of 0, 0 until `execute if loaded` \
                passes for all of them (a forced chunk is ready once every chunk within 2 of it \
@@ -309,7 +309,7 @@ const SCENARIOS: &[Scenario] = &[
     Scenario {
         name: "chunks",
         title: "Chunk throughput: pre-generation, teleports, flight over an existing world",
-        what: "Soulshale only, measured every night. A fresh world: `/soulshale pregen` of the \
+        what: "Hybrid only, measured every night. A fresh world: `/hybrid pregen` of the \
                square of radius 512 blocks around 0, 0 (warm-up), then of the square of radius \
                1 024 blocks around 1 000 000, 1 000 000 (16 641 chunks), once with 1 and once \
                with 4 compute workers: chunks per second from the start until it is finished. \
@@ -320,7 +320,7 @@ const SCENARIOS: &[Scenario] = &[
                east through the area at up to 1 000 blocks/s, waiting at every chunk they do \
                not have yet like the game client: chunks received per second until the last \
                one is at its end with its whole view (median of the 3).",
-        servers: &["soulshale", "soulshale-paper"],
+        servers: &["hybrid", "hybrid-paper"],
         headline: (
             "chunks generated per second, 4 workers",
             "chunks/s",
@@ -335,7 +335,7 @@ const SCENARIOS: &[Scenario] = &[
                1 GiB, like a small Pterodactyl server: idle RSS, then one player walks \
                (sprint speed) and flies (10 blocks/s) straight through new terrain with the \
                movement checks on. Rubber-banding: server teleports of the bot.",
-        servers: &["soulshale", "soulshale-paper"],
+        servers: &["hybrid", "hybrid-paper"],
         headline: ("MSPT max with one moving player", "ms", Better::Lower),
         kind: Kind::Weak {
             limits: "1c1g",
@@ -347,9 +347,9 @@ const SCENARIOS: &[Scenario] = &[
     Scenario {
         name: "proxy",
         title: "Proxy relay",
-        what: "Players join through a proxy on 30900 into Soulshale on 30901 (modern \
+        what: "Players join through a proxy on 30900 into Hybrid on 30901 (modern \
                forwarding) and walk randomly: cost of the proxy process.",
-        servers: &["soulshale-proxy", "velocity"],
+        servers: &["hybrid-proxy", "velocity"],
         headline: ("proxy CPU at 500 players", "%", Better::Lower),
         kind: Kind::Players {
             steps: &[(100, "random", None), (500, "random", None)],
@@ -399,7 +399,7 @@ const SCENARIOS: &[Scenario] = &[
                scenario; hop: from a hop until every chunk within 2 is there. Wasted sends the \
                clients see, in percent of the chunks received: sent twice, gone again within a \
                second of their arrival (sent too late), and out of order (a chunk at least 2 \
-               chunks farther than a missing one within 3 of the player). Soulshale also counts \
+               chunks farther than a missing one within 3 of the player). Hybrid also counts \
                its own work for nothing: jobs finished for chunks nobody needed any more and \
                full chunks unloaded without being sent (wasted, in percent of the chunks made \
                full), and chunks loaded again within 10 s of their unload (reloaded). Server \
@@ -489,11 +489,11 @@ struct Ctx<'a> {
     bin_dir: std::path::PathBuf,
     /// Version strings from the status pings.
     versions: BTreeMap<String, String>,
-    /// The reference servers' jars (`soulshale-bench jar`): file name, channel, version.
+    /// The reference servers' jars (`hybrid-bench jar`): file name, channel, version.
     jars: BTreeMap<String, Value>,
     /// The test server's hardware (`loadtest::hardware`).
     hardware: Value,
-    /// The hardware profile of the current server run (`soulshale-bench limit`).
+    /// The hardware profile of the current server run (`hybrid-bench limit`).
     limits: Value,
     /// The hardware profile of the scenarios (`--limits`, default [`loadtest::LIMITS`]).
     profile: String,
@@ -567,7 +567,7 @@ fn probe_references(ctx: &mut Ctx, scenarios: &[&Scenario]) -> Result<()> {
     prepare(ctx, scenarios, true)?;
     let ping = measure::fresh_start(ctx, "velocity", loadtest::Target::Velocity, None);
     let proxy = bench_cmd(&ctx.host, &["stop", "velocity"]);
-    let backend = bench_cmd(&ctx.host, &["stop", "soulshale"]);
+    let backend = bench_cmd(&ctx.host, &["stop", "hybrid"]);
     println!("Velocity: {}", ping?);
     proxy?;
     backend?;
@@ -651,7 +651,7 @@ fn suite(root: &Path, args: &[&str]) -> Result<()> {
     check_references(&mut ctx, &measured(&scenarios, only_servers.as_deref()))?;
     prepare(&ctx, &scenarios, deploy)?;
 
-    let record = !dirty && std::env::var_os("SOULSHALE_DIAGNOSE").is_none();
+    let record = !dirty && std::env::var_os("HYBRID_DIAGNOSE").is_none();
     let out_dir = root.join("target/bench").join(&stamp);
     let mut results = Map::new();
     for scenario in &scenarios {
@@ -825,7 +825,7 @@ fn save(ctx: &mut Ctx, server: &str, target: Target) -> Result<Value> {
         let settled = whole_view(&session, stopped)?;
         let regex = match target {
             Target::Paper | Target::Vanilla => "-",
-            // Soulshale logs the translation key of console messages.
+            // Hybrid logs the translation key of console messages.
             _ => "Saved the game|commands.save.success",
         };
         let before = bench_json(&ctx.host, &["chunks", target.name()])?;
@@ -907,8 +907,8 @@ fn pregen(ctx: &mut Ctx, target: Target) -> Result<Value> {
     const REPS: usize = 3;
     let chunks = f64::from((2 * RADIUS + 1).pow(2));
     match target {
-        Target::Soulshale => {
-            // `soulshale-bench pregen` runs chunk_bench under this profile.
+        Target::Hybrid => {
+            // `hybrid-bench pregen` runs chunk_bench under this profile.
             ctx.limits = bench_json(&ctx.host, &["profile", &ctx.profile])?;
             let mut scaling = Map::new();
             let mut lines: Vec<Value> = Vec::new();
@@ -961,7 +961,7 @@ fn pregen(ctx: &mut Ctx, target: Target) -> Result<Value> {
             for _ in 0..REPS {
                 let profile = ctx.profile.clone();
                 reset(ctx, "paper", &profile)?;
-                // As many chunk workers as the profile has CPUs, like Soulshale's 4 threads
+                // As many chunk workers as the profile has CPUs, like Hybrid's 4 threads
                 // (Paper's default is 1 worker on 4 CPUs).
                 threads = ctx.limits["cpus"].as_u64().unwrap_or(4).to_string();
                 bench_cmd(&ctx.host, &["chunky", "on", &threads])?;
@@ -1026,7 +1026,7 @@ fn pregen(ctx: &mut Ctx, target: Target) -> Result<Value> {
     }
 }
 
-/// [`pregen`] with Vanilla commands only (`soulshale-bench forceload`): `tick freeze`, then
+/// [`pregen`] with Vanilla commands only (`hybrid-bench forceload`): `tick freeze`, then
 /// `forceload add` until `execute if loaded` passes everywhere. Runs on Paper too, to compare
 /// the method with Chunky.
 fn pregen_forceload(ctx: &mut Ctx, target: Target, radius: u32, reps: usize) -> Result<Value> {
@@ -1203,15 +1203,15 @@ fn environment(ctx: &Ctx) -> Value {
         ),
         "settings": "seed -578941029922802438, normal world, peaceful, view distance 10, simulation distance 10, offline mode, pause-when-empty off, a new world per scenario",
         "servers": {
-            "soulshale": format!("Soulshale dev {}, release-fast build, rule profile vanilla (game behaviour like Vanilla)", ctx.versions.get("soulshale").map_or("", String::as_str)),
-            "soulshale-paper": "the same Soulshale build with the rule profile balanced (faster than Vanilla without changes players notice: activation range, spawning and the like)",
+            "hybrid": format!("Hybrid dev {}, release-fast build, rule profile vanilla (game behaviour like Vanilla)", ctx.versions.get("hybrid").map_or("", String::as_str)),
+            "hybrid-paper": "the same Hybrid build with the rule profile balanced (faster than Vanilla without changes players notice: activation range, spawning and the like)",
             "paper": format!("{}, default configuration (Paper's own optimisations on), Java 25, -Xms1G -Xmx6G", paper_build(ctx)),
             "vanilla": format!("Mojang's server.jar {}, Java 25, -Xms1G -Xmx6G", ctx.jars.get("vanilla").and_then(|j| j["version"].as_str()).or_else(|| ctx.versions.get("vanilla").map(String::as_str)).unwrap_or("(version not recorded)")),
             "velocity": "Velocity 4.4.1 build 1, Java 25, -Xms512M -Xmx2G, modern forwarding",
-            "soulshale-proxy": "soulshale-proxy from the same commit, modern forwarding",
+            "hybrid-proxy": "hybrid-proxy from the same commit, modern forwarding",
         },
         "reference_jars": ctx.jars,
-        "mspt": "Soulshale: every tick (tick log). Paper and Vanilla: `/tick query` every 5 s (P50/P95/P99/mean of the last 100 ticks), averaged over the window; max is the highest P99 window.",
+        "mspt": "Hybrid: every tick (tick log). Paper and Vanilla: `/tick query` every 5 s (P50/P95/P99/mean of the last 100 ticks), averaged over the window; max is the highest P99 window.",
         "noise": NOISE,
     })
 }
@@ -1240,7 +1240,7 @@ fn paper_build(ctx: &Ctx) -> String {
 /// Sends console commands; returns `{sent, failed, errors}`.
 pub(crate) fn commands(host: &str, target: Target, lines: &[String]) -> Result<Value> {
     let mut child = Command::new("ssh")
-        .args([host, "soulshale-bench", "cmds", target.name()])
+        .args([host, "hybrid-bench", "cmds", target.name()])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()

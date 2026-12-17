@@ -2,7 +2,7 @@
 
 [Plugin development](plugins.md) › Events
 
-Every event kind has a marker type in `soulshale_plugin::event` (`event::PlayerJoin`,
+Every event kind has a marker type in `hybrid_plugin::event` (`event::PlayerJoin`,
 `event::BlockBreak`, `event::EntityDamage`, ...) and a typed view of its record
 (`PlayerJoinEvent`, `PlayerBlockEvent`, `EntityDamageEvent`, ...). Subscribe in `load`:
 
@@ -28,7 +28,7 @@ load.on::<event::BlockBreak>()
 - **Context**: the handler runs on the owner of the event's subject; `ctx` owns it.
 - **Nested events**: by default a handler does not run for an event the plugin's own call
   caused on the same thread; `nested()` lets it.
-- **Later**: through the C ABI (`events.subscribe`, `soulshale.events` 1.14) a handler can also
+- **Later**: through the C ABI (`events.subscribe`, `hybrid.events` 1.14) a handler can also
   be added while the plugin is enabled, from any thread; the next event of its kind reaches it.
 
 The kinds cover players (join, leave, login, chat, commands, movement, interaction, items,
@@ -38,7 +38,7 @@ blocks (break, place, drops, growth, fluids, fire, pistons, signs, dispensers, .
 inventories (open, click, drag, close, crafting, anvils, furnaces, hoppers, enchanting,
 brewing), worlds (chunks, saves, weather, time, portals, loading and unloading,
 pregeneration) and the server's operator tools (restarts, backups;
-they can also be used through `soulshale.server` 1.2) and the [voice chat plugin](voice.md)
+they can also be used through `hybrid.server` 1.2) and the [voice chat plugin](voice.md)
 (`event::VoiceConnected`, `event::VoiceDisconnected`, `event::VoiceSpeak`, events 1.13; the plugin
 fires them with `events.fire_voice`, 1.33). Events 1.30
 add the server list ping (`event::ServerListPing`: MOTD, player counts and sample, icon,
@@ -49,7 +49,7 @@ loaded or about to unload (`event::EntitiesLoad`, `event::EntitiesUnload`), book
 harvests of berry bushes and cave vines, item frame changes, cookie answers
 (`event::CookieResponse`) and permission changes. Without a handler none of them costs more
 than a bit test. The crate
-documentation of `soulshale_plugin::event` lists every kind with its record.
+documentation of `hybrid_plugin::event` lists every kind with its record.
 
 ## Plugin events
 

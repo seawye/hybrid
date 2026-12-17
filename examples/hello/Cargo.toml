@@ -1,6 +1,6 @@
 [package]
-name = "soulshale-example-hello"
-description = "Example Soulshale plugin: a join message and a /hello command."
+name = "hybrid-example-hello"
+description = "Example Hybrid plugin: a join message and a /hello command."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,7 +14,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-soulshale-plugin.workspace = true
+hybrid-plugin.workspace = true
 
 [lints]
 workspace = true

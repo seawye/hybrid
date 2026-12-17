@@ -1,5 +1,5 @@
 //! The layer check, part of `cargo xtask lints`: crates depend only downwards, and inside
-//! `soulshale-game` the base modules stay below the simulation and no new module cycle appears.
+//! `hybrid-game` the base modules stay below the simulation and no new module cycle appears.
 //!
 //! - **Crates:** every crate in `crates/` has a layer in [`CRATE_LAYERS`]; a normal dependency
 //!   may only point to a crate of the same layer or a lower one. A new crate names its layer here.
@@ -19,63 +19,63 @@ const CRATE_LAYERS: [(&str, &[&str]); 7] = [
     (
         "foundation",
         &[
-            "soulshale-abi",
-            "soulshale-base",
-            "soulshale-datagen",
-            "soulshale-macros",
-            "soulshale-nbt",
-            "soulshale-platform",
-            "soulshale-plugin",
+            "hybrid-abi",
+            "hybrid-base",
+            "hybrid-datagen",
+            "hybrid-macros",
+            "hybrid-nbt",
+            "hybrid-platform",
+            "hybrid-plugin",
         ],
     ),
     (
         "data",
         &[
-            "soulshale-chunk",
-            "soulshale-command",
-            "soulshale-config",
-            "soulshale-data",
-            "soulshale-datafix",
-            "soulshale-datapack",
-            "soulshale-light",
-            "soulshale-plugin-host",
-            "soulshale-protocol",
-            "soulshale-storage",
-            "soulshale-world",
+            "hybrid-chunk",
+            "hybrid-command",
+            "hybrid-config",
+            "hybrid-data",
+            "hybrid-datafix",
+            "hybrid-datapack",
+            "hybrid-light",
+            "hybrid-plugin-host",
+            "hybrid-protocol",
+            "hybrid-storage",
+            "hybrid-world",
         ],
     ),
     (
         "rules",
-        &["soulshale-block", "soulshale-item", "soulshale-worldgen"],
+        &["hybrid-block", "hybrid-item", "hybrid-worldgen"],
     ),
-    ("game data", &["soulshale-gamedata"]),
-    ("simulation", &["soulshale-game"]),
+    ("game data", &["hybrid-gamedata"]),
+    ("simulation", &["hybrid-game"]),
     (
         "edge",
         &[
-            "soulshale-bedrock",
-            "soulshale-multiversion",
-            "soulshale-net",
-            "soulshale-proxy",
+            "hybrid-bedrock",
+            "hybrid-multiversion",
+            "hybrid-net",
+            "hybrid-proxy",
         ],
     ),
     (
         "server",
         &[
-            "soulshale",
-            "soulshale-command-exec",
-            "soulshale-embed",
-            "soulshale-plugin-bridge",
-            "soulshale-server",
-            "soulshale-server-state",
-            "soulshale-test",
-            "soulshale-web",
+            "hybrid",
+            "hybrid-command-exec",
+            "hybrid-embed",
+            "hybrid-plugin-bridge",
+            "hybrid-server",
+            "hybrid-server-state",
+            "hybrid-test",
+            "hybrid-web",
         ],
     ),
 ];
 
 /// The game crate's sources, relative to the repository root.
-const GAME_SRC: &str = "crates/soulshale-game/src";
+const GAME_SRC: &str = "crates/hybrid-game/src";
 
 const GAME_LAYERS: &[(&str, &[&str])] = &[
     (
@@ -651,11 +651,11 @@ mod tests {
     fn a_crate_may_not_depend_upwards() {
         let deps = BTreeMap::from([
             (
-                "soulshale-item".to_owned(),
-                BTreeSet::from(["soulshale-game".to_owned()]),
+                "hybrid-item".to_owned(),
+                BTreeSet::from(["hybrid-game".to_owned()]),
             ),
-            ("soulshale-game".to_owned(), BTreeSet::new()),
-            ("soulshale-new".to_owned(), BTreeSet::new()),
+            ("hybrid-game".to_owned(), BTreeSet::new()),
+            ("hybrid-new".to_owned(), BTreeSet::new()),
         ]);
         assert_eq!(crate_problems(&deps).len(), 2);
     }

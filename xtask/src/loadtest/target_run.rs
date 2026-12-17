@@ -24,7 +24,7 @@ pub(super) fn prepare_and_ramp(
         .as_ref()
         .map_err(Clone::clone)
         .and_then(|_| {
-            if target == Target::Soulshale && o.fresh_players {
+            if target == Target::Hybrid && o.fresh_players {
                 ssh(
                     host,
                     &format!("systemctl stop {} && rm -rf {PLAYERS}", target.unit()),
@@ -65,7 +65,7 @@ pub(super) fn stop_target(
 ) {
     // The instance is offline mode: never leave it running.
     let stop = match target {
-        Target::Soulshale => format!("systemctl disable --now {}", target.unit()),
+        Target::Hybrid => format!("systemctl disable --now {}", target.unit()),
         _ => format!("systemctl stop {}", target.unit()),
     };
     if let Err(e) = ssh(host, &stop) {
@@ -80,9 +80,9 @@ pub(super) fn stop_target(
             eprintln!("warning: cannot remove the plugins from {PLUGINS}: {e}");
         }
     }
-    // Always written for Soulshale (at least the profile): a drop-in left behind would
+    // Always written for Hybrid (at least the profile): a drop-in left behind would
     // override the rule profile of every later start of the instance, `xtask bench` too.
-    if target == Target::Soulshale
+    if target == Target::Hybrid
         && let Err(e) = clear_rules(host)
     {
         eprintln!("warning: cannot remove {RULES_DROPIN}: {e}");
@@ -108,11 +108,11 @@ pub(super) fn run_settings(
     if with_plugins {
         run["settings"]["plugins"] = plugins.iter().map(|p| p.info.clone()).collect();
     }
-    if let (Target::Soulshale, Some(binary)) = (target, &o.binary) {
+    if let (Target::Hybrid, Some(binary)) = (target, &o.binary) {
         run["settings"]["binary"] = json!(binary.display().to_string());
     }
     // Runs with rules set are experiments: they neither gate nor become a baseline.
-    let with_rules = target == Target::Soulshale && !o.rules.is_empty();
+    let with_rules = target == Target::Hybrid && !o.rules.is_empty();
     if with_rules {
         run["settings"]["rules"] = json!(
             o.rules

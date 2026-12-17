@@ -27,7 +27,7 @@ for bench in "${benches[@]}"; do
     # The flags of ci.yml's smoke runs: the parity harness's benches with the world crate at
     # opt-level 1.
     extra=()
-    [[ $bench == "-p soulshale-test "* ]] && extra=(--config 'profile.dev.package.soulshale-world.opt-level=1')
+    [[ $bench == "-p hybrid-test "* ]] && extra=(--config 'profile.dev.package.hybrid-world.opt-level=1')
     echo "bench smoke: cargo test --locked --all-features $bench ${extra[*]}"
     # shellcheck disable=SC2086
     cargo test --locked --all-features $bench "${extra[@]}" || status=1

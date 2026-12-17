@@ -10,7 +10,7 @@
 //! interval of every compared value is narrow enough (a sequential stopping rule), instead of a
 //! fixed number of rounds; the summary shows that interval for every value. A pair on the
 //! nightly series' machine never delays the series: it starts only with [`MIN_WINDOW`] left
-//! before the night (`soulshale-bench free-until`), and when its runs so far say it would not
+//! before the night (`hybrid-bench free-until`), and when its runs so far say it would not
 //! end in time it gives the machine up and starts again on the next free one.
 //!
 //! A pair may wait hours for a lock, and `target` directories count as rebuildable (a disk
@@ -134,7 +134,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
         let file = if micro.is_some() {
             "bench"
         } else {
-            "soulshale"
+            "hybrid"
         };
         s.binary = run_dir.stage(&s.binary, &format!("{}-{file}", s.label))?;
     }
@@ -473,14 +473,14 @@ fn free_until(host: &str) -> Result<Option<SystemTime>> {
     if !crate::devenv::runs_nightly(host) {
         return Ok(None);
     }
-    let out = command_output(Command::new("ssh").args([host, "soulshale-bench free-until"]))?;
+    let out = command_output(Command::new("ssh").args([host, "hybrid-bench free-until"]))?;
     match out.as_str() {
         "none" => Ok(None),
         n => n
             .parse::<u64>()
             .map(|s| Some(UNIX_EPOCH + Duration::from_secs(s)))
             .map_err(|_| {
-                format!("{host}: soulshale-bench free-until printed {n:?} (provision it again)")
+                format!("{host}: hybrid-bench free-until printed {n:?} (provision it again)")
             }),
     }
 }
@@ -488,9 +488,9 @@ fn free_until(host: &str) -> Result<Option<SystemTime>> {
 /// The measured A/A spread, if configured for this host.
 fn noise(host: &str) -> String {
     let key = if crate::devenv::runs_nightly(host) {
-        "SOULSHALE_NIGHTLY_NOISE"
-    } else if std::env::var("SOULSHALE_AB_HOST").is_ok_and(|h| h == host) {
-        "SOULSHALE_AB_NOISE"
+        "HYBRID_NIGHTLY_NOISE"
+    } else if std::env::var("HYBRID_AB_HOST").is_ok_and(|h| h == host) {
+        "HYBRID_AB_NOISE"
     } else {
         return "unknown".into();
     };
@@ -544,7 +544,7 @@ fn parse<'a>(own: &[&'a str]) -> Result<Options<'a>> {
         }
     }
     if o.hosts.is_empty() {
-        return Err("give --host or configure SOULSHALE_AB_HOST".into());
+        return Err("give --host or configure HYBRID_AB_HOST".into());
     }
     if o.until.is_some() && o.max_rounds < o.rounds {
         return Err("--max-rounds must not be below --rounds".into());
@@ -630,8 +630,8 @@ fn side(
     )
     .map_err(|_| format!("{name}: neither a file nor a git revision"))?;
     let (dir, file) = match target {
-        Target::Server("release-fast") => (commit.clone(), "soulshale"),
-        Target::Server(p) => (format!("{commit}-{p}"), "soulshale"),
+        Target::Server("release-fast") => (commit.clone(), "hybrid"),
+        Target::Server(p) => (format!("{commit}-{p}"), "hybrid"),
         Target::Micro(m) => (m.dir(&commit), "bench"),
     };
     let binary = root.join("target/ab/bin").join(dir).join(file);
@@ -667,7 +667,7 @@ fn build(root: &Path, commit: &str, dest: &Path, target: Target) -> Result<()> {
         // The remote command prints where the binary is, as its last line.
         Target::Server(profile) => (
             format!(
-                "cargo {} >&2 && echo \"$(realpath \"${{CARGO_TARGET_DIR:-target}}\")/{profile}/soulshale\"",
+                "cargo {} >&2 && echo \"$(realpath \"${{CARGO_TARGET_DIR:-target}}\")/{profile}/hybrid\"",
                 build_args(profile).join(" ")
             ),
             profile.to_owned(),
@@ -693,7 +693,7 @@ fn build(root: &Path, commit: &str, dest: &Path, target: Target) -> Result<()> {
             .env_remove("CARGO_TARGET_DIR")
             .args(build_args(profile)),
     )?;
-    let built = tree.join("target").join(profile).join("soulshale");
+    let built = tree.join("target").join(profile).join("hybrid");
     std::fs::copy(&built, dest).map_err(|e| format!("{}: {e}", built.display()))?;
     Ok(())
 }
@@ -701,7 +701,7 @@ fn build(root: &Path, commit: &str, dest: &Path, target: Target) -> Result<()> {
 /// The cargo arguments of a side's build: release with the allocator of the published builds
 /// (`release-allocator`), release-fast without it.
 fn build_args(profile: &str) -> Vec<&str> {
-    let mut args = vec!["build", "--locked", "--profile", profile, "-p", "soulshale"];
+    let mut args = vec!["build", "--locked", "--profile", profile, "-p", "hybrid"];
     if profile == "release" {
         args.extend(["--features", "release-allocator"]);
     }
@@ -739,7 +739,7 @@ fn build_on_box(tree: &Path, commit: &str, dest: &Path, script: &str, what: &str
         .lines()
         .last()
         .ok_or("the build box named no binary")?;
-    let host = std::env::var("BUILDBOX_HOST").unwrap_or_else(|_| "soulshale-buildbox".to_owned());
+    let host = std::env::var("BUILDBOX_HOST").unwrap_or_else(|_| "hybrid-buildbox".to_owned());
     let file = std::fs::File::create(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
     let fetched = Command::new("ssh")
         .args([host.as_str(), "cat", path])
@@ -767,8 +767,8 @@ fn results_dir(root: &Path, kind: &str) -> PathBuf {
     root.join("target").join(kind)
 }
 
-/// Runs the inner command once with the side's binary as the Soulshale server, under the lock
-/// `ab` holds, and returns its result (`soulshale.json` of a load test, `results.json` of a
+/// Runs the inner command once with the side's binary as the Hybrid server, under the lock
+/// `ab` holds, and returns its result (`hybrid.json` of a load test, `results.json` of a
 /// suite).
 fn measure(root: &Path, host: &str, pair: &Pair, side: &Side) -> Result<Value> {
     let (kind, inner, binary) = (pair.kind, pair.inner, &side.binary);
@@ -791,7 +791,7 @@ fn measure(root: &Path, host: &str, pair: &Pair, side: &Side) -> Result<Value> {
     let before = newest(&results);
     let mut cmd = Command::new(&pair.xtask);
     cmd.current_dir(root)
-        .env("SOULSHALE_BENCH_HOST", host)
+        .env("HYBRID_BENCH_HOST", host)
         .env(loadtest::LOCK_HELD, host)
         .args(inner);
     if !inner.contains(&"--limits") {
@@ -800,9 +800,9 @@ fn measure(root: &Path, host: &str, pair: &Pair, side: &Side) -> Result<Value> {
     // Only the servers the binary runs, unless the command names others: the references would
     // measure the same thing on both sides.
     match kind {
-        "loadtest" if !inner.contains(&"--server") => cmd.args(["--server", "soulshale"]),
+        "loadtest" if !inner.contains(&"--server") => cmd.args(["--server", "hybrid"]),
         "bench" if !inner.contains(&"--servers") => {
-            cmd.args(["--servers", "soulshale,soulshale-paper"])
+            cmd.args(["--servers", "hybrid,hybrid-paper"])
         }
         _ => &mut cmd,
     };
@@ -816,10 +816,10 @@ fn measure(root: &Path, host: &str, pair: &Pair, side: &Side) -> Result<Value> {
         let file = std::fs::File::open(binary).map_err(|e| format!("{}: {e}", binary.display()))?;
         crate::devenv::run(
             Command::new("ssh")
-                .args([host, "soulshale-deploy", "30901"])
+                .args([host, "hybrid-deploy", "30901"])
                 .stdin(Stdio::from(file)),
         )?;
-        loadtest::bench_cmd(host, &["stop", "soulshale"])?;
+        loadtest::bench_cmd(host, &["stop", "hybrid"])?;
         cmd.arg("--no-deploy");
     }
     // A failed run (a crash, a timeout) is part of the comparison: its result is kept.
@@ -827,7 +827,7 @@ fn measure(root: &Path, host: &str, pair: &Pair, side: &Side) -> Result<Value> {
         println!("   run failed: {e}");
     }
     let name = if kind == "loadtest" {
-        "soulshale.json"
+        "hybrid.json"
     } else {
         "results.json"
     };
@@ -849,7 +849,7 @@ fn measure(root: &Path, host: &str, pair: &Pair, side: &Side) -> Result<Value> {
 
 /// The run directory of a pair: copies of the xtask binary and of both server binaries, outside
 /// any `target` directory, so a cleanup of `target` directories during the hours a pair may
-/// wait for its lock takes nothing it needs. Under `SOULSHALE_AB_RUNS` (default
+/// wait for its lock takes nothing it needs. Under `HYBRID_AB_RUNS` (default
 /// `<root>/.scratch/ab-runs`), named `<time>-<pid>`; deleted when the pair ends, also on an
 /// error. Directories of pairs whose process is gone (killed) are deleted by the next pair.
 struct RunDir {
@@ -858,12 +858,12 @@ struct RunDir {
 
 impl RunDir {
     fn create(root: &Path) -> Result<Self> {
-        let base = std::env::var_os("SOULSHALE_AB_RUNS")
+        let base = std::env::var_os("HYBRID_AB_RUNS")
             .map_or_else(|| root.join(".scratch/ab-runs"), PathBuf::from);
         if base.components().any(|c| c.as_os_str() == "target") {
             return Err(format!(
                 "ab: the run directory {} must not be inside a `target` directory \
-                 (SOULSHALE_AB_RUNS)",
+                 (HYBRID_AB_RUNS)",
                 base.display()
             ));
         }

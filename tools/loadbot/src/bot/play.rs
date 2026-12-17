@@ -5,15 +5,15 @@ use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use soulshale_protocol::codec::Encode;
-use soulshale_protocol::ids;
-use soulshale_protocol::packets::play::clientbound::{PlayerPosition, relative};
-use soulshale_protocol::packets::play::serverbound::{
+use hybrid_protocol::codec::Encode;
+use hybrid_protocol::ids;
+use hybrid_protocol::packets::play::clientbound::{PlayerPosition, relative};
+use hybrid_protocol::packets::play::serverbound::{
     AcceptTeleportation, Attack, ChunkBatchReceived, ClientCommand, ClientCommandAction,
     ClientTickEnd, DigAction, Hand, MoveFlags, MovePlayerPos, MovePlayerPosRot, PickItemFromEntity,
     PlayerActionPacket, PlayerLoaded, UseItemOn,
 };
-use soulshale_protocol::types::BlockPos;
+use hybrid_protocol::types::BlockPos;
 use tokio::sync::{OwnedSemaphorePermit, watch};
 
 use super::{
@@ -169,7 +169,7 @@ pub(super) async fn handle_action(
         Action::StartConfiguration => {
             // A proxy's server switch or a server restart that keeps the
             // players: the world comes anew.
-            conn.queue(&soulshale_protocol::packets::play::serverbound::ConfigurationAcknowledged)?;
+            conn.queue(&hybrid_protocol::packets::play::serverbound::ConfigurationAcknowledged)?;
             conn.flush().await?;
             conn.configure(None).await?;
             eprintln!("reconfigured {}", bot.name);

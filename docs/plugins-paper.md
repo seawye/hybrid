@@ -6,7 +6,7 @@ Paper and Spigot plugins run unchanged on the Open Bukkit Layer ([Paper and Spig
 plugins](plugins.md#paper-and-spigot-plugins)). For native plugins, these are the counterparts
 of Paper's API:
 
-| Paper | Soulshale |
+| Paper | Hybrid |
 |---|---|
 | `JavaPlugin.onLoad`, `onEnable`, `onDisable` | `Plugin::load`, `enable`, `disable` |
 | `plugin.yml` | `plugin.toml` |

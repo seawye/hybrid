@@ -4,8 +4,8 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use soulshale_protocol::State;
-use soulshale_protocol::frame::FrameDecoder;
+use hybrid_protocol::State;
+use hybrid_protocol::frame::FrameDecoder;
 
 const STATES: [State; 5] = [
     State::Handshake,

@@ -2,7 +2,7 @@
 # nightly toolchain and libFuzzer. Run with `cargo +nightly fuzz run <target>` from the repository
 # root; see `docs/development.md`.
 [package]
-name = "soulshale-fuzz"
+name = "hybrid-fuzz"
 version = "0.0.0"
 edition = "2024"
 license = "Apache-2.0"
@@ -13,8 +13,8 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-soulshale-nbt = { path = "../crates/soulshale-nbt" }
-soulshale-protocol = { path = "../crates/soulshale-protocol" }
+hybrid-nbt = { path = "../crates/hybrid-nbt" }
+hybrid-protocol = { path = "../crates/hybrid-protocol" }
 
 # Its own workspace, so the main workspace never builds it.
 [workspace]

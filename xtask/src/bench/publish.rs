@@ -13,7 +13,7 @@ use std::path::Path;
 use std::process::Command;
 
 /// `cargo xtask bench publish <time|latest|results.json>`: publishes a finished suite run: a
-/// local results.json, or the run directory /opt/soulshale/bench/suite/<time>/ on the test
+/// local results.json, or the run directory /opt/hybrid/bench/suite/<time>/ on the test
 /// server (`latest`: the newest one). Runs from before `run.json` was stored there are put
 /// together from the raw per-server files; their commit stays unknown.
 pub(super) fn publish(root: &Path, source: &str) -> Result<()> {
@@ -421,7 +421,7 @@ pub(super) fn current_baseline(history: &[Value]) -> &[Value] {
 
 /// A change of one metric of one server against the runs before that measured it.
 pub(super) struct Change {
-    /// A Soulshale server (else a reference server).
+    /// A Hybrid server (else a reference server).
     pub(super) ours: bool,
     pub(super) regression: bool,
     pub(super) text: String,
@@ -508,7 +508,7 @@ pub(super) fn changes(latest: &Value, history: &[Value]) -> Vec<Change> {
                             .as_str()
                             .unwrap_or("no result");
                         out.push(Change {
-                            ours: server.starts_with("soulshale"),
+                            ours: server.starts_with("hybrid"),
                             regression: true,
                             text: format!(
                                 "{}, {title}: {label} was {} {unit}, now none ({status})",
@@ -540,7 +540,7 @@ pub(super) fn changes(latest: &Value, history: &[Value]) -> Vec<Change> {
                     Better::Higher => delta < 0.0,
                 };
                 out.push(Change {
-                    ours: server.starts_with("soulshale"),
+                    ours: server.starts_with("hybrid"),
                     regression: worse,
                     text: format!(
                         "{}, {title}: {label} {} → {} {unit} ({:+.0} %, noise threshold ±{:.0} %){}",

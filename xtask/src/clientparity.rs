@@ -1,10 +1,10 @@
 //! `cargo xtask multiversion client-parity`: what a client of an older version sees from a real
-//! Vanilla server of its own version, compared with what it sees from Soulshale through the
+//! Vanilla server of its own version, compared with what it sees from Hybrid through the
 //! multi-version layer.
 //!
 //! Every version plays the session of `real-clients` (Mojang's client under Xvfb, driven by
 //! `xdotool`, the scene set over RCON) twice: once against Mojang's server of that version and
-//! once against Soulshale built from this checkout. A relay between client and server reads the
+//! once against Hybrid built from this checkout. A relay between client and server reads the
 //! clientbound packets of both runs and names them with the packet list of that version (the
 //! data cache of the multi-version layer). Compared per protocol state and per session step:
 //! the kinds of packets the client got, the order of the configuration phase, the registry
@@ -14,7 +14,7 @@
 //!
 //! The server's own version (26.4 in a default run) is compared too: its differences come from
 //! the server, not from the translation. Every difference must be listed in
-//! `crates/soulshale-multiversion/client-differences.toml` with its cause and owner; a
+//! `crates/hybrid-multiversion/client-differences.toml` with its cause and owner; a
 //! difference that is not listed fails the run. Output: `report.md` and `result.json` in
 //! `target/client-parity/` (or `--work`). Needs Java, Xvfb and xdotool; a run takes minutes.
 
@@ -28,7 +28,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
-use soulshale_datagen::{cache, vanilla};
+use hybrid_datagen::{cache, vanilla};
 
 use crate::Result;
 use crate::realclients::{self, Client, Server, VersionResult};
@@ -37,7 +37,7 @@ mod compare;
 use compare::Difference;
 
 /// The list of known differences, relative to the repository root.
-const KNOWN: &str = "crates/soulshale-multiversion/client-differences.toml";
+const KNOWN: &str = "crates/hybrid-multiversion/client-differences.toml";
 
 /// Properties of both servers: no compression (the relay reads the frames) and a void
 /// superflat world (bedrock only, the void biome: no terrain or mobs that differ by version).
@@ -180,7 +180,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
     };
     let newest_java = java_for(legs.iter().map(|l| l.0.java_major).max().unwrap_or(21))?;
 
-    let binary = realclients::soulshale_binary(root, o.binary.as_deref(), &o.profile)?;
+    let binary = realclients::hybrid_binary(root, o.binary.as_deref(), &o.profile)?;
     let queue = Mutex::new(legs.iter().enumerate().rev().collect::<Vec<_>>());
     let results = Mutex::new(Vec::new());
     std::thread::scope(|s| {
@@ -235,7 +235,7 @@ fn finish(work: &Path, known: &Known, results: &[VersionDiff]) -> Result<()> {
     println!("\n{report}");
     println!("report: {}", work.join("report.md").display());
     let mut failed = Vec::new();
-    // Mojang's client not joining Mojang's server is the machine, not Soulshale: name it as the
+    // Mojang's client not joining Mojang's server is the machine, not Hybrid: name it as the
     // cause first (without the current version's tags every tag difference looks unlisted).
     for r in results.iter().filter(|r| r.error.is_none()) {
         let joined = |leg: &Option<Leg>| {
@@ -282,9 +282,9 @@ fn finish(work: &Path, known: &Known, results: &[VersionDiff]) -> Result<()> {
 #[derive(Debug, Clone, Copy)]
 struct Ports {
     vanilla: u16,
-    soulshale: u16,
+    hybrid: u16,
     relay_vanilla: u16,
-    relay_soulshale: u16,
+    relay_hybrid: u16,
 }
 
 impl Ports {
@@ -295,9 +295,9 @@ impl Ports {
             .saturating_add(base);
         Self {
             vanilla: first,
-            soulshale: first.saturating_add(2),
+            hybrid: first.saturating_add(2),
             relay_vanilla: first.saturating_add(4),
-            relay_soulshale: first.saturating_add(5),
+            relay_hybrid: first.saturating_add(5),
         }
     }
 }
@@ -386,7 +386,7 @@ fn server_jar(cache: &Path, version: &str) -> Result<PathBuf> {
     Ok(jar)
 }
 
-/// One version: the session against Vanilla, then against Soulshale; each server serves only
+/// One version: the session against Vanilla, then against Hybrid; each server serves only
 /// this client, so no other player shows up in what it gets.
 fn compare_version(
     binary: &Path,
@@ -400,7 +400,7 @@ fn compare_version(
         version: client.version.clone(),
         data: Arc::clone(list),
         vanilla: None,
-        soulshale: None,
+        hybrid: None,
         error: None,
         differences: Vec::new(),
     };
@@ -432,30 +432,30 @@ fn compare_version(
             return diff;
         }
     }
-    let dir = work.join("soulshale").join(&client.version);
-    let soulshale = match Server::start(binary, &dir.join("server"), ports.soulshale, PROPERTIES) {
+    let dir = work.join("hybrid").join(&client.version);
+    let hybrid = match Server::start(binary, &dir.join("server"), ports.hybrid, PROPERTIES) {
         Ok(s) => s,
         Err(e) => {
-            diff.error = Some(format!("Soulshale server: {e}"));
+            diff.error = Some(format!("Hybrid server: {e}"));
             return diff;
         }
     };
     let leg = play(
-        &soulshale,
+        &hybrid,
         java,
         &dir,
         client,
         index,
-        ports.relay_soulshale,
+        ports.relay_hybrid,
         list,
     );
-    let server_log = soulshale.stop();
+    let server_log = hybrid.stop();
     match leg {
         Ok(mut l) => {
             l.result.server_lines = realclients::server_lines(&server_log, &l.result);
-            diff.soulshale = Some(l);
+            diff.hybrid = Some(l);
         }
-        Err(e) => diff.error = Some(format!("Soulshale leg: {e}")),
+        Err(e) => diff.error = Some(format!("Hybrid leg: {e}")),
     }
     diff
 }
@@ -778,7 +778,7 @@ struct VersionDiff {
     version: String,
     data: Arc<PacketList>,
     vanilla: Option<Leg>,
-    soulshale: Option<Leg>,
+    hybrid: Option<Leg>,
     error: Option<String>,
     differences: Vec<Difference>,
 }
@@ -794,7 +794,7 @@ impl VersionDiff {
     /// The differences of both runs; `current` holds the tags the client of the server's own
     /// version got from Vanilla, by name.
     fn compare(&self, current: Option<&compare::TagNames>) -> Vec<Difference> {
-        let (Some(v), Some(s)) = (&self.vanilla, &self.soulshale) else {
+        let (Some(v), Some(s)) = (&self.vanilla, &self.hybrid) else {
             return Vec::new();
         };
         compare::all(v, s, &self.data, current)
@@ -814,7 +814,7 @@ impl VersionDiff {
             "version": self.version,
             "error": self.error,
             "vanilla_steps": steps(&self.vanilla),
-            "soulshale_steps": steps(&self.soulshale),
+            "hybrid_steps": steps(&self.hybrid),
             "differences": self.differences.iter().map(|d| json!({
                 "key": d.key,
                 "detail": d.detail,
@@ -913,7 +913,7 @@ fn matches_pattern(pattern: &str, text: &str) -> bool {
 
 fn markdown(known: &Known, results: &[VersionDiff]) -> String {
     let mut s = String::from(
-        "| version | packets (Vanilla / Soulshale) | steps passed (Vanilla / Soulshale) | differences | unlisted |\n|---|---|---|---|---|\n",
+        "| version | packets (Vanilla / Hybrid) | steps passed (Vanilla / Hybrid) | differences | unlisted |\n|---|---|---|---|---|\n",
     );
     for r in results {
         let count = |l: &Option<Leg>| l.as_ref().map_or(0, |l| l.seen.len());
@@ -932,9 +932,9 @@ fn markdown(known: &Known, results: &[VersionDiff]) -> String {
             "| {} | {} / {} | {} / {} | {} | {} |",
             r.version,
             count(&r.vanilla),
-            count(&r.soulshale),
+            count(&r.hybrid),
             passed(&r.vanilla),
-            passed(&r.soulshale),
+            passed(&r.hybrid),
             r.differences.len(),
             unlisted
         );

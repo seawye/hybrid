@@ -4,7 +4,7 @@
 
 #![forbid(unsafe_code)]
 
-use soulshale_plugin::prelude::*;
+use hybrid_plugin::prelude::*;
 
 const SLOT: u32 = 13;
 const PRICE: u32 = 5;
@@ -55,4 +55,4 @@ impl Plugin for Shop {
     }
 }
 
-soulshale_plugin::export_plugin!(Shop);
+hybrid_plugin::export_plugin!(Shop);

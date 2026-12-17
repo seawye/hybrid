@@ -1,22 +1,22 @@
 # Moving from Paper or Spigot
 
-Put the Soulshale binary into the folder of a Paper, Spigot or Bukkit server and start it: the
-first start takes over the server's settings, worlds and plugins. Only `soulshale.toml` is
+Put the Hybrid binary into the folder of a Paper, Spigot or Bukkit server and start it: the
+first start takes over the server's settings, worlds and plugins. Only `hybrid.toml` is
 written; Bukkit's, Spigot's, Paper's and Multiverse's files are read and never changed.
 
-A folder counts as a Paper, Spigot or Bukkit server when it has no `soulshale.toml` yet and has
+A folder counts as a Paper, Spigot or Bukkit server when it has no `hybrid.toml` yet and has
 `bukkit.yml`, `spigot.yml` or Paper's `config/paper-global.yml` / `config/paper-world-defaults.yml`.
-A later start reads the written `soulshale.toml` as usual; delete it to run the migration again.
+A later start reads the written `hybrid.toml` as usual; delete it to run the migration again.
 
 ## Settings
 
 | Source | Taken over |
 |---|---|
-| `server.properties` | Read as on any server (Vanilla's keys). Soulshale writes it back with all its keys; the original is kept in `soulshale-migration/server.properties`. |
+| `server.properties` | Read as on any server (Vanilla's keys). Hybrid writes it back with all its keys; the original is kept in `hybrid-migration/server.properties`. |
 | The server's kind | `profile = "balanced"` with Paper's `config/` files, else `profile = "spigot"`. |
 | `bukkit.yml` | `spawn-limits.*` (mob caps), `ticks-per.*-spawns` (spawn intervals), `ticks-per.autosave`, `worlds.<world>.generator` (as `bukkit:<Plugin>[:<id>]`). |
 | `spigot.yml` `world-settings.default` and `world-settings.<world>` | View and simulation distance, `merge-radius`, `item-despawn-rate`, `arrow-despawn-rate`, `entity-activation-range` (ranges, villager immunities, `wake-up-inactive`), `entity-tracking-range` (players, animals, monsters, misc), `ticks-per.hopper-*`, `max-tnt-per-tick`, `max-entity-collisions`. |
-| `spigot.yml` `settings.bungeecord` | `proxy.bungeecord` (BungeeCord forwarding), with the `allowed-tokens` of `plugins/BungeeGuard/config.yml` as `proxy.bungeeguard-tokens` (Soulshale checks them itself). |
+| `spigot.yml` `settings.bungeecord` | `proxy.bungeecord` (BungeeCord forwarding), with the `allowed-tokens` of `plugins/BungeeGuard/config.yml` as `proxy.bungeeguard-tokens` (Hybrid checks them itself). |
 | `config/paper-global.yml` | `proxies.velocity` (the secret, when forwarding is enabled), `misc.max-joins-per-tick`, `watchdog.*`, `chunk-system.*-threads`, the `unsupported-settings` exploits (headless pistons, permanent block break, piston duplication, unsafe end portal teleportation). |
 | `config/paper-world-defaults.yml` and a world's `paper-world.yml` | `anticheat.anti-xray`, `chunks.auto-save-interval`, `chunks.delay-chunk-unloads-by`, `collisions.max-entity-collisions`, `entities.behavior.inactive-mob-goal-selector-throttle-rate`, `entities.spawning` (despawn ranges, spawn limits, ticks per spawn), `environment.max-block-ticks` / `max-fluid-ticks`, `misc.redstone-implementation` (`VANILLA`, `ALTERNATE_CURRENT`), `unsupported-settings.fix-invulnerable-end-crystal-exploit`. |
 
@@ -24,12 +24,12 @@ A value is written only where it differs from the profile (for a world: from the
 values), with a comment naming the file, the key and the value it came from. Per-world values
 go into `[worlds."<dimension>"]`: `minecraft:overworld`, `minecraft:the_nether` and
 `minecraft:the_end` for `<level-name>`, `<level-name>_nether` and `<level-name>_the_end`, and
-`minecraft:<name>` for an extra world. A value Soulshale has only server-wide (e.g.
+`minecraft:<name>` for an extra world. A value Hybrid has only server-wide (e.g.
 `misc.redstone-implementation` of a single world) is not taken per world.
 
-The log of the first start lists, once, what was migrated, every setting without a Soulshale
+The log of the first start lists, once, what was migrated, every setting without a Hybrid
 equivalent (per file, by its YAML path) and every value that could not be taken (out of range,
-an option Soulshale does not have).
+an option Hybrid does not have).
 
 ## Worlds
 
@@ -57,6 +57,6 @@ an option Soulshale does not have).
 
 ## Plugins
 
-Paper and Spigot plugins in `plugins/` run on the Open Bukkit Layer as on any Soulshale server
+Paper and Spigot plugins in `plugins/` run on the Open Bukkit Layer as on any Hybrid server
 (`plugins.openbukkit.auto-setup` installs it on the first start, see [plugins](plugins.md)). The log
 of the first start lists the plugin jars it found.

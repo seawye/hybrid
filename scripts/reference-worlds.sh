@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
 # Prepares the worlds the ignored comparison tests need and prints their environment:
-# - SOULSHALE_DATAFIX_REFERENCE (soulshale-storage datafix_tests::matches_vanilla_force_upgrade):
+# - HYBRID_DATAFIX_REFERENCE (hybrid-storage datafix_tests::matches_vanilla_force_upgrade):
 #   for every old release in OLD_RELEASES, a world that release generated (`original/`) and the
 #   pinned server's `--forceUpgrade` of a copy without its chunk tickets (`run/world/`). Releases
 #   before 1.20 move the spawn to 0, 0 and get the fixtures of `scripts/reference-worlds/`
 #   (signs, books, banners, beds, containers, items, entities, nether and end from 1.14 on);
 #   `<release>-debug` is that release's debug world (every block state);
-# - SOULSHALE_COMPARE_* (soulshale-worldgen vanilla_world_compare) and SOULSHALE_LIGHT_*
-#   (soulshale-light vanilla_world_light): four worlds the pinned server generated from the same
+# - HYBRID_COMPARE_* (hybrid-worldgen vanilla_world_compare) and HYBRID_LIGHT_*
+#   (hybrid-light vanilla_world_light): four worlds the pinned server generated from the same
 #   seed, with the compared area and one ring around it fully generated and never ticked. Vanilla
 #   decorates and lights neighbouring chunks in a run-dependent order, so the tests compare only
 #   what all four agree on;
-# - SOULSHALE_STORED_LIGHT_* (soulshale-light stored_world_light): a fresh Soulshale world
+# - HYBRID_STORED_LIGHT_* (hybrid-light stored_world_light): a fresh Hybrid world
 #   for the full run, built with Cargo and checked against a relight of its stored blocks.
 # Usage: scripts/reference-worlds.sh [out dir, default target/reference-worlds] [generated] (with
 # `generated`: only the Vanilla worlds of the pinned server). Existing Vanilla worlds
 # are kept (delete the folder to make them again). Needs curl, python3 and Java 25
-# (SOULSHALE_JAVA_HOME, JAVA_HOME or java on PATH).
+# (HYBRID_JAVA_HOME, JAVA_HOME or java on PATH).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p "${1:-target/reference-worlds}"
@@ -32,7 +32,7 @@ SEED=20261211
 # game can be frozen.
 AREA=(56 56 71 71)
 
-java=${SOULSHALE_JAVA_HOME:-${JAVA_HOME:-}}
+java=${HYBRID_JAVA_HOME:-${JAVA_HOME:-}}
 java=${java:+$java/bin/}java
 pinned_url=$(sed -n 's/^server_jar_url = "\(.*\)"$/\1/p' data/vanilla/version.toml)
 pinned_sha1=$(sed -n 's/^server_jar_sha1 = "\(.*\)"$/\1/p' data/vanilla/version.toml)
@@ -187,19 +187,19 @@ done
 
 area=$(IFS=,; echo "${AREA[*]}")
 overworld=world/dimensions/minecraft/overworld
-[ ${#datafix[@]} -eq 0 ] || echo "SOULSHALE_DATAFIX_REFERENCE=$(IFS=:; echo "${datafix[*]}")"
-echo "SOULSHALE_COMPARE_WORLD=$out/generated/a/$overworld"
+[ ${#datafix[@]} -eq 0 ] || echo "HYBRID_DATAFIX_REFERENCE=$(IFS=:; echo "${datafix[*]}")"
+echo "HYBRID_COMPARE_WORLD=$out/generated/a/$overworld"
 agree=$(for name in "${GENERATED[@]:1}"; do printf '%s' "${sep:-}$out/generated/$name/$overworld"; sep=:; done)
-echo "SOULSHALE_COMPARE_AGREE=$agree"
-echo "SOULSHALE_COMPARE_SEED=$SEED"
-echo "SOULSHALE_COMPARE_AREA=$area"
-echo "SOULSHALE_LIGHT_WORLD=$out/generated/a/$overworld"
-echo "SOULSHALE_LIGHT_AREA=$area"
-echo "SOULSHALE_LIGHT_AGREE=$agree"
+echo "HYBRID_COMPARE_AGREE=$agree"
+echo "HYBRID_COMPARE_SEED=$SEED"
+echo "HYBRID_COMPARE_AREA=$area"
+echo "HYBRID_LIGHT_WORLD=$out/generated/a/$overworld"
+echo "HYBRID_LIGHT_AREA=$area"
+echo "HYBRID_LIGHT_AGREE=$agree"
 
 if [ "${2:-}" != generated ]; then
-    cargo build --locked -p soulshale --all-features >&2
-    binary=$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd -P)/soulshale
+    cargo build --locked -p hybrid --all-features >&2
+    binary=$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd -P)/hybrid
     cargo xtask light-check --binary "$binary" --radius 144 --prepare "$out/stored-light.env" >&2
     cat "$out/stored-light.env"
 fi

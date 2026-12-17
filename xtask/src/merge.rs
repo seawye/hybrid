@@ -1,8 +1,8 @@
 //! Conflict-free merges of generated and collective files.
 //!
-//! `cargo xtask setup [--global]` installs a git merge driver named `soulshale` (a copy of this
+//! `cargo xtask setup [--global]` installs a git merge driver named `hybrid` (a copy of this
 //! binary, so it works while the sources are mid-merge) for the paths `.gitattributes` marks
-//! with `merge=soulshale`. git runs it as `merge-driver <base> <ours> <theirs> <marker size>
+//! with `merge=hybrid`. git runs it as `merge-driver <base> <ours> <theirs> <marker size>
 //! <path>`; it writes the result into `<ours>` and fails when conflicts remain:
 //!
 //! - `Cargo.lock`: three-way merge per package (name, version, source); dependency lists merge
@@ -33,7 +33,7 @@ use crate::golden::{parse_keys, render_keys};
 use crate::{Result, read, write};
 
 /// Name of the driver in the git configuration and in `.gitattributes`.
-const DRIVER: &str = "soulshale";
+const DRIVER: &str = "hybrid";
 
 /// `cargo xtask setup [--global]`: installs the merge driver for this clone (`--global`: for
 /// every clone of this user, e.g. the clones that land branches).
@@ -45,10 +45,10 @@ pub fn setup(args: &[&str]) -> Result<()> {
     };
     let dir = if global {
         let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
-        PathBuf::from(home).join(".local/share/soulshale")
+        PathBuf::from(home).join(".local/share/hybrid")
     } else {
         let out = git(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
-        PathBuf::from(out.trim()).join("soulshale")
+        PathBuf::from(out.trim()).join("hybrid")
     };
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -68,7 +68,7 @@ pub fn setup(args: &[&str]) -> Result<()> {
         "config",
         scope,
         &format!("merge.{DRIVER}.name"),
-        "Soulshale generated and collective files",
+        "Hybrid generated and collective files",
     ])?;
     git(&["config", scope, &format!("merge.{DRIVER}.driver"), &command])?;
     println!(

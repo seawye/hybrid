@@ -4,7 +4,7 @@ set -euo pipefail
 lib="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-abi=crates/soulshale-abi
+abi=crates/hybrid-abi
 flags=()
 case "$(uname -s)" in
     Linux) flags=(-ldl);;
@@ -12,4 +12,4 @@ case "$(uname -s)" in
 esac
 "${CC:-cc}" -std=c11 -Wall -Werror -I"$abi/include" "$abi/conformance/embed_host.c" \
     ${flags[@]+"${flags[@]}"} -o "$work/host"
-(cd "$work" && MALLOC_ARENA_MAX=2 ./host "$lib" "${SOULSHALE_SERVER_JAR:-}")
+(cd "$work" && MALLOC_ARENA_MAX=2 ./host "$lib" "${HYBRID_SERVER_JAR:-}")

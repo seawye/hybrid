@@ -74,7 +74,7 @@ pub(crate) fn all() -> Vec<Scenario> {
         special(
             "format-switch",
             "switch",
-            "convert world-format to anvil and back to soulshale",
+            "convert world-format to anvil and back to hybrid",
             format_switch,
         ),
         special(
@@ -86,19 +86,19 @@ pub(crate) fn all() -> Vec<Scenario> {
         special(
             "to-vanilla-export",
             "copy",
-            "soulshale export, then Vanilla opens the copy",
+            "hybrid export, then Vanilla opens the copy",
             to_vanilla_export,
         ),
         special(
             "from-vanilla",
             "copy",
-            "copy a Vanilla world into a new Soulshale folder, then back",
+            "copy a Vanilla world into a new Hybrid folder, then back",
             from_vanilla,
         ),
         special(
             "from-paper",
             "copy",
-            "copy a Paper server folder to Soulshale, then the world back to Paper",
+            "copy a Paper server folder to Hybrid, then the world back to Paper",
             from_paper,
         ),
     ]
@@ -250,7 +250,7 @@ fn full_disk(ctx: &Ctx, dir: &Path, o: &mut Outcome) -> Result<()> {
             .arg(std::env::current_exe().map_err(|e| e.to_string())?)
             .args(["robustness", "--full-disk-worker"])
             .arg(dir)
-            .env("SOULSHALE_NO_AUTO_CLEAN", "1"),
+            .env("HYBRID_NO_AUTO_CLEAN", "1"),
     )?;
     *o = serde_json::from_str(&crate::read(&dir.join("outcome.json"))?)
         .map_err(|e| e.to_string())?;
@@ -400,7 +400,7 @@ fn level_name(ctx: &Ctx, dir: &Path, o: &mut Outcome) -> Result<()> {
 }
 
 fn set_profile(srv: &Path, profile: &str) -> Result<()> {
-    let p = srv.join("soulshale.toml");
+    let p = srv.join("hybrid.toml");
     let text = crate::read(&p)?;
     let out: Vec<String> = text
         .lines()
@@ -455,7 +455,7 @@ fn layout_switch(ctx: &Ctx, dir: &Path, o: &mut Outcome) -> Result<()> {
             ctx,
             &srv,
             &dir.join(format!("{i}-{layout}.log")),
-            &env(&[("SOULSHALE_STORAGE__LAYOUT", layout)]),
+            &env(&[("HYBRID_STORAGE__LAYOUT", layout)]),
         )?;
         expect_start(&run, Start::Must, &[], &label, o);
         if !run.started() {
@@ -482,11 +482,11 @@ fn layout_switch(ctx: &Ctx, dir: &Path, o: &mut Outcome) -> Result<()> {
 fn format_switch(ctx: &Ctx, dir: &Path, o: &mut Outcome) -> Result<()> {
     let srv = dir.join("server");
     copy_base(ctx, &srv)?;
-    for (format, ext) in [("anvil", ".mca"), ("soulshale", ".vwr")] {
+    for (format, ext) in [("anvil", ".mca"), ("hybrid", ".vwr")] {
         let label = format!("world-format {format} with convert-world");
         let opts = env(&[
-            ("SOULSHALE_STORAGE__WORLD_FORMAT", format),
-            ("SOULSHALE_STORAGE__CONVERT_WORLD", "true"),
+            ("HYBRID_STORAGE__WORLD_FORMAT", format),
+            ("HYBRID_STORAGE__CONVERT_WORLD", "true"),
         ]);
         if !checked_start(
             ctx,
@@ -509,7 +509,7 @@ fn format_switch(ctx: &Ctx, dir: &Path, o: &mut Outcome) -> Result<()> {
         }
     }
     // Without convert-world the world keeps its format.
-    let opts = env(&[("SOULSHALE_STORAGE__WORLD_FORMAT", "anvil")]);
+    let opts = env(&[("HYBRID_STORAGE__WORLD_FORMAT", "anvil")]);
     checked_start(
         ctx,
         &srv,
@@ -569,7 +569,7 @@ fn start_java(ctx: &Ctx, kind: Java, srv: &Path, log: &Path) -> Result<Run> {
                 .arg("--nogui");
         }
         Java::Paper => {
-            let cache = soulshale_datagen::cache::cache_root(&ctx.root).join("roundtrip");
+            let cache = hybrid_datagen::cache::cache_root(&ctx.root).join("roundtrip");
             std::fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
             let jar = crate::roundtrip::paper_jar(&cache, &key.minecraft)?;
             for d in ["libraries", "versions", "cache"] {
@@ -630,7 +630,7 @@ fn to_vanilla(ctx: &Ctx, dir: &Path, o: &mut Outcome) -> Result<()> {
     let hint = v.join("world").join(HINT_FILE);
     if !hint.is_file() {
         o.find(format!(
-            "the own-format world has no {HINT_FILE} that names `soulshale export`"
+            "the own-format world has no {HINT_FILE} that names `hybrid export`"
         ));
     }
     java_round(
@@ -649,28 +649,28 @@ fn to_vanilla(ctx: &Ctx, dir: &Path, o: &mut Outcome) -> Result<()> {
     Ok(())
 }
 
-/// The note Soulshale keeps in the folder of an own-format world (#723).
-const HINT_FILE: &str = "README-SOULSHALE.txt";
+/// The note Hybrid keeps in the folder of an own-format world (#723).
+const HINT_FILE: &str = "README-HYBRID.txt";
 
 fn to_vanilla_export(ctx: &Ctx, dir: &Path, o: &mut Outcome) -> Result<()> {
     let srv = dir.join("server");
     copy_base(ctx, &srv)?;
     let v = dir.join("vanilla");
     std::fs::create_dir_all(&v).map_err(|e| e.to_string())?;
-    let mut cmd = Command::new(&ctx.soulshale);
+    let mut cmd = Command::new(&ctx.hybrid);
     clean_env(&mut cmd);
     let out = cmd
         .current_dir(&srv)
-        .env("SOULSHALE_EULA", "true")
+        .env("HYBRID_EULA", "true")
         .arg("export")
         .arg(&v)
         .output()
-        .map_err(|e| format!("soulshale export: {e}"))?;
+        .map_err(|e| format!("hybrid export: {e}"))?;
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
     text.push_str(&String::from_utf8_lossy(&out.stderr));
     crate::write(&dir.join("export.log"), &text)?;
     if !out.status.success() {
-        o.find(format!("soulshale export failed: {}", out.status));
+        o.find(format!("hybrid export failed: {}", out.status));
         return Ok(());
     }
     if v.join("world").join(HINT_FILE).exists() {
@@ -713,7 +713,7 @@ fn from_vanilla(ctx: &Ctx, dir: &Path, o: &mut Outcome) -> Result<()> {
     let seed = java_world(ctx, Java::Vanilla, &v, &dir.join("vanilla.log"))?;
     let srv = dir.join("server");
     copy_worlds(&v, &srv)?;
-    soulshale_round(ctx, &srv, dir, &seed, "Soulshale on the Vanilla world", o)?;
+    hybrid_round(ctx, &srv, dir, &seed, "Hybrid on the Vanilla world", o)?;
     let back = dir.join("vanilla-back");
     copy_worlds(&srv, &back)?;
     java_round(
@@ -740,7 +740,7 @@ fn from_paper(ctx: &Ctx, dir: &Path, o: &mut Outcome) -> Result<()> {
         copy_tree(&e.path(), &srv.join(&n))?;
     }
     let _ = std::fs::remove_file(srv.join("world/session.lock"));
-    soulshale_round(ctx, &srv, dir, &seed, "Soulshale on the Paper folder", o)?;
+    hybrid_round(ctx, &srv, dir, &seed, "Hybrid on the Paper folder", o)?;
     let back = dir.join("paper-back");
     copy_worlds(&srv, &back)?;
     java_round(
@@ -753,8 +753,8 @@ fn from_paper(ctx: &Ctx, dir: &Path, o: &mut Outcome) -> Result<()> {
     )
 }
 
-/// Soulshale on a world another server made (no plugin), started twice.
-fn soulshale_round(
+/// Hybrid on a world another server made (no plugin), started twice.
+fn hybrid_round(
     ctx: &Ctx,
     srv: &Path,
     dir: &Path,
@@ -768,7 +768,7 @@ fn soulshale_round(
         let mut run = start(
             ctx,
             srv,
-            &dir.join(format!("soulshale{i}.log")),
+            &dir.join(format!("hybrid{i}.log")),
             &Opts::default(),
         )?;
         expect_start(&run, Start::Must, &[], &label, o);

@@ -1,6 +1,6 @@
 # Proxy
 
-`soulshale-proxy` is a Velocity-compatible proxy in front of Soulshale and Paper servers. Its
+`hybrid-proxy` is a Velocity-compatible proxy in front of Hybrid and Paper servers. Its
 settings live in `proxy.toml`, which the proxy writes with comments for every key on its first
 start. This page describes the settings that need more than a comment.
 
@@ -24,7 +24,7 @@ address = "127.0.0.1:25566"
 
 The proxy can start a server only when a player joins it or switches to it, and stop it again
 when it has been empty for a while. This saves the memory and CPU of servers nobody plays on.
-Soulshale starts in well under a second with an existing world, so players barely notice;
+Hybrid starts in well under a second with an existing world, so players barely notice;
 Paper and other servers work the same way and just take longer to start.
 
 It is off unless a server has an `on-demand` table. Servers without one are not affected at all.
@@ -35,7 +35,7 @@ address = "127.0.0.1:25566"
 
 [servers.survival.on-demand]
 # How the server is started (exactly one of command, docker or http, see below).
-start = { command = "./soulshale", dir = "/srv/survival", output = "/srv/survival/console.log" }
+start = { command = "./hybrid", dir = "/srv/survival", output = "/srv/survival/console.log" }
 # How it is stopped. Without stop, the proxy starts the server but never stops it.
 stop = { input = "stop" }
 # Seconds without players before the server is stopped (0 = never). Default 300 with stop.
@@ -81,8 +81,8 @@ What happens:
 
 | Method | Example | What it does |
 |---|---|---|
-| `command` | `{ command = "./start.sh", dir = "/srv/survival", output = "console.log" }` | Runs the command through the shell (`sh -c`, on Windows `cmd /C`) in `dir` (default: the proxy's folder). It may be the server itself, which then runs as a child of the proxy, or a script that launches it (`systemctl start ...`) and returns. The command's output is appended to `output`, or discarded without it. The variable `SOULSHALE_PROXY_SERVER` holds the server's name, so one script can serve several servers. A start command that ends with an error before the server answers fails the start. |
-| `input` | `{ input = "stop" }` | Stop only, with a `command` start: writes the line to the console (standard input) of the process the start launched. `stop` works for Soulshale, Paper and Vanilla. |
+| `command` | `{ command = "./start.sh", dir = "/srv/survival", output = "console.log" }` | Runs the command through the shell (`sh -c`, on Windows `cmd /C`) in `dir` (default: the proxy's folder). It may be the server itself, which then runs as a child of the proxy, or a script that launches it (`systemctl start ...`) and returns. The command's output is appended to `output`, or discarded without it. The variable `HYBRID_PROXY_SERVER` holds the server's name, so one script can serve several servers. A start command that ends with an error before the server answers fails the start. |
+| `input` | `{ input = "stop" }` | Stop only, with a `command` start: writes the line to the console (standard input) of the process the start launched. `stop` works for Hybrid, Paper and Vanilla. |
 | `docker` | `{ docker = "survival", socket = "/var/run/docker.sock" }` | Starts or stops the container with this name or id through the Docker Engine API on its Unix socket (default `/var/run/docker.sock`). The proxy needs access to the socket. Docker gives a container 60 s to stop before it kills it. |
 | `http` | `{ http = "https://panel.example.com/api/client/servers/1a2b3c4d/power", method = "POST", body = "{\"signal\":\"start\"}", token-env = "PANEL_TOKEN" }` | Sends a request (`method` GET, POST or PUT, default POST) with the optional JSON `body`. With `token-env`, the token in that environment variable is sent as `Authorization: Bearer <token>`; the token itself never goes into `proxy.toml`. Any 2xx answer is success. |
 
@@ -111,7 +111,7 @@ enabled = true
 # The list of worlds and invites is kept in worlds.json there. Default "worlds".
 folder = "worlds"
 # Folder copied into a new world's folder: server configuration, eula.txt, icon. Symbolic links
-# are copied as links, so a large shared folder (Soulshale's data cache) is linked, not copied.
+# are copied as links, so a large shared folder (Hybrid's data cache) is linked, not copied.
 # Empty = new worlds start in an empty folder. Default empty.
 template = "world-template"
 # Host the world servers listen on and the ports they get while they run. A world takes a free
@@ -141,23 +141,23 @@ lobby-message = "&eWelcome! Type &a/world&e to play in a world of your own."
 # How a world is started and stopped, as for servers on demand (see above). start must be a
 # command; it runs in the world's folder, and output is relative to it.
 [worlds.on-demand]
-start = { command = "SOULSHALE_SERVER_IP=$SOULSHALE_WORLD_HOST SOULSHALE_SERVER_PORT=$SOULSHALE_WORLD_PORT SOULSHALE_DIFFICULTY=${SOULSHALE_WORLD_DIFFICULTY:-normal} exec /opt/soulshale/soulshale", output = "console.log" }
+start = { command = "HYBRID_SERVER_IP=$HYBRID_WORLD_HOST HYBRID_SERVER_PORT=$HYBRID_WORLD_PORT HYBRID_DIFFICULTY=${HYBRID_WORLD_DIFFICULTY:-normal} exec /opt/hybrid/hybrid", output = "console.log" }
 stop = { input = "stop" }
 stop-after-idle = 300
 start-timeout = 120
 starting-message = "&7Starting {server}, please wait..."
 ```
 
-The start command gets these environment variables besides `SOULSHALE_PROXY_SERVER`:
+The start command gets these environment variables besides `HYBRID_PROXY_SERVER`:
 
 | Variable | Value |
 |---|---|
-| `SOULSHALE_WORLD_ID` | The world's id (the owner's UUID without dashes), also its folder name |
-| `SOULSHALE_WORLD_OWNER`, `SOULSHALE_WORLD_OWNER_UUID` | The owner's name and UUID |
-| `SOULSHALE_WORLD_HOST`, `SOULSHALE_WORLD_PORT` | Where the server must listen |
-| `SOULSHALE_WORLD_DIFFICULTY` | The difficulty the owner chose with `/world difficulty`; unset if they did not |
+| `HYBRID_WORLD_ID` | The world's id (the owner's UUID without dashes), also its folder name |
+| `HYBRID_WORLD_OWNER`, `HYBRID_WORLD_OWNER_UUID` | The owner's name and UUID |
+| `HYBRID_WORLD_HOST`, `HYBRID_WORLD_PORT` | Where the server must listen |
+| `HYBRID_WORLD_DIFFICULTY` | The difficulty the owner chose with `/world difficulty`; unset if they did not |
 
-Soulshale reads `SOULSHALE_<KEY>` variables as overrides of `server.properties`, so the example
+Hybrid reads `HYBRID_<KEY>` variables as overrides of `server.properties`, so the example
 start command above passes the port, address and difficulty straight to it. Other servers need
 a small script that writes them into their configuration. Like every backend, the template's
 server must accept the proxy's forwarding secret; it should listen only on `host`, so players
@@ -190,9 +190,9 @@ restart or `proxy upgrade`.
 
 ### Portals that run proxy commands
 
-A Soulshale backend can let its portals run a proxy command instead of taking players to the
+A Hybrid backend can let its portals run a proxy command instead of taking players to the
 Nether or the End, for example a lobby whose portal sends each player to their own world. In the
-lobby's `soulshale.toml` (or `SOULSHALE_PORTALS__PROXY_COMMAND=world`):
+lobby's `hybrid.toml` (or `HYBRID_PORTALS__PROXY_COMMAND=world`):
 
 ```toml
 [portals]
@@ -227,19 +227,19 @@ An admin
   every owner), and follows any player with `/world follow <player>`: the proxy takes the admin
   to the player's server (the lobby or a world, started if it sleeps) and puts them there as a
   spectator at the player's place;
-- is an operator of the highest level on every Soulshale server behind the proxy while playing
+- is an operator of the highest level on every Hybrid server behind the proxy while playing
   there, without an entry in that server's `ops.json` (the admin's game mode and commands
   work in other players' worlds too); it also passes the whitelist and the player limit.
 
 Servers learn this at each login from a signed answer of the proxy (login plugin channel
-`soulshale:proxy_player`, HMAC with the forwarding secret over a fresh nonce), so only the
+`hybrid:proxy_player`, HMAC with the forwarding secret over a fresh nonce), so only the
 proxy can make a player an admin there. Other backends (Paper) ignore it; an admin is not an
 operator there.
 
 ## Upgrades without disconnects
 
 The console command `proxy upgrade` (Unix) updates the proxy while players stay connected. Replace
-the proxy's program file first (for example `mv -f soulshale-proxy.new soulshale-proxy`), then run
+the proxy's program file first (for example `mv -f hybrid-proxy.new hybrid-proxy`), then run
 the command. The proxy starts the program file again and hands the new process:
 
 - the listening socket, so no connection attempt is refused or lost;
@@ -277,7 +277,7 @@ service's main process, so systemd neither restarts nor stops the service when t
 [Service]
 Type=notify
 NotifyAccess=all
-ExecStart=/opt/proxy/soulshale-proxy
+ExecStart=/opt/proxy/hybrid-proxy
 ```
 
 `proxy reload` applies most settings without any of this (see the comments in `proxy.toml`);
@@ -286,17 +286,17 @@ limits, `[query]`, `[bedrock]`).
 
 ## Docker
 
-The image `thoenehannes/soulshale-proxy` (linux/amd64, linux/arm64) holds only the static proxy
+The image `seawye/hybrid-proxy` (linux/amd64, linux/arm64) holds only the static proxy
 binary. It comes with every release, with the same tags as the server image
-`thoenehannes/soulshale` (`latest`, `beta`, `<version>-mc<minecraft>`, ...); use the same tag for
+`seawye/hybrid` (`latest`, `beta`, `<version>-mc<minecraft>`, ...); use the same tag for
 both. The proxy runs as user 10001 in `/data` (a volume), which holds `proxy.toml` (written with
 defaults on the first start) and `forwarding.secret`, and listens on port 25577. The environment
-variable `SOULSHALE_PROXY_SECRET` sets the forwarding secret instead of the file and
-`SOULSHALE_LOG` the log level. Console commands go to standard input: `docker attach <container>`
+variable `HYBRID_PROXY_SECRET` sets the forwarding secret instead of the file and
+`HYBRID_LOG` the log level. Console commands go to standard input: `docker attach <container>`
 with `stdin_open` and `tty` set (detach with Ctrl-P Ctrl-Q). With `[bedrock]` enabled, also
 publish its UDP port.
 
-A proxy in front of two Soulshale servers with Docker Compose: the servers are only reachable
+A proxy in front of two Hybrid servers with Docker Compose: the servers are only reachable
 from the proxy (no published ports), and proxy and servers share the forwarding secret, which the
 servers take as `proxy.velocity-secret` (modern forwarding, the default
 `player-info-forwarding`). Put a long random secret into `.env` next to `compose.yaml`, e.g.
@@ -306,11 +306,11 @@ servers take as `proxy.velocity-secret` (modern forwarding, the default
 # compose.yaml
 services:
   proxy:
-    image: thoenehannes/soulshale-proxy:latest
+    image: seawye/hybrid-proxy:latest
     ports:
       - "25565:25577"
     environment:
-      SOULSHALE_PROXY_SECRET: ${FORWARDING_SECRET:?set it in .env}
+      HYBRID_PROXY_SECRET: ${FORWARDING_SECRET:?set it in .env}
     volumes:
       - proxy:/data
       - ./proxy.toml:/data/proxy.toml:ro
@@ -320,11 +320,11 @@ services:
     restart: unless-stopped
 
   lobby:
-    image: thoenehannes/soulshale:latest
+    image: seawye/hybrid:latest
     environment:
-      SOULSHALE_EULA: "true"
-      SOULSHALE_PROXY__VELOCITY_SECRET: ${FORWARDING_SECRET}
-      SOULSHALE_MOTD: Lobby
+      HYBRID_EULA: "true"
+      HYBRID_PROXY__VELOCITY_SECRET: ${FORWARDING_SECRET}
+      HYBRID_MOTD: Lobby
     volumes:
       - lobby:/data
     stdin_open: true
@@ -333,10 +333,10 @@ services:
     restart: unless-stopped
 
   survival:
-    image: thoenehannes/soulshale:latest
+    image: seawye/hybrid:latest
     environment:
-      SOULSHALE_EULA: "true"
-      SOULSHALE_PROXY__VELOCITY_SECRET: ${FORWARDING_SECRET}
+      HYBRID_EULA: "true"
+      HYBRID_PROXY__VELOCITY_SECRET: ${FORWARDING_SECRET}
     volumes:
       - survival:/data
     stdin_open: true

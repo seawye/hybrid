@@ -1,9 +1,9 @@
 //! `cargo xtask robustness` (#713): what server owners do to their server folder (delete,
 //! edit, corrupt or lock files, kill the server, full disk, two servers on one folder,
 //! switching profiles and formats, copying the world from and to Vanilla and Paper), and
-//! whether Soulshale behaves correctly afterwards.
+//! whether Hybrid behaves correctly afterwards.
 //!
-//! A base folder is made once: a Soulshale server (default profile) with a Bukkit plugin
+//! A base folder is made once: a Hybrid server (default profile) with a Bukkit plugin
 //! (Chunky from Modrinth, or `--plugin <jar>`) and the Open Bukkit Layer installed by
 //! `plugins.openbukkit.auto-setup`, whose player `bot00000` (the load bot) visited the Nether and
 //! the End, got 7 diamonds and is an operator. Each dimension holds a gold block marker at a
@@ -64,7 +64,7 @@ pub(crate) struct Ctx {
     root: PathBuf,
     out: PathBuf,
     base: PathBuf,
-    soulshale: PathBuf,
+    hybrid: PathBuf,
     loadbot: PathBuf,
     java_home: Option<PathBuf>,
     /// The plugin jar's file name, when the base has one.
@@ -155,11 +155,11 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
         return Err("no scenario matches --only; see --list".into());
     }
 
-    println!("robustness: building soulshale and loadbot");
+    println!("robustness: building hybrid and loadbot");
     let mut build = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
     build
         .current_dir(root)
-        .args(["build", "-q", "-p", "soulshale", "-p", "loadbot"]);
+        .args(["build", "-q", "-p", "hybrid", "-p", "loadbot"]);
     if !debug {
         build.args(["--profile", "release-fast"]);
     }
@@ -184,7 +184,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
         root: root.to_owned(),
         base: out.join("base"),
         out,
-        soulshale: bin_dir.join("soulshale"),
+        hybrid: bin_dir.join("hybrid"),
         loadbot: bin_dir.join("loadbot"),
         java_home: java_home(),
         plugin: None,
@@ -351,9 +351,9 @@ fn report(
     }
 }
 
-/// `SOULSHALE_JAVA_HOME` or `JAVA_HOME` (like the data pipeline), else `~/.local/jdk-25`.
+/// `HYBRID_JAVA_HOME` or `JAVA_HOME` (like the data pipeline), else `~/.local/jdk-25`.
 fn java_home() -> Option<PathBuf> {
-    for var in ["SOULSHALE_JAVA_HOME", "JAVA_HOME"] {
+    for var in ["HYBRID_JAVA_HOME", "JAVA_HOME"] {
         if let Some(h) = std::env::var_os(var) {
             return Some(PathBuf::from(h));
         }
@@ -364,7 +364,7 @@ fn java_home() -> Option<PathBuf> {
 
 /// Chunky (a common, small Bukkit plugin) from Modrinth, cached.
 fn chunky_jar(root: &Path) -> Result<PathBuf> {
-    let cache = soulshale_datagen::cache::cache_root(root).join("robustness");
+    let cache = hybrid_datagen::cache::cache_root(root).join("robustness");
     std::fs::create_dir_all(&cache).map_err(|e| format!("{}: {e}", cache.display()))?;
     let url = "https://api.modrinth.com/v2/project/chunky/version?loaders=%5B%22paper%22%5D";
     let listed = http_json(url).ok().and_then(|v| {
@@ -392,10 +392,10 @@ fn chunky_jar(root: &Path) -> Result<PathBuf> {
 // ---------------------------------------------------------------------------------------------
 // Servers
 
-/// How a Soulshale server is started.
+/// How a Hybrid server is started.
 #[derive(Default, Clone)]
 pub(crate) struct Opts {
-    /// Extra environment (`SOULSHALE_<KEY>` overrides and the like).
+    /// Extra environment (`HYBRID_<KEY>` overrides and the like).
     pub env: Vec<(String, String)>,
     /// Accept the EULA through the environment (the default); `false` leaves it to `eula.txt`.
     pub no_eula_env: bool,
@@ -472,23 +472,23 @@ fn append(path: &Path, text: &str) -> std::io::Result<()> {
         .write_all(text.as_bytes())
 }
 
-/// Starts Soulshale in `dir` with its output in `log`; waits until it is up (RCON connected)
+/// Starts Hybrid in `dir` with its output in `log`; waits until it is up (RCON connected)
 /// or has ended.
 pub(crate) fn start(ctx: &Ctx, dir: &Path, log: &Path, opts: &Opts) -> Result<Run> {
     let port = free_port()?;
     let rcon_port = free_port()?;
-    let mut cmd = Command::new(&ctx.soulshale);
+    let mut cmd = Command::new(&ctx.hybrid);
     clean_env(&mut cmd);
-    cmd.env("SOULSHALE_SERVER_PORT", port.to_string())
-        .env("SOULSHALE_SERVER_IP", "127.0.0.1")
-        .env("SOULSHALE_ONLINE_MODE", "false")
-        .env("SOULSHALE_ENABLE_RCON", "true")
-        .env("SOULSHALE_RCON__PORT", rcon_port.to_string())
-        .env("SOULSHALE_RCON__PASSWORD", PASSWORD)
-        .env("SOULSHALE_VIEW_DISTANCE", "4")
-        .env("SOULSHALE_SIMULATION_DISTANCE", "4");
+    cmd.env("HYBRID_SERVER_PORT", port.to_string())
+        .env("HYBRID_SERVER_IP", "127.0.0.1")
+        .env("HYBRID_ONLINE_MODE", "false")
+        .env("HYBRID_ENABLE_RCON", "true")
+        .env("HYBRID_RCON__PORT", rcon_port.to_string())
+        .env("HYBRID_RCON__PASSWORD", PASSWORD)
+        .env("HYBRID_VIEW_DISTANCE", "4")
+        .env("HYBRID_SIMULATION_DISTANCE", "4");
     if !opts.no_eula_env {
-        cmd.env("SOULSHALE_EULA", "true");
+        cmd.env("HYBRID_EULA", "true");
     }
     if let Some(j) = &ctx.java_home {
         cmd.env("JAVA_HOME", j);
@@ -927,7 +927,7 @@ pub(crate) fn check_data(
 }
 
 fn diamond_count(reply: &str) -> Option<i64> {
-    use soulshale_nbt::{Tag, snbt};
+    use hybrid_nbt::{Tag, snbt};
     let Tag::List(items) = snbt::parse(reply.get(reply.find('[')?..)?.trim()).ok()? else {
         return None;
     };

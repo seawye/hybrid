@@ -1,5 +1,5 @@
 //! The platform check, part of `cargo xtask lints`: the core reaches the operating system only
-//! through `soulshale-platform`.
+//! through `hybrid-platform`.
 //!
 //! Every library crate of the server (the core) is scanned for paths of operating-system APIs
 //! ([`FORBIDDEN`]): in `use` trees, fully qualified, through names a `use` brought in, and in
@@ -24,13 +24,13 @@ use crate::Result;
 /// (they are the process), the test harness, the code generator and the proc macros (both run
 /// at build time).
 const EXEMPT: [&str; 7] = [
-    "soulshale-platform",
-    "soulshale",
-    "soulshale-proxy",
-    "soulshale-web",
-    "soulshale-test",
-    "soulshale-datagen",
-    "soulshale-macros",
+    "hybrid-platform",
+    "hybrid",
+    "hybrid-proxy",
+    "hybrid-web",
+    "hybrid-test",
+    "hybrid-datagen",
+    "hybrid-macros",
 ];
 
 /// Paths of operating-system APIs, matched as a prefix of whole segments. A path that starts
@@ -60,18 +60,18 @@ const FORBIDDEN: [&str; 32] = [
     "tokio::fs",
     "tokio::signal",
     "tokio::process",
-    // The clocks are read through `soulshale_platform::time::{now, wall}`, the source a target
+    // The clocks are read through `hybrid_platform::time::{now, wall}`, the source a target
     // or a test can replace.
-    "soulshale_platform::time::Instant::now",
-    "soulshale_platform::time::SystemTime::now",
-    // Sockets are opened through `soulshale_platform::net::{listen, connect, bind_udp, lookup}`,
+    "hybrid_platform::time::Instant::now",
+    "hybrid_platform::time::SystemTime::now",
+    // Sockets are opened through `hybrid_platform::net::{listen, connect, bind_udp, lookup}`,
     // which a target without them serves its own way.
-    "soulshale_platform::net::TcpListener::bind",
-    "soulshale_platform::net::TcpStream::connect",
-    "soulshale_platform::net::UdpSocket::bind",
-    "soulshale_platform::net::blocking::TcpListener::bind",
-    "soulshale_platform::net::blocking::TcpStream::connect",
-    "soulshale_platform::net::blocking::UdpSocket::bind",
+    "hybrid_platform::net::TcpListener::bind",
+    "hybrid_platform::net::TcpStream::connect",
+    "hybrid_platform::net::UdpSocket::bind",
+    "hybrid_platform::net::blocking::TcpListener::bind",
+    "hybrid_platform::net::blocking::TcpStream::connect",
+    "hybrid_platform::net::blocking::UdpSocket::bind",
 ];
 
 /// Prefixes of [`FORBIDDEN`] paths that are no operating-system access: the constants of the
@@ -116,7 +116,7 @@ struct Found {
 pub fn check(root: &Path) -> Result<()> {
     let found = scan(root)?;
     if found.is_empty() {
-        println!("lints: the core reaches the operating system only through soulshale-platform");
+        println!("lints: the core reaches the operating system only through hybrid-platform");
         return Ok(());
     }
     let mut problems = Vec::new();
@@ -124,13 +124,13 @@ pub fn check(root: &Path) -> Result<()> {
         if have.paths > 0 {
             problems.push(format!(
                 "{name}: {} operating-system paths (`cargo xtask platform-check --where {name}` \
-                 lists them): use soulshale_platform",
+                 lists them): use hybrid_platform",
                 have.paths
             ));
         }
         for extra in &have.crates {
             problems.push(format!(
-                "{name}: depends on {extra}: reach the system through soulshale_platform"
+                "{name}: depends on {extra}: reach the system through hybrid_platform"
             ));
         }
     }

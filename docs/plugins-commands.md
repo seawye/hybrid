@@ -28,7 +28,7 @@ load.command(
   `inv.sender()` tells who runs it (console, player, command block, entity), `inv.player()`
   fails for anything but a player.
 - `requires_level(2)` asks for an operator level, `requires("node")` for a permission node.
-- `soulshale_plugin::run_console("say hi")` runs any command as the console in the next
+- `hybrid_plugin::run_console("say hi")` runs any command as the console in the next
   global phase. `WorldMut::run_command(Sender::Console, "say hi")` runs it now, in the
   callback's context, and tells whether it parsed, its successes and its result value (Paper's
   `dispatchCommand`); a world the context does not own answers `WRONG_OWNER`.
@@ -38,7 +38,7 @@ load.command(
 `load.permission("myplugin.use", PermissionDefault::True)` registers a node with its default
 (`False`, `True`, `Op`, `NotOp`). `Player::has_permission(node)` checks it; a permission plugin
 answers checks as the server's permission provider ([Providers](plugins-providers.md)). After a
-player's permissions change, `soulshale_plugin::update(player)` sends the player its command
+player's permissions change, `hybrid_plugin::update(player)` sends the player its command
 tree again.
 
 `raw::commands::grant(player, node, value, ticks)` gives (or denies) an online player a node

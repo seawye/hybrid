@@ -1,8 +1,8 @@
 //! `cargo xtask parity farms`: the farm-rate and dupe check for non-`vanilla` profiles (#799).
 //!
 //! Prepares the farm and contraption worlds of the parity corpus (like `parity worlds`, into
-//! `target/parity-farms/`), then runs `parity_farms` (`soulshale_test::farm`): Vanilla's items
-//! after the last tick (bulk store), Soulshale in the `vanilla` profile and in the checked
+//! `target/parity-farms/`), then runs `parity_farms` (`hybrid_test::farm`): Vanilla's items
+//! after the last tick (bulk store), Hybrid in the `vanilla` profile and in the checked
 //! profile, and by default the checked profile once more under a forced overload (the overload
 //! regulators at 1 ms, so every level they have is in force).
 
@@ -101,7 +101,7 @@ pub fn farms(root: &Path, args: &[&str]) -> Result<()> {
             "--profile",
             "release-fast",
             "-p",
-            "soulshale-test",
+            "hybrid-test",
             "--bin",
             "parity_farms",
             "--",

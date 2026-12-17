@@ -3,7 +3,7 @@
 Worlds last saved by Minecraft 1.12 to 1.19 (data versions 1139 to 3462) are upgraded by the
 server itself, without Java: once, at startup, before anything of the world is read. The result
 is the world Vanilla's data fixers make of it. Worlds from 1.20 on keep the path they had
-(records are upgraded when they load, `soulshale-datafix`); this page is about the older ones.
+(records are upgraded when they load, `hybrid-datafix`); this page is about the older ones.
 
 The switch is `storage.upgrade-old-worlds` (on by default). While it is off, or for anything
 the upgrade cannot convert safely, the world is refused at startup with a message that says
@@ -13,11 +13,11 @@ what and where (world, dimension, chunk positions), and nothing is changed.
 
 ```mermaid
 flowchart LR
-    old["1.12–1.19 record<br/>(DataVersion 1139–3462)"] -->|"soulshale-datafix::pre120<br/>Vanilla's fixes 1139 → 3463"| v120["1.20 record<br/>(DataVersion 3463)"]
-    v120 -->|"soulshale-datafix (existing)<br/>fixes 3463 → current"| cur["current record"]
+    old["1.12–1.19 record<br/>(DataVersion 1139–3462)"] -->|"hybrid-datafix::pre120<br/>Vanilla's fixes 1139 → 3463"| v120["1.20 record<br/>(DataVersion 3463)"]
+    v120 -->|"hybrid-datafix (existing)<br/>fixes 3463 → current"| cur["current record"]
 ```
 
-1. **`pre120`** (module of `soulshale-datafix`) turns a record of any version from 1139 on into
+1. **`pre120`** (module of `hybrid-datafix`) turns a record of any version from 1139 on into
    exactly the record Vanilla's fixers make of it at data version 3463 (1.20). It runs every
    fix of Vanilla's fixer list between those versions that changes world data, in Vanilla's
    order.
@@ -40,7 +40,7 @@ no fix changes such data before the fix that reads it, which is checked per fix.
 
 ## Module layout
 
-| Module (`soulshale-datafix/src/pre120/`) | Contents |
+| Module (`hybrid-datafix/src/pre120/`) | Contents |
 |---|---|
 | `mod.rs` | Entry points, the version steps (`STEPS`), `Refusal`. |
 | `chunk.rs` | Chunk record steps: proto chunks (1466), heightmaps (1484), statuses (1905, 1911, 3450), light (1961, 3077, 3451), biomes to 3D (2202) and to paletted sections (2832), bit storage alignment (2527), height and below-zero retrogen (2832), tick lists (2841), the field renames out of `Level` (2842), structures (1488, 1492, 1920, 2211, 2701, 2970), blending (3108); POI sections (`poi.rs`: 1946, 2209, 2218, 3097). |
@@ -56,13 +56,13 @@ no fix changes such data before the fix that reads it, which is checked per fix.
 
 Large tables Vanilla keeps in its fixer classes (`BlockStateData`, the item flattening maps,
 `ItemIdFix`, `EntityBlockStateFix`) are not copied into the repository: the extractor reads
-them from the pinned server jar like the rest of the Vanilla data, and `soulshale-data`
-generates them into `soulshale_data::datafix`. Short rename lists stay in the code, as in the
+them from the pinned server jar like the rest of the Vanilla data, and `hybrid-data`
+generates them into `hybrid_data::datafix`. Short rename lists stay in the code, as in the
 rest of the crate.
 
-## Driver (`soulshale-storage::old_world`)
+## Driver (`hybrid-storage::old_world`)
 
-The upgrade runs at startup in `soulshale-server` right before the file fixes of 26.1
+The upgrade runs at startup in `hybrid-server` right before the file fixes of 26.1
 (`world_fix`), only for a world whose `level.dat` says 1139 ≤ `DataVersion` < 3463.
 
 ```mermaid
@@ -117,10 +117,10 @@ server jar (downloaded from Mojang at test time, nothing of it in the repository
   zombie villagers, projectiles.
 
 The pinned Vanilla server upgrades a copy (`--forceUpgrade`). The ignored test
-`soulshale-storage::datafix_tests::matches_vanilla_force_upgrade` upgrades the original with
-Soulshale and compares every region, entity and POI record with Vanilla's, value by value:
+`hybrid-storage::datafix_tests::matches_vanilla_force_upgrade` upgrades the original with
+Hybrid and compares every region, entity and POI record with Vanilla's, value by value:
 block states of every position, block entities, entities and their items. Every difference
 fails the test, except those registered in
-`crates/soulshale-test/scenarios/divergences/world-upgrade.toml` with owner and cause. The
+`crates/hybrid-test/scenarios/divergences/world-upgrade.toml` with owner and cause. The
 nightly workflow runs it with the other ignored tests; the switch is on by default since it is
 green for every release above.

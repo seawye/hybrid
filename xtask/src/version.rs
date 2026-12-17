@@ -1,4 +1,4 @@
-//! `cargo xtask version check|update`: switching Soulshale to a new Minecraft release.
+//! `cargo xtask version check|update`: switching Hybrid to a new Minecraft release.
 //!
 //! `check` compares the pinned version (`data/vanilla/version.toml`) with the latest release in
 //! Mojang's version manifest. `update <id>` runs the whole data pipeline for another version
@@ -20,16 +20,16 @@ use crate::{Result, read, read_json, write};
 /// Repository golden directories, relative to the root, and the code they check.
 const GOLDEN_DIRS: &[(&str, &str)] = &[
     (
-        "crates/soulshale-worldgen/tests/goldens",
-        "soulshale-worldgen (world generation)",
+        "crates/hybrid-worldgen/tests/goldens",
+        "hybrid-worldgen (world generation)",
     ),
     (
-        "crates/soulshale-test/goldens/data",
-        "soulshale-data / soulshale-datapack (tables, registries, data pack)",
+        "crates/hybrid-test/goldens/data",
+        "hybrid-data / hybrid-datapack (tables, registries, data pack)",
     ),
     (
-        "crates/soulshale-test/goldens/scenarios",
-        "soulshale-game / soulshale-world (gameplay scenarios)",
+        "crates/hybrid-test/goldens/scenarios",
+        "hybrid-game / hybrid-world (gameplay scenarios)",
     ),
 ];
 
@@ -90,7 +90,7 @@ pub fn check(root: &Path) -> Result<()> {
             "warning: "
         };
         println!(
-            "{prefix}Minecraft {latest} was released {latest_time}; Soulshale is pinned to \
+            "{prefix}Minecraft {latest} was released {latest_time}; Hybrid is pinned to \
              {pinned}, the switch to {latest} is in progress (data/vanilla/port.toml)."
         );
         return Ok(());
@@ -106,7 +106,7 @@ pub fn check(root: &Path) -> Result<()> {
             writeln!(f, "newer={latest}").map_err(|e| format!("$GITHUB_OUTPUT: {e}"))?;
         }
         return Err(format!(
-            "Minecraft {latest} was released {latest_time}; Soulshale is pinned to {pinned}.\n\
+            "Minecraft {latest} was released {latest_time}; Hybrid is pinned to {pinned}.\n\
              Prepare the switch with `cargo xtask version update {latest}` (change report) and \
              switch with `cargo xtask version update {latest} --final`."
         ));
@@ -490,16 +490,16 @@ fn checklist(r: &mut String, s: &Switch<'_>, steps: &Steps, areas: &Areas, final
     if s.old.info.protocol != s.new.info.protocol {
         item(format!(
             "Multi-version step for clients of {old}: \
-             `crates/soulshale-multiversion/src/v{}.rs` translates the packet, field, registry \
+             `crates/hybrid-multiversion/src/v{}.rs` translates the packet, field, registry \
              and chunk changes above between {old} and {new}; add it to the chain, then \
-             `cargo test -p soulshale-multiversion` and `cargo xtask multiversion real-clients`.",
+             `cargo test -p hybrid-multiversion` and `cargo xtask multiversion real-clients`.",
             old.replace(['.', '-'], "_")
         ));
     }
     if s.before.data_version() != s.after.data_version() {
         item(format!(
             "World upgrade: port Vanilla's data fixes of data versions {} to {} into \
-             `crates/soulshale-storage/src/datafix/` (chunks, block entities, items, entities).",
+             `crates/hybrid-storage/src/datafix/` (chunks, block entities, items, entities).",
             s.before.data_version(),
             s.after.data_version()
         ));
@@ -509,7 +509,7 @@ fn checklist(r: &mut String, s: &Switch<'_>, steps: &Steps, areas: &Areas, final
             continue;
         }
         let guard = if what == "blocks" {
-            " `cargo test -p soulshale-worldgen behaviour::class` names the blocks of Vanilla \
+            " `cargo test -p hybrid-worldgen behaviour::class` names the blocks of Vanilla \
              classes the generation class table does not know yet."
         } else {
             ""
@@ -521,9 +521,9 @@ fn checklist(r: &mut String, s: &Switch<'_>, steps: &Steps, areas: &Areas, final
         ));
     }
     item(format!(
-        "Bedrock: regenerate `crates/soulshale-bedrock/data/` with `tools/bedrock-data/generate.py` \
+        "Bedrock: regenerate `crates/hybrid-bedrock/data/` with `tools/bedrock-data/generate.py` \
          once the Java and Bedrock mappings for {new} are published; \
-         `cargo test -p soulshale-bedrock` fails until the tables cover every Java block state \
+         `cargo test -p hybrid-bedrock` fails until the tables cover every Java block state \
          and item."
     ));
     item(format!(
@@ -706,11 +706,11 @@ fn packet_report(
     let _ = writeln!(r, "- protocol version: {} → {}", proto(old), proto(new));
     if proto(old) != proto(new) {
         areas.add(
-            "soulshale-protocol, soulshale-data (generated version)",
+            "hybrid-protocol, hybrid-data (generated version)",
             "protocol version number changed: clients of the old version are refused",
         );
         areas.add(
-            "soulshale-proxy, tools/loadbot",
+            "hybrid-proxy, tools/loadbot",
             "protocol version number changed (forwarding/handshake, test bots)",
         );
     }
@@ -735,14 +735,14 @@ fn packet_report(
     for k in &removed {
         if let Some(at) = structs.get(packet_name(k)) {
             areas.add(
-                "soulshale-protocol (packets)",
+                "hybrid-protocol (packets)",
                 format!("packet `{k}` removed, still implemented at {at}"),
             );
         }
     }
     if !added.is_empty() {
         areas.add(
-            "soulshale-protocol (packets)",
+            "hybrid-protocol (packets)",
             format!("{} new packet type(s) to implement", added.len()),
         );
     }
@@ -773,8 +773,8 @@ fn packet_report(
             r,
             "- `{k}` ({}){}\n\n  ```diff",
             nv["class"].as_str().unwrap_or_default(),
-            rust.map_or(String::from(", not implemented in Soulshale"), |at| {
-                format!(", Soulshale: {at}")
+            rust.map_or(String::from(", not implemented in Hybrid"), |at| {
+                format!(", Hybrid: {at}")
             })
         );
         if ov["class"] != nv["class"] {
@@ -794,7 +794,7 @@ fn packet_report(
         r.push_str("  ```\n");
         if let Some(at) = rust {
             areas.add(
-                "soulshale-protocol (packets)",
+                "hybrid-protocol (packets)",
                 format!("fields of `{k}` changed ({at})"),
             );
         }
@@ -810,12 +810,12 @@ fn packet_name(key: &str) -> &str {
     key.rsplit(':').next().unwrap_or(key)
 }
 
-/// Packet names (`#[packet(... name = "x")]`) of soulshale-protocol → `file:line`. A name used in
+/// Packet names (`#[packet(... name = "x")]`) of hybrid-protocol → `file:line`. A name used in
 /// both directions maps to the first one; good enough to point at the code.
 fn packet_structs(root: &Path) -> Result<BTreeMap<String, String>> {
     let mut files = Vec::new();
     vanilla::collect_files(
-        &root.join("crates/soulshale-protocol/src"),
+        &root.join("crates/hybrid-protocol/src"),
         "rs",
         &mut files,
     )?;
@@ -940,22 +940,22 @@ fn datapack_report(
         }
         r.push('\n');
         let area = if g.starts_with("worldgen") || g.starts_with("dimension") {
-            "soulshale-worldgen, soulshale-datapack (worldgen settings)"
+            "hybrid-worldgen, hybrid-datapack (worldgen settings)"
         } else if g.starts_with("tags") {
-            "soulshale-datapack (tags), soulshale-game (tag users)"
+            "hybrid-datapack (tags), hybrid-game (tag users)"
         } else if g.starts_with("recipe")
             || g.starts_with("loot_table")
             || g.starts_with("advancement")
         {
-            "soulshale-datapack, soulshale-game (recipes, loot, advancements)"
+            "hybrid-datapack, hybrid-game (recipes, loot, advancements)"
         } else if g.starts_with("structure") {
-            "soulshale-worldgen (structure templates)"
+            "hybrid-worldgen (structure templates)"
         } else if g.starts_with("assets/") {
-            "soulshale-protocol (translations / text)"
+            "hybrid-protocol (translations / text)"
         } else if g.starts_with("datapacks") {
-            "soulshale-datapack (built-in feature packs)"
+            "hybrid-datapack (built-in feature packs)"
         } else {
-            "soulshale-datapack (data-driven registries, registry sync)"
+            "hybrid-datapack (data-driven registries, registry sync)"
         };
         areas.add(
             area,
@@ -994,47 +994,47 @@ fn data_areas(report: &str, before: &Snapshot, after: &Snapshot, areas: &mut Are
                 let reg = what.split('`').nth(1).unwrap_or_default();
                 match reg {
                     "minecraft:block" => {
-                        "soulshale-data, soulshale-chunk, soulshale-game (block behaviours)"
+                        "hybrid-data, hybrid-chunk, hybrid-game (block behaviours)"
                     }
                     "minecraft:item" | "minecraft:data_component_type" => {
-                        "soulshale-game (items), soulshale-protocol (item stack/component codecs)"
+                        "hybrid-game (items), hybrid-protocol (item stack/component codecs)"
                     }
                     "minecraft:entity_type" | "minecraft:attribute" | "minecraft:mob_effect" => {
-                        "soulshale-game (entities)"
+                        "hybrid-game (entities)"
                     }
-                    "minecraft:game_rule" => "soulshale-game (game rules), soulshale-config",
-                    r if r.contains("argument") || r.contains("command") => "soulshale-command",
+                    "minecraft:game_rule" => "hybrid-game (game rules), hybrid-config",
+                    r if r.contains("argument") || r.contains("command") => "hybrid-command",
                     r if r.contains("worldgen")
                         || r.contains("feature")
                         || r.contains("carver") =>
                     {
-                        "soulshale-worldgen"
+                        "hybrid-worldgen"
                     }
                     "minecraft:menu" | "minecraft:recipe_type" | "minecraft:recipe_serializer" => {
-                        "soulshale-game (menus, recipes)"
+                        "hybrid-game (menus, recipes)"
                     }
                     "minecraft:sound_event" | "minecraft:particle_type" => {
-                        "soulshale-game (sounds, particles)"
+                        "hybrid-game (sounds, particles)"
                     }
-                    _ => "soulshale-data (generated registries)",
+                    _ => "hybrid-data (generated registries)",
                 }
             }
-            "Packets" => "soulshale-protocol (packet ids)",
+            "Packets" => "hybrid-protocol (packet ids)",
             s if s.starts_with("Blocks") => {
-                "soulshale-data (block tables), soulshale-game (block behaviours), soulshale-light"
+                "hybrid-data (block tables), hybrid-game (block behaviours), hybrid-light"
             }
-            "Items" => "soulshale-game (items, components)",
-            "Entity types" | "Attributes" => "soulshale-game (entities)",
-            s if s.starts_with("Data-driven") => "soulshale-datapack (registry loading and sync)",
+            "Items" => "hybrid-game (items, components)",
+            "Entity types" | "Attributes" => "hybrid-game (entities)",
+            s if s.starts_with("Data-driven") => "hybrid-datapack (registry loading and sync)",
             "Other" => {
                 if what.contains("command") {
-                    "soulshale-command"
+                    "hybrid-command"
                 } else if what.contains("biome") {
-                    "soulshale-worldgen (biome source)"
+                    "hybrid-worldgen (biome source)"
                 } else if what.contains("fluid") {
-                    "soulshale-game (fluids)"
+                    "hybrid-game (fluids)"
                 } else {
-                    "soulshale-data (block tables), soulshale-game (block behaviours)"
+                    "hybrid-data (block tables), hybrid-game (block behaviours)"
                 }
             }
             _ => continue,
@@ -1044,7 +1044,7 @@ fn data_areas(report: &str, before: &Snapshot, after: &Snapshot, areas: &mut Are
     }
     if before.data_version() != after.data_version() {
         areas.add(
-            "soulshale-storage",
+            "hybrid-storage",
             format!(
                 "data version {} → {}: chunk/player/level.dat format may need upgrading",
                 before.data_version(),

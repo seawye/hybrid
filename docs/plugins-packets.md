@@ -20,7 +20,7 @@ network::listen(true, packet_state::PLAY, id).handle(|packet| {
 - `broadcast()` receives a packet sent to many players once, before it is encoded per player.
 - Listeners run on the network threads, in order per connection and direction, without the
   plugin's state. Keep them short.
-- Typed packets: `soulshale-protocol` decodes and encodes the packets of one Minecraft version.
+- Typed packets: `hybrid-protocol` decodes and encodes the packets of one Minecraft version.
   It is not on crates.io; a plugin that wants it depends on it from the repository (a git
   dependency on the server's release tag) and is then tied to that Minecraft version.
 
@@ -86,7 +86,7 @@ The example `anticheat` shows a speed check.
 
 ## Client views
 
-`raw::client` (`soulshale.client`) shows single players what the world does not have, without
+`raw::client` (`hybrid.client`) shows single players what the world does not have, without
 writing packets: the host keeps it per viewer and sends it again when a client loses it (a world
 change, a respawn, the viewer coming into range, a reconfiguration), so a plugin sets it once. A
 Bedrock frontend maps the same calls to its own protocol.

@@ -64,7 +64,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NEWER: ${{ steps.check.outputs.newer }}
         run: |
-          title="Minecraft $NEWER released: switch Soulshale to it"
+          title="Minecraft $NEWER released: switch Hybrid to it"
           open=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq length)
           if [ "$open" = "0" ]; then
             gh issue create --title "$title" --body "Mojang released Minecraft $NEWER (found by the nightly \`cargo xtask version check\`).
@@ -102,8 +102,8 @@ jobs:
       # extracted by the build and saved with the new key.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/soulshale/vanilla-data
-          key: vanilla-data-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', 'crates/soulshale-datagen/src/**') }}
+          path: ~/.cache/hybrid/vanilla-data
+          key: vanilla-data-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', 'crates/hybrid-datagen/src/**') }}
           restore-keys: vanilla-data-
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -122,7 +122,7 @@ jobs:
           path: |
             target/vanilla
             target/goldens
-          key: goldens-${{ hashFiles('data/vanilla/version.toml', 'tools/extractor/**', 'crates/soulshale-test/scenarios/**') }}
+          key: goldens-${{ hashFiles('data/vanilla/version.toml', 'tools/extractor/**', 'crates/hybrid-test/scenarios/**') }}
           restore-keys: goldens-
       - name: Record missing bulk goldens
         run: cargo xtask golden regen --bulk
@@ -155,14 +155,14 @@ jobs:
       # extracted by the build and saved with the new key.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/soulshale/vanilla-data
-          key: vanilla-data-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', 'crates/soulshale-datagen/src/**') }}
+          path: ~/.cache/hybrid/vanilla-data
+          key: vanilla-data-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', 'crates/hybrid-datagen/src/**') }}
           restore-keys: vanilla-data-
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: false
-      - run: cargo build --release --locked -p soulshale
-      - run: ls -l target/release/soulshale
+      - run: cargo build --release --locked -p hybrid
+      - run: ls -l target/release/hybrid
 
   # The web shell (the server in a browser tab) under the runner's Node: five starts and stops,
   # each with a fresh world, so a crash that comes only now and then (its threads share one
@@ -185,8 +185,8 @@ jobs:
           rustup target add wasm32-wasip1-threads
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/soulshale/vanilla-data
-          key: vanilla-data-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', 'crates/soulshale-datagen/src/**') }}
+          path: ~/.cache/hybrid/vanilla-data
+          key: vanilla-data-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', 'crates/hybrid-datagen/src/**') }}
           restore-keys: vanilla-data-
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -218,7 +218,7 @@ jobs:
       - if: ${{ !cancelled() }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: hthoene/soulshale-relay
+          repository: seawye/hybrid-relay
           ref: dev
           path: relay
           # The relay repository is private: a read-only deploy key of it.
@@ -242,7 +242,7 @@ jobs:
         run: |
           mv relay "$RUNNER_TEMP/relay"
           cargo build --locked --manifest-path "$RUNNER_TEMP/relay/Cargo.toml" --target-dir "$RUNNER_TEMP/relay-target"
-          cargo xtask web --e2e "$RUNNER_TEMP/relay-target/debug/soulshale-relay" --chrome google-chrome
+          cargo xtask web --e2e "$RUNNER_TEMP/relay-target/debug/hybrid-relay" --chrome google-chrome
 
   fuzz:
     needs: revision
@@ -258,8 +258,8 @@ jobs:
       # extracted by the build and saved with the new key.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/soulshale/vanilla-data
-          key: vanilla-data-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', 'crates/soulshale-datagen/src/**') }}
+          path: ~/.cache/hybrid/vanilla-data
+          key: vanilla-data-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', 'crates/hybrid-datagen/src/**') }}
           restore-keys: vanilla-data-
       - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
@@ -300,8 +300,8 @@ jobs:
       # extracted by the build and saved with the new key.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/soulshale/vanilla-data
-          key: vanilla-data-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', 'crates/soulshale-datagen/src/**') }}
+          path: ~/.cache/hybrid/vanilla-data
+          key: vanilla-data-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', 'crates/hybrid-datagen/src/**') }}
           restore-keys: vanilla-data-
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:

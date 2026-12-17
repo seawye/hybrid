@@ -54,13 +54,13 @@ for target in "$@"; do
                 # the platform alone (WASI without a browser, as under wasmtime).
                 s=0
                 cargo xtask lints --target wasm32-wasip1-threads \
-                    -p soulshale-platform -p soulshale-base -p soulshale-nbt -p soulshale-data \
-                    -p soulshale-chunk -p soulshale-protocol -p soulshale-config -p soulshale-datapack \
-                    -p soulshale-command -p soulshale-light -p soulshale-world -p soulshale-multiversion \
-                    -p soulshale-storage -p soulshale-worldgen -p soulshale-game -p soulshale-datafix \
-                    -p soulshale-abi -p soulshale-plugin -p soulshale-plugin-host -p soulshale-net \
-                    -p soulshale-bedrock -p soulshale-server -p soulshale-web || s=1
-                cargo xtask lints --target wasm32-wasip1-threads -p soulshale-platform || s=1
+                    -p hybrid-platform -p hybrid-base -p hybrid-nbt -p hybrid-data \
+                    -p hybrid-chunk -p hybrid-protocol -p hybrid-config -p hybrid-datapack \
+                    -p hybrid-command -p hybrid-light -p hybrid-world -p hybrid-multiversion \
+                    -p hybrid-storage -p hybrid-worldgen -p hybrid-game -p hybrid-datafix \
+                    -p hybrid-abi -p hybrid-plugin -p hybrid-plugin-host -p hybrid-net \
+                    -p hybrid-bedrock -p hybrid-server -p hybrid-web || s=1
+                cargo xtask lints --target wasm32-wasip1-threads -p hybrid-platform || s=1
                 exit $s' || status=1
             ;;
         windows)
@@ -71,7 +71,7 @@ for target in "$@"; do
             (
                 eval "$(cargo xwin env --target x86_64-pc-windows-msvc)" || exit 75
                 export CFLAGS_x86_64_pc_windows_msvc="${CFLAGS_x86_64_pc_windows_msvc:-} -fms-compatibility-version=19.40"
-                cargo check --locked --target x86_64-pc-windows-msvc --workspace --exclude xtask --exclude soulshale-proxy
+                cargo check --locked --target x86_64-pc-windows-msvc --workspace --exclude xtask --exclude hybrid-proxy
             )
             rc=$?
             if [ $rc = 75 ] && [ $status = 0 ]; then status=75; elif [ $rc != 0 ]; then status=1; fi

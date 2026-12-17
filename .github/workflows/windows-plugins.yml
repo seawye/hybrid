@@ -13,10 +13,10 @@ on:
   push:
     branches: [dev]
     paths:
-      - crates/soulshale-plugin-host/src/**
-      - crates/soulshale-platform/src/**
-      - crates/soulshale/build.rs
-      - crates/soulshale-plugin-bridge/openbukkit.txt
+      - crates/hybrid-plugin-host/src/**
+      - crates/hybrid-platform/src/**
+      - crates/hybrid/build.rs
+      - crates/hybrid-plugin-bridge/openbukkit.txt
       - scripts/windows-plugins/**
       - .github/workflows/windows-plugins.yml
   schedule:
@@ -70,7 +70,7 @@ jobs:
       # The layer's reentrancy test plugin, from the layer's newest source.
       - name: Reentrancy test plugin
         run: |
-          git clone -q --depth 1 https://github.com/hthoene/open-bukkit-layer.git obl
+          git clone -q --depth 1 https://github.com/seawye/hybrid-bukkit-layer.git obl
           cd obl
           export JAVA_HOME=$JAVA_HOME_25_X64
           source scripts/env.sh
@@ -84,14 +84,14 @@ jobs:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: inputs.release == ''
         with:
-          path: ~/.cache/soulshale/vanilla-data
-          key: vanilla-data-v2-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', '!tools/extractor/src/**/golden/**', 'crates/soulshale-datagen/src/cache.rs', 'crates/soulshale-datagen/src/vanilla.rs', 'crates/soulshale-datagen/src/normalize.rs', 'crates/soulshale-datagen/src/keep.rs') }}
+          path: ~/.cache/hybrid/vanilla-data
+          key: vanilla-data-v2-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', '!tools/extractor/src/**/golden/**', 'crates/hybrid-datagen/src/cache.rs', 'crates/hybrid-datagen/src/vanilla.rs', 'crates/hybrid-datagen/src/normalize.rs', 'crates/hybrid-datagen/src/keep.rs') }}
           restore-keys: vanilla-data-v2-
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: inputs.release == ''
         with:
           name: vanilla-data
-          path: ~/.cache/soulshale/vanilla-data
+          path: ~/.cache/hybrid/vanilla-data
           retention-days: 1
           if-no-files-found: warn
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -147,23 +147,23 @@ jobs:
         continue-on-error: true
         with:
           name: vanilla-data
-          path: D:\soulshale-cache\vanilla-data
+          path: D:\hybrid-cache\vanilla-data
       - name: Server binary
         env:
           CARGO_PROFILE_RELEASE_FAST_DEBUG: line-tables-only
           SCCACHE_GHA_ENABLED: "true"
           RUSTC_WRAPPER: sccache
-          SOULSHALE_CACHE_DIR: D:\soulshale-cache
+          HYBRID_CACHE_DIR: D:\hybrid-cache
         run: |
           New-Item -ItemType Directory D:\srv | Out-Null
           if ($env:RELEASE) {
             gh release download $env:RELEASE -R ${{ github.repository }} -p "*windows-x86_64.zip" -D D:\dl
             Expand-Archive D:\dl\*.zip D:\dl\x
-            Copy-Item (Get-ChildItem -Recurse D:\dl\x -Filter soulshale.exe).FullName D:\srv\soulshale.exe
+            Copy-Item (Get-ChildItem -Recurse D:\dl\x -Filter hybrid.exe).FullName D:\srv\hybrid.exe
           } else {
-            cargo build --locked --profile release-fast -p soulshale
+            cargo build --locked --profile release-fast -p hybrid
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            Copy-Item target\release-fast\soulshale.exe, target\release-fast\soulshale.pdb D:\srv\
+            Copy-Item target\release-fast\hybrid.exe, target\release-fast\hybrid.pdb D:\srv\
           }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -176,21 +176,21 @@ jobs:
           Set-Content D:\srv\eula.txt "eula=true"
           Set-Content D:\srv\server.properties "online-mode=false"
           # As on a 16-core machine: many compute threads call into the JVM.
-          Set-Content D:\srv\soulshale.toml "[performance.threads]`ncompute = 16"
+          Set-Content D:\srv\hybrid.toml "[performance.threads]`ncompute = 16"
           New-Item -ItemType Directory D:\dumps | Out-Null
-          $k = "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\soulshale.exe"
+          $k = "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\hybrid.exe"
           New-Item -Force $k | Out-Null
           New-ItemProperty -Force $k -Name DumpFolder -PropertyType ExpandString -Value D:\dumps | Out-Null
           New-ItemProperty -Force $k -Name DumpType -PropertyType DWord -Value 2 | Out-Null
       - name: Plot worlds
         run: |
-          python -I scripts/windows-plugins/plot-worlds.py D:\srv\soulshale.exe D:\srv --warm
+          python -I scripts/windows-plugins/plot-worlds.py D:\srv\hybrid.exe D:\srv --warm
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           # The class cache is written only while nobody is online: the test bot joins after it.
-          Add-Content D:\srv\soulshale.toml "`n[debug]`ntest-bots = 1"
+          Add-Content D:\srv\hybrid.toml "`n[debug]`ntest-bots = 1"
           $failed = 0
           foreach ($run in 1..[int]$env:RUNS) {
-            python -I scripts/windows-plugins/plot-worlds.py D:\srv\soulshale.exe D:\srv "$run"
+            python -I scripts/windows-plugins/plot-worlds.py D:\srv\hybrid.exe D:\srv "$run"
             if ($LASTEXITCODE) { $failed++ }
           }
           if ($failed) {

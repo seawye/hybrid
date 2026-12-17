@@ -3,7 +3,7 @@
 //!
 //! The server runs offline on a flat world without compression, with `Alice` as operator
 //! (`target/vectors/`); the client side is the example
-//! `crates/soulshale-protocol/examples/capture_vectors.rs`, which joins `Alice` and `Bob`,
+//! `crates/hybrid-protocol/examples/capture_vectors.rs`, which joins `Alice` and `Bob`,
 //! plays a fixed session and rewrites the vector files that exist. Nothing of the server is
 //! committed besides those captures.
 
@@ -21,7 +21,7 @@ const ALICE_UUID: &str = "10920508-d5d8-3eed-93d2-92f193afe7d7";
 pub fn capture(root: &Path) -> Result<()> {
     let key = Key::current(root)?;
     let work = vanilla_work(root, &key)?;
-    let example = ["-p", "soulshale-protocol", "--example", "capture_vectors"];
+    let example = ["-p", "hybrid-protocol", "--example", "capture_vectors"];
     run(Command::new("cargo")
         .current_dir(root)
         .arg("build")

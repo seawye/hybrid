@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Rewrites crates/soulshale-plugin-bridge/java-runtime.txt: the Java runtime (Eclipse Temurin JRE)
+"""Rewrites crates/hybrid-plugin-bridge/java-runtime.txt: the Java runtime (Eclipse Temurin JRE)
 plugins.openbukkit.auto-setup installs for the Open Bukkit Layer, pinned by URL and SHA-256 per target.
 
 Usage: scripts/java-runtime-pin.py [<feature release>]
@@ -17,7 +17,7 @@ import urllib.request
 
 API = "https://api.adoptium.net/v3"
 LAYER_PIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "crates",
-                         "soulshale-plugin-bridge", "openbukkit.txt")
+                         "hybrid-plugin-bridge", "openbukkit.txt")
 
 
 def layer_java():
@@ -37,7 +37,7 @@ TARGETS = [
     ("aarch64-apple-darwin", "mac", "aarch64"),
     ("x86_64-pc-windows-msvc", "windows", "x64"),
 ]
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "crates", "soulshale-plugin-bridge",
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "crates", "hybrid-plugin-bridge",
                    "java-runtime.txt")
 HEADER = """\
 # The Java runtime `plugins.openbukkit.auto-setup` installs into plugins/openbukkit/runtime/ for the
@@ -51,7 +51,7 @@ HEADER = """\
 
 
 def get(url):
-    req = urllib.request.Request(url, headers={"User-Agent": "soulshale-java-runtime-pin"})
+    req = urllib.request.Request(url, headers={"User-Agent": "hybrid-java-runtime-pin"})
     with urllib.request.urlopen(req, timeout=60) as resp:
         return resp.read()
 

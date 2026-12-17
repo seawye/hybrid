@@ -1,0 +1,20 @@
+[package]
+name = "hybrid-conformance"
+description = "Test kit for plugin hosts: a plugin that calls every function of every interface of the plugin ABI through the C ABI and reports what the server serves."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+hybrid-abi.workspace = true
+
+[lints]
+workspace = true

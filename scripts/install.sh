@@ -1,22 +1,22 @@
 #!/bin/sh
-# Soulshale installer for Linux (x86_64 and aarch64, e.g. Raspberry Pi OS Lite 64-bit, Debian,
+# Hybrid installer for Linux (x86_64 and aarch64, e.g. Raspberry Pi OS Lite 64-bit, Debian,
 # Ubuntu and other systemd distributions).
 #
-#   curl -fsSL https://raw.githubusercontent.com/hthoene/soulshale/main/scripts/install.sh | sudo sh
+#   curl -fsSL https://raw.githubusercontent.com/seawye/hybrid/main/scripts/install.sh | sudo sh
 #
 # Options go after `sh -s --`, e.g. `... | sudo sh -s -- --accept-eula --port 25566`.
 # Run it again to update: it replaces the program and keeps worlds and settings.
 # `--help` lists all options.
 #
-# What it does: downloads a Soulshale release from GitHub, checks its SHA-256 (and the Sigstore
-# signature when cosign is installed), installs it into /opt/soulshale (program in bin/, server
-# folder in server/), creates the system user `soulshale` and a systemd service that starts with
+# What it does: downloads a Hybrid release from GitHub, checks its SHA-256 (and the Sigstore
+# signature when cosign is installed), installs it into /opt/hybrid (program in bin/, server
+# folder in server/), creates the system user `hybrid` and a systemd service that starts with
 # the machine. Only on small machines (up to 1.5 GiB RAM) the service gets memory and CPU limits
 # that keep the system reachable; bigger machines run without limits.
 
 set -eu
 
-REPO=hthoene/soulshale
+REPO=seawye/hybrid
 API="https://api.github.com/repos/$REPO/releases"
 RAW_URL="https://raw.githubusercontent.com/$REPO/main/scripts/install.sh"
 EULA_URL=https://aka.ms/MinecraftEULA
@@ -25,11 +25,11 @@ SLEEP_DEFAULT=300
 
 usage() {
     cat <<EOF
-Soulshale installer for Linux (x86_64, aarch64) with systemd.
+Hybrid installer for Linux (x86_64, aarch64) with systemd.
 
 Usage: install.sh [options]      (piped: curl -fsSL $RAW_URL | sudo sh -s -- [options])
 
-  --dir DIR          installation folder (default /opt/soulshale)
+  --dir DIR          installation folder (default /opt/hybrid)
   --port PORT        server port, written into server.properties (default 25565)
   --version VERSION  release to install, e.g. 0.1.0-beta.11 (default: the newest)
   --memory SIZE      memory limit of the service, e.g. 400M or 2G; "none" for no limit,
@@ -38,7 +38,7 @@ Usage: install.sh [options]      (piped: curl -fsSL $RAW_URL | sudo sh -s -- [op
                      players and wakes when someone joins; "off" disables it
   --zram, --no-zram  set up (or not) compressed swap in RAM on machines with up to 1 GiB
   --accept-eula      accept the Minecraft EULA ($EULA_URL) without asking
-  --service NAME     name of the systemd service and system user (default soulshale)
+  --service NAME     name of the systemd service and system user (default hybrid)
   --no-start         install, but do not start the server now
   --force            download the release even if it is installed already
   -y, --yes          ask nothing (for scripts); without --accept-eula the server is not started
@@ -46,8 +46,8 @@ Usage: install.sh [options]      (piped: curl -fsSL $RAW_URL | sudo sh -s -- [op
   --purge            with --uninstall: also delete the server folder and the system user
   -h, --help         this text
 
-Every option can also be given as environment variable SOULSHALE_INSTALL_<OPTION>, e.g.
-SOULSHALE_INSTALL_DIR=/srv/soulshale or SOULSHALE_INSTALL_ACCEPT_EULA=yes.
+Every option can also be given as environment variable HYBRID_INSTALL_<OPTION>, e.g.
+HYBRID_INSTALL_DIR=/srv/hybrid or HYBRID_INSTALL_ACCEPT_EULA=yes.
 EOF
 }
 
@@ -64,20 +64,20 @@ have() { command -v "$1" >/dev/null 2>&1; }
 # Options
 
 parse_args() {
-    DIR=${SOULSHALE_INSTALL_DIR:-/opt/soulshale}
-    PORT=${SOULSHALE_INSTALL_PORT:-}
-    VERSION=${SOULSHALE_INSTALL_VERSION:-}
-    MEMORY=${SOULSHALE_INSTALL_MEMORY:-}
-    SLEEP=${SOULSHALE_INSTALL_SLEEP:-}
-    ZRAM=${SOULSHALE_INSTALL_ZRAM:-}
-    EULA=${SOULSHALE_INSTALL_ACCEPT_EULA:-}
-    SERVICE=${SOULSHALE_INSTALL_SERVICE:-soulshale}
+    DIR=${HYBRID_INSTALL_DIR:-/opt/hybrid}
+    PORT=${HYBRID_INSTALL_PORT:-}
+    VERSION=${HYBRID_INSTALL_VERSION:-}
+    MEMORY=${HYBRID_INSTALL_MEMORY:-}
+    SLEEP=${HYBRID_INSTALL_SLEEP:-}
+    ZRAM=${HYBRID_INSTALL_ZRAM:-}
+    EULA=${HYBRID_INSTALL_ACCEPT_EULA:-}
+    SERVICE=${HYBRID_INSTALL_SERVICE:-hybrid}
     START=yes
-    [ -n "${SOULSHALE_INSTALL_NO_START:-}" ] && START=no
-    FORCE=${SOULSHALE_INSTALL_FORCE:-}
-    YES=${SOULSHALE_INSTALL_YES:-}
-    UNINSTALL=${SOULSHALE_INSTALL_UNINSTALL:-}
-    PURGE=${SOULSHALE_INSTALL_PURGE:-}
+    [ -n "${HYBRID_INSTALL_NO_START:-}" ] && START=no
+    FORCE=${HYBRID_INSTALL_FORCE:-}
+    YES=${HYBRID_INSTALL_YES:-}
+    UNINSTALL=${HYBRID_INSTALL_UNINSTALL:-}
+    PURGE=${HYBRID_INSTALL_PURGE:-}
     while [ $# -gt 0 ]; do
         case $1 in
             --dir | --port | --version | --memory | --sleep | --service)
@@ -234,10 +234,10 @@ find_release() {
     SUMS_URL=$(url_of SHA256SUMS)
     BUNDLE_URL=$(url_of 'SHA256SUMS\.sigstore\.json')
     ASSET_URL=
-    if have xz; then ASSET_URL=$(url_of "soulshale-[^/]*-linux-$ARCH\.tar\.xz"); fi
-    [ -n "$ASSET_URL" ] || ASSET_URL=$(url_of "soulshale-[^/]*-linux-$ARCH\.tar\.gz")
+    if have xz; then ASSET_URL=$(url_of "hybrid-[^/]*-linux-$ARCH\.tar\.xz"); fi
+    [ -n "$ASSET_URL" ] || ASSET_URL=$(url_of "hybrid-[^/]*-linux-$ARCH\.tar\.gz")
     # Without an archive: the bare program (no AVX2 build; it downloads its plugin build itself).
-    [ -n "$ASSET_URL" ] || ASSET_URL=$(url_of "soulshale-[^/]*-linux-$ARCH")
+    [ -n "$ASSET_URL" ] || ASSET_URL=$(url_of "hybrid-[^/]*-linux-$ARCH")
     [ -n "$ASSET_URL" ] || die "release $TAG has no Linux $ARCH download"
     [ -n "$SUMS_URL" ] || die "release $TAG has no SHA256SUMS"
     ASSET=${ASSET_URL##*/}
@@ -267,18 +267,18 @@ download_release() {
             case $ASSET in *.xz) z=-J ;; *) z=-z ;; esac
             tar -C "$TMP" $z -xf "$TMP/$ASSET"
             src=$TMP/${ASSET%.tar.*}
-            [ -x "$src/soulshale" ] || die "$ASSET has no soulshale program"
-            # Every file of the archive: the extra builds (soulshale-gnu for plugins,
-            # soulshale-x86-64-v3) must lie next to soulshale, which starts them.
+            [ -x "$src/hybrid" ] || die "$ASSET has no hybrid program"
+            # Every file of the archive: the extra builds (hybrid-gnu for plugins,
+            # hybrid-x86-64-v3) must lie next to hybrid, which starts them.
             cp -p "$src"/* "$TMP/new/"
             ;;
         *)
-            cp "$TMP/$ASSET" "$TMP/new/soulshale"
-            chmod 755 "$TMP/new/soulshale"
+            cp "$TMP/$ASSET" "$TMP/new/hybrid"
+            chmod 755 "$TMP/new/hybrid"
             ;;
     esac
     printf '%s\n' "$TAG" >"$TMP/new/VERSION"
-    "$TMP/new/soulshale" --version >/dev/null 2>&1 || die "the downloaded program does not start on this machine"
+    "$TMP/new/hybrid" --version >/dev/null 2>&1 || die "the downloaded program does not start on this machine"
 }
 
 # Swaps bin/ for the new one; a running server keeps its old files until it restarts.
@@ -340,7 +340,7 @@ choose() {
 
 save_choices() {
     {
-        say "# Choices of the Soulshale installer, used again when it runs for an update."
+        say "# Choices of the Hybrid installer, used again when it runs for an update."
         say "MEMORY=$MEMORY"
         say "SLEEP=$SLEEP"
         say "ZRAM=$ZRAM"
@@ -391,7 +391,7 @@ accept_eula() {
     eula_accepted && return 0
     if [ -z "$EULA" ] && interactive; then
         say ""
-        say "Soulshale needs your agreement to the Minecraft EULA: $EULA_URL"
+        say "Hybrid needs your agreement to the Minecraft EULA: $EULA_URL"
         ask "Do you accept the Minecraft EULA?" n && EULA=yes
     fi
     [ -n "$EULA" ] || return 1
@@ -427,12 +427,12 @@ CPUAffinity=1-$((CPUS - 1))"
     fi
     env=
     if [ "$SLEEP" != off ]; then
-        env="Environment=SOULSHALE_PERFORMANCE__SLEEP__AFTER=$SLEEP"
+        env="Environment=HYBRID_PERFORMANCE__SLEEP__AFTER=$SLEEP"
     fi
     cat >"$SOCKET" <<EOF
-# Console of the Soulshale server: $CONSOLE sends commands to it.
+# Console of the Hybrid server: $CONSOLE sends commands to it.
 [Unit]
-Description=Soulshale server console ($SERVICE)
+Description=Hybrid server console ($SERVICE)
 
 [Socket]
 ListenFIFO=$FIFO
@@ -443,10 +443,10 @@ RemoveOnStop=yes
 WantedBy=sockets.target
 EOF
     cat >"$UNIT" <<EOF
-# Written by the Soulshale installer; running it again rewrites this file.
+# Written by the Hybrid installer; running it again rewrites this file.
 [Unit]
-Description=Soulshale Minecraft server ($SERVICE)
-Documentation=https://docs.soulshale.org
+Description=Hybrid Minecraft server ($SERVICE)
+Documentation=https://github.com/seawye/hybrid#readme
 Wants=network-online.target
 After=network-online.target $SERVICE.socket
 Requires=$SERVICE.socket
@@ -456,7 +456,7 @@ Type=simple
 User=$SERVICE
 Group=$(id -gn "$SERVICE")
 WorkingDirectory=$SERVER
-ExecStart=$BIN/soulshale run --dir $SERVER
+ExecStart=$BIN/hybrid run --dir $SERVER
 Sockets=$SERVICE.socket
 StandardInput=socket
 StandardOutput=journal
@@ -476,7 +476,7 @@ WantedBy=multi-user.target
 EOF
     cat >"$CONSOLE" <<EOF
 #!/bin/sh
-# Console of the Soulshale server ($SERVICE): with a command it runs it, e.g.
+# Console of the Hybrid server ($SERVICE): with a command it runs it, e.g.
 # \`sudo $SERVICE-console say Hello\`; without one it shows the log and sends every typed line.
 fifo=$FIFO
 [ -w "\$fifo" ] || { echo "Run it with sudo; is the service $SERVICE installed and running?" >&2; exit 1; }
@@ -547,9 +547,9 @@ do_uninstall() {
         if id "$SERVICE" >/dev/null 2>&1; then
             if have userdel; then userdel "$SERVICE" 2>/dev/null || true; else deluser "$SERVICE" 2>/dev/null || true; fi
         fi
-        say "Soulshale is removed."
+        say "Hybrid is removed."
     else
-        say "Soulshale is removed. Worlds and settings are kept in $SERVER"
+        say "Hybrid is removed. Worlds and settings are kept in $SERVER"
         say "(delete them with --uninstall --purge)."
     fi
 }
@@ -594,7 +594,7 @@ summary() {
     port=$(sed -n 's/^server-port=//p' "$SERVER/server.properties" 2>/dev/null | tail -n 1)
     port=${port:-25565}
     say ""
-    say "Soulshale $TAG is installed in $DIR (worlds and settings in $SERVER)."
+    say "Hybrid $TAG is installed in $DIR (worlds and settings in $SERVER)."
     if [ -n "$STARTED" ]; then
         if [ -n "$FRESH" ]; then
             say "The server is starting; the first start downloads Mojang's server jar and creates the world."
@@ -616,7 +616,7 @@ summary() {
     say "Console:    sudo $SERVICE-console            (or one command: sudo $SERVICE-console say Hello)"
     say "Log:        journalctl -u $SERVICE -f        (also $SERVER/logs/latest.log)"
     say "Stop/start: sudo systemctl stop $SERVICE  /  sudo systemctl start $SERVICE"
-    say "Settings:   $SERVER/server.properties and soulshale.toml"
+    say "Settings:   $SERVER/server.properties and hybrid.toml"
     say "Update:     curl -fsSL $RAW_URL | sudo sh"
     say "Uninstall:  curl -fsSL $RAW_URL | sudo sh -s -- --uninstall   (keeps the world; --purge deletes it)"
     hints
@@ -641,7 +641,7 @@ main() {
     trap 'exit 1' INT TERM
 
     find_release
-    if [ -z "$FORCE" ] && [ -x "$BIN/soulshale" ] && [ "$(cat "$BIN/VERSION" 2>/dev/null)" = "$TAG" ]; then
+    if [ -z "$FORCE" ] && [ -x "$BIN/hybrid" ] && [ "$(cat "$BIN/VERSION" 2>/dev/null)" = "$TAG" ]; then
         say "$TAG is installed already (--force downloads it again)."
         UPDATED=
     else

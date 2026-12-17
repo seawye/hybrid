@@ -1,0 +1,11 @@
+# The package description the server reads before it loads the library.
+id = "hybrid-distant"
+name = "Distant terrain"
+version = "1.0.0"
+api = "1.0"
+library = "hybrid_distant"
+threading = "concurrent"
+# Nothing to do while nobody is online: the server may sleep with it (performance.sleep).
+sleep-safe = true
+uses = ["network"]
+description = "Far-away terrain for players with the Distant Horizons mod (3.4), from the chunks the world has."

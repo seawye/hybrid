@@ -1,0 +1,36 @@
+[package]
+name = "hybrid-world"
+description = "World runtime infrastructure: chunk map, tickets, chunk scheduler, block access and updates, scheduled ticks and the entity store. No gameplay."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = false
+
+[dependencies]
+hybrid-base.workspace = true
+hybrid-data.workspace = true
+rustc-hash.workspace = true
+log.workspace = true
+hybrid-chunk.workspace = true
+hybrid-config.workspace = true
+hybrid-platform.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+hybrid-nbt.workspace = true
+hybrid-storage.workspace = true
+microbench.workspace = true
+
+[[bench]]
+name = "tickets"
+harness = false
+
+[[bench]]
+name = "tracker"
+harness = false

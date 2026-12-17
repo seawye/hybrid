@@ -1,4 +1,4 @@
-# Contributing a pull request to Soulshale
+# Contributing a pull request to Hybrid
 
 ## Agree on scope
 
@@ -15,7 +15,7 @@ open an issue and get agreement before implementing. Start from `dev` and target
   `cargo xtask setup` once per clone to install the merge driver.
 - Find the [owner of the state](docs/architecture/README.md#who-owns-what) and
   trace the relevant tick or callback there. Route core OS access through
-  [soulshale-platform](CONTRIBUTING.md#platform-layer).
+  [hybrid-platform](CONTRIBUTING.md#platform-layer).
 - Edit the source of generated files. See [Vanilla data](docs/development.md#vanilla-data)
   for extraction and code generation. Run `cargo xtask regen` after a merge.
 
@@ -23,7 +23,7 @@ open an issue and get agreement before implementing. Start from `dev` and target
 
 - **Mechanics** — Preserve observable tick order and random calls. Name the matching
   Vanilla method in the doc comment. Declare intentional differences per profile in
-  `soulshale-config`. Only security fixes may deviate in `vanilla`.
+  `hybrid-config`. Only security fixes may deviate in `vanilla`.
 - **Transfers and storage** — Trace ownership through success, cancellation, failure
   and reload. Check that items and entities cannot be duplicated or lost and that
   player and world data survive.
@@ -31,7 +31,7 @@ open an issue and get agreement before implementing. Start from `dev` and target
   For performance claims, compare the same workload before and after using the
   [benchmark guide](docs/development.md#benchmarks).
 - **Plugins** — Copy out what you need and release locks before callbacks, sinks
-  or drops. Keep the [C ABI](crates/soulshale-abi/src/lib.rs) backward compatible.
+  or drops. Keep the [C ABI](crates/hybrid-abi/src/lib.rs) backward compatible.
   Append functions to existing tables and use the ABI views for foreign data.
 - **Input** — Handle malformed packets, saves, data packs and plugin input without
   panicking. Follow the [clean code rules](CONTRIBUTING.md#clean-code).
@@ -55,7 +55,7 @@ For example, when fixing a failed hopper transfer, check both item restoration
 and comparator timing with this existing scenario:
 
 ```sh
-SOULSHALE_SCENARIO=block_hopper_take_fails_comparator cargo test -p soulshale-test --test parity
+HYBRID_SCENARIO=block_hopper_take_fails_comparator cargo test -p hybrid-test --test parity
 ```
 
 In the PR, explain what changed and why, link the issue if any, and report checks

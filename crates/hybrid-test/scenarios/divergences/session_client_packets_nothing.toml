@@ -1,0 +1,3 @@
+tick = 123
+cause = "Session replay 30100/2026-12-13_14-33-16 (resync 1): p0 stops digging a block at tick 108 before it breaks (delayed destroy), starts digging the next one at tick 114 and moves on the ground while digging; at tick 123 Vanilla still sends the dig particles (level event 2019, progress at most 1.0) and Hybrid sends nothing, the eight ticks before are equal. Either Hybrid's progress passed 1.0 a tick earlier (destroy speed of the player at that tick) or its delayed destroy of the first block still ran; not analysed further"
+owner = "gameplay-developer (block digging)"

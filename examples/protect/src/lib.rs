@@ -3,7 +3,7 @@
 
 #![forbid(unsafe_code)]
 
-use soulshale_plugin::prelude::*;
+use hybrid_plugin::prelude::*;
 
 struct Protect {
     regions: Vec<(BlockPos, BlockPos)>,
@@ -84,4 +84,4 @@ fn for_block_events(load: &mut Load<Protect>) -> Result<()> {
     Ok(())
 }
 
-soulshale_plugin::export_plugin!(Protect);
+hybrid_plugin::export_plugin!(Protect);

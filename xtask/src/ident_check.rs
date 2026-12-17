@@ -2,13 +2,13 @@
 //! hand.
 //!
 //! Identifiers are qualified the way Vanilla reads them (`Identifier.parse`: no namespace or an
-//! empty one is `minecraft`) by `soulshale_data::ident` (`qualify`, `qualify_entry`,
+//! empty one is `minecraft`) by `hybrid_data::ident` (`qualify`, `qualify_entry`,
 //! `HolderSetRef`). Hand-written copies (`format!("minecraft:{id}")`, mostly behind
 //! `contains(':')`) drifted apart: some left `":stone"` alone, some forgot the namespace of a
 //! `#tag`. Every string literal that is exactly `minecraft:` and one placeholder is reported.
 //!
 //! Scanned are the crates of the server (`crates/`); plugins build on the plugin SDK only.
-//! Not scanned: `soulshale-data` (the owner), `soulshale-datagen` (builds `soulshale-data` and
+//! Not scanned: `hybrid-data` (the owner), `hybrid-datagen` (builds `hybrid-data` and
 //! cannot depend on it), the density function parser (also compiled by the worldgen build
 //! script), the test harness, the developers' tools and test code (`tests/`,
 //! `tests.rs`, `*_tests.rs`, a trailing `#[cfg(test)] mod`, build scripts, benches, examples).
@@ -19,11 +19,11 @@ use std::process::Command;
 use crate::Result;
 
 const EXEMPT: [&str; 6] = [
-    // Compiled by the worldgen build script too, which has no `soulshale-data`.
-    "crates/soulshale-worldgen/src/density/parse.rs",
-    "crates/soulshale-data/",
-    "crates/soulshale-datagen/",
-    "crates/soulshale-test/",
+    // Compiled by the worldgen build script too, which has no `hybrid-data`.
+    "crates/hybrid-worldgen/src/density/parse.rs",
+    "crates/hybrid-data/",
+    "crates/hybrid-datagen/",
+    "crates/hybrid-test/",
     "xtask/",
     "tools/",
 ];
@@ -54,7 +54,7 @@ pub fn check(root: &Path) -> Result<()> {
     }
     for place in &found {
         eprintln!(
-            "{place}: `minecraft:` added by hand: use soulshale_data::ident::qualify \
+            "{place}: `minecraft:` added by hand: use hybrid_data::ident::qualify \
              (or qualify_entry / HolderSetRef for `#tag` entries)"
         );
     }
@@ -122,8 +122,8 @@ mod tests {
         assert!(!has_qualifying_literal(r#""minecraft:stone""#));
         let text = "fn a() {\n    format!(\"minecraft:{x}\")\n}\n\n#[cfg(test)]\n#[allow(clippy::x)]\nmod tests {\n    format!(\"minecraft:{y}\")\n}\n";
         assert_eq!(hand_qualified(text).collect::<Vec<_>>(), [2]);
-        assert!(!scanned("crates/soulshale-data/src/ident.rs"));
-        assert!(!scanned("crates/soulshale-game/src/menu/tests.rs"));
-        assert!(scanned("crates/soulshale-game/src/menu/mod.rs"));
+        assert!(!scanned("crates/hybrid-data/src/ident.rs"));
+        assert!(!scanned("crates/hybrid-game/src/menu/tests.rs"));
+        assert!(scanned("crates/hybrid-game/src/menu/mod.rs"));
     }
 }

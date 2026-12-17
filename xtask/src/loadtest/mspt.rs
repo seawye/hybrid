@@ -8,7 +8,7 @@ use super::{Collected, Sample, Target, mean, pct, round};
 pub(super) fn mspt(d: &Collected, target: Target, from: f64, to: f64) -> Value {
     let inside = |t: f64| t >= from && t <= to;
     match target {
-        Target::Soulshale => {
+        Target::Hybrid => {
             let mut ticks: Vec<f64> = d
                 .server
                 .iter()

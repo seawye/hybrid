@@ -91,5 +91,5 @@ Build plugins with `panic = "unwind"` (the default); the server refuses other bu
 ## Raw functions
 
 The views cover the common calls. Every function of the API is also available as a function of
-`soulshale_plugin::raw`, generated from the API's definition, e.g.
+`hybrid_plugin::raw`, generated from the API's definition, e.g.
 `raw::scoreboard::team_add("red")`.

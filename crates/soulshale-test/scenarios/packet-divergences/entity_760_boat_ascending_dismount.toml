@@ -1,3 +1,0 @@
-# Ticks whose packet stream differs from Vanilla's (soulshale-test packet_stream.rs).
-cause = "advancement and recipe updates (Vanilla lists the added advancements from a HashSet of nodes and places the tab position of an advancement with siblings by a children set, both ordered by identity hashes that change from run to run; recipes unlocked by inventory_changed come with the advancement processing after the players' tick, Vanilla unlocks them in the slot listener before the slot update; player tick output not interleaved with level events)"
-ticks = "3"

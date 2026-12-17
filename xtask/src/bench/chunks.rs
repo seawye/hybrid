@@ -1,9 +1,9 @@
-//! The `chunks` scenario: Soulshale's chunk throughput and how fast a teleport arrives, measured
+//! The `chunks` scenario: Hybrid's chunk throughput and how fast a teleport arrives, measured
 //! every night and gated against its own last published nights (`benchmarks/gate.toml`).
 //!
 //! 1. Pre-generation like the A/B pregen driver (`scripts/bench/pregen-ab.py`): a fresh world, a
 //!    warm-up square of radius 512 blocks around 0, 0, then the measured square of radius 1024
-//!    blocks around 1 000 000, 1 000 000 with `/soulshale pregen`, once with 1 and once with 4
+//!    blocks around 1 000 000, 1 000 000 with `/hybrid pregen`, once with 1 and once with 4
 //!    compute workers; chunks per second from `confirm` until the finish line in the log.
 //! 2. Teleports into that area after a restart (generated, nothing loaded): one bot sends
 //!    `/tp` to [`TELEPORTS`] points 600 blocks apart; from the command until the first chunk of
@@ -44,19 +44,19 @@ const PREGEN_TIMEOUT_S: u32 = 1800;
 const TELEPORT_TIMEOUT: Duration = Duration::from_secs(60);
 const PASS_TIMEOUT: Duration = Duration::from_secs(300);
 
-/// [`super::Kind::Chunks`] on one Soulshale profile.
+/// [`super::Kind::Chunks`] on one Hybrid profile.
 pub(super) fn chunks(
     ctx: &mut Ctx,
     server: &str,
     target: Target,
     profile: Option<&str>,
 ) -> Result<Value> {
-    if target != Target::Soulshale {
-        return Err("unsupported: Soulshale's pregen command and rule profiles only".into());
+    if target != Target::Hybrid {
+        return Err("unsupported: Hybrid's pregen command and rule profiles only".into());
     }
     let mut r = json!({
         "method": format!(
-            "/soulshale pregen: warm-up square radius {WARM_UP} around 0 0, then the square \
+            "/hybrid pregen: warm-up square radius {WARM_UP} around 0 0, then the square \
              radius {RADIUS} around {CENTER} {CENTER}, compute workers {WORKERS:?}; after a \
              restart {TELEPORTS} /tp of one bot 600 blocks apart in that area; {PASSES} passes \
              (restart each) of {LANES} bots flying 1664 blocks east through it at up to \
@@ -94,9 +94,9 @@ fn pregen(
     workers: u32,
 ) -> Result<(f64, f64, u64)> {
     let limits = ctx.profile.clone();
-    reset(ctx, "soulshale", &limits)?;
-    let env = format!("SOULSHALE_PERFORMANCE__THREADS__COMPUTE={workers}");
-    let started = start_with(&ctx.host, Target::Soulshale, profile, &[&env])?;
+    reset(ctx, "hybrid", &limits)?;
+    let env = format!("HYBRID_PERFORMANCE__THREADS__COMPUTE={workers}");
+    let started = start_with(&ctx.host, Target::Hybrid, profile, &[&env])?;
     if let Some(v) = started["version"].as_str() {
         ctx.versions.insert(server.to_owned(), v.to_owned());
     }
@@ -106,7 +106,7 @@ fn pregen(
         // run's start (`timed` reads the log from that second on).
         std::thread::sleep(Duration::from_secs(2));
         let cpu = || -> Result<f64> {
-            Ok(bench_json(&ctx.host, &["cpu", "soulshale"])?["cpu_s"]
+            Ok(bench_json(&ctx.host, &["cpu", "hybrid"])?["cpu_s"]
                 .as_f64()
                 .unwrap_or(0.0))
         };
@@ -115,18 +115,18 @@ fn pregen(
         let cpu_ms = (cpu()? - cpu0) * 1000.0 / chunks as f64;
         Ok((chunks as f64 / seconds, cpu_ms, chunks))
     })();
-    let _ = bench_cmd(&ctx.host, &["stop", "soulshale"]);
+    let _ = bench_cmd(&ctx.host, &["stop", "hybrid"]);
     result
 }
 
-/// `/soulshale pregen` of the square of `radius` blocks around `center`, `center`: (seconds from
+/// `/hybrid pregen` of the square of `radius` blocks around `center`, `center`: (seconds from
 /// `confirm` until the finish line, chunks).
 fn area(ctx: &Ctx, center: i32, radius: i32) -> Result<(f64, u64)> {
     let sent = commands(
         &ctx.host,
-        Target::Soulshale,
+        Target::Hybrid,
         &[format!(
-            "soulshale pregen start center {center} {center} radius {radius} shape square"
+            "hybrid pregen start center {center} {center} radius {radius} shape square"
         )],
     )?;
     if sent["failed"].as_u64() != Some(0) {
@@ -137,10 +137,10 @@ fn area(ctx: &Ctx, center: i32, radius: i32) -> Result<(f64, u64)> {
         &ctx.host,
         &[
             "timed",
-            "soulshale",
+            "hybrid",
             &PREGEN_TIMEOUT_S.to_string(),
             "Pregeneration of .* (finished|cancelled)",
-            "soulshale",
+            "hybrid",
             "pregen",
             "confirm",
         ],
@@ -150,8 +150,8 @@ fn area(ctx: &Ctx, center: i32, radius: i32) -> Result<(f64, u64)> {
         .filter(|s| !s.is_empty())
         .ok_or_else(|| {
             format!(
-                "pregen: soulshale-bench timed returned no log line on {}. \
-             Update the remote soulshale-bench helper",
+                "pregen: hybrid-bench timed returned no log line on {}. \
+             Update the remote hybrid-bench helper",
                 ctx.host
             )
         })?;
@@ -178,9 +178,9 @@ fn in_session<T>(
     bots: u64,
     work: fn(&mut Session) -> Result<T>,
 ) -> Result<T> {
-    start_with(&ctx.host, Target::Soulshale, profile, &[])?;
+    start_with(&ctx.host, Target::Hybrid, profile, &[])?;
     let o = options(&[], 0, 0);
-    let result = Session::open(&ctx.host, Target::Soulshale, &o, &["--movement", "still"])
+    let result = Session::open(&ctx.host, Target::Hybrid, &o, &["--movement", "still"])
         .and_then(|mut session| {
             let r = (|| {
                 session.bot(&format!("target {bots}"))?;
@@ -189,7 +189,7 @@ fn in_session<T>(
                 }
                 commands(
                     &ctx.host,
-                    Target::Soulshale,
+                    Target::Hybrid,
                     &[
                         "op @a".to_owned(),
                         "gamerule player_movement_check false".to_owned(),
@@ -202,7 +202,7 @@ fn in_session<T>(
             session.close();
             r
         });
-    let _ = bench_cmd(&ctx.host, &["stop", "soulshale"]);
+    let _ = bench_cmd(&ctx.host, &["stop", "hybrid"]);
     result
 }
 

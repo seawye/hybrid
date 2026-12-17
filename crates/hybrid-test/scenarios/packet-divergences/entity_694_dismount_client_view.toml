@@ -1,0 +1,3 @@
+# Ticks whose packet stream differs from Vanilla's (hybrid-test packet_stream.rs).
+cause = "entity pairing (Hybrid pairs new entities in the tracker phase, Vanilla at once when they are added)"
+ticks = "20"

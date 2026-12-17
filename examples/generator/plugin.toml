@@ -4,5 +4,5 @@ name = "generator"
 version = "1.0.0"
 # Plugin API version the plugin needs.
 api = "1.0"
-# Base name of the library: libsoulshale_example_generator.so, soulshale_example_generator.dll, ...
-library = "soulshale_example_generator"
+# Base name of the library: libhybrid_example_generator.so, hybrid_example_generator.dll, ...
+library = "hybrid_example_generator"

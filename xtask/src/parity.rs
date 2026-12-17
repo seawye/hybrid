@@ -4,9 +4,9 @@
 //! the parity scenarios (#257).
 //!
 //! Compiles the Java recorder on the pinned jar (like `golden regen`) and runs the
-//! `parity_fuzz` binary of `soulshale-test` with its class path; that binary generates (or
+//! `parity_fuzz` binary of `hybrid-test` with its class path; that binary generates (or
 //! converts a session recording), records, compares and shrinks (see
-//! `crates/soulshale-test/src/bin/parity_fuzz/main.rs`). Results go to `target/parity-fuzz/`
+//! `crates/hybrid-test/src/bin/parity_fuzz/main.rs`). Results go to `target/parity-fuzz/`
 //! (`found/*.json`, `summary.md`).
 
 use std::path::Path;
@@ -74,7 +74,7 @@ pub fn kit(root: &Path, out: &Path) -> Result<()> {
                 "--profile",
                 "release-fast",
                 "-p",
-                "soulshale-test",
+                "hybrid-test",
             ])
             .args(["--bin", "parity_fuzz"]),
     )?;
@@ -126,8 +126,8 @@ pub fn kit(root: &Path, out: &Path) -> Result<()> {
 const KIT_REPLAY: &str = r#"#!/usr/bin/env bash
 # replay <out dir> <parity_fuzz arguments>...: replays with this kit (cargo xtask parity kit),
 # e.g. `replay out --session <recording dir> --segments`. The pinned Vanilla server is
-# downloaded (SHA-1 checked) and unpacked once into $SOULSHALE_REPLAY_VANILLA/<version>/, which
-# is also the recorder's work dir and the source of Soulshale's Vanilla data pack. Java from
+# downloaded (SHA-1 checked) and unpacked once into $HYBRID_REPLAY_VANILLA/<version>/, which
+# is also the recorder's work dir and the source of Hybrid's Vanilla data pack. Java from
 # $JAVA (default: java on PATH).
 set -euo pipefail
 kit=$(cd "$(dirname "$0")" && pwd)
@@ -135,7 +135,7 @@ out=${1:?usage: replay <out dir> <parity_fuzz arguments>...}
 shift
 . "$kit/kit.env"
 java=${JAVA:-java}
-vanilla=${SOULSHALE_REPLAY_VANILLA:?set SOULSHALE_REPLAY_VANILLA}/$MINECRAFT
+vanilla=${HYBRID_REPLAY_VANILLA:?set HYBRID_REPLAY_VANILLA}/$MINECRAFT
 inner=$vanilla/versions/$MINECRAFT/server-$MINECRAFT.jar
 if [ ! -f "$inner" ]; then
     mkdir -p "$vanilla"
@@ -145,9 +145,9 @@ if [ ! -f "$inner" ]; then
     (cd "$vanilla" && "$java" -DbundlerMainClass=net.minecraft.data.Main -jar server.jar --help > /dev/null)
     [ -f "$inner" ] || { echo "replay: $inner missing after unpacking" >&2; exit 1; }
 fi
-# Soulshale's side reads the Vanilla data pack from the same server jar, unpacked next to it.
-export SOULSHALE_SERVER_JAR=$vanilla/server.jar
-export SOULSHALE_CACHE=${SOULSHALE_CACHE:-$vanilla/soulshale-cache}
+# Hybrid's side reads the Vanilla data pack from the same server jar, unpacked next to it.
+export HYBRID_SERVER_JAR=$vanilla/server.jar
+export HYBRID_CACHE=${HYBRID_CACHE:-$vanilla/hybrid-cache}
 cp=$kit/classes
 while IFS= read -r jar; do
     cp+=:$jar
@@ -158,10 +158,10 @@ exec "$kit/parity_fuzz" --java "$java" --agent "$kit/golden-agent.jar" --classpa
 
 /// Copies a recording of the test server instance on `port` into `target/recordings/`.
 fn fetch_recording(root: &Path, port: &str, name: &str) -> Result<std::path::PathBuf> {
-    let host = std::env::var("SOULSHALE_TEST_HOST")
-        .map_err(|_| "set SOULSHALE_TEST_HOST to fetch remote recordings")?;
+    let host = std::env::var("HYBRID_TEST_HOST")
+        .map_err(|_| "set HYBRID_TEST_HOST to fetch remote recordings")?;
     let base =
-        std::env::var("SOULSHALE_RECORDINGS_ROOT").unwrap_or_else(|_| "/opt/soulshale".into());
+        std::env::var("HYBRID_RECORDINGS_ROOT").unwrap_or_else(|_| "/opt/hybrid".into());
     let remote = format!("{base}/{port}/recordings");
     let name = if name == "latest" {
         let out = Command::new("ssh")
@@ -221,7 +221,7 @@ pub(crate) fn recorder(root: &Path) -> Result<(String, std::path::PathBuf, std::
 }
 
 /// `cargo xtask parity soak`: the soak scenarios against Vanilla (#166), see
-/// `crates/soulshale-test/src/soak.rs`. Results go to `target/parity-soak/`.
+/// `crates/hybrid-test/src/soak.rs`. Results go to `target/parity-soak/`.
 pub fn soak(root: &Path, args: &[&str]) -> Result<()> {
     let (classpath, agent, work_dir) = recorder(root)?;
     let out = root.join("target/parity-soak");
@@ -235,7 +235,7 @@ pub fn soak(root: &Path, args: &[&str]) -> Result<()> {
                 "--profile",
                 "release-fast",
                 "-p",
-                "soulshale-test",
+                "hybrid-test",
                 "--bin",
                 "parity_soak",
                 "--",
@@ -255,14 +255,14 @@ pub fn soak(root: &Path, args: &[&str]) -> Result<()> {
 }
 
 /// `cargo xtask parity quick [-- <command>...]`: the fast scenarios without the slow ones of
-/// `crates/soulshale-test/scenarios/quick-skip.txt` against their goldens (no Java needed) and
+/// `crates/hybrid-test/scenarios/quick-skip.txt` against their goldens (no Java needed) and
 /// the stream identity check. The workspace crates build at opt-level 1 (the ones the dev
 /// profile optimises further keep their level; debug assertions and overflow checks stay on):
 /// the scenarios then need half the CPU time for a few seconds more build time (#400).
 ///
 /// Both test binaries are built once; then three processes run side by side: the scenarios that
 /// share the process, the data pack scenarios that must run alone in theirs
-/// (`SOULSHALE_SCENARIO_ALONE`), and the stream identity check. A given `command` (e.g.
+/// (`HYBRID_SCENARIO_ALONE`), and the stream identity check. A given `command` (e.g.
 /// `cargo xtask lints`) runs beside them once the build is done, so it does not wait for the tests
 /// nor they for it; it fails the run like a failing test.
 pub fn quick(root: &Path, beside: &[&str]) -> Result<()> {
@@ -273,7 +273,7 @@ pub fn quick(root: &Path, beside: &[&str]) -> Result<()> {
             "test",
             "-q",
             "-p",
-            "soulshale-test",
+            "hybrid-test",
             "--locked",
             "--config",
             "profile.dev.opt-level=1",
@@ -309,14 +309,14 @@ pub fn quick(root: &Path, beside: &[&str]) -> Result<()> {
     };
     let (parity, stream) = (executable("parity")?, executable("stream_identity")?);
     // libtest runs each binary in its package directory, like `cargo test`.
-    let dir = root.join("crates/soulshale-test");
+    let dir = root.join("crates/hybrid-test");
     let test = |bin: &str, name: &str, alone: Option<&str>| {
         let mut cmd = Command::new(bin);
         cmd.current_dir(&dir)
             .args(["--include-ignored", "--exact", name])
             .stdin(std::process::Stdio::null());
         if let Some(a) = alone {
-            cmd.env("SOULSHALE_SCENARIO_ALONE", a);
+            cmd.env("HYBRID_SCENARIO_ALONE", a);
         }
         cmd
     };
@@ -404,7 +404,7 @@ pub fn fuzz(root: &Path, args: &[&str]) -> Result<()> {
 
 /// Runs the `parity_fuzz` driver with the recorder's class path, with an extra environment
 /// variable (the coverage agent of `parity coverage`) if given; built with the cargo profile
-/// `SOULSHALE_PARITY_PROFILE` (default `dev`; the nightly replays with `release-fast`).
+/// `HYBRID_PARITY_PROFILE` (default `dev`; the nightly replays with `release-fast`).
 pub(crate) fn driver(root: &Path, pass: &[&str], env: Option<(&str, String)>) -> Result<()> {
     driver_to(root, "parity-fuzz", pass, env)
 }
@@ -419,7 +419,7 @@ pub(crate) fn driver_to(
     let (classpath, agent, work_dir) = recorder(root)?;
     let out = root.join("target").join(out);
     remove_dir(&out)?;
-    let profile = std::env::var("SOULSHALE_PARITY_PROFILE").unwrap_or_else(|_| "dev".to_owned());
+    let profile = std::env::var("HYBRID_PARITY_PROFILE").unwrap_or_else(|_| "dev".to_owned());
     let mut cmd = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned()));
     if let Some((k, v)) = env {
         cmd.env(k, v);
@@ -432,7 +432,7 @@ pub(crate) fn driver_to(
             "--profile",
             &profile,
             "-p",
-            "soulshale-test",
+            "hybrid-test",
             "--bin",
             "parity_fuzz",
             "--",
@@ -453,7 +453,7 @@ pub(crate) fn driver_to(
 /// The found scenarios become fixed ones with their Vanilla goldens.
 fn adopt_found(root: &Path) -> Result<()> {
     let out = root.join("target/parity-fuzz");
-    let scenarios = root.join("crates/soulshale-test/scenarios");
+    let scenarios = root.join("crates/hybrid-test/scenarios");
     let mut names = Vec::new();
     let found = out.join("found");
     let mut files: Vec<_> = std::fs::read_dir(&found)

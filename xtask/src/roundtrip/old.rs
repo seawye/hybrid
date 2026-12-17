@@ -3,11 +3,11 @@
 //! Each release's official server jar (from Mojang's version manifest, SHA-1 checked, cached)
 //! makes a world from `xtask/roundtrip/old-<release>.commands`. A release the server upgrades
 //! (1.20 and newer) is then loaded by the pinned Vanilla server twice (the second run is the
-//! noise baseline) and once by Soulshale, and both results are compared record by record; the
-//! newest one is also loaded by Soulshale from Spigot's layout before 26.1 (the nether and the
+//! noise baseline) and once by Hybrid, and both results are compared record by record; the
+//! newest one is also loaded by Hybrid from Spigot's layout before 26.1 (the nether and the
 //! end in `world_nether/DIM-1` and `world_the_end/DIM1`) and must give the same world. A
 //! release the server does not upgrade here (before 1.20; their upgrade is compared by
-//! `soulshale-storage`'s `matches_vanilla_force_upgrade`) must be refused at the start with
+//! `hybrid-storage`'s `matches_vanilla_force_upgrade`) must be refused at the start with
 //! `storage.upgrade-old-worlds = false` and every file of the world left as it was.
 
 use std::collections::BTreeSet;
@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use soulshale_nbt::Tag;
+use hybrid_nbt::Tag;
 
 use crate::Result;
 use crate::parity_worlds::free_port;
@@ -25,7 +25,7 @@ use crate::vanilla::{download, http_json, java_tool};
 use super::{Ctx, Kind, Phase, Rcon, Server, clean_env, copy_worlds, serve};
 
 /// One older release and its run folders: the world it makes, Vanilla's two loads of it and
-/// Soulshale's load, and (for the newest) Soulshale's load of the Spigot layout.
+/// Hybrid's load, and (for the newest) Hybrid's load of the Spigot layout.
 pub(super) struct Release {
     pub(super) version: &'static str,
     /// Whether this server upgrades its worlds (else it must refuse them).
@@ -33,7 +33,7 @@ pub(super) struct Release {
     pub(super) made: &'static str,
     pub(super) vanilla: &'static str,
     pub(super) again: &'static str,
-    pub(super) soulshale: &'static str,
+    pub(super) hybrid: &'static str,
     /// The run of the Spigot layout, for the newest release only.
     pub(super) spigot: Option<&'static str>,
 }
@@ -44,14 +44,14 @@ const fn release(
     runs: [&'static str; 4],
     spigot: Option<&'static str>,
 ) -> Release {
-    let [made, vanilla, again, soulshale] = runs;
+    let [made, vanilla, again, hybrid] = runs;
     Release {
         version,
         upgraded,
         made,
         vanilla,
         again,
-        soulshale,
+        hybrid,
         spigot,
     }
 }
@@ -84,7 +84,7 @@ pub(super) const RELEASES: &[Release] = &[
 
 /// Runs the `old` leg: every release, each failure collected.
 pub(super) fn leg(ctx: &Ctx, root: &Path) -> Result<()> {
-    let cache = soulshale_datagen::cache::cache_root(root).join("roundtrip");
+    let cache = hybrid_datagen::cache::cache_root(root).join("roundtrip");
     let mut failures = Vec::new();
     for r in RELEASES {
         if let Err(e) = release_runs(ctx, &cache, r) {
@@ -106,24 +106,24 @@ fn release_runs(ctx: &Ctx, cache: &Path, r: &Release) -> Result<()> {
     )?;
     make_world(ctx, &jar, r.made, &commands)?;
     if !r.upgraded {
-        copy_worlds(ctx, r.made, r.soulshale)?;
-        return refused(ctx, r.made, r.soulshale);
+        copy_worlds(ctx, r.made, r.hybrid)?;
+        return refused(ctx, r.made, r.hybrid);
     }
     for run in [r.vanilla, r.again] {
         copy_worlds(ctx, r.made, run)?;
         serve(ctx, Kind::Vanilla, run, Phase::Load)?;
     }
-    copy_worlds(ctx, r.made, r.soulshale)?;
+    copy_worlds(ctx, r.made, r.hybrid)?;
     serve(
         ctx,
-        Kind::Soulshale("vanilla", None),
-        r.soulshale,
+        Kind::Hybrid("vanilla", None),
+        r.hybrid,
         Phase::Load,
     )?;
     if let Some(spigot) = r.spigot {
         copy_worlds(ctx, r.made, spigot)?;
         spigot_layout(&ctx.out.join(spigot))?;
-        serve(ctx, Kind::Soulshale("vanilla", None), spigot, Phase::Load)?;
+        serve(ctx, Kind::Hybrid("vanilla", None), spigot, Phase::Load)?;
     }
     Ok(())
 }
@@ -145,10 +145,10 @@ fn spigot_layout(run: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Soulshale must refuse the world in `run` and leave every file of it as in `made`.
+/// Hybrid must refuse the world in `run` and leave every file of it as in `made`.
 fn refused(ctx: &Ctx, made: &str, run: &str) -> Result<()> {
     let dir = ctx.out.join(run);
-    super::prepare_soulshale(ctx, &dir, "vanilla")?;
+    super::prepare_hybrid(ctx, &dir, "vanilla")?;
     crate::write(
         &dir.join("server.properties"),
         &format!(
@@ -156,26 +156,26 @@ fn refused(ctx: &Ctx, made: &str, run: &str) -> Result<()> {
             free_port()?
         ),
     )?;
-    println!("roundtrip: {run}: Soulshale must refuse the world");
-    let mut cmd = Command::new(&ctx.soulshale);
+    println!("roundtrip: {run}: Hybrid must refuse the world");
+    let mut cmd = Command::new(&ctx.hybrid);
     clean_env(&mut cmd);
-    cmd.env("SOULSHALE_EULA", "true")
-        .env("SOULSHALE_STORAGE__UPGRADE_OLD_WORLDS", "false")
-        .env("SOULSHALE_PLUGINS__OPENBUKKIT__AUTO_SETUP", "false");
+    cmd.env("HYBRID_EULA", "true")
+        .env("HYBRID_STORAGE__UPGRADE_OLD_WORLDS", "false")
+        .env("HYBRID_PLUGINS__OPENBUKKIT__AUTO_SETUP", "false");
     let mut server = Server::spawn(cmd, &dir, None)?;
     let until = Instant::now() + Duration::from_secs(300);
     while server.pump() {
         if Instant::now() > until {
             let _ = server.child.kill();
             return Err(format!(
-                "{run}: Soulshale started instead of refusing the world"
+                "{run}: Hybrid started instead of refusing the world"
             ));
         }
         std::thread::sleep(Duration::from_millis(100));
     }
     if !server.seen_word("older than 1.20") {
         return Err(format!(
-            "{run}: Soulshale did not refuse the world; see {}",
+            "{run}: Hybrid did not refuse the world; see {}",
             dir.join("run.log").display()
         ));
     }
@@ -312,7 +312,7 @@ pub(super) fn layout_run(dir: &Path) -> bool {
     let name = dir.file_name().and_then(|s| s.to_str());
     RELEASES
         .iter()
-        .any(|r| r.spigot.is_some() && (name == Some(r.soulshale) || name == r.spigot))
+        .any(|r| r.spigot.is_some() && (name == Some(r.hybrid) || name == r.spigot))
 }
 
 // The old server created no players. Even frozen, the first join ticks for a variable

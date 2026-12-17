@@ -1,0 +1,45 @@
+[package]
+name = "hybrid-plugin-bridge"
+description = "The plugin bridge: the services and game hooks that connect the plugin host (ABI v1) to the worlds, players and server state, reaching the server through `PluginFrame`."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+homepage.workspace = true
+
+[dependencies]
+hybrid-gamedata.workspace = true
+hybrid-item.workspace = true
+hybrid-block.workspace = true
+hybrid-abi.workspace = true
+hybrid-base.workspace = true
+hybrid-bedrock.workspace = true
+hybrid-chunk.workspace = true
+hybrid-command.workspace = true
+hybrid-command-exec.workspace = true
+hybrid-config.workspace = true
+hybrid-data.workspace = true
+hybrid-datapack.workspace = true
+hybrid-game.workspace = true
+hybrid-multiversion.workspace = true
+hybrid-nbt.workspace = true
+hybrid-net.workspace = true
+hybrid-platform.workspace = true
+hybrid-plugin-host.workspace = true
+hybrid-protocol.workspace = true
+hybrid-server-state.workspace = true
+hybrid-storage.workspace = true
+hybrid-world.workspace = true
+hybrid-worldgen.workspace = true
+flate2.workspace = true
+log.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tar.workspace = true
+zip.workspace = true
+
+[lints]
+workspace = true

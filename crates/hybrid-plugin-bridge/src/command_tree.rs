@@ -1,0 +1,217 @@
+//! The plugins' command trees ([`hybrid_plugin_host::CommandTree`]) in the server's
+//! Brigadier tree.
+
+use hybrid_abi::commands::arg;
+use hybrid_command::{ArgumentType, Builder, Dispatcher, StringKind, argument, literal};
+use hybrid_plugin_host::{CommandNode, CommandTree};
+
+/// Adds the plugins' trees to `dispatcher`; `key` maps a plugin command key to the
+/// dispatcher's. A plugin's top-level name replaces a built-in command of that name (renamed to
+/// `minecraft:<name>`), not an earlier plugin's.
+pub fn register<C: Copy>(
+    dispatcher: &mut Dispatcher<C>,
+    trees: &[CommandTree],
+    key: impl Fn(u32) -> C,
+) {
+    for tree in trees {
+        let name = &tree.root.name;
+        if dispatcher.child(Dispatcher::<C>::ROOT, name).is_some() {
+            // Like Paper's command map: a plugin's command takes the label of a Vanilla one,
+            // which stays reachable as `minecraft:<label>`; an earlier plugin's command is kept.
+            let namespaced = format!("{}:{name}", hybrid_data::registry::MINECRAFT);
+            if !tree.first_of_name || !dispatcher.rename_command(name, &namespaced) {
+                log::debug!(
+                    "[{}] The command /{name} already exists; the plugin's one is skipped",
+                    tree.plugin
+                );
+                continue;
+            }
+        }
+        dispatcher.register(build(&tree.root, &key));
+    }
+}
+
+fn leak(s: &str) -> &'static str {
+    Box::leak(s.to_owned().into_boxed_str())
+}
+
+fn build<C: Copy>(node: &CommandNode, key: &impl Fn(u32) -> C) -> Builder<C> {
+    let mut b = match node.argument {
+        None => literal(&node.name),
+        Some(kind) => argument(&node.name, argument_type(node, kind)),
+    };
+    b = b.requires(node.level);
+    if let Some(permission) = &node.permission {
+        b = b.permission(leak(permission));
+    }
+    if let Some(command) = node.executes {
+        b = b.executes(key(command));
+    }
+    if let Some(provider) = &node.suggests {
+        b = b.suggests(leak(provider));
+    }
+    for child in &node.children {
+        b = b.then(build(child, key));
+    }
+    b
+}
+
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "plugin bounds are clamped to the argument's range"
+)]
+fn argument_type(node: &CommandNode, kind: u32) -> ArgumentType {
+    let int = |v: Option<f64>| v.map(|v| v.clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32);
+    let entity = |single, players_only| ArgumentType::Entity {
+        single,
+        players_only,
+    };
+    match kind {
+        arg::BOOL => ArgumentType::Bool,
+        arg::INTEGER => ArgumentType::Integer {
+            min: int(node.min),
+            max: int(node.max),
+        },
+        arg::LONG => ArgumentType::Long {
+            min: node.min.map(|v| v as i64),
+            max: node.max.map(|v| v as i64),
+        },
+        arg::FLOAT => ArgumentType::Float {
+            min: node.min.map(|v| v as f32),
+            max: node.max.map(|v| v as f32),
+        },
+        arg::DOUBLE => ArgumentType::Double {
+            min: node.min,
+            max: node.max,
+        },
+        arg::WORD => ArgumentType::String(StringKind::SingleWord),
+        arg::STRING => ArgumentType::String(StringKind::QuotablePhrase),
+        arg::GREEDY_STRING => ArgumentType::String(StringKind::GreedyPhrase),
+        arg::PLAYER => entity(true, true),
+        arg::PLAYERS => entity(false, true),
+        arg::ENTITY => entity(true, false),
+        arg::ENTITIES => entity(false, false),
+        arg::VEC3 => ArgumentType::Vec3 { center: true },
+        arg::ROTATION => ArgumentType::Rotation,
+        arg::IDENTIFIER => ArgumentType::Identifier,
+        arg::BLOCK_STATE => ArgumentType::BlockState,
+        arg::ITEM_STACK => ArgumentType::ItemStack,
+        arg::COMPONENT => ArgumentType::Component,
+        arg::NBT_COMPOUND => ArgumentType::NbtCompound,
+        arg::GAME_MODE => ArgumentType::GameMode,
+        arg::TIME => ArgumentType::Time { min: 0 },
+        arg::UUID => ArgumentType::Uuid,
+        _ => ArgumentType::BlockPos,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Op;
+
+    impl hybrid_command::Source for Op {
+        fn permission_level(&self) -> u8 {
+            4
+        }
+
+        fn online_player_names(&self) -> Vec<String> {
+            Vec::new()
+        }
+    }
+
+    fn tree(name: &str, number: u32, first_of_name: bool) -> CommandTree {
+        let node = |name: &str, argument, executes| CommandNode {
+            name: name.into(),
+            argument,
+            min: None,
+            max: None,
+            level: 0,
+            permission: None,
+            executes,
+            suggests: None,
+            children: Vec::new(),
+        };
+        let mut root = node(name, None, None);
+        root.children
+            .push(node("word", Some(arg::WORD), Some(number << 16 | 1)));
+        CommandTree {
+            plugin: "test".into(),
+            first_of_name,
+            root,
+        }
+    }
+
+    #[test]
+    fn late_trees_keep_the_nodes_of_the_old_tree() {
+        let mut dispatcher = Dispatcher::<u32>::new();
+        register(&mut dispatcher, &[tree("early", 0, true)], |n| n);
+        let early = dispatcher.find(&["early"]);
+        assert!(early.is_some());
+        // A compiled function keeps the parse of the old tree (node ids into it).
+        let compiled = dispatcher.parse_command("early abc", &Op).expect("parses");
+        let mut next = dispatcher.clone();
+        register(
+            &mut next,
+            &[tree("/set", 1, true), tree("worldedit:/set", 2, true)],
+            |n| n,
+        );
+        assert_eq!(
+            next.find(&["early"]),
+            early,
+            "existing nodes keep their ids"
+        );
+        let set = next.find(&["/set", "word"]).expect("/set is added");
+        assert_eq!(next.node(set).and_then(|n| n.command), Some(1 << 16 | 1));
+        assert!(next.find(&["worldedit:/set"]).is_some());
+        assert!(
+            dispatcher.find(&["/set"]).is_none(),
+            "the old tree is unchanged"
+        );
+        for arg in compiled.args.iter() {
+            assert_eq!(
+                format!("{:?}", next.node(arg.node).map(|n| &n.kind)),
+                format!("{:?}", dispatcher.node(arg.node).map(|n| &n.kind)),
+            );
+        }
+        let again = next.parse_command("early abc", &Op).expect("parses");
+        assert_eq!(again.command, compiled.command);
+    }
+
+    #[test]
+    fn a_later_tree_of_a_taken_name_is_skipped() {
+        let mut dispatcher = Dispatcher::<u32>::new();
+        register(&mut dispatcher, &[tree("dup", 0, true)], |n| n);
+        let mut next = dispatcher.clone();
+        register(&mut next, &[tree("dup", 1, false)], |n| n);
+        assert_eq!(
+            next.parse_command("dup x", &Op).map(|p| p.command).ok(),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn a_plugin_command_takes_the_label_of_a_vanilla_one() {
+        let mut dispatcher = Dispatcher::<u32>::new();
+        dispatcher.register(
+            literal("tp")
+                .then(argument("word", ArgumentType::String(StringKind::SingleWord)).executes(99)),
+        );
+        register(&mut dispatcher, &[tree("tp", 0, true)], |n| n);
+        assert_eq!(
+            dispatcher
+                .parse_command("tp x", &Op)
+                .map(|p| p.command)
+                .ok(),
+            Some(1)
+        );
+        assert_eq!(
+            dispatcher
+                .parse_command("minecraft:tp x", &Op)
+                .map(|p| p.command)
+                .ok(),
+            Some(99)
+        );
+    }
+}

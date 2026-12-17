@@ -1,5 +1,0 @@
-id = "conformance"
-name = "Conformance"
-version = "1.0.0"
-api = "1.0"
-library = "soulshale_conformance"

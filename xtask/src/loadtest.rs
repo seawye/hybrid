@@ -1,17 +1,17 @@
 //! `cargo xtask loadtest`: scaling benchmark with `tools/loadbot`.
 //!
 //! The server under test runs alone on the benchmark server during the run.
-//! It uses `soulshale@30901` or the Paper reference `paper-loadtest` on 30900.
+//! It uses `hybrid@30901` or the Paper reference `paper-loadtest` on 30900.
 //! The bots run there too, on the CPUs the server's hardware profile leaves free
-//! (`soulshale-bench bots`), so the network between here and there plays no part. Per step of
+//! (`hybrid-bench bots`), so the network between here and there plays no part. Per step of
 //! the player ramp the run records server MSPT, RSS, CPU and network throughput (from
-//! `soulshale-loadtest-monitor` on the test server) and the bots' join latency, round trip and
+//! `hybrid-loadtest-monitor` on the test server) and the bots' join latency, round trip and
 //! traffic, and how fast chunks reach the bots and the disk is read. Every step can move the
 //! bots differently (random walk or straight flight, see `tools/loadbot`). Output: one JSON file per server, a Markdown table and an SVG chart. Results are
 //! kept on the test server; the regression gate compares with the median of the last 5 runs
 //! on the same hardware and limits.
 //!
-//! Every server under test runs under a fixed hardware profile (`soulshale-bench limit`: pinned
+//! Every server under test runs under a fixed hardware profile (`hybrid-bench limit`: pinned
 //! CPUs, CPU quota and memory limit), and every result records the test server's hardware
 //! (`hardware`) and the host load during the run (`load`), so numbers stay comparable when the
 //! machine changes and runs on an overloaded host are marked unreliable.
@@ -23,7 +23,7 @@
 //! did not. `--no-gate` is the explicit way to run without the comparison.
 //!
 //! Every step also asks the server a console command (`tick query`) and records how long the
-//! answer took (`command`); a Soulshale step whose answer took more than [`COMMAND_MAX_S`] or
+//! answer took (`command`); a Hybrid step whose answer took more than [`COMMAND_MAX_S`] or
 //! never came fails the run, gate or not: admin commands have to stay usable under any load.
 
 use std::fmt::Write as _;
@@ -56,17 +56,17 @@ mod validity;
 )]
 pub use charts::*;
 
-const RESULTS: &str = "/opt/soulshale/bench/results";
-/// Where `soulshale@30901` saves its players (`--fresh-players`).
-const PLAYERS: &str = "/opt/soulshale/30901/world/players";
-/// Where `soulshale@30901` loads plugins from.
-const PLUGINS: &str = "/opt/soulshale/30901/plugins";
+const RESULTS: &str = "/opt/hybrid/bench/results";
+/// Where `hybrid@30901` saves its players (`--fresh-players`).
+const PLAYERS: &str = "/opt/hybrid/30901/world/players";
+/// Where `hybrid@30901` loads plugins from.
+const PLUGINS: &str = "/opt/hybrid/30901/plugins";
 const DEFAULT_STEPS: &[u64] = &[50, 100, 250, 500, 1000, 2000, 5000];
 /// The gate fails when a step is this much worse than the median of the history.
 const GATE_TOLERANCE: f64 = 1.10;
 const GATE_HISTORY: usize = 5;
 /// The hardware profile of every benchmark instance unless a scenario asks for another one:
-/// 4 pinned CPUs with a quota of 400 % and 8 GiB memory, no swap (`soulshale-bench limit`).
+/// 4 pinned CPUs with a quota of 400 % and 8 GiB memory, no swap (`hybrid-bench limit`).
 pub(crate) const LIMITS: &str = "4c8g";
 /// A run is unreliable when the host's load per CPU was above this during it.
 const OVERLOAD_PER_CPU: f64 = 1.0;
@@ -81,39 +81,39 @@ const COMMAND_TIMEOUT_S: u32 = 30;
 /// A server (or proxy) under test on the test server; the references take turns on 30900.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Target {
-    Soulshale,
+    Hybrid,
     Paper,
     /// Folia (regionised Paper fork): internal comparisons only (#729), never published.
     Folia,
     Vanilla,
-    /// Proxies in front of `soulshale@30901`.
+    /// Proxies in front of `hybrid@30901`.
     Velocity,
-    SoulshaleProxy,
+    HybridProxy,
 }
 
 impl Target {
-    /// The name in results and for `soulshale-bench` on the test server.
+    /// The name in results and for `hybrid-bench` on the test server.
     pub(crate) fn name(self) -> &'static str {
         match self {
-            Self::Soulshale => "soulshale",
+            Self::Hybrid => "hybrid",
             Self::Paper => "paper",
             Self::Folia => "folia",
             Self::Vanilla => "vanilla",
             Self::Velocity => "velocity",
-            Self::SoulshaleProxy => "soulshale-proxy",
+            Self::HybridProxy => "hybrid-proxy",
         }
     }
 
     pub(crate) fn port(self) -> u16 {
         match self {
-            Self::Soulshale => 30901,
+            Self::Hybrid => 30901,
             _ => 30900,
         }
     }
 
     pub(crate) fn unit(self) -> String {
         match self {
-            Self::Soulshale => format!("soulshale@{}.service", self.port()),
+            Self::Hybrid => format!("hybrid@{}.service", self.port()),
             t => format!("{}-loadtest.service", t.name()),
         }
     }
@@ -137,20 +137,20 @@ pub(crate) struct Options {
     pub(crate) chat_interval: f64,
     pub(crate) view_distance: u8,
     pub(crate) profile: &'static str,
-    /// Hardware profile of the server under test (`soulshale-bench limit`).
+    /// Hardware profile of the server under test (`hybrid-bench limit`).
     pub(crate) limits: String,
     pub(crate) deploy: bool,
     pub(crate) gate: bool,
-    /// Rules of `soulshale.toml` set for this run (`key=value`), as environment variables of
-    /// the Soulshale instance.
+    /// Rules of `hybrid.toml` set for this run (`key=value`), as environment variables of
+    /// the Hybrid instance.
     pub(crate) rules: Vec<(String, String)>,
-    /// Deploy this server binary instead of building `soulshale`.
+    /// Deploy this server binary instead of building `hybrid`.
     pub(crate) binary: Option<PathBuf>,
-    /// Plugins installed on `soulshale@30901` for the run.
+    /// Plugins installed on `hybrid@30901` for the run.
     pub(crate) plugins: Vec<PluginSpec>,
-    /// Delete the saved players of `soulshale@30901` first, so the bots start at the spawn.
+    /// Delete the saved players of `hybrid@30901` first, so the bots start at the spawn.
     pub(crate) fresh_players: bool,
-    /// Delete the server's world first (`soulshale-bench reset`): a new world, the shared seed.
+    /// Delete the server's world first (`hybrid-bench reset`): a new world, the shared seed.
     pub(crate) fresh_world: bool,
 }
 
@@ -173,7 +173,7 @@ struct StagedPlugin {
 
 fn parse(args: &[&str]) -> Result<Options> {
     let mut o = Options {
-        targets: vec![Target::Soulshale, Target::Paper],
+        targets: vec![Target::Hybrid, Target::Paper],
         steps: DEFAULT_STEPS.to_vec(),
         movements: Vec::new(),
         rates: Vec::new(),
@@ -202,10 +202,10 @@ fn parse(args: &[&str]) -> Result<Options> {
         match *arg {
             "--server" => {
                 o.targets = match value()? {
-                    "soulshale" => vec![Target::Soulshale],
+                    "hybrid" => vec![Target::Hybrid],
                     "paper" => vec![Target::Paper],
                     "folia" => vec![Target::Folia],
-                    "both" => vec![Target::Soulshale, Target::Paper],
+                    "both" => vec![Target::Hybrid, Target::Paper],
                     v => return Err(format!("--server: unknown server {v:?}")),
                 }
             }
@@ -288,8 +288,8 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
     let host = bench_host()?;
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
     let mut build = vec!["build", "--locked", "--profile", o.profile, "-p", "loadbot"];
-    if o.deploy && o.binary.is_none() && o.targets.contains(&Target::Soulshale) {
-        build.extend(["-p", "soulshale"]);
+    if o.deploy && o.binary.is_none() && o.targets.contains(&Target::Hybrid) {
+        build.extend(["-p", "hybrid"]);
     }
     let packages = o
         .plugins
@@ -334,7 +334,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
             target.name(),
             target.port()
         );
-        let with_plugins = target == Target::Soulshale && !plugins.is_empty();
+        let with_plugins = target == Target::Hybrid && !plugins.is_empty();
         let before = load_sample(&host);
         let reset = if o.fresh_world {
             bench_cmd(&host, &["reset", target.name()]).map(drop)
@@ -362,7 +362,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
             "commit": commit,
             "dirty": dirty,
             "date": stamp,
-            "profile": if target == Target::Soulshale { o.profile } else { "paper" },
+            "profile": if target == Target::Hybrid { o.profile } else { "paper" },
             "settings": {
                 "hold_s": o.hold.as_secs_f64(),
                 "join_rate": o.join_rate,
@@ -381,9 +381,9 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
                 load["host_load"], hw["host_cpus"]
             );
         }
-        // Soulshale's commands answer within a few ticks at every step; the references are
+        // Hybrid's commands answer within a few ticks at every step; the references are
         // only measured.
-        if target == Target::Soulshale {
+        if target == Target::Hybrid {
             let slow = slow_commands(&run);
             for problem in &slow {
                 println!("   {problem}");
@@ -407,7 +407,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
         // Runs with rules, plugins or another binary stay out of the history the gate
         // compares with, and so do runs whose bots did not join.
         if !dirty
-            && std::env::var_os("SOULSHALE_DIAGNOSE").is_none()
+            && std::env::var_os("HYBRID_DIAGNOSE").is_none()
             && !with_rules
             && !with_plugins
             && o.binary.is_none()
@@ -469,7 +469,7 @@ pub(crate) enum Sample {
     Stats(f64, [u64; 7]),
     /// Cumulative cgroup `nr_periods`, `nr_throttled` and `throttled_usec`.
     CpuStat(f64, [u64; 3]),
-    /// A tick in nanoseconds (Soulshale).
+    /// A tick in nanoseconds (Hybrid).
     Tick(f64, u64),
     /// `/tick query` P50, P95, P99 and mean in milliseconds (Paper and Vanilla,
     /// 100-tick windows).
@@ -591,7 +591,7 @@ fn set_key(config: &str, line: &str) -> String {
     text
 }
 
-/// Puts the plugin folders into the plugins directory of `soulshale@30901` (replacing folders
+/// Puts the plugin folders into the plugins directory of `hybrid@30901` (replacing folders
 /// of the same name); the run removes them again when it stops the instance.
 fn install_plugins(host: &str, plugins: &[StagedPlugin]) -> Result<()> {
     for plugin in plugins {
@@ -609,9 +609,9 @@ fn install_plugins(host: &str, plugins: &[StagedPlugin]) -> Result<()> {
                 .args([
                     host,
                     &format!(
-                        "install -d -o soulshale -g soulshale {PLUGINS} && cd {PLUGINS} \
+                        "install -d -o hybrid -g hybrid {PLUGINS} && cd {PLUGINS} \
                          && rm -rf -- '{0}' && tar -xf - --no-same-owner \
-                         && chown -R soulshale:soulshale '{0}'",
+                         && chown -R hybrid:hybrid '{0}'",
                         plugin.name
                     ),
                 ])
@@ -622,9 +622,9 @@ fn install_plugins(host: &str, plugins: &[StagedPlugin]) -> Result<()> {
 }
 
 /// The systemd drop-in with the rules of this run (`--rule`), gone again after the run.
-const RULES_DROPIN: &str = "/run/systemd/system/soulshale@30901.service.d/loadtest-rules.conf";
+const RULES_DROPIN: &str = "/run/systemd/system/hybrid@30901.service.d/loadtest-rules.conf";
 
-/// Writes the run's rules as `SOULSHALE_<KEY>` variables of the Soulshale instance (dots
+/// Writes the run's rules as `HYBRID_<KEY>` variables of the Hybrid instance (dots
 /// become `__`, dashes `_`), or removes the drop-in of an earlier run.
 fn set_rules(host: &str, rules: &[(String, String)]) -> Result<()> {
     let mut script = format!("rm -f {RULES_DROPIN}");
@@ -633,7 +633,7 @@ fn set_rules(host: &str, rules: &[(String, String)]) -> Result<()> {
         script = format!("install -d {dir} && printf '[Service]\\n");
         for (key, value) in rules {
             let name = key.to_uppercase().replace('.', "__").replace('-', "_");
-            let _ = write!(script, "Environment=SOULSHALE_{name}={value}\\n");
+            let _ = write!(script, "Environment=HYBRID_{name}={value}\\n");
         }
         let _ = write!(script, "' > {RULES_DROPIN}");
     }
@@ -646,7 +646,7 @@ pub(crate) fn clear_rules(host: &str) -> Result<()> {
 }
 
 fn deploy_or_restart(target: Target, o: &Options, host: &str, bin_dir: &Path) -> Result<()> {
-    if target == Target::Soulshale {
+    if target == Target::Hybrid {
         // The rule profile is explicit (#319: the binary's default is balanced); a
         // `--rule profile=<name>` comes later and wins.
         let mut rules = vec![("profile".to_owned(), "vanilla".to_owned())];
@@ -654,16 +654,16 @@ fn deploy_or_restart(target: Target, o: &Options, host: &str, bin_dir: &Path) ->
         set_rules(host, &rules)?;
     }
     match target {
-        Target::Soulshale if o.deploy => {
+        Target::Hybrid if o.deploy => {
             let binary = o
                 .binary
                 .clone()
-                .unwrap_or_else(|| bin_dir.join("soulshale"));
+                .unwrap_or_else(|| bin_dir.join("hybrid"));
             let file =
                 std::fs::File::open(&binary).map_err(|e| format!("{}: {e}", binary.display()))?;
             crate::devenv::run(
                 Command::new("ssh")
-                    .args([host, "soulshale-deploy", &target.port().to_string()])
+                    .args([host, "hybrid-deploy", &target.port().to_string()])
                     .stdin(Stdio::from(file)),
             )?;
         }
@@ -697,7 +697,7 @@ impl Session {
             ..Collected::default()
         }));
         let mut monitor = Command::new("ssh")
-            .args([host, "soulshale-loadtest-monitor", &target.unit()])
+            .args([host, "hybrid-loadtest-monitor", &target.unit()])
             .args(o.tick_samples.then_some("cpu-stat"))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -707,10 +707,10 @@ impl Session {
         let d = Arc::clone(&data);
         std::thread::spawn(move || monitor::read_monitor(monitor_out, start, &d));
 
-        // `soulshale-bench bots` runs the installed loadbot against 127.0.0.1 on the CPUs the
+        // `hybrid-bench bots` runs the installed loadbot against 127.0.0.1 on the CPUs the
         // server does not use; stdin and stdout go through SSH.
         let mut bot = Command::new("ssh")
-            .args([host, "soulshale-bench", "bots"])
+            .args([host, "hybrid-bench", "bots"])
             .args([
                 "--port",
                 &target.port().to_string(),
@@ -790,7 +790,7 @@ pub(crate) fn ramp(o: &Options, session: &mut Session) -> Result<Vec<Value>> {
             movement = spec;
             // Hops are `/tp` commands of the bots: they must be op.
             if spec.starts_with("hop:")
-                && !matches!(session.target, Target::Velocity | Target::SoulshaleProxy)
+                && !matches!(session.target, Target::Velocity | Target::HybridProxy)
             {
                 crate::bench::commands(&session.host, session.target, &["op @a".to_owned()])?;
             }
@@ -889,15 +889,15 @@ pub(crate) fn ramp(o: &Options, session: &mut Session) -> Result<Vec<Value>> {
 }
 
 /// How long the server took to answer a console command (`tick query`) under the step's load:
-/// `{seconds}`, or `{error}` when it did not answer within [`COMMAND_TIMEOUT_S`]. Soulshale's
+/// `{seconds}`, or `{error}` when it did not answer within [`COMMAND_TIMEOUT_S`]. Hybrid's
 /// through its console (the answer's log line), the references' through RCON; the proxies and
 /// Pumpkin are not asked.
 fn command_latency(host: &str, target: Target) -> Value {
     let regex = match target {
         Target::Paper | Target::Vanilla | Target::Folia => "-",
         // The translation key, or its English text when the server has the language data.
-        Target::Soulshale => "commands.tick.status|commands.tick.query|Target tick rate: ",
-        Target::Velocity | Target::SoulshaleProxy => return Value::Null,
+        Target::Hybrid => "commands.tick.status|commands.tick.query|Target tick rate: ",
+        Target::Velocity | Target::HybridProxy => return Value::Null,
     };
     let timeout = COMMAND_TIMEOUT_S.to_string();
     match bench_json(
@@ -1316,16 +1316,16 @@ fn wait_for_port(host: &str, port: u16, timeout: Duration) -> Result<()> {
 }
 
 pub(crate) fn bench_host() -> Result<String> {
-    std::env::var("SOULSHALE_BENCH_HOST")
-        .map_err(|_| "set SOULSHALE_BENCH_HOST to the benchmark SSH host".into())
+    std::env::var("HYBRID_BENCH_HOST")
+        .map_err(|_| "set HYBRID_BENCH_HOST to the benchmark SSH host".into())
 }
 
-/// Installs a binary from here as /opt/soulshale/bench/bin/<name> on the benchmark server.
+/// Installs a binary from here as /opt/hybrid/bench/bin/<name> on the benchmark server.
 pub(crate) fn install(host: &str, name: &str, file: &Path) -> Result<()> {
     let f = std::fs::File::open(file).map_err(|e| format!("{}: {e}", file.display()))?;
     crate::devenv::run(
         Command::new("ssh")
-            .args([host, "soulshale-bench", "install", name])
+            .args([host, "hybrid-bench", "install", name])
             .stdin(Stdio::from(f)),
     )
 }
@@ -1342,27 +1342,27 @@ fn finish(child: &mut Child, grace: Duration) {
     let _ = child.wait();
 }
 
-/// `soulshale-bench <args>` on the test server; its output.
+/// `hybrid-bench <args>` on the test server; its output.
 pub(crate) fn bench_cmd(host: &str, args: &[&str]) -> Result<String> {
     let quoted: Vec<String> = args.iter().map(|a| sh_quote(a)).collect();
     command_output(
-        Command::new("ssh").args([host, &format!("soulshale-bench {}", quoted.join(" "))]),
+        Command::new("ssh").args([host, &format!("hybrid-bench {}", quoted.join(" "))]),
     )
 }
 
-/// `soulshale-bench <args>` on the test server; the last line of its output as JSON.
+/// `hybrid-bench <args>` on the test server; the last line of its output as JSON.
 pub(crate) fn bench_json(host: &str, args: &[&str]) -> Result<Value> {
     let out = bench_cmd(host, args)?;
     let line = out.lines().last().unwrap_or_default();
     serde_json::from_str(line)
-        .map_err(|e| format!("soulshale-bench {}: {e}: {out}", args.join(" ")))
+        .map_err(|e| format!("hybrid-bench {}: {e}: {out}", args.join(" ")))
 }
 
 fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
-/// The benchmark server's hardware (`soulshale-bench hw`), the CPUs the bots run on, and the
+/// The benchmark server's hardware (`hybrid-bench hw`), the CPUs the bots run on, and the
 /// `baseline`: what must stay the same for results to be compared.
 pub(crate) fn hardware(host: &str) -> Result<Value> {
     let mut hw = bench_json(host, &["hw"])?;
@@ -1426,7 +1426,7 @@ mod tests {
     fn a_step_the_history_reached_is_a_regression() {
         let planned = vec![(50, "random".to_owned()), (100, "random".to_owned())];
         let before = json!({"steps": [step(50, 50), step(100, 100)]});
-        let now = json!({"server": "soulshale", "steps": [step(50, 50), step(100, 40)]});
+        let now = json!({"server": "hybrid", "steps": [step(50, 50), step(100, 40)]});
         let lost = steps_lost(&now, &[before.clone(), before.clone()], &planned);
         assert_eq!(lost.len(), 1, "{lost:?}");
         let partial = json!({"steps": [step(50, 50), step(100, 60)]});

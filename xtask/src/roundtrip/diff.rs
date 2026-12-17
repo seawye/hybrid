@@ -628,8 +628,8 @@ fn world_files(w: &Path) -> BTreeMap<String, PathBuf> {
 /// Files that are no game data: locks, backups, server-specific config and markers.
 fn skipped(rel: &str) -> bool {
     let name = rel.rsplit('/').next().unwrap_or(rel);
-    rel.contains("soulshale")
-        || rel.contains("vanillite")
+    rel.contains("hybrid")
+        || rel.contains("hybrid")
         || rel.contains("world-format")
         || name == "session.lock"
         || name == "uid.dat"

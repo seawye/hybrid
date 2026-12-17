@@ -1,17 +1,17 @@
 # Build a host
 
-This guide is for server authors who want to run Soulshale plugins, and with them the Bukkit
+This guide is for server authors who want to run Hybrid plugins, and with them the Bukkit
 layer's Paper and Spigot plugins, on their own server. The plugin side is in
 [Plugin development](plugins.md). The contract itself is the C ABI of
-[`soulshale-abi`](../crates/soulshale-abi): the header
-[`soulshale.h`](../crates/soulshale-abi/include/soulshale.h) and the docs of each function. This
+[`hybrid-abi`](../crates/hybrid-abi): the header
+[`hybrid.h`](../crates/hybrid-abi/include/hybrid.h) and the docs of each function. This
 page collects the rules that are spread over those docs.
 
 ## Two ways to host
 
-**A Rust server uses [`soulshale-plugin-host`](../crates/soulshale-plugin-host).** The crate is
-independent of Soulshale's engine and has no build script: add `soulshale-plugin-host` and
-`soulshale-abi` as dependencies. It brings everything the plugin host answers itself:
+**A Rust server uses [`hybrid-plugin-host`](../crates/hybrid-plugin-host).** The crate is
+independent of Hybrid's engine and has no build script: add `hybrid-plugin-host` and
+`hybrid-abi` as dependencies. It brings everything the plugin host answers itself:
 
 - loading and validation of packages, `plugins.pins`;
 - contexts, the event bus, the scheduler queues;
@@ -22,14 +22,14 @@ The server implements generated traits, one per interface:
 
 - `<Area>Global` on its server type (the `[global]` functions);
 - `<Area>Read` / `<Area>Write` on the view of a world its owner lends for a call;
-- [`ServerHost`](../crates/soulshale-plugin-host/src/server.rs) for the few services the host
+- [`ServerHost`](../crates/hybrid-plugin-host/src/server.rs) for the few services the host
   needs: background threads, world tasks, operator checks.
 
 Every trait method has a default that answers `UNSUPPORTED` (`WRONG_OWNER` for writes through a
 read-only view), so a server implements only what it offers.
 
 **A server whose game state lives on its tick thread uses
-[`GlobalSnapshot`](../crates/soulshale-plugin-host/src/snapshot.rs)** as its `ServerHost`.
+[`GlobalSnapshot`](../crates/hybrid-plugin-host/src/snapshot.rs)** as its `ServerHost`.
 `[global]` functions come from any thread, also from plugin threads such as the Open Bukkit
 Layer's JVM. Once per tick the server publishes a `Snapshot` (players, worlds, tick statistics);
 the snapshot answers the reads of `players`, `worlds` and `server` from it. Writes (messages,
@@ -46,11 +46,11 @@ The server calls the host at its hook points: `load`, `enable_all`, `run_global_
 trees ([`command_trees`]), generators ([`take_chunk_generator`]) and packet listeners
 ([`PacketProtocol`]) to its own systems.
 
-[`examples/mini_host.rs`](../crates/soulshale-plugin-host/examples/mini_host.rs) is a complete
+[`examples/mini_host.rs`](../crates/hybrid-plugin-host/examples/mini_host.rs) is a complete
 host with one world and one player:
 
 ```sh
-cargo run -p soulshale-plugin-host --example mini_host -- path/to/plugins
+cargo run -p hybrid-plugin-host --example mini_host -- path/to/plugins
 ```
 
 From zero to the first plugin:
@@ -65,12 +65,12 @@ From zero to the first plugin:
 5. Put a plugin package into `plugins/<id>/` (the Open Bukkit Layer's `plugins/openbukkit/`,
    plus Paper plugin jars in `plugins/`) and check the host with the conformance kit below.
 
-Soulshale itself uses the same crate. Its adapters (Brigadier tree, packet tap, chunk
-generator and structure slots) are in `crates/soulshale-plugin-bridge/src/`.
+Hybrid itself uses the same crate. Its adapters (Brigadier tree, packet tap, chunk
+generator and structure slots) are in `crates/hybrid-plugin-bridge/src/`.
 
-[`command_trees`]: ../crates/soulshale-plugin-host/src/commands.rs
-[`take_chunk_generator`]: ../crates/soulshale-plugin-host/src/generator.rs
-[`PacketProtocol`]: ../crates/soulshale-plugin-host/src/packets.rs
+[`command_trees`]: ../crates/hybrid-plugin-host/src/commands.rs
+[`take_chunk_generator`]: ../crates/hybrid-plugin-host/src/generator.rs
+[`PacketProtocol`]: ../crates/hybrid-plugin-host/src/packets.rs
 
 **Any other language implements the C ABI directly.** It provides:
 
@@ -78,7 +78,7 @@ generator and structure slots) are in `crates/soulshale-plugin-bridge/src/`.
 - one table per interface it offers;
 - the `[host]` functions: registration, scheduling, events, configuration.
 
-The rest of this page applies to both ways. A host built on `soulshale-plugin-host` gets
+The rest of this page applies to both ways. A host built on `hybrid-plugin-host` gets
 everything marked *(crate)* without writing it.
 
 ## Interfaces, versions and partial support
@@ -100,7 +100,7 @@ everything marked *(crate)* without writing it.
 ### Tiers
 
 Every function has a tier, listed in
-[`soulshale_abi::tiers`](../crates/soulshale-abi/src/tiers.rs) and shown in the header as
+[`hybrid_abi::tiers`](../crates/hybrid-abi/src/tiers.rs) and shown in the header as
 `/* Tier: ... */`:
 
 | Tier | Interfaces | Meaning |
@@ -121,7 +121,7 @@ The Open Bukkit Layer needs, **to start**:
 
 **For the common plugins** it also needs players, entities, blocks, items (SNBT), inventories and
 scoreboard. Without the rest, only the Bukkit methods that use it fail, with
-`UnsupportedOperationException`. The layer's [capability matrix](https://github.com/hthoene/open-bukkit-layer/blob/main/docs/capabilities.md) lists
+`UnsupportedOperationException`. The layer's [capability matrix](https://github.com/seawye/hybrid-bukkit-layer/blob/main/docs/capabilities.md) lists
 every function it calls, the Bukkit API methods that reach it, and which functions and event
 kinds plugins such as Vault, LuckPerms, EssentialsX, WorldEdit, WorldGuard, PlaceholderAPI and
 ProtocolLib reach.
@@ -129,7 +129,7 @@ ProtocolLib reach.
 ## Lifecycle *(crate)*
 
 1. The host opens `plugins/<id>/` (`plugin.toml`, the library) and calls the exported
-   `soulshale_plugin_abi`. It validates the `PluginInfo`:
+   `hybrid_plugin_abi`. It validates the `PluginInfo`:
    - `abi_major` 1, and `abi_minor` not above its own;
    - `target` equal to its own target triple;
    - `data_version` 0 or its own;
@@ -212,7 +212,7 @@ server gives through `ServerHost::spawn_background`.
 
   The layer keeps per-event state by the record's address.
 - The docs of each kind in
-  [`events/kinds.rs`](../crates/soulshale-abi/src/events/kinds.rs) say:
+  [`events/kinds.rs`](../crates/hybrid-abi/src/events/kinds.rs) say:
   - on which owner it fires;
   - whether it is cancellable and what cancelling undoes;
   - which fields handlers may change;
@@ -225,11 +225,11 @@ server gives through `ServerHost::spawn_background`.
 ## A JVM in your process
 
 The Open Bukkit Layer starts a Java virtual machine inside the server process. Its
-[host page](https://github.com/hthoene/open-bukkit-layer/blob/main/docs/hosting.md) has the details; the rules:
+[host page](https://github.com/seawye/hybrid-bukkit-layer/blob/main/docs/hosting.md) has the details; the rules:
 
 - **Threads.** Answer `[global]` calls from any thread without waiting for the tick thread
   (the tick thread may wait in a callback for a Java thread). Callbacks run Java code on the
-  calling thread, so give the threads that call plugins large stacks (Soulshale: 16 MiB). Call
+  calling thread, so give the threads that call plugins large stacks (Hybrid: 16 MiB). Call
   the layer, `load` first of all, on threads you created, not on the process's initial thread.
   One JVM per process.
 - **Signals.** HotSpot handles `SIGSEGV`, `SIGBUS`, `SIGILL` and `SIGFPE` itself and takes them
@@ -269,16 +269,16 @@ The Open Bukkit Layer starts a Java virtual machine inside the server process. I
 ## Check a host: the conformance kit
 
 The conformance plugin
-[`soulshale-conformance`](../crates/soulshale-plugin-host/tests/plugins/conformance) calls every
+[`hybrid-conformance`](../crates/hybrid-plugin-host/tests/plugins/conformance) calls every
 function of every interface through the C ABI with empty arguments: in `load`, then in `enable`
 with the global owner's context. It accepts any minor of every interface and skips functions a
 server's table lacks. Build it and install it like any plugin:
 
 ```sh
-cargo build --release -p soulshale-conformance
+cargo build --release -p hybrid-conformance
 mkdir -p <server>/plugins/conformance
-cp crates/soulshale-plugin-host/tests/plugins/conformance/plugin.toml <server>/plugins/conformance/
-cp target/release/libsoulshale_conformance.so <server>/plugins/conformance/   # .dylib, .dll elsewhere
+cp crates/hybrid-plugin-host/tests/plugins/conformance/plugin.toml <server>/plugins/conformance/
+cp target/release/libhybrid_conformance.so <server>/plugins/conformance/   # .dylib, .dll elsewhere
 ```
 
 After the server started, the plugin's data folder holds two files:
@@ -301,5 +301,5 @@ pinned by checksum) on your host and compares what players see with Paper:
 EULA=true SERVER_CMD=/path/to/your-server LOADBOT_BIN=<loadbot> scripts/scenario-test.sh --suite
 ```
 
-Its [host page](https://github.com/hthoene/open-bukkit-layer/blob/main/docs/hosting.md#check-a-host-with-real-plugins) lists what the host must do for it
+Its [host page](https://github.com/seawye/hybrid-bukkit-layer/blob/main/docs/hosting.md#check-a-host-with-real-plugins) lists what the host must do for it
 (port from `server.properties`, a `Done (` line, console commands on standard input).

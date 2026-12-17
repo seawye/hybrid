@@ -1,0 +1,21 @@
+[package]
+name = "hybrid-voice"
+description = "Proximity voice chat for players with the Simple Voice Chat mod, as a Hybrid plugin."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+hybrid-plugin.workspace = true
+ring.workspace = true
+
+[lints]
+workspace = true

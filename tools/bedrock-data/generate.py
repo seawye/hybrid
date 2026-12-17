@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Generates the Bedrock data of `soulshale-bedrock` (crates/soulshale-bedrock/data/).
+"""Generates the Bedrock data of `hybrid-bedrock` (crates/hybrid-bedrock/data/).
 
 Inputs (MIT, GeyserMC): a checkout of https://github.com/GeyserMC/mappings (Java <-> Bedrock
 block and biome mappings) and a checkout of https://github.com/GeyserMC/Geyser: the Bedrock
 resources in `core/src/main/resources/bedrock` (block palettes, items, creative inventories,
 biomes, entity identifiers per Bedrock release) and the fallback tables of its conversion classes
-(`registry/populator/conversion`: blocks and items that older releases lack). Plus Soulshale's
+(`registry/populator/conversion`: blocks and items that older releases lack). Plus Hybrid's
 own `blocks.json` and `items.json` for the Java ids, from the vanilla data cache entry of the
 pinned version (`<cache>/vanilla-data/<id>-full-<key>/`, see docs/development.md), named by the
 environment variable VANILLA_DATA.
@@ -368,7 +368,7 @@ def explosion(e):
 
 def write_release(root, mappings, resources, version, fallbacks, item_fallbacks, wet, pots):
     """The files of one Bedrock release (palette version) in data/<version>/."""
-    out_dir = os.path.join(root, 'crates', 'soulshale-bedrock', 'data', version)
+    out_dir = os.path.join(root, 'crates', 'hybrid-bedrock', 'data', version)
     os.makedirs(out_dir, exist_ok=True)
     # Bedrock palette: runtime id = index (the order the client uses).
     palette = compound_get(read_gz_nbt(os.path.join(resources, f'block_palette.{version}.nbt')), 'blocks')
@@ -548,7 +548,7 @@ def main():
     assert versions, 'name at least one palette version'
     resources = os.path.join(geyser, 'core', 'src', 'main', 'resources', 'bedrock')
     root = os.path.normpath(os.path.join(os.path.dirname(__file__), '..', '..'))
-    out_dir = os.path.join(root, 'crates', 'soulshale-bedrock', 'data')
+    out_dir = os.path.join(root, 'crates', 'hybrid-bedrock', 'data')
     os.makedirs(out_dir, exist_ok=True)
 
     # Java block state id -> Java block name and whether it holds water.

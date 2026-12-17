@@ -11,7 +11,7 @@ const FILL: &str = "https://fill.papermc.io/v3/projects/paper/versions";
 
 /// The newest Paper build of a Minecraft version: (build, channel, sha256).
 fn newest_build(version: &str) -> Result<(u64, String, String)> {
-    let builds = soulshale_datagen::fetch::http_json(&format!("{FILL}/{version}/builds"))
+    let builds = hybrid_datagen::fetch::http_json(&format!("{FILL}/{version}/builds"))
         .map_err(|e| format!("PaperMC has no build of {version} yet ({e})"))?;
     let newest = builds
         .as_array()

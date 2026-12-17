@@ -1,4 +1,4 @@
-//! The benchmark machine's lock (`soulshale-bench lock`), held by every run that restarts the
+//! The benchmark machine's lock (`hybrid-bench lock`), held by every run that restarts the
 //! benchmark instances.
 
 use std::io::{BufRead, BufReader};
@@ -13,16 +13,16 @@ pub(crate) struct Lock(Option<Child>);
 
 /// Names the host whose benchmark lock a calling `xtask ab` already holds for this run: the
 /// run measures there without taking it again (it would wait for itself).
-pub(crate) const LOCK_HELD: &str = "SOULSHALE_BENCH_LOCK_HELD";
+pub(crate) const LOCK_HELD: &str = "HYBRID_BENCH_LOCK_HELD";
 
 /// Set to 1 to wait for the lock while the nightly benchmark series holds it (it keeps it for
 /// hours): without it a run gives up at once instead of waiting blindly.
-const WAIT_SERIES: &str = "SOULSHALE_BENCH_WAIT_SERIES";
+const WAIT_SERIES: &str = "HYBRID_BENCH_WAIT_SERIES";
 
 impl Lock {
     /// Waits for the lock; `owner` is shown to runs that wait for it.
     pub(crate) fn take(host: &str, owner: &str) -> Result<Self> {
-        Self::take_with(host, "soulshale-bench lock", owner)
+        Self::take_with(host, "hybrid-bench lock", owner)
     }
 
     /// Starts waiting for the lock of `host` without blocking: every line the remote command
@@ -37,7 +37,7 @@ impl Lock {
         let mut child = Command::new("ssh")
             .args([
                 host,
-                &format!("soulshale-bench lock '{}'", owner.replace('\'', "")),
+                &format!("hybrid-bench lock '{}'", owner.replace('\'', "")),
             ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -115,9 +115,9 @@ impl Drop for Lock {
 /// it, whether the nightly series is under way and who waits, so a run can go where it does not
 /// have to wait.
 pub(crate) fn overview() {
-    // `queue` of `soulshale-bench`; machines provisioned before it existed show the holder only.
-    let script = "soulshale-bench queue 2> /dev/null || { (flock -n 8) 8>> /run/soulshale-bench.lock \
-                  && echo free || echo \"held by $(cat /run/soulshale-bench.owner 2> /dev/null)\"; }";
+    // `queue` of `hybrid-bench`; machines provisioned before it existed show the holder only.
+    let script = "hybrid-bench queue 2> /dev/null || { (flock -n 8) 8>> /run/hybrid-bench.lock \
+                  && echo free || echo \"held by $(cat /run/hybrid-bench.owner 2> /dev/null)\"; }";
     let mut hosts = crate::devenv::ab_hosts();
     if let Ok(host) = super::bench_host()
         && !hosts.contains(&host)

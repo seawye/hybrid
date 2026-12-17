@@ -1,0 +1,3 @@
+# Ticks whose packet stream differs from Vanilla's (hybrid-test packet_stream.rs).
+cause = "entity pairing (Hybrid pairs new entities in the tracker phase, Vanilla at once when they are added); block changes and block entity data (other ticks or order); sounds, particles and events (other order or ticks: those of the entity phase wait for the level broadcast, Vanilla sends them as they happen)"
+ticks = "4"

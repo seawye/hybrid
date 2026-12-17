@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use soulshale_plugin::prelude::*;
+use hybrid_plugin::prelude::*;
 
 #[derive(Default)]
 struct Warps {
@@ -49,4 +49,4 @@ impl Plugin for Warps {
     }
 }
 
-soulshale_plugin::export_plugin!(Warps);
+hybrid_plugin::export_plugin!(Warps);

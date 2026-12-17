@@ -1,3 +1,3 @@
-# A world of Minecraft 1.16.5 (cargo xtask roundtrip, leg old): Soulshale must refuse it unchanged.
+# A world of Minecraft 1.16.5 (cargo xtask roundtrip, leg old): Hybrid must refuse it unchanged.
 gamerule keepInventory true
 time set 6000

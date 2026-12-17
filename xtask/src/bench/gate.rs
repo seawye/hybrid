@@ -19,7 +19,7 @@ struct Limits {
     max_spread_percent: f64,
     /// Per scenario: another band (scenarios whose reference servers scatter more).
     scenario_band: toml::Table,
-    /// Largest allowed worsening of a Soulshale server's MSPT or headline against its last
+    /// Largest allowed worsening of a Hybrid server's MSPT or headline against its last
     /// published runs, in percent.
     regression_percent: f64,
     /// Per scenario: another regression limit (scenarios whose own values scatter more).
@@ -29,7 +29,7 @@ struct Limits {
     metric_regression: toml::Table,
     /// Errors that are normal: `<scenario>/<server>@<hardware profile>`.
     known_errors: Vec<String>,
-    /// Chunk delivery of Soulshale's servers in [`CHUNK_SCENARIOS`]: per step metric (a path
+    /// Chunk delivery of Hybrid's servers in [`CHUNK_SCENARIOS`]: per step metric (a path
     /// into the step, dots between the keys), how far it may rise beyond the band.
     chunk_slack: Vec<(String, f64)>,
 }
@@ -146,7 +146,7 @@ fn check_storm_history(path: &Path, history: &mut [Value], run: &Value) -> Resul
 
 /// `cargo xtask bench gate <results.json> [--baseline <latest.json>] [--history <history.json>]
 /// [--steps <done.txt>] [--present-only | --scenarios <a,b,..>]`: checks a finished run against
-/// the last published one (and Soulshale's MSPT against the published history, see
+/// the last published one (and Hybrid's MSPT against the published history, see
 /// [`regressions`]) and prints the verdict; fails when the run is not normal. `--scenarios`: the run measured
 /// only these (one night's sections of the series, #896); each of them must be in it and is
 /// judged against its own last published values, the others are not judged.
@@ -286,18 +286,18 @@ fn check(
     findings
 }
 
-/// A published result of a Soulshale profile variant other than vanilla whose rule profile was
+/// A published result of a Hybrid profile variant other than vanilla whose rule profile was
 /// not checked at its start: such runs may have measured the vanilla profile under the variant's
-/// name (a leftover `SOULSHALE_PROFILE` of a load test overrode the profile), so their values
+/// name (a leftover `HYBRID_PROFILE` of a load test overrode the profile), so their values
 /// are no base for the band.
 fn unchecked_profile(server: &str, old: &Value) -> bool {
     match super::servers::target_of(server) {
-        Ok((crate::loadtest::Target::Soulshale, Some(profile))) if profile != "vanilla" => {
+        Ok((crate::loadtest::Target::Hybrid, Some(profile))) if profile != "vanilla" => {
             // Results published before a rename name the profile's retired name.
             old["profile"]
                 .as_str()
-                .and_then(soulshale_config::Profile::parse_or_retired)
-                != soulshale_config::Profile::parse(profile)
+                .and_then(hybrid_config::Profile::parse_or_retired)
+                != hybrid_config::Profile::parse(profile)
         }
         _ => false,
     }
@@ -355,7 +355,7 @@ fn result(
     if failed_bots(r) > 0 && failed_bots(old) == 0 && status != "failed" {
         findings.push(format!("{at}: {} bot logins failed", failed_bots(r)));
     }
-    if CHUNK_SCENARIOS.contains(&name) && server.starts_with("soulshale") {
+    if CHUNK_SCENARIOS.contains(&name) && server.starts_with("hybrid") {
         chunk_steps(limits, &at, r, old, findings);
     }
     // Steps that measured the load bots are never compared; said loudly so that a missing
@@ -372,7 +372,7 @@ fn result(
     if name == "join-storm" {
         if let Some(why) = storm_invalid(r, bots.0) {
             if status == "ok"
-                && (server.starts_with("soulshale")
+                && (server.starts_with("hybrid")
                     || r["headline"].is_number()
                     || old["headline"].is_number())
             {
@@ -487,12 +487,12 @@ fn common_steps(
         .collect()
 }
 
-/// Soulshale's own servers getting slower: their headline, MSPT metrics and the metrics with a
+/// Hybrid's own servers getting slower: their headline, MSPT metrics and the metrics with a
 /// limit of their own (`regression_percent_by_metric`) against the median
 /// of their last [`BASE_RUNS`] published runs on the same hardware (one outlying night does not
 /// move the base), one-sided, beyond `regression_percent` and the unit's noise floor. The band
 /// of [`result`] is two-sided against one run and wide enough for the reference servers'
-/// scatter; this catches a regression of Soulshale that stays inside it.
+/// scatter; this catches a regression of Hybrid that stays inside it.
 fn regressions(
     limits: &Limits,
     run: &Value,
@@ -522,7 +522,7 @@ fn regressions(
         for server in scenario
             .servers
             .iter()
-            .filter(|s| s.starts_with("soulshale"))
+            .filter(|s| s.starts_with("hybrid"))
         {
             let r = &run["scenarios"][name]["results"][*server];
             if r["status"] != "ok" || r["load"]["unreliable"] == true {

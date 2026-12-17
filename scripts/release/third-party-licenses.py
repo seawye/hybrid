@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """Writes THIRD-PARTY-LICENSES: the licences and notices of everything the server binary is built
-from besides Soulshale itself, for the release archives, the bare binaries (embedded through
-SOULSHALE_THIRD_PARTY_LICENSES, see crates/soulshale/build.rs) and the Docker images.
+from besides Hybrid itself, for the release archives, the bare binaries (embedded through
+HYBRID_THIRD_PARTY_LICENSES, see crates/hybrid/build.rs) and the Docker images.
 
     scripts/release/third-party-licenses.py
-        [--crate soulshale|soulshale-proxy|soulshale-web|soulshale-trim|soulshale-voice|soulshale-tablist|soulshale-distant]
+        [--crate hybrid|hybrid-proxy|hybrid-web|hybrid-trim|hybrid-voice|hybrid-tablist|hybrid-distant]
         [--target <triple>]... [--output <file>]
 
-The crates come from the dependency graph of `soulshale` (all release features; with --crate
-soulshale-proxy: of the proxy binary, soulshale-web: of the web bundle's module, soulshale-trim:
-of the trim plugin's library, soulshale-voice: of the voice chat plugin's library,
-soulshale-tablist: of the tab-list numbers plugin's library, soulshale-distant: of the distant
+The crates come from the dependency graph of `hybrid` (all release features; with --crate
+hybrid-proxy: of the proxy binary, hybrid-web: of the web bundle's module, hybrid-trim:
+of the trim plugin's library, hybrid-voice: of the voice chat plugin's library,
+hybrid-tablist: of the tab-list numbers plugin's library, hybrid-distant: of the distant
 terrain plugin's library) for the given
 targets (default: every release target), read with cargo-about. Their licences must be in the
 allow list of deny.toml: a crate without a readable licence or with another one fails, so a new
@@ -52,14 +52,14 @@ RULE = "=" * 79
 
 # The binaries: their manifest, their release features and the name used in the header.
 BINARIES = {
-    "soulshale": ("crates/soulshale/Cargo.toml", ["--features", "release-allocator"], "server"),
-    "soulshale-embed": ("crates/soulshale-embed/Cargo.toml", [], "embedded server"),
-    "soulshale-proxy": ("crates/soulshale-proxy/Cargo.toml", [], "proxy"),
-    "soulshale-web": ("crates/soulshale-web/Cargo.toml", [], "browser server (WebAssembly)"),
-    "soulshale-trim": ("plugins/soulshale-trim/Cargo.toml", [], "trim plugin"),
-    "soulshale-voice": ("plugins/soulshale-voice/Cargo.toml", [], "voice chat plugin"),
-    "soulshale-tablist": ("plugins/soulshale-tablist/Cargo.toml", [], "tab-list numbers plugin"),
-    "soulshale-distant": ("plugins/soulshale-distant/Cargo.toml", [], "distant terrain plugin"),
+    "hybrid": ("crates/hybrid/Cargo.toml", ["--features", "release-allocator"], "server"),
+    "hybrid-embed": ("crates/hybrid-embed/Cargo.toml", [], "embedded server"),
+    "hybrid-proxy": ("crates/hybrid-proxy/Cargo.toml", [], "proxy"),
+    "hybrid-web": ("crates/hybrid-web/Cargo.toml", [], "browser server (WebAssembly)"),
+    "hybrid-trim": ("plugins/hybrid-trim/Cargo.toml", [], "trim plugin"),
+    "hybrid-voice": ("plugins/hybrid-voice/Cargo.toml", [], "voice chat plugin"),
+    "hybrid-tablist": ("plugins/hybrid-tablist/Cargo.toml", [], "tab-list numbers plugin"),
+    "hybrid-distant": ("plugins/hybrid-distant/Cargo.toml", [], "distant terrain plugin"),
 }
 
 
@@ -117,7 +117,7 @@ def section(title, body):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--crate", choices=sorted(BINARIES), default="soulshale", dest="binary")
+    parser.add_argument("--crate", choices=sorted(BINARIES), default="hybrid", dest="binary")
     parser.add_argument("--target", action="append", dest="targets")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
@@ -129,10 +129,10 @@ def main():
         key=lambda c: (c["package"]["name"], c["package"]["version"]),
     )
     out = [
-        "Third-party software in Soulshale\n\n"
-        f"The Soulshale {BINARIES[args.binary][2]} binary contains the following third-party software. Each part is\n"
+        "Third-party software in Hybrid\n\n"
+        f"The Hybrid {BINARIES[args.binary][2]} binary contains the following third-party software. Each part is\n"
         "used under the licence named for it; the licence texts and notices follow below.\n"
-        "Soulshale itself is licensed under the Apache License, Version 2.0 (LICENSE, NOTICE).\n\n"
+        "Hybrid itself is licensed under the Apache License, Version 2.0 (LICENSE, NOTICE).\n\n"
         f"Built for: {', '.join(targets)}\n\n"
     ]
 
@@ -170,7 +170,7 @@ def main():
             title = f"Bundled C sources of {p['name']} {p['version']} ({rel})"
             out.append(section(title, path.read_text(encoding="utf-8", errors="replace")))
     missing = set(BUNDLED) - {c["package"]["name"] for c in crates}
-    if missing and targets == RELEASE_TARGETS and args.binary == "soulshale":
+    if missing and targets == RELEASE_TARGETS and args.binary == "hybrid":
         sys.exit(f"no longer a dependency: {', '.join(sorted(missing))}; "
                  "update BUNDLED in scripts/release/third-party-licenses.py")
 

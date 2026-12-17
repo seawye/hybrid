@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 use crate::Result;
 use crate::robustness::free_port;
 use crate::roundtrip::{Server, clean_env};
-use soulshale_datagen::vanilla::remove_dir;
+use hybrid_datagen::vanilla::remove_dir;
 
 /// Seconds without a finished tick after which the watchdog warns: the bound on a stall.
 const STALL_SECONDS: u32 = 1;
@@ -80,13 +80,13 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
     if binary.is_none() || loadbot.is_none() {
         crate::idlecpu::build(root, binary.is_none(), loadbot.is_none())?;
     }
-    let soulshale = binary.unwrap_or_else(|| bins.join("soulshale"));
+    let hybrid = binary.unwrap_or_else(|| bins.join("hybrid"));
     let loadbot = loadbot.unwrap_or_else(|| bins.join("loadbot"));
     let out = crate::target_dir(root).join("join-stall");
     remove_dir(&out)?;
     std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     let cores = server_cores()?;
-    let mut run = Run::start(&soulshale, &out, &cores)?;
+    let mut run = Run::start(&hybrid, &out, &cores)?;
     let result = run.drive(&loadbot, &cores);
     run.end();
     let log = out.join("run.log");
@@ -202,35 +202,35 @@ struct Run {
 }
 
 impl Run {
-    fn start(soulshale: &Path, out: &Path, cores: &str) -> Result<Run> {
+    fn start(hybrid: &Path, out: &Path, cores: &str) -> Result<Run> {
         let port = free_port()?;
         let mut cmd = Command::new("taskset");
         clean_env(&mut cmd);
         cmd.arg("-c")
             .arg(cores)
-            .arg(soulshale)
+            .arg(hybrid)
             .current_dir(out)
-            .env("SOULSHALE_EULA", "true")
-            .env("SOULSHALE_SERVER_IP", "127.0.0.1")
-            .env("SOULSHALE_SERVER_PORT", port.to_string())
-            .env("SOULSHALE_ONLINE_MODE", "false")
-            .env("SOULSHALE_ALLOW_FLIGHT", "true")
-            .env("SOULSHALE_LEVEL_SEED", SEED)
-            .env("SOULSHALE_PERFORMANCE__CHUNKS__WARM_SPAWN", "true")
-            .env("SOULSHALE_PERFORMANCE__MEMORY__RELEASE_WHEN_EMPTY", "1")
-            .env("SOULSHALE_VIEW_DISTANCE", "4")
-            .env("SOULSHALE_SIMULATION_DISTANCE", "4")
+            .env("HYBRID_EULA", "true")
+            .env("HYBRID_SERVER_IP", "127.0.0.1")
+            .env("HYBRID_SERVER_PORT", port.to_string())
+            .env("HYBRID_ONLINE_MODE", "false")
+            .env("HYBRID_ALLOW_FLIGHT", "true")
+            .env("HYBRID_LEVEL_SEED", SEED)
+            .env("HYBRID_PERFORMANCE__CHUNKS__WARM_SPAWN", "true")
+            .env("HYBRID_PERFORMANCE__MEMORY__RELEASE_WHEN_EMPTY", "1")
+            .env("HYBRID_VIEW_DISTANCE", "4")
+            .env("HYBRID_SIMULATION_DISTANCE", "4")
             .env(
-                "SOULSHALE_WATCHDOG__EARLY_WARNING_AFTER",
+                "HYBRID_WATCHDOG__EARLY_WARNING_AFTER",
                 STALL_SECONDS.to_string(),
             )
-            .env("SOULSHALE_WATCHDOG__WARNING_INTERVAL", "1")
+            .env("HYBRID_WATCHDOG__WARNING_INTERVAL", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let mut child = cmd
             .spawn()
-            .map_err(|e| format!("taskset {}: {e}", soulshale.display()))?;
+            .map_err(|e| format!("taskset {}: {e}", hybrid.display()))?;
         let console = child.stdin.take().ok_or("no server console")?;
         let mut server = Server::attach(child, &out.join("run.log"))?;
         server.wait_for("Done (", START_LIMIT)?;

@@ -1,6 +1,6 @@
 # Updating without downtime
 
-On Linux, `/soulshale restart` (also `/soul restart`, the console and `restart.schedule`) keeps
+On Linux, `/hybrid restart` (also `/soul restart`, the console and `restart.schedule`) keeps
 the players connected (`restart.keep-players`, on by default): after the countdown the server
 saves like `/stop`, then starts the server program again in the same process and hands it the
 players' connections. The new server loads the world, and every player reloads it like after a
@@ -11,15 +11,15 @@ restarted (1.2s)" after, with the time the restart took for it.
 
 To update the server this way:
 
-1. Put the new binary next to the running one as `<name>.new` (for example `soulshale.new` next
-   to `soulshale`).
-2. Run `/soulshale restart update` (with the countdown of `restart.countdown`),
-   `/soulshale restart update <seconds> [<reason>]` or `/soulshale restart update 0` (at once).
+1. Put the new binary next to the running one as `<name>.new` (for example `hybrid.new` next
+   to `hybrid`).
+2. Run `/hybrid restart update` (with the countdown of `restart.countdown`),
+   `/hybrid restart update <seconds> [<reason>]` or `/hybrid restart update 0` (at once).
    The server first runs the new binary (`<name>.new version`) and answers with its version
    and whether the players stay connected; if it does not run, nothing is scheduled and the
    answer says why. Without a reason the countdown names the new version.
 
-A plain `/soulshale restart` also picks up a `<name>.new` that is there at the end of the
+A plain `/hybrid restart` also picks up a `<name>.new` that is there at the end of the
 countdown. Replacing the binary with `mv` works too (copying over a running binary fails).
 Each time, the new binary is checked again right before it is started: if it does not run, the
 old one starts again.
@@ -60,17 +60,17 @@ What to know:
   same process; it never touches the disk or another process.
 - On other systems (Windows, macOS), after a crash, or with `restart.keep-players=false`, the
   server exits with `restart.exit-code` (75) for a process manager to restart it, as before;
-  the answer of `/soulshale restart` says that the players are disconnected and why.
+  the answer of `/hybrid restart` says that the players are disconnected and why.
   `restart update` needs Linux and `restart.keep-players`: elsewhere, replace the binary
-  yourself and use `/soulshale restart`.
+  yourself and use `/hybrid restart`.
 
 ## New releases
 
-Shortly after the start and then once a day the server looks whether a newer Soulshale release
+Shortly after the start and then once a day the server looks whether a newer Hybrid release
 is out and says so once in the console (not in game), for example:
 
 ```
-A new Soulshale version is available: 0.1.0-beta.15 (Minecraft 26.4). You are running 0.1.0-beta.14. Download: https://github.com/hthoene/soulshale/releases/tag/v0.1.0-beta.15+mc26.4
+A new Hybrid version is available: 0.1.0-beta.15 (Minecraft 26.4). You are running 0.1.0-beta.14. Download: https://github.com/seawye/hybrid/releases/tag/v0.1.0-beta.15+mc26.4
 ```
 
 Only releases for the same or a newer Minecraft version are named; one for a newer Minecraft
@@ -78,10 +78,10 @@ version says so. The check runs in the background and never delays the start or 
 GitHub cannot be reached it stays silent (a debug log line).
 
 What is requested: the list of releases from GitHub
-(`https://api.github.com/repos/hthoene/soulshale/releases`), a plain HTTPS request with
-`Soulshale/<version>` as its User-Agent; nothing else is sent. Turn it off with
-`check = false` in `[updates]` of `soulshale.toml` (or `/soulshale config set updates.check
-false`, or `SOULSHALE_UPDATES__CHECK=false`): then no request is made at all.
+(`https://api.github.com/repos/seawye/hybrid/releases`), a plain HTTPS request with
+`Hybrid/<version>` as its User-Agent; nothing else is sent. Turn it off with
+`check = false` in `[updates]` of `hybrid.toml` (or `/hybrid config set updates.check
+false`, or `HYBRID_UPDATES__CHECK=false`): then no request is made at all.
 
 ### Automatic download
 
@@ -90,15 +90,15 @@ downloads a newer release for the same Minecraft version in the background (neve
 another Minecraft version: that is only named) and verifies it against the SHA-256 checksums
 the release publishes (`SHA256SUMS`). It puts it next to the server program as `<name>.new`
 and says so in the console: when the download starts, when it is ready ("used on the next
-restart, or now with /soulshale restart update") and when it fails. A single program gets the
-release's program for its system (on Linux with the release's `soulshale-gnu` when it downloaded
-one for plugins); a Linux install from the release archive (`soulshale-gnu`
-and `soulshale-x86-64-v3` next to `soulshale`) gets all of them from the archive. A program you
+restart, or now with /hybrid restart update") and when it fails. A single program gets the
+release's program for its system (on Linux with the release's `hybrid-gnu` when it downloaded
+one for plugins); a Linux install from the release archive (`hybrid-gnu`
+and `hybrid-x86-64-v3` next to `hybrid`) gets all of them from the archive. A program you
 built yourself is not replaced (the console says so).
 
 The server never restarts by itself and never replaces the running program. A `<name>.new`,
 downloaded or put there by hand, takes the program's place on the next start, on
-`/soulshale restart` (with or without `update`) and on a scheduled restart. The program keeps
+`/hybrid restart` (with or without `update`) and on a scheduled restart. The program keeps
 its name and path, so start scripts, systemd units and panels need no change: the previous
 program is kept as `<name>.old`, and the new one starts with the same arguments in the same
 folder, with the executable bit and owner of the previous one. Before that, the new program is

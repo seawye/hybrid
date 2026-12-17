@@ -1,11 +1,11 @@
-//! The `mod` leg of `cargo xtask roundtrip`: data of mods and other servers that Soulshale does
+//! The `mod` leg of `cargo xtask roundtrip`: data of mods and other servers that Hybrid does
 //! not know must survive a load and save unchanged.
 //!
 //! The Vanilla test world gets unknown data the way mods and modded servers store it ([`inject`]):
 //! fields in `level.dat` (also beside `Data`, like Forge's `FML`), unknown saved data, files and
 //! dimension folders, unknown fields on chunks, sections, block entities, entities, items and
 //! players, block entities, entities and items of unknown types, an unknown game rule, an
-//! unknown point of interest, and an unknown block and biome in a section's palettes. Soulshale
+//! unknown point of interest, and an unknown block and biome in a section's palettes. Hybrid
 //! loads both that world and an untouched copy; whatever the first run changes beyond what the
 //! second one changes is a finding.
 
@@ -18,7 +18,7 @@
 use std::io::{Read as _, Write as _};
 use std::path::Path;
 
-use soulshale_nbt::{Compound, List, Tag};
+use hybrid_nbt::{Compound, List, Tag};
 
 use crate::Result;
 
@@ -224,13 +224,13 @@ fn edit_dat(path: &Path, edit: impl FnOnce(&mut Compound)) -> Result<()> {
 }
 
 fn parse(raw: &[u8]) -> Result<Compound> {
-    soulshale_nbt::read::read_named(&mut &raw[..], &mut soulshale_nbt::read::Budget::file())
+    hybrid_nbt::read::read_named(&mut &raw[..], &mut hybrid_nbt::read::Budget::file())
         .map_err(|e| format!("NBT: {e:?}"))
 }
 
 fn serialize(root: &Compound) -> Result<Vec<u8>> {
     let mut out = Vec::new();
-    soulshale_nbt::write::write_named("", root, &mut out).map_err(|e| format!("NBT: {e:?}"))?;
+    hybrid_nbt::write::write_named("", root, &mut out).map_err(|e| format!("NBT: {e:?}"))?;
     Ok(out)
 }
 

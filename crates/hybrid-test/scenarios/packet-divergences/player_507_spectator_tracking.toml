@@ -1,0 +1,3 @@
+# Ticks whose packet stream differs from Vanilla's (hybrid-test packet_stream.rs).
+cause = "locator bar waypoints (sent in the connection tick, Vanilla in the level tick)"
+ticks = "1"

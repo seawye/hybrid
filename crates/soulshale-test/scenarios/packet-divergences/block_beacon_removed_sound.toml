@@ -1,3 +1,0 @@
-# Ticks whose packet stream differs from Vanilla's (soulshale-test packet_stream.rs).
-cause = "light updates (Vanilla lights on its own thread, nondeterministic: its updates come a tick earlier or later)"
-ticks = "2"

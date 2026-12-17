@@ -1,0 +1,73 @@
+abi 1.0
+const trim_keep::NONE: u32 = 0
+const trim_keep::INHABITED: u32 = 1
+const trim_keep::BLOCK_ENTITY: u32 = 2
+const trim_keep::ENTITY: u32 = 3
+const trim_keep::PROTECTED: u32 = 4
+const trim_keep::SPAWN: u32 = 5
+const trim_keep::PLAYER: u32 = 6
+const trim_keep::UNKNOWN_DATA: u32 = 7
+const trim_keep::UNREADABLE: u32 = 8
+const trim_folder::REGION: u32 = 0
+const trim_folder::POI: u32 = 1
+const trim_format::ANVIL: u32 = 0
+const trim_format::HYBRID: u32 = 1
+struct TrimWorld size=32 align=8
+  size: u32 @0
+  format: u32 @4
+  view_distance: i32 @8
+  plugin_generator: Bool @12
+  free_bytes: u64 @16
+  backups: Bool @24
+struct TrimRegion size=12 align=4
+  size: u32 @0
+  x: i32 @4
+  z: i32 @8
+struct TrimChunk size=40 align=8
+  size: u32 @0
+  x: i32 @4
+  z: i32 @8
+  keep: u32 @12
+  inhabited_ticks: i64 @16
+  bytes: u64 @24
+  stamp: u64 @32
+struct TrimArea size=20 align=4
+  size: u32 @0
+  x: i32 @4
+  z: i32 @8
+  radius: i32 @12
+  keep: u32 @16
+struct TrimRemoved size=32 align=8
+  size: u32 @0
+  removed: u64 @8
+  freed: u64 @16
+  gone: Bool @24
+struct TrimRestored size=32 align=8
+  size: u32 @0
+  restored: u64 @8
+  present: u64 @16
+  damaged: Bool @24
+  gone: Bool @28
+struct TrimRun size=24 align=8
+  size: u32 @0
+  created: u64 @8
+  bytes: u64 @16
+struct Trim size=152 align=8
+  world(plugin:PluginId,world:WorldHandle)->TrimWorld [global] @8
+  generator(plugin:PluginId,world:WorldHandle)->Str [global] @16
+  dimension(plugin:PluginId,world:WorldHandle)->Str [global] @24
+  regions(plugin:PluginId,world:WorldHandle,folder:u32)->Each<TrimRegion> [global] @32
+  scan_region(plugin:PluginId,world:WorldHandle,x:i32,z:i32,max_inhabited_ticks:i64)->Each<TrimChunk> [global] @40
+  places(plugin:PluginId,world:WorldHandle,protect_radius:i32,spawn_radius:i32)->Each<TrimArea> [global] @48
+  poi_places(plugin:PluginId,world:WorldHandle,x:i32,z:i32,protect_radius:i32)->Each<TrimArea> [global] @56
+  run_create(plugin:PluginId,world:WorldHandle)->Str [global] @64
+  runs(plugin:PluginId,world:WorldHandle)->Str [global] @72
+  run_info(plugin:PluginId,world:WorldHandle,run:Str)->TrimRun [global] @80
+  run_read(plugin:PluginId,world:WorldHandle,run:Str)->Bytes [global] @88
+  run_write(plugin:PluginId,world:WorldHandle,run:Str,json:Bytes) [global] @96
+  run_remove(plugin:PluginId,world:WorldHandle,run:Str) [global] @104
+  remove(plugin:PluginId,world:WorldHandle,run:Str,chunks:Items<i64>,stamps:Items<u64>,max_inhabited_ticks:i64)->TrimRemoved [global] @112
+  undo_files(plugin:PluginId,world:WorldHandle,run:Str)->u32 [global] @120
+  restore(plugin:PluginId,world:WorldHandle,run:Str,index:u32)->TrimRestored [global] @128
+  backup(plugin:PluginId,label:Str) [global] @136
+  busy(plugin:PluginId)->Bool [global] @144

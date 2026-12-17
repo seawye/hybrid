@@ -1,4 +1,4 @@
-module soulshale/tools/bedrock-strict
+module hybrid/tools/bedrock-strict
 
 go 1.27.4
 

@@ -1,9 +1,9 @@
 //! `cargo xtask parity worlds`: complex real-world worlds and schematics (redstone, farms,
-//! machines) in Vanilla and Soulshale, compared tick by tick (#244).
+//! machines) in Vanilla and Hybrid, compared tick by tick (#244).
 //!
-//! The corpus is `crates/soulshale-test/parity-worlds.toml` (format there): URL, SHA-256,
+//! The corpus is `crates/hybrid-test/parity-worlds.toml` (format there): URL, SHA-256,
 //! licence and contents of every world. Nothing of it is in the repository; the files are
-//! downloaded into `<cache>/parity-worlds/<name>/` (`~/.cache/soulshale/parity-worlds/`) and
+//! downloaded into `<cache>/parity-worlds/<name>/` (`~/.cache/hybrid/parity-worlds/`) and
 //! verified by their SHA-256.
 //!
 //! 1. Prepare (once per world, file and Minecraft version): the pinned Vanilla server upgrades
@@ -15,7 +15,7 @@
 //!    snapshot, its region, rules, triggers (actions) and ticks; frames hold the blocks, block
 //!    and fluid ticks, the entities created while it runs and the block entities with their
 //!    full data. `parity_soak --dir` runs them: Vanilla's per-tick checksums are recorded once
-//!    into the bulk store, Soulshale compares every tick and the first diverging tick gets a
+//!    into the bulk store, Hybrid compares every tick and the first diverging tick gets a
 //!    full diff (`target/parity-worlds/<name>.md`, `summary.md`).
 
 use std::fmt::Write as _;
@@ -156,7 +156,7 @@ pub fn worlds(root: &Path, args: &[&str]) -> Result<()> {
                 "--profile",
                 "release-fast",
                 "-p",
-                "soulshale-test",
+                "hybrid-test",
                 "--bin",
                 "parity_soak",
                 "--",
@@ -210,7 +210,7 @@ pub(crate) fn prepare_all(
     ticks: Option<u32>,
     out: &Path,
 ) -> Result<PreparedAll> {
-    let manifest = root.join("crates/soulshale-test/parity-worlds.toml");
+    let manifest = root.join("crates/hybrid-test/parity-worlds.toml");
     let all = read_manifest(&manifest)?;
     if let Some(n) = only.iter().find(|n| !all.iter().any(|w| &w.name == *n)) {
         return Err(format!("no world {n} in {}", manifest.display()));
@@ -229,7 +229,7 @@ pub(crate) fn prepare_all(
 
     let (classpath, agent, work_dir) = crate::parity::recorder(root)?;
     let key = golden::Key::current(root)?;
-    let cache = soulshale_datagen::cache::cache_root(root).join("parity-worlds");
+    let cache = hybrid_datagen::cache::cache_root(root).join("parity-worlds");
     remove_dir(out)?;
     let scenarios = out.join("scenarios");
     std::fs::create_dir_all(&scenarios).map_err(|e| format!("{}: {e}", scenarios.display()))?;
@@ -537,7 +537,7 @@ fn world_prep(work_dir: &Path, classpath: &str, args: &[&Path]) -> Result<String
         .arg("-Xmx3G")
         .arg("-cp")
         .arg(classpath)
-        .arg("dev.soulshale.extractor.golden.WorldPrep")
+        .arg("dev.hybrid.extractor.golden.WorldPrep")
         .args(args)
         .output()
         .map_err(|e| format!("java: {e}"))?;

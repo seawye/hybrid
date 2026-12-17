@@ -2,7 +2,7 @@
 
 #![forbid(unsafe_code)]
 
-use soulshale_plugin::prelude::*;
+use hybrid_plugin::prelude::*;
 
 struct Hello {
     greeting: String,
@@ -33,4 +33,4 @@ impl Plugin for Hello {
     }
 }
 
-soulshale_plugin::export_plugin!(Hello);
+hybrid_plugin::export_plugin!(Hello);

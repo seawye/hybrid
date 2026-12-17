@@ -8,9 +8,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use soulshale_plugin::abi::network::packet_state;
-use soulshale_plugin::network;
-use soulshale_plugin::prelude::*;
+use hybrid_plugin::abi::network::packet_state;
+use hybrid_plugin::network;
+use hybrid_plugin::prelude::*;
 
 /// What the entity tracker sends for moving entities.
 const MOVEMENT: [&str; 5] = [
@@ -60,12 +60,12 @@ impl Plugin for PacketBench {
                 Ok(())
             })?;
         }
-        soulshale_plugin::info!("packet bench: mode {mode}");
+        hybrid_plugin::info!("packet bench: mode {mode}");
         Ok(PacketBench { calls, bytes })
     }
 
     fn disable(&mut self, _ctx: &Ctx<'_>) -> Result<()> {
-        soulshale_plugin::info!(
+        hybrid_plugin::info!(
             "packet bench: {} listener calls, {} bytes seen",
             self.calls.load(Ordering::Relaxed),
             self.bytes.load(Ordering::Relaxed)
@@ -74,4 +74,4 @@ impl Plugin for PacketBench {
     }
 }
 
-soulshale_plugin::export_plugin!(PacketBench);
+hybrid_plugin::export_plugin!(PacketBench);

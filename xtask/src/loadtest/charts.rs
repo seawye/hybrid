@@ -117,7 +117,7 @@ pub(super) fn markdown(runs: &[Value]) -> String {
 /// Small multiples over the player count (log scale): MSPT p95, RSS and outgoing traffic,
 /// one line per server.
 pub(super) fn svg(runs: &[Value]) -> String {
-    const SERIES: [(&str, &str); 2] = [("soulshale", "#2a78d6"), ("paper", "#eb6834")];
+    const SERIES: [(&str, &str); 2] = [("hybrid", "#2a78d6"), ("paper", "#eb6834")];
     const PANELS: [(&str, [&str; 2], &str); 3] = [
         ("MSPT p95 (ms)", ["mspt", "p95"], "ms"),
         ("RSS (MiB)", ["server", "rss_mib"], "MiB"),
@@ -153,7 +153,7 @@ pub(super) fn svg(runs: &[Value]) -> String {
          viewBox=\"0 0 {width} {height}\" font-family=\"system-ui, sans-serif\" font-size=\"12\">\n\
          <rect width=\"100%\" height=\"100%\" fill=\"#fcfcfb\"/>\n\
          <text x=\"{left}\" y=\"22\" font-size=\"15\" font-weight=\"600\" fill=\"#0b0b0b\">\
-         Soulshale load test: server cost by player count</text>\n"
+         Hybrid load test: server cost by player count</text>\n"
     );
     // Legend.
     let mut lx = left;

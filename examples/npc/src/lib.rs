@@ -3,10 +3,10 @@
 
 #![forbid(unsafe_code)]
 
-use soulshale_plugin::abi::ai::NpcSpec;
-use soulshale_plugin::abi::ai::{GoalAction, GoalMob, goal_action, goal_flag};
-use soulshale_plugin::prelude::*;
-use soulshale_plugin::{Goal, raw};
+use hybrid_plugin::abi::ai::NpcSpec;
+use hybrid_plugin::abi::ai::{GoalAction, GoalMob, goal_action, goal_flag};
+use hybrid_plugin::prelude::*;
+use hybrid_plugin::{Goal, raw};
 
 struct Guards;
 
@@ -24,15 +24,15 @@ impl Plugin for Guards {
                     let player = inv.player()?;
                     let here = ctx.entity(player.uuid()).location()?;
                     let spec = NpcSpec {
-                        size: soulshale_plugin::record_size::<NpcSpec>(),
+                        size: hybrid_plugin::record_size::<NpcSpec>(),
                         kind: kind.raw(),
                         pos: here.pos,
                         yaw: here.yaw,
                         pitch: 0.0,
                         uuid: Uuid::NIL,
-                        name: soulshale_plugin::abi::Str::new("Guard"),
-                        properties: soulshale_plugin::abi::Str::EMPTY,
-                        flags: soulshale_plugin::abi::ai::npc_flag::AI,
+                        name: hybrid_plugin::abi::Str::new("Guard"),
+                        properties: hybrid_plugin::abi::Str::EMPTY,
+                        flags: hybrid_plugin::abi::ai::npc_flag::AI,
                     };
                     let guard = raw::ai::spawn_npc(ctx, here.world, &spec)?;
                     let post = here.pos;
@@ -61,4 +61,4 @@ impl Plugin for Guards {
     }
 }
 
-soulshale_plugin::export_plugin!(Guards);
+hybrid_plugin::export_plugin!(Guards);

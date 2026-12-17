@@ -3,9 +3,9 @@
 # platform and one per platform. Each holds the launcher of tools/jar-launcher (Java 8 bytecode,
 # so it starts on every Java a host offers) with the xz decoder of XZ for Java (0BSD, its licence
 # in the jar's THIRD-PARTY-LICENSES), the programs of its platforms' release archives (Windows
-# already code-signed) as one xz stream per platform (soulshale/<platform>/programs.xz, stored:
+# already code-signed) as one xz stream per platform (hybrid/<platform>/programs.xz, stored:
 # xz -9e over all programs of a platform at once finds what the variants share), their sizes and
-# SHA-256 in soulshale/release.txt, the Open Bukkit Layer pin (its `java` line is the Java the layer
+# SHA-256 in hybrid/release.txt, the Open Bukkit Layer pin (its `java` line is the Java the layer
 # needs), LICENSE, NOTICE and each platform's THIRD-PARTY-LICENSES. On Linux x86_64 the jars are
 # started once as a smoke test. Needs a JDK of Java 19 or newer (javac, jar --date), curl, xz,
 # unzip.
@@ -13,9 +13,9 @@
 #   scripts/release/server-jar.sh [--check] <dist dir>
 #
 # --check only names every platform archive that is missing (and fails if one is).
-# Reads <dist dir>/soulshale-<version>-mc<minecraft>-<os>-<arch>.<tar.xz|zip> and writes
-# <dist dir>/soulshale-<version>-mc<minecraft>.jar and
-# <dist dir>/soulshale-<version>-mc<minecraft>-<os>-<arch>.jar.
+# Reads <dist dir>/hybrid-<version>-mc<minecraft>-<os>-<arch>.<tar.xz|zip> and writes
+# <dist dir>/hybrid-<version>-mc<minecraft>.jar and
+# <dist dir>/hybrid-<version>-mc<minecraft>-<os>-<arch>.jar.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 check=false
@@ -46,7 +46,7 @@ jdk="${JAVA_HOME:+$JAVA_HOME/bin/}"
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 classes="$stage/classes" common="$stage/common" packed="$stage/packed"
-mkdir -p "$classes" "$common/soulshale" "$packed/soulshale" "$stage/unpack" "$stage/lines"
+mkdir -p "$classes" "$common/hybrid" "$packed/hybrid" "$stage/unpack" "$stage/lines"
 
 for mirror in "${mirrors[@]}"; do
     curl -fsSL --retry 6 --retry-all-errors --retry-delay 10 -o "$stage/xz.jar" "$mirror/$xz_jar" \
@@ -67,7 +67,7 @@ for platform in "${platforms[@]}"; do
     archive="$dist/$name-$platform.tar.xz"
     [[ "$platform" == windows-* ]] && archive="$dist/$name-$platform.zip"
     unpack="$stage/unpack/$platform"
-    mkdir -p "$unpack" "$packed/soulshale/$platform"
+    mkdir -p "$unpack" "$packed/hybrid/$platform"
     if [[ "$archive" == *.zip ]]; then
         unzip -q "$archive" -d "$unpack"
     else
@@ -78,7 +78,7 @@ for platform in "${platforms[@]}"; do
         base="$(basename "$file")"
         case "$base" in
             LICENSE | NOTICE | README.txt) ;;
-            THIRD-PARTY-LICENSES) cp "$file" "$packed/soulshale/$platform/" ;;
+            THIRD-PARTY-LICENSES) cp "$file" "$packed/hybrid/$platform/" ;;
             *)
                 echo "$platform $(sha256sum "$file" | cut -d' ' -f1) $(stat -c %s "$file") $base" \
                     >>"$stage/lines/$platform"
@@ -87,20 +87,20 @@ for platform in "${platforms[@]}"; do
         esac
     done
     # The launcher checks the SHA-256 of each program: CRC32 is enough for the stream itself.
-    cat "${programs[@]}" | xz -T1 -9e --check=crc32 >"$packed/soulshale/$platform/programs.xz" &
+    cat "${programs[@]}" | xz -T1 -9e --check=crc32 >"$packed/hybrid/$platform/programs.xz" &
     pids+=($!)
 done
 for pid in "${pids[@]}"; do
     wait "$pid"
 done
 
-cp "$root/crates/soulshale-plugin-bridge/openbukkit.txt" "$common/soulshale/"
-grep -qE '^java [0-9]+$' "$common/soulshale/openbukkit.txt" \
+cp "$root/crates/hybrid-plugin-bridge/openbukkit.txt" "$common/hybrid/"
+grep -qE '^java [0-9]+$' "$common/hybrid/openbukkit.txt" \
     || { echo "openbukkit.txt has no line java <release>" >&2; exit 1; }
 cp "$root/LICENSE" "$root/NOTICE" "$common/"
 {
-    echo "Third-party software in the starter of this jar. The Soulshale programs in it carry their"
-    echo "own: soulshale/<platform>/THIRD-PARTY-LICENSES."
+    echo "Third-party software in the starter of this jar. The Hybrid programs in it carry their"
+    echo "own: hybrid/<platform>/THIRD-PARTY-LICENSES."
     echo
     cat "$root/scripts/release/licenses/xz-java.txt"
 } >"$common/THIRD-PARTY-LICENSES"
@@ -120,14 +120,14 @@ make_jar() {
         for platform in "$@"; do
             cat "$stage/lines/$platform"
         done
-    } >"$files/soulshale/release.txt"
+    } >"$files/hybrid/release.txt"
     local packs=()
     for platform in "$@"; do
-        mkdir -p "$files/soulshale/$platform"
-        cp "$packed/soulshale/$platform/THIRD-PARTY-LICENSES" "$files/soulshale/$platform/"
-        packs+=(-C "$packed" "soulshale/$platform/programs.xz")
+        mkdir -p "$files/hybrid/$platform"
+        cp "$packed/hybrid/$platform/THIRD-PARTY-LICENSES" "$files/hybrid/$platform/"
+        packs+=(-C "$packed" "hybrid/$platform/programs.xz")
     done
-    "${jdk}jar" --create --file "$out" --main-class dev.soulshale.launcher.Launcher \
+    "${jdk}jar" --create --file "$out" --main-class dev.hybrid.launcher.Launcher \
         --date "$date" -C "$classes" . -C "$files" .
     # The xz streams stored: Deflate on top of them only costs time.
     "${jdk}jar" --update --no-compress --file "$out" --date "$date" "${packs[@]}"
@@ -145,7 +145,7 @@ if [[ "$(uname -s)-$(uname -m)" == Linux-x86_64 ]]; then
         rm -rf "$smoke"
         mkdir -p "$smoke"
         said="$(cd "$smoke" && "${jdk}java" -jar "$out" version nogui)"
-        grep -q "^Soulshale $version " <<<"$said" || { echo "the jar said: $said" >&2; exit 1; }
+        grep -q "^Hybrid $version " <<<"$said" || { echo "the jar said: $said" >&2; exit 1; }
         echo "smoke test $(basename "$out"): $said"
     done
     # A jar for another platform names the one for this machine.

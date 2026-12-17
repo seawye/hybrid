@@ -1,4 +1,4 @@
-# Contributing to Soulshale
+# Contributing to Hybrid
 
 Thank you for helping. Issues and pull requests are welcome. Please read the
 [Code of Conduct](CODE_OF_CONDUCT.md) first, and report security problems privately as described
@@ -6,7 +6,7 @@ in [SECURITY.md](SECURITY.md), never in a public issue.
 
 ## What gets in
 
-The project owner ([@hthoene](https://github.com/hthoene)) decides what goes into Soulshale and
+The project owner ([@seawye](https://github.com/seawye)) decides what goes into Hybrid and
 how it changes.
 
 - **Bug fixes** are always welcome: open a pull request directly.
@@ -26,7 +26,7 @@ and only moves when a release is made.
   network, `curl` and a JDK; about two minutes, once per machine). No Mojang data is committed:
   see [Vanilla data](docs/development.md#vanilla-data).
 - Run `cargo xtask setup` once per clone: it installs the merge driver for generated files.
-- `cargo run -p soulshale` starts a server; `cargo xtask` lists the repository tasks.
+- `cargo run -p hybrid` starts a server; `cargo xtask` lists the repository tasks.
 
 The [development guide](docs/development.md) covers setup, build profiles, the data pipeline
 and everything else in detail. The [architecture guide](docs/architecture/README.md) explains
@@ -37,7 +37,7 @@ the crates, who owns which state, how a tick runs and where to extend the server
 - `cargo nextest run --workspace` (or `cargo test --workspace`) runs the tests; run the tests of
   the crates you changed at least.
 - Behaviour must match Vanilla. A change to game mechanics needs a parity scenario that runs in
-  Mojang's server and in Soulshale and compares every tick (see
+  Mojang's server and in Hybrid and compares every tick (see
   [Parity tests](docs/development.md#parity-tests)). Parity tests use the `vanilla` profile.
 - After a merge, `cargo xtask regen` rewrites the generated files.
 
@@ -76,7 +76,7 @@ automatically:
 - **Unsafe code only where nothing safe can do it**: the plugin C ABI, platform calls without a
   safe crate, the process handover across `exec`, measured SIMD kernels. Each `unsafe` block
   names why it holds in a `// SAFETY:` comment, and a value from the other side of the ABI is
-  read through the views of `soulshale-abi` (`Str::to_str`, `Items::as_slice`, ...), not with
+  read through the views of `hybrid-abi` (`Str::to_str`, `Items::as_slice`, ...), not with
   own pointer code. Crates without unsafe code declare `#![forbid(unsafe_code)]`.
 - **No plugin code under a lock**: copy out what a plugin callback, sink or `drop` needs and
   release the lock first. The plugin host's locks are `lockcheck::CheckedMutex` and
@@ -95,35 +95,35 @@ crate may not gain any, and one that lost some records its lower count there in 
 
 The core (every library crate) never talks to the operating system itself. Files, sockets,
 threads, the clocks, random bytes from the system, memory and CPU limits, the process and
-dynamic libraries go through `soulshale-platform` (`crates/soulshale-platform`), so the server
+dynamic libraries go through `hybrid-platform` (`crates/hybrid-platform`), so the server
 builds for any target the layer has a backend for: `native` (Linux, macOS, Windows) and `wasi`
 (`wasm32-wasip1-threads`).
 
-- **The seam:** every area is a trait in `soulshale-platform` (`time::Clock`,
+- **The seam:** every area is a trait in `hybrid-platform` (`time::Clock`,
   `thread::Threads`, `limits::Limits`, ...), implemented by every backend in `src/native/` and
-  `src/wasi/`. The core calls the area's functions (`soulshale_platform::time::now()`,
+  `src/wasi/`. The core calls the area's functions (`hybrid_platform::time::now()`,
   `thread::named(..)`, `limits::memory_limit()`), which the compiler binds to the backend of the
   target: no `dyn` and no runtime choice, on native the same machine code as before. A facade
   keeps the inlining of what it stands for: `#[inline(always)]` for a std call on a hot path
   (the clock), a plain function for what was a function of the core.
-- **Files:** `soulshale_platform::fs` is `std::fs` (the same types on every target) plus what
+- **Files:** `hybrid_platform::fs` is `std::fs` (the same types on every target) plus what
   std offers only per system: positional reads and writes (`fs::read_exact_at`,
   `fs::write_all_at`), files and folders only the owner may read (`fs::owner_only`,
   `fs::restrict_dir`) and symbolic links (`fs::symlink`).
-- **Sockets and HTTP:** `soulshale_platform::net` has the socket types (tokio's; std's in
+- **Sockets and HTTP:** `hybrid_platform::net` has the socket types (tokio's; std's in
   `net::blocking`). Sockets are opened only through `net::{listen, connect, bind_udp, lookup}`
   and `net::blocking::bind_udp`, never through a type's own `bind` or `connect` (the check
   forbids those), so a target that opens sockets its own way (the host's listener on WASI, a
   relay stream in the browser) can serve them; `net::UDP` says whether the target has UDP.
-  HTTP requests go through `soulshale_platform::http::Client`, the small client API the core
+  HTTP requests go through `hybrid_platform::http::Client`, the small client API the core
   needs, so a target brings its own client.
-- **Process and environment:** `soulshale_platform::env` (variables, `env::temp_dir`) and
-  `soulshale_platform::process` (`process::id`, `process::program`, starting programs, the
+- **Process and environment:** `hybrid_platform::env` (variables, `env::temp_dir`) and
+  `hybrid_platform::process` (`process::id`, `process::program`, starting programs, the
   handover across `exec` with `process::HANDOVER`). Native plugins load through
-  `soulshale_platform::dylib::Library` (`dylib::DYNAMIC`), and a fatal fault runs the report
-  registered with `soulshale_platform::fault::on_fatal`.
-- **The rule:** outside the platform crate, the program shells (`soulshale`, `soulshale-proxy`,
-  `soulshale-web`), the test harness, tools and tests, no code uses `std::fs`, `std::net`,
+  `hybrid_platform::dylib::Library` (`dylib::DYNAMIC`), and a fatal fault runs the report
+  registered with `hybrid_platform::fault::on_fatal`.
+- **The rule:** outside the platform crate, the program shells (`hybrid`, `hybrid-proxy`,
+  `hybrid-web`), the test harness, tools and tests, no code uses `std::fs`, `std::net`,
   `std::process`,
   `std::env`, `std::os`, `std::thread::{spawn, Builder, sleep, available_parallelism}`,
   `std::time::{Instant::now, SystemTime::now}` or the crates `libc`, `nix`, `windows-sys`,
@@ -140,7 +140,7 @@ builds for any target the layer has a backend for: `native` (Linux, macOS, Windo
 
 ## Provenance
 
-Soulshale contains only code written for it. Code of other projects is never copied, also not
+Hybrid contains only code written for it. Code of other projects is never copied, also not
 when its licence would allow it; Mojang's code and data are never committed (the Vanilla data
 is extracted from the server jar on each machine). Matching Vanilla means implementing its
 behaviour in our own code; the doc comment names the Vanilla method it matches.
@@ -169,7 +169,7 @@ ships on purpose is listed with its licence in `NOTICE`.
 
 ## Licensing of contributions
 
-Soulshale is licensed under the [Apache License, Version 2.0](LICENSE). By submitting a
+Hybrid is licensed under the [Apache License, Version 2.0](LICENSE). By submitting a
 contribution you agree that it is licensed under the same licence (inbound = outbound, as
 described in section 5 of the licence). There is no contributor licence agreement.
 

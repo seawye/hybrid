@@ -17,7 +17,7 @@ coin.set_component("minecraft:enchantment_glint_override", "true")?;
 - Data components by name as SNBT: `component("minecraft:custom_name")`, `set_component`.
 - Persistent data under the plugin's own keys: `data`, `set_data`, `remove_data`, `data_keys`.
 - `to_snbt`, `from_snbt`, `to_nbt`, `from_nbt` for import and export (files, databases).
-- Since `soulshale.items` 1.2: `components` and `set_components` read and replace all
+- Since `hybrid.items` 1.2: `components` and `set_components` read and replace all
   components a stack sets or removes at once, as binary NBT in the form Vanilla saves them;
   `reset_component` puts one back to its item type's default (`set_component` with an empty
   text removes it instead).
@@ -44,7 +44,7 @@ Clicks arrive as `event::InventoryClick` (cancel to keep the menu as it is), clo
 `event::InventoryClose`. `menu_slot`, `set_menu_slot` and `close_menu` change an open menu.
 The example `shop-menu` shows a complete shop.
 
-Since `soulshale.inventories` 1.1:
+Since `hybrid.inventories` 1.1:
 
 - `create_container(size)` makes a container of up to 54 slots that lives outside any world
   until `release_container`. A menu opened over it (`MenuSpec::container`) shows its slots;
@@ -55,7 +55,7 @@ Since `soulshale.inventories` 1.1:
 - `set_menu_title` changes the title of an open menu (`InventoryView.setTitle`).
 - `menu_cursor` and `set_menu_cursor` read and set the stack on the player's cursor.
 
-Since `soulshale.inventories` 1.2:
+Since `hybrid.inventories` 1.2:
 
 - `open_menu` also opens the workstations `anvil`, `crafting`, `grindstone`, `stonecutter`,
   `smithing`, `loom` and `cartography_table` without their block: they work as at the block
@@ -69,7 +69,7 @@ Since `soulshale.inventories` 1.2:
 
 ## Slots of any holder
 
-Since `soulshale.inventories` 1.6 one `Holder` record names whatever holds slots, and
+Since `hybrid.inventories` 1.6 one `Holder` record names whatever holds slots, and
 `holder_size`, `slots` and `set_slots` read or write a whole run of its slots in one call:
 
 - `ENTITY`: a player's inventory as Vanilla's `Inventory` numbers it (0–35 items, 36–39 armour
@@ -95,7 +95,7 @@ see the new offers at once.
 
 ## What one player sees
 
-Since `soulshale.players` 1.4 a plugin can show a single player something else than the world
+Since `hybrid.players` 1.4 a plugin can show a single player something else than the world
 holds, as Paper's `Player.send…Change` methods do. Nothing of it changes the world: the next
 real change, or the chunk sent again, shows the world's state again.
 
@@ -117,17 +117,17 @@ real change, or the chunk sent again, shows the world's state again.
 
 ## Known players
 
-Since `soulshale.players` 1.15, `known` lists every player with saved data in the default world
+Since `hybrid.players` 1.15, `known` lists every player with saved data in the default world
 (Bukkit's `getOfflinePlayers`) with the name the user cache, operator, whitelist or ban lists
 know, in one call.
 
 ## When players played
 
-Since `soulshale.players` 1.5, `play_times` tells when a player, online or offline, first
+Since `hybrid.players` 1.5, `play_times` tells when a player, online or offline, first
 joined, was last saved, last joined and was last seen (Bukkit's `hasPlayedBefore`,
 `getFirstPlayed`, `getLastPlayed`, `getLastLogin`, `getLastSeen`). The server keeps them in the
 player's data file where `storage.extra-data` says: under the keys Paper uses (`paper`, the
 default: `bukkit.firstPlayed`, `lastPlayed`, `lastKnownName`, `Paper.LastLogin`, `LastSeen`),
-only Spigot's `bukkit` keys (`spigot`), or Soulshale's own compound `soulshale` (`soulshale`,
+only Spigot's `bukkit` keys (`spigot`), or Hybrid's own compound `hybrid` (`hybrid`,
 the vanilla profile's), so a Vanilla world holds nothing Vanilla does not write. It reads all of
 these keys, so worlds moved from or to such a server keep them.

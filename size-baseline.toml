@@ -8,13 +8,13 @@
 "x86_64-unknown-linux-gnu" = 67709656
 
 [release]
-"linux-aarch64/soulshale" = 41327640
-"linux-aarch64/soulshale-gnu" = 42842624
-"linux-i686/soulshale" = 56716020
-"linux-x86_64/soulshale" = 47633424
-"linux-x86_64/soulshale-gnu" = 49097080
-"linux-x86_64/soulshale-x86-64-v3" = 48101640
-"macos-aarch64/soulshale" = 41588336
-"macos-x86_64/soulshale" = 45857688
-"windows-i686/soulshale.exe" = 51896320
-"windows-x86_64/soulshale.exe" = 52540080
+"linux-aarch64/hybrid" = 41327640
+"linux-aarch64/hybrid-gnu" = 42842624
+"linux-i686/hybrid" = 56716020
+"linux-x86_64/hybrid" = 47633424
+"linux-x86_64/hybrid-gnu" = 49097080
+"linux-x86_64/hybrid-x86-64-v3" = 48101640
+"macos-aarch64/hybrid" = 41588336
+"macos-x86_64/hybrid" = 45857688
+"windows-i686/hybrid.exe" = 51896320
+"windows-x86_64/hybrid.exe" = 52540080

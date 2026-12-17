@@ -3,7 +3,7 @@
 //! names, sizes and SHA-256). Every import between the files is relative, so the names stay as
 //! they are; the bundle as a whole is content-addressed by the manifest's `hash`, and a website
 //! serves it under `/runtime/<hash>/`. Written to `<out>/<name>/`, `<out>/<name>.tar.gz` and
-//! `<out>/<name>.json` (the manifest again), `<name>` = `soulshale-<version>-mc<minecraft>-web`.
+//! `<out>/<name>.json` (the manifest again), `<name>` = `hybrid-<version>-mc<minecraft>-web`.
 //! With LICENSE, NOTICE and the module's THIRD-PARTY-LICENSES (`scripts/release/
 //! third-party-licenses.py`, needs cargo-about). No Mojang data: the runtime downloads the
 //! Vanilla data from Mojang's CDN at the first start.
@@ -20,7 +20,7 @@ use crate::Result;
 /// The runtime (`runtime.js`, the page's one import, and what it loads) followed by the
 /// developer page, which imports the runtime relatively and so sits next to it.
 const FILES: [&str; 14] = [
-    "soulshale-web.wasm",
+    "hybrid-web.wasm",
     "runtime.js",
     "store.js",
     "mirror.js",
@@ -43,7 +43,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
     };
     let built = crate::web::build(root)?;
     let name = format!(
-        "soulshale-{}-mc{}-web",
+        "hybrid-{}-mc{}-web",
         workspace_version(root)?,
         minecraft(root)?
     );
@@ -103,14 +103,14 @@ fn manifest(root: &Path, files: &[(&str, usize, String)]) -> Result<serde_json::
         .collect();
     Ok(json!({
         "format": 1,
-        "name": "soulshale-web",
+        "name": "hybrid-web",
         "version": workspace_version(root)?,
         "minecraft": minecraft(root)?,
         "commit": commit(root)?,
         "target": "wasm32-wasip1-threads",
         "hash": &hash[..16],
         "entry": "runtime.js",
-        "wasm": "soulshale-web.wasm",
+        "wasm": "hybrid-web.wasm",
         "workers": { "kernel": "kernel.js", "thread": "thread.js", "files": "files-worker.js" },
         "storage": "storage-opfs.js",
         "page": "index.html",
@@ -137,14 +137,14 @@ fn pack(root: &Path, out: &Path, name: &str, archive: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The licences of everything the module is built from besides Soulshale itself.
+/// The licences of everything the module is built from besides Hybrid itself.
 fn third_party(root: &Path, to: &Path) -> Result<()> {
     let status = Command::new("python3")
         .current_dir(root)
         .arg("scripts/release/third-party-licenses.py")
         .args([
             "--crate",
-            "soulshale-web",
+            "hybrid-web",
             "--target",
             "wasm32-wasip1-threads",
             "--output",

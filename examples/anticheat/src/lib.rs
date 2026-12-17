@@ -6,9 +6,9 @@
 
 use std::collections::HashMap;
 
-use soulshale_plugin::OwnerLocal;
-use soulshale_plugin::abi::players::player_flag;
-use soulshale_plugin::prelude::*;
+use hybrid_plugin::OwnerLocal;
+use hybrid_plugin::abi::players::player_flag;
+use hybrid_plugin::prelude::*;
 
 /// Blocks per tick a player may move on the ground while sprinting, with some slack.
 const MAX_GROUND: f64 = 0.36;
@@ -21,7 +21,7 @@ struct Speed {
 }
 
 impl ConcurrentPlugin for Speed {
-    fn load(load: &mut Load<Self, soulshale_plugin::Concurrent>) -> Result<Self> {
+    fn load(load: &mut Load<Self, hybrid_plugin::Concurrent>) -> Result<Self> {
         let config = load.config(include_str!("../config.toml"))?;
         let kick_after = u32::try_from(config.int("kick-after").unwrap_or(20)).unwrap_or(20);
         load.permission("speed.bypass", PermissionDefault::Op)?;
@@ -61,4 +61,4 @@ impl ConcurrentPlugin for Speed {
     }
 }
 
-soulshale_plugin::export_plugin!(concurrent Speed);
+hybrid_plugin::export_plugin!(concurrent Speed);

@@ -1,0 +1,64 @@
+[package]
+name = "hybrid-server"
+description = "The server: startup, slot wiring, tick loop, world threads, compute pool, autosave, shutdown, watchdog and metrics."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+homepage.workspace = true
+
+[dependencies]
+hybrid-gamedata.workspace = true
+hybrid-block.workspace = true
+hybrid-base.workspace = true
+hybrid-bedrock.workspace = true
+hybrid-chunk.workspace = true
+hybrid-config.workspace = true
+hybrid-data.workspace = true
+hybrid-datapack.workspace = true
+log.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+hybrid-game.workspace = true
+hybrid-command.workspace = true
+hybrid-command-exec.workspace = true
+hybrid-world.workspace = true
+hybrid-server-state.workspace = true
+hybrid-protocol.workspace = true
+hybrid-nbt.workspace = true
+hybrid-net.workspace = true
+hybrid-multiversion.workspace = true
+hybrid-worldgen.workspace = true
+hybrid-light.workspace = true
+hybrid-storage.workspace = true
+hybrid-plugin-bridge.workspace = true
+hybrid-plugin-host.workspace = true
+hybrid-abi.workspace = true
+hybrid-platform.workspace = true
+flate2.workspace = true
+jiff.workspace = true
+sha2.workspace = true
+tar.workspace = true
+zip.workspace = true
+
+[features]
+embedding = ["hybrid-game/embedding", "hybrid-chunk/embedding", "hybrid-protocol/embedding", "hybrid-platform/embedding", "hybrid-config/embedding", "hybrid-datapack/embedding"]
+# What the parity harness of hybrid-test drives (`Server::step`, `Server::world`, players
+# without a network, blocking chunk tickets).
+test-support = ["hybrid-command-exec/test-support"]
+[target.'cfg(target_os = "linux")'.dependencies]
+lzma-rs.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+# The thread CPU clock of the chunk benchmark (`examples/chunk_bench.rs`).
+nix = { workspace = true, features = ["time"] }
+
+[dev-dependencies]
+# The command entry points of the server's own command tests.
+hybrid-command-exec = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

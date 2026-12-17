@@ -8,26 +8,26 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use soulshale_data::entity::ENTITY_TYPES;
-use soulshale_protocol::Decode;
-use soulshale_protocol::codec::{Reader, write_str, write_varint};
-use soulshale_protocol::frame::{FrameDecoder, FrameEncoder, RawFrame};
-use soulshale_protocol::ids;
-use soulshale_protocol::packets::common::ClientInfo;
-use soulshale_protocol::packets::configuration::serverbound as csb;
-use soulshale_protocol::packets::handshake::{Intent, Intention};
-use soulshale_protocol::packets::login::{
+use hybrid_data::entity::ENTITY_TYPES;
+use hybrid_protocol::Decode;
+use hybrid_protocol::codec::{Reader, write_str, write_varint};
+use hybrid_protocol::frame::{FrameDecoder, FrameEncoder, RawFrame};
+use hybrid_protocol::ids;
+use hybrid_protocol::packets::common::ClientInfo;
+use hybrid_protocol::packets::configuration::serverbound as csb;
+use hybrid_protocol::packets::handshake::{Intent, Intention};
+use hybrid_protocol::packets::login::{
     CookieResponse, CustomQueryAnswer, Hello, LoginAcknowledged,
 };
-use soulshale_protocol::packets::play::clientbound::{
+use hybrid_protocol::packets::play::clientbound::{
     AddEntity, DisguisedChat, EntityPositionSync, MoveEntityPos, MoveEntityPosRot, OpenScreen,
     PlayerChat, PlayerPosition, PositionPath, RemoveEntities, SetActionBarText, SetTitleText,
     SystemChat, TabList, TeleportEntity, VecDelta,
 };
-use soulshale_protocol::packets::play::serverbound::{Attack, MoveFlags, MovePlayerPosRot, Punch};
-use soulshale_protocol::sets::{ClientboundConfiguration, ClientboundLogin};
-use soulshale_protocol::text::Component;
-use soulshale_protocol::types::{BlockPos, Uuid};
+use hybrid_protocol::packets::play::serverbound::{Attack, MoveFlags, MovePlayerPosRot, Punch};
+use hybrid_protocol::sets::{ClientboundConfiguration, ClientboundLogin};
+use hybrid_protocol::text::Component;
+use hybrid_protocol::types::{BlockPos, Uuid};
 use tokio::net::TcpStream;
 use tokio::sync::{OwnedSemaphorePermit, watch};
 
@@ -767,7 +767,7 @@ impl Conn {
             None => (config.address.clone(), config.port, Intent::Login),
         };
         self.queue(&Intention {
-            protocol_version: soulshale_protocol::PROTOCOL_VERSION,
+            protocol_version: hybrid_protocol::PROTOCOL_VERSION,
             host,
             port,
             intent,
@@ -785,7 +785,7 @@ impl Conn {
                 ClientboundLogin::LoginFinished(f) => {
                     self.queue(&LoginAcknowledged)?;
                     self.flush().await?;
-                    if f.options & soulshale_protocol::packets::login::options::COMPRESSION != 0 {
+                    if f.options & hybrid_protocol::packets::login::options::COMPRESSION != 0 {
                         let t = threshold.unwrap_or(0);
                         self.encoder.set_compression(t);
                         self.decoder.set_compression(t);
@@ -900,7 +900,7 @@ impl Conn {
         entities: bool,
         chat: bool,
         packets: &mut u64,
-    ) -> Result<(), soulshale_protocol::Error> {
+    ) -> Result<(), hybrid_protocol::Error> {
         use ids::play::clientbound as id;
         let read = if entities { &READ_ENTITIES } else { &READ };
         loop {
@@ -938,7 +938,7 @@ impl Conn {
                 id::START_CONFIGURATION => Action::StartConfiguration,
                 id::TRANSFER => {
                     let t =
-                        soulshale_protocol::packets::play::clientbound::Transfer::decode(&mut r)?;
+                        hybrid_protocol::packets::play::clientbound::Transfer::decode(&mut r)?;
                     Action::Transfer(t.host, t.port)
                 }
                 id::SET_HEALTH => Action::Health(r.f32()?),
@@ -1031,7 +1031,7 @@ impl Conn {
                     Action::EntitiesRemoved(RemoveEntities::decode(&mut r)?.ids.0)
                 }
                 id::DISCONNECT => {
-                    match soulshale_protocol::packets::play::clientbound::Disconnect::decode(&mut r)
+                    match hybrid_protocol::packets::play::clientbound::Disconnect::decode(&mut r)
                     {
                         Ok(d) => Action::Disconnect(d.reason.plain(), d.reason.to_json_string()),
                         Err(_) => Action::Disconnect("?".to_owned(), "?".to_owned()),

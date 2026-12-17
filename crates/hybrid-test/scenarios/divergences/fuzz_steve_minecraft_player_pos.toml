@@ -1,0 +1,3 @@
+tick = 218
+cause = "gen_mobs_player_witch: the witch's splash potion that lands by the wall hurts the player, whose knockback then points elsewhere than in Vanilla (Vanilla -z, Hybrid -x +z). The potion's flight is equal up to its hit; likely the damage has no knockback direction (xd = zd = 0, LivingEntity.knockback picks a random one from the player's own random, which the trace does not show) and Hybrid's player random was drawn differently before; not analysed further. It was hidden behind the evoker's divergence of the same name, which is fixed"
+owner = "gameplay-developer #1168"

@@ -4,7 +4,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use soulshale_nbt::{Budget, read, write};
+use hybrid_nbt::{Budget, read, write};
 
 fuzz_target!(|data: &[u8]| {
     let mut input = data;

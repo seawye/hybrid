@@ -19,7 +19,7 @@
 Both read the policy `provenance.toml` of the scanned repository: allowed licences per path,
 generated files, the reference projects and the accepted findings, each with its reason. A
 finding that no entry accepts fails the check. Python 3.11+, standard library only; the copy in
-the other Soulshale repository is kept identical.
+the other Hybrid repository is kept identical.
 """
 
 import argparse
@@ -425,7 +425,7 @@ def main():
     p.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent)
     p.add_argument("--cache", type=Path,
                    default=Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
-                   / "soulshale" / "provenance")
+                   / "hybrid" / "provenance")
     p.add_argument("--ref", action="append", default=[], help="extra reference NAME=DIR")
     p.add_argument("--report", help="write the clone table (Markdown) to this file")
     p.add_argument("--all", action="store_true", help="also list accepted clones")

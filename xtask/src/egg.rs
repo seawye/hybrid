@@ -1,17 +1,17 @@
 //! `cargo xtask egg`: the two Pterodactyl eggs, generated from the typed configuration schema of
-//! `soulshale-config`: the advanced egg `deploy/pterodactyl/egg-soulshale.json` with every
-//! setting and the simple egg `deploy/pterodactyl/egg-soulshale-simple.json` with only
+//! `hybrid-config`: the advanced egg `deploy/pterodactyl/egg-hybrid.json` with every
+//! setting and the simple egg `deploy/pterodactyl/egg-hybrid-simple.json` with only
 //! [`SIMPLE`]. Both start the same images the same way and name a setting with the same
 //! variable, so a server can switch between them.
 //!
-//! Every `server.properties` key marked for panels and every rule of `soulshale.toml` (except
-//! the `debug` helpers) becomes an egg variable named like its `SOULSHALE_<KEY>` override. The
+//! Every `server.properties` key marked for panels and every rule of `hybrid.toml` (except
+//! the `debug` helpers) becomes an egg variable named like its `HYBRID_<KEY>` override. The
 //! curated [`ESSENTIALS`] come first, in their order and with plain names; every other variable
 //! follows, grouped by area ([`AREAS`]) with the area as name prefix. The simple egg holds only
 //! [`SIMPLE`]; what it leaves out keeps the file's or the profile's value. A variable decides
 //! only once a value is entered in the panel: text fields start empty, dropdowns of booleans
 //! and enumerations start at `default` (both are ignored by the server), so `server.properties`
-//! and `soulshale.toml` keep deciding (precedence: panel > file > profile). Only the EULA, the
+//! and `hybrid.toml` keep deciding (precedence: panel > file > profile). Only the EULA, the
 //! log level and the ports (from the allocation, in [`STARTUP`]) are always set by the panel.
 //!
 //! How the panels render a variable (Pterodactyl 1.x `VariableBox`, Pelican `StartupVariable`):
@@ -25,7 +25,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use soulshale_config::{
+use hybrid_config::{
     KEEP, PropertyKind, RuleInfo, RuleSet, ServerProperties, ServerRules, ValueType, WorldRules,
     env_name,
 };
@@ -33,9 +33,9 @@ use soulshale_config::{
 use crate::Result;
 
 /// The egg with every setting, relative to the repository root.
-pub const EGG_PATH: &str = "deploy/pterodactyl/egg-soulshale.json";
+pub const EGG_PATH: &str = "deploy/pterodactyl/egg-hybrid.json";
 /// The egg with only the basic settings, relative to the repository root.
-pub const SIMPLE_EGG_PATH: &str = "deploy/pterodactyl/egg-soulshale-simple.json";
+pub const SIMPLE_EGG_PATH: &str = "deploy/pterodactyl/egg-hybrid-simple.json";
 
 /// Which of the two eggs.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -57,14 +57,14 @@ impl Egg {
     }
 }
 /// The image repository on Docker Hub (published by `.github/workflows/release.yml`).
-const REPOSITORY: &str = "thoenehannes/soulshale";
+const REPOSITORY: &str = "seawye/hybrid";
 /// The generated Minecraft version, relative to the repository root.
 const MC_VERSION_PATH: &str = "data/vanilla/version.toml";
 /// The startup command; the image's entrypoint replaces `{{VAR}}` with the variable. Bedrock
 /// listens on the allocation's port (UDP) unless `Bedrock: Port` is set.
-const STARTUP: &str = "env SOULSHALE_SERVER_PORT={{SERVER_PORT}} \
-     SOULSHALE_BEDROCK__PORT=${SOULSHALE_BEDROCK__PORT:-{{SERVER_PORT}}} \
-     /soulshale run --dir /home/container";
+const STARTUP: &str = "env HYBRID_SERVER_PORT={{SERVER_PORT}} \
+     HYBRID_BEDROCK__PORT=${HYBRID_BEDROCK__PORT:-{{SERVER_PORT}}} \
+     /hybrid run --dir /home/container";
 /// The console line that marks a finished start.
 const DONE: &str = ")! For help, type ";
 /// Rule groups that never belong on a hosted server.
@@ -74,7 +74,7 @@ const BEDROCK_PORT_EMPTY: &str = "Empty: the server's port, the same number as J
      owns TCP there and hands the Bedrock handshake on).";
 
 /// A variable shown first, with a plain name and a one-sentence description. `key` is a
-/// `server.properties` key, a `soulshale.toml` rule or one of `eula`, `profile`.
+/// `server.properties` key, a `hybrid.toml` rule or one of `eula`, `profile`.
 struct Essential {
     key: &'static str,
     name: &'static str,
@@ -97,7 +97,7 @@ const ESSENTIALS: &[Essential] = &[
                       behaviour as exactly as possible: choose it for exact Vanilla), spigot \
                       (its defaults), performance (faster, deviates a little from Vanilla) or \
                       crowd (performance plus crowd mode). default: the profile in \
-                      soulshale.toml (balanced on a new server).",
+                      hybrid.toml (balanced on a new server).",
     },
     Essential {
         key: "motd",
@@ -233,7 +233,7 @@ const SIMPLE: &[Essential] = &[
     Essential {
         key: "storage.world-format",
         name: "World Format",
-        description: "How the world is saved for new worlds. soulshale: smaller and faster \
+        description: "How the world is saved for new worlds. hybrid: smaller and faster \
                       (recommended). anvil: the files of the official Minecraft server. An \
                       existing world keeps its format.",
     },
@@ -287,7 +287,7 @@ const RESERVED: &[&str] = &[
     "UUID",
 ];
 const INSTALL_SCRIPT: &str = "#!/bin/ash
-# Soulshale needs no installation: the image holds the server, and the first start downloads
+# Hybrid needs no installation: the image holds the server, and the first start downloads
 # Mojang's server jar for the Vanilla data into cache/.
 mkdir -p /mnt/server
 echo \"Nothing to install.\"
@@ -388,7 +388,7 @@ pub fn render(root: &Path, kind: Egg) -> Result<String> {
             area: "Server".to_owned(),
             name: "Accept the Minecraft EULA".to_owned(),
             description: String::new(),
-            env: "SOULSHALE_EULA".to_owned(),
+            env: "HYBRID_EULA".to_owned(),
             default: "false".to_owned(),
             rules: "required|string|in:true,false".to_owned(),
         },
@@ -397,12 +397,12 @@ pub fn render(root: &Path, kind: Egg) -> Result<String> {
             area: "Server".to_owned(),
             name: "Profile".to_owned(),
             description: String::new(),
-            env: "SOULSHALE_PROFILE".to_owned(),
+            env: "HYBRID_PROFILE".to_owned(),
             default: KEEP.to_owned(),
             rules: format!(
                 "required|string|in:{KEEP},{}",
-                soulshale_config::Profile::ALL
-                    .map(soulshale_config::Profile::name)
+                hybrid_config::Profile::ALL
+                    .map(hybrid_config::Profile::name)
                     .join(",")
             ),
         },
@@ -412,7 +412,7 @@ pub fn render(root: &Path, kind: Egg) -> Result<String> {
             name: "Log Level".to_owned(),
             description: "Console log level: error, warn, info, debug or trace. Default: info."
                 .to_owned(),
-            env: "SOULSHALE_LOG".to_owned(),
+            env: "HYBRID_LOG".to_owned(),
             default: "info".to_owned(),
             rules: "required|string|in:error,warn,info,debug,trace".to_owned(),
         },
@@ -460,39 +460,39 @@ pub fn render(root: &Path, kind: Egg) -> Result<String> {
 
     let (name, description) = match kind {
         Egg::Advanced => (
-            "Soulshale",
-            "Soulshale: a Minecraft Java Edition server written in Rust that behaves like \
+            "Hybrid",
+            "Hybrid: a Minecraft Java Edition server written in Rust that behaves like \
              Vanilla in game; fast, multithreaded and low on RAM. The startup page shows the \
-             essential settings first, then every server.properties and soulshale.toml \
+             essential settings first, then every server.properties and hybrid.toml \
              setting, grouped by area. A value entered here overrides server.properties and \
-             soulshale.toml at every start (the files keep their own value, the console names \
+             hybrid.toml at every start (the files keep their own value, the console names \
              each override); empty or \"default\" lets the files decide. For only the basic \
-             settings use the egg \"Soulshale (Simple)\". The image (Startup page) picks the Minecraft version; the default \
+             settings use the egg \"Hybrid (Simple)\". The image (Startup page) picks the Minecraft version; the default \
              \"Latest Minecraft\" always runs the newest release (the newest beta while no \
              release exists) and follows new versions on the next restart, other new versions \
-             appear after re-importing this egg. https://github.com/hthoene/soulshale",
+             appear after re-importing this egg. https://github.com/seawye/hybrid",
         ),
         Egg::Simple => (
-            "Soulshale (Simple)",
-            "Soulshale: a Minecraft Java Edition server that plays exactly like the official \
+            "Hybrid (Simple)",
+            "Hybrid: a Minecraft Java Edition server that plays exactly like the official \
              one, but is faster and needs less memory. This egg shows only the basic \
              settings; everything else uses the defaults of the chosen server type. A value \
              entered here wins over server.properties at every start; empty or \"default\" \
              lets the file decide. For every \
-             setting use the egg \"Soulshale\" (servers can switch between the two). The image (Startup page) picks the Minecraft version; the default \
+             setting use the egg \"Hybrid\" (servers can switch between the two). The image (Startup page) picks the Minecraft version; the default \
              \"Latest Minecraft\" always runs the newest release (the newest beta while no \
              release exists) and follows new versions on the next restart, other new versions \
              appear after re-importing this egg. \
-             https://github.com/hthoene/soulshale",
+             https://github.com/seawye/hybrid",
         ),
     };
     let config = |value: Value| Value::String(serde_json::to_string(&value).unwrap_or_default());
     let egg = json!({
-        "_comment": "DO NOT EDIT: generated from the soulshale-config schema by `cargo xtask egg`",
+        "_comment": "DO NOT EDIT: generated from the hybrid-config schema by `cargo xtask egg`",
         "meta": { "version": "PTDL_v2", "update_url": null },
         "exported_at": "2026-11-24T00:00:00+00:00",
         "name": name,
-        "author": "soulshale@hthoene.de",
+        "author": "seawye@users.noreply.github.com",
         "description": description,
         "features": ["eula"],
         "docker_images": docker_images(root)?,
@@ -611,7 +611,7 @@ const VERSIONS_PATH: &str = "deploy/minecraft-versions.txt";
 /// The channel of a release without a pre-release part.
 const STABLE: &str = "stable";
 const VERSIONS_HEADER: &str = "\
-# Minecraft versions Soulshale publishes Docker images for: `<minecraft version> <channel>`,
+# Minecraft versions Hybrid publishes Docker images for: `<minecraft version> <channel>`,
 # newest first, channel `beta` or `stable` (a stable release exists). The source of the image
 # dropdown of the Pterodactyl eggs and of the moving Docker tags (scripts/release/meta.sh moves
 # `beta`/`latest` only for the newest version). `cargo xtask egg` adds the version of the sources;
@@ -705,7 +705,7 @@ fn render_versions(root: &Path) -> Result<String> {
 }
 
 fn rule_entries<R: RuleSet>(entries: &mut Vec<Entry>, scope: &str) {
-    let profile = soulshale_config::Profile::default();
+    let profile = hybrid_config::Profile::default();
     let preset = R::for_profile(profile);
     for info in R::RULES {
         if HIDDEN_GROUPS.contains(&info.group) {
@@ -732,10 +732,10 @@ fn rule_entries<R: RuleSet>(entries: &mut Vec<Entry>, scope: &str) {
         } else {
             let keep = if fixed { KEEP } else { "Empty" };
             format!(
-                "{keep}: soulshale.toml decides, else the profile ({profile} profile: {shown})."
+                "{keep}: hybrid.toml decides, else the profile ({profile} profile: {shown})."
             )
         };
-        let _ = write!(description, " {keep} soulshale.toml: {}.", info.key);
+        let _ = write!(description, " {keep} hybrid.toml: {}.", info.key);
         let (area, sub) = info.group.split_once('.').unwrap_or((info.group, ""));
         let name = if sub.is_empty() {
             title(info.name)
@@ -1001,7 +1001,7 @@ fn regex_matches(pattern: &str, value: &str) -> Result<bool> {
 }
 
 fn default_image() -> String {
-    let image = std::env::var("SOULSHALE_IMAGE")
+    let image = std::env::var("HYBRID_IMAGE")
         .unwrap_or_else(|_| crate::docker::DEFAULT_IMAGE.to_owned());
     format!("{image}:dev")
 }
@@ -1010,7 +1010,7 @@ fn default_image() -> String {
 /// egg, the server folder at /home/container, a non-root user, a read-only root file system, a
 /// terminal) and checks that the server starts and answers a status ping on the published port.
 fn smoke(root: &Path, image: &str) -> Result<()> {
-    const NAME: &str = "soulshale-egg-smoke";
+    const NAME: &str = "hybrid-egg-smoke";
     const PORT: &str = "30950";
     let egg: Value =
         serde_json::from_str(&render(root, Egg::Advanced)?).map_err(|e| e.to_string())?;
@@ -1051,7 +1051,7 @@ fn smoke(root: &Path, image: &str) -> Result<()> {
     for var in egg["variables"].as_array().into_iter().flatten() {
         let env = var["env_variable"].as_str().unwrap_or_default();
         // Accepting the EULA is the one choice the admin has to make.
-        let value = if env == "SOULSHALE_EULA" {
+        let value = if env == "HYBRID_EULA" {
             "true"
         } else {
             var["default_value"].as_str().unwrap_or_default()

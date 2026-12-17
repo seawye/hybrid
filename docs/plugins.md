@@ -1,11 +1,11 @@
 # Plugin development
 
-Soulshale plugins are native shared libraries. They talk to the server only through the plugin
-C ABI of [`soulshale-abi`](../crates/soulshale-abi): interfaces of plain C functions and
+Hybrid plugins are native shared libraries. They talk to the server only through the plugin
+C ABI of [`hybrid-abi`](../crates/hybrid-abi): interfaces of plain C functions and
 records, each with its own version, so a plugin depends neither on the server's compiler nor on
-its dependencies. The Rust SDK [`soulshale-plugin`](../crates/soulshale-plugin) is a safe API
+its dependencies. The Rust SDK [`hybrid-plugin`](../crates/hybrid-plugin) is a safe API
 over it; any language that can export a C function can use the ABI directly through the C header
-[`soulshale.h`](../crates/soulshale-abi/include/soulshale.h).
+[`hybrid.h`](../crates/hybrid-abi/include/hybrid.h).
 
 Paper and Spigot plugins run too: see [Paper and Spigot plugins](#paper-and-spigot-plugins).
 
@@ -21,7 +21,7 @@ Paper and Spigot plugins run too: see [Paper and Spigot plugins](#paper-and-spig
 | [Providers and services](plugins-providers.md) | Chunk generators, populators, the permission provider, services between plugins. |
 | [C plugins](plugins-c.md) | Writing a plugin in C (or any language with a C interface). |
 | [Coming from Paper](plugins-paper.md) | Paper's API and its counterparts here. |
-| [Build a host](plugins-host.md) | Running Soulshale plugins (and the Open Bukkit Layer) on another server: the host crate and its snapshot, the contract, tiers, the events to fire first, a JVM in your process, the conformance kit. |
+| [Build a host](plugins-host.md) | Running Hybrid plugins (and the Open Bukkit Layer) on another server: the host crate and its snapshot, the contract, tiers, the events to fire first, a JVM in your process, the conformance kit. |
 
 Examples, each about one topic, are in [`examples/`](../examples): `hello` (the smallest
 plugin), `commands`, `protect`, `shop-menu`, `world-edit`, `npc`, `generator`, `packets`,
@@ -42,13 +42,13 @@ crate-type = ["cdylib"]
 
 [dependencies]
 # The SDK of the server version you build for (a release tag, or a path to a checkout).
-soulshale-plugin = { git = "https://github.com/hthoene/soulshale", tag = "v0.1.0-beta.34+mc26.4" }
+hybrid-plugin = { git = "https://github.com/seawye/hybrid", tag = "v0.1.0-beta.34+mc26.4" }
 ```
 
 `src/lib.rs`:
 
 ```rust
-use soulshale_plugin::prelude::*;
+use hybrid_plugin::prelude::*;
 
 struct Greeter;
 
@@ -65,7 +65,7 @@ impl Plugin for Greeter {
     }
 }
 
-soulshale_plugin::export_plugin!(Greeter);
+hybrid_plugin::export_plugin!(Greeter);
 ```
 
 `plugin.toml`:
@@ -81,11 +81,11 @@ library = "my_plugin"   # base name: libmy_plugin.so, my_plugin.dll, libmy_plugi
 Build with `cargo build --release` and put `plugin.toml` and the library into
 `plugins/greeter/` of the server folder. The server loads every plugin in `plugins/` at
 startup (`plugins.enabled`). The API reference is the crate documentation:
-`cargo doc -p soulshale-plugin --open`.
+`cargo doc -p hybrid-plugin --open`.
 
 ## Packages and `plugin.toml`
 
-A package is a folder or a zip file with the extension `.soul`, holding `plugin.toml` and the
+A package is a folder or a zip file with the extension `.hyb`, holding `plugin.toml` and the
 library in `native/<target-triple>/` (one per platform, e.g.
 `native/x86_64-unknown-linux-gnu/libmy_plugin.so`). A folder may also hold the library next to
 `plugin.toml`, which suits development builds. Libraries for another platform are refused.
@@ -101,7 +101,7 @@ library in `native/<target-triple>/` (one per platform, e.g.
 | `threading` | no | `serialized` (default): never called on two threads at once. `concurrent`: the plugin is thread-safe and is called from several owners at once ([Concepts](plugins-concepts.md#threading)). |
 | `uses` | no | What the plugin uses (`files`, `network`, `admin`): shown to the admin, not enforced. |
 | `provides` | no | Slots the plugin may fill, e.g. `chunk-generator`. |
-| `sleep-safe` | no | `true`: the plugin keeps nothing running while nobody is online, so the server may sleep with it loaded (`performance.sleep`; the sleep stops it, the wake starts it again, its timers do not run meanwhile). Work in progress that a sleep would interrupt (a running job) holds the server awake with `soulshale_plugin::keep_awake(true)` until `keep_awake(false)` (`soulshale.lifecycle` 1.1). Default `false`: loaded, it keeps the server awake unless `performance.sleep.with-plugins` is set; plugins the Paper/Spigot layer hosts always do (their schedulers expect ticks). |
+| `sleep-safe` | no | `true`: the plugin keeps nothing running while nobody is online, so the server may sleep with it loaded (`performance.sleep`; the sleep stops it, the wake starts it again, its timers do not run meanwhile). Work in progress that a sleep would interrupt (a running job) holds the server awake with `hybrid_plugin::keep_awake(true)` until `keep_awake(false)` (`hybrid.lifecycle` 1.1). Default `false`: loaded, it keeps the server awake unless `performance.sleep.with-plugins` is set; plugins the Paper/Spigot layer hosts always do (their schedulers expect ticks). |
 | `description`, `authors`, `website` | no | Shown by `/version <plugin>` (`authors` is a list of names). |
 
 ### Plugin data packs
@@ -115,7 +115,7 @@ is enabled at its first start and can be turned off with `/datapack disable "plu
 ## Development and operation
 
 - **Reload while developing:** with `plugins.development = true`, the console command
-  `soulshale plugin reload <id>` loads a new build at runtime. The old build stays in memory;
+  `hybrid plugin reload <id>` loads a new build at runtime. The old build stays in memory;
   `Plugin::save_state` and `restore_state` move the state across. Not for production servers.
 - **Crash safety:** a crash inside a plugin's code (a fatal signal or a watchdog kill) is
   logged with the plugin's name and written to `plugins/.crashed`. The server always starts
@@ -135,12 +135,12 @@ is enabled at its first start and can be turned off with `/datapack disable "plu
 ## Paper and Spigot plugins
 
 Bukkit, Spigot and Paper plugins (`plugins/*.jar` with a `plugin.yml` or `paper-plugin.yml`) run
-on the [Open Bukkit Layer](https://github.com/hthoene/open-bukkit-layer): an ordinary
+on the [Open Bukkit Layer](https://github.com/seawye/hybrid-bukkit-layer): an ordinary
 native plugin (`plugins/openbukkit/`) that hosts a Java virtual machine. Put the jars into
 `plugins/` and start the server:
 
 1. At startup the server finds the jars. If the layer is not installed it takes the layer
-   release pinned for this Soulshale version (`crates/soulshale-plugin-bridge/openbukkit.txt`):
+   release pinned for this Hybrid version (`crates/hybrid-plugin-bridge/openbukkit.txt`):
    `plugins/openbukkit-<version>-<target>.tar.gz` if it lies there, else a download from
    the layer's GitHub releases into `plugins/.cache/`. The archive must match the pinned
    SHA-256; it is unpacked into `plugins/openbukkit/` (the layer's `config.toml` and downloaded
@@ -155,16 +155,16 @@ native plugin (`plugins/openbukkit/`) that hosts a Java virtual machine. Put the
    that is replaced the same way at startup (unless `jvm.java-home` is set); a Java of your own
    (`JAVA_HOME`, `java` on the `PATH`, `jvm.java-home`) at least as new as the layer's Java
    release is used as it is. The layer names that release once, as `java` in its `plugin.toml`;
-   the pin of the layer (`crates/soulshale-plugin-bridge/openbukkit.txt`, line `java`) carries it, and
+   the pin of the layer (`crates/hybrid-plugin-bridge/openbukkit.txt`, line `java`) carries it, and
    the server jar reads it from there too.
-   The release and its SHA-256 per platform are pinned for this Soulshale version
-   (`crates/soulshale-plugin-bridge/java-runtime.txt`, written by `scripts/java-runtime-pin.py`); an
+   The release and its SHA-256 per platform are pinned for this Hybrid version
+   (`crates/hybrid-plugin-bridge/java-runtime.txt`, written by `scripts/java-runtime-pin.py`); an
    archive with another hash is not unpacked. The downloads run one after another and the unpacking beside them: the runtime
    unpacks while the layer downloads, and Minecraft's data downloads while the plugins load.
    The log shows each download's size and, for long ones, its progress every few seconds.
 3. The layer loads with the other plugins and loads the jars.
 
-An installed layer that is older than the release pinned for this Soulshale version is
+An installed layer that is older than the release pinned for this Hybrid version is
 replaced by that release at startup, the same way (archive checked by SHA-256; the Java runtime
 in `plugins/openbukkit/runtime/`, the layer's `config.toml`, downloaded libraries and the plugins'
 own data stay). The log says from which version to which. `plugins.openbukkit.auto-update = false`
@@ -182,13 +182,13 @@ label). The layer then starts only when every Bukkit jar in `plugins/` has a lis
 names each other jar with its hash. The check runs at startup.
 
 The static Linux builds (release archives, the release's single Linux program, Docker image)
-cannot load libraries. They start `soulshale-gnu`, the same commit linked against glibc 2.28, in
+cannot load libraries. They start `hybrid-gnu`, the same commit linked against glibc 2.28, in
 their place when `plugins/` holds packages or Bukkit jars (`plugins.runtime`: `auto`, `gnu` or
-`static`). The archives and the image ship it next to `soulshale`. The single program
-(`soulshale-<version>-mc<mc>-linux-<arch>`) downloads it on the first start with plugins: the file
-`soulshale-<version>-mc<mc>-linux-<arch>-gnu` of exactly its own release, checked against the
-release's `SHA256SUMS`, saved next to it as `soulshale-gnu`. Both must come from the same build
-(checked with `soulshale version`); another build there is replaced the same way. If that is not
+`static`). The archives and the image ship it next to `hybrid`. The single program
+(`hybrid-<version>-mc<mc>-linux-<arch>`) downloads it on the first start with plugins: the file
+`hybrid-<version>-mc<mc>-linux-<arch>-gnu` of exactly its own release, checked against the
+release's `SHA256SUMS`, saved next to it as `hybrid-gnu`. Both must come from the same build
+(checked with `hybrid version`); another build there is replaced the same way. If that is not
 possible (no internet access, a build of your own), the server does not start and the error names
 the file to download and where to put it; it never runs on without the plugins. Only
 `plugins.runtime = "static"` starts without them.
@@ -201,17 +201,17 @@ reachable from their clients: open it in the firewall and, in Docker, publish it
 example `-p 24454:24454/udp`).
 
 - Simple Voice Chat: UDP port `24454` by default (`port` in
-  `plugins/voicechat/voicechat-server.properties`). Soulshale's own native plugin for the same
+  `plugins/voicechat/voicechat-server.properties`). Hybrid's own native plugin for the same
   mod is the [voice chat plugin](voice.md); use one of them, not both.
 - Plasmo Voice: by default the UDP port with the same number as the server's port.
 
 ### Reloading Paper and Spigot plugins
 
-`/soulshale plugins reload` (console or operators of level 4) loads all Paper/Spigot plugins anew
+`/hybrid plugins reload` (console or operators of level 4) loads all Paper/Spigot plugins anew
 while the server runs: players stay online, new and changed jars and their configs take
-effect, and the old plugins' classes leave memory. `/soulshale plugins` lists the plugins with
+effect, and the old plugins' classes leave memory. `/hybrid plugins` lists the plugins with
 their state; `enable`, `disable`, `reload` and `load` act on a single plugin. See
-[Soulshale commands](commands.md).
+[Hybrid commands](commands.md).
 
 ### Packet-level plugins (ViaVersion, PacketEvents)
 
@@ -223,16 +223,16 @@ Netty channel with Minecraft's pipeline in the layer, and each packet passes the
 once, through the packet tap of the plugin ABI. Without such a plugin nothing is tapped.
 
 The handlers see every packet in the server's own protocol version. Clients of older versions
-that Soulshale translates itself (`multiversion.versions`, 1.20 and newer) reach them as clients of
-the server's version, handshake included, so ViaVersion and its add-ons leave them to Soulshale.
-ViaBackwards and ViaRewind load and run, but clients older than Soulshale's own range cannot join
+that Hybrid translates itself (`multiversion.versions`, 1.20 and newer) reach them as clients of
+the server's version, handshake included, so ViaVersion and its add-ons leave them to Hybrid.
+ViaBackwards and ViaRewind load and run, but clients older than Hybrid's own range cannot join
 through them yet: when a plugin changes the protocol version of a client's handshake, the server
 keeps the client's real version and turns it away as usual.
 
 ## API versions
 
 The plugin API is stable at major version 1. The ABI as a whole (`PluginInfo`, `HostRoot`) and
-every interface (`soulshale.players`, `soulshale.entities`, ...) has its own `1.minor` version.
+every interface (`hybrid.players`, `hybrid.entities`, ...) has its own `1.minor` version.
 A minor version only appends: new functions at the end of a table, new fields at the end of a
 record, new constants and event kinds. Nothing within 1.x is removed, reordered or changes its
 meaning, so a plugin built against any 1.x keeps running on every later 1.x server. A plugin asks

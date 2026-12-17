@@ -1,6 +1,6 @@
 [package]
-name = "soulshale-example-packets"
-description = "Example Soulshale plugin: a packet listener that tags system messages."
+name = "hybrid-example-packets"
+description = "Example Hybrid plugin: a packet listener that tags system messages."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,7 +14,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-soulshale-plugin.workspace = true
+hybrid-plugin.workspace = true
 
 [lints]
 workspace = true

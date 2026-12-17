@@ -13,7 +13,7 @@ pub(super) struct Difference {
     pub(super) detail: String,
 }
 
-/// Every comparison of the runs `v` (Vanilla) and `s` (Soulshale).
+/// Every comparison of the runs `v` (Vanilla) and `s` (Hybrid).
 pub(super) fn all(
     v: &Leg,
     s: &Leg,
@@ -90,7 +90,7 @@ fn packet_kinds(v: &Leg, s: &Leg, out: &mut Vec<Difference>) {
                 out.push(Difference {
                     key: format!("{state}: missing {name}"),
                     detail: format!(
-                        "Vanilla sent it, Soulshale never (per step: {})",
+                        "Vanilla sent it, Hybrid never (per step: {})",
                         steps(by_step)
                     ),
                 });
@@ -104,7 +104,7 @@ fn packet_kinds(v: &Leg, s: &Leg, out: &mut Vec<Difference>) {
                 out.push(Difference {
                     key: format!("{state}: extra {name}"),
                     detail: format!(
-                        "Soulshale sent it, Vanilla never (per step: {})",
+                        "Hybrid sent it, Vanilla never (per step: {})",
                         steps(by_step)
                     ),
                 });
@@ -118,7 +118,7 @@ fn packet_kinds(v: &Leg, s: &Leg, out: &mut Vec<Difference>) {
                 out.push(Difference {
                     key: format!("play: count {name}"),
                     detail: format!(
-                        "Vanilla {n} ({}), Soulshale {m} ({})",
+                        "Vanilla {n} ({}), Hybrid {m} ({})",
                         steps(theirs),
                         steps(by_step)
                     ),
@@ -152,7 +152,7 @@ fn configuration_order(v: &Leg, s: &Leg, out: &mut Vec<Difference>) {
     if ca != cb {
         out.push(Difference {
             key: "configuration: order".to_owned(),
-            detail: format!("Vanilla: {}\nSoulshale: {}", ca.join(", "), cb.join(", ")),
+            detail: format!("Vanilla: {}\nHybrid: {}", ca.join(", "), cb.join(", ")),
         });
     }
 }
@@ -171,8 +171,8 @@ type Registries = BTreeMap<String, Vec<(String, Option<String>)>>;
 
 /// SNBT-like text of a tag with every compound's keys sorted and numbers without their type:
 /// the game's codecs read every numeric tag as any number, so `0.1f` and `0.1d` are the same.
-fn canonical(t: &soulshale_nbt::Tag) -> String {
-    use soulshale_nbt::Tag;
+fn canonical(t: &hybrid_nbt::Tag) -> String {
+    use hybrid_nbt::Tag;
     match t {
         Tag::Byte(v) => v.to_string(),
         Tag::Short(v) => v.to_string(),
@@ -203,7 +203,7 @@ fn read_registries(l: &Leg) -> Registries {
     let mut out = Registries::new();
     for body in bodies(l, "minecraft:registry_data") {
         let mut r = body;
-        let mut budget = soulshale_nbt::Budget::new(1 << 26, 512);
+        let mut budget = hybrid_nbt::Budget::new(1 << 26, 512);
         // 1.20.5 and later: one registry per packet. 1.20.2 to 1.20.4: one compound of all.
         if let Some(registry) = string(&mut r).filter(|s| s.contains(':')) {
             let Some(n) = varint(&mut r) else { continue };
@@ -217,7 +217,7 @@ fn read_registries(l: &Leg) -> Registries {
                 let data = if has == 0 {
                     None
                 } else {
-                    soulshale_nbt::read::read_network(&mut r, &mut budget)
+                    hybrid_nbt::read::read_network(&mut r, &mut budget)
                         .ok()
                         .flatten()
                         .map(|t| canonical(&t))
@@ -227,8 +227,8 @@ fn read_registries(l: &Leg) -> Registries {
             out.insert(registry, entries);
         } else {
             let mut r = body;
-            if let Ok(Some(soulshale_nbt::Tag::Compound(all))) =
-                soulshale_nbt::read::read_network(&mut r, &mut budget)
+            if let Ok(Some(hybrid_nbt::Tag::Compound(all))) =
+                hybrid_nbt::read::read_network(&mut r, &mut budget)
             {
                 legacy_registries(&all, &mut out);
             }
@@ -238,20 +238,20 @@ fn read_registries(l: &Leg) -> Registries {
 }
 
 /// The registries of 1.20.2 to 1.20.4: `{<registry>: {type, value: [{name, id, element}]}}`.
-fn legacy_registries(all: &soulshale_nbt::Compound, out: &mut Registries) {
+fn legacy_registries(all: &hybrid_nbt::Compound, out: &mut Registries) {
     for (registry, value) in all.iter() {
-        let soulshale_nbt::Tag::Compound(reg) = value else {
+        let hybrid_nbt::Tag::Compound(reg) = value else {
             continue;
         };
-        let Some(soulshale_nbt::Tag::List(list)) = reg.get("value") else {
+        let Some(hybrid_nbt::Tag::List(list)) = reg.get("value") else {
             continue;
         };
         let mut entries = Vec::new();
         for entry in &list.0 {
-            let soulshale_nbt::Tag::Compound(e) = entry else {
+            let hybrid_nbt::Tag::Compound(e) = entry else {
                 continue;
             };
-            if let (Some(soulshale_nbt::Tag::String(name)), Some(soulshale_nbt::Tag::Int(id))) =
+            if let (Some(hybrid_nbt::Tag::String(name)), Some(hybrid_nbt::Tag::Int(id))) =
                 (e.get("name"), e.get("id"))
             {
                 entries.push((*id, name.clone(), e.get("element").map(canonical)));
@@ -283,7 +283,7 @@ fn registries(v: &Leg, s: &Leg, out: &mut Vec<Difference>) {
             out.push(Difference {
                 key: format!("configuration: registry {registry} entries"),
                 detail: format!(
-                    "only Vanilla: {}\nonly Soulshale: {}",
+                    "only Vanilla: {}\nonly Hybrid: {}",
                     sample(&missing),
                     sample(&extra)
                 ),
@@ -303,7 +303,7 @@ fn registries(v: &Leg, s: &Leg, out: &mut Vec<Difference>) {
                 key: format!("configuration: registry {registry} data"),
                 detail: format!(
                     "entries whose data differs (or is sent by one side only): {}\n\
-                     {first} on Vanilla: {}\n{first} on Soulshale: {}",
+                     {first} on Vanilla: {}\n{first} on Hybrid: {}",
                     sample(&data),
                     show(ea.get(*first)),
                     show(eb.get(*first))
@@ -402,7 +402,7 @@ fn tags(
         for tag in tb.keys().filter(|k| !ta.contains_key(*k)) {
             let kind = match now {
                 Some(n) if !n.contains_key(tag) => "tags the current version lacks",
-                _ => "tags only Soulshale sent",
+                _ => "tags only Hybrid sent",
             };
             found.entry(kind).or_default().push(tag.clone());
         }
@@ -419,7 +419,7 @@ fn tags(
             }
             for m in sb.difference(va) {
                 let kind = match now {
-                    None => "members only Soulshale sent",
+                    None => "members only Hybrid sent",
                     Some(_) if in_now(m) => "members the current version added",
                     Some(_) => "members the current version lacks",
                 };
@@ -460,13 +460,13 @@ fn string_lists(v: &Leg, s: &Leg, out: &mut Vec<Difference>) {
         if a != b {
             out.push(Difference {
                 key: key.to_owned(),
-                detail: format!("Vanilla: {a:?}\nSoulshale: {b:?}"),
+                detail: format!("Vanilla: {a:?}\nHybrid: {b:?}"),
             });
         }
     }
 }
 
-/// Steps that passed against Vanilla and failed against Soulshale.
+/// Steps that passed against Vanilla and failed against Hybrid.
 fn steps(v: &Leg, s: &Leg, out: &mut Vec<Difference>) {
     for (step, r) in &s.result.steps {
         let vanilla_ok = v.result.steps.iter().any(|(n, x)| n == step && x.is_ok());
@@ -500,7 +500,7 @@ fn normalize(line: &str) -> String {
     s
 }
 
-/// Client warnings and errors only the Soulshale run has, and what the layer dropped.
+/// Client warnings and errors only the Hybrid run has, and what the layer dropped.
 fn logs(v: &Leg, s: &Leg, out: &mut Vec<Difference>) {
     let lines = |l: &Leg| -> BTreeSet<String> {
         l.result
@@ -514,7 +514,7 @@ fn logs(v: &Leg, s: &Leg, out: &mut Vec<Difference>) {
     for line in b.difference(&a) {
         out.push(Difference {
             key: format!("client log: {line}"),
-            detail: "only against Soulshale".to_owned(),
+            detail: "only against Hybrid".to_owned(),
         });
     }
     let dropped: BTreeSet<String> = s

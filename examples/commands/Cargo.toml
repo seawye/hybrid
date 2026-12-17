@@ -1,6 +1,6 @@
 [package]
-name = "soulshale-example-commands"
-description = "Example Soulshale plugin: a command tree with arguments, suggestions and permissions."
+name = "hybrid-example-commands"
+description = "Example Hybrid plugin: a command tree with arguments, suggestions and permissions."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,7 +14,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-soulshale-plugin.workspace = true
+hybrid-plugin.workspace = true
 
 [lints]
 workspace = true

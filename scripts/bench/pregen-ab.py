@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Pre-generation run of one Soulshale build for `cargo xtask ab -- pregen` (runs on the A/B machine).
+"""Pre-generation run of one Hybrid build for `cargo xtask ab -- pregen` (runs on the A/B machine).
 
 usage: pregen-ab.py <server dir> <cpus|auto> <workers,...> <radius,...>
 
-<server dir> holds the `soulshale` binary. Each run: fresh world (fixed seed), the server pinned
+<server dir> holds the `hybrid` binary. Each run: fresh world (fixed seed), the server pinned
 to <cpus> (auto: one thread of each of the first five physical cores of this machine's cpuset),
 a warm-up area (radius 512 blocks around 0,0), then the measured area (square, radius R blocks
 around 1000000,1000000). One JSON line per worker count and radius: chunks/s, CPU ms per chunk
@@ -71,7 +71,7 @@ def rss_peak_mib(pid):
 
 
 def setup(folder):
-    for d in ("world", "logs", "soulshale-pregen.json"):
+    for d in ("world", "logs", "hybrid-pregen.json"):
         p = os.path.join(folder, d)
         if os.path.isdir(p):
             shutil.rmtree(p)
@@ -86,9 +86,9 @@ def setup(folder):
 
 def run(folder, cpus, threads, radius):
     setup(folder)
-    env = dict(os.environ, SOULSHALE_EULA="true", SOULSHALE_COLOR="never",
-               SOULSHALE_PERFORMANCE__THREADS__COMPUTE=str(threads))
-    p = subprocess.Popen(["taskset", "-c", cpus, "./soulshale"], cwd=folder, env=env,
+    env = dict(os.environ, HYBRID_EULA="true", HYBRID_COLOR="never",
+               HYBRID_PERFORMANCE__THREADS__COMPUTE=str(threads))
+    p = subprocess.Popen(["taskset", "-c", cpus, "./hybrid"], cwd=folder, env=env,
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          text=True, bufsize=1)
     lines = queue.Queue()
@@ -124,7 +124,7 @@ def run(folder, cpus, threads, radius):
     for name, (x, z, r) in (("warmup", (0, 0, 512)), ("measured", (1000000, 1000000, radius))):
         c0 = cpu_s(p.pid)
         s = time.monotonic()
-        for c in (f"soulshale pregen start center {x} {z} radius {r} shape square", "soulshale pregen confirm"):
+        for c in (f"hybrid pregen start center {x} {z} radius {r} shape square", "hybrid pregen confirm"):
             p.stdin.write(c + "\n")
             p.stdin.flush()
             time.sleep(0.2)

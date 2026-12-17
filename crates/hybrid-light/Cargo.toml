@@ -1,0 +1,32 @@
+[package]
+name = "hybrid-light"
+description = "Built-in light engine."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = false
+
+[dependencies]
+hybrid-base.workspace = true
+hybrid-chunk.workspace = true
+hybrid-data.workspace = true
+
+[dev-dependencies]
+microbench.workspace = true
+# Reads Vanilla worlds and the light goldens.
+serde_json.workspace = true
+hybrid-nbt.workspace = true
+hybrid-storage.workspace = true
+# The chunk runtime, for light across generation steps.
+hybrid-world.workspace = true
+
+[[bench]]
+name = "light"
+harness = false
+
+[lints]
+workspace = true

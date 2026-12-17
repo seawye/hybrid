@@ -1,0 +1,21 @@
+[package]
+name = "hybrid-web"
+description = "The Hybrid web shell: the server in a browser tab (wasm32-wasip1-threads with its JavaScript host)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+homepage.workspace = true
+
+[dependencies]
+log.workspace = true
+serde_json.workspace = true
+hybrid-config.workspace = true
+hybrid-platform = { workspace = true, features = ["browser"] }
+hybrid-server.workspace = true
+
+[lints]
+workspace = true

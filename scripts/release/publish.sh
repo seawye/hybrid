@@ -19,7 +19,7 @@
 set -euo pipefail
 
 : "${VERSION:?set VERSION, e.g. 0.1.0-beta.8}"
-REPO="${REPO:-hthoene/soulshale}"
+REPO="${REPO:-seawye/hybrid}"
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 step() { printf '\n== %s\n' "$*"; }
 fail() { echo "error: $*" >&2; exit 1; }
@@ -81,7 +81,7 @@ else
             || fail "main is not an ancestor of dev; cannot fast-forward"
         git -C "$root" push origin "$dev:refs/heads/main"
     fi
-    git -C "$root" tag -a "$TAG" -m "Soulshale $VERSION (Minecraft $MC)" "$dev"
+    git -C "$root" tag -a "$TAG" -m "Hybrid $VERSION (Minecraft $MC)" "$dev"
     git -C "$root" push origin "refs/tags/$TAG"
 fi
 
@@ -96,7 +96,7 @@ done
 [[ -n "$run" ]] || fail "no release workflow run for $TAG on $target"
 gh run watch -R "$REPO" "$run" --interval 15 --exit-status >/dev/null \
     || fail "release workflow run $run failed: gh run view -R $REPO $run --log-failed"
-name="soulshale-${VERSION}-mc${MC}"
+name="hybrid-${VERSION}-mc${MC}"
 assets="$(gh release view "$TAG" -R "$REPO" --json assets -q '.assets[].name')"
 for f in "$name-linux-x86_64" "$name-linux-x86_64-gnu" "$name-linux-aarch64-gnu" "$name-windows-x86_64.exe" "$name-macos-aarch64" \
     "$name-linux-i686" "$name-linux-i686.tar.xz" "$name-windows-i686.exe" "$name-windows-i686.zip" \

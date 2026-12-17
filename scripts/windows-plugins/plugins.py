@@ -27,7 +27,7 @@ JARS = {
 folder = pathlib.Path(sys.argv[1])
 folder.mkdir(parents=True, exist_ok=True)
 for name, (url, sha) in JARS.items():
-    request = urllib.request.Request(url, headers={"User-Agent": "soulshale-ci"})
+    request = urllib.request.Request(url, headers={"User-Agent": "hybrid-ci"})
     data = urllib.request.urlopen(request, timeout=120).read()
     got = hashlib.sha256(data).hexdigest()
     if got != sha:

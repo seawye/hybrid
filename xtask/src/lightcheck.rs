@@ -1,7 +1,7 @@
 //! `cargo xtask light-check`: the guard that generated light depends only on the blocks. Each run
 //! pregenerates a fresh Anvil world with a release-fast server (fixed seed, a square of
 //! `--radius` blocks around 1000000, 1000000, `--workers` compute threads), stops the server and
-//! runs `stored_world_light` (soulshale-light) on it: every chunk of the area but the outer ring
+//! runs `stored_world_light` (hybrid-light) on it: every chunk of the area but the outer ring
 //! is lit again from its stored blocks and compared cell by cell with its stored light. Light
 //! steps, light updates and feature writes into neighbours interleave differently in every run,
 //! hence several runs. Fails when a chunk differs in any run. World and log of the last run in
@@ -79,7 +79,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
     let binary = a.binary.clone().unwrap_or_else(|| {
         crate::target_dir(root)
             .join("release-fast")
-            .join("soulshale")
+            .join("hybrid")
     });
     let out = crate::target_dir(root).join("light-check");
     // The compared chunks: the pregenerated square without its outer ring.
@@ -98,7 +98,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
             return std::fs::write(
                 path,
                 format!(
-                    "SOULSHALE_STORED_LIGHT_WORLD={}\nSOULSHALE_STORED_LIGHT_AREA={area}\n",
+                    "HYBRID_STORED_LIGHT_WORLD={}\nHYBRID_STORED_LIGHT_AREA={area}\n",
                     world.display()
                 ),
             )
@@ -133,15 +133,15 @@ fn pregen(binary: &Path, dir: &Path, a: &Args) -> Result<String> {
     let mut cmd = Command::new(binary);
     clean_env(&mut cmd);
     cmd.current_dir(dir)
-        .env("SOULSHALE_EULA", "true")
-        .env("SOULSHALE_COLOR", "never")
-        .env("SOULSHALE_SERVER_IP", "127.0.0.1")
-        .env("SOULSHALE_SERVER_PORT", free_port()?.to_string())
-        .env("SOULSHALE_ONLINE_MODE", "false")
-        .env("SOULSHALE_LEVEL_SEED", SEED)
-        .env("SOULSHALE_STORAGE__WORLD_FORMAT", "anvil")
+        .env("HYBRID_EULA", "true")
+        .env("HYBRID_COLOR", "never")
+        .env("HYBRID_SERVER_IP", "127.0.0.1")
+        .env("HYBRID_SERVER_PORT", free_port()?.to_string())
+        .env("HYBRID_ONLINE_MODE", "false")
+        .env("HYBRID_LEVEL_SEED", SEED)
+        .env("HYBRID_STORAGE__WORLD_FORMAT", "anvil")
         .env(
-            "SOULSHALE_PERFORMANCE__THREADS__COMPUTE",
+            "HYBRID_PERFORMANCE__THREADS__COMPUTE",
             a.workers.to_string(),
         )
         .stdin(Stdio::piped())
@@ -156,10 +156,10 @@ fn pregen(binary: &Path, dir: &Path, a: &Args) -> Result<String> {
         server.wait_for("Done (", START_LIMIT)?;
         for line in [
             format!(
-                "soulshale pregen start center {CENTER} {CENTER} radius {} shape square",
+                "hybrid pregen start center {CENTER} {CENTER} radius {} shape square",
                 a.radius
             ),
-            "soulshale pregen confirm".to_owned(),
+            "hybrid pregen confirm".to_owned(),
         ] {
             writeln!(console, "{line}").map_err(|e| format!("server console: {e}"))?;
             server.pause(Duration::from_millis(200));
@@ -207,11 +207,11 @@ fn check(root: &Path, world: &Path, area: &str) -> Result<(bool, String)> {
     let output = Command::new(&cargo)
         .current_dir(root)
         .args(["test", "--profile", "release-fast", "--locked"])
-        .args(["-p", "soulshale-light", "--test", "stored_world_light"])
+        .args(["-p", "hybrid-light", "--test", "stored_world_light"])
         .args(["--", "--ignored", "--nocapture"])
-        .env("SOULSHALE_STORED_LIGHT_WORLD", world)
-        .env("SOULSHALE_STORED_LIGHT_AREA", area)
-        .env("SOULSHALE_LIGHT_VERBOSE", "20")
+        .env("HYBRID_STORED_LIGHT_WORLD", world)
+        .env("HYBRID_STORED_LIGHT_AREA", area)
+        .env("HYBRID_LIGHT_VERBOSE", "20")
         .stderr(Stdio::inherit())
         .output()
         .map_err(|e| format!("cargo test: {e}"))?;

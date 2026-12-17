@@ -1,0 +1,47 @@
+[package]
+name = "hybrid-test"
+description = "Test harness: headless world builder, scenario runner, trace format, golden storage and in-memory clients."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = false
+
+[dependencies]
+hybrid-gamedata.workspace = true
+hybrid-item.workspace = true
+hybrid-block.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+toml.workspace = true
+hybrid-base.workspace = true
+hybrid-chunk.workspace = true
+hybrid-config.workspace = true
+hybrid-data.workspace = true
+hybrid-datapack.workspace = true
+hybrid-game = { workspace = true, features = ["test-support"] }
+hybrid-light.workspace = true
+hybrid-nbt.workspace = true
+hybrid-protocol.workspace = true
+hybrid-server = { workspace = true, features = ["test-support"] }
+hybrid-storage.workspace = true
+hybrid-world.workspace = true
+hybrid-worldgen.workspace = true
+zstd.workspace = true
+
+[dev-dependencies]
+microbench.workspace = true
+mimalloc = { version = "0.1", default-features = false }
+tokio.workspace = true
+
+[[bench]]
+name = "tick"
+harness = false
+
+[lints]
+workspace = true

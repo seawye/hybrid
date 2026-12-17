@@ -1,6 +1,6 @@
 [package]
-name = "soulshale-example-protect"
-description = "Example Soulshale plugin: protected regions through block and entity events."
+name = "hybrid-example-protect"
+description = "Example Hybrid plugin: protected regions through block and entity events."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,7 +14,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-soulshale-plugin.workspace = true
+hybrid-plugin.workspace = true
 
 [lints]
 workspace = true

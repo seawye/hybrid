@@ -1,5 +1,0 @@
-# What the plugin host answers UNSUPPORTED without a game server and its settings
-# (tests/host_conformance.rs): the server's packet protocol and its Vanilla server jar.
-soulshale.network.protocol_version
-soulshale.network.subscribe_transactions
-soulshale.hosting.vanilla_server_jar

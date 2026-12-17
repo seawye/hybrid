@@ -7,11 +7,11 @@ set -euo pipefail
 image=${1:?image} kind=${2:?server or proxy}
 case $kind in
     server)
-        bin=/soulshale
+        bin=/hybrid
         files="LICENSE NOTICE THIRD-PARTY-LICENSES THIRD-PARTY-IMAGE.txt debian/libc6/copyright debian/libgcc-s1/copyright"
         ;;
     proxy)
-        bin=/soulshale-proxy
+        bin=/hybrid-proxy
         files="LICENSE NOTICE THIRD-PARTY-LICENSES THIRD-PARTY-IMAGE.txt"
         ;;
     *) echo "usage: $0 <image> server|proxy" >&2; exit 2 ;;
@@ -26,8 +26,8 @@ docker rm "$id" > /dev/null
 for file in $files; do
     test -s "$work/licenses/$file" || { echo "::error::/licenses/$file missing"; exit 1; }
 done
-head -n 1 "$work/licenses/THIRD-PARTY-LICENSES" | grep -qx 'Third-party software in Soulshale'
+head -n 1 "$work/licenses/THIRD-PARTY-LICENSES" | grep -qx 'Third-party software in Hybrid'
 if [ "$kind" = server ]; then
-    docker run --rm --entrypoint /soulshale "$image" license --third-party > "$work/embedded.txt"
+    docker run --rm --entrypoint /hybrid "$image" license --third-party > "$work/embedded.txt"
     cmp "$work/embedded.txt" "$work/licenses/THIRD-PARTY-LICENSES"
 fi

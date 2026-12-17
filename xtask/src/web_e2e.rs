@@ -1,5 +1,5 @@
 //! `cargo xtask web --e2e <relay binary> [--chrome <chrome>]`: the browser end-to-end test of
-//! the web runtime. A local relay (`soulshale-relay`, its browser gateway on, a self-signed
+//! the web runtime. A local relay (`hybrid-relay`, its browser gateway on, a self-signed
 //! certificate) runs in a temporary folder; a headless Chrome/Chromium opens
 //! `test/e2e.html`, which starts a server through the runtime API with its tunnel on that
 //! relay and reports the tunnel address; a bot (`tools/loadbot`) then joins that address
@@ -39,7 +39,7 @@ pub fn run(root: &Path, out: &Path, relay: &Path, chrome: Option<&str>) -> Resul
     std::fs::create_dir_all(&test).map_err(|e| format!("{}: {e}", test.display()))?;
     for name in ["e2e.html", "e2e-browser.js"] {
         copy(
-            &root.join("crates/soulshale-web/web/test").join(name),
+            &root.join("crates/hybrid-web/web/test").join(name),
             &test.join(name),
         )?;
     }

@@ -1,6 +1,6 @@
-Third-party software in the Soulshale proxy Docker image
+Third-party software in the Hybrid proxy Docker image
 ========================================================
 
-The image holds only the static proxy binary /soulshale-proxy. The third-party software built
+The image holds only the static proxy binary /hybrid-proxy. The third-party software built
 into it and its licences are listed in THIRD-PARTY-LICENSES in this folder. The image has no
 other programs or libraries.

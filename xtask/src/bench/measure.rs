@@ -36,10 +36,10 @@ fn measure_once(ctx: &mut Ctx, scenario: &Scenario, server: &str) -> Value {
     if result["status"].is_null() {
         result["status"] = json!("ok");
     }
-    // Soulshale's rule profile, checked at every start (`start`): the gate compares a profile
+    // Hybrid's rule profile, checked at every start (`start`): the gate compares a profile
     // variant only with a published result that was checked the same way.
     if result["status"] == "ok"
-        && let Ok((Target::Soulshale, Some(profile))) = target_of(server)
+        && let Ok((Target::Hybrid, Some(profile))) = target_of(server)
     {
         result["profile"] = json!(profile);
     }
@@ -66,8 +66,8 @@ fn measure_once(ctx: &mut Ctx, scenario: &Scenario, server: &str) -> Value {
     // Never leave a benchmark instance running.
     if let Ok((target, _)) = target_of(server) {
         let _ = bench_cmd(&ctx.host, &["stop", target.name()]);
-        if matches!(target, Target::Velocity | Target::SoulshaleProxy) {
-            let _ = bench_cmd(&ctx.host, &["stop", "soulshale"]);
+        if matches!(target, Target::Velocity | Target::HybridProxy) {
+            let _ = bench_cmd(&ctx.host, &["stop", "hybrid"]);
         }
     }
     result
@@ -226,7 +226,7 @@ pub(super) fn prepare(ctx: &Ctx, scenarios: &[&Scenario], deploy: bool) -> Resul
         "loadbot",
     ];
     if deploy {
-        build.extend(["-p", "soulshale", "-p", "soulshale-proxy"]);
+        build.extend(["-p", "hybrid", "-p", "hybrid-proxy"]);
     }
     crate::devenv::run(Command::new(&cargo).current_dir(ctx.root).args(&build))?;
     install(&ctx.host, "loadbot", &ctx.bin_dir.join("loadbot"))?;
@@ -237,7 +237,7 @@ pub(super) fn prepare(ctx: &Ctx, scenarios: &[&Scenario], deploy: bool) -> Resul
             "--profile",
             "release-fast",
             "-p",
-            "soulshale-server",
+            "hybrid-server",
             "--example",
             "chunk_bench",
         ]))?;
@@ -252,17 +252,17 @@ pub(super) fn prepare(ctx: &Ctx, scenarios: &[&Scenario], deploy: bool) -> Resul
     }
     install(
         &ctx.host,
-        "soulshale-proxy",
-        &ctx.bin_dir.join("soulshale-proxy"),
+        "hybrid-proxy",
+        &ctx.bin_dir.join("hybrid-proxy"),
     )?;
-    let binary = ctx.bin_dir.join("soulshale");
+    let binary = ctx.bin_dir.join("hybrid");
     let file = std::fs::File::open(&binary).map_err(|e| format!("{}: {e}", binary.display()))?;
     crate::devenv::run(
         Command::new("ssh")
-            .args([&ctx.host, "soulshale-deploy", "30901"])
+            .args([&ctx.host, "hybrid-deploy", "30901"])
             .stdin(Stdio::from(file)),
     )?;
-    bench_cmd(&ctx.host, &["stop", "soulshale"]).map(drop)
+    bench_cmd(&ctx.host, &["stop", "hybrid"]).map(drop)
 }
 
 fn run_one(ctx: &mut Ctx, scenario: &Scenario, server: &str) -> Result<Value> {
@@ -357,21 +357,21 @@ pub(super) fn reset(ctx: &mut Ctx, name: &str, limits: &str) -> Result<()> {
     Ok(())
 }
 
-/// `soulshale-bench start`; for Soulshale also checks that the server runs the rule profile
+/// `hybrid-bench start`; for Hybrid also checks that the server runs the rule profile
 /// asked for: a run in another profile measures another configuration under this one's name
-/// (#656: `soulshale-paper` rows that ran the `vanilla` profile).
+/// (#656: `hybrid-paper` rows that ran the `vanilla` profile).
 fn start(host: &str, target: Target, profile: Option<&str>) -> Result<Value> {
     start_with(host, target, profile, &[])
 }
 
-/// [`start`] with environment variables for this start of Soulshale (`NAME=value`).
+/// [`start`] with environment variables for this start of Hybrid (`NAME=value`).
 pub(super) fn start_with(
     host: &str,
     target: Target,
     profile: Option<&str>,
     env: &[&str],
 ) -> Result<Value> {
-    if target == Target::Soulshale {
+    if target == Target::Hybrid {
         // A load test's rules drop-in sorts after the bench's profile drop-in and would win.
         crate::loadtest::clear_rules(host)?;
     }
@@ -382,21 +382,21 @@ pub(super) fn start_with(
         args.extend(env);
     }
     let started = bench_json(host, &args)?;
-    if let (Target::Soulshale, Some(want)) = (target, profile) {
+    if let (Target::Hybrid, Some(want)) = (target, profile) {
         let used = used_profile(host)?;
         if used != want {
             return Err(format!(
-                "soulshale was asked for the {want} profile but runs the {used} profile"
+                "hybrid was asked for the {want} profile but runs the {used} profile"
             ));
         }
     }
     Ok(started)
 }
 
-/// The rule profile the running soulshale@30901 logged at this start ("Using profile <name>",
+/// The rule profile the running hybrid@30901 logged at this start ("Using profile <name>",
 /// written before the port opens; a few retries in case the log line is still on its way).
 fn used_profile(host: &str) -> Result<String> {
-    const UNIT: &str = "soulshale@30901";
+    const UNIT: &str = "hybrid@30901";
     let script = format!(
         "journalctl -o cat _SYSTEMD_INVOCATION_ID=$(systemctl show -p InvocationID --value {UNIT}) \
          | grep -o -m1 'Using profile [a-z]*' || true"
@@ -414,18 +414,18 @@ fn used_profile(host: &str) -> Result<String> {
 }
 
 /// Fresh world, then start; records the version. With a proxy target the backend is
-/// Soulshale on 30901.
+/// Hybrid on 30901.
 pub(super) fn fresh_start(
     ctx: &mut Ctx,
     server: &str,
     target: Target,
     profile: Option<&str>,
 ) -> Result<Value> {
-    let proxy = matches!(target, Target::Velocity | Target::SoulshaleProxy);
+    let proxy = matches!(target, Target::Velocity | Target::HybridProxy);
     if proxy {
         let limits = ctx.profile.clone();
-        reset(ctx, "soulshale", &limits)?;
-        bench_json(&ctx.host, &["start", "soulshale", "vanilla"])?;
+        reset(ctx, "hybrid", &limits)?;
+        bench_json(&ctx.host, &["start", "hybrid", "vanilla"])?;
     }
     let limits = ctx.profile.clone();
     reset(ctx, target.name(), &limits)?;
@@ -550,7 +550,7 @@ fn players(
 ) -> Result<Value> {
     fresh_start(ctx, server, target, profile)?;
     if steps.iter().any(|s| fast_movement(s.1))
-        && !matches!(target, Target::Velocity | Target::SoulshaleProxy)
+        && !matches!(target, Target::Velocity | Target::HybridProxy)
     {
         // Fast flight is not a cheat here: no server teleports the bots back. A server
         // without the rule flies them anyway or rejects; the teleports column shows it.
@@ -685,7 +685,7 @@ fn compact_step(step: &Value, bot_cpus: Option<f64>) -> Value {
         "chunks_out_of_order_percent": pick(&["bots", "chunks_out_of_order_percent"]),
         "hop_ms_p50": pick(&["bots", "hop_ms_p50"]),
         "hop_ms_p95": pick(&["bots", "hop_ms_p95"]),
-        // Soulshale only: its chunk work for nothing in the step.
+        // Hybrid only: its chunk work for nothing in the step.
         "chunk_work": pick(&["server", "chunk_work"]),
         // Server CPU per chunk the bots received: steadier than wall time on a busy machine.
         "cpu_ms_per_chunk": match (step["server"]["cpu_percent"].as_f64(), step["bots"]["chunks_per_s"].as_f64()) {

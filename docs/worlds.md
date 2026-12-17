@@ -1,13 +1,13 @@
 # Worlds: formats, layouts, data packs, saving and backups
 
-Crate: `soulshale-storage`. All keys below are in `soulshale.toml`; their defaults and ranges
+Crate: `hybrid-storage`. All keys below are in `hybrid.toml`; their defaults and ranges
 are in the [configuration reference](configuration.md).
 
 ## Formats
 
 | Format | Files | Used for |
 |---|---|---|
-| Own format (`soulshale`) | `region/r.<x>.<z>.vwr` (also for `entities/` and `poi/`), marker `<level>/soulshale/format` | New worlds (`storage.world-format = "soulshale"`, the default). |
+| Own format (`hybrid`) | `region/r.<x>.<z>.vwr` (also for `entities/` and `poi/`), marker `<level>/hybrid/format` | New worlds (`storage.world-format = "hybrid"`, the default). |
 | Anvil (`anvil`) | `region/r.<x>.<z>.mca`, as Vanilla | Existing Vanilla, Paper and Spigot worlds; new worlds with `storage.world-format = "anvil"`. |
 
 `level.dat`, player data (`players/`) and the saved data in `data/` are Vanilla files in both
@@ -21,15 +21,15 @@ files in `players/`. A join waits for the store's answer and is refused when it 
 player, so nothing is ever saved over data that could not be read.
 
 Vanilla, Paper and Spigot cannot read the own format: an own-format world copied into them is
-generated anew. Use `soulshale export` (below) first. As a reminder, Soulshale keeps a short
-note, `<level>/README-SOULSHALE.txt`, in every own-format world (rewritten at startup only when
+generated anew. Use `hybrid export` (below) first. As a reminder, Hybrid keeps a short
+note, `<level>/README-HYBRID.txt`, in every own-format world (rewritten at startup only when
 its text changed) and removes it when the world is in the Anvil format. The other servers
 ignore it.
 
 Paper/Spigot plugins that read the region files themselves (Pl3xMap, BlueMap, squaremap,
 Dynmap's full render, Chunky's trim) find none in an own-format world; the server warns about
 them at startup. Use the Anvil format for such worlds (`storage.world-format = "anvil"` with
-`storage.convert-world = true`, or `soulshale convert --to anvil`).
+`storage.convert-world = true`, or `hybrid convert --to anvil`).
 
 The own format keeps Anvil's 32 × 32 chunk grid per file, so conversion is 1:1 per file. Its
 records are zstd-compressed (`storage.compression-level`), and every record carries a
@@ -41,10 +41,10 @@ the file as of its last completed save.
 
 | How | What |
 |---|---|
-| `soulshale convert [--to soulshale\|anvil]` | Converts a stopped world into the given format (default: `storage.world-format`). |
+| `hybrid convert [--to hybrid\|anvil]` | Converts a stopped world into the given format (default: `storage.world-format`). |
 | `storage.convert-world = true` | The same at startup, before the world loads. |
-| `soulshale export <folder> [--to anvil\|soulshale]` | Writes a copy of the world in the other format into `<folder>`: by default a Vanilla (Anvil) copy of an own-format world, with `--to soulshale` an own-format copy of an Anvil world. Every file is copied, every record verified; the world itself stays unchanged. |
-| `soulshale upgrade-world` | Rewrites every chunk of an own-format world that an older Minecraft version wrote (otherwise chunks are upgraded when they are saved). |
+| `hybrid export <folder> [--to anvil\|hybrid]` | Writes a copy of the world in the other format into `<folder>`: by default a Vanilla (Anvil) copy of an own-format world, with `--to hybrid` an own-format copy of an Anvil world. Every file is copied, every record verified; the world itself stays unchanged. |
+| `hybrid upgrade-world` | Rewrites every chunk of an own-format world that an older Minecraft version wrote (otherwise chunks are upgraded when they are saved). |
 
 A conversion never risks the original: the new files are written next to the old ones, read
 back and compared record by record before the switch. Then the originals are moved into
@@ -54,7 +54,7 @@ check fails, the world stays as it was and the server starts with it.
 Converting an Anvil world to the own format pays off: in a measurement on a Paper world of
 66,000 chunks, reading a chunk took 0.22 instead of 0.38 ms and saving it 0.08 instead of
 0.51 ms, 12–31 % less CPU per loaded chunk. A server that starts on an Anvil world while
-`storage.world-format = "soulshale"` says so in one log line with the command; it never converts
+`storage.world-format = "hybrid"` says so in one log line with the command; it never converts
 on its own.
 
 Paper does not mark the light it stores as complete (`isLightOn = 0`), so every chunk of a Paper
@@ -70,7 +70,7 @@ that stopped after every file was verified is finished at the next start. Dimens
 world's enabled data packs are converted and exported with the others; a world with dimension
 folders the server does not load (those of a removed data pack) is not converted. An [extra
 world](#extra-worlds) in a dimension folder (one with its own world settings) is not part of the
-default world: it is converted on its own when it loads, and `soulshale export` leaves it out
+default world: it is converted on its own when it loads, and `hybrid export` leaves it out
 like an extra world in a folder beside the default world.
 
 An own-format world written by an older Minecraft version is read by newer servers (block and
@@ -87,7 +87,7 @@ it would load: the log names the chunk, the world folder and the dimension, and 
 unloaded. It is never generated again and never saved, so its data on disk stays as it is.
 Players see a gap there, and new chunks right next to it are not generated. For both cases,
 stop the server, open the world once with the matching Vanilla server
-(`java -jar server.jar --forceUpgrade`), and start Soulshale again.
+(`java -jar server.jar --forceUpgrade`), and start Hybrid again.
 
 ## Worlds of older Minecraft versions
 
@@ -97,7 +97,7 @@ stop the server, open the world once with the matching Vanilla server
 | Minecraft 1.12 to 1.19 | The server upgrades the whole world once before it loads (below; `storage.upgrade-old-worlds`, on by default). With the switch off the world is refused and nothing is changed. |
 | Before 1.12 | Refused. Open the world once with the Vanilla server of this version (`java -jar server.jar --forceUpgrade`) and start again. |
 
-The upgrade of a 1.12–1.19 world does what Vanilla's `--forceUpgrade` does, in Soulshale and
+The upgrade of a 1.12–1.19 world does what Vanilla's `--forceUpgrade` does, in Hybrid and
 without Java: the 1.13 block changes, the new chunk format and height of 1.18, block entities,
 entities, items, signs, books, maps, animals and villagers, the Nether and the End, `level.dat`
 and the player data. It runs once, at the first start with the old world:
@@ -118,7 +118,7 @@ and the player data. It runs once, at the first start with the old world:
   upgrade those once with Vanilla `--forceUpgrade`.
 
 Every night, worlds of every version from 1.12 to 1.19 are upgraded once by Vanilla and once by
-Soulshale and compared block by block, with block entities, entities and their items. The switch
+Hybrid and compared block by block, with block entities, entities and their items. The switch
 is on by default because these comparisons are free of differences.
 
 ## Folder layouts
@@ -137,15 +137,15 @@ Vanilla, with the dimensions of `world_gen_settings.dat`) live in
 
 Players, `level.dat` and the world-wide saved data stay in `<level>/` in both layouts. A world
 found in the other layout is moved into the configured one once at startup, so a world can go
-between Soulshale and Paper or Spigot without manual moving (Anvil format, or after
-`soulshale export`).
+between Hybrid and Paper or Spigot without manual moving (Anvil format, or after
+`hybrid export`).
 
 ## Extra worlds
 
 Besides the default world (`level-name` with its Overworld, Nether and End) a server can run
 more independent worlds at once, like Multiverse on Paper. Each one is a single dimension. A new
 one is stored as Paper 26 stores the worlds it creates, as a dimension folder of the default
-world, so a server folder moves between Soulshale and Paper 26 as it is:
+world, so a server folder moves between Hybrid and Paper 26 as it is:
 
 | File in `<level>/dimensions/minecraft/<name>/` | What |
 |---|---|
@@ -153,7 +153,7 @@ world, so a server folder moves between Soulshale and Paper 26 as it is:
 | `data/minecraft/world_gen_settings.dat` | Its seed and generator (Vanilla's file; the dimension under the Vanilla key of its environment, as Paper reads it). |
 | `data/paper/level_overrides.dat` | Its spawn (Paper's file, also its game time, game mode and difficulty for Paper). |
 | `data/` | Its other saved data (raids, chunk tickets, ...). |
-| `level.dat` | Soulshale's: its name and its [stored generator choice](#world-generators); Paper and Vanilla ignore it. |
+| `level.dat` | Hybrid's: its name and its [stored generator choice](#world-generators); Paper and Vanilla ignore it. |
 | `session.lock` | Held while it is loaded. |
 
 `level.dat` and the world settings are written as soon as the world is created, so plugins that
@@ -162,7 +162,7 @@ save. Paper and Multiverse-Core look for a world's folder there (`World.getWorld
 folder); the default world's own dimensions, `level.dat` and `world_gen_settings.dat` stay as
 they are, and Vanilla does not see the extra world.
 
-A world saved in its own folder `<name>/` before (by an older Soulshale, Spigot or CraftBukkit:
+A world saved in its own folder `<name>/` before (by an older Hybrid, Spigot or CraftBukkit:
 `<name>/level.dat`, `<name>/data/minecraft/world_gen_settings.dat`, chunks in
 `<name>/dimensions/minecraft/<name>/`) stays there and loads from there; it is never moved. A
 folder `<level>/dimensions/minecraft/<name>/` that holds no world (empty, or leftovers without
@@ -178,7 +178,7 @@ Time, weather, game rules, difficulty and the player data are the server's, as V
 them between its dimensions: one player data file per player, as Bukkit keeps it. Without
 extra worlds nothing changes.
 
-Extra worlds are declared in `soulshale.toml` and loaded at startup (the first start in a Paper
+Extra worlds are declared in `hybrid.toml` and loaded at startup (the first start in a Paper
 or Spigot folder declares that server's worlds, see [Moving from Paper or Spigot](migration.md)):
 
 ```toml
@@ -235,11 +235,11 @@ generator = "bukkit:VoidGen"           # a Bukkit plugin's getDefaultWorldGenera
 - `generation.engine` is how the built-in generator computes: `exact` (Vanilla's terrain bit
   for bit) is the only engine so far.
 - The choice is **stored in the world** when it is first started (`level.dat`,
-  `Data.soulshale.generators.<dimension>`; Vanilla ignores it) and wins on every later start: a
+  `Data.hybrid.generators.<dimension>`; Vanilla ignores it) and wins on every later start: a
   changed configuration or profile never switches an existing world, the difference is logged.
   `generation.switch = true` takes the configured generator anyway; new chunks then come from
   the new one and do not fit at the border to the old chunks (steps, cut caves). A world from
-  Vanilla, Paper or an older Soulshale has no stored choice: it keeps the exact engine and takes
+  Vanilla, Paper or an older Hybrid has no stored choice: it keeps the exact engine and takes
   the configured generator (so an imported Bukkit world keeps its plugin generator).
 - `world_gen_settings.dat` of a world with a plugin generator keeps Vanilla's terrain, so
   Vanilla and other servers can open it.
@@ -264,7 +264,7 @@ Registry loading errors:
 
 - **At the start** the server then stops with `Failed to load datapacks, can't proceed with
   server load. You can either fix your datapacks or reset to vanilla with --safeMode`. Fix or
-  remove the pack, or start once with `soulshale run --safeMode`: only the Vanilla data pack (and
+  remove the pack, or start once with `hybrid run --safeMode`: only the Vanilla data pack (and
   the feature packs the world needs) is loaded. The other packs stay in the folder and are not
   disabled, so the next normal start or `/reload` enables them again.
 - **`/reload`**, `/datapack enable` and a plugin's `Bukkit.reloadData()` fail with "Reload
@@ -309,14 +309,14 @@ at the start) stops the start.
 
 Generating terrain is the most expensive work of a server: a world whose area is generated
 ahead of time loads it from disk when players explore, which is much faster.
-`/soulshale pregen start` generates every chunk of a square or circle around a center (or the
-whole world border), and `/soulshale pregen confirm` starts it after showing how many chunks it
+`/hybrid pregen start` generates every chunk of a square or circle around a center (or the
+whole world border), and `/hybrid pregen confirm` starts it after showing how many chunks it
 covers and how much disk space they take (see [Commands](commands.md)):
 
 ```text
-/soulshale pregen start minecraft:overworld spawn radius 5000 shape circle
-/soulshale pregen confirm
-/soulshale pregen status
+/hybrid pregen start minecraft:overworld spawn radius 5000 shape circle
+/hybrid pregen confirm
+/hybrid pregen status
 ```
 
 - The chunks are generated exactly as when players walk there (the same generator, structures,
@@ -341,10 +341,10 @@ covers and how much disk space they take (see [Commands](commands.md)):
 ## Trimming barely visited chunks
 
 Players who explore leave behind many chunks they only flew or rode past. The first-party
-plugin `soulshale-trim` (`/trim`) removes such chunks to save disk space; when someone comes
+plugin `hybrid-trim` (`/trim`) removes such chunks to save disk space; when someone comes
 back, they are generated again from the world seed, the same as before. It is not part of the
-server: put its package (`<release>-trim.soul` of a release) into `plugins/`. The plugin never
-touches a world file itself: it asks the server (plugin interface `soulshale.trim`), which
+server: put its package (`<release>-trim.hyb` of a release) into `plugins/`. The plugin never
+touches a world file itself: it asks the server (plugin interface `hybrid.trim`), which
 judges, stores and removes the chunks. A chunk is only removed when its stored data shows
 nothing of players:
 
@@ -393,9 +393,9 @@ trimmed: they may not generate removed chunks the same way again.
   (`backup.interval`, the plugin's `backup-first`).
 - The world must stay in its format between a trim and its undo.
 
-The settings are in `plugins/soulshale-trim/config.toml` (an environment variable
-`SOULSHALE_TRIM__<KEY>`, e.g. `SOULSHALE_TRIM__KEEP_DAYS`, wins over the file). A `[trim]`
-section of an older `soulshale.toml` moves there once at the start; undo stores of trims made
+The settings are in `plugins/hybrid-trim/config.toml` (an environment variable
+`HYBRID_TRIM__<KEY>`, e.g. `HYBRID_TRIM__KEEP_DAYS`, wins over the file). A `[trim]`
+section of an older `hybrid.toml` moves there once at the start; undo stores of trims made
 before stay usable.
 
 ## Backups
@@ -403,7 +403,7 @@ before stay usable.
 `backup.interval` (minutes, off by default) makes backups of the world in `backup.directory`
 while the server runs: the server saves, then a background thread reads the files, so ticks
 never wait. Region files are read while no chunk is written into them, so every chunk in a
-backup is complete. `/soulshale backup [<name>]` makes one at once; a backup with a name is
+backup is complete. `/hybrid backup [<name>]` makes one at once; a backup with a name is
 never deleted by `backup.keep`, which limits the number of the others (the oldest go first).
 
 **Formats** (`backup.format`):
@@ -419,25 +419,25 @@ never deleted by `backup.keep`, which limits the number of the others (the oldes
 - `"zip"`: one self-contained zip archive `<level>-<date>_<time>[-<name>].zip` per backup with
   every file, readable by any zip tool.
 
-`/soulshale backup list` shows each backup with the size of the world it holds; its hover shows
+`/hybrid backup list` shows each backup with the size of the world it holds; its hover shows
 what it added to the folder, and the header the size of the whole folder.
 
-**Restoring.** A running world is never overwritten. `/soulshale backup restore <backup>`
+**Restoring.** A running world is never overwritten. `/hybrid backup restore <backup>`
 (`latest`, a time stamp such as `2026-12-05_15-00-00`, or a backup's name) shows the folders it
 replaces and asks for a confirmation; once confirmed, the restore is applied at the next start
 (`restore-pending.txt` in the server folder), after the world is locked and before it is read:
 the folders are backed up first as the named backup `before-restore`, then emptied and filled
-from the backup. `/soulshale backup restore cancel` drops a scheduled restore. From the command
+from the backup. `/hybrid backup restore cancel` drops a scheduled restore. From the command
 line, with the server stopped:
 
 ```sh
-soulshale backup list
-soulshale backup restore latest                # in place; the worlds are kept as before-restore
-soulshale backup restore 2026-12-05_15-00-00 --to /srv/copy   # into a new folder
-soulshale backup export latest --to world.zip  # an incremental backup as one zip archive
+hybrid backup list
+hybrid backup restore latest                # in place; the worlds are kept as before-restore
+hybrid backup restore 2026-12-05_15-00-00 --to /srv/copy   # into a new folder
+hybrid backup export latest --to world.zip  # an incremental backup as one zip archive
 ```
 
-Restoring an incremental backup checks every file against its hash. `/soulshale backup export
+Restoring an incremental backup checks every file against its hash. `/hybrid backup export
 <backup>` writes the zip archive into `backup.directory/exports/` while the server runs.
 
 **Remote copies** (`backup.remote`): with an `endpoint`, each backup is uploaded in the
@@ -459,6 +459,6 @@ path-style = true                                    # MinIO needs it
 ```
 
 The keys come from `access-key` and `secret-key`, from the environment variables
-`SOULSHALE_BACKUP__REMOTE__ACCESS_KEY` and `SOULSHALE_BACKUP__REMOTE__SECRET_KEY`, or, when both are
+`HYBRID_BACKUP__REMOTE__ACCESS_KEY` and `HYBRID_BACKUP__REMOTE__SECRET_KEY`, or, when both are
 empty, from `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. They are never logged or shown.
-`/soulshale backup status` shows the remote and the last upload.
+`/hybrid backup status` shows the remote and the last upload.

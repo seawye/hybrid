@@ -1,130 +1,20 @@
-<p align="center">
-  <img src="docs/assets/logo.svg" width="112" alt="Soulshale logo">
-</p>
+# Hybrid
 
-<h1 align="center">Soulshale</h1>
+**High-performance Minecraft: Java Edition server written in Rust.**
 
-<p align="center">
-  <b>Vanilla Minecraft. Written in Rust.</b><br>
-  A Minecraft: Java Edition server that aims to play exactly like Vanilla, while being fast and light on memory.
-</p>
+Hybrid is a fast, memory-efficient, multithreaded Minecraft server built in Rust with native Paper/Spigot plugin support via the Hybrid Bukkit Layer (`seawye/hybrid-bukkit-layer`).
 
-<p align="center">
-  <a href="https://github.com/hthoene/soulshale/releases"><img src="https://img.shields.io/github/v/release/hthoene/soulshale?include_prereleases&label=release" alt="Release"></a>
-  <a href="https://hub.docker.com/r/thoenehannes/soulshale"><img src="https://img.shields.io/docker/v/thoenehannes/soulshale/beta?label=docker" alt="Docker"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache 2.0"></a>
-  <img src="https://img.shields.io/badge/Minecraft-26.4-62b47a" alt="Minecraft 26.4">
-</p>
+## Features
 
-<p align="center">
-  <a href="https://soulshale.org">Website</a> ·
-  <a href="https://docs.soulshale.org">Documentation</a> ·
-  <a href="https://github.com/hthoene/soulshale/releases">Downloads</a> ·
-  <a href="https://discord.soulshale.org">Discord</a>
-</p>
+- **Minecraft 26.4** core with built-in Java Edition multi-version support (**1.21.8 – 26.4**, configurable in `hybrid.toml`).
+- **Universal Java-First architecture:** built for SMP, Vanilla+, RP, Survival, and Anarchy servers.
+- **Paper & Spigot plugins:** drop `.jar` plugins into `plugins/` (powered by `hybrid-bukkit-layer`).
+- **Native plugins:** stable C ABI (`hybrid-abi`) for Rust and C plugins.
+- **Built-in performance & admin tooling:** region threading, parallel dimension ticking, Anti-Xray, hopper sleep, overload shedding, `/hybrid` (`/hyb`), `/paper`, `/tps`, `/mspt`, pregen, trim, backups, block logging, and hot plugin reload.
+- **Runs everywhere:** Windows PC, Linux VDS/VPS, Docker, and Java-JAR hosting panels (`hybrid-*-linux-x86_64.jar`).
 
-> **Beta.** Soulshale `0.1.0-beta.34` is a beta. Back up your worlds and report problems in the
-> [issues](https://github.com/hthoene/soulshale/issues) or on [Discord](https://discord.soulshale.org).
+## Quick Start
 
-> **Built with AI.** Soulshale is developed with AI. How we use it and how we keep the quality up:
-> [Transparency regarding the use of AI](https://docs.soulshale.org/use-of-ai).
-
-## Why I'm building this
-
-My goal with Soulshale has been, from the very beginning of development, to create a clean, high-performance, and customizable structure that can be easily expanded upon with AI models. I don’t want the project to end up as AI slop, which is why I place a great deal of importance on its architecture. I want to keep Soulshale up to date, fix bugs, and maintain a strong foundation. Major changes can be made easily in plugins or forks—the code is built for that.
-
-— Hannes
-
-## Try it
-
-Join the public test server with Minecraft: Java Edition 26.4 (or any version from 1.20):
-
-```
-soulshale.org
-```
-
-The test server runs the newest development build, and its world is reset every Monday.
-
-Or get your own free Soulshale test server at [megapanel.cloud](https://megapanel.cloud).
-
-## What works
-
-- **Minecraft 26.4**, with Vanilla world generation, mobs, redstone, commands and survival.
-- **Older Java clients** from 1.20 to 26.2 can join.
-- **Bedrock players** can join (built in).
-- **Paper and Spigot plugins**: put the jars into `plugins/` (optional, still beta).
-  The [Open Bukkit Layer](https://github.com/hthoene/open-bukkit-layer) can also be used by other
-  servers; its interface is still being reworked for that, so expect changes.
-- **Native plugins** in Rust or C with a stable API.
-- **Vanilla, Paper and Spigot worlds** open as they are.
-- **Profiles**: `balanced` (default: faster than Vanilla without changes players notice) or `vanilla` for the most exact Vanilla behaviour.
-- **Windows, Linux, macOS, Docker and Pterodactyl.** No Java needed.
-
-## How light is it?
-
-| | Soulshale | Paper 26.3 |
-|---|---:|---:|
-| RAM at idle | **47 MiB** | 1366 MiB |
-| RAM with 100 players | **304 MiB** | 3003 MiB |
-| Start (existing world) | **0.5 s** | 13.6 s |
-
-All numbers, charts and how they were measured:
-[soulshale.org/benchmarks](https://soulshale.org/benchmarks).
-
-### Even on a Raspberry Pi Zero 2 W
-
-[![Soulshale on a Raspberry Pi Zero 2 W](https://img.youtube.com/vi/9KON9IM9CcQ/maxresdefault.jpg)](https://youtu.be/9KON9IM9CcQ)
-
-A test with Soulshale `0.1.0-beta.13` on a Raspberry Pi Zero 2 W (four 1 GHz cores, 512 MB RAM),
-Raspberry Pi OS Lite 64-bit, a SanDisk Ultra microSD card and the built-in WiFi. Friends joined
-from outside over the internet.
-
-- Started in about **5 seconds** with a new world, limited to 3 of the 4 cores.
-- About **155 MiB RAM** with one player.
-- **8–11 ms per tick** while playing (50 ms is the limit for 20 ticks per second).
-
-## Get started
-
-**Download** the program for your system from the
-[releases](https://github.com/hthoene/soulshale/releases), put it into its own folder and start it.
-On Linux take the `.tar.xz` archive (`tar -xf <file>`): it also holds `soulshale-gnu`, which loads
-the plugins. The single Linux program loads plugins only together with it; it downloads it from its
-own release on the first start with plugins.
-On the first start, accept the [Minecraft EULA](https://aka.ms/MinecraftEULA).
-
-**Linux and Raspberry Pi (64-bit, systemd), with autostart:**
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/hthoene/soulshale/main/scripts/install.sh | sudo sh
-```
-
-It installs the newest release into `/opt/soulshale` as a service; run it again to update. Read
-[the script](scripts/install.sh) first if you like; `sh install.sh --help` lists its options.
-
-**Docker:**
-
-```sh
-docker run -d -p 25565:25565 -v soulshale-data:/data -e SOULSHALE_EULA=true thoenehannes/soulshale
-```
-
-**Hosts that only start a jar:** upload `soulshale-<version>-mc<minecraft>-<os>-<arch>.jar` for the host's system (or `soulshale-<version>-mc<minecraft>.jar` for every system) from the release as the server jar ([details](docs/server-jar.md)).
-
-Installation, Pterodactyl, configuration and everything else:
-[docs.soulshale.org](https://docs.soulshale.org).
-
-## Contributing
-
-The project owner ([@hthoene](https://github.com/hthoene)) decides what goes into Soulshale and
-how it changes. Bug fixes are always welcome as pull requests. For features and other changes,
-open an issue and agree on them first; pull requests without that may be closed. Base pull
-requests on `dev`. See [CONTRIBUTING.md](CONTRIBUTING.md) and the
-[architecture guide](docs/architecture/README.md). Report security problems privately, see
-[SECURITY.md](SECURITY.md).
-
-## License
-
-Licensed under the [Apache License, Version 2.0](LICENSE); see
-[NOTICE](NOTICE).
-
-Soulshale is not an official Minecraft product and is not approved by or associated with Mojang
-or Microsoft. It contains no Minecraft code or assets.
+- **Windows / Java-JAR panels:** run `java -jar server.jar` (or use `start.bat` locally).
+- **Linux VDS:** extract the release archive and run `./hybrid`.
+- **Configuration:** Vanilla keys live in `server.properties`; Hybrid settings and profiles (`balanced`, `vanilla`, `spigot`, `performance`, `crowd`) live in `hybrid.toml`.

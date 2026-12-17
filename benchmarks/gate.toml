@@ -7,9 +7,9 @@
 # the band applies to the MSPT p95 of every step both runs measured.
 band_percent = 25
 
-# Largest worsening of a Soulshale server's headline and MSPT (mean, p95) against the median of its
+# Largest worsening of a Hybrid server's headline and MSPT (mean, p95) against the median of its
 # last 3 published runs on the same hardware, in percent, beyond the unit's noise floor (0.5 ms).
-# One-sided and against more than one run: it catches a slowdown of Soulshale that stays inside
+# One-sided and against more than one run: it catches a slowdown of Hybrid that stays inside
 # the band, which is wide for the reference servers' scatter. Unchanged code moved its stable
 # scenarios by at most 7 % between nights.
 regression_percent = 8
@@ -34,7 +34,7 @@ join-storm = 100
 save = 100
 tnt = 35
 
-# Chunk delivery of Soulshale's servers in the flight and paths scenarios, per step against the
+# Chunk delivery of Hybrid's servers in the flight and paths scenarios, per step against the
 # published step with the same players and movement: a metric may rise by the band plus this
 # much (shares in percentage points, times in ms; near zero the band alone flags noise).
 [chunk_delivery_slack]
@@ -45,7 +45,7 @@ chunks_short_lived_percent = 1.0
 "chunk_work.wasted_percent" = 2.0
 "chunk_work.reloaded_percent" = 2.0
 
-# Soulshale's chunk throughput and teleport arrival (scenario `chunks`, every night), per metric:
+# Hybrid's chunk throughput and teleport arrival (scenario `chunks`, every night), per metric:
 # worse than the median of its last 3 published runs by more than this many percent makes the
 # run red. Bands from 4 runs of one commit per profile on the nightly machine (12/2026), about
 # three times the largest deviation of a run from their median: pre-generation 1.4 % (4 workers)

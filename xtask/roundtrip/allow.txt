@@ -5,8 +5,8 @@
 #   only B */entities/r.mca@/Entities[U]/Fire, or "log <level> <message>" for a server log line
 #   (digits shown as #). A comment line above each entry says why it is harmless.
 #
-# Pairs where Soulshale writes a world: v0-x1 v0-x2e n0-n0x p0-p0x s0-s0x v0-xu; pairs where
-# Vanilla, Paper or Spigot read a world Soulshale wrote: x1-x1v x2e-x2v n0-n0v n1e-n1v p0x-p0xp
+# Pairs where Hybrid writes a world: v0-x1 v0-x2e n0-n0x p0-p0x s0-s0x v0-xu; pairs where
+# Vanilla, Paper or Spigot read a world Hybrid wrote: x1-x1v x2e-x2v n0-n0v n1e-n1v p0x-p0xp
 # s0x-s0xs. "only *" covers both directions.
 
 # --- Server logs -------------------------------------------------------------------------------
@@ -21,13 +21,13 @@ s0-s0x log WARN Error reading pack metadata, attempting fallback type: invalid m
 s0-s0x log WARN loot tables: ./world/datapacks/bukkit has no data directory
 
 # --- level.dat ---------------------------------------------------------------------------------
-# Soulshale adds its brand and its own section, marks the world as modded (like Paper does) and
+# Hybrid adds its brand and its own section, marks the world as modded (like Paper does) and
 # drops Paper's built-in pack from the enabled list while it does not exist.
 * only * level.dat/Data/ServerBrands[]
-* only * level.dat/Data/soulshale
+* only * level.dat/Data/hybrid
 * value level.dat/Data/WasModded
 p0-p0x,p0x-p0xp only * level.dat/Data/DataPacks/Enabled[]
-# Paper 26 keeps game rules, weather and clocks per world; Soulshale also writes the shared files
+# Paper 26 keeps game rules, weather and clocks per world; Hybrid also writes the shared files
 # Vanilla uses. Its game time and clock ticks count Vanilla's first tick, which runs before the
 # console's freeze; Paper's do not.
 p0-p0x file only B data/minecraft/game_rules.dat
@@ -51,7 +51,7 @@ p0-p0x value level.dat/Data/Time
 p0-p0x,p0x-p0xp only * */Entities[U]/Items
 p0-p0x,p0x-p0xp only * */block_entities[P]/Items
 p0-p0x,p0x-p0xp type */Entities[U]/Value
-# Paper and Spigot add their keys again on entities Soulshale saved (it keeps those it read).
+# Paper and Spigot add their keys again on entities Hybrid saved (it keeps those it read).
 p0x-p0xp,s0x-s0xs only B */Entities[U]/Bukkit.updateLevel
 p0x-p0xp,s0x-s0xs only B */Entities[U]/Spigot.ticksLived
 p0x-p0xp,s0x-s0xs only B */Entities[U]/WorldUUID*
@@ -71,7 +71,7 @@ p0-p0x value */Entities[U]/damage
 p0-p0x,p0x-p0xp only * */region/r.mca@/*starlight.*
 p0-p0x,p0x-p0xp value */region/r.mca@/isLightOn
 p0-p0x only A */region/r.mca@/isLightOn
-# Chunks Soulshale keeps unlit (only loaded as neighbours) it writes like Vanilla without the
+# Chunks Hybrid keeps unlit (only loaded as neighbours) it writes like Vanilla without the
 # flag, Paper with isLightOn:0b.
 p0x-p0xp only B */region/r.mca@/isLightOn
 p0-p0x,p0x-p0xp value */region/r.mca@/LastUpdate
@@ -81,15 +81,15 @@ p0-p0x,p0x-p0xp value */region/r.mca@/LastUpdate
 # Chunk tickets of the player's chunk: the joining player stands at a chunk border.
 s0x-s0xs value */chunk_tickets.dat/data/tickets[]/chunk_pos
 
-# --- Worlds Soulshale made (made-anvil, made-own) ----------------------------------------------
-# Vanilla compacts the block and biome palettes Soulshale's generator wrote and runs the
+# --- Worlds Hybrid made (made-anvil, made-own) ----------------------------------------------
+# Vanilla compacts the block and biome palettes Hybrid's generator wrote and runs the
 # post-processing marks of the chunks (shapes of fences, panes, stairs, ...).
 n0-n0v,n1e-n1v,n0-n0x,s0-s0x */region/r.mca@/sections[]/block_states*
 n0-n0v,n1e-n1v */region/r.mca@/sections[]/biomes*
 n0-n0v,n1e-n1v,n0-n0x,s0-s0x * */region/r.mca@/PostProcessing[]*
 n0-n0v,n1e-n1v * */region/r.mca@/block_ticks*
 n0-n0v,n1e-n1v * */region/r.mca@/Heightmaps/*
-# Fields Vanilla adds with their defaults to what Soulshale wrote: boss bar flags, player brain,
+# Fields Vanilla adds with their defaults to what Hybrid wrote: boss bar flags, player brain,
 # scoreboard criteria and display names in Vanilla's component form, world borders of the
 # other dimensions, the scheduled events file, POI ticket counts.
 n0-n0v,n1e-n1v * data/minecraft/custom_boss_events.dat/*
@@ -131,11 +131,11 @@ s0x-s0xs value */region/r.mca@/sections[]/block_states
 # Motion and onGround of the player who joins for a few seconds.
 * value players/data/<uuid>.dat/Motion[]
 * value players/data/<uuid>.dat/OnGround
-# With the vanilla profile (storage.extra-data = "soulshale") Soulshale keeps when the player
+# With the vanilla profile (storage.extra-data = "hybrid") Hybrid keeps when the player
 # played in its own compound of the player's file, like its section of level.dat: Vanilla drops
-# it, the next Soulshale run updates it.
-* only * players/data/<uuid>.dat/soulshale
-* value players/data/<uuid>.dat/soulshale/*
+# it, the next Hybrid run updates it.
+* only * players/data/<uuid>.dat/hybrid
+* value players/data/<uuid>.dat/hybrid/*
 
 # --- Old worlds upgraded (old) -----------------------------------------------------------------
 # Both servers save every chunk, entity and POI record they upgraded (#1049), but they load a
@@ -143,21 +143,21 @@ s0x-s0xs value */region/r.mca@/sections[]/block_states
 # `retrogen` (only the biomes step runs again). Vanilla's ChunkGenerationTask then can't load the
 # chunk without generation and schedules it with the radii of the generation pyramid: every chunk
 # up to 11 around each chunk that must be full is loaded (1213 records of the 1.20.4 world, 225 in
-# Soulshale, which only loads the neighbours the biome zoom reads), and the old chunks it needs
-# at `biomes` or later (two rings further than Soulshale) finish their retrogen and are full
+# Hybrid, which only loads the neighbours the biome zoom reads), and the old chunks it needs
+# at `biomes` or later (two rings further than Hybrid) finish their retrogen and are full
 # again. That is a loading detail with no result in the world: the blocks of every upgraded old
 # chunk stay as stored in both servers, the chunks full in both are the same in blocks and
-# biomes (1.20.4), and the records only Vanilla rewrote are what Soulshale reads from the old
+# biomes (1.20.4), and the records only Vanilla rewrote are what Hybrid reads from the old
 # record through the same data fixers. The only effect of where the upgrade stops is the biome
 # zoom at that edge: a chunk reads a neighbour's noise biomes, or its zoomed biomes if the
 # neighbour already finished; that depends on thread timing in Vanilla itself (two Vanilla runs
-# of the 1.20.4 world differ in three such chunks), so Soulshale keeps the noise biomes for its
+# of the 1.20.4 world differ in three such chunks), so Hybrid keeps the noise biomes for its
 # neighbours instead. Further differences of the proto chunks around (new features and loot
 # chests, block and fluid ticks, heightmaps, post-processing, carving mask) come from which of
 # them each server generated further before the save, and from the order in which neighbouring
 # chunks ran their features, which follows thread timing: two Vanilla runs of the 1.21.11 world
 # differ in block states, block tick lists (length, order, positions) and fluid ticks of such
-# chunks. The block tick and post-processing lists of a chunk Soulshale generated further are
+# chunks. The block tick and post-processing lists of a chunk Hybrid generated further are
 # therefore compared as a whole like the fluid ticks.
 o1204v-o1204x,o1214v-o1214x,o12111v-o12111x value dimensions/*/region/r.mca@/DataVersion
 o1204v-o1204x,o1214v-o1214x,o12111v-o12111x value dimensions/*/poi/r.mca@/DataVersion
@@ -177,7 +177,7 @@ o1204v-o1204x,o1214v-o1214x,o12111v-o12111x only B dimensions/*/region/r.mca@/en
 o1204v-o1204x,o1214v-o1214x,o12111v-o12111x only A dimensions/*/region/r.mca@/block_entities[P]
 o1204v-o1204x,o1214v-o1214x,o12111v-o12111x * dimensions/*/region/r.mca@/block_ticks*
 o1204v-o1204x,o1214v-o1214x,o12111v-o12111x * dimensions/*/region/r.mca@/fluid_ticks[]*
-# Fields Vanilla writes through its codecs once it loaded the data and Soulshale keeps as the
+# Fields Vanilla writes through its codecs once it loaded the data and Hybrid keeps as the
 # data fixers left them; both read alike: a plain text name as {text}, map decoration types
 # without namespace, a mineshaft piece's D as an int, the id of structure starts, the default
 # height_adjusted of shipwrecks, References in stored order, POI free_tickets:0, empty components
@@ -192,21 +192,21 @@ o1204v-o1204x,o1214v-o1214x,o12111v-o12111x only A dimensions/*/region/r.mca@/st
 o1204v-o1204x,o1214v-o1214x,o12111v-o12111x value dimensions/*/region/r.mca@/structures/References/*
 o1204v-o1204x,o1214v-o1214x,o12111v-o12111x only B dimensions/*/poi/r.mca@/Sections/*/Records[]/free_tickets
 # An old AngerTime of 0 turns into anger_end_time at the game time in Vanilla and 0 in
-# Soulshale: both mean not angry.
+# Hybrid: both mean not angry.
 o1204v-o1204x,o1214v-o1214x,o12111v-o12111x value */entities/r.mca@/Entities[U]*/anger_end_time
-# Two Soulshale runs: whether a retrogen chunk is full again at the save depends on timing.
+# Two Hybrid runs: whether a retrogen chunk is full again at the save depends on timing.
 o12111x-o12111s value */region/r.mca@/LastUpdate
 o12111x-o12111s only * */region/r.mca@/retrogen
-# Two Soulshale runs: which scheduled ticks of the upgraded chunks already ran at the save, and
+# Two Hybrid runs: which scheduled ticks of the upgraded chunks already ran at the save, and
 # in which order the rest were scheduled, depends on when each chunk became ticking; Vanilla's
 # own two upgrades differ the same way (o12111v-o12111w: count and order of the fluid ticks).
 o12111x-o12111s * */region/r.mca@/fluid_ticks*
 o12111x-o12111s * */region/r.mca@/block_ticks*
 # Saved data is written in the version that saves it: Vanilla keeps the upgraded file of 4772
-# until it changes, Soulshale writes weather and clocks on each save and the upgraded files at
+# until it changes, Hybrid writes weather and clocks on each save and the upgraded files at
 # once. Vanilla 26.4 leaves out fields at their default value (boss bar flags, objective
-# criteria and render type, team options), Soulshale keeps them as stored; both read alike.
-# Vanilla's kept clock file still has `paused`, Soulshale's has the End clock Vanilla adds
+# criteria and render type, team options), Hybrid keeps them as stored; both read alike.
+# Vanilla's kept clock file still has `paused`, Hybrid's has the End clock Vanilla adds
 # once it writes the file; Vanilla writes an empty stopwatch file.
 o1204v-o1204x,o1214v-o1214x,o12111v-o12111x value *data/minecraft/*.dat/DataVersion
 o1204v-o1204x,o1214v-o1214x,o12111v-o12111x only B data/minecraft/custom_boss_events.dat/data/*/*
@@ -220,7 +220,7 @@ o1204v-o1204x,o1214v-o1214x,o12111v-o12111x,o12111x-o12111s log WARN Server thre
 o1204v-o1204x,o1214v-o1214x,o12111v-o12111x,o12111x-o12111s log WARN The server has not responded for *
 o1204v-o1204x,o1214v-o1214x,o12111v-o12111x log WARN Can't keep up! Is the server overloaded? Running *
 # Vanilla keeps the moved raids file as it was stored until it changes (read with the renames
-# of 4309); Soulshale writes it upgraded. Vanilla leaves out ticks_left:0 of forced tickets.
+# of 4309); Hybrid writes it upgraded. Vanilla leaves out ticks_left:0 of forced tickets.
 o1204v-o1204x,o1214v-o1214x,o12111v-o12111x only A */data/minecraft/raids.dat/data/NextAvailableID
 o1204v-o1204x,o1214v-o1214x,o12111v-o12111x only A */data/minecraft/raids.dat/data/Raids
 o1204v-o1204x,o1214v-o1214x,o12111v-o12111x only A */data/minecraft/raids.dat/data/Tick
@@ -236,7 +236,7 @@ o1204v-o1204x,o1214v-o1214x,o12111v-o12111x value players/stats/<uuid>.json/stat
 o1204v-o1204x,o1214v-o1214x,o12111v-o12111x value players/data/<uuid>.dat/warden_spawn_tracker/ticks_since_last_warning
 # The joining player's spawn spot is spread at random.
 o1204v-o1204x,o1214v-o1214x,o12111v-o12111x,o12111x-o12111s value players/data/<uuid>.dat/Pos[]
-# Both are Soulshale runs: their join times differ. Spigot's layout keeps level.dat in the
+# Both are Hybrid runs: their join times differ. Spigot's layout keeps level.dat in the
 # dimension folders it moves the dimensions out of.
 o12111x-o12111s file only B level.dat
 

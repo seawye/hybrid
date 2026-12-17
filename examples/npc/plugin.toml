@@ -4,5 +4,5 @@ name = "npc"
 version = "1.0.0"
 # Plugin API version the plugin needs.
 api = "1.0"
-# Base name of the library: libsoulshale_example_npc.so, soulshale_example_npc.dll, ...
-library = "soulshale_example_npc"
+# Base name of the library: libhybrid_example_npc.so, hybrid_example_npc.dll, ...
+library = "hybrid_example_npc"

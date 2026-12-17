@@ -1,3 +1,0 @@
-# Ticks whose packet stream differs from Vanilla's (soulshale-test packet_stream.rs).
-cause = "entity pairing (Soulshale pairs new entities in the tracker phase, Vanilla at once when they are added)"
-ticks = "20"

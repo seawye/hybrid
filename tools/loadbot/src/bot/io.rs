@@ -3,10 +3,10 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use soulshale_protocol::codec::Reader;
-use soulshale_protocol::compress::Codec;
-use soulshale_protocol::frame::{FrameDecoder, FrameEncoder};
-use soulshale_protocol::{Packet, State, ids};
+use hybrid_protocol::codec::Reader;
+use hybrid_protocol::compress::Codec;
+use hybrid_protocol::frame::{FrameDecoder, FrameEncoder};
+use hybrid_protocol::{Packet, State, ids};
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 
@@ -67,7 +67,7 @@ impl Inflater {
         &mut self,
         zlib: &[u8],
         data_len: usize,
-    ) -> soulshale_protocol::Result<&[u8]> {
+    ) -> hybrid_protocol::Result<&[u8]> {
         if data_len > CHUNK_PREFIX {
             let stream = self
                 .stream

@@ -1,0 +1,23 @@
+[package]
+name = "hybrid-block"
+description = "Block behaviour that world generation and the live world share: survival checks, shape updates, face sturdiness, typed property helpers and block sets."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = false
+
+[dependencies]
+hybrid-base.workspace = true
+hybrid-data.workspace = true
+hybrid-datapack.workspace = true
+hybrid-nbt.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+embedding = ["hybrid-base/embedding"]

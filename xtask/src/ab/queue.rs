@@ -1,10 +1,10 @@
 //! The A/B queue: one first-come-first-served queue over all A/B machines for every
-//! `cargo xtask ab` of the team (one directory, `SOULSHALE_AB_QUEUE`, default
-//! `~/.local/state/soulshale-ab`, which all members of the container share). A pair joins it
+//! `cargo xtask ab` of the team (one directory, `HYBRID_AB_QUEUE`, default
+//! `~/.local/state/hybrid-ab`, which all members of the container share). A pair joins it
 //! once both builds are done (the queue never waits for a build) and leaves it when it ends.
 //! Only the earliest waiting pair that may use a machine asks for that machine's benchmark lock,
 //! so the next free machine takes the next pair; a pair waits for all its machines at once and
-//! keeps the first one granted. The machines' own lock (`soulshale-bench lock`) stays the
+//! keeps the first one granted. The machines' own lock (`hybrid-bench lock`) stays the
 //! guard against everything outside the queue (the nightly series, `xtask bench`).
 //!
 //! An entry is a file `jobs/<ns>-<pid>.json`; an entry whose process is gone is dropped by the
@@ -37,10 +37,10 @@ const UNKNOWN_HOLDER: Duration = Duration::from_mins(30);
 const NIGHT: Duration = Duration::from_hours(3);
 
 fn dir() -> PathBuf {
-    std::env::var_os("SOULSHALE_AB_QUEUE").map_or_else(
+    std::env::var_os("HYBRID_AB_QUEUE").map_or_else(
         || {
             let home = std::env::var_os("HOME").unwrap_or_else(|| "/tmp".into());
-            Path::new(&home).join(".local/state/soulshale-ab")
+            Path::new(&home).join(".local/state/hybrid-ab")
         },
         PathBuf::from,
     )
@@ -248,16 +248,16 @@ fn estimate(kind: &str, key: &str) -> Duration {
 /// What a machine says about its lock and nightly series.
 struct Machine {
     host: String,
-    /// `soulshale-bench queue`: holder, series, waiting runs (or "unreachable").
+    /// `hybrid-bench queue`: holder, series, waiting runs (or "unreachable").
     lines: Vec<String>,
     /// `free-until`: `None` without nightly series, `Some(0)` while it reserves the machine.
     free_until: Option<u64>,
 }
 
 fn ask(host: &str) -> std::io::Result<std::process::Child> {
-    let mut script = "soulshale-bench queue 2> /dev/null || echo unreachable".to_owned();
+    let mut script = "hybrid-bench queue 2> /dev/null || echo unreachable".to_owned();
     if crate::devenv::runs_nightly(host) {
-        script.push_str("; echo \"free-until $(soulshale-bench free-until 2> /dev/null)\"");
+        script.push_str("; echo \"free-until $(hybrid-bench free-until 2> /dev/null)\"");
     }
     Command::new("ssh")
         .args(["-o", "ConnectTimeout=10", host, &script])

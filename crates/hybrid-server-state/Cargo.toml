@@ -1,0 +1,31 @@
+[package]
+name = "hybrid-server-state"
+description = "The server-wide state shared by all worlds: Global and its parts, each with one owner. Data and small accessors only."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+homepage.workspace = true
+
+[dependencies]
+hybrid-gamedata.workspace = true
+hybrid-base.workspace = true
+hybrid-config.workspace = true
+hybrid-data.workspace = true
+hybrid-datapack.workspace = true
+hybrid-game.workspace = true
+hybrid-nbt.workspace = true
+hybrid-net.workspace = true
+hybrid-platform.workspace = true
+hybrid-protocol.workspace = true
+hybrid-storage.workspace = true
+hybrid-world.workspace = true
+hybrid-worldgen.workspace = true
+log.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

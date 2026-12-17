@@ -1,0 +1,43 @@
+[package]
+name = "hybrid-command-exec"
+description = "Command execution: running commands of players, the console, command blocks and functions against a level and the parts of the server state they may use."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+homepage.workspace = true
+
+[dependencies]
+hybrid-gamedata.workspace = true
+hybrid-item.workspace = true
+hybrid-block.workspace = true
+hybrid-abi.workspace = true
+hybrid-base.workspace = true
+hybrid-chunk.workspace = true
+hybrid-command.workspace = true
+hybrid-config.workspace = true
+hybrid-data.workspace = true
+hybrid-datapack.workspace = true
+hybrid-game.workspace = true
+hybrid-nbt = { workspace = true, features = ["json"] }
+hybrid-net.workspace = true
+hybrid-platform.workspace = true
+hybrid-plugin-host.workspace = true
+hybrid-protocol.workspace = true
+hybrid-server-state.workspace = true
+hybrid-storage.workspace = true
+hybrid-world.workspace = true
+hybrid-worldgen.workspace = true
+log.workspace = true
+serde_json.workspace = true
+jiff.workspace = true
+
+[features]
+# The console entry point at a position the parity harness of hybrid-test drives.
+test-support = []
+
+[lints]
+workspace = true

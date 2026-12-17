@@ -34,7 +34,7 @@
 //! cargo xtask web [--serve <addr>] [--smoke <server folder> [--runs <n>]] [--smoke-browser] [--e2e <relay>]
 //! cargo xtask web-bundle <out dir>
 //! cargo xtask config-docs [--check]
-//! cargo xtask loadtest [--server soulshale|paper|folia|both] [--steps <n,...>] [--hold <s>] ...
+//! cargo xtask loadtest [--server hybrid|paper|folia|both] [--steps <n,...>] [--hold <s>] ...
 //! cargo xtask loadtest weak [--minutes <n>] [--binary <file>] [--rule <key>=<value>]... [--small] [--expect-view-distance <n>] [--hold-view-distance <n>] [--max-owned-mib <n>]
 //! cargo xtask bench all|<scenario>... [--servers <a,b>] [--publish] [--no-deploy] [--repeat <n>]
 //! cargo xtask bench list | report | publish <time|latest|results.json>
@@ -107,7 +107,7 @@ mod worldgen;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use soulshale_datagen::{cache, codegen, keep, multiversion, normalize, vanilla};
+use hybrid_datagen::{cache, codegen, keep, multiversion, normalize, vanilla};
 
 /// Errors are reported as text; xtask is a developer tool.
 pub type Result<T> = std::result::Result<T, String>;
@@ -117,11 +117,11 @@ pub const USAGE: &str = "usage:
       Download (or take) the server jar, verify its SHA-1, run Mojang's data generator and
       tools/extractor, normalise into the data cache, pin the version in
       data/vanilla/version.toml and print a change report. <version> defaults to the latest
-      release. Uses a JDK of the version the jar asks for (SOULSHALE_JAVA_HOME, JAVA_HOME,
+      release. Uses a JDK of the version the jar asks for (HYBRID_JAVA_HOME, JAVA_HOME,
       java/javac on PATH, else Temurin downloaded into the cache).
   cargo xtask vanilla export <dir>
       Copy the data of all pinned versions (extracted first if needed) to <dir> in the layout
-      SOULSHALE_DATA_DIR expects (vanilla/, multiversion/<id>/): offline builds, build
+      HYBRID_DATA_DIR expects (vanilla/, multiversion/<id>/): offline builds, build
       machines without network or Java.
   cargo xtask version check
       Compare the pinned version (data/vanilla/version.toml) with the latest release in Mojang's
@@ -160,20 +160,20 @@ pub const USAGE: &str = "usage:
                                         [--shard i/n] [--binary FILE] [--profile P] [--work DIR]
                                         [--cache DIR]
       The session of real-clients for each version twice, against Mojang's server of that
-      version and against Soulshale (each its own server with only this client, void
+      version and against Hybrid (each its own server with only this client, void
       superflat world, no compression), with a relay that reads what the client gets.
       Compares per state (in play over the session, and counts) the packet kinds, the order of
       the configuration phase, registry entries, tags, feature flags, known packs, the steps
       that pass, the client's warnings and what the layer dropped; tag differences are split
       into lost by the translation and changed by the server's version, which therefore
       always runs too. Every difference must be listed in
-      crates/soulshale-multiversion/client-differences.toml (cause and owner), else the run
+      crates/hybrid-multiversion/client-differences.toml (cause and owner), else the run
       fails. --shard i/n takes every n-th version from the i-th. Writes report.md and
       result.json to <work> (default target/client-parity). Ports: from --port (default 25600),
       six per version from it (both servers with RCON, two relays).
   cargo xtask codegen [--check]
-      Write the tables the build generates (soulshale-data from the current version, the
-      adapter tables of soulshale-multiversion from the kept versions) to target/generated/
+      Write the tables the build generates (hybrid-data from the current version, the
+      adapter tables of hybrid-multiversion from the kept versions) to target/generated/
       for reading; --check only generates them. The build itself generates them into OUT_DIR.
   cargo xtask golden check
       Fail if a repository golden (worldgen, data, fast scenarios) is missing or stale: its key
@@ -182,19 +182,19 @@ pub const USAGE: &str = "usage:
   cargo xtask golden regen [--all] [--bulk] [<name>...]
       Record the missing and stale goldens with the Java harness on the pinned jar (downloaded
       and unpacked if needed; needs a JDK 25). --all records every repository golden, --bulk
-      also the bulk scenario goldens into $SOULSHALE_GOLDENS (default target/goldens); names
+      also the bulk scenario goldens into $HYBRID_GOLDENS (default target/goldens); names
       (part like ChunkGoldens or chunk, or scenario) record just those.
   cargo xtask parity fuzz [--seed N] [--count N] [--minutes N] [--jobs N] [--heap SIZE] [--adopt] [--no-coverage]
                           [--report-divergences]
       Random parity scenarios (#132): generate scenarios with a packet-level player from
       consecutive seeds (default: 20 from seed 1), record them in Vanilla and run them in
-      Soulshale, shrink every divergence to a small scenario. Writes target/parity-fuzz/found/
-      and summary.md. --adopt copies the found scenarios into crates/soulshale-test/scenarios/
+      Hybrid, shrink every divergence to a small scenario. Writes target/parity-fuzz/found/
+      and summary.md. --adopt copies the found scenarios into crates/hybrid-test/scenarios/
       and records their goldens (then add scenarios/divergences/<name>.toml with the cause).
       Also: --replay <scenario.json> runs given scenarios without generating. With a
       target/parity-coverage/coverage.json (parity coverage) the generator picks behaviours,
       mobs, items and blocks whose Vanilla code is least exercised more often (--no-coverage:
-      not). --jobs recorder JVMs (and as many Soulshale runs at once), --heap their -Xmx
+      not). --jobs recorder JVMs (and as many Hybrid runs at once), --heap their -Xmx
       (default 1536m). Fails on divergences (--report-divergences: only on those not
       registered in scenarios/divergences/<name>.toml, the summary marks them) and
       always when a side does not run: a recorder JVM that does not start or dies, an input
@@ -204,8 +204,8 @@ pub const USAGE: &str = "usage:
       Repeat a recorded check in an isolated checkout of HEAD, without publication.
   cargo xtask parity replay <recording dir | port:name | port:latest>... [--ticks N] [--jobs N]
       Replay recorded server sessions (debug.session-recording, #152) in Vanilla and
-      Soulshale on its world snapshot and compare them tick by tick; a divergence is shrunk
-      like a random one. `30001:latest` (or `30001:<name>`) fetches a recording from SOULSHALE_TEST_HOST
+      Hybrid on its world snapshot and compare them tick by tick; a divergence is shrunk
+      like a random one. `30001:latest` (or `30001:<name>`) fetches a recording from HYBRID_TEST_HOST
       into target/recordings/ first. --ticks replays only the first N ticks. Writes
       target/parity-fuzz/ (sessions/<name>.json, found/, summary.md with one line per
       session and the distinct divergences).
@@ -215,14 +215,14 @@ pub const USAGE: &str = "usage:
       its agent, the pinned server jar's address, and `replay`, which fetches and unpacks that
       jar once and runs parity_fuzz). CI uploads it for every dev push (artifact replay-kit).
   cargo xtask parity soak [--jobs N] [--minutes N] [<scenario>...]
-      Soak parity runs (#166): the long scenarios of crates/soulshale-test/scenarios/soak/
+      Soak parity runs (#166): the long scenarios of crates/hybrid-test/scenarios/soak/
       (game days with random ticks, mob spawning, day cycle and weather) against Vanilla.
-      Vanilla's per-tick checksums are recorded once per golden key into $SOULSHALE_GOLDENS/
-      <key>/soak/; Soulshale stops at the first differing tick, Vanilla is re-run to that
+      Vanilla's per-tick checksums are recorded once per golden key into $HYBRID_GOLDENS/
+      <key>/soak/; Hybrid stops at the first differing tick, Vanilla is re-run to that
       tick and the full diff goes to target/parity-soak/<scenario>.md (summary.md lists all).
   cargo xtask parity quick [-- <command>...]
       The quick tier of the parity scenarios (#257; by hand, the full check runs them all): the fast
-      scenarios without the slow ones of crates/soulshale-test/scenarios/quick-skip.txt against
+      scenarios without the slow ones of crates/hybrid-test/scenarios/quick-skip.txt against
       their goldens, serial and parallel, on all cores, and the stream identity check of 16
       players on the real server (#284: every connection's packets with parallel tick phases
       equal the serial ones). The full fast tier runs on every land. Built at opt-level 1, the
@@ -232,8 +232,8 @@ pub const USAGE: &str = "usage:
   cargo xtask parity worlds [--ticks N] [--jobs N] [--minutes N] [--heap SIZE] [--prepare-only]
                             [<world>...]
       Complex real-world worlds and schematics (redstone, farms, machines; #244) against
-      Vanilla: the corpus crates/soulshale-test/parity-worlds.toml is downloaded into
-      ~/.cache/soulshale/parity-worlds/ (SHA-256 checked), upgraded or pasted by the pinned
+      Vanilla: the corpus crates/hybrid-test/parity-worlds.toml is downloaded into
+      ~/.cache/hybrid/parity-worlds/ (SHA-256 checked), upgraded or pasted by the pinned
       Vanilla server, then run like soak scenarios (blocks, ticks, entities and block entities
       per tick). --heap sets each recorder JVM's -Xmx (default 4G). Writes
       target/parity-worlds/summary.md and <world>.md. Runs nightly.
@@ -242,10 +242,10 @@ pub const USAGE: &str = "usage:
                            [<world>...]
       Farm-rate and dupe check for a non-vanilla profile (#799, default balanced): the farm,
       sorter and flying machine worlds of the parity corpus run --ticks (default 3600) in
-      Soulshale with the profile (plus --config), and again under a forced overload
+      Hybrid with the profile (plus --config), and again under a forced overload
       (regulators at 1 ms; --no-overload skips it). The items per kind in the region after the
       last tick (item entities and container contents) must be within --tolerance percent
-      (default 3) or --slack items (default 2) of Vanilla's run; where Soulshale's vanilla
+      (default 3) or --slack items (default 2) of Vanilla's run; where Hybrid's vanilla
       profile already differs from Vanilla, of that run. More is a possible dupe, less a rate
       drop. Writes target/parity-farms/summary.md and <world>.md. Runs nightly.
   cargo xtask parity fluids [--synthetic] [--worlds N] [--seed N] [--count N] [--minutes N]
@@ -254,11 +254,11 @@ pub const USAGE: &str = "usage:
       The fluid fuzzer (#372): random air becomes water or lava (sources, flowing and falling
       levels), waterloggable blocks become waterlogged, at once and over the first ticks, in
       real terrain (village, ocean edge, slopes, river, caves of --worlds world seeds, default
-      2, generated and saved once by the pinned Vanilla into ~/.cache/soulshale/
+      2, generated and saved once by the pinned Vanilla into ~/.cache/hybrid/
       parity-fluids/; a fresh place both servers generate during the run) and synthetic
       terrain (flat overworld, flat Nether); regions cross chunk borders, some runs unload
       and reload the chunks on one side. Vanilla records each scenario (--ticks, default
-      300), Soulshale runs it in the profiles vanilla, paper and performance (--profiles) and
+      300), Hybrid runs it in the profiles vanilla, paper and performance (--profiles) and
       every tick is compared; divergences are shrunk into target/parity-fluids/found/
       (summary.md). --synthetic skips the Vanilla preparation. --adopt N makes the first N
       equal synthetic scenarios fast parity scenarios (scenarios/fluid_fuzz_<seed>.json)
@@ -279,16 +279,16 @@ pub const USAGE: &str = "usage:
   cargo xtask roundtrip [--legs a,b] [--jobs N] [--release] [--compare-only]
       World round trips (#476): a test world built from xtask/roundtrip/seed.commands (block
       entities, entities, items with components, a player, game rules, saved data, PDC) goes
-      Vanilla -> Soulshale (Anvil) -> Vanilla, Vanilla -> own format -> export -> Vanilla,
-      Soulshale-made worlds (Anvil, own format) -> Vanilla, Paper -> Soulshale -> Paper and
-      Spigot -> Soulshale -> Spigot, and is ticked by Vanilla and Soulshale; legs anvil, own,
+      Vanilla -> Hybrid (Anvil) -> Vanilla, Vanilla -> own format -> export -> Vanilla,
+      Hybrid-made worlds (Anvil, own format) -> Vanilla, Paper -> Hybrid -> Paper and
+      Spigot -> Hybrid -> Spigot, and is ticked by Vanilla and Hybrid; legs anvil, own,
       made-anvil, made-own, paper, spigot, ticking (--legs picks some). Every save is compared
       record by record (chunks, entities, POI, block entities, saved data, players) against
       the noise of the source server loading its own world; differences in neither that noise
       nor xtask/roundtrip/allow.txt, and new server warnings, fail the run. The pinned Vanilla
       jar, Paper's newest build of that version and Spigot (BuildTools, needs git) are
-      downloaded at run time into ~/.cache/soulshale/roundtrip/. --jobs runs that many legs at
-      once, --release builds Soulshale with release-fast. Writes target/roundtrip/summary.md
+      downloaded at run time into ~/.cache/hybrid/roundtrip/. --jobs runs that many legs at
+      once, --release builds Hybrid with release-fast. Writes target/roundtrip/summary.md
       and diff-<pair>-<world>.txt; --compare-only compares the worlds of the last run again
       (after an allow-list change).
   cargo xtask robustness [--only a,b] [--jobs N] [--debug] [--no-bukkit] [--plugin JAR] [--list]
@@ -310,7 +310,7 @@ pub const USAGE: &str = "usage:
       (overworld, nether, end, amplified, large_biomes, flat; --kinds picks some), Vanilla's
       code generates the size×size chunks around the origin (default 16) and a far area of half
       the size in-process (tools/extractor/.../golden/WorldSweep.java), then the ignored test
-      soulshale-worldgen/tests/vanilla_sweep.rs generates them with Soulshale and compares
+      hybrid-worldgen/tests/vanilla_sweep.rs generates them with Hybrid and compares
       blocks, biomes, heightmaps, ticks, structure starts and references and block entities.
       Writes target/worldgen-sweep/summary.md (--keep keeps the Vanilla areas in vanilla/).
   cargo xtask worldgen packs [--sets a,b] [--world-seed N] [--size N] [--area X,Z,N]... [--keep]
@@ -325,8 +325,8 @@ pub const USAGE: &str = "usage:
       Light against Vanilla (#237), with the seeds, kinds and areas of the worldgen sweep
       (origin area default 6×6 chunks): Vanilla generates and lights each area in-process and
       replays a script of block changes seeded from it (tools/extractor/.../golden/
-      LightSweep.java), then the ignored test soulshale-light/tests/vanilla_light_sweep.rs
-      lights the same blocks with Soulshale, replays the changes and compares the light a
+      LightSweep.java), then the ignored test hybrid-light/tests/vanilla_light_sweep.rs
+      lights the same blocks with Hybrid, replays the changes and compares the light a
       client receives after generation and after every batch. Writes
       target/light-sweep/summary.md.
   cargo xtask vectors
@@ -335,10 +335,10 @@ pub const USAGE: &str = "usage:
       clients joining and playing; only files that exist are rewritten.
   cargo xtask place-tags
       Rewrite the built-in block tag lists (block ids) of
-      crates/soulshale-game/src/block/place/tags.rs from the pinned version's data pack.
+      crates/hybrid-game/src/block/place/tags.rs from the pinned version's data pack.
   cargo xtask golden bless <scenario>...|all
-      Run the scenarios in Soulshale and store their traces as the expected goldens in
-      crates/soulshale-test/goldens/blessed/ (intended differences, non-vanilla profiles).
+      Run the scenarios in Hybrid and store their traces as the expected goldens in
+      crates/hybrid-test/goldens/blessed/ (intended differences, non-vanilla profiles).
   cargo xtask dev [--release] [-- <server args>]
       Build and run the server in ./run (debug build; --release uses the release-fast profile).
   cargo xtask web [--serve <addr>] [--smoke <server folder> [--runs <n>]]
@@ -348,44 +348,44 @@ pub const USAGE: &str = "usage:
       --runs repeats that n times, each after the first with a fresh world in <folder>/again/.
       --smoke-browser [<chrome>] starts it twice in a headless Chrome/Chromium; --e2e <relay>
       [--chrome <chrome>] runs the runtime's end-to-end test there: a server on a local
-      soulshale-relay, a bot joins through it, export/import round trip.
+      hybrid-relay, a bot joins through it, export/import round trip.
   cargo xtask web-bundle <out dir>
       Build the web shell like `web` and write the versioned web bundle of a release (module,
       runtime, developer page, manifest.json with version, commit and SHA-256 of every file) to
-      <out dir>/soulshale-<version>-mc<minecraft>-web/, .tar.gz and .json (the manifest).
+      <out dir>/hybrid-<version>-mc<minecraft>-web/, .tar.gz and .json (the manifest).
   cargo xtask docker [--proxy] [--push] [--in-docker] [--tag <tag>]...
       Build the server image (Dockerfile) for linux/amd64 and linux/arm64, tagged dev and the
-      short commit hash, as $SOULSHALE_IMAGE (default soulshale; --push needs it set to
+      short commit hash, as $HYBRID_IMAGE (default hybrid; --push needs it set to
       <registry>/<name>). --proxy builds the proxy image instead (target proxy), named
-      $SOULSHALE_IMAGE-proxy.
+      $HYBRID_IMAGE-proxy.
       The static binaries are cross-compiled here with cargo-zigbuild (--in-docker builds them
-      in the image instead). Builds on $DOCKER_HOST, the local engine, or SOULSHALE_TEST_HOST
-      over SSH. --push logs in as $SOULSHALE_REGISTRY_USER (default deploy) with the password
+      in the image instead). Builds on $DOCKER_HOST, the local engine, or HYBRID_TEST_HOST
+      over SSH. --push logs in as $HYBRID_REGISTRY_USER (default deploy) with the password
       from $PRIVATE_DOCKER_REPO_KEY and pushes; without it the image is loaded into the engine.
   cargo xtask egg [--check]
-      Generate the Pterodactyl eggs deploy/pterodactyl/egg-soulshale.json (every setting) and
-      egg-soulshale-simple.json (basic settings only) from the configuration schema
-      (server.properties keys and soulshale.toml rules) and check them against the egg format,
+      Generate the Pterodactyl eggs deploy/pterodactyl/egg-hybrid.json (every setting) and
+      egg-hybrid-simple.json (basic settings only) from the configuration schema
+      (server.properties keys and hybrid.toml rules) and check them against the egg format,
       and the configuration reference (config-docs). --check fails if a committed file is not
       current or the eggs differ in what they share.
   cargo xtask config-docs [--check]
       Generate the configuration reference docs/configuration.md from the configuration schema
-      (server.properties keys and soulshale.toml rules with their value in every profile).
+      (server.properties keys and hybrid.toml rules with their value in every profile).
       --check fails if the committed file is not current.
   cargo xtask egg smoke [--image <ref>]
-      Start the image (default $SOULSHALE_IMAGE:dev, see docker) like Pterodactyl's Wings does,
+      Start the image (default $HYBRID_IMAGE:dev, see docker) like Pterodactyl's Wings does,
       with the egg's startup command and default variables (EULA accepted), on the Docker host
       of `docker`, and check that the server starts and answers a status ping on port 30950.
-  cargo xtask loadtest [--server soulshale|paper|folia|both] [--steps 50,100@<movement>,...]
+  cargo xtask loadtest [--server hybrid|paper|folia|both] [--steps 50,100@<movement>,...]
                        [--movement <movement>] [--hold <s>] [--settle <s>]
                        [--join-rate <per s>] [--chat <s>]
                        [--view-distance <n>] [--release] [--no-deploy] [--no-gate]
                        [--limits 4c8g|10c8g|3c6g|2c4g|1c1g] [--rule <key>=<value>]...
                        [--fresh-players] [--fresh-world] [--binary <file>]
                        [--plugin <dir> [--plugin-set <toml line>]...]...
-      Scaling benchmark: tools/loadbot bots against soulshale@30901 (deployed from this
+      Scaling benchmark: tools/loadbot bots against hybrid@30901 (deployed from this
       checkout) and the Paper reference paper-loadtest on 30900, both offline mode on the
-      benchmark server (SOULSHALE_BENCH_HOST) and only running
+      benchmark server (HYBRID_BENCH_HOST) and only running
       during the run; the bots run there too, on the CPUs the server's profile leaves free. Steps default to 50,100,250,500,1000,2000,5000,
       each held 60 s after --settle seconds (default 0); chat is off by default (--chat sets
       seconds between messages per bot). The server runs under the fixed hardware profile
@@ -402,18 +402,18 @@ pub const USAGE: &str = "usage:
       E.g. --steps 50,50@straight:boat:30. Steps also report chunks/s received by the bots,
       holes (missing chunks within 2 chunks of a bot), teleports (rejected moves), the
       server's disk reads and read calls per player, and RSS per player above the idle RSS.
-      Writes target/loadtest/<time>/{soulshale,paper}.json, report.md and chart.svg, keeps
-      results of clean checkouts under /opt/soulshale/bench/results on the test server and
+      Writes target/loadtest/<time>/{hybrid,paper}.json, report.md and chart.svg, keeps
+      results of clean checkouts under /opt/hybrid/bench/results on the test server and
       fails when p95 MSPT or RSS per player of a step is more than 10 % above the median of
-      the last 5 runs on the same hardware and limits (--no-gate skips the check). --rule sets a rule of soulshale.toml for
-      the Soulshale instance of this run (e.g. performance.region-threading.enabled=true);
+      the last 5 runs on the same hardware and limits (--no-gate skips the check). --rule sets a rule of hybrid.toml for
+      the Hybrid instance of this run (e.g. performance.region-threading.enabled=true);
       such runs are experiments: no regression check, not kept as a baseline.
       --binary deploys that server binary instead of building one (before/after comparisons).
-      --plugin installs a plugin folder on soulshale@30901 for the run and removes it
+      --plugin installs a plugin folder on hybrid@30901 for the run and removes it
       afterwards: plugin.toml, the library it names (from the folder, or built from the
       folder's crate, e.g. tools/packet-bench) and config.toml with each --plugin-set line set (e.g. --plugin-set 'mode = \"receiver\"').
       Runs with --plugin or --binary are not kept in the results history. --fresh-players
-      deletes the players soulshale@30901 saved, so the bots start at the spawn and not where
+      deletes the players hybrid@30901 saved, so the bots start at the spawn and not where
       an earlier run (e.g. a bench spread scenario) left them. --fresh-world deletes the
       server's world first (a new world with the shared seed for every run).
       --server folia runs the Folia reference folia-loadtest on 30900 (internal comparisons
@@ -428,7 +428,7 @@ pub const USAGE: &str = "usage:
                             [--hold-view-distance <n>] [--max-owned-mib <n>]
       Weak hardware under a realistic mixed load, on this machine (#270): the server from
       this checkout (or --binary) with a fresh world on one CPU (--cpu, default the first one
-      allowed) and 1 GiB (systemd-run scope as root or via the soulshale-limited helper;
+      allowed) and 1 GiB (systemd-run scope as root or via the hybrid-limited helper;
       else only pinned), offline mode on --port (default 30950), difficulty
       normal. tools/loadbot on the other CPUs: 3 explorers fly at sprint speed through new
       terrain (view distance 10), 3 survival players walk, build, break and fight mobs near
@@ -438,7 +438,7 @@ pub const USAGE: &str = "usage:
       p50/p95/p99/max, TPS, RSS (per minute too), CPU, chunks/s and chunk wait of the bots.
       Writes target/loadtest-weak/<time>/result.json and server.log (with the phase profile
       of two minutes in the middle under server/profiles/). --prebuilt <dir> builds nothing:
-      it runs <dir>/soulshale (or --binary) and <dir>/loadbot, results under
+      it runs <dir>/hybrid (or --binary) and <dir>/loadbot, results under
       <dir>/loadtest-weak/ (a machine without the checkout). Memory gate: the run fails when
       the overworld's view distance never reached --expect-view-distance (memory pressure,
       performance.overload.memory-percent), fell below --hold-view-distance after reaching
@@ -447,16 +447,16 @@ pub const USAGE: &str = "usage:
       --expect-view-distance 4.
   cargo xtask bench all|<scenario>... [--servers <server,...>] [--publish] [--no-deploy]
                                      [--limits 4c8g|1c1g] [--repeat <n>]
-      Benchmark suite (`bench list` shows the scenarios): every scenario against Soulshale
-      (soulshale@30901, deployed from this checkout) with the vanilla and with the paper rule
-      profile, Vanilla and Paper (taking turns on 30900), or the proxies Velocity and soulshale-proxy,
-      with the same settings and a new world each (`soulshale-bench` on the benchmark server
-      set by SOULSHALE_BENCH_HOST). Player load from tools/loadbot
+      Benchmark suite (`bench list` shows the scenarios): every scenario against Hybrid
+      (hybrid@30901, deployed from this checkout) with the vanilla and with the paper rule
+      profile, Vanilla and Paper (taking turns on 30900), or the proxies Velocity and hybrid-proxy,
+      with the same settings and a new world each (`hybrid-bench` on the benchmark server
+      set by HYBRID_BENCH_HOST). Player load from tools/loadbot
       there; command-built scenarios (redstone, mobs, farm, monsters, villagers, mobs-far,
       items, hoppers, TNT, fluids, light) use console commands and one observer bot. A server
       that lacks a
       command is reported as n/a. Writes target/bench/<time>/results.json and keeps the raw
-      results under /opt/soulshale/bench/suite on the test server; --publish also updates
+      results under /opt/hybrid/bench/suite on the test server; --publish also updates
       benchmarks/results/ (latest.json, history.json, runs/<time>.json) and regenerates
       benchmarks/README.md with regressions and improvements against the previous run.
       --servers limits the run to these servers; --no-deploy uses the binaries installed there.
@@ -475,7 +475,7 @@ pub const USAGE: &str = "usage:
                  | pregen [--workers <n,...>] [--radius <blocks,...>] [--cpus <list>|auto]
                  | micro -p <package> --bench <name> [<filter>] [--rounds <n>]
       Before/after comparison of two server builds on the first free A/B machine
-      (SOULSHALE_AB_HOST, SOULSHALE_NIGHTLY_HOST outside its reserved window,
+      (HYBRID_AB_HOST, HYBRID_NIGHTLY_HOST outside its reserved window,
       or just the machine selected by --host). A and B always run on the
       same machine; the summary names it and its noise (A/A spread). <A> and <B> are git
       revisions (built with release-fast in the worktree target/ab/tree on the build box through
@@ -491,19 +491,19 @@ pub const USAGE: &str = "usage:
       without its history gate; bench --no-deploy after deploying it; not pregen, proxy, all,
       --publish, --repeat) under the hardware profile 3c6g unless the command sets --limits
       (the A/B machine has four cores: three for the server, the fourth for the bots), and
-      only against Soulshale unless it names servers (loadtest --server soulshale; bench
-      --servers soulshale,soulshale-paper). Prints and writes target/ab/<time>/summary.md: the machine's CPU
+      only against Hybrid unless it names servers (loadtest --server hybrid; bench
+      --servers hybrid,hybrid-paper). Prints and writes target/ab/<time>/summary.md: the machine's CPU
       model, kernel, governor and virtualisation, then per metric (loadtest: MSPT p50/p95 and
       chunks/s per step; bench: each headline; steal per run) the values of every run, the
       medians, B against A with its 95 % confidence interval, the spread of each side, why it
       stopped and how long it took. Right after the builds it copies both server binaries and
-      the xtask binary into a run directory outside any target directory (SOULSHALE_AB_RUNS,
+      the xtask binary into a run directory outside any target directory (HYBRID_AB_RUNS,
       default .scratch/ab-runs/<time>-<pid>), runs only from there (a target cleanup while the
       pair waits for its lock takes nothing it needs) and deletes it when the pair ends; a file
       missing from it fails the pair with its name. Fails when no run produced a result, when the CPU model changed
       during the pair; numbers of different days only compare on the same CPU model.
-      Once both builds are done the pair joins the team's A/B queue (SOULSHALE_AB_QUEUE,
-      default ~/.local/state/soulshale-ab): first come, first served over all A/B machines; only
+      Once both builds are done the pair joins the team's A/B queue (HYBRID_AB_QUEUE,
+      default ~/.local/state/hybrid-ab): first come, first served over all A/B machines; only
       the earliest waiting pair that may use a machine asks for its lock, so the next free
       machine takes the next pair. Run it with start_job and end the turn: the job ends with
       the summary. `pregen` measures pre-generation with scripts/bench/pregen-ab.py on the A/B
@@ -518,7 +518,7 @@ pub const USAGE: &str = "usage:
       iteration (not the plugin host's dispatch bench: use cargo xtask microbench ab).
       E.g. cargo xtask ab origin/dev HEAD -- loadtest --steps 100,500 --fresh-world
            cargo xtask ab origin/dev HEAD -- pregen --radius 1024,2048
-           cargo xtask ab origin/dev HEAD -- micro -p soulshale-light --bench light
+           cargo xtask ab origin/dev HEAD -- micro -p hybrid-light --bench light
   cargo xtask ab status
       The A/B queue: the pairs measuring (machine, since, expected end) and waiting in order
       with their expected start and machine (estimates from the measuring times of earlier
@@ -527,10 +527,10 @@ pub const USAGE: &str = "usage:
       The benchmark lock of each configured benchmark machine: who holds it, whether the
       nightly series is under way, who waits. A run
       that finds the nightly series holding a lock gives up at once instead of waiting for hours
-      (SOULSHALE_BENCH_WAIT_SERIES=1 waits).
+      (HYBRID_BENCH_WAIT_SERIES=1 waits).
   cargo xtask bench publish <time|latest|results.json>
       Publishes a finished run like --publish: a local results.json or the suite directory
-      /opt/soulshale/bench/suite/<time>/ on the test server (latest: the newest).
+      /opt/hybrid/bench/suite/<time>/ on the test server (latest: the newest).
   cargo xtask bench report
       Regenerates benchmarks/README.md from benchmarks/results/.
   cargo xtask bench commands <scenario>
@@ -543,7 +543,7 @@ pub const USAGE: &str = "usage:
       series' done.txt), no new failure, no new failed bot logins, no overloaded host, repeated
       runs within max_spread_percent and every headline (a ramp's capacity in players: the
       MSPT p95 of every step both measured) within band_percent of the published run (default
-      baseline benchmarks/results/latest.json), and no Soulshale headline or MSPT more than
+      baseline benchmarks/results/latest.json), and no Hybrid headline or MSPT more than
       regression_percent worse than the median of its last 3 runs in the history (default
       benchmarks/results/history.json); thresholds in benchmarks/gate.toml. --present-only checks only the scenarios in the run (the 1c1g
       runs); --scenarios only these, each of which must be in the run (a night measures a few
@@ -574,7 +574,7 @@ pub const USAGE: &str = "usage:
       affect: the changed packages and all that depend on them; the whole workspace when a
       file outside the packages changed that a build may read.
   cargo xtask size [--update]
-      The binary size ratchet (#677): builds soulshale with the release-fast profile and
+      The binary size ratchet (#677): builds hybrid with the release-fast profile and
       fails when its stripped size is more than 5 % above its entry for this target in
       size-baseline.toml. --update records the current size (deliberately: a larger baseline
       is a reviewed change).
@@ -599,7 +599,7 @@ pub const USAGE: &str = "usage:
   cargo xtask light-check [--runs <n>] [--radius <blocks>] [--workers <n>] [--binary <file>]
       The stored light guard: pregenerates a fresh Anvil world per run (fixed seed, a square
       of the radius around 1000000,1000000; defaults 4 runs, 384 blocks, 4 workers) and
-      relights every chunk from its stored blocks (soulshale-light stored_world_light); fails
+      relights every chunk from its stored blocks (hybrid-light stored_world_light); fails
       when the stored light of any chunk differs in any run. Builds the server (release-fast)
       unless given.
   cargo xtask callgrind -p <package> (--test <name> | --bench <name> | --lib) [--base <rev>]
@@ -613,7 +613,7 @@ pub const USAGE: &str = "usage:
       the totals per set and the functions whose self cost changed most (--top, default 25);
       with two or more sets the function costs are the last set minus the first, so setup cost
       drops out (e.g. --set TICKS=20 --set TICKS=40). Writes target/callgrind/<time>/.
-      E.g. cargo xtask callgrind -p soulshale-test --bench tick --set MICROBENCH_SMOKE_ITERS=10
+      E.g. cargo xtask callgrind -p hybrid-test --bench tick --set MICROBENCH_SMOKE_ITERS=10
       --set MICROBENCH_SMOKE_ITERS=20 -- tick/mobs_mixed_1000
   cargo xtask microbench ab <A> <B> [<filter>] [-p <package>]... [--rounds <n>]
                             [--measure-ms <ms>] [--host <host>]
@@ -628,7 +628,7 @@ pub const USAGE: &str = "usage:
       rank test separates the rounds and the change exceeds the noise). --host runs the binaries on
       that machine under its benchmark lock.
   cargo xtask setup [--global]
-      Install the git merge driver `soulshale` for the files .gitattributes marks (Cargo.lock,
+      Install the git merge driver `hybrid` for the files .gitattributes marks (Cargo.lock,
       golden KEYS.toml, the egg, Cargo.toml, module lists, the rule catalogue): parallel
       additions there merge without conflicts. --global: for all clones of this user.
   cargo xtask regen
@@ -648,7 +648,7 @@ pub const USAGE: &str = "usage:
       builds run. --every repeats it every MIN minutes. --auto: this checkout's target directory
       only, at most every 30 minutes, as a detached low-priority background process (result in
       target/.clean-stale-stamp); every other xtask command starts it first
-      (SOULSHALE_NO_AUTO_CLEAN=1 turns that off).";
+      (HYBRID_NO_AUTO_CLEAN=1 turns that off).";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -661,7 +661,7 @@ fn main() -> ExitCode {
             | ["worldgen", "packs", ..]
     );
     if against_vanilla
-        && let Err(e) = require_vanilla_profile(std::env::var("SOULSHALE_PROFILE").ok().as_deref())
+        && let Err(e) = require_vanilla_profile(std::env::var("HYBRID_PROFILE").ok().as_deref())
     {
         eprintln!("error: {e}");
         return ExitCode::FAILURE;
@@ -732,7 +732,7 @@ fn main() -> ExitCode {
         ["merge-driver", base, ours, theirs, marker, path] => {
             merge::driver(base, ours, theirs, marker, path)
         }
-        [_, ..] => match std::env::var_os("SOULSHALE_XTASK") {
+        [_, ..] => match std::env::var_os("HYBRID_XTASK") {
             Some(handler) => devenv::run(
                 std::process::Command::new(handler)
                     .current_dir(repo_root())
@@ -752,19 +752,19 @@ fn main() -> ExitCode {
 }
 
 /// The guard of the comparisons against Vanilla (golden regen and bless, parity, sweeps): they
-/// run on the `vanilla` profile only (#319; the default is `balanced`), so a `SOULSHALE_PROFILE`
+/// run on the `vanilla` profile only (#319; the default is `balanced`), so a `HYBRID_PROFILE`
 /// with another profile fails them. An empty variable is ignored, like the server does.
 fn require_vanilla_profile(value: Option<&str>) -> Result<()> {
     match value.map(str::trim).filter(|v| !v.is_empty()) {
         None => Ok(()),
         Some(name)
-            if soulshale_config::Profile::parse(name)
-                == Some(soulshale_config::Profile::Vanilla) =>
+            if hybrid_config::Profile::parse(name)
+                == Some(hybrid_config::Profile::Vanilla) =>
         {
             Ok(())
         }
         Some(name) => Err(format!(
-            "SOULSHALE_PROFILE={name}: comparisons against Vanilla run on the \"vanilla\" \
+            "HYBRID_PROFILE={name}: comparisons against Vanilla run on the \"vanilla\" \
              profile only (#319); unset it or set it to vanilla"
         )),
     }

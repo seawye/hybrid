@@ -1,0 +1,27 @@
+[package]
+name = "hybrid-embed"
+description = "Stable C boundary for a server hosted in another process."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = false
+
+[lib]
+name = "hybrid"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+hybrid-abi.workspace = true
+hybrid-server = { workspace = true, features = ["embedding"] }
+hybrid-platform.workspace = true
+hybrid-net.workspace = true
+hybrid-protocol.workspace = true
+log.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

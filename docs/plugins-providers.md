@@ -52,9 +52,9 @@ Plugins offer each other C tables:
 pub struct Greeter { pub greet: unsafe extern "C" fn(name: Str, out: *mut u8, len: usize) -> usize }
 static GREETER: Greeter = Greeter { greet };
 
-soulshale_plugin::provide_service("greeter", 1, &GREETER)?;
+hybrid_plugin::provide_service("greeter", 1, &GREETER)?;
 // in another plugin:
-if let Some((greeter, 1)) = unsafe { soulshale_plugin::find_service::<Greeter>("greeter") }? { /* ... */ }
+if let Some((greeter, 1)) = unsafe { hybrid_plugin::find_service::<Greeter>("greeter") }? { /* ... */ }
 ```
 
 A service has a name and a version its provider chooses; consumers check the version before

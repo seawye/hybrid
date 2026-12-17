@@ -4,9 +4,9 @@
 
 #![forbid(unsafe_code)]
 
-use soulshale_plugin::abi::BlockState as State;
-use soulshale_plugin::prelude::*;
-use soulshale_plugin::{BlockBox, BlockState};
+use hybrid_plugin::abi::BlockState as State;
+use hybrid_plugin::prelude::*;
+use hybrid_plugin::{BlockBox, BlockState};
 
 /// The most blocks one call touches.
 const SLICE: i64 = 1 << 16;
@@ -36,7 +36,7 @@ fn volume(b: BlockBox) -> i64 {
     side(b.min.x, b.max.x) * side(b.min.y, b.max.y) * side(b.min.z, b.max.z)
 }
 
-fn positions(inv: &soulshale_plugin::Invocation<'_>) -> Result<(WorldHandle, BlockBox)> {
+fn positions(inv: &hybrid_plugin::Invocation<'_>) -> Result<(WorldHandle, BlockBox)> {
     let world = inv.world().ok_or_else(|| Error::msg("run it in a world"))?;
     let (Some(a), Some(b)) = (inv.block_pos("from"), inv.block_pos("to")) else {
         return Err(Error::msg("two corners needed"));
@@ -106,4 +106,4 @@ impl Plugin for Edit {
     }
 }
 
-soulshale_plugin::export_plugin!(Edit);
+hybrid_plugin::export_plugin!(Edit);

@@ -1,4 +1,4 @@
-//! Soulshale's chunk work for nothing per load test step: its `soulshale status` counters at
+//! Hybrid's chunk work for nothing per load test step: its `hybrid status` counters at
 //! the start and the end of the hold window.
 
 use std::process::Command;
@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::{COMMAND_TIMEOUT_S, Target, bench_json, command_output, round};
 
-/// The phrases of the counters in Soulshale's `soulshale status` line `Chunk work since start:
+/// The phrases of the counters in Hybrid's `hybrid status` line `Chunk work since start:
 /// ...`, in [`ChunkWork`] order.
 const CHUNK_WORK: [&str; 6] = [
     "made full",
@@ -18,13 +18,13 @@ const CHUNK_WORK: [&str; 6] = [
     "loaded again",
 ];
 
-/// Soulshale's chunk work counters since its start (see [`CHUNK_WORK`]).
+/// Hybrid's chunk work counters since its start (see [`CHUNK_WORK`]).
 pub(super) type ChunkWork = [u64; 6];
 
-/// Soulshale's chunk work counters now: `soulshale status` on its console, its line read back
+/// Hybrid's chunk work counters now: `hybrid status` on its console, its line read back
 /// from the server's journal. `None` for the other servers and when the line did not come.
 pub(super) fn now(host: &str, target: Target) -> Option<ChunkWork> {
-    if target != Target::Soulshale {
+    if target != Target::Hybrid {
         return None;
     }
     let timeout = COMMAND_TIMEOUT_S.to_string();
@@ -35,7 +35,7 @@ pub(super) fn now(host: &str, target: Target) -> Option<ChunkWork> {
             target.name(),
             &timeout,
             "Chunk work since start",
-            "soulshale",
+            "hybrid",
             "status",
         ],
     )
@@ -98,6 +98,6 @@ mod tests {
                     cancelled, 7 finished unneeded, 1,008 unloaded before full, 9 full unloaded \
                     unsent, 10 loaded again within 10 s";
         assert_eq!(parse_chunk_work(line), Some([12_345, 6, 7, 1008, 9, 10]));
-        assert_eq!(parse_chunk_work("Soulshale status"), None);
+        assert_eq!(parse_chunk_work("Hybrid status"), None);
     }
 }

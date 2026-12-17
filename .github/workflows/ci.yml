@@ -79,10 +79,10 @@ jobs:
           echo "check=$check" | tee -a "$GITHUB_OUTPUT"
 
   # The Vanilla data the build extracts from Mojang's server jars (#213): the current version and
-  # the older ones of soulshale-multiversion. When the cache has no entry for this pipeline, this
+  # the older ones of hybrid-multiversion. When the cache has no entry for this pipeline, this
   # job extracts it once and saves it before the other jobs start, so they never fetch the jars,
   # a JDK and ASM all at the same moment (rate limits); with the entry there it only looks it up.
-  # The key hashes what the cache entries of soulshale-datagen are keyed by (cache.rs: the
+  # The key hashes what the cache entries of hybrid-datagen are keyed by (cache.rs: the
   # pinned jars, the extractor sources without the goldens, the PIPELINE files), so a change to
   # the code generation or a golden does not hold every job back (scripts/ci-lint.py checks it).
   vanilla-data:
@@ -96,16 +96,16 @@ jobs:
       - id: lookup
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/soulshale/vanilla-data
-          key: vanilla-data-v2-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', '!tools/extractor/src/**/golden/**', 'crates/soulshale-datagen/src/cache.rs', 'crates/soulshale-datagen/src/vanilla.rs', 'crates/soulshale-datagen/src/normalize.rs', 'crates/soulshale-datagen/src/keep.rs') }}
+          path: ~/.cache/hybrid/vanilla-data
+          key: vanilla-data-v2-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', '!tools/extractor/src/**/golden/**', 'crates/hybrid-datagen/src/cache.rs', 'crates/hybrid-datagen/src/vanilla.rs', 'crates/hybrid-datagen/src/normalize.rs', 'crates/hybrid-datagen/src/keep.rs') }}
           lookup-only: true
       # A missing entry: the older one restored (its versions and pipeline may still match),
       # the rest extracted, the whole entry saved.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: steps.lookup.outputs.cache-hit != 'true'
         with:
-          path: ~/.cache/soulshale/vanilla-data
-          key: vanilla-data-v2-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', '!tools/extractor/src/**/golden/**', 'crates/soulshale-datagen/src/cache.rs', 'crates/soulshale-datagen/src/vanilla.rs', 'crates/soulshale-datagen/src/normalize.rs', 'crates/soulshale-datagen/src/keep.rs') }}
+          path: ~/.cache/hybrid/vanilla-data
+          key: vanilla-data-v2-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', '!tools/extractor/src/**/golden/**', 'crates/hybrid-datagen/src/cache.rs', 'crates/hybrid-datagen/src/vanilla.rs', 'crates/hybrid-datagen/src/normalize.rs', 'crates/hybrid-datagen/src/keep.rs') }}
           restore-keys: vanilla-data-v2-
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: steps.lookup.outputs.cache-hit != 'true'
@@ -134,8 +134,8 @@ jobs:
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: steps.lookup.outputs.cache-hit != 'true'
         with:
-          path: ~/.cache/soulshale/vanilla-data
-          key: vanilla-data-v2-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', '!tools/extractor/src/**/golden/**', 'crates/soulshale-datagen/src/cache.rs', 'crates/soulshale-datagen/src/vanilla.rs', 'crates/soulshale-datagen/src/normalize.rs', 'crates/soulshale-datagen/src/keep.rs') }}
+          path: ~/.cache/hybrid/vanilla-data
+          key: vanilla-data-v2-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', '!tools/extractor/src/**/golden/**', 'crates/hybrid-datagen/src/cache.rs', 'crates/hybrid-datagen/src/vanilla.rs', 'crates/hybrid-datagen/src/normalize.rs', 'crates/hybrid-datagen/src/keep.rs') }}
 
   fmt:
     name: Format
@@ -189,8 +189,8 @@ jobs:
       # vanilla-data before this one starts.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/soulshale/vanilla-data
-          key: vanilla-data-v2-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', '!tools/extractor/src/**/golden/**', 'crates/soulshale-datagen/src/cache.rs', 'crates/soulshale-datagen/src/vanilla.rs', 'crates/soulshale-datagen/src/normalize.rs', 'crates/soulshale-datagen/src/keep.rs') }}
+          path: ~/.cache/hybrid/vanilla-data
+          key: vanilla-data-v2-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', '!tools/extractor/src/**/golden/**', 'crates/hybrid-datagen/src/cache.rs', 'crates/hybrid-datagen/src/vanilla.rs', 'crates/hybrid-datagen/src/normalize.rs', 'crates/hybrid-datagen/src/keep.rs') }}
           restore-keys: vanilla-data-v2-
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -228,8 +228,8 @@ jobs:
       # vanilla-data before this one starts.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/soulshale/vanilla-data
-          key: vanilla-data-v2-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', '!tools/extractor/src/**/golden/**', 'crates/soulshale-datagen/src/cache.rs', 'crates/soulshale-datagen/src/vanilla.rs', 'crates/soulshale-datagen/src/normalize.rs', 'crates/soulshale-datagen/src/keep.rs') }}
+          path: ~/.cache/hybrid/vanilla-data
+          key: vanilla-data-v2-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', '!tools/extractor/src/**/golden/**', 'crates/hybrid-datagen/src/cache.rs', 'crates/hybrid-datagen/src/vanilla.rs', 'crates/hybrid-datagen/src/normalize.rs', 'crates/hybrid-datagen/src/keep.rs') }}
           restore-keys: vanilla-data-v2-
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -253,11 +253,11 @@ jobs:
       - name: Tools present
         run: bash scripts/ci-tools.sh cargo-nextest sccache
       - name: Tests
-        run: cargo nextest run --workspace --exclude soulshale-worldgen --exclude soulshale-game --exclude soulshale-world --exclude soulshale-test --all-features --locked --profile ci --no-tests=warn
+        run: cargo nextest run --workspace --exclude hybrid-worldgen --exclude hybrid-game --exclude hybrid-world --exclude hybrid-test --all-features --locked --profile ci --no-tests=warn
       # The micro benchmarks (`[[bench]]` targets on tools/microbench) run every routine once, so
       # they keep compiling and working; the same flags as the tests, so nothing builds twice.
       - name: Micro benchmarks (smoke run)
-        run: cargo test --bench '*' --workspace --exclude soulshale-worldgen --exclude soulshale-game --exclude soulshale-world --exclude soulshale-test --all-features --locked
+        run: cargo test --bench '*' --workspace --exclude hybrid-worldgen --exclude hybrid-game --exclude hybrid-world --exclude hybrid-test --all-features --locked
       # The light engine against the light the pinned Vanilla server stored in four worlds of one
       # seed (ignored by default; the nightly runs it too). The worlds come from the cache and are
       # generated from Mojang's server jar only when the version or the script changed.
@@ -276,7 +276,7 @@ jobs:
           mkdir -p target/reference-worlds
           scripts/reference-worlds.sh target/reference-worlds generated > target/reference-worlds/env
           set -a; . target/reference-worlds/env; set +a
-          cargo nextest run --workspace --exclude soulshale-worldgen --exclude soulshale-game --exclude soulshale-world --exclude soulshale-test --all-features --locked --profile ci --run-ignored only -E 'binary_id(soulshale-light::vanilla_world_light)'
+          cargo nextest run --workspace --exclude hybrid-worldgen --exclude hybrid-game --exclude hybrid-world --exclude hybrid-test --all-features --locked --profile ci --run-ignored only -E 'binary_id(hybrid-light::vanilla_world_light)'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
@@ -308,8 +308,8 @@ jobs:
       # vanilla-data before this one starts.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/soulshale/vanilla-data
-          key: vanilla-data-v2-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', '!tools/extractor/src/**/golden/**', 'crates/soulshale-datagen/src/cache.rs', 'crates/soulshale-datagen/src/vanilla.rs', 'crates/soulshale-datagen/src/normalize.rs', 'crates/soulshale-datagen/src/keep.rs') }}
+          path: ~/.cache/hybrid/vanilla-data
+          key: vanilla-data-v2-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', '!tools/extractor/src/**/golden/**', 'crates/hybrid-datagen/src/cache.rs', 'crates/hybrid-datagen/src/vanilla.rs', 'crates/hybrid-datagen/src/normalize.rs', 'crates/hybrid-datagen/src/keep.rs') }}
           restore-keys: vanilla-data-v2-
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -334,18 +334,18 @@ jobs:
         run: bash scripts/ci-tools.sh cargo-nextest sccache
       - name: Tests
         run: >-
-          cargo nextest run -p soulshale-game -p soulshale-world --all-features --locked --profile ci
+          cargo nextest run -p hybrid-game -p hybrid-world --all-features --locked --profile ci
           --no-tests=warn --partition slice:${{ matrix.slice }}/2
       - name: Micro benchmarks (smoke run)
         if: matrix.slice == 1
-        run: cargo test --bench '*' -p soulshale-game -p soulshale-world --all-features --locked
+        run: cargo test --bench '*' -p hybrid-game -p hybrid-world --all-features --locked
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: junit-game-${{ matrix.slice }}
           path: target/nextest/ci/junit.xml
 
-  # The parity scenarios in three parts side by side (SOULSHALE_SCENARIO_SHARD: every third
+  # The parity scenarios in three parts side by side (HYBRID_SCENARIO_SHARD: every third
   # scenario in name order, so the parts together run all of them). Part 1 also runs the other
   # tests of the harness, parts 2 and 3 only the parity test binary.
   test-parity:
@@ -366,7 +366,7 @@ jobs:
     env:
       SCCACHE_GHA_ENABLED: "true"
       RUSTC_WRAPPER: sccache
-      SOULSHALE_SCENARIO_SHARD: ${{ matrix.shard }}/3
+      HYBRID_SCENARIO_SHARD: ${{ matrix.shard }}/3
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The pinned toolchain (rust-toolchain.toml) from the cache: faster than rustup's download.
@@ -381,8 +381,8 @@ jobs:
       # vanilla-data before this one starts.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/soulshale/vanilla-data
-          key: vanilla-data-v2-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', '!tools/extractor/src/**/golden/**', 'crates/soulshale-datagen/src/cache.rs', 'crates/soulshale-datagen/src/vanilla.rs', 'crates/soulshale-datagen/src/normalize.rs', 'crates/soulshale-datagen/src/keep.rs') }}
+          path: ~/.cache/hybrid/vanilla-data
+          key: vanilla-data-v2-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', '!tools/extractor/src/**/golden/**', 'crates/hybrid-datagen/src/cache.rs', 'crates/hybrid-datagen/src/vanilla.rs', 'crates/hybrid-datagen/src/normalize.rs', 'crates/hybrid-datagen/src/keep.rs') }}
           restore-keys: vanilla-data-v2-
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -410,13 +410,13 @@ jobs:
       # assertions and overflow checks stay on.
       - name: Tests
         run: >-
-          cargo nextest run -p soulshale-test --all-features --locked --profile ci --no-tests=warn
-          --config 'profile.dev.package.soulshale-world.opt-level=1' -E '${{ matrix.filter }}'
+          cargo nextest run -p hybrid-test --all-features --locked --profile ci --no-tests=warn
+          --config 'profile.dev.package.hybrid-world.opt-level=1' -E '${{ matrix.filter }}'
       - name: Micro benchmarks (smoke run)
         if: matrix.shard == 1
         run: >-
-          cargo test --bench '*' -p soulshale-test --all-features --locked
-          --config 'profile.dev.package.soulshale-world.opt-level=1'
+          cargo test --bench '*' -p hybrid-test --all-features --locked
+          --config 'profile.dev.package.hybrid-world.opt-level=1'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
@@ -444,8 +444,8 @@ jobs:
       # vanilla-data before this one starts.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/soulshale/vanilla-data
-          key: vanilla-data-v2-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', '!tools/extractor/src/**/golden/**', 'crates/soulshale-datagen/src/cache.rs', 'crates/soulshale-datagen/src/vanilla.rs', 'crates/soulshale-datagen/src/normalize.rs', 'crates/soulshale-datagen/src/keep.rs') }}
+          path: ~/.cache/hybrid/vanilla-data
+          key: vanilla-data-v2-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', '!tools/extractor/src/**/golden/**', 'crates/hybrid-datagen/src/cache.rs', 'crates/hybrid-datagen/src/vanilla.rs', 'crates/hybrid-datagen/src/normalize.rs', 'crates/hybrid-datagen/src/keep.rs') }}
           restore-keys: vanilla-data-v2-
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -478,7 +478,7 @@ jobs:
       - name: Plugin SDK for wasm32-wasip2
         run: |
           rustup target add wasm32-wasip2
-          cargo check --locked --target wasm32-wasip2 -p soulshale-plugin -p soulshale-conformance
+          cargo check --locked --target wasm32-wasip2 -p hybrid-plugin -p hybrid-conformance
 
   # The core builds for other targets than the Linux it is tested on (CONTRIBUTING.md, Platform
   # layer): WebAssembly with WASI threads for every library crate of the server (with clippy) and
@@ -516,8 +516,8 @@ jobs:
       # vanilla-data before this one starts.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/soulshale/vanilla-data
-          key: vanilla-data-v2-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', '!tools/extractor/src/**/golden/**', 'crates/soulshale-datagen/src/cache.rs', 'crates/soulshale-datagen/src/vanilla.rs', 'crates/soulshale-datagen/src/normalize.rs', 'crates/soulshale-datagen/src/keep.rs') }}
+          path: ~/.cache/hybrid/vanilla-data
+          key: vanilla-data-v2-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', '!tools/extractor/src/**/golden/**', 'crates/hybrid-datagen/src/cache.rs', 'crates/hybrid-datagen/src/vanilla.rs', 'crates/hybrid-datagen/src/normalize.rs', 'crates/hybrid-datagen/src/keep.rs') }}
           restore-keys: vanilla-data-v2-
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -589,8 +589,8 @@ jobs:
       # vanilla-data before this one starts.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/soulshale/vanilla-data
-          key: vanilla-data-v2-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', '!tools/extractor/src/**/golden/**', 'crates/soulshale-datagen/src/cache.rs', 'crates/soulshale-datagen/src/vanilla.rs', 'crates/soulshale-datagen/src/normalize.rs', 'crates/soulshale-datagen/src/keep.rs') }}
+          path: ~/.cache/hybrid/vanilla-data
+          key: vanilla-data-v2-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', '!tools/extractor/src/**/golden/**', 'crates/hybrid-datagen/src/cache.rs', 'crates/hybrid-datagen/src/vanilla.rs', 'crates/hybrid-datagen/src/normalize.rs', 'crates/hybrid-datagen/src/keep.rs') }}
           restore-keys: vanilla-data-v2-
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -613,11 +613,11 @@ jobs:
         run: bash scripts/ci-tools.sh cargo-nextest sccache
       - name: Tests
         run: >-
-          cargo nextest run -p soulshale-worldgen --all-features --locked --profile ci --no-tests=warn
+          cargo nextest run -p hybrid-worldgen --all-features --locked --profile ci --no-tests=warn
           -E '${{ matrix.filter }}'
       - name: Micro benchmarks (smoke run)
         if: matrix.part == 'rest'
-        run: cargo test --bench '*' -p soulshale-worldgen --all-features --locked
+        run: cargo test --bench '*' -p hybrid-worldgen --all-features --locked
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
@@ -650,8 +650,8 @@ jobs:
       # vanilla-data before this one starts.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/soulshale/vanilla-data
-          key: vanilla-data-v2-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', '!tools/extractor/src/**/golden/**', 'crates/soulshale-datagen/src/cache.rs', 'crates/soulshale-datagen/src/vanilla.rs', 'crates/soulshale-datagen/src/normalize.rs', 'crates/soulshale-datagen/src/keep.rs') }}
+          path: ~/.cache/hybrid/vanilla-data
+          key: vanilla-data-v2-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', '!tools/extractor/src/**/golden/**', 'crates/hybrid-datagen/src/cache.rs', 'crates/hybrid-datagen/src/vanilla.rs', 'crates/hybrid-datagen/src/normalize.rs', 'crates/hybrid-datagen/src/keep.rs') }}
           restore-keys: vanilla-data-v2-
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -689,10 +689,10 @@ jobs:
               set -e
               nice -n 19 cargo build --locked --profile release-fast -p loadbot
               if [ "$DEV_BINARIES" = true ]; then
-                nice -n 19 cargo build --locked --profile release-fast -p soulshale-proxy
+                nice -n 19 cargo build --locked --profile release-fast -p hybrid-proxy
                 nice -n 19 cargo build --locked --profile release-fast \
-                  -p soulshale-example-hello -p soulshale-example-packets \
-                  -p soulshale-tablist -p soulshale-voice -p soulshale-distant
+                  -p hybrid-example-hello -p hybrid-example-packets \
+                  -p hybrid-tablist -p hybrid-voice -p hybrid-distant
               fi
             )
             echo $? > "$side/status"
@@ -722,22 +722,22 @@ jobs:
         run: |
           out=target/dev-binaries
           mkdir -p "$out"
-          cp target/release-fast/soulshale "$SIDE_TARGET/release-fast/soulshale-proxy" \
-            "$SIDE_TARGET/release-fast/loadbot" crates/soulshale-plugin-bridge/openbukkit.txt "$out/"
+          cp target/release-fast/hybrid "$SIDE_TARGET/release-fast/hybrid-proxy" \
+            "$SIDE_TARGET/release-fast/loadbot" crates/hybrid-plugin-bridge/openbukkit.txt "$out/"
           echo "$GITHUB_SHA" > "$out/commit"
           for ex in hello packets; do
             mkdir -p "$out/examples/$ex"
             cp examples/$ex/plugin.toml examples/$ex/config.toml \
-              "$SIDE_TARGET/release-fast/libsoulshale_example_$ex.so" "$out/examples/$ex/"
+              "$SIDE_TARGET/release-fast/libhybrid_example_$ex.so" "$out/examples/$ex/"
           done
           mkdir -p "$out/plugins"
           target=$(rustc -vV | sed -n 's/^host: //p')
           for name in tablist voice distant; do
             pkg="$RUNNER_TEMP/soul-$name"
             mkdir -p "$pkg/native/$target"
-            cp "plugins/soulshale-$name/plugin.toml" LICENSE NOTICE "$pkg/"
-            cp "$SIDE_TARGET/release-fast/libsoulshale_$name.so" "$pkg/native/$target/"
-            (cd "$pkg" && zip -X -q -r -9 "$GITHUB_WORKSPACE/$out/plugins/soulshale-$name.soul" .)
+            cp "plugins/hybrid-$name/plugin.toml" LICENSE NOTICE "$pkg/"
+            cp "$SIDE_TARGET/release-fast/libhybrid_$name.so" "$pkg/native/$target/"
+            (cd "$pkg" && zip -X -q -r -9 "$GITHUB_WORKSPACE/$out/plugins/hybrid-$name.hyb" .)
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')
@@ -771,8 +771,8 @@ jobs:
       - run: rustup toolchain install --profile minimal
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/soulshale/vanilla-data
-          key: vanilla-data-v2-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', '!tools/extractor/src/**/golden/**', 'crates/soulshale-datagen/src/cache.rs', 'crates/soulshale-datagen/src/vanilla.rs', 'crates/soulshale-datagen/src/normalize.rs', 'crates/soulshale-datagen/src/keep.rs') }}
+          path: ~/.cache/hybrid/vanilla-data
+          key: vanilla-data-v2-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', '!tools/extractor/src/**/golden/**', 'crates/hybrid-datagen/src/cache.rs', 'crates/hybrid-datagen/src/vanilla.rs', 'crates/hybrid-datagen/src/normalize.rs', 'crates/hybrid-datagen/src/keep.rs') }}
           restore-keys: vanilla-data-v2-
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:

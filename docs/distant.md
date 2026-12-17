@@ -1,20 +1,20 @@
 # Distant terrain
 
-The plugin `soulshale-distant` sends far-away terrain to players who use the
+The plugin `hybrid-distant` sends far-away terrain to players who use the
 [Distant Horizons](https://modrinth.com/mod/distanthorizons) client mod, so they see the land far
 beyond the view distance. It speaks the mod's server protocol (protocol 17, the mod's 3.4
 releases) on the plugin channel `distant_horizons:msg`.
 
-It is a native Soulshale plugin, not part of the server: a server without it spends nothing on
+It is a native Hybrid plugin, not part of the server: a server without it spends nothing on
 it, and with it players without the mod cost nothing either (they only get the channel announced
 when they join).
 
 ## Install it
 
-1. Download `soulshale-<version>-mc<minecraft>-distant.soul` from the release of your server's
+1. Download `hybrid-<version>-mc<minecraft>-distant.hyb` from the release of your server's
    version (it holds the plugin for every system) and put it into the server's `plugins/`
    folder. Plugins need `plugins.enabled` (on by default); on Linux the server starts
-   `soulshale-gnu` for them, which the release archive holds.
+   `hybrid-gnu` for them, which the release archive holds.
 2. Restart the server. Players with the mod see "Server has full DH support" in its debug
    screen once they joined.
 
@@ -22,9 +22,9 @@ Players need nothing beyond the mod's defaults: its LOD render distance (Distant
 settings, "LOD Render Distance Radius") is 256 chunks, as far as the plugin's default `radius`;
 the nearer of the two counts. Its distant generator must not be off (generator plan `DISABLED`).
 
-To build it yourself: `cargo build --release -p soulshale-distant`, then put
-`plugins/soulshale-distant/plugin.toml` and the library (`libsoulshale_distant.so`,
-`soulshale_distant.dll` or `libsoulshale_distant.dylib`) into `plugins/soulshale-distant/` of the
+To build it yourself: `cargo build --release -p hybrid-distant`, then put
+`plugins/hybrid-distant/plugin.toml` and the library (`libhybrid_distant.so`,
+`hybrid_distant.dll` or `libhybrid_distant.dylib`) into `plugins/hybrid-distant/` of the
 server folder.
 
 ## What players get
@@ -37,7 +37,7 @@ the light above them; the mod builds the coarser views of farther land from thes
 The plugin never loads, generates or changes a chunk:
 
 - Land nobody has generated yet stays empty in the distance. Pregenerate the area you want to be
-  visible (`/soulshale pregen start`, see [worlds](worlds.md)) or let players explore it. A section
+  visible (`/hybrid pregen start`, see [worlds](worlds.md)) or let players explore it. A section
   without any generated chunk is refused, and the mod asks for it again in a later session.
 - Changed terrain reaches players near it (`update-radius`) after the next push
   (`update-interval`): blocks players place or break at once, every other change (explosions,
@@ -50,7 +50,7 @@ Beacon beams in the distance are not sent.
 
 ## Settings
 
-In `plugins/soulshale-distant/config.toml`, written with every key and its explanation on the
+In `plugins/hybrid-distant/config.toml`, written with every key and its explanation on the
 first start. All of them take effect after a restart. The mod's own settings may ask for less,
 never for more.
 

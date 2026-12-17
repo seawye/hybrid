@@ -1,6 +1,6 @@
 [package]
-name = "soulshale-example-npc"
-description = "Example Soulshale plugin: a guard NPC with an AI goal."
+name = "hybrid-example-npc"
+description = "Example Hybrid plugin: a guard NPC with an AI goal."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,7 +14,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-soulshale-plugin.workspace = true
+hybrid-plugin.workspace = true
 
 [lints]
 workspace = true

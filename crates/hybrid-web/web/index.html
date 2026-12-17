@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hybrid in the browser</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main>
+    <h1>Hybrid <small>in the browser (developer page)</small></h1>
+    <p id="unsupported" hidden></p>
+    <section id="setup">
+      <div class="buttons">
+        <select id="server" aria-label="Server"></select>
+        <button id="create">New</button>
+        <button id="rename" disabled>Rename</button>
+        <button id="remove" disabled>Remove</button>
+        <button id="settings" disabled>Settings</button>
+      </div>
+      <label><input type="checkbox" id="eula"> I accept the
+        <a href="https://aka.ms/MinecraftEULA" target="_blank" rel="noopener">Minecraft EULA</a></label>
+      <label>Memory <select id="memory">
+        <option value="">default</option><option>512</option><option>1024</option><option>1536</option><option>2048</option>
+      </select> MiB</label>
+      <div class="buttons">
+        <button id="start" disabled>Start</button>
+        <button id="stop" disabled>Stop</button>
+        <button id="export-server" disabled>Export server (ZIP)</button>
+        <button id="export-world" disabled>Export world (ZIP)</button>
+        <label class="button">Import (ZIP)<input type="file" id="import" accept=".zip" hidden></label>
+        <button id="attach" disabled>Attach folder</button>
+        <button id="detach" disabled>Detach folder</button>
+        <button id="sync" disabled>Sync folder</button>
+      </div>
+      <p id="captcha" hidden>Before friends can join, confirm once that a person runs this
+        server: <a id="captcha-link" target="_blank" rel="noopener">open the check</a> (a window
+        should have opened). The server starts as soon as it is done.</p>
+      <p class="hint">The server runs in this tab and keeps its files in the browser's private
+        storage of this site. Keep the tab open while you play.</p>
+    </section>
+    <pre id="console" aria-live="polite"></pre>
+    <form id="command">
+      <input id="line" autocomplete="off" placeholder="Console command (help, op <name>, stop)" disabled>
+    </form>
+  </main>
+</body>
+</html>

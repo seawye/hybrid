@@ -14,7 +14,7 @@ use crate::Result;
 /// The working directory on the A/B machine: `run/` (both builds and the driver of the pair
 /// being measured, deleted when it ends) and `cache/` (the Vanilla data and the hardware score
 /// both builds share, kept between pairs).
-pub(super) const REMOTE: &str = "/var/tmp/soulshale-ab";
+pub(super) const REMOTE: &str = "/var/tmp/hybrid-ab";
 /// The driver in the repository.
 pub(super) const DRIVER: &str = "scripts/bench/pregen-ab.py";
 
@@ -85,7 +85,7 @@ pub(super) fn prepare(host: &str, binaries: [&Path; 2], driver: &Path) -> Result
         None,
     )?;
     for (label, binary) in ["A", "B"].into_iter().zip(binaries) {
-        let dest = format!("{REMOTE}/run/{label}/soulshale");
+        let dest = format!("{REMOTE}/run/{label}/hybrid");
         ssh(
             host,
             &format!("cat > {dest} && chmod 755 {dest}"),

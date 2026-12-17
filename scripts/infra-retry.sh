@@ -2,7 +2,7 @@
 # Runs a check command and tells a failure of the infrastructure from a failure of the check
 # (#7485). On a shared build machine a disk cleanup may delete what a check needs while it runs:
 # the checkout, the target directory (CARGO_TARGET_DIR, else ./target) or the data cache
-# (SOULSHALE_CACHE_DIR, else ~/.cache/soulshale). When the command fails and one of them was
+# (HYBRID_CACHE_DIR, else ~/.cache/hybrid). When the command fails and one of them was
 # deleted or replaced meanwhile, or the output shows a file in the target directory or the data
 # cache missing ("No such file or directory"), the failure is reported as an infrastructure
 # failure, and once the deletion has ended the command runs once more: only that second result
@@ -18,7 +18,7 @@ set -uo pipefail
 
 checkout=$(pwd -P)
 target=${CARGO_TARGET_DIR:-$checkout/target}
-data_cache=${SOULSHALE_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/soulshale}
+data_cache=${HYBRID_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/hybrid}
 names=("checkout: the checkout" "target directory $target" "data cache $data_cache")
 
 ident() { stat -c %d:%i "$1" 2>/dev/null || echo missing; }

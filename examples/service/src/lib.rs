@@ -1,8 +1,8 @@
 //! A service: this plugin offers `greeter` (version 1), a C table other plugins call; it also
 //! uses it itself through the lookup every consumer uses.
 
-use soulshale_plugin::abi::Str;
-use soulshale_plugin::prelude::*;
+use hybrid_plugin::abi::Str;
+use hybrid_plugin::prelude::*;
 
 /// The table of `greeter` version 1, as consumers declare it.
 #[repr(C)]
@@ -30,11 +30,11 @@ struct Service;
 
 impl Plugin for Service {
     fn load(load: &mut Load<Self>) -> Result<Self> {
-        soulshale_plugin::provide_service("greeter", 1, &GREETER)?;
+        hybrid_plugin::provide_service("greeter", 1, &GREETER)?;
         load.on::<event::PlayerJoin>().handle(|_, _ctx, e| {
             // SAFETY: `greeter` version 1 is a `Greeter`.
             let Some((table, 1)) =
-                (unsafe { soulshale_plugin::find_service::<Greeter>("greeter") })?
+                (unsafe { hybrid_plugin::find_service::<Greeter>("greeter") })?
             else {
                 return Ok(());
             };
@@ -47,4 +47,4 @@ impl Plugin for Service {
     }
 }
 
-soulshale_plugin::export_plugin!(Service);
+hybrid_plugin::export_plugin!(Service);

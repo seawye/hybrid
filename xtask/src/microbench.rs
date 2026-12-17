@@ -30,10 +30,10 @@ const ROUNDS: usize = 6;
 /// Measuring time per benchmark and run (the harness default is 3000 ms).
 const MEASURE_MS: u64 = 500;
 /// The bench plugin of the plugin host's dispatch benchmark, built next to the benches.
-const BENCH_PLUGIN: &str = "soulshale-bench-plugin";
-const BENCH_PLUGIN_LIB: &str = "libsoulshale_bench_plugin.so";
+const BENCH_PLUGIN: &str = "hybrid-bench-plugin";
+const BENCH_PLUGIN_LIB: &str = "libhybrid_bench_plugin.so";
 /// Where `--host` keeps the binaries and the Vanilla data the benches need.
-const REMOTE_DIR: &str = "soulshale-microbench";
+const REMOTE_DIR: &str = "hybrid-microbench";
 
 struct Options {
     sides: [String; 2],
@@ -246,10 +246,10 @@ fn build(side: &mut Side, o: &Options) -> Result<()> {
         }
     }
     let wants_plugin =
-        o.packages.is_empty() || o.packages.iter().any(|p| p == "soulshale-plugin-host");
+        o.packages.is_empty() || o.packages.iter().any(|p| p == "hybrid-plugin-host");
     let has_plugin = side
         .tree
-        .join("crates/soulshale-plugin-host/tests/plugins/bench/Cargo.toml")
+        .join("crates/hybrid-plugin-host/tests/plugins/bench/Cargo.toml")
         .is_file();
     if wants_plugin && has_plugin {
         let mut cmd = Command::new(&cargo);
@@ -292,7 +292,7 @@ struct Runner {
 
 impl Runner {
     fn new(root: &Path, o: &Options, sides: &[Side; 2]) -> Result<Self> {
-        let cache = std::env::var_os("SOULSHALE_CACHE").map_or_else(
+        let cache = std::env::var_os("HYBRID_CACHE").map_or_else(
             || crate::target_dir(root).join("vanilla-cache"),
             PathBuf::from,
         );
@@ -356,10 +356,10 @@ impl Runner {
         let stdout = if let Some(host) = &self.host {
             let dir = format!("$HOME/{}/{}", self.remote, side.label);
             let plugin = side.plugin.as_ref().map_or(String::new(), |_| {
-                format!("SOULSHALE_BENCH_PLUGIN={dir}/{BENCH_PLUGIN_LIB} ")
+                format!("HYBRID_BENCH_PLUGIN={dir}/{BENCH_PLUGIN_LIB} ")
             });
             let script = format!(
-                "cd {dir} && MICROBENCH_MEASURE_MS={measure} SOULSHALE_CACHE=$HOME/{REMOTE_DIR}/cache \
+                "cd {dir} && MICROBENCH_MEASURE_MS={measure} HYBRID_CACHE=$HOME/{REMOTE_DIR}/cache \
                  {plugin}./{bench} --bench '{}'",
                 filter.replace('\'', "")
             );
@@ -369,10 +369,10 @@ impl Runner {
             cmd.current_dir(&side.tree)
                 .args(["--bench", &filter])
                 .env("MICROBENCH_MEASURE_MS", &measure)
-                .env("SOULSHALE_CACHE", &self.cache)
+                .env("HYBRID_CACHE", &self.cache)
                 .stderr(Stdio::inherit());
             if let Some(plugin) = &side.plugin {
-                cmd.env("SOULSHALE_BENCH_PLUGIN", plugin);
+                cmd.env("HYBRID_BENCH_PLUGIN", plugin);
             }
             command_output(&mut cmd)?
         };

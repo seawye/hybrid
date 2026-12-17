@@ -1,0 +1,42 @@
+[package]
+name = "hybrid-game"
+description = "Gameplay: the Vanilla level tick, block behaviours, entities, physics, items, inventories, players and commands."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = false
+
+[features]
+embedding = ["hybrid-base/embedding", "hybrid-block/embedding"]
+test-support = []
+
+[dependencies]
+hybrid-gamedata.workspace = true
+hybrid-item.workspace = true
+hybrid-block.workspace = true
+hybrid-base.workspace = true
+hybrid-chunk.workspace = true
+hybrid-config.workspace = true
+hybrid-data.workspace = true
+hybrid-world.workspace = true
+hybrid-worldgen.workspace = true
+hybrid-protocol.workspace = true
+hybrid-nbt = { workspace = true, features = ["json"] }
+log.workspace = true
+rsa.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+serde_json.workspace = true
+hybrid-datapack.workspace = true
+hybrid-platform.workspace = true
+
+[dev-dependencies]
+hybrid-gamedata = { workspace = true, features = ["test-support"] }
+zip.workspace = true
+
+[lints]
+workspace = true

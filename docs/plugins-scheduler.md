@@ -11,7 +11,7 @@ scheduler::run_on(Owner::of_entity(player), 20, move |ctx| {
 })?;
 
 // Every five seconds on the global owner.
-scheduler::every(Owner::Global, 0, 100, |_ctx| soulshale_plugin::server::broadcast("Tip: ..."))?;
+scheduler::every(Owner::Global, 0, 100, |_ctx| hybrid_plugin::server::broadcast("Tip: ..."))?;
 
 // Slow work off the game.
 scheduler::run_async(move || save_to_database(&stats))?;
