@@ -208,7 +208,7 @@ These apply to the whole server.
 
 | Key | Kind | Restart | `vanilla` | `balanced` | `spigot` | `performance` | `crowd` | Description |
 |---|---|---|---|---|---|---|---|---|
-| `check` | setting |  | `true` | `true` | `true` | `true` | `true` | Say in the console when a newer release is out (once per release). Asks `https://api.github.com/repos/seawye/hybrid/releases` shortly after the start and then once a day; nothing is sent but the request, with `Hybrid/<version>` as its User-Agent. Off: no request at all. Environment: `HYBRID_UPDATES__CHECK`. |
+| `check` | setting |  | `false` | `false` | `false` | `false` | `false` | Say in the console when a newer release is out (once per release). Asks `https://api.github.com/repos/seawye/hybrid/releases` shortly after the start and then once a day; nothing is sent but the request, with `Hybrid/<version>` as its User-Agent. Off: no request at all. Environment: `HYBRID_UPDATES__CHECK`. |
 | `auto-update` | setting |  | `false` | `false` | `false` | `false` | `false` | Also download a newer release for the same Minecraft version in the background, verified against the checksums the release publishes, as `<program>.new` next to the server program: it replaces the program on the next start or restart (or at once with `/hybrid restart update`); the previous one is kept as `<program>.old`. Never restarts the server by itself. Needs `check`. Environment: `HYBRID_UPDATES__AUTO_UPDATE`. |
 
 #### `[pregen]`
@@ -278,7 +278,7 @@ These apply to the whole server.
 | `book-resolution-for-everyone` | security | yes | `true` | `false` | `true` | `false` | `false` | Written books fill in the `nbt`, `score` and `selector` parts of their pages for every player who opens them, like Vanilla. Off, only players with permission level 2 or more get them filled in; for others the pages stay as written. Environment: `HYBRID_COMMANDS__BOOK_RESOLUTION_FOR_EVERYONE`. |
 | `joined-parse-error` | setting | yes | `false` | `true` | `false` | `true` | `true` | A command that does not parse gets a single error message: the error and, on a second line, where it is in the command (Paper). Vanilla sends them as two messages. Environment: `HYBRID_COMMANDS__JOINED_PARSE_ERROR`. |
 | `max-data-bytes` | limit | yes | `0` | `8388608` | `8388608` | `8388608` | `8388608` | Bytes the target of `data modify` (an entity, a block or a command storage) may hold after a change that adds large values; a change beyond it is refused, so copying data into itself cannot double it again and again. 0 = no limit (Vanilla). Integer from 0 to 1073741824. Environment: `HYBRID_COMMANDS__MAX_DATA_BYTES`. |
-| `blocked` | setting | yes | `[]` | `[]` | `[]` | `[]` | `[]` | Commands nobody may run: players, operators, command blocks, functions and the console. They are left out of the command tree players get, so they are not suggested either. An entry is a command (`"stop"`, also `minecraft:stop`) or a command with subcommands (`"hybrid pregen"`, also `/soul pregen`). Only the `admin` source of the control socket (`admin.control-socket`) runs them. Environment: `HYBRID_COMMANDS__BLOCKED`. |
+| `blocked` | setting | yes | `[]` | `[]` | `[]` | `[]` | `[]` | Commands nobody may run: players, operators, command blocks, functions and the console. They are left out of the command tree players get, so they are not suggested either. An entry is a command (`"stop"`, also `minecraft:stop`) or a command with subcommands (`"hybrid pregen"`, also `/hyb pregen`). Only the `admin` source of the control socket (`admin.control-socket`) runs them. Environment: `HYBRID_COMMANDS__BLOCKED`. |
 
 #### `[performance.survival]`
 
@@ -322,7 +322,7 @@ These apply to the whole server.
 
 | Key | Kind | Restart | `vanilla` | `balanced` | `spigot` | `performance` | `crowd` | Description |
 |---|---|---|---|---|---|---|---|---|
-| `versions` | setting | yes | `"all"` | `"all"` | `"all"` | `"all"` | `"all"` | Older versions whose clients may join: `"all"` (every version this build translates, currently 1.20 to 26.2), `"none"`, or a comma-separated list of releases such as `"1.21.4, 26.2"` (a release accepts every release of its protocol). Clients of the server's own version are not translated and pay nothing. Environment: `HYBRID_MULTIVERSION__VERSIONS`. |
+| `versions` | setting | yes | `"1.21.8, 1.21.10, 1.21.11, 26.1.2, 26.2, 26.3"` | `"1.21.8, 1.21.10, 1.21.11, 26.1.2, 26.2, 26.3"` | `"1.21.8, 1.21.10, 1.21.11, 26.1.2, 26.2, 26.3"` | `"1.21.8, 1.21.10, 1.21.11, 26.1.2, 26.2, 26.3"` | `"1.21.8, 1.21.10, 1.21.11, 26.1.2, 26.2, 26.3"` | Older versions whose clients may join: `"all"` (every version this build translates), `"none"`, or a comma-separated list of releases such as `"1.21.8, 1.21.10, 1.21.11, 26.1.2, 26.2, 26.3"` (a release accepts every release of its protocol). Clients of the server's own version (26.4) are not translated and pay nothing. Environment: `HYBRID_MULTIVERSION__VERSIONS`. |
 
 #### `[plugins]`
 

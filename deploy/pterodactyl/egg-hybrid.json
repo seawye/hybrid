@@ -2464,7 +2464,7 @@
     },
     {
       "name": "Commands: Blocked",
-      "description": "Commands nobody may run: players, operators, command blocks, functions and the console. They are left out of the command tree players get, so they are not suggested either. An entry is a command (`\"stop\"`, also `minecraft:stop`) or a command with subcommands (`\"hybrid pregen\"`, also `/soul pregen`). Only the `admin` source of the control socket (`admin.control-socket`) runs them. Empty: hybrid.toml decides, else the profile (balanced profile: []). hybrid.toml: commands.blocked.",
+      "description": "Commands nobody may run: players, operators, command blocks, functions and the console. They are left out of the command tree players get, so they are not suggested either. An entry is a command (`\"stop\"`, also `minecraft:stop`) or a command with subcommands (`\"hybrid pregen\"`, also `/hyb pregen`). Only the `admin` source of the control socket (`admin.control-socket`) runs them. Empty: hybrid.toml decides, else the profile (balanced profile: []). hybrid.toml: commands.blocked.",
       "env_variable": "HYBRID_COMMANDS__BLOCKED",
       "default_value": "",
       "user_viewable": true,
@@ -2754,7 +2754,7 @@
     },
     {
       "name": "Multiversion: Versions",
-      "description": "Older versions whose clients may join: `\"all\"` (every version this build translates, currently 1.20 to 26.2), `\"none\"`, or a comma-separated list of releases such as `\"1.21.4, 26.2\"` (a release accepts every release of its protocol). Clients of the server's own version are not translated and pay nothing. Empty: hybrid.toml decides, else the profile (balanced profile: all). hybrid.toml: multiversion.versions.",
+      "description": "Older versions whose clients may join: `\"all\"` (every version this build translates), `\"none\"`, or a comma-separated list of releases such as `\"1.21.8, 1.21.10, 1.21.11, 26.1.2, 26.2, 26.3\"` (a release accepts every release of its protocol). Clients of the server's own version (26.4) are not translated and pay nothing. Empty: hybrid.toml decides, else the profile (balanced profile: 1.21.8, 1.21.10, 1.21.11, 26.1.2, 26.2, 26.3). hybrid.toml: multiversion.versions.",
       "env_variable": "HYBRID_MULTIVERSION__VERSIONS",
       "default_value": "",
       "user_viewable": true,
@@ -2974,7 +2974,7 @@
     },
     {
       "name": "Updates: Check",
-      "description": "Say in the console when a newer release is out (once per release). Asks `https://api.github.com/repos/seawye/hybrid/releases` shortly after the start and then once a day; nothing is sent but the request, with `Hybrid/<version>` as its User-Agent. Off: no request at all. default: hybrid.toml decides, else the profile (balanced profile: true). hybrid.toml: updates.check.",
+      "description": "Say in the console when a newer release is out (once per release). Asks `https://api.github.com/repos/seawye/hybrid/releases` shortly after the start and then once a day; nothing is sent but the request, with `Hybrid/<version>` as its User-Agent. Off: no request at all. default: hybrid.toml decides, else the profile (balanced profile: false). hybrid.toml: updates.check.",
       "env_variable": "HYBRID_UPDATES__CHECK",
       "default_value": "default",
       "user_viewable": true,
