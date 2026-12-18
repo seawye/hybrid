@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    Automated Hybrid server & Bukkit/Paper plugin smoke-test runner.
+    Automated Hybrid server & Bukkit/Paper plugin smoke-test runner (Windows PowerShell 5.1+).
 .DESCRIPTION
     Launches a prebuilt Hybrid server (.jar or hybrid.exe) in -ServerDir with whatever plugins
     are placed in plugins/, measures startup time and peak RAM, exercises core admin commands
@@ -59,38 +59,48 @@ $psi.StandardErrorEncoding = [System.Text.Encoding]::UTF8
 $proc = New-Object System.Diagnostics.Process
 $proc.StartInfo = $psi
 
-$logLines = [System.Collections.Concurrent.ConcurrentQueue[string]]::new()
-$outHandler = [System.Diagnostics.DataReceivedEventHandler]{
-    param($sender, $e)
-    if ($null -ne $e.Data) { $logLines.Enqueue($e.Data) }
-}
-$proc.add_OutputDataReceived($outHandler)
-$proc.add_ErrorDataReceived($outHandler)
-
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 [void]$proc.Start()
-$proc.BeginOutputReadLine()
-$proc.BeginErrorReadLine()
+
+$captured = New-Object System.Collections.Generic.List[string]
+$outTask = $proc.StandardOutput.ReadLineAsync()
+$errTask = $proc.StandardError.ReadLineAsync()
 
 $ready = $false
 $peakRamMb = 0.0
-$captured = New-Object System.Collections.Generic.List[string]
+
+function Drain-Tasks {
+    param([ref]$OutT, [ref]$ErrT, [System.Collections.Generic.List[string]]$Buf, [ref]$IsReady)
+    while ($null -ne $OutT.Value -and $OutT.Value.IsCompleted) {
+        $line = $OutT.Value.Result
+        if ($null -eq $line) {
+            $OutT.Value = $null
+            break
+        }
+        $Buf.Add($line)
+        if ($line -match "Done \(([0-9.]+)s\)!") { $IsReady.Value = $true }
+        $OutT.Value = $proc.StandardOutput.ReadLineAsync()
+    }
+    while ($null -ne $ErrT.Value -and $ErrT.Value.IsCompleted) {
+        $line = $ErrT.Value.Result
+        if ($null -eq $line) {
+            $ErrT.Value = $null
+            break
+        }
+        $Buf.Add("[STDERR] $line")
+        $ErrT.Value = $proc.StandardError.ReadLineAsync()
+    }
+}
 
 while (!$proc.HasExited -and $sw.Elapsed.TotalSeconds -lt $StartupTimeoutSec) {
-    $line = $null
-    while ($logLines.TryDequeue([ref]$line)) {
-        $captured.Add($line)
-        if ($line -match "Done \(([0-9.]+)s\)!") {
-            $ready = $true
-        }
-    }
+    Drain-Tasks ([ref]$outTask) ([ref]$errTask) $captured ([ref]$ready)
     try {
         $proc.Refresh()
         $mb = $proc.WorkingSet64 / 1MB
         if ($mb -gt $peakRamMb) { $peakRamMb = $mb }
     } catch {}
     if ($ready) { break }
-    Start-Sleep -Milliseconds 200
+    Start-Sleep -Milliseconds 150
 }
 
 $startupSec = [Math]::Round($sw.Elapsed.TotalSeconds, 2)
@@ -106,18 +116,17 @@ if ($ready -and !$proc.HasExited) {
     )
     foreach ($cmd in $commands) {
         $proc.StandardInput.WriteLine($cmd)
+        $proc.StandardInput.Flush()
         Start-Sleep -Milliseconds 600
+        Drain-Tasks ([ref]$outTask) ([ref]$errTask) $captured ([ref]$ready)
     }
     $proc.StandardInput.WriteLine("stop")
     $proc.StandardInput.Flush()
 
     $stopSw = [System.Diagnostics.Stopwatch]::StartNew()
     while (!$proc.HasExited -and $stopSw.Elapsed.TotalSeconds -lt $ShutdownTimeoutSec) {
-        $line = $null
-        while ($logLines.TryDequeue([ref]$line)) {
-            $captured.Add($line)
-        }
-        Start-Sleep -Milliseconds 200
+        Drain-Tasks ([ref]$outTask) ([ref]$errTask) $captured ([ref]$ready)
+        Start-Sleep -Milliseconds 150
     }
 }
 
@@ -126,11 +135,7 @@ if (!$proc.HasExited) {
     try { $proc.Kill() } catch {}
 }
 $proc.WaitForExit()
-
-$line = $null
-while ($logLines.TryDequeue([ref]$line)) {
-    $captured.Add($line)
-}
+Drain-Tasks ([ref]$outTask) ([ref]$errTask) $captured ([ref]$ready)
 
 $logFile = Join-Path $resolvedDir "plugin-test-last.log"
 Set-Content -LiteralPath $logFile -Value $captured -Encoding UTF8
