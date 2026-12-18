@@ -29,6 +29,12 @@ jobs:
       - name: Install Rust toolchain
         run: rustup toolchain install --profile minimal --component rustfmt,clippy
 
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/hybrid/vanilla-data
+          key: vanilla-data-v2-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', '!tools/extractor/src/**/golden/**', 'crates/hybrid-datagen/src/cache.rs', 'crates/hybrid-datagen/src/vanilla.rs', 'crates/hybrid-datagen/src/normalize.rs', 'crates/hybrid-datagen/src/keep.rs') }}
+          restore-keys: vanilla-data-v2-
+
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.8.2
 
       - name: Format workspace

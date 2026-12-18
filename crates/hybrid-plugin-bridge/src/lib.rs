@@ -379,7 +379,7 @@ pub struct Services {
 }
 
 /// Collects server and world rules as TOML text for `hybrid.data.server_rule`.
-pub(super) fn collect_rules(config: &Config, overworld: &str) -> HashMap<String, String> {
+pub(crate) fn collect_rules(config: &Config, overworld: &str) -> HashMap<String, String> {
     let mut rules = HashMap::new();
     let server = &config.server;
     for info in hybrid_config::ServerRules::RULES {
