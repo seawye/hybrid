@@ -240,6 +240,7 @@ impl CommandFrame for Frame {
                 source,
                 &self.global,
             )),
+            CommandId::Paper(op) => crate::commands::paper_cmd::run(op, parsed, source, self),
             _ => Err(CommandError::new("command.unknown.command", vec![])),
         }
     }

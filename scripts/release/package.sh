@@ -45,7 +45,9 @@ fi
 cp "$binary" "$stage/$stem/$exe"
 chmod 755 "$stage/$stem/$exe"
 for extra in "$@"; do
-    install -m 755 "$extra" "$stage/$stem/"
+    mode=755
+    [[ "$extra" == *.tar.gz ]] && mode=644
+    install -m "$mode" "$extra" "$stage/$stem/"
 done
 cp "$root/LICENSE" "$root/NOTICE" "$stage/$stem/"
 cp "$third_party" "$stage/$stem/THIRD-PARTY-LICENSES"

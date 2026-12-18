@@ -471,6 +471,7 @@ fn execute_other(
         | CommandId::Version
         | CommandId::Plugins
         | CommandId::BukkitVersion
+        | CommandId::Paper(_)
         | CommandId::Spectate
         | CommandId::Stopwatch(_)
         | CommandId::Test(_)

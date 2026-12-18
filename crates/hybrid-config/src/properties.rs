@@ -392,6 +392,19 @@ properties! {
     use_native_transport: bool = "use-native-transport", true, panel = false;
     /// View distance in chunks.
     view_distance: i32 = "view-distance", 10, range = [2, 32];
+    /// Enable built-in proximity voice chat (Simple Voice Chat 2.6+ clients, zero JVM cost).
+    /// Automatically yields when a Java voice plugin (Simple Voice Chat or Plasmo Voice) is present.
+    voice_chat: bool = "voice-chat", false;
+    /// Maximum proximity voice hearing distance in blocks.
+    voice_chat_distance: i32 = "voice-chat-distance", 48, range = [1, 512];
+    /// Allow players to create and join voice groups.
+    voice_chat_groups: bool = "voice-chat-groups", true;
+    /// Public host or address advertised to voice clients (empty = same address players joined).
+    voice_chat_host: String = "voice-chat-host", String::new();
+    /// UDP port for built-in voice chat (-1 shares server-port; 1..=65535 uses a dedicated port).
+    voice_chat_port: i32 = "voice-chat-port", -1, range = [-1, 65535];
+    /// Whisper voice hearing distance in blocks.
+    voice_chat_whisper_distance: i32 = "voice-chat-whisper-distance", 24, range = [1, 512];
     /// Only whitelisted players may join.
     white_list: bool = "white-list", false;
 }

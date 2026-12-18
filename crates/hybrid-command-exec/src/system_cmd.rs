@@ -74,7 +74,7 @@ pub fn run(
         CommandId::Random(op) => random(op, parsed, source, env),
         CommandId::FetchProfile(op) => fetch_profile(op, parsed, source, env),
         CommandId::Version => Ok(version(source, env)),
-        CommandId::Plugins | CommandId::BukkitVersion => {
+        CommandId::Plugins | CommandId::BukkitVersion | CommandId::Paper(_) => {
             env.frame.run_server_command(parsed, source, env)
         }
         CommandId::Spectate => spectate(parsed, source, env),

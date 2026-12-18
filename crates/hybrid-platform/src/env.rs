@@ -4,7 +4,7 @@
 //! The variables are std's on every target (on WASI the host passes them). The folder for
 //! temporary files is the backend's: WASI has none of its own.
 
-pub use std::env::{VarError, consts, split_paths, var, var_os, vars};
+pub use std::env::{VarError, consts, current_exe, split_paths, var, var_os, vars};
 
 use std::path::PathBuf;
 

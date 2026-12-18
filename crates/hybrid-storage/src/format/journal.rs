@@ -44,7 +44,7 @@ pub(super) fn read_journal(level: &Path) -> io::Result<Option<Journal>> {
     };
     let mut lines = text.lines();
     let to = match lines.next() {
-        Some("to=hybrid" | "to=hybrid") => WorldFormat::Hybrid,
+        Some("to=hybrid") => WorldFormat::Hybrid,
         Some("to=anvil") => WorldFormat::Anvil,
         _ => return Err(conflict(&path)),
     };

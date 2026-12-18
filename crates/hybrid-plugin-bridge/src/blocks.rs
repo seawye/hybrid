@@ -94,19 +94,75 @@ fn snbt(text: &str) -> Result<hybrid_nbt::Compound> {
     hybrid_nbt::snbt::parse_compound(text).map_err(|e| Error::invalid(format!("SNBT: {e}")))
 }
 
+/// Parses a block state text into its ABI numeric state id.
+pub(super) fn parse_state_id(text: &str) -> Result<BlockState> {
+    parse_state(text)
+        .map(|s| u32::from(s.0))
+        .ok_or_else(|| Error::invalid(format!("unknown block state {text}")))
+}
+
+/// Formats an ABI numeric block state id back into canonical text.
+pub(super) fn state_text_of(state: BlockState) -> Result<String> {
+    self::state(state).map(state_text)
+}
+
+/// Returns the interned block type key of an ABI numeric block state id.
+pub(super) fn state_type_of(state: BlockState) -> Result<Key> {
+    keys::intern(self::state(state)?.block().name())
+}
+
+/// Whether `face` of `state` offers `support`.
+pub(super) fn face_sturdy_of(state: BlockState, face: u32, support: u32) -> Result<bool> {
+    use hybrid_block::{SupportType, is_face_sturdy};
+    let support = match support {
+        support_type::FULL => SupportType::Full,
+        support_type::CENTER => SupportType::Center,
+        support_type::RIGID => SupportType::Rigid,
+        _ => return Err(Error::invalid("unknown support type")),
+    };
+    Ok(is_face_sturdy(
+        self::state(state)?,
+        self::face(face)?,
+        support,
+    ))
+}
+
+/// Emits the collision shape AABBs of `state` at `pos`.
+pub(super) fn state_shape_of(
+    state: BlockState,
+    pos: BlockPos,
+    out: &mut dyn FnMut(&Aabb),
+) -> Result<()> {
+    let state = self::state(state)?;
+    let (dx, dz) = hybrid_game::mob::collision_offset(state, pos.x, pos.z);
+    for b in state.collision_shape() {
+        out(&Aabb {
+            min: Vec3 {
+                x: b[0] + dx,
+                y: b[1],
+                z: b[2] + dz,
+            },
+            max: Vec3 {
+                x: b[3] + dx,
+                y: b[4],
+                z: b[5] + dz,
+            },
+        });
+    }
+    Ok(())
+}
+
 impl BlocksGlobal for Services {
     fn parse_state(&self, _caller: &Caller<'_>, text: &str) -> Result<BlockState> {
-        parse_state(text)
-            .map(|s| u32::from(s.0))
-            .ok_or_else(|| Error::invalid(format!("unknown block state {text}")))
+        parse_state_id(text)
     }
 
     fn state_text(&self, _caller: &Caller<'_>, state: BlockState) -> Result<String> {
-        self::state(state).map(state_text)
+        state_text_of(state)
     }
 
     fn state_type(&self, _caller: &Caller<'_>, state: BlockState) -> Result<Key> {
-        keys::intern(self::state(state)?.block().name())
+        state_type_of(state)
     }
 
     fn face_sturdy(
@@ -116,18 +172,7 @@ impl BlocksGlobal for Services {
         face: u32,
         support: u32,
     ) -> Result<bool> {
-        use hybrid_block::{SupportType, is_face_sturdy};
-        let support = match support {
-            support_type::FULL => SupportType::Full,
-            support_type::CENTER => SupportType::Center,
-            support_type::RIGID => SupportType::Rigid,
-            _ => return Err(Error::invalid("unknown support type")),
-        };
-        Ok(is_face_sturdy(
-            self::state(state)?,
-            self::face(face)?,
-            support,
-        ))
+        face_sturdy_of(state, face, support)
     }
 
     fn state_shape(
@@ -137,23 +182,7 @@ impl BlocksGlobal for Services {
         pos: BlockPos,
         out: &mut dyn FnMut(&Aabb),
     ) -> Result<()> {
-        let state = self::state(state)?;
-        let (dx, dz) = hybrid_game::mob::collision_offset(state, pos.x, pos.z);
-        for b in state.collision_shape() {
-            out(&Aabb {
-                min: Vec3 {
-                    x: b[0] + dx,
-                    y: b[1],
-                    z: b[2] + dz,
-                },
-                max: Vec3 {
-                    x: b[3] + dx,
-                    y: b[4],
-                    z: b[5] + dz,
-                },
-            });
-        }
-        Ok(())
+        state_shape_of(state, pos, out)
     }
 }
 

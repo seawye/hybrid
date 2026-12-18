@@ -422,12 +422,25 @@ fn update(plugins: &Path, rules: &OpenBukkitRules, old: &str, archive: &Archive)
     }
 }
 
-/// Unpacks the layer archive (`plugins/<file>` if it is there, else downloaded into
-/// `plugins/.cache/`) into `plugins/`: it holds `openbukkit/`.
+/// A bundled layer archive placed alongside the `hybrid` executable (release zip/tarball or
+/// server jar unpack directory), avoiding network downloads on private builds.
+fn bundled_archive(file: &str) -> Option<PathBuf> {
+    let candidate = hybrid_platform::env::current_exe()
+        .ok()?
+        .parent()?
+        .join(file);
+    candidate.is_file().then_some(candidate)
+}
+
+/// Unpacks the layer archive (`plugins/<file>`, then alongside the server executable, else
+/// downloaded into `plugins/.cache/`) into `plugins/`: it holds `openbukkit/`.
 fn install_layer(plugins: &Path, archive: &Archive) -> Result<()> {
     let local = plugins.join(&archive.file);
     let (path, actual) = if local.is_file() {
         (local, None)
+    } else if let Some(bundled) = bundled_archive(&archive.file) {
+        log::info!("Using bundled Open Bukkit Layer {}", bundled.display());
+        (bundled, None)
     } else {
         let cache = plugins.join(".cache");
         fs::create_dir_all(&cache).map_err(|e| format!("{}: {e}", cache.display()))?;

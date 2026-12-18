@@ -27,7 +27,7 @@ mod world_state;
 
 pub use hybrid_op::HybridOp;
 pub use sound::SOUND_SOURCES;
-pub use system::ScheduleOp;
+pub use system::{PaperOp, ScheduleOp};
 
 pub use hybrid_command::Dispatcher;
 
@@ -925,6 +925,8 @@ pub enum CommandId {
     Plugins,
     /// `version|ver|about [<plugin>]` (Bukkit's).
     BukkitVersion,
+    /// `paper <version|dumpplugins|entity list|chunkinfo|mobcaps>` (Paper admin commands).
+    Paper(PaperOp),
     /// Hybrid's own `hybrid ...` (`hyb`), also `tps` and `mspt`.
     Hybrid(HybridOp),
     /// `spectate [<target> [<player>]]`.
@@ -1038,6 +1040,7 @@ pub fn register_server(d: &mut Dispatcher<CommandId>, options: ServerCommands) {
     system::register_plugins(d);
     if bukkit {
         system::register_bukkit_version(d);
+        system::register_paper(d);
         // As on Paper: every Vanilla command also as `minecraft:<name>`, Bukkit's as
         // `bukkit:<name>`, and `?` for `help`.
         for name in vanilla.iter().filter(|n| !n.contains(':')) {

@@ -590,6 +590,7 @@ pub(crate) struct Inner {
     pub(crate) player_data: CheckedMutex<Option<(u32, Shared<abi::slots::PlayerDataSpec>)>>,
     pub(crate) tasks: scheduler::Tasks,
     pub(crate) server: OnceLock<Arc<dyn ServerHost>>,
+    pub(crate) pre_server: OnceLock<Arc<dyn ServerHost>>,
     pub(crate) tick: AtomicU64,
     /// Events and packets plugins changed ([`PluginHost::interventions`]).
     pub(crate) event_changes: AtomicU64,
@@ -671,7 +672,7 @@ impl Inner {
     }
 
     pub(crate) fn server(&self) -> Option<&Arc<dyn ServerHost>> {
-        self.server.get()
+        self.server.get().or_else(|| self.pre_server.get())
     }
 }
 
@@ -740,6 +741,7 @@ impl PluginHost {
             player_data: CheckedMutex::new("host.player_data", None),
             tasks: scheduler::Tasks::default(),
             server: OnceLock::new(),
+            pre_server: OnceLock::new(),
             tick: AtomicU64::new(0),
             event_changes: AtomicU64::new(0),
             dev_copies: AtomicU32::new(0),
@@ -757,8 +759,21 @@ impl PluginHost {
     /// listed as disabled. Never refuses the start: a plugin that crashed the server at the
     /// last run loads again, except in a crash loop ([`crash::review`]).
     pub fn load(dir: &Path, settings: Settings) -> PluginHost {
+        Self::load_with_pre_server(dir, settings, None)
+    }
+
+    /// As [`PluginHost::load`], installing `pre_server` (for read-only static queries such as
+    /// block state parsing during plugin `load`) before plugins load.
+    pub fn load_with_pre_server(
+        dir: &Path,
+        settings: Settings,
+        pre_server: Option<Arc<dyn ServerHost>>,
+    ) -> PluginHost {
         let enabled = settings.enabled;
         let host = Self::new(dir.to_owned(), settings);
+        if let Some(server) = pre_server {
+            let _ = host.inner.pre_server.set(server);
+        }
         if !enabled {
             return host;
         }
@@ -918,6 +933,33 @@ impl PluginHost {
             );
         }
         let info = entry::open(&library, manifest, self.inner.settings.data_version)?;
+        self.register_and_load(manifest, package.sha256.clone(), info)
+    }
+
+    /// Loads a statically linked built-in plugin (works on static builds too).
+    pub fn load_builtin(
+        &self,
+        manifest: loader::Manifest,
+        entry: abi::EntryFn,
+    ) -> Result<(), String> {
+        if self.is_loaded(&manifest.id) {
+            return Ok(());
+        }
+        log::info!(
+            "Loading built-in plugin {} {}",
+            crate::console::name(&manifest.id),
+            manifest.version
+        );
+        let info = entry::open_static(entry, &manifest, self.inner.settings.data_version)?;
+        self.register_and_load(&manifest, "builtin".to_owned(), info)
+    }
+
+    fn register_and_load(
+        &self,
+        manifest: &loader::Manifest,
+        sha256: String,
+        info: entry::Entry,
+    ) -> Result<(), String> {
         let local = {
             let mut plugins = self
                 .inner
@@ -928,14 +970,15 @@ impl PluginHost {
             let data_dir = self.inner.dir.join(&manifest.id);
             hybrid_platform::fs::create_dir_all(&data_dir)
                 .map_err(|e| format!("{}: {e}", data_dir.display()))?;
+            let tag = crash::Tag::new(&manifest.id, &sha256);
             plugins.push(Arc::new(Plugin {
                 manifest: manifest.clone(),
                 local,
                 abi_id: (u32::from(self.inner.index) << 16) | local,
                 data_dir,
-                sha256: package.sha256.clone(),
+                sha256,
                 info,
-                tag: crash::Tag::new(&manifest.id, &package.sha256),
+                tag,
                 serialized: info.serialized(manifest).then(SerialLock::default),
                 enabled: AtomicBool::new(true),
                 refused: CheckedMutex::new("host.refused", std::collections::HashSet::new()),

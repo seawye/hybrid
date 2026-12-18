@@ -92,7 +92,7 @@ final class Install {
                     throw Contents.damaged(platform + "/" + program.file + " has the SHA-256 "
                             + actual + ", expected " + program.sha256);
                 }
-                if (!to.toFile().setExecutable(true, false)) {
+                if (!program.file.endsWith(".tar.gz") && !to.toFile().setExecutable(true, false)) {
                     throw new IOException("cannot make " + to + " executable");
                 }
             }

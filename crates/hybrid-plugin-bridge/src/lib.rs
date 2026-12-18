@@ -93,6 +93,7 @@ mod player_views;
 mod players;
 pub mod plugin_run;
 mod populators;
+mod pre_server;
 mod prepared;
 mod projectile_acts;
 mod raids;
@@ -157,7 +158,8 @@ pub fn load<T>(
     }
     let prepared = prepared();
     let tap = Arc::new(hybrid_protocol::tap::PacketTap::new());
-    let host = PluginHost::load(
+    let pre: Arc<dyn hybrid_plugin_host::ServerHost> = Arc::new(pre_server::PreServer::new(config));
+    let host = PluginHost::load_with_pre_server(
         &dir.join("plugins"),
         Settings {
             enabled: rules.enabled,
@@ -183,9 +185,66 @@ pub fn load<T>(
             },
             fired_events: None,
         },
+        Some(pre),
     );
+    maybe_load_builtin_voice(&host, &dir.join("plugins"), config);
     tap.install(Arc::new(packet_bridge::Bridge(host.downgrade())));
     (host, tap, prepared)
+}
+
+/// Loads the built-in Rust proximity voice chat when `voice-chat=true` in `server.properties`,
+/// automatically yielding if an external Java voice plugin (Simple Voice Chat / Plasmo Voice)
+/// is installed in `plugins/`.
+#[cfg(not(target_arch = "wasm32"))]
+fn maybe_load_builtin_voice(host: &PluginHost, plugins_dir: &std::path::Path, config: &Config) {
+    if !config.properties.voice_chat || !config.server.plugins.enabled {
+        return;
+    }
+    if let Some(conflict) = external_voice_plugin(plugins_dir) {
+        log::info!(
+            "Built-in voice chat (voice-chat=true) yielded to external voice plugin {conflict}"
+        );
+        return;
+    }
+    let manifest = hybrid_plugin_host::Manifest {
+        id: "hybrid-voice".to_owned(),
+        name: "Hybrid Voice".to_owned(),
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        api: (1, 0),
+        library: "hybrid_voice".to_owned(),
+        depends: Vec::new(),
+        soft_depends: Vec::new(),
+        threading: hybrid_plugin_host::Threading::Concurrent,
+        uses: vec!["network".to_owned()],
+        provides: Vec::new(),
+        description: "Built-in proximity voice chat (Simple Voice Chat 2.6 protocol).".to_owned(),
+        authors: vec!["Hybrid Contributors".to_owned()],
+        website: String::new(),
+        sleep_safe: true,
+    };
+    if let Err(e) = host.load_builtin(manifest, hybrid_voice::hybrid_plugin_abi) {
+        log::error!("Could not load built-in voice chat: {e}");
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn maybe_load_builtin_voice(_host: &PluginHost, _plugins_dir: &std::path::Path, _config: &Config) {}
+
+/// Returns the filename of a conflicting Java voice chat plugin jar in `plugins_dir`, if any.
+#[cfg(not(target_arch = "wasm32"))]
+fn external_voice_plugin(plugins_dir: &std::path::Path) -> Option<String> {
+    let entries = hybrid_platform::fs::read_dir(plugins_dir).ok()?;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let lower = name.to_ascii_lowercase();
+        if !lower.ends_with(".jar") {
+            continue;
+        }
+        if lower.contains("voicechat") || lower.contains("plasmo") {
+            return Some(name);
+        }
+    }
+    None
 }
 
 /// Paper's `PlayerAdvancementCriterionGrantEvent` for a player's advancements: asks the
@@ -319,6 +378,24 @@ pub struct Services {
     stacks: Arc<Stacks>,
 }
 
+/// Collects server and world rules as TOML text for `hybrid.data.server_rule`.
+pub(super) fn collect_rules(config: &Config, overworld: &str) -> HashMap<String, String> {
+    let mut rules = HashMap::new();
+    let server = &config.server;
+    for info in hybrid_config::ServerRules::RULES {
+        if let Some(v) = server.get(info.key) {
+            rules.insert(info.key.to_owned(), v.to_string());
+        }
+    }
+    let world = config.world_rules(overworld);
+    for info in hybrid_config::WorldRules::RULES {
+        if let Some(v) = world.get(info.key) {
+            rules.insert(info.key.to_owned(), v.to_string());
+        }
+    }
+    rules
+}
+
 impl Services {
     /// The services of `frame`, with the server's rules (`overworld`: the dimension whose
     /// world rules plugins read).
@@ -330,19 +407,7 @@ impl Services {
         dir: &std::path::Path,
         player_store: &hybrid_storage::player_data::PlayerDataStore,
     ) -> Services {
-        let mut rules = HashMap::new();
-        let server = &config.server;
-        for info in hybrid_config::ServerRules::RULES {
-            if let Some(v) = server.get(info.key) {
-                rules.insert(info.key.to_owned(), v.to_string());
-            }
-        }
-        let world = config.world_rules(overworld);
-        for info in hybrid_config::WorldRules::RULES {
-            if let Some(v) = world.get(info.key) {
-                rules.insert(info.key.to_owned(), v.to_string());
-            }
-        }
+        let rules = collect_rules(config, overworld);
         Services {
             frame: Arc::downgrade(frame),
             spawn_background,

@@ -14,9 +14,9 @@ env:
 
 jobs:
   sync:
-    name: Regenerate bytecode, ABI headers, docs, and eggs
+    name: Format, sync Cargo.lock/eggs/docs, run xtask lints & tests
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -27,25 +27,35 @@ jobs:
           java-version: "25"
 
       - name: Install Rust toolchain
-        run: rustup toolchain install --profile minimal
+        run: rustup toolchain install --profile minimal --component rustfmt,clippy
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.8.2
+
+      - name: Format workspace
+        run: cargo fmt --all
+
+      - name: Sync Cargo.lock for workspace dependencies
+        run: cargo update --workspace
 
       - name: Recompile HybridMath.class
-        run: |
-          javac --release 8 -g:none -encoding UTF-8 crates/hybrid-base/src/jmath/HybridMath.java
+        run: javac --release 8 -g:none -encoding UTF-8 crates/hybrid-base/src/jmath/HybridMath.java
 
       - name: Bless hybrid-abi headers and snapshots
         env:
           HYBRID_BLESS: "1"
-        run: |
-          cargo test -p hybrid-abi
+        run: cargo test -p hybrid-abi
 
       - name: Regenerate Pterodactyl eggs and configuration docs
-        run: |
-          cargo xtask egg
+        run: cargo xtask egg
 
-      - name: Run core unit tests (hybrid-config, hybrid-command-exec, hybrid-abi)
+      - name: Run xtask architectural and clippy lints
+        run: cargo xtask lints
+
+      - name: Run targeted unit tests
         run: |
-          cargo test -p hybrid-abi -p hybrid-config -p hybrid-command-exec
+          cargo test -p hybrid-abi -p hybrid-config -p hybrid-command-exec -p hybrid-plugin-host --lib
+          cargo test -p hybrid-plugin-bridge --lib pre_server
+          cargo test -p hybrid-server --lib paper_cmd
 
       - name: Commit and push generated updates
         run: |
@@ -55,6 +65,6 @@ jobs:
           if git diff --cached --quiet; then
             echo "No generated files changed."
           else
-            git commit -m "chore: regenerate HybridMath.class, ABI headers/snapshots, eggs, and config docs"
+            git commit -m "chore: format, sync Cargo.lock, regenerate eggs and config docs"
             git push origin HEAD:main
           fi

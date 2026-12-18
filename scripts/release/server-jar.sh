@@ -19,8 +19,14 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 check=false
-[[ "${1:-}" == --check ]] && { check=true; shift; }
 platforms=(linux-x86_64 linux-aarch64 windows-x86_64 macos-aarch64 macos-x86_64)
+while [[ "${1:-}" == --* ]]; do
+    case "$1" in
+        --check) check=true; shift ;;
+        --platforms) read -ra platforms <<<"$2"; shift 2 ;;
+        *) echo "Unknown option: $1" >&2; exit 1 ;;
+    esac
+done
 # XZ for Java from Maven Central (or its mirror), checked against this SHA-256.
 xz_jar="org/tukaani/xz/1.12/xz-1.12.jar"
 xz_sha256=3e158a87bd73d8afb4b6e8239c013b7d049c48563f45860ce99cd2e448cf4a6b
@@ -141,6 +147,7 @@ done
 
 if [[ "$(uname -s)-$(uname -m)" == Linux-x86_64 ]]; then
     for out in "$dist/$name.jar" "$dist/$name-linux-x86_64.jar"; do
+        [[ -f "$out" ]] || continue
         smoke="$stage/smoke"
         rm -rf "$smoke"
         mkdir -p "$smoke"
@@ -149,7 +156,9 @@ if [[ "$(uname -s)-$(uname -m)" == Linux-x86_64 ]]; then
         echo "smoke test $(basename "$out"): $said"
     done
     # A jar for another platform names the one for this machine.
-    said="$(cd "$smoke" && "${jdk}java" -jar "$dist/$name-windows-x86_64.jar" version 2>&1)" && exit 1
-    grep -qF "$name-linux-x86_64.jar" <<<"$said" || { echo "the jar said: $said" >&2; exit 1; }
+    if [[ -f "$dist/$name-windows-x86_64.jar" ]]; then
+        said="$(cd "$smoke" && "${jdk}java" -jar "$dist/$name-windows-x86_64.jar" version 2>&1)" && exit 1
+        grep -qF "$name-linux-x86_64.jar" <<<"$said" || { echo "the jar said: $said" >&2; exit 1; }
+    fi
 fi
 ls -l "$dist"/*.jar

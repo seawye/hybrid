@@ -157,6 +157,52 @@ pub(super) fn register_plugins(d: &mut Dispatcher<CommandId>) {
     }
 }
 
+/// Paper's `/paper` admin subcommands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PaperOp {
+    /// `/paper version`.
+    Version,
+    /// `/paper dumpplugins`.
+    DumpPlugins,
+    /// `/paper entity list [<world>]`.
+    EntityList,
+    /// `/paper chunkinfo [<world>]`.
+    ChunkInfo,
+    /// `/paper mobcaps [<world>]`.
+    Mobcaps,
+}
+
+/// Paper's `paper` admin command (`version`, `dumpplugins`, `entity list`, `chunkinfo`,
+/// `mobcaps`).
+pub(super) fn register_paper(d: &mut Dispatcher<CommandId>) {
+    let world = || argument("world", ArgumentType::Dimension);
+    for label in ["paper", "paper:paper"] {
+        d.register(
+            literal(label)
+                .permission_or_level("bukkit.command.paper", level::OWNERS)
+                .then(literal("version").executes(CommandId::Paper(PaperOp::Version)))
+                .then(literal("dumpplugins").executes(CommandId::Paper(PaperOp::DumpPlugins)))
+                .then(
+                    literal("entity").then(
+                        literal("list")
+                            .executes(CommandId::Paper(PaperOp::EntityList))
+                            .then(world().executes(CommandId::Paper(PaperOp::EntityList))),
+                    ),
+                )
+                .then(
+                    literal("chunkinfo")
+                        .executes(CommandId::Paper(PaperOp::ChunkInfo))
+                        .then(world().executes(CommandId::Paper(PaperOp::ChunkInfo))),
+                )
+                .then(
+                    literal("mobcaps")
+                        .executes(CommandId::Paper(PaperOp::Mobcaps))
+                        .then(world().executes(CommandId::Paper(PaperOp::Mobcaps))),
+                ),
+        );
+    }
+}
+
 /// Bukkit's `version [<plugin>]` and its aliases `ver` and `about`.
 pub(super) fn register_bukkit_version(d: &mut Dispatcher<CommandId>) {
     for label in ["version", "ver", "about"] {

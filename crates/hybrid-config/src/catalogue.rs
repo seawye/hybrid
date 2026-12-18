@@ -742,7 +742,7 @@ rules! {
             /// The relay's tunnel port (`host:port`); the default is the public relay of the
             /// Hybrid project.
             relay: String = "relay", Setting,
-                vanilla = String::from("");
+                vanilla = String::new();
             /// Own tunnel name (`/hybrid tunnel name <name>`): players join
             /// `<name>.<relay domain>`. Empty = the name the relay derives from the key.
             name: String = "name", Setting, vanilla = String::new();
