@@ -1,6 +1,6 @@
 //! Static read-only server facade available during plugin `load` (before worlds exist).
 //!
-//! Bukkit/Paper plugins such as BreweryX call `Bukkit.createBlockData(...)` or query static
+//! Bukkit/Paper plugins such as `BreweryX` call `Bukkit.createBlockData(...)` or query static
 //! block/item/entity metadata and server rules during `onLoad`. Answering those stateless calls
 //! here avoids `WRONG_PHASE` (status 7) failures while keeping all world- and runtime-dependent
 //! calls gated until the full [`super::Services`] is installed.

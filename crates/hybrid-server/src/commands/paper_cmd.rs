@@ -63,9 +63,7 @@ pub(crate) fn run(
         }
         PaperOp::Mobcaps => {
             let world = world_arg(parsed, global)?;
-            gather_and_send(&frame, source, Detail::Entities(None), world, |config, worlds, only| {
-                mobcaps_lines(config, worlds, only)
-            })
+            gather_and_send(&frame, source, Detail::Entities(None), world, mobcaps_lines)
         }
     }
 }

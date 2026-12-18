@@ -40,6 +40,7 @@ mod blocks;
 mod body_props;
 mod bossbars;
 mod builtin_entries;
+mod builtin_voice;
 mod chunk_batch;
 pub mod chunk_generator;
 mod chunk_requests;
@@ -187,64 +188,9 @@ pub fn load<T>(
         },
         Some(pre),
     );
-    maybe_load_builtin_voice(&host, &dir.join("plugins"), config);
+    builtin_voice::maybe_load(&host, &dir.join("plugins"), config);
     tap.install(Arc::new(packet_bridge::Bridge(host.downgrade())));
     (host, tap, prepared)
-}
-
-/// Loads the built-in Rust proximity voice chat when `voice-chat=true` in `server.properties`,
-/// automatically yielding if an external Java voice plugin (Simple Voice Chat / Plasmo Voice)
-/// is installed in `plugins/`.
-#[cfg(not(target_arch = "wasm32"))]
-fn maybe_load_builtin_voice(host: &PluginHost, plugins_dir: &std::path::Path, config: &Config) {
-    if !config.properties.voice_chat || !config.server.plugins.enabled {
-        return;
-    }
-    if let Some(conflict) = external_voice_plugin(plugins_dir) {
-        log::info!(
-            "Built-in voice chat (voice-chat=true) yielded to external voice plugin {conflict}"
-        );
-        return;
-    }
-    let manifest = hybrid_plugin_host::Manifest {
-        id: "hybrid-voice".to_owned(),
-        name: "Hybrid Voice".to_owned(),
-        version: env!("CARGO_PKG_VERSION").to_owned(),
-        api: (1, 0),
-        library: "hybrid_voice".to_owned(),
-        depends: Vec::new(),
-        soft_depends: Vec::new(),
-        threading: hybrid_plugin_host::Threading::Concurrent,
-        uses: vec!["network".to_owned()],
-        provides: Vec::new(),
-        description: "Built-in proximity voice chat (Simple Voice Chat 2.6 protocol).".to_owned(),
-        authors: vec!["Hybrid Contributors".to_owned()],
-        website: String::new(),
-        sleep_safe: true,
-    };
-    if let Err(e) = host.load_builtin(manifest, hybrid_voice::hybrid_plugin_abi) {
-        log::error!("Could not load built-in voice chat: {e}");
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-fn maybe_load_builtin_voice(_host: &PluginHost, _plugins_dir: &std::path::Path, _config: &Config) {}
-
-/// Returns the filename of a conflicting Java voice chat plugin jar in `plugins_dir`, if any.
-#[cfg(not(target_arch = "wasm32"))]
-fn external_voice_plugin(plugins_dir: &std::path::Path) -> Option<String> {
-    let entries = hybrid_platform::fs::read_dir(plugins_dir).ok()?;
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let lower = name.to_ascii_lowercase();
-        if !lower.ends_with(".jar") {
-            continue;
-        }
-        if lower.contains("voicechat") || lower.contains("plasmo") {
-            return Some(name);
-        }
-    }
-    None
 }
 
 /// Paper's `PlayerAdvancementCriterionGrantEvent` for a player's advancements: asks the
