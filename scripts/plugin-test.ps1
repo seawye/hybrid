@@ -87,7 +87,8 @@ function Drain-Tasks {
             $ErrT.Value = $null
             break
         }
-        $Buf.Add("[STDERR] $line")
+        $Buf.Add($line)
+        if ($line -match "Done \(([0-9.]+)s\)!") { $IsReady.Value = $true }
         $ErrT.Value = $proc.StandardError.ReadLineAsync()
     }
 }
