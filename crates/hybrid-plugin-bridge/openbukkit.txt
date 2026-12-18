@@ -10,5 +10,5 @@ java 25
 962c0dcde87298376435913d8f6543b0d9d723c63e504897c2f8d62150c550e1  openbukkit-0.1.43-aarch64-apple-darwin.tar.gz
 b0a1a8f5eefa591dcddab47f94623e1c3ef6aa6d9435d49850af096503d1d050  openbukkit-0.1.43-aarch64-unknown-linux-gnu.tar.gz
 9b9b0b2920e30c4df8587801aa23d6484c69e0d8732004e98b153379d44394be  openbukkit-0.1.43-x86_64-apple-darwin.tar.gz
-78e9a05609d6005f25fa34c979395573c677ac9bba02e0ea73eda0cb91f88236  openbukkit-0.1.43-x86_64-pc-windows-msvc.tar.gz
-48a32528ae958e2f0d573d8161e1e8c681ddcc932fe235ba715f3b2504ec7886  openbukkit-0.1.43-x86_64-unknown-linux-gnu.tar.gz
+6b80838db0d960410e210ff43acee89504c54ad4d1f615ec9f96ec3d2bda278d  openbukkit-0.1.43-x86_64-pc-windows-msvc.tar.gz
+9ad70f1720a84494a8428db3293cf95cce11ef8e4089578a07b3602bbffedd84  openbukkit-0.1.43-x86_64-unknown-linux-gnu.tar.gz
