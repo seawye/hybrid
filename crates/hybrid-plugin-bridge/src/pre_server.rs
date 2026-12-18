@@ -171,7 +171,12 @@ mod tests {
 
     #[test]
     fn parses_campfire_and_reads_rules_during_load() {
-        let config = Config::default();
+        let config = Config::from_parts(
+            hybrid_config::ServerProperties::default(),
+            hybrid_config::toml::Table::new(),
+            &hybrid_config::EnvOverrides::default(),
+        )
+        .expect("default config");
         let pre = PreServer::new(&config);
         let state = blocks::parse_state_id("minecraft:campfire").expect("campfire state");
         let text = blocks::state_text_of(state).expect("campfire text");

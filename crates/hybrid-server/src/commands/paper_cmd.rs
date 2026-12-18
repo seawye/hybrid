@@ -326,7 +326,12 @@ mod tests {
             types: vec![(zombie, 14)],
             ..WorldSnapshot::default()
         }];
-        let config = Config::default();
+        let config = Config::from_parts(
+            hybrid_config::ServerProperties::default(),
+            hybrid_config::toml::Table::new(),
+            &hybrid_config::EnvOverrides::default(),
+        )
+        .expect("default config");
         assert_eq!(chunkinfo_lines(&worlds, None).len(), 2);
         assert_eq!(entity_list_lines(&worlds, None).len(), 2);
         assert_eq!(mobcaps_lines(&config, &worlds, None).len(), 2 + VANILLA_CAPS.len());
