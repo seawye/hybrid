@@ -591,9 +591,8 @@ impl PlayersGlobal for Services {
     }
 
     fn save_data(&self, _caller: &Caller<'_>, player: AbiUuid, mut nbt: &[u8]) -> Result<()> {
-        let root =
-            hybrid_nbt::read::read_named(&mut nbt, &mut hybrid_nbt::read::Budget::file())
-                .map_err(|_| Error::invalid("the data is no NBT compound"))?;
+        let root = hybrid_nbt::read::read_named(&mut nbt, &mut hybrid_nbt::read::Budget::file())
+            .map_err(|_| Error::invalid("the data is no NBT compound"))?;
         let global = self.live()?;
         let player = Uuid(player.to_u128());
         if self.player_store.merge_offline(player.0, root, || {

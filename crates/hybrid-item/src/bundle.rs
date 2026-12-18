@@ -351,10 +351,7 @@ mod tests {
     use super::*;
 
     fn stack(name: &str, count: i32) -> ItemStack {
-        ItemStack::new(
-            hybrid_data::registry::ITEM.id(name).expect("item"),
-            count,
-        )
+        ItemStack::new(hybrid_data::registry::ITEM.id(name).expect("item"), count)
     }
 
     #[test]

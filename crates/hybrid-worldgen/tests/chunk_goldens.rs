@@ -11,7 +11,6 @@ mod common;
 use hybrid_base::jcast;
 use std::collections::HashMap;
 
-use serde_json::{Value, json};
 use hybrid_base::ChunkPos;
 use hybrid_base::math::java_string_hash;
 use hybrid_worldgen::proto::WgHeightmap;
@@ -19,6 +18,7 @@ use hybrid_worldgen::{
     DimensionSpec, NeighbourBiomes, ProtoChunk, ReferencedStarts, TerrainGenerator, TerrainJob,
     TerrainSteps,
 };
+use serde_json::{Value, json};
 
 fn biome_source(dimension: &str) -> Value {
     match dimension {

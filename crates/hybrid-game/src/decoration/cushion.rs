@@ -123,11 +123,7 @@ fn next_deflated(b: &Aabb) -> Aabb {
     )
 }
 
-fn shape_boxes(
-    state: hybrid_data::block::BlockState,
-    pos: BlockPos,
-    collision: bool,
-) -> Vec<Aabb> {
+fn shape_boxes(state: hybrid_data::block::BlockState, pos: BlockPos, collision: bool) -> Vec<Aabb> {
     let shape = if collision {
         state.collision_shape()
     } else {

@@ -190,15 +190,13 @@ pub fn game_mode(
                 .bool(hybrid_game::survival::Rule::SEND_COMMAND_FEEDBACK);
             if feedback && let Some((sink, _)) = global.roster.players.connection(Uuid(target.uuid))
             {
-                sink.send(
-                    &hybrid_protocol::packets::play::clientbound::SystemChat {
-                        content: Component::translatable(
-                            "gameMode.changed",
-                            vec![mode_component(mode)],
-                        ),
-                        overlay: false,
-                    },
-                );
+                sink.send(&hybrid_protocol::packets::play::clientbound::SystemChat {
+                    content: Component::translatable(
+                        "gameMode.changed",
+                        vec![mode_component(mode)],
+                    ),
+                    overlay: false,
+                });
             }
             source.send_success(
                 global,
@@ -333,13 +331,7 @@ fn apply_teleport(
 ) -> bool {
     use hybrid_protocol::packets::play::clientbound::relative;
     // `ServerPlayer.teleportTo`: a sleeper leaves its bed first.
-    hybrid_game::survival::stop_sleep_in_bed(
-        level,
-        id,
-        true,
-        true,
-        &hybrid_game::hooks::NoHooks,
-    );
+    hybrid_game::survival::stop_sleep_in_bed(level, id, true, true, &hybrid_game::hooks::NoHooks);
     let entities = &mut level.entities;
     let Some(entity) = entities.store.get(id) else {
         return false;

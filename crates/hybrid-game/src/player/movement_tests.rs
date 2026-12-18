@@ -8,9 +8,7 @@ use std::sync::{Arc, Mutex};
 use hybrid_base::BlockPos;
 use hybrid_data::block::BlockState;
 use hybrid_protocol::SharedPacket;
-use hybrid_protocol::packets::play::serverbound::{
-    MoveFlags, MovePlayerPos, MovePlayerStatusOnly,
-};
+use hybrid_protocol::packets::play::serverbound::{MoveFlags, MovePlayerPos, MovePlayerStatusOnly};
 use hybrid_protocol::sets::ServerboundPlay;
 
 use super::*;
@@ -258,8 +256,7 @@ fn lagging_tick_counts_fast_flight_in_real_time() {
         (Profile::Balanced, 0, false),
     ] {
         let rules =
-            <hybrid_config::WorldRules as hybrid_config::RuleSet>::for_profile(profile)
-                .movement;
+            <hybrid_config::WorldRules as hybrid_config::RuleSet>::for_profile(profile).movement;
         let world = World::default();
         let (mut movement, mut body) = start();
         body.on_ground = false;

@@ -214,8 +214,15 @@ pub(crate) fn resolve(config: Config, server_dir: Option<&Path>) -> Resolved {
         groups: switch(config, &props, "groups", Some("voice-chat-groups"), true),
         codec,
         mtu: i32::try_from(int(config, &props, "mtu", None, (256, 10_000), 1024)).unwrap_or(1024),
-        keep_alive_ms: u32::try_from(int(config, &props, "keep-alive", None, (1000, 10_000), 1000))
-            .unwrap_or(1000),
+        keep_alive_ms: u32::try_from(int(
+            config,
+            &props,
+            "keep-alive",
+            None,
+            (1000, 10_000),
+            1000,
+        ))
+        .unwrap_or(1000),
         allow_recording: switch(config, &props, "allow-recording", None, true),
         spectator_interaction: switch(config, &props, "spectator-interaction", None, false),
     };

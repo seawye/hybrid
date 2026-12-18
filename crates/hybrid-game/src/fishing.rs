@@ -857,15 +857,9 @@ fn catching_fish(
             let angle = own.next_float() * 360.0 * crate::mob::DEG_TO_RAD;
             let dist = 25.0 + own.next_float() * 35.0;
             let fish = Vec3::new(
-                pos.x
-                    + f64::from(hybrid_base::math::sin(f64::from(angle)))
-                        * f64::from(dist)
-                        * 0.1,
+                pos.x + f64::from(hybrid_base::math::sin(f64::from(angle))) * f64::from(dist) * 0.1,
                 f64::from(hybrid_base::math::floor(pos.y)) + 1.0,
-                pos.z
-                    + f64::from(hybrid_base::math::cos(f64::from(angle)))
-                        * f64::from(dist)
-                        * 0.1,
+                pos.z + f64::from(hybrid_base::math::cos(f64::from(angle))) * f64::from(dist) * 0.1,
             );
             let below = BlockPos::containing(fish.x, fish.y - 1.0, fish.z);
             if t.level.block(below).is(hybrid_data::block::ids::WATER) {
@@ -1084,10 +1078,9 @@ fn retrieve(
                 ya * 0.1 + (xa * xa + ya * ya + za * za).sqrt().sqrt() * 0.08,
                 za * 0.1,
             );
-            let fish = level.game_data().is_some_and(|data| {
-                data.tags
-                    .item(stack.item, hybrid_data::tags::item::FISHES)
-            });
+            let fish = level
+                .game_data()
+                .is_some_and(|data| data.tags.item(stack.item, hybrid_data::tags::item::FISHES));
             env.out.push(crate::output::Effect::DropItem {
                 dropper: None,
                 random: item_random,

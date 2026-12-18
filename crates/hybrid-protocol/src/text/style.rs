@@ -282,20 +282,12 @@ mod tests {
 
     #[test]
     fn header_help_and_pager_read_well() {
-        assert_eq!(
-            header(Component::text("Hybrid")).plain(),
-            "--- Hybrid ---"
-        );
+        assert_eq!(header(Component::text("Hybrid")).plain(), "--- Hybrid ---");
         assert_eq!(
             header_page(Component::text("Help"), 2, 3).plain(),
             "--- Help (2/3) ---"
         );
-        let entry = help_entry(
-            "/hybrid ping",
-            "[<player>]",
-            Component::text("Ping"),
-            None,
-        );
+        let entry = help_entry("/hybrid ping", "[<player>]", Component::text("Ping"), None);
         assert_eq!(entry.plain(), "/hybrid ping [<player>] - Ping");
         let json = entry.to_json_string();
         assert!(json.contains("/hybrid ping "), "{json}");

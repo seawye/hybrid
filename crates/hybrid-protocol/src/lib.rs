@@ -36,9 +36,9 @@ pub mod text;
 pub mod types;
 
 pub use codec::{Decode, DecodeLimited, Encode, Error, Reader, Result};
-pub use shared::{Inbound, InboundReceiver, InboundSender, Offer, SharedPacket, inbound_queue};
 pub use hybrid_data::version::{PROTOCOL_VERSION, VERSION_ID};
 pub use hybrid_macros::Packet;
+pub use shared::{Inbound, InboundReceiver, InboundSender, Offer, SharedPacket, inbound_queue};
 
 /// Connection state; each has its own packet set and limits (SEC-05).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

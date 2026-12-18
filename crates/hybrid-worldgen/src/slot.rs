@@ -17,8 +17,8 @@
 use hybrid_base::jcast;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use rustc_hash::FxHashMap;
 use hybrid_nbt::{Budget, Compound, List, Tag};
+use rustc_hash::FxHashMap;
 
 use hybrid_base::{BlockPos, ChunkPos};
 use hybrid_chunk::slots::{
@@ -431,9 +431,7 @@ fn extra(chunk: &slots::ProtoChunk) -> Compound {
     chunk
         .extra
         .as_ref()
-        .and_then(|bytes| {
-            hybrid_nbt::read::read_network(&mut &bytes[..], &mut Budget::file()).ok()
-        })
+        .and_then(|bytes| hybrid_nbt::read::read_network(&mut &bytes[..], &mut Budget::file()).ok())
         .and_then(|tag| match tag {
             Some(Tag::Compound(c)) => Some(c),
             _ => None,
@@ -587,11 +585,8 @@ fn put(chunk: &mut slots::ProtoChunk, mut proto: ProtoChunk) {
             (kind, None)
         };
         let mut nbt = Vec::new();
-        if hybrid_nbt::write::write_network_compound(
-            placeholder.as_ref().unwrap_or(data),
-            &mut nbt,
-        )
-        .is_err()
+        if hybrid_nbt::write::write_network_compound(placeholder.as_ref().unwrap_or(data), &mut nbt)
+            .is_err()
         {
             continue;
         }

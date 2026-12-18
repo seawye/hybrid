@@ -67,8 +67,8 @@ pub(super) fn bucket(
     let relative = pos.relative(face);
     // `level.mayInteract` (spawn protection, world border) and `player.mayUseItemAt`, which
     // tests `can_place_on` against the clicked block.
-    let may_build = ctx.actor.game_mode != hybrid_config::GameMode::Adventure
-        || can_place_on(ctx, &stack, pos);
+    let may_build =
+        ctx.actor.game_mode != hybrid_config::GameMode::Adventure || can_place_on(ctx, &stack, pos);
     if !may_interact(ctx, pos) || !may_build || !ctx.level.is_loaded(pos) {
         return Used::Fail;
     }

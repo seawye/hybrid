@@ -57,8 +57,8 @@ use crate::survival::blocks::FluidContact;
 
 pub use fam::Family;
 pub use fam::undead::cubes::Archetypes as SulfurArchetypes;
-pub use kinds::Kind;
 pub use hybrid_world::entity::Dimensions;
+pub use kinds::Kind;
 
 mod tick_access;
 mod world_action;

@@ -3,8 +3,8 @@
 
 use std::collections::HashMap;
 
-use serde_json::Value;
 use hybrid_data::registry::{HolderSetRef, qualify, qualify_entry};
+use serde_json::Value;
 
 use super::{ItemCost, MerchantOffer, MerchantOffers};
 use crate::loot::{LootCondition, LootEval, LootFloat, LootFunction, LootInt, LootTables};

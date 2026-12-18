@@ -62,8 +62,8 @@ pub fn component(table: &str, seed: i64) -> Box<[u8]> {
 /// Reads a `container_loot` value: table and seed.
 pub fn read_component(bytes: &[u8]) -> Option<(String, i64)> {
     let mut input = bytes;
-    let tag = hybrid_nbt::read::read_network(&mut input, &mut hybrid_nbt::Budget::network())
-        .ok()??;
+    let tag =
+        hybrid_nbt::read::read_network(&mut input, &mut hybrid_nbt::Budget::network()).ok()??;
     let c = tag.as_compound()?;
     let table = c.get("loot_table")?.as_str()?.to_owned();
     let seed = c.get("seed").and_then(Tag::as_i64).unwrap_or(0);

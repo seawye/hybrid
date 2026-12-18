@@ -136,9 +136,7 @@ pub fn work_sound(p: u16) -> Option<&'static str> {
 }
 
 fn type_id(name: &str) -> u16 {
-    hybrid_data::registry::VILLAGER_TYPE
-        .id(name)
-        .unwrap_or(2)
+    hybrid_data::registry::VILLAGER_TYPE.id(name).unwrap_or(2)
 }
 
 /// The plains villager type id (`VillagerData.DEFAULT_TYPE`).

@@ -6,9 +6,7 @@ use super::super::source::CommandSource;
 use super::super::tracker::Tracker;
 use super::{error, on_player, sync_inventory, targets, unsupported};
 use hybrid_command::error::CommandError;
-use hybrid_command::{
-    Arg as ErrArg, Args, GameValue, ItemPredicateArg, ItemTest, ResourceOrTag,
-};
+use hybrid_command::{Arg as ErrArg, Args, GameValue, ItemPredicateArg, ItemTest, ResourceOrTag};
 use hybrid_data::registry::{DATA_COMPONENT_TYPE, HolderSetRef, ITEM, qualify};
 use hybrid_game::entities::Entities;
 use hybrid_game::inventory::SADDLE;
@@ -259,14 +257,13 @@ fn check(test: &ItemTest, env: &Env<'_>) -> Result<ItemCheck, CommandError> {
                 }
                 // A component without a predicate type: its existence (`Unit`, `{}`).
                 _ => {
-                    let t = hybrid_protocol::components_nbt::type_by_name(&name).ok_or_else(
-                        || {
+                    let t =
+                        hybrid_protocol::components_nbt::type_by_name(&name).ok_or_else(|| {
                             error(
                                 "arguments.item.predicate.unknown",
                                 vec![ErrArg::Str(name.clone())],
                             )
-                        },
-                    )?;
+                        })?;
                     if !matches!(value, Tag::Compound(c) if c.is_empty()) {
                         return Err(bad());
                     }

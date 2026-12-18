@@ -6,8 +6,8 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
-use serde_json::Value;
 use hybrid_data::registry::{HolderSetRef, ITEM};
+use serde_json::Value;
 
 use crate::enchant::world::FloatProvider;
 

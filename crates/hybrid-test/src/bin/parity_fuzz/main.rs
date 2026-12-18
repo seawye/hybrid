@@ -102,7 +102,6 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
 use hybrid_test::fluid_fuzz;
 use hybrid_test::fuzz;
 use hybrid_test::runner;
@@ -111,6 +110,7 @@ use hybrid_test::session::NotComparable;
 use hybrid_test::trace::Trace;
 use hybrid_test::vanilla_cache::VanillaCache;
 use hybrid_test::world::Execution;
+use serde_json::Value;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod determinism;
@@ -590,9 +590,7 @@ fn stray(text: &str, expected: &Trace) -> Option<(u32, String)> {
     let moves = hybrid_test::follow::stray(&scenario, expected).map(|s| (s.tick, s.to_string()));
     moves
         .into_iter()
-        .chain(hybrid_test::follow::encounter_mismatch(
-            &scenario, expected,
-        ))
+        .chain(hybrid_test::follow::encounter_mismatch(&scenario, expected))
         .min_by_key(|s| s.0)
 }
 
@@ -1187,10 +1185,7 @@ fn count_outcome(name: &str, outcome: &Outcome, tally: &mut Tally, equal: &mut V
         }
         Outcome::HybridError(e) => {
             tally.hybrid_errors += 1;
-            println!(
-                "{name}: Hybrid fails: {}",
-                e.lines().next().unwrap_or("")
-            );
+            println!("{name}: Hybrid fails: {}", e.lines().next().unwrap_or(""));
         }
         Outcome::Strays(e) => {
             tally.strays += 1;

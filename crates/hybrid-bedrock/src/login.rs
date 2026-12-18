@@ -7,8 +7,8 @@
 //! JWT is signed with the client key. Nothing in the request is trusted before its signature
 //! chain is verified (SEC-02).
 
-use p384::elliptic_curve::Generate;
 use hybrid_platform::time::{Duration, Instant, UNIX_EPOCH};
+use p384::elliptic_curve::Generate;
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
@@ -584,10 +584,7 @@ mod tests {
         // Offline identities get offline UUIDs, never the XUID mapping.
         let (uuid, name) = java_profile(&ok.identity, ".");
         assert_eq!(name, ".Some_Tag");
-        assert_eq!(
-            uuid,
-            hybrid_protocol::types::Uuid::offline(".Some_Tag").0
-        );
+        assert_eq!(uuid, hybrid_protocol::types::Uuid::offline(".Some_Tag").0);
     }
 
     #[test]

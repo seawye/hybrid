@@ -1,9 +1,9 @@
 //! Buried treasure (`BuriedTreasureStructure`, `BuriedTreasurePieces`).
 
-use serde_json::Value;
 use hybrid_base::{BlockPos, ChunkPos, Direction};
 use hybrid_chunk::HeightmapKind;
 use hybrid_data::block::{BlockState, ids};
+use serde_json::Value;
 
 use hybrid_nbt::Compound;
 

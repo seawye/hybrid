@@ -117,11 +117,7 @@ pub fn check_spawn_rules(level: &Level, env: &Environment, pos: BlockPos) -> boo
 }
 
 /// `finalizeSpawn`: the attack cooldown memory and the zombie variant by biome.
-pub fn finalize(
-    data: Option<&hybrid_gamedata::GameData>,
-    m: &mut MobData,
-    ctx: &SpawnContext<'_>,
-) {
+pub fn finalize(data: Option<&hybrid_gamedata::GameData>, m: &mut MobData, ctx: &SpawnContext<'_>) {
     if m.kind == Kind::ZombieNautilus
         && let Some(v) = crate::mob::variants::pick(
             data,
@@ -366,10 +362,8 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
 /// `usePlayerItem`: bucket food leaves a water bucket.
 fn use_food(ix: &mut Interact<'_, '_>) {
     let bucket = ix.level.game_data().is_some_and(|d| {
-        d.tags.item(
-            ix.stack.item,
-            hybrid_data::tags::item::NAUTILUS_BUCKET_FOOD,
-        )
+        d.tags
+            .item(ix.stack.item, hybrid_data::tags::item::NAUTILUS_BUCKET_FOOD)
     });
     if bucket {
         if let Some(water) = hybrid_data::registry::ITEM.id("minecraft:water_bucket") {

@@ -109,10 +109,10 @@ pub mod template_piece;
 
 use std::sync::Arc;
 
-use rustc_hash::FxHashMap;
-use serde_json::Value;
 use hybrid_chunk::BiomeId;
 use hybrid_datapack::LoadedPacks;
+use rustc_hash::FxHashMap;
+use serde_json::Value;
 
 use crate::Error;
 use crate::biome::BiomeRegistry;

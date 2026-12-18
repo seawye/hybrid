@@ -294,10 +294,7 @@ impl<'t> Eval<'t, '_> {
             FuncKind::SetPotion(potion) => {
                 // `PotionContents.EMPTY.withPotion(potion)`: no colour, effects or name.
                 let mut out = vec![1];
-                hybrid_protocol::codec::write_varint(
-                    &mut out,
-                    i32::try_from(*potion).unwrap_or(0),
-                );
+                hybrid_protocol::codec::write_varint(&mut out, i32::try_from(*potion).unwrap_or(0));
                 out.extend_from_slice(&[0, 0, 0]);
                 stack.set_component(ids::POTION_CONTENTS, out.into_boxed_slice());
             }
@@ -529,11 +526,7 @@ impl<'t> Eval<'t, '_> {
                             .with("slot", m.slots.get(slot).map_or("any", |s| &**s)),
                     ));
                 }
-                set_component_nbt(
-                    stack,
-                    id,
-                    &hybrid_nbt::Tag::List(hybrid_nbt::List(entries)),
-                );
+                set_component_nbt(stack, id, &hybrid_nbt::Tag::List(hybrid_nbt::List(entries)));
             }
             FuncKind::SetContents { component, entries } => {
                 if stack.is_empty() {

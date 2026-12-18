@@ -147,12 +147,7 @@ pub trait MenuSlots {
     }
     /// What a container does when one of its slots changed outside `set_item` (a crafting
     /// grid recomputes its result).
-    fn slot_contents_changed(
-        &mut self,
-        _data: Option<&hybrid_gamedata::GameData>,
-        _slot: usize,
-    ) {
-    }
+    fn slot_contents_changed(&mut self, _data: Option<&hybrid_gamedata::GameData>, _slot: usize) {}
     /// `Slot.onTake`.
     fn on_take(
         &mut self,

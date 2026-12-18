@@ -211,15 +211,13 @@ impl Digging {
             return Some(false);
         }
         if !level.spawner_env.spawner_blocks_work {
-            sink.send(
-                &hybrid_protocol::packets::play::clientbound::SystemChat {
-                    content: hybrid_protocol::text::Component::translatable_args(
-                        "advMode.notEnabled.spawner",
-                        Vec::new(),
-                    ),
-                    overlay: false,
-                },
-            );
+            sink.send(&hybrid_protocol::packets::play::clientbound::SystemChat {
+                content: hybrid_protocol::text::Component::translatable_args(
+                    "advMode.notEnabled.spawner",
+                    Vec::new(),
+                ),
+                overlay: false,
+            });
             return Some(false);
         }
         // An operator's egg with `entity_data` sets the whole entity data.

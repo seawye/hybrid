@@ -51,9 +51,13 @@ pub(crate) fn run(
         }
         PaperOp::EntityList => {
             let world = world_arg(parsed, global)?;
-            gather_and_send(&frame, source, Detail::Entities(None), world, |_, worlds, only| {
-                entity_list_lines(worlds, only)
-            })
+            gather_and_send(
+                &frame,
+                source,
+                Detail::Entities(None),
+                world,
+                |_, worlds, only| entity_list_lines(worlds, only),
+            )
         }
         PaperOp::ChunkInfo => {
             let world = world_arg(parsed, global)?;
@@ -81,14 +85,8 @@ where
     let handle = frame.handle.get().ok_or_else(not_running)?;
     let source = source.clone();
     handle.run_global(move |server: &mut Server| {
-        let only_name = only.and_then(|w| {
-            server
-                .global()
-                .world
-                .dimensions
-                .name(w)
-                .map(str::to_owned)
-        });
+        let only_name =
+            only.and_then(|w| server.global().world.dimensions.name(w).map(str::to_owned));
         let config = server.config().clone();
         let global = Arc::clone(server.global_arc());
         server.gather_worlds(
@@ -174,7 +172,10 @@ fn entity_list_lines(worlds: &[WorldSnapshot], only: Option<&str>) -> Vec<Compon
         return lines;
     }
     for (kind, count) in types.into_iter().take(20) {
-        let name = kind.name().strip_prefix("minecraft:").unwrap_or(kind.name());
+        let name = kind
+            .name()
+            .strip_prefix("minecraft:")
+            .unwrap_or(kind.name());
         lines.push(
             named(format!("  {count:>5} "), NamedColor::Yellow)
                 .append(named(name, NamedColor::White)),
@@ -201,21 +202,18 @@ fn chunkinfo_lines(worlds: &[WorldSnapshot], only: Option<&str>) -> Vec<Componen
         total_full = total_full.saturating_add(w.full_chunks);
         total_be = total_be.saturating_add(w.block_entities);
         lines.push(
-            named(format!("{}: ", short(&w.dimension)), NamedColor::Gold)
-                .append(named(
-                    format!(
-                        "{} loaded ({} full), {} block entities ({} ticking), {} players",
-                        w.chunks, w.full_chunks, w.block_entities, w.ticking_block_entities, w.players
-                    ),
-                    NamedColor::White,
-                )),
+            named(format!("{}: ", short(&w.dimension)), NamedColor::Gold).append(named(
+                format!(
+                    "{} loaded ({} full), {} block entities ({} ticking), {} players",
+                    w.chunks, w.full_chunks, w.block_entities, w.ticking_block_entities, w.players
+                ),
+                NamedColor::White,
+            )),
         );
     }
     if worlds.len() > 1 {
         lines.push(named(
-            format!(
-                "Total: {total_chunks} loaded ({total_full} full), {total_be} block entities"
-            ),
+            format!("Total: {total_chunks} loaded ({total_full} full), {total_be} block entities"),
             NamedColor::Gray,
         ));
     }
@@ -332,6 +330,9 @@ mod tests {
         .expect("default config");
         assert_eq!(chunkinfo_lines(&worlds, None).len(), 2);
         assert_eq!(entity_list_lines(&worlds, None).len(), 2);
-        assert_eq!(mobcaps_lines(&config, &worlds, None).len(), 2 + VANILLA_CAPS.len());
+        assert_eq!(
+            mobcaps_lines(&config, &worlds, None).len(),
+            2 + VANILLA_CAPS.len()
+        );
     }
 }

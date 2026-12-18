@@ -224,11 +224,7 @@ impl GlobalWorlds for LentWorlds<'_> {
         Some(self.set_mode(player, value))
     }
 
-    fn move_player_now(
-        &mut self,
-        player: u128,
-        to: &hybrid_abi::Location,
-    ) -> Result<(), Status> {
+    fn move_player_now(&mut self, player: u128, to: &hybrid_abi::Location) -> Result<(), Status> {
         let home = self.entity_world(player).ok_or(status::NOT_FOUND)?;
         if home == to.world.index {
             return Err(status::INVALID_ARGUMENT);

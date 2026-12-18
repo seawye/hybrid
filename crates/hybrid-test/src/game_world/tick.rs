@@ -476,10 +476,7 @@ impl GameWorld {
                 && self.level.entities.player(victim).is_some()
                 && self.rules.bool(Rule::FORGIVE_DEAD_PLAYERS)
             {
-                hybrid_game::mob::tell_neutral_mobs_player_died(
-                    &mut self.level.entities,
-                    victim,
-                );
+                hybrid_game::mob::tell_neutral_mobs_player_died(&mut self.level.entities, victim);
             }
             if let Effect::Experience { pos, amount, cause } = effect {
                 // The merge group comes from the level random (`tryMergeToExisting`).

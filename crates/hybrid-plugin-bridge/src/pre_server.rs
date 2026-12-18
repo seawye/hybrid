@@ -84,8 +84,8 @@ impl DataGlobal for PreServer {
         registry: &str,
         out: &mut dyn FnMut(&Str),
     ) -> Result<()> {
-        let r = hybrid_data::registry::Registry::by_name(registry)
-            .ok_or_else(Error::wrong_phase)?;
+        let r =
+            hybrid_data::registry::Registry::by_name(registry).ok_or_else(Error::wrong_phase)?;
         for e in r.entries {
             out(&Str::new(e));
         }

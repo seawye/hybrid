@@ -235,8 +235,7 @@ pub fn ai_step(t: &mut Tick<'_, '_>) {
     let m = t.mob();
     let expected = if m.baby { 1.0 } else { 2.0 };
     #[allow(clippy::float_cmp, reason = "Vanilla compares these floats exactly")]
-    if m.attrs.attack_damage != expected
-        && !m.effects.has(hybrid_item::effect::MobEffect::STRENGTH)
+    if m.attrs.attack_damage != expected && !m.effects.has(hybrid_item::effect::MobEffect::STRENGTH)
     {
         age_boundary(m);
     }
@@ -1029,10 +1028,7 @@ pub fn jump_vector_for_angle(
         hybrid_base::jmath::sin(angrad),
         hybrid_base::jmath::cos(angrad),
     );
-    let (sinxz, cosxz) = (
-        hybrid_base::jmath::sin(xz),
-        hybrid_base::jmath::cos(xz),
-    );
+    let (sinxz, cosxz) = (hybrid_base::jmath::sin(xz), hybrid_base::jmath::cos(xz));
     let v0sq = r2 * g / (r * sin2 - 2.0 * y * cossq);
     if v0sq < 0.0 {
         return None;

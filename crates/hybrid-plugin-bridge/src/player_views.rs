@@ -356,14 +356,7 @@ pub(super) fn open_book(w: &mut PluginWorld<'_>, player: u128, book: Handle) -> 
         .entities
         .player_by_uuid(player)
         .ok_or_else(|| Error::not_found("no such player in this world"))?;
-    hybrid_command_exec::resolve_book_stack(
-        level,
-        &global.parts(),
-        w_frame,
-        id,
-        world,
-        &mut stack,
-    );
+    hybrid_command_exec::resolve_book_stack(level, &global.parts(), w_frame, id, world, &mut stack);
     let p = level
         .entities
         .player(id)

@@ -47,11 +47,11 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use serde_json::Value;
 use hybrid_base::Vec3;
 use hybrid_base::random::RandomSource;
 use hybrid_data::block::{BlockId, BlockState};
 use hybrid_protocol::item::ItemStack;
+use serde_json::Value;
 
 mod eval;
 mod eval_func;
@@ -66,10 +66,10 @@ mod parse_func;
 mod tables;
 mod validate;
 
-pub use parse::*;
-pub use parse_func::*;
 /// The NBT path of the `copy_custom_data` function and the `storage` number provider.
 pub use hybrid_command::nbt_path::NbtPath;
+pub use parse::*;
+pub use parse_func::*;
 pub use tables::*;
 pub use validate::{ParamSet, Validated};
 
@@ -237,10 +237,7 @@ pub trait LootWorld {
     }
     /// `NbtPredicate.getEntityTagToCompare`: the entity's data (a player's with its
     /// `SelectedItem`).
-    fn entity_nbt(
-        &self,
-        _entity: hybrid_world::entity::EntityId,
-    ) -> Option<hybrid_nbt::Compound> {
+    fn entity_nbt(&self, _entity: hybrid_world::entity::EntityId) -> Option<hybrid_nbt::Compound> {
         None
     }
     /// The command storage `id`.

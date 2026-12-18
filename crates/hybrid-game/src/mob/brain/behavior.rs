@@ -649,11 +649,7 @@ pub fn is_alive(t: &Tick<'_, '_>, id: EntityId) -> bool {
     t.ents.store.get(id).is_some()
 }
 
-fn tracker_eye_y(
-    t: &Tick<'_, '_>,
-    id: EntityId,
-    e: &hybrid_world::entity::EntityRef<'_>,
-) -> f64 {
+fn tracker_eye_y(t: &Tick<'_, '_>, id: EntityId, e: &hybrid_world::entity::EntityRef<'_>) -> f64 {
     t.other(id).map_or_else(
         || e.pos().y + f64::from(e.kind().info().eye_height),
         |o| o.eye_y,

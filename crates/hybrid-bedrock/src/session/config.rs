@@ -88,10 +88,7 @@ impl Session {
     }
 
     /// The loom's pattern lists (`LoomMenu.getSelectablePatterns`) from `update_tags`.
-    fn banner_tags_from(
-        &mut self,
-        registries: &[hybrid_protocol::packets::common::RegistryTags],
-    ) {
+    fn banner_tags_from(&mut self, registries: &[hybrid_protocol::packets::common::RegistryTags]) {
         if let Some(reg) = registries
             .iter()
             .find(|r| r.registry.as_str() == "minecraft:banner_pattern")

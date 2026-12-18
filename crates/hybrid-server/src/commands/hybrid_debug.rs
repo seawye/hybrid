@@ -109,10 +109,7 @@ pub(super) fn client_text(bedrock: bool, details: Option<&hybrid_net::ClientDeta
 /// A Java client of `protocol`.
 fn java_text(protocol: i32) -> String {
     if protocol == hybrid_protocol::PROTOCOL_VERSION {
-        return format!(
-            "Java {} (protocol {protocol})",
-            hybrid_protocol::VERSION_ID
-        );
+        return format!("Java {} (protocol {protocol})", hybrid_protocol::VERSION_ID);
     }
     let name = hybrid_multiversion::Accepted::all()
         .version(protocol)
@@ -121,10 +118,7 @@ fn java_text(protocol: i32) -> String {
 }
 
 /// A short client text for a list line: `Java 26.3`, `Java 1.21.4`, `Bedrock`.
-pub(super) fn client_short(
-    bedrock: bool,
-    details: Option<&hybrid_net::ClientDetails>,
-) -> String {
+pub(super) fn client_short(bedrock: bool, details: Option<&hybrid_net::ClientDetails>) -> String {
     if bedrock {
         return "Bedrock".to_owned();
     }

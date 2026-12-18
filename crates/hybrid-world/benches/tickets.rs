@@ -4,11 +4,11 @@
 use hybrid_base::jcast;
 use std::hint::black_box;
 
-use microbench::{Bench, bench_group, bench_main};
 use hybrid_base::ChunkPos;
 use hybrid_world::chunks::{
     BLOCK_TICKING_LEVEL, LevelChange, MAX_TICKET_LEVEL, TicketLevels, TicketShape,
 };
+use microbench::{Bench, bench_group, bench_main};
 
 /// Player ticket level at view distance 10.
 const PLAYER: u8 = 22;

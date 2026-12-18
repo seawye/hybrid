@@ -346,9 +346,7 @@ mod tests {
     use std::io::{Read, Write};
 
     use hybrid_protocol::frame::{FrameDecoder, FrameEncoder};
-    use hybrid_protocol::packets::login::{
-        CustomQuery, LoginFinished, SetupCompression, options,
-    };
+    use hybrid_protocol::packets::login::{CustomQuery, LoginFinished, SetupCompression, options};
     use hybrid_protocol::sets::ServerboundLogin;
     use hybrid_protocol::types::{Identifier, Uuid};
 

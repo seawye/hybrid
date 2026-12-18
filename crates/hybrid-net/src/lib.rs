@@ -43,13 +43,13 @@ pub use config::{
 pub use configuration::{ConfigurationData, network_tags};
 pub use conn::rand_bytes;
 pub use connections::{ConnectionError, Connections, NetMemory};
+pub use hybrid_protocol::{Inbound, SharedPacket};
 pub use limits::{
     AddressMap, Admission, ConnectionGuard, ConnectionLimiter, ConnectionLimits, IpNet, Slot,
     ip_key,
 };
 pub use outbound::{Outbound, TickGate};
 pub use player::{ClientDetails, Injector, Joined, Latency, LoginCheck};
-pub use hybrid_protocol::{Inbound, SharedPacket};
 pub use status::{StatusCache, StatusInfo};
 
 use hybrid_protocol::text::{Component, style};

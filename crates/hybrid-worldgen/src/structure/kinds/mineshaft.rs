@@ -7,7 +7,6 @@
 
 use std::sync::Arc;
 
-use serde_json::Value;
 use hybrid_base::random::{DecorationRandom, LegacyRandom, RandomSource};
 use hybrid_base::{BlockPos, ChunkPos, Direction};
 use hybrid_chunk::HeightmapKind;
@@ -15,6 +14,7 @@ use hybrid_data::block::property::{EAST, RAIL_SHAPE, WEST};
 use hybrid_data::block::values::RailShape;
 use hybrid_data::block::{BlockState, ids};
 use hybrid_nbt::{Compound, List, Tag};
+use serde_json::Value;
 
 use super::legacy::{is_falling_block, place_spawner};
 use crate::Error;
@@ -728,8 +728,7 @@ impl MineshaftPiece {
     ) {
         if self.is_interior(level, x, y, z, chunk_bb) {
             let pos = self.world_pos(x, y, z);
-            if !hybrid_block::is_face_sturdy(level.block(pos), Direction::Up, SupportType::Full)
-            {
+            if !hybrid_block::is_face_sturdy(level.block(pos), Direction::Up, SupportType::Full) {
                 level.set_block(pos, planks, 2);
             }
         }

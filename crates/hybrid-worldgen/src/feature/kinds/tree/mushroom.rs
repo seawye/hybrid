@@ -1,11 +1,11 @@
 //! Huge mushrooms (`AbstractHugeMushroomFeature`, `HugeBrownMushroomFeature`,
 //! `HugeRedMushroomFeature`).
 
-use serde_json::Value;
 use hybrid_base::BlockPos;
 use hybrid_base::random::RandomSource;
 use hybrid_data::block::BlockState;
 use hybrid_data::block::property::{EAST, NORTH, SOUTH, UP, WEST};
+use serde_json::Value;
 
 use crate::Error;
 use crate::blocks::BlockSet;

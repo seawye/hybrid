@@ -14,9 +14,7 @@
 use std::time::Duration;
 
 use hybrid_bedrock::Version;
-use hybrid_bedrock::client::{
-    self, AuthInput, Client, block_action, input_flag, packet_id as id,
-};
+use hybrid_bedrock::client::{self, AuthInput, Client, block_action, input_flag, packet_id as id};
 use hybrid_server::{ServerBuilder, VanillaPack};
 
 const TIMEOUT: Duration = Duration::from_secs(30);

@@ -562,9 +562,8 @@ fn strafe_tick(t: &mut Tick<'_, '_>) {
             )
             .normalize();
             let dot = dir.dot(aim) as f32;
-            let angle = (hybrid_base::jmath::acos(f64::from(dot)) * f64::from(57.295_776_f32))
-                as f32
-                + 0.5;
+            let angle =
+                (hybrid_base::jmath::acos(f64::from(dot)) * f64::from(57.295_776_f32)) as f32 + 0.5;
             if st_ref(t).phases.strafe.fireball_charge >= 5 && (0.0..10.0).contains(&angle) {
                 // `getViewVector(1.0F)`: the dragon looks along its head yaw
                 // (`LivingEntity.getViewYRot`), which lags its body yaw by up to 75°.

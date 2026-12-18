@@ -4,8 +4,8 @@ use super::{
     Arg, ClickEvent, Component, Content, DEFAULT_ATLAS, HoverEvent, NbtSource, ObjectInfo, Style,
     java_double, java_float,
 };
-use serde_json::{Map, Number, Value};
 use hybrid_nbt::{Compound, List, Tag};
+use serde_json::{Map, Number, Value};
 
 pub(super) fn bool_tag(v: bool) -> Tag {
     Tag::Byte(i8::from(v))

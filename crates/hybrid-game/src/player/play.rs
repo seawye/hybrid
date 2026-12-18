@@ -513,13 +513,11 @@ fn build_limit_message(sink: &dyn PacketSink, too_high: bool, limit: i32) {
     } else {
         "build.tooLow"
     };
-    sink.send(
-        &hybrid_protocol::packets::play::clientbound::SystemChat {
-            content: Component::translatable_args(key, vec![Arg::Int(limit)])
-                .color(Color::Named(NamedColor::Red)),
-            overlay: true,
-        },
-    );
+    sink.send(&hybrid_protocol::packets::play::clientbound::SystemChat {
+        content: Component::translatable_args(key, vec![Arg::Int(limit)])
+            .color(Color::Named(NamedColor::Red)),
+        overlay: true,
+    });
 }
 
 pub(crate) fn block_update(sink: &dyn PacketSink, level: &dyn PlayLevel, pos: BlockPos) {
@@ -817,9 +815,7 @@ fn can_light(state: BlockState) -> bool {
 /// `EnderEyeItem.useOn`: an eye into an empty End portal frame.
 fn use_ender_eye(ctx: &mut PlayContext<'_>, hand: Hand, pos: BlockPos) -> bool {
     let state = ctx.level.block(pos);
-    if state.block() != hybrid_data::block::ids::END_PORTAL_FRAME
-        || state.get(EYE) != Some(false)
-    {
+    if state.block() != hybrid_data::block::ids::END_PORTAL_FRAME || state.get(EYE) != Some(false) {
         return false;
     }
     let filled = state.with(EYE, true).unwrap_or(state);

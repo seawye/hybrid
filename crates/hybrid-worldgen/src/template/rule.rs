@@ -1,12 +1,12 @@
 //! Rule processor parts: block rule tests (`RuleTest`), position rule tests (`PosRuleTest`),
 //! block entity modifiers (`RuleBlockEntityModifier`) and `ProcessorRule`.
 
-use serde_json::Value;
 use hybrid_base::BlockPos;
 use hybrid_base::jcast;
 use hybrid_data::block::{BlockId, BlockState};
 use hybrid_datapack::LoadedPacks;
 use hybrid_nbt::{Compound, Tag};
+use serde_json::Value;
 
 use super::qualified_str;
 use super::settings::TemplateRandom;

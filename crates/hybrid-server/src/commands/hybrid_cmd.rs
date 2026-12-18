@@ -161,10 +161,9 @@ pub(crate) fn run(
         | HybridOp::PluginsEnable
         | HybridOp::PluginsDisable
         | HybridOp::PluginsLoad => super::plugin_manager::run(op, parsed, source, server),
-        HybridOp::Tunnel
-        | HybridOp::TunnelOn
-        | HybridOp::TunnelOff
-        | HybridOp::TunnelName => super::tunnel_cmd::run(op, parsed, source, frame),
+        HybridOp::Tunnel | HybridOp::TunnelOn | HybridOp::TunnelOff | HybridOp::TunnelName => {
+            super::tunnel_cmd::run(op, parsed, source, frame)
+        }
         // The operator subcommands.
         _ => super::admin_cmd::run(op, parsed, source, env, server),
     }

@@ -538,15 +538,11 @@ impl RuleValue for WorldFormat {
     fn from_toml(value: &toml::Value) -> Result<Self, String> {
         match value.as_str().map(str::trim) {
             // `hybrid`: the name before the rename (#480).
-            Some(s)
-                if s.eq_ignore_ascii_case("hybrid") || s.eq_ignore_ascii_case("hybrid") =>
-            {
+            Some(s) if s.eq_ignore_ascii_case("hybrid") || s.eq_ignore_ascii_case("hybrid") => {
                 Ok(WorldFormat::Hybrid)
             }
             Some(s) if s.eq_ignore_ascii_case("anvil") => Ok(WorldFormat::Anvil),
-            _ => Err(format!(
-                "expected \"hybrid\" or \"anvil\", found {value}"
-            )),
+            _ => Err(format!("expected \"hybrid\" or \"anvil\", found {value}")),
         }
     }
     fn to_toml(&self) -> toml::Value {

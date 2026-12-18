@@ -100,10 +100,7 @@ impl LootWorld for LevelLootWorld<'_> {
         Game::entity_component(self.entities, entity, component)
     }
 
-    fn entity_nbt(
-        &self,
-        entity: hybrid_world::entity::EntityId,
-    ) -> Option<hybrid_nbt::Compound> {
+    fn entity_nbt(&self, entity: hybrid_world::entity::EntityId) -> Option<hybrid_nbt::Compound> {
         crate::entity_nbt::save_full(self.level.game_data(), self.entities, entity)
     }
 

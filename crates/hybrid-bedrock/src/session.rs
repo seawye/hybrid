@@ -25,12 +25,12 @@ use hybrid_platform::time::{Duration, Instant};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
-use rustc_hash::{FxHashMap, FxHashSet};
 use hybrid_platform::net::UdpSocket;
 use hybrid_protocol::Packet;
 use hybrid_protocol::frame::encode_body;
 use hybrid_protocol::packets::play::clientbound::{self as pcb, GameMode, relative};
 use hybrid_protocol::packets::play::serverbound as psb;
+use rustc_hash::{FxHashMap, FxHashSet};
 use tokio::sync::mpsc;
 
 use crate::batch::{self, Codec};
@@ -308,10 +308,7 @@ fn lectern_with_book(actor: &[u8]) -> Option<[i32; 3]> {
 }
 
 /// English text of Java disconnect keys a Bedrock client cannot translate.
-fn reason_text(
-    c: &hybrid_protocol::text::Component,
-    language: &crate::text::Language,
-) -> String {
+fn reason_text(c: &hybrid_protocol::text::Component, language: &crate::text::Language) -> String {
     let text = crate::text::render(c, language);
     match text.as_str() {
         "multiplayer.disconnect.not_whitelisted" => {

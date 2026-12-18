@@ -322,10 +322,7 @@ pub fn display_name(global: &Parts<'_>, name: &str, uuid: u128) -> Component {
 }
 
 /// `Entity.getTeam` of a score holder (a player's name, another entity's UUID string).
-pub fn entity_team(
-    global: &Parts<'_>,
-    holder: &str,
-) -> Option<hybrid_game::scoreboard::TeamFacts> {
+pub fn entity_team(global: &Parts<'_>, holder: &str) -> Option<hybrid_game::scoreboard::TeamFacts> {
     let board = global.systems.game.scoreboard();
     if !board.has_team_members() {
         return None;
@@ -342,10 +339,7 @@ pub fn team_push(global: &Parts<'_>) -> Option<hybrid_game::scoreboard::TeamPush
 
 /// Swaps the server's scoreboard with `board`: a headless caller (the parity harness) keeps
 /// one scoreboard per level and lends it to the server while its commands run.
-pub fn swap_scoreboard(
-    systems: &crate::Systems,
-    board: &mut hybrid_game::scoreboard::Scoreboard,
-) {
+pub fn swap_scoreboard(systems: &crate::Systems, board: &mut hybrid_game::scoreboard::Scoreboard) {
     std::mem::swap(&mut *systems.game.scoreboard(), board);
 }
 
@@ -419,11 +413,7 @@ fn holder_name(entities: &Entities, id: EntityId) -> Option<(String, u128, bool)
     let uuid = e.uuid();
     match entities.player(id) {
         Some(p) => Some((p.profile.name.clone(), uuid, true)),
-        None => Some((
-            hybrid_protocol::types::Uuid(uuid).to_string(),
-            uuid,
-            false,
-        )),
+        None => Some((hybrid_protocol::types::Uuid(uuid).to_string(), uuid, false)),
     }
 }
 
@@ -445,10 +435,7 @@ pub fn died(
     entities: &mut Entities,
     victim: EntityId,
     removed_victim: Option<(u128, hybrid_data::entity::EntityTypeId)>,
-    (killer, killer_kind): (
-        Option<EntityId>,
-        Option<hybrid_data::entity::EntityTypeId>,
-    ),
+    (killer, killer_kind): (Option<EntityId>, Option<hybrid_data::entity::EntityTypeId>),
     message: Option<&Component>,
 ) {
     let (name, uuid, victim_player, victim_kind) = if let Some((uuid, kind)) = removed_victim {

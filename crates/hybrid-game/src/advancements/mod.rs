@@ -27,14 +27,14 @@ pub use view::{fire, listens, looked_at, resolve_combat, snapshot};
 
 use std::collections::BTreeMap;
 
-pub use progress::{Grant, GrantFn, GrantGate, PlayerAdvancements};
-use serde_json::Value;
 use hybrid_protocol::packets::play::clientbound::{AdvancementDisplay, AdvancementEntry};
 use hybrid_protocol::text::{Color, Component, HoverEvent, NamedColor};
 use hybrid_protocol::types::Identifier;
+pub use progress::{Grant, GrantFn, GrantGate, PlayerAdvancements};
+use serde_json::Value;
 
-use predicate::{Res, object, string};
 use hybrid_data::registry::qualify;
+use predicate::{Res, object, string};
 use trigger::Conditions;
 
 pub use crate::state::advancements::{
@@ -822,10 +822,7 @@ mod tests {
             fn dimension(&self) -> &'static str {
                 "minecraft:overworld"
             }
-            fn block(
-                &self,
-                _: hybrid_base::BlockPos,
-            ) -> Option<hybrid_data::block::BlockState> {
+            fn block(&self, _: hybrid_base::BlockPos) -> Option<hybrid_data::block::BlockState> {
                 None
             }
             fn biome(&self, _: hybrid_base::BlockPos) -> Option<String> {

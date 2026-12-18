@@ -179,8 +179,7 @@ impl WorldAction {
                 c.set_changed(level);
             }
             WorldAction::BoneMeal(pos) => {
-                let mut meal =
-                    crate::item::ItemStack::new(hybrid_data::item::ids::BONE_MEAL.0, 1);
+                let mut meal = crate::item::ItemStack::new(hybrid_data::item::ids::BONE_MEAL.0, 1);
                 crate::block::bonemeal::grow_crop(level, pos, &mut meal);
             }
             WorldAction::TrampleTurtleEgg {

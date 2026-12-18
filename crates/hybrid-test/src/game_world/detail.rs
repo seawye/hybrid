@@ -1,7 +1,6 @@
 //! Spawning mobs and the details of entities that scenarios observe.
 
 use crate::scenario::EntitySpec;
-use serde_json::{Map, Value, json};
 use hybrid_base::random::LegacyRandom;
 use hybrid_base::{BlockPos, Vec3};
 use hybrid_data::entity::EntityTypeId;
@@ -15,6 +14,7 @@ use hybrid_game::mob::{
 use hybrid_game::survival::Difficulty;
 use hybrid_game::vehicle::{BoatData, BoatKind, spawn_boat};
 use hybrid_world::entity::{EntityId, NetworkIds, Rotation};
+use serde_json::{Map, Value, json};
 use std::sync::Mutex;
 
 /// A scenario entity besides players like `ScenarioEntities.mob` makes it: a minecart, a boat,
@@ -243,9 +243,7 @@ pub(crate) fn entity_detail(
             && (ents
                 .player(t)
                 .is_some_and(|p| !p.unseen_or_creative() && !p.survival.is_dead_or_dying())
-                || ents
-                    .mob(t)
-                    .is_some_and(hybrid_game::mob::MobData::is_alive))
+                || ents.mob(t).is_some_and(hybrid_game::mob::MobData::is_alive))
         {
             let name = name_of(t).unwrap_or_else(|| target.kind().name().to_owned());
             d.insert("target".into(), json!(name));

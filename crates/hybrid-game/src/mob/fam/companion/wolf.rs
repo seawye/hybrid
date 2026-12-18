@@ -149,10 +149,7 @@ pub fn variant_for(
 }
 
 /// `WolfSoundVariants.pickRandomSoundVariant`.
-pub fn random_sound_variant(
-    data: Option<&hybrid_gamedata::GameData>,
-    r: &mut LegacyRandom,
-) -> u8 {
+pub fn random_sound_variant(data: Option<&hybrid_gamedata::GameData>, r: &mut LegacyRandom) -> u8 {
     variants::random_sound(data, variants::SoundVariant::Wolf, r, SOUND_NAMES.len())
 }
 

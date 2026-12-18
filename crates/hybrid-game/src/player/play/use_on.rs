@@ -244,9 +244,7 @@ impl Digging {
             return false;
         };
         // `PlaceOnWaterBlockItem.useOn` passes: lily pads and frogspawn go on water by `use`.
-        if used == hybrid_data::item::ids::LILY_PAD
-            || used == hybrid_data::item::ids::FROGSPAWN
-        {
+        if used == hybrid_data::item::ids::LILY_PAD || used == hybrid_data::item::ids::FROGSPAWN {
             return false;
         }
         if ctx.actor.game_mode == GameMode::Adventure && !item_use::can_place_on(ctx, &stack, pos) {

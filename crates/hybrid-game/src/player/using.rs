@@ -532,8 +532,7 @@ fn brush_hit(
     );
     let (pos, at) = crate::mob::physics::clip(level, eye, to)?;
     // An entity on the way is hit first (`getEntityHitResult` with `isPickable`).
-    let area =
-        hybrid_base::Aabb::new(eye.x, eye.y, eye.z, at.x, at.y, at.z).inflate(1.0, 1.0, 1.0);
+    let area = hybrid_base::Aabb::new(eye.x, eye.y, eye.z, at.x, at.y, at.z).inflate(1.0, 1.0, 1.0);
     let mut entity_first = false;
     let store = &level.entities.store;
     store.for_each_in(&area, false, |other| {

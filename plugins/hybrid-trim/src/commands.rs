@@ -6,9 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use hybrid_plugin::abi::WorldHandle;
-use hybrid_plugin::{
-    ArgType, Command, Concurrent, Ctx, Error, Invocation, Result, Sender, Text,
-};
+use hybrid_plugin::{ArgType, Command, Concurrent, Ctx, Error, Invocation, Result, Sender, Text};
 
 use crate::TrimPlugin;
 use crate::jobs::{self, Kind, Shared, Source, short};

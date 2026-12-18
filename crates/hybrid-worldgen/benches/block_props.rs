@@ -3,10 +3,10 @@
 
 use std::hint::black_box;
 
-use microbench::{Bench, bench_group, bench_main};
 use hybrid_base::Direction;
 use hybrid_data::block::property::{FACING, POWER, POWERED, WATERLOGGED};
 use hybrid_data::block::{BlockState, ids};
+use microbench::{Bench, bench_group, bench_main};
 
 /// Every 7th state id up to the last valid one: blocks with and without the properties.
 fn states() -> Vec<BlockState> {

@@ -94,8 +94,7 @@ impl PlaceArea {
     /// Runs `f` on the copy as a plain region of the level's seed (no generator: template
     /// placement), recording its writes.
     pub fn run_plain<R>(&mut self, seed: i64, f: impl FnOnce(&mut WorldGenRegion<'_>) -> R) -> R {
-        let random_state =
-            hybrid_worldgen::random_state::RandomState::without_noises(seed, false);
+        let random_state = hybrid_worldgen::random_state::RandomState::without_noises(seed, false);
         let mut region = WorldGenRegion::new(
             self.chunks.iter_mut().collect(),
             self.radius,

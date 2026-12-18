@@ -280,12 +280,8 @@ pub unsafe fn read_batch(
         )),
     );
     let mut out = Vec::new();
-    hybrid_nbt::write::write_named("", &root, &mut out).map_err(|_| {
-        Error::new(
-            hybrid_abi::status::ERROR,
-            "cannot write block entity NBT",
-        )
-    })?;
+    hybrid_nbt::write::write_named("", &root, &mut out)
+        .map_err(|_| Error::new(hybrid_abi::status::ERROR, "cannot write block entity NBT"))?;
     crate::api::generate::Deliver::deliver(out, data.block_entities_out)
 }
 

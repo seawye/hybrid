@@ -21,8 +21,7 @@ pub(crate) type Reply = Box<dyn FnOnce(&Global, Vec<Component>) + Send>;
 
 /// A text of these commands: key `hybrid.command.plugins.<key>`, English fallback.
 fn t(key: &str, fallback: &str, args: Vec<Arg>) -> Component {
-    Component::translatable_args(format!("hybrid.command.plugins.{key}"), args)
-        .fallback(fallback)
+    Component::translatable_args(format!("hybrid.command.plugins.{key}"), args).fallback(fallback)
 }
 
 fn value(text: impl Into<String>) -> Arg {

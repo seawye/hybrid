@@ -10,13 +10,13 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use serde_json::{Map, Value};
 use hybrid_data::registry::{HolderSetRef, qualify};
 use hybrid_game::advancements::predicate::ItemPredicate;
 use hybrid_game::block::ContainerRef;
 use hybrid_game::item::ItemStack;
 use hybrid_protocol::components::ids;
 use hybrid_world::entity::EntityId;
+use serde_json::{Map, Value};
 
 use super::Env;
 use super::items::{EntitySlot, entity_slot, slot_get, slot_set};
@@ -344,9 +344,7 @@ pub fn copies(env: &Env<'_>, ctx: &Ctx, src: &Src) -> Vec<ItemStack> {
         // `ComponentSlotCollection.itemCopies`: nothing without the component.
         Src::Contents(inner, component) => copies(env, ctx, inner)
             .iter()
-            .flat_map(|s| {
-                hybrid_game::loot::container_contents(s, *component).unwrap_or_default()
-            })
+            .flat_map(|s| hybrid_game::loot::container_contents(s, *component).unwrap_or_default())
             .collect(),
     }
 }
@@ -488,8 +486,7 @@ fn replace_component(
     items: &mut dyn Supply,
     sel: &Selector<'_>,
 ) -> usize {
-    let mut contents =
-        hybrid_game::loot::container_contents(stack, component).unwrap_or_default();
+    let mut contents = hybrid_game::loot::container_contents(stack, component).unwrap_or_default();
     let mut count = 0;
     for slot in &mut contents {
         if !items.has_next() {

@@ -172,8 +172,7 @@ impl ServerWorld {
             .time_sync
             .load(std::sync::atomic::Ordering::Relaxed);
         if sync != i64::MIN {
-            let packet =
-                hybrid_protocol::SharedPacket::of(&crate::survival::game_time_sync(sync));
+            let packet = hybrid_protocol::SharedPacket::of(&crate::survival::game_time_sync(sync));
             for (_, player) in self.level.entities.all_players() {
                 player.connection.sink.send_shared(&packet);
             }

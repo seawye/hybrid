@@ -1,12 +1,12 @@
 //! `CrevasseFeature` (26.4): a twisting cut into the surface, partly filled, sealed at its
 //! sides.
 
-use rustc_hash::{FxHashMap, FxHashSet};
-use serde_json::Value;
 use hybrid_base::math::{ceil_f, f2i, f64_to_f32};
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Direction};
 use hybrid_data::block::BlockState;
+use rustc_hash::{FxHashMap, FxHashSet};
+use serde_json::Value;
 
 use crate::Error;
 use crate::carver::providers::IntProvider;

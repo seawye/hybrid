@@ -8,15 +8,13 @@ mod common;
 
 use std::sync::Arc;
 
-use serde_json::json;
 use hybrid_base::{BlockPos, ChunkPos};
 use hybrid_chunk::light::ChunkLight;
-use hybrid_chunk::slots::{
-    LightEngine, Neighbours, NullCodec, NullStore, ProtoChunk, WorldInfo,
-};
+use hybrid_chunk::slots::{LightEngine, Neighbours, NullCodec, NullStore, ProtoChunk, WorldInfo};
 use hybrid_data::block::BlockState;
 use hybrid_world::chunks::{ChunkSettings, ChunkSlots, Chunks, InlineExecutor};
 use hybrid_worldgen::{DimensionSpec, TerrainGenerator, VanillaChunkGenerator};
+use serde_json::json;
 
 struct NoLight;
 

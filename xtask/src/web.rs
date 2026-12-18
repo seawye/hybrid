@@ -73,12 +73,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
     let out = build(root)?;
     println!("web: the page is in {}", out.display());
     if let Some(folder) = smoke {
-        smoke_runs(
-            root,
-            &out.join("hybrid-web.wasm"),
-            Path::new(folder),
-            runs,
-        )?;
+        smoke_runs(root, &out.join("hybrid-web.wasm"), Path::new(folder), runs)?;
     }
     if let Some(chrome) = browser {
         smoke_browser(root, &out, chrome)?;

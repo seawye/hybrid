@@ -117,11 +117,7 @@ impl LentWorlds<'_> {
         hybrid_command_exec::local_target(world.entities(), world.id(), id)
     }
 
-    pub(super) fn set_mode(
-        &mut self,
-        uuid: u128,
-        value: &hybrid_abi::Value,
-    ) -> Result<(), Status> {
+    pub(super) fn set_mode(&mut self, uuid: u128, value: &hybrid_abi::Value) -> Result<(), Status> {
         use hybrid_abi::value_tag;
         let to = match value.tag {
             value_tag::INT | value_tag::BOOL => i32::try_from(value.i).ok(),

@@ -56,9 +56,7 @@ impl ServerWorld {
         for _ in 0..121 {
             if (-5..=5).contains(&dx) && (-5..=5).contains(&dz) {
                 let chunk = hybrid_base::ChunkPos::new(origin.x + dx, origin.z + dz);
-                if let Some(pos) =
-                    hybrid_game::survival::spawn_pos_in_chunk(level, chunk, height)
-                {
+                if let Some(pos) = hybrid_game::survival::spawn_pos_in_chunk(level, chunk, height) {
                     spawn = pos;
                     break;
                 }

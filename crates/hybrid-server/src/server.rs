@@ -17,7 +17,7 @@ use std::{fmt, io};
 use hybrid_chunk::slots::{
     ChunkGeneratorProvider, ChunkStoreProvider, DimensionId, LightEngineProvider,
 };
-use hybrid_config::{Config, Profile, HYBRID_FILE, VanillaOr};
+use hybrid_config::{Config, HYBRID_FILE, Profile, VanillaOr};
 use hybrid_light::BfsLightEngineProvider;
 use hybrid_storage::player_data::{
     PlayerDataStore, PlayerDataStoreProvider, PlayerDataWorld, PlayerFilesProvider,

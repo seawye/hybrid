@@ -8,8 +8,6 @@ use super::{
 use crate::dimensions::Environment;
 use crate::global::Global;
 use crate::player_list::Uuid;
-use landing::Landing;
-use placement::{containing, size, valid_destination};
 use hybrid_base::{BlockPos, Vec3};
 use hybrid_game::mob;
 use hybrid_game::portal::{self, PortalKind, TravelRequest};
@@ -17,6 +15,8 @@ use hybrid_game::survival::Rule;
 use hybrid_protocol::packets::play::clientbound::{RemoveEntities, relative};
 use hybrid_world::chunks::FULL_LEVEL;
 use hybrid_world::entity::EntityId;
+use landing::Landing;
+use placement::{containing, size, valid_destination};
 use std::sync::Arc;
 
 impl ServerWorld {
@@ -742,10 +742,7 @@ impl ServerWorld {
 
     /// Loads an entity [`Self::take_entity`] took out of another world into `level` and fires
     /// the plugins' spawn event with the dimension travel reason.
-    pub(crate) fn load_moved(
-        level: &mut hybrid_game::level::Level,
-        nbt: hybrid_nbt::Compound,
-    ) {
+    pub(crate) fn load_moved(level: &mut hybrid_game::level::Level, nbt: hybrid_nbt::Compound) {
         if level.load_entity(nbt) {
             // The entity just loaded is the last one.
             if let Some(id) = level.entities.store.last_row() {

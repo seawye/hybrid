@@ -576,21 +576,13 @@ fn oversized_creative_stacks_are_refused() {
         ItemStack::EMPTY,
         |ctx| {
             // Stone stacks to 64; a diamond sword to 1.
-            digging.set_creative_slot(
-                ctx,
-                36,
-                ItemStack::new(hybrid_data::item::ids::STONE.0, 65),
-            );
+            digging.set_creative_slot(ctx, 36, ItemStack::new(hybrid_data::item::ids::STONE.0, 65));
             digging.set_creative_slot(
                 ctx,
                 37,
                 ItemStack::new(hybrid_data::item::ids::DIAMOND_SWORD.0, 2),
             );
-            digging.set_creative_slot(
-                ctx,
-                38,
-                ItemStack::new(hybrid_data::item::ids::STONE.0, 64),
-            );
+            digging.set_creative_slot(ctx, 38, ItemStack::new(hybrid_data::item::ids::STONE.0, 64));
         },
     );
     assert!(inventory.items[0].is_empty());
@@ -648,11 +640,7 @@ fn creative_slots_need_creative_mode() {
         GameMode::Survival,
         ItemStack::EMPTY,
         |ctx| {
-            digging.set_creative_slot(
-                ctx,
-                36,
-                ItemStack::new(hybrid_data::item::ids::STONE.0, 64),
-            );
+            digging.set_creative_slot(ctx, 36, ItemStack::new(hybrid_data::item::ids::STONE.0, 64));
         },
     );
     assert!(inventory.items[0].is_empty());

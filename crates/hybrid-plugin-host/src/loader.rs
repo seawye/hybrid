@@ -11,8 +11,8 @@ use std::fmt::Write as _;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
-use sha2::{Digest, Sha256};
 use hybrid_abi as abi;
+use sha2::{Digest, Sha256};
 
 /// The target triple of this server; libraries for other targets are refused.
 pub const TARGET: &str = abi::TARGET;

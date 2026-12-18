@@ -63,10 +63,10 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
-use rustc_hash::FxHashMap;
 use hybrid_net::{VirtualConnection, logged_addr};
 use hybrid_platform::net::{TcpListener, UdpSocket};
 use hybrid_protocol::types::GameProfile;
+use rustc_hash::FxHashMap;
 use tokio::sync::mpsc;
 
 pub use forms::{BedrockPlayer, FormHandler, Forms, SendError};

@@ -1,12 +1,12 @@
 //! `MonsterRoomFeature`: the dungeon with a spawner and up to two loot chests.
 
-use serde_json::Value;
 use hybrid_base::jcast;
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Direction};
 use hybrid_data::block::property::FACING;
 use hybrid_data::block::{BlockState, ids};
 use hybrid_nbt::{Compound, List, Tag};
+use serde_json::Value;
 
 use super::{HORIZONTAL, is, safe_set_block};
 use crate::Error;

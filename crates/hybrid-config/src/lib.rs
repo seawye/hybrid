@@ -798,10 +798,7 @@ impl EnvOverrides {
         let vars: BTreeMap<String, String> =
             vars.into_iter().filter(|(_, v)| !v.is_empty()).collect();
         let mut overrides = EnvOverrides {
-            profile: vars
-                .get("HYBRID_PROFILE")
-                .filter(|p| *p != KEEP)
-                .cloned(),
+            profile: vars.get("HYBRID_PROFILE").filter(|p| *p != KEEP).cloned(),
             values: BTreeMap::new(),
         };
         for rule in ServerRules::RULES.iter().chain(WorldRules::RULES) {

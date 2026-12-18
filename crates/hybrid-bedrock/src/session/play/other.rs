@@ -229,9 +229,7 @@ impl Session {
     ) {
         let Some(bedrock) = u16::try_from(effect)
             .ok()
-            .and_then(|e| {
-                hybrid_data::registry::Registry::by_name("minecraft:mob_effect")?.name(e)
-            })
+            .and_then(|e| hybrid_data::registry::Registry::by_name("minecraft:mob_effect")?.name(e))
             .and_then(entity::effect_id)
         else {
             return;
@@ -475,10 +473,9 @@ impl Session {
             {
                 match skin {
                     Ok((url, s)) => cache.insert(url.clone(), JavaSkin::Loaded(Arc::clone(s))),
-                    Err(url) => cache.insert(
-                        url.clone(),
-                        JavaSkin::Failed(hybrid_platform::time::now()),
-                    ),
+                    Err(url) => {
+                        cache.insert(url.clone(), JavaSkin::Failed(hybrid_platform::time::now()))
+                    }
                 };
             }
             if let Ok(Ok((_, skin))) = skin {

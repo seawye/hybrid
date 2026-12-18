@@ -457,10 +457,7 @@ impl crate::hooks::LentPlay for PlayLoan<'_, '_> {
         });
         entity.set_old_pos();
         entity.set_velocity(body.velocity);
-        entity.set_flags(
-            hybrid_world::entity::EntityFlags::ON_GROUND,
-            body.on_ground,
-        );
+        entity.set_flags(hybrid_world::entity::EntityFlags::ON_GROUND, body.on_ground);
         true
     }
 

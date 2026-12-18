@@ -298,8 +298,8 @@ fn escape_room_entities_upgrade() {
     let Some(home) = std::env::var_os("HOME") else {
         return;
     };
-    let zip = Path::new(&home)
-        .join(".cache/hybrid/parity-worlds/escape_room/download/escape_room.zip");
+    let zip =
+        Path::new(&home).join(".cache/hybrid/parity-worlds/escape_room/download/escape_room.zip");
     let Ok(file) = hybrid_platform::fs::File::open(&zip) else {
         eprintln!("skipped: {} is not there", zip.display());
         return;

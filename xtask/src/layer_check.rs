@@ -44,10 +44,7 @@ const CRATE_LAYERS: [(&str, &[&str]); 7] = [
             "hybrid-world",
         ],
     ),
-    (
-        "rules",
-        &["hybrid-block", "hybrid-item", "hybrid-worldgen"],
-    ),
+    ("rules", &["hybrid-block", "hybrid-item", "hybrid-worldgen"]),
     ("game data", &["hybrid-gamedata"]),
     ("simulation", &["hybrid-game"]),
     (

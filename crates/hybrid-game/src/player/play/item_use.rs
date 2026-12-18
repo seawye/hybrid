@@ -972,9 +972,9 @@ fn glass_bottle(ctx: &mut PlayContext<'_>, hand: Hand, y_rot: f32, x_rot: f32) -
 fn swap_with_equipment_slot(ctx: &mut PlayContext<'_>, hand: Hand) -> Used {
     let in_hand = held(ctx, hand);
     // `canBeEquippedBy(player)`.
-    if !item::equippable(&in_hand).is_some_and(|e| {
-        e.can_be_equipped_by(Some(ctx.data), hybrid_data::entity::ids::PLAYER.0)
-    }) {
+    if !item::equippable(&in_hand)
+        .is_some_and(|e| e.can_be_equipped_by(Some(ctx.data), hybrid_data::entity::ids::PLAYER.0))
+    {
         return Used::Pass;
     }
     let slot = item::equipment_slot(&in_hand);

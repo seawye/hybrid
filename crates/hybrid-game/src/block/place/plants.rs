@@ -652,10 +652,7 @@ mod tests {
             .set(lower_pos.offset(0, 1, 0), upper);
         let mut out = Vec::new();
         super::super::destroy_extra(upper, lower_pos.offset(0, 1, 0), &level, true, &mut out);
-        assert_eq!(
-            out,
-            vec![(lower_pos, hybrid_data::block::BlockState::AIR)]
-        );
+        assert_eq!(out, vec![(lower_pos, hybrid_data::block::BlockState::AIR)]);
         out.clear();
         super::super::destroy_extra(upper, lower_pos.offset(0, 1, 0), &level, false, &mut out);
         assert!(out.is_empty(), "{out:?}");

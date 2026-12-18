@@ -101,14 +101,12 @@ pub(super) fn can_build(
 /// The `build.spawn_protection` message of a denied place or break at `pos`.
 pub(super) fn spawn_protection_message(sink: &dyn PacketSink, pos: BlockPos) {
     use hybrid_protocol::text::{Arg, Color, Component, NamedColor};
-    sink.send(
-        &hybrid_protocol::packets::play::clientbound::SystemChat {
-            content: Component::translatable_args(
-                "build.spawn_protection",
-                vec![Arg::String(format!("{}, {}, {}", pos.x, pos.y, pos.z))],
-            )
-            .color(Color::Named(NamedColor::Red)),
-            overlay: true,
-        },
-    );
+    sink.send(&hybrid_protocol::packets::play::clientbound::SystemChat {
+        content: Component::translatable_args(
+            "build.spawn_protection",
+            vec![Arg::String(format!("{}, {}, {}", pos.x, pos.y, pos.z))],
+        )
+        .color(Color::Named(NamedColor::Red)),
+        overlay: true,
+    });
 }

@@ -427,9 +427,10 @@ pub fn tracking_update(ents: &crate::state::Entities, id: EntityId) -> Option<Ef
     Some(Effect::Tracking {
         entity: id,
         with_self: false,
-        packet: SharedPacket::of(
-            &hybrid_protocol::packets::play::clientbound::SetEquipment { entity_id, slots },
-        ),
+        packet: SharedPacket::of(&hybrid_protocol::packets::play::clientbound::SetEquipment {
+            entity_id,
+            slots,
+        }),
     })
 }
 

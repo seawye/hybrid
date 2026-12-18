@@ -135,11 +135,9 @@ pub fn drop_from_player(
         return;
     };
     let velocity = Vec3::new(
-        f64::from(-sin_y * cos_x * 0.3)
-            + hybrid_base::jmath::cos(f64::from(dir)) * f64::from(pow2),
+        f64::from(-sin_y * cos_x * 0.3) + hybrid_base::jmath::cos(f64::from(dir)) * f64::from(pow2),
         f64::from(-sin_x * 0.3 + 0.1 + spread * 0.1),
-        f64::from(cos_y * cos_x * 0.3)
-            + hybrid_base::jmath::sin(f64::from(dir)) * f64::from(pow2),
+        f64::from(cos_y * cos_x * 0.3) + hybrid_base::jmath::sin(f64::from(dir)) * f64::from(pow2),
     );
     if thrown && let Some(p) = ents.player_mut(player) {
         p.stats

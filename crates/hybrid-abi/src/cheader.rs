@@ -440,7 +440,11 @@ pub(crate) fn declarations(out: &mut String, units: &[(&str, &Abi)]) {
             doc(out, g.docs, "");
             let prefix = format!("{}::", g.name);
             for c in u.consts.iter().filter(|c| c.name.starts_with(&prefix)) {
-                let name = format!("HYBRID_{}_{}", g.name.to_uppercase(), &c.name[prefix.len()..]);
+                let name = format!(
+                    "HYBRID_{}_{}",
+                    g.name.to_uppercase(),
+                    &c.name[prefix.len()..]
+                );
                 let value = match normalize_ty(c.ty).as_str() {
                     "u32" | "Key" | "BlockState" | "Bool" => {
                         format!("{}u", c.value.cast_unsigned() & u64::from(u32::MAX))
@@ -498,10 +502,7 @@ mod tests {
             .arg(&path)
             .status();
         if let Ok(status) = compiled {
-            assert!(
-                status.success(),
-                "the C compiler refuses include/hybrid.h"
-            );
+            assert!(status.success(), "the C compiler refuses include/hybrid.h");
         }
     }
 }

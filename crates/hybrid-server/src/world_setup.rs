@@ -70,8 +70,7 @@ pub(crate) fn parse_seed(text: &str) -> Option<i64> {
 pub(crate) fn random_seed() -> i64 {
     use std::hash::{BuildHasher, Hasher};
     let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
-    if let Ok(now) =
-        hybrid_platform::time::wall().duration_since(hybrid_platform::time::UNIX_EPOCH)
+    if let Ok(now) = hybrid_platform::time::wall().duration_since(hybrid_platform::time::UNIX_EPOCH)
     {
         hasher.write_u128(now.as_nanos());
     }
@@ -454,9 +453,8 @@ pub(crate) type ExtraWorldGens =
     Arc<std::sync::Mutex<hybrid_base::hash::FxHashMap<String, WorldGen>>>;
 
 /// Terrain generators by dimension, shared with the levels.
-pub(crate) type GeneratorsByDimension = Arc<
-    std::sync::Mutex<hybrid_base::hash::FxHashMap<String, hybrid_game::level::Generation>>,
->;
+pub(crate) type GeneratorsByDimension =
+    Arc<std::sync::Mutex<hybrid_base::hash::FxHashMap<String, hybrid_game::level::Generation>>>;
 
 impl ChunkGeneratorProvider for BuiltInGenerators {
     fn create(&self, world: &WorldInfo) -> Result<Arc<dyn ChunkGenerator>, String> {
@@ -884,9 +882,7 @@ pub(crate) fn climate(
     let sea_level = world_gen.sea_level_of(Some(packs), dimension);
     Some(hybrid_game::block::Climate {
         biomes,
-        manager: hybrid_worldgen::biome::BiomeManager::for_world_seed(
-            world_gen.seed_of(dimension),
-        ),
+        manager: hybrid_worldgen::biome::BiomeManager::for_world_seed(world_gen.seed_of(dimension)),
         sea_level,
     })
 }

@@ -200,9 +200,7 @@ fn install_registry_info(packs: &LoadedPacks) {
 }
 
 /// The block transformers, with block state providers resolved from the registry.
-fn block_transformers(
-    packs: &LoadedPacks,
-) -> hybrid_game::block::transformer::BlockTransformers {
+fn block_transformers(packs: &LoadedPacks) -> hybrid_game::block::transformer::BlockTransformers {
     let providers = packs.registry("minecraft:worldgen/block_state_provider");
     let resolve = |id: &str| -> Option<serde_json::Value> {
         let id = qualify(id);

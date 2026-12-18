@@ -1035,11 +1035,9 @@ impl Conn {
     /// server join with the authentication digest, then encryption on both ends once the
     /// client confirmed `apply_options`.
     async fn encrypted_login(&mut self, name: String) -> Result<GameProfile> {
-        let exchange = hybrid_protocol::session::Exchange::server(
-            hybrid_protocol::PROTOCOL_VERSION,
-            true,
-        )
-        .map_err(|_| Error::Invalid("key exchange"))?;
+        let exchange =
+            hybrid_protocol::session::Exchange::server(hybrid_protocol::PROTOCOL_VERSION, true)
+                .map_err(|_| Error::Invalid("key exchange"))?;
         self.out.send(&login::KeyRequest {
             salt: exchange.salt(),
             server_id: hybrid_protocol::session::SERVER_NAME.to_owned(),

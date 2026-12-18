@@ -487,19 +487,14 @@ impl Services {
             .upgrade()
             .map(|f| f.parts().world.game())
             .ok_or_else(|| {
-                hybrid_plugin_host::api::Error::new(
-                    hybrid_abi::status::WRONG_PHASE,
-                    "no game data",
-                )
+                hybrid_plugin_host::api::Error::new(hybrid_abi::status::WRONG_PHASE, "no game data")
             })
     }
 }
 
 /// The game data of the level `w` reads: a clone of the level's, so `w` stays free for
 /// writes while it is in use.
-pub(crate) fn game_data_of<W: ReadWorld + ?Sized>(
-    w: &W,
-) -> Option<Arc<hybrid_gamedata::GameData>> {
+pub(crate) fn game_data_of<W: ReadWorld + ?Sized>(w: &W) -> Option<Arc<hybrid_gamedata::GameData>> {
     w.level().ok().and_then(|l| l.game_data_arc().cloned())
 }
 
@@ -1420,10 +1415,7 @@ impl Hooks<'_> {
         stack: &hybrid_game::item::ItemStack,
         block: Option<hybrid_game::hooks::InteractBlock>,
     ) -> bool {
-        if !self
-            .host
-            .wants(hybrid_abi::events::event::PLAYER_INTERACT)
-        {
+        if !self.host.wants(hybrid_abi::events::event::PLAYER_INTERACT) {
             return true;
         }
         // Stepping on a block names no item.

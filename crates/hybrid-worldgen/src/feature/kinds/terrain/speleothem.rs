@@ -1,7 +1,6 @@
 //! Dripstone-like features: `SpeleothemFeature`, `SpeleothemClusterFeature` and
 //! `LargeDripstoneFeature`, with the shared `SpeleothemUtils`.
 
-use serde_json::Value;
 use hybrid_base::jcast;
 use hybrid_base::jmath;
 use hybrid_base::math::{clamped_map, cos, d2i, floor, java_max, sin};
@@ -11,6 +10,7 @@ use hybrid_chunk::HeightmapKind;
 use hybrid_data::block::property::{ATTACHED, THICKNESS, VERTICAL_DIRECTION, WATERLOGGED};
 use hybrid_data::block::values::DripstoneThickness;
 use hybrid_data::block::{BlockId, BlockState, ids};
+use serde_json::Value;
 
 use super::column::Column;
 use super::{HORIZONTAL, is, is_water, random_direction, state_field};

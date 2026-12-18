@@ -136,10 +136,8 @@ fn use_item_on(
         }
     } else if water {
         let dye_removable = level.game_data().is_some_and(|d| {
-            d.tags.item(
-                stack.item,
-                hybrid_data::tags::item::CAULDRON_CAN_REMOVE_DYE,
-            )
+            d.tags
+                .item(stack.item, hybrid_data::tags::item::CAULDRON_CAN_REMOVE_DYE)
         });
         if dye_removable {
             return dyed_item(level, state, pos, ctx, stack);

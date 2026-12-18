@@ -6,11 +6,11 @@ use super::{
     ListOperation, NbtMerge, NbtSource, Parser, Res, ScoreTarget, StoredNumber, Unary,
     WeightedEntries, block_id, compact_list, field, float, int, item_id, object, string, type_of,
 };
-use serde_json::{Map, Value};
 use hybrid_data::block::{BlockId, PROPERTIES};
 use hybrid_data::registry::{HolderSetRef, qualify, qualify_entry};
 use hybrid_protocol::components::ids;
 use hybrid_protocol::item::ItemStack;
+use serde_json::{Map, Value};
 
 impl Parser<'_> {
     pub(super) fn func_typed(&mut self, o: &Map<String, Value>) -> Res<Func> {
@@ -257,8 +257,8 @@ impl Parser<'_> {
                     };
                     let id = hybrid_protocol::components_nbt::type_by_name(name)
                         .ok_or_else(|| format!("unknown component {name}"))?;
-                    let value = (!removed)
-                        .then(|| hybrid_item::item_nbt::component_json_to_nbt(id, value));
+                    let value =
+                        (!removed).then(|| hybrid_item::item_nbt::component_json_to_nbt(id, value));
                     components.push((id, value));
                 }
                 FuncKind::SetComponents(components.into())
@@ -823,11 +823,8 @@ fn copy_custom_data_kind(o: &Map<String, Value>) -> Res<FuncKind> {
     let path = |v: &Value| -> Res<hybrid_command::nbt_path::NbtPath> {
         let text = string(v)?;
         let mut reader = hybrid_command::reader::StringReader::new(text);
-        hybrid_command::nbt_path::parse(
-            &mut reader,
-            &hybrid_command::limits::Limits::default(),
-        )
-        .map_err(|e| format!("invalid path {text}: {e:?}"))
+        hybrid_command::nbt_path::parse(&mut reader, &hybrid_command::limits::Limits::default())
+            .map_err(|e| format!("invalid path {text}: {e:?}"))
     };
     let ops = list(field(o, "ops")?)?
         .iter()
@@ -1123,11 +1120,9 @@ fn stored_number(o: &Map<String, Value>) -> Res<StoredNumber> {
     let storage = qualify(string(field(o, "storage")?)?);
     let text = string(field(o, "path")?)?;
     let mut reader = hybrid_command::reader::StringReader::new(text);
-    let path = hybrid_command::nbt_path::parse(
-        &mut reader,
-        &hybrid_command::limits::Limits::default(),
-    )
-    .map_err(|e| format!("invalid path {text}: {e:?}"))?;
+    let path =
+        hybrid_command::nbt_path::parse(&mut reader, &hybrid_command::limits::Limits::default())
+            .map_err(|e| format!("invalid path {text}: {e:?}"))?;
     Ok(StoredNumber {
         storage: storage.into(),
         path,

@@ -13,10 +13,8 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
+use hybrid_data::version::{SERVER_INNER_JAR_SHA256, SERVER_JAR_SHA1, SERVER_JAR_URL, VERSION_ID};
 use sha1::{Digest, Sha1};
-use hybrid_data::version::{
-    SERVER_INNER_JAR_SHA256, SERVER_JAR_SHA1, SERVER_JAR_URL, VERSION_ID,
-};
 
 use crate::{Error, io_err};
 
@@ -387,11 +385,10 @@ fn sha1_hex(path: &Path) -> Result<String, Error> {
 #[cfg(feature = "fetch")]
 fn download(url: &str, to: &Path) -> Result<(), Error> {
     let part = to.with_extension("part");
-    let response =
-        hybrid_platform::http::Client::new(&hybrid_platform::http::Config::default())
-            .get(url)
-            .call()
-            .map_err(|e| Error::Download(format!("{url}: {e}")))?;
+    let response = hybrid_platform::http::Client::new(&hybrid_platform::http::Config::default())
+        .get(url)
+        .call()
+        .map_err(|e| Error::Download(format!("{url}: {e}")))?;
     let total = response
         .header("content-length")
         .and_then(|v| v.parse().ok());

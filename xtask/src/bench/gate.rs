@@ -519,11 +519,7 @@ fn regressions(
             })
             .collect();
         let limit = limits.regression(name);
-        for server in scenario
-            .servers
-            .iter()
-            .filter(|s| s.starts_with("hybrid"))
-        {
+        for server in scenario.servers.iter().filter(|s| s.starts_with("hybrid")) {
             let r = &run["scenarios"][name]["results"][*server];
             if r["status"] != "ok" || r["load"]["unreliable"] == true {
                 continue;

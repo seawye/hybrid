@@ -126,9 +126,7 @@ fn air_drag(w: &impl ReadWorld, ents: &Entities, id: EntityId, entity: u128) -> 
             reason = "Vanilla reads the attribute as a float"
         )]
         let modifier = modifier as f32;
-        return Ok(hybrid_game::plugin_state::living_air_drag(
-            None, modifier,
-        ));
+        return Ok(hybrid_game::plugin_state::living_air_drag(None, modifier));
     }
     let kind = ents.store.get(id).ok_or(status::NOT_FOUND)?.kind();
     Ok(hybrid_game::plugin_state::default_air_drag(kind))

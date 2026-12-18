@@ -27,10 +27,10 @@ pub use remainder::{crafting_remainder, default_remainders};
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
-use serde_json::Value;
 use hybrid_data::registry::{ITEM, POTION, qualify};
 use hybrid_protocol::codec::write_varint;
 use hybrid_protocol::components::ids as components;
+use serde_json::Value;
 
 use hybrid_item::item::{self, ItemStack};
 
@@ -503,10 +503,7 @@ pub struct Recipes {
 
 /// A `ResolvableInt` / `ResolvableFloat` from the wire (`either(INT or FLOAT, ResourceKey)`)
 /// as the provider JSON it stands for: the number or the provider id.
-pub fn read_resolvable(
-    r: &mut hybrid_protocol::codec::Reader<'_>,
-    float: bool,
-) -> Option<Value> {
+pub fn read_resolvable(r: &mut hybrid_protocol::codec::Reader<'_>, float: bool) -> Option<Value> {
     if r.u8().ok()? != 0 {
         if float {
             serde_json::Number::from_f64(f64::from(r.f32().ok()?)).map(Value::Number)

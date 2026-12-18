@@ -102,16 +102,11 @@ pub fn player_holding_loved(t: &Tick<'_, '_>, id: EntityId) -> bool {
 
 /// `PiglinAi.isLovedItem`.
 pub fn is_loved(data: Option<&hybrid_gamedata::GameData>, stack: &ItemStack) -> bool {
-    !stack.is_empty()
-        && super::item_in_tag(data, stack.item, hybrid_data::tags::item::PIGLIN_LOVED)
+    !stack.is_empty() && super::item_in_tag(data, stack.item, hybrid_data::tags::item::PIGLIN_LOVED)
 }
 
 /// [`is_loved`] with the piglin's own interest items (Paper's `interestItems`).
-pub fn loved_by(
-    data: Option<&hybrid_gamedata::GameData>,
-    m: &MobData,
-    stack: &ItemStack,
-) -> bool {
+pub fn loved_by(data: Option<&hybrid_gamedata::GameData>, m: &MobData, stack: &ItemStack) -> bool {
     is_loved(data, stack)
         || (!stack.is_empty() && super::state(m).interest_items.contains(&stack.item))
 }
@@ -907,11 +902,7 @@ fn wants_item(data: Option<&hybrid_gamedata::GameData>, m: &MobData, stack: &Ite
     {
         return false;
     }
-    if super::item_in_tag(
-        data,
-        stack.item,
-        hybrid_data::tags::item::PIGLIN_REPELLENTS,
-    ) {
+    if super::item_in_tag(data, stack.item, hybrid_data::tags::item::PIGLIN_REPELLENTS) {
         return false;
     }
     let b = m.brain.as_deref();

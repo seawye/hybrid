@@ -114,12 +114,7 @@ fn release_runs(ctx: &Ctx, cache: &Path, r: &Release) -> Result<()> {
         serve(ctx, Kind::Vanilla, run, Phase::Load)?;
     }
     copy_worlds(ctx, r.made, r.hybrid)?;
-    serve(
-        ctx,
-        Kind::Hybrid("vanilla", None),
-        r.hybrid,
-        Phase::Load,
-    )?;
+    serve(ctx, Kind::Hybrid("vanilla", None), r.hybrid, Phase::Load)?;
     if let Some(spigot) = r.spigot {
         copy_worlds(ctx, r.made, spigot)?;
         spigot_layout(&ctx.out.join(spigot))?;

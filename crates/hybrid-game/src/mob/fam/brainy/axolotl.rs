@@ -531,8 +531,7 @@ fn bucket_stack(
     let (mut stack, mut data) = crate::mob::fam::bucket_default(m, flags, item);
     let s = state(m);
     if m.kind == crate::mob::Kind::Axolotl {
-        if let Some(id) =
-            hybrid_data::registry::DATA_COMPONENT_TYPE.id("minecraft:axolotl/variant")
+        if let Some(id) = hybrid_data::registry::DATA_COMPONENT_TYPE.id("minecraft:axolotl/variant")
         {
             let mut v = Vec::new();
             hybrid_protocol::codec::write_varint(&mut v, s.variant);

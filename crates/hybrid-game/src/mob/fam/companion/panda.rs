@@ -626,11 +626,7 @@ pub fn load(m: &mut MobData, tag: &Compound) {
 }
 
 /// `canPickUpAndEat`: food from the ground (`#panda_eats_from_ground`).
-fn eats_from_ground(
-    data: Option<&hybrid_gamedata::GameData>,
-    _m: &MobData,
-    s: &ItemStack,
-) -> bool {
+fn eats_from_ground(data: Option<&hybrid_gamedata::GameData>, _m: &MobData, s: &ItemStack) -> bool {
     in_tag(data, s, hybrid_data::tags::item::PANDA_EATS_FROM_GROUND)
 }
 

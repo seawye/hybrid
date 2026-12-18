@@ -23,11 +23,7 @@ pub const ALTERNATIVE: i32 = 1;
 
 /// The registry id of a particle type, 0 for an unknown name.
 fn kind(name: &str) -> i32 {
-    i32::from(
-        hybrid_data::registry::PARTICLE_TYPE
-            .id(name)
-            .unwrap_or(0),
-    )
+    i32::from(hybrid_data::registry::PARTICLE_TYPE.id(name).unwrap_or(0))
 }
 
 /// A particle without options (`SimpleParticleType`).
@@ -79,10 +75,7 @@ pub fn trail(target: Vec3, color: i32, duration: i32) -> Particle {
 
 /// `VibrationParticleOption(BlockPositionSource(destination), arrivalInTicks)`: a vibration
 /// travelling to the listener block at `destination`.
-pub fn vibration_to_block(
-    destination: hybrid_base::BlockPos,
-    arrival_in_ticks: i32,
-) -> Particle {
+pub fn vibration_to_block(destination: hybrid_base::BlockPos, arrival_in_ticks: i32) -> Particle {
     let mut options = Vec::with_capacity(10);
     // `PositionSourceType.BLOCK` (the first registered type), then `BlockPos.STREAM_CODEC`.
     write_varint(&mut options, 0);
@@ -215,11 +208,7 @@ impl Level {
 /// experience orbs, falling blocks), at a column it is precisely in: the new velocity and
 /// whether the fall distance resets (`onInsideBubbleColumn`). At the top of the column
 /// (`onAboveBubbleColumn`) the level random draws the splash and bubble particles.
-pub fn bubble_column_drag(
-    level: &mut Level,
-    pos: hybrid_base::BlockPos,
-    v: Vec3,
-) -> (Vec3, bool) {
+pub fn bubble_column_drag(level: &mut Level, pos: hybrid_base::BlockPos, v: Vec3) -> (Vec3, bool) {
     let state = level.block(pos);
     let drag_down = state.get(DRAG) == Some(true);
     let above = level.block(hybrid_base::BlockPos::new(pos.x, pos.y + 1, pos.z));

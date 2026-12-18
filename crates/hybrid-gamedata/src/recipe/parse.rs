@@ -1,11 +1,11 @@
 //! Parsing of recipe JSON: ingredients, results, components and shaped patterns.
 
 use super::{Crafting, Ingredient, PatchEntry};
-use serde_json::Value;
 use hybrid_data::registry::{HolderSetRef, ITEM, MOB_EFFECT};
 use hybrid_item::item::ItemStack;
 use hybrid_protocol::codec::write_varint;
 use hybrid_protocol::components::ids as components;
+use serde_json::Value;
 use std::collections::HashMap;
 
 pub(super) fn item_id(name: &str) -> Result<u16, String> {
@@ -36,8 +36,8 @@ fn exact_ingredient(list: &Value) -> Result<Ingredient, String> {
     let mut stacks = Vec::with_capacity(list.len());
     for e in list {
         let snbt = e.as_str().ok_or("bad exact stack")?;
-        let c = hybrid_nbt::snbt::parse_compound(snbt)
-            .map_err(|e| format!("exact stack SNBT: {e}"))?;
+        let c =
+            hybrid_nbt::snbt::parse_compound(snbt).map_err(|e| format!("exact stack SNBT: {e}"))?;
         let stack = hybrid_item::item_nbt::stack_from_nbt(&c);
         if stack.is_empty() {
             return Err("empty or unknown exact stack".to_owned());

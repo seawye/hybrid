@@ -13,8 +13,8 @@
 use hybrid_base::hash::FxHashMap;
 use std::collections::HashMap;
 
-use serde_json::Value;
 use hybrid_data::registry::{HolderSetRef, qualify};
+use serde_json::Value;
 
 /// A float attribute of `EnvironmentAttributes` (types `float` and `angle_degrees`, the ones
 /// `AttributeType.toFloat` converts; no attribute of type `integer` exists).

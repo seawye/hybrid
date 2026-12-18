@@ -87,6 +87,12 @@ Every key of both files can also be set with an environment variable for one run
 | `text-filtering-version` | `0` | integer | Text filtering protocol version. |
 | `use-native-transport` | `true` | `true`, `false` | Use epoll on Linux (Hybrid chooses its own I/O; kept for compatibility). |
 | `view-distance` | `10` | integer, 2 to 32 | View distance in chunks. |
+| `voice-chat` | `false` | `true`, `false` | Enable built-in proximity voice chat (Simple Voice Chat 2.6+ clients, zero JVM cost). Automatically yields when a Java voice plugin (Simple Voice Chat or Plasmo Voice) is present. |
+| `voice-chat-distance` | `48` | integer, 1 to 512 | Maximum proximity voice hearing distance in blocks. |
+| `voice-chat-groups` | `true` | `true`, `false` | Allow players to create and join voice groups. |
+| `voice-chat-host` | (empty) | text | Public host or address advertised to voice clients (empty = same address players joined). |
+| `voice-chat-port` | `-1` | integer, -1 to 65535 | UDP port for built-in voice chat (-1 shares server-port; 1..=65535 uses a dedicated port). |
+| `voice-chat-whisper-distance` | `24` | integer, 1 to 512 | Whisper voice hearing distance in blocks. |
 | `white-list` | `false` | `true`, `false` | Only whitelisted players may join. |
 
 ## hybrid.toml

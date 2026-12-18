@@ -22,8 +22,7 @@ pub const VANILLA_DATA_DIR: &str = env!("HYBRID_VANILLA_DATA");
 /// Raw Vanilla reports embedded in the binary.
 pub mod raw {
     /// `items.json`: the default components of every item, one item per line.
-    pub const ITEMS_JSON: &str =
-        include_str!(concat!(env!("HYBRID_VANILLA_DATA"), "/items.json"));
+    pub const ITEMS_JSON: &str = include_str!(concat!(env!("HYBRID_VANILLA_DATA"), "/items.json"));
     /// `biome_parameters/overworld.json`: the overworld's biome parameter list.
     pub const OVERWORLD_BIOME_PARAMETERS_JSON: &str = include_str!(concat!(
         env!("HYBRID_VANILLA_DATA"),

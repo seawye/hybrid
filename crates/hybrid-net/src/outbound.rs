@@ -12,14 +12,12 @@ use crate::urgent::Urgent;
 
 mod session;
 mod tick_gate;
-pub(crate) use session::Session;
 use hybrid_multiversion::ClientboundHalf;
 use hybrid_protocol::compress::Codec;
-use hybrid_protocol::frame::{
-    FrameEncoder, encode_body, encode_frame, for_each_body, for_each_id,
-};
+use hybrid_protocol::frame::{FrameEncoder, encode_body, encode_frame, for_each_body, for_each_id};
 use hybrid_protocol::tap::{Around, BatchMark, PacketTap, Peer, Stage, Verdict};
 use hybrid_protocol::{Direction, Packet, SharedPacket, State};
+pub(crate) use session::Session;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -730,11 +728,7 @@ fn translated_oversized(body: &[u8], play: bool, degrade: bool) -> bool {
 }
 
 /// Logs a packet the multi-version layer could not translate for the client (it is dropped).
-fn untranslatable(
-    version: hybrid_multiversion::Version,
-    body: &[u8],
-    e: &hybrid_protocol::Error,
-) {
+fn untranslatable(version: hybrid_multiversion::Version, body: &[u8], e: &hybrid_protocol::Error) {
     let id = hybrid_protocol::codec::Reader::new(body)
         .varint()
         .unwrap_or(-1);

@@ -6,11 +6,11 @@
 
 use std::borrow::Cow;
 
-use serde_json::{Map, Value};
 use hybrid_base::{BlockPos, Vec3};
 use hybrid_config::GameMode;
 use hybrid_data::block::{BlockId, BlockState};
 use hybrid_data::registry::{self, HolderSetRef, is_identifier, qualify};
+use serde_json::{Map, Value};
 
 use crate::stats::StatsCounter;
 use hybrid_item::item::ItemStack;
@@ -456,9 +456,7 @@ pub struct ItemPredicate {
 impl ItemPredicate {
     /// Parses an item predicate.
     pub fn parse(v: &Value) -> Res<ItemPredicate> {
-        use hybrid_item::item_nbt::{
-            component_from_nbt, component_json_to_nbt, component_to_nbt,
-        };
+        use hybrid_item::item_nbt::{component_from_nbt, component_json_to_nbt, component_to_nbt};
         let o = object(v)?;
         let items = match o.get("items").map(IdSet::parse).transpose()? {
             None => None,
@@ -629,14 +627,14 @@ fn compounds(tag: Option<&hybrid_nbt::Tag>) -> Vec<hybrid_nbt::Compound> {
 /// The raw values of a list of `Filterable`s (a value, or `{raw, filtered}`).
 fn pages_of(tag: Option<&hybrid_nbt::Tag>) -> Vec<hybrid_nbt::Tag> {
     match tag {
-        Some(hybrid_nbt::Tag::List(l)) => l
-            .0
-            .iter()
-            .filter_map(|t| match t {
-                hybrid_nbt::Tag::Compound(c) if c.get("raw").is_some() => c.get("raw").cloned(),
-                other => Some(other.clone()),
-            })
-            .collect(),
+        Some(hybrid_nbt::Tag::List(l)) => {
+            l.0.iter()
+                .filter_map(|t| match t {
+                    hybrid_nbt::Tag::Compound(c) if c.get("raw").is_some() => c.get("raw").cloned(),
+                    other => Some(other.clone()),
+                })
+                .collect()
+        }
         _ => Vec::new(),
     }
 }

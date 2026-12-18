@@ -167,9 +167,7 @@ impl ChunkGenerator for CrystalGenerator {
                 );
             let tags = hybrid_nbt::Compound::new().with(
                 "entities",
-                hybrid_nbt::Tag::List(hybrid_nbt::List(vec![hybrid_nbt::Tag::Compound(
-                    crystal,
-                )])),
+                hybrid_nbt::Tag::List(hybrid_nbt::List(vec![hybrid_nbt::Tag::Compound(crystal)])),
             );
             let mut bytes = Vec::new();
             hybrid_nbt::write::write_network_compound(&tags, &mut bytes).unwrap();

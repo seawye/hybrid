@@ -63,16 +63,14 @@ impl EntityStorage {
             return Ok(Vec::new());
         };
         let bytes = compression.decompress(&data)?;
-        let mut root = hybrid_nbt::read::read_named(
-            &mut bytes.as_slice(),
-            &mut Budget::record(bytes.len()),
-        )
-        .map_err(|e| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("entities {pos:?}: {e:?}"),
-            )
-        })?;
+        let mut root =
+            hybrid_nbt::read::read_named(&mut bytes.as_slice(), &mut Budget::record(bytes.len()))
+                .map_err(|e| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("entities {pos:?}: {e:?}"),
+                )
+            })?;
         if crate::datafix::is_old(crate::datafix::data_version(&root)) {
             crate::datafix::upgrade_entity_chunk(&mut root);
         }

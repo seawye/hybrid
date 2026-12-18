@@ -6,8 +6,8 @@
 //! (`minecraft:ask_server`: advancements, functions, boss bars, ...) become soft enums; the
 //! frontend asks the server once per argument ([`Probe`]) and fills them in.
 
-use rustc_hash::FxHashMap;
 use hybrid_protocol::commands::{CommandTree, NodeKind, ParserProps, StringKind, Suggestions};
+use rustc_hash::FxHashMap;
 
 use crate::io;
 

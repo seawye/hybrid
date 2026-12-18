@@ -387,8 +387,7 @@ pub fn ai_step(t: &mut Tick<'_, '_>) {
     let m = t.mob();
     let expected = if m.baby { 0.5 } else { 6.0 };
     #[allow(clippy::float_cmp, reason = "Vanilla compares these floats exactly")]
-    if m.attrs.attack_damage != expected
-        && !m.effects.has(hybrid_item::effect::MobEffect::STRENGTH)
+    if m.attrs.attack_damage != expected && !m.effects.has(hybrid_item::effect::MobEffect::STRENGTH)
     {
         age_boundary(m);
     }

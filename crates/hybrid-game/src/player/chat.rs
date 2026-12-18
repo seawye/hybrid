@@ -6,10 +6,6 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use rsa::pkcs8::DecodePublicKey;
-use rsa::{Pkcs1v15Sign, PublicKey};
-use sha1::Sha1;
-use sha2::{Digest, Sha256};
 use hybrid_protocol::chat::{
     ChatSessionData, ChatTypeBound, FilterMask, LAST_SEEN_COUNT, LastSeenUpdate, MessageSignature,
     PackedSignature,
@@ -18,6 +14,10 @@ use hybrid_protocol::packets::common::ChatVisibility;
 use hybrid_protocol::packets::play::clientbound::{DisguisedChat, PlayerChat};
 use hybrid_protocol::text::Component;
 use hybrid_protocol::types::Uuid;
+use rsa::pkcs8::DecodePublicKey;
+use rsa::{Pkcs1v15Sign, PublicKey};
+use sha1::Sha1;
+use sha2::{Digest, Sha256};
 
 use super::movement::Kick;
 use super::sink::PacketSink;

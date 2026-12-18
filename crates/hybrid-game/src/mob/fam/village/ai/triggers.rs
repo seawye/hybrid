@@ -266,9 +266,9 @@ fn trigger_stroll_and_village(t: &mut Tick<'_, '_>, b: &mut Behavior, now: i64) 
                 }
             }
             // `Collections.shuffle(list)`: a random of its own, not the mob's.
-            let mut own = hybrid_base::random::LegacyRandom::new(
-                crate::seeds::new_shuffle_seed(&t.level.seeds),
-            );
+            let mut own = hybrid_base::random::LegacyRandom::new(crate::seeds::new_shuffle_seed(
+                &t.level.seeds,
+            ));
             crate::poi::shuffle(&mut list, &mut own);
             let dims = t.core().dims();
             let mut scratch = Vec::new();
@@ -659,8 +659,7 @@ fn acquire_poi(t: &mut Tick<'_, '_>, which: Acquire, next_start: &mut i64, now: 
     for r in &records {
         let (ty, pos) = (r.ty, r.pos);
         let pass = {
-            let mut r =
-                std::mem::replace(t.env.random, hybrid_base::random::LegacyRandom::new(0));
+            let mut r = std::mem::replace(t.env.random, hybrid_base::random::LegacyRandom::new(0));
             let cache = &mut vs_mut(t.mob()).acquire_cache[slot];
             let ok = match cache.iter_mut().find(|(p, _)| *p == pos) {
                 None => true,

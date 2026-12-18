@@ -63,12 +63,13 @@ pub fn spawn_console(handle: ServerHandle, early: EarlyConsole) {
         while let Ok(line) = lines.try_recv() {
             handle.console(line);
         }
-        let spawned = hybrid_platform::thread::named("Server console forwarder".to_owned())
-            .spawn(move || {
+        let spawned = hybrid_platform::thread::named("Server console forwarder".to_owned()).spawn(
+            move || {
                 for line in lines {
                     handle.console(line);
                 }
-            });
+            },
+        );
         if let Err(e) = spawned {
             log::warn!("Cannot start the console reader: {e}");
         }

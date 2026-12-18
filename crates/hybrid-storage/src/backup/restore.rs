@@ -115,10 +115,7 @@ fn write_file(path: &Path, content: &mut dyn Read, buf: &mut [u8]) -> io::Result
         fs::create_dir_all(parent)?;
     }
     let mut tmp = path.as_os_str().to_owned();
-    tmp.push(format!(
-        ".{}.restore.tmp",
-        hybrid_platform::process::id()
-    ));
+    tmp.push(format!(".{}.restore.tmp", hybrid_platform::process::id()));
     let tmp = PathBuf::from(tmp);
     let result = (|| {
         let mut out = File::create(&tmp)?;

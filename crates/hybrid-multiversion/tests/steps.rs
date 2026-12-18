@@ -15,10 +15,10 @@
     reason = "statistics, timings and test data: counts and durations stay far below 2^52 and the target ranges"
 )]
 
-use serde_json::Value;
 use hybrid_base::jcast;
 use hybrid_multiversion::{Accepted, ClientboundHalf, ServerboundHalf, State};
 use hybrid_protocol::codec::{write_str, write_varint};
+use serde_json::Value;
 
 fn json(path: &str) -> Value {
     let p = hybrid_multiversion::data_paths::file(path);

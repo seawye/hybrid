@@ -41,10 +41,8 @@ pub(crate) fn boolean(r: &mut Reader<'_>, out: &mut Vec<u8>) -> Result<bool> {
 
 /// Copies one network NBT tag.
 pub(crate) fn nbt(r: &mut Reader<'_>, out: &mut Vec<u8>) -> Result<()> {
-    let mut budget = hybrid_nbt::Budget::new(
-        hybrid_nbt::read::NETWORK_QUOTA,
-        hybrid_nbt::read::MAX_DEPTH,
-    );
+    let mut budget =
+        hybrid_nbt::Budget::new(hybrid_nbt::read::NETWORK_QUOTA, hybrid_nbt::read::MAX_DEPTH);
     let len = hybrid_nbt::read::skip_network(r.rest(), &mut budget)?;
     bytes(r, out, len)
 }
@@ -74,10 +72,8 @@ pub(crate) fn component(r: &mut Reader<'_>, out: &mut Vec<u8>, old_events: bool)
     if !old_events {
         return nbt(r, out);
     }
-    let mut budget = hybrid_nbt::Budget::new(
-        hybrid_nbt::read::NETWORK_QUOTA,
-        hybrid_nbt::read::MAX_DEPTH,
-    );
+    let mut budget =
+        hybrid_nbt::Budget::new(hybrid_nbt::read::NETWORK_QUOTA, hybrid_nbt::read::MAX_DEPTH);
     let mut input = r.rest();
     let before = input.len();
     let tag = hybrid_nbt::read::read_network(&mut input, &mut budget)?;

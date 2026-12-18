@@ -4,8 +4,8 @@ use super::{
     Arg, ClickEvent, Color, Component, Content, DEFAULT_ATLAS, HoverEvent, MAX_DEPTH, NbtSource,
     ObjectInfo, OpaqueNbt, Result, Style, TextError, bool_tag,
 };
-use serde_json::Value;
 use hybrid_nbt::{Compound, List, Tag};
+use serde_json::Value;
 
 /// A read-only view of a decoded value (NBT tag or JSON value).
 pub(super) trait Input: Sized {

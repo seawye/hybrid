@@ -27,9 +27,7 @@ use crate::player_list::Uuid;
 fn missing(name: &str) -> CommandError {
     CommandError::new(
         "command.exception",
-        vec![hybrid_command::Arg::Str(format!(
-            "missing argument {name}"
-        ))],
+        vec![hybrid_command::Arg::Str(format!("missing argument {name}"))],
     )
 }
 

@@ -232,8 +232,7 @@ pub fn is_position_entity_ticking(
         hybrid_base::math::floor(pos.x) >> 4,
         hybrid_base::math::floor(pos.z) >> 4,
     );
-    store.is_chunk_ticking(x, z)
-        && chunks.in_entity_ticking_range(hybrid_base::ChunkPos::new(x, z))
+    store.is_chunk_ticking(x, z) && chunks.in_entity_ticking_range(hybrid_base::ChunkPos::new(x, z))
 }
 
 /// The iteration order of a Java `HashSet<String>` filled in the order of `items`: by the
@@ -248,9 +247,7 @@ pub fn java_hash_set_order(items: &[String]) -> Vec<&String> {
 /// Sorts `items` (in insertion order) into the iteration order of a Java `HashMap` or
 /// `HashSet` keyed by the string `key` gives ([`java_hash_set_order`]).
 pub fn java_hash_order_by<T>(items: &mut [T], key: impl Fn(&T) -> &str) {
-    java_hash_order_by_code(items, |item| {
-        hybrid_base::math::java_string_hash(key(item))
-    });
+    java_hash_order_by_code(items, |item| hybrid_base::math::java_string_hash(key(item)));
 }
 
 /// [`java_hash_order_by`] with the keys' `hashCode`.

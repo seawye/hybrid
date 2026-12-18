@@ -28,9 +28,7 @@ impl Session {
         let group = Group::begin(options.hang)?;
         let mut vars = std::collections::BTreeMap::new();
         if inherit {
-            vars.extend(
-                hybrid_platform::env::vars().filter(|(k, _)| k.starts_with("HYBRID_")),
-            );
+            vars.extend(hybrid_platform::env::vars().filter(|(k, _)| k.starts_with("HYBRID_")));
         }
         vars.extend(values);
         hybrid_config::host_variables(Some(vars));

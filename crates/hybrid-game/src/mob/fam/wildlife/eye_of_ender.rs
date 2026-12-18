@@ -51,9 +51,7 @@ pub fn use_item(
     });
     let view = missile::direction_from_rotation(rot.x_rot, rot.y_rot, 0.0);
     if let Some((b, _)) = physics::clip(level as &dyn Blocks, eye, eye + view * range)
-        && level
-            .block(b)
-            .is(hybrid_data::block::ids::END_PORTAL_FRAME)
+        && level.block(b).is(hybrid_data::block::ids::END_PORTAL_FRAME)
     {
         return Used::Pass;
     }

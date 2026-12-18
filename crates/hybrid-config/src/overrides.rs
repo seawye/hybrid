@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::{
-    PROPERTIES_FILE, Profile, PropertyKind, RuleSet, HYBRID_FILE, ServerProperties, ServerRules,
+    HYBRID_FILE, PROPERTIES_FILE, Profile, PropertyKind, RuleSet, ServerProperties, ServerRules,
     WorldRules, env_name,
 };
 

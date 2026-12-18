@@ -574,8 +574,7 @@ impl api::TrimGlobal for GlobalSnapshot {}
 
 impl ServerHost for GlobalSnapshot {
     fn spawn_background(&self, job: Box<dyn FnOnce() + Send>) {
-        if let Err(e) = hybrid_platform::thread::named("plugin-background".to_owned()).spawn(job)
-        {
+        if let Err(e) = hybrid_platform::thread::named("plugin-background".to_owned()).spawn(job) {
             log::error!("A plugin's background job could not start a thread: {e}");
         }
     }

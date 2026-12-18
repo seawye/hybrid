@@ -535,10 +535,7 @@ fn tnt_data(out: &mut Vec<u8>, tnt: &crate::state::entities::PrimedTntData, all:
 
 /// Every synched data item of an entity, as a `set_entity_data` of all values sends them
 /// (ending with the `0xFF` terminator); `None` for an unknown entity.
-pub fn all_entity_data(
-    entities: &Entities,
-    id: hybrid_world::entity::EntityId,
-) -> Option<Vec<u8>> {
+pub fn all_entity_data(entities: &Entities, id: hybrid_world::entity::EntityId) -> Option<Vec<u8>> {
     entity_data(&entities.store.get(id)?, entities, true)
 }
 
@@ -1144,10 +1141,7 @@ pub(crate) mod layout_tests {
             // An item entity without an item is discarded at once.
             if name == "minecraft:item" {
                 let mut stack = hybrid_nbt::Compound::new();
-                stack.insert(
-                    "id",
-                    hybrid_nbt::Tag::String("minecraft:stone".to_owned()),
-                );
+                stack.insert("id", hybrid_nbt::Tag::String("minecraft:stone".to_owned()));
                 stack.insert("count", hybrid_nbt::Tag::Int(1));
                 nbt.insert("Item", hybrid_nbt::Tag::Compound(stack));
             }

@@ -18,10 +18,10 @@ use hybrid_base::jcast;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
 use hybrid_base::ChunkPos;
 use hybrid_nbt::Budget;
 use hybrid_storage::{Codec, Compression};
+use serde_json::Value;
 
 fn base64(text: &str) -> Vec<u8> {
     let value = |c: u8| match c {
@@ -77,16 +77,8 @@ fn generated_light_matches_vanilla() {
             let root = hybrid_nbt::read::read_named(&mut bytes.as_slice(), &mut Budget::file())
                 .expect("chunk NBT");
             let pos = ChunkPos::new(
-                jcast::l2i(
-                    root.get("xPos")
-                        .and_then(hybrid_nbt::Tag::as_i64)
-                        .unwrap(),
-                ),
-                jcast::l2i(
-                    root.get("zPos")
-                        .and_then(hybrid_nbt::Tag::as_i64)
-                        .unwrap(),
-                ),
+                jcast::l2i(root.get("xPos").and_then(hybrid_nbt::Tag::as_i64).unwrap()),
+                jcast::l2i(root.get("zPos").and_then(hybrid_nbt::Tag::as_i64).unwrap()),
             );
             chunks.insert(pos, codec.read(pos, &root).expect("chunk"));
         }

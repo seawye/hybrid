@@ -1297,6 +1297,7 @@ dependencies = [
  "hybrid-protocol",
  "hybrid-server-state",
  "hybrid-storage",
+ "hybrid-voice",
  "hybrid-world",
  "hybrid-worldgen",
  "log",

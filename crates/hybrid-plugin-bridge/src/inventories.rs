@@ -484,11 +484,7 @@ impl InventoriesWrite for PluginWorld<'_> {
         close_menu(self, player.to_u128())
     }
 
-    fn set_menu_title(
-        &mut self,
-        player: Uuid,
-        title: hybrid_plugin_host::Text<'_>,
-    ) -> Result<()> {
+    fn set_menu_title(&mut self, player: Uuid, title: hybrid_plugin_host::Text<'_>) -> Result<()> {
         set_menu_title(self, player.to_u128(), title)
     }
 

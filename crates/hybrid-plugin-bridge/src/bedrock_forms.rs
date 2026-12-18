@@ -10,8 +10,7 @@ use crate::PluginFrame;
 pub struct BedrockForms(pub Weak<dyn PluginFrame>);
 
 impl hybrid_bedrock::FormHandler for BedrockForms {
-    fn response(&self, _player: u128, _id: u32, _response: hybrid_bedrock::forms::FormResponse) {
-    }
+    fn response(&self, _player: u128, _id: u32, _response: hybrid_bedrock::forms::FormResponse) {}
 
     fn raw_response(&self, player: u128, id: u32, data: Option<&str>) {
         let Some(global) = self.0.upgrade() else {

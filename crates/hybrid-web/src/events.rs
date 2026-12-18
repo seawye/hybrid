@@ -5,8 +5,8 @@
 
 use std::sync::Arc;
 
-use serde_json::{Value, json};
 use hybrid_server::{EventSink, ServerEvent};
+use serde_json::{Value, json};
 
 /// The callback the server sends its events to.
 pub(crate) fn sink() -> EventSink {

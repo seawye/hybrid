@@ -1,10 +1,10 @@
 //! Huge nether fungi (`HugeFungusFeature`).
 
-use serde_json::Value;
 use hybrid_base::BlockPos;
 use hybrid_base::random::{DecorationRandom, RandomSource};
 use hybrid_data::block::property::AGE;
 use hybrid_data::block::{BlockState, ids};
+use serde_json::Value;
 
 use crate::Error;
 use crate::blocks::parse_block_state;

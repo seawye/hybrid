@@ -9,9 +9,7 @@ use hybrid_base::hash::FxHashMap;
 use hybrid_config::WorldRules;
 use hybrid_game::entities::Entities;
 use hybrid_game::level::Level;
-use hybrid_world::chunks::{
-    Chunks, FULL_LEVEL, MAX_FOCUS, MAX_TICKET_LEVEL, PlayerArea, TicketId,
-};
+use hybrid_world::chunks::{Chunks, FULL_LEVEL, MAX_FOCUS, MAX_TICKET_LEVEL, PlayerArea, TicketId};
 use hybrid_world::entity::EntityId;
 use hybrid_world::tracking::{TrackerOutput, Viewer};
 
@@ -682,8 +680,7 @@ impl ServerWorld {
     /// to go live then go live and are sent at once instead of with the next tick, while the
     /// time before the next tick allows.
     pub(crate) fn pump_chunks(&mut self) {
-        let started =
-            (self.profiling && self.profile.is_some()).then(hybrid_platform::time::now);
+        let started = (self.profiling && self.profile.is_some()).then(hybrid_platform::time::now);
         self.pump_and_send();
         if let Some(started) = started
             && let Some(profile) = self.profile.as_deref_mut()

@@ -8,9 +8,7 @@ use hybrid_abi::bossbars::{
 use hybrid_abi::{Items, Str, Uuid as AbiUuid, status};
 use hybrid_game::boss_bar::BossBar;
 use hybrid_plugin_host::Text;
-use hybrid_plugin_host::api::{
-    BossBarsGlobal, BossBarsRead, BossBarsWrite, Caller, Error, Result,
-};
+use hybrid_plugin_host::api::{BossBarsGlobal, BossBarsRead, BossBarsWrite, Caller, Error, Result};
 use hybrid_protocol::packets::play::clientbound::BossBarFlags;
 use hybrid_protocol::text::Component;
 use hybrid_world::entity::EntityId;

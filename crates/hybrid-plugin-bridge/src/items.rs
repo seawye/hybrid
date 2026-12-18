@@ -79,10 +79,7 @@ impl Stacks {
         })
     }
 
-    fn shard(
-        &self,
-        index: usize,
-    ) -> hybrid_plugin_host::lockcheck::CheckedMutexGuard<'_, Shard> {
+    fn shard(&self, index: usize) -> hybrid_plugin_host::lockcheck::CheckedMutexGuard<'_, Shard> {
         self.shards[index % SHARDS]
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -399,10 +396,7 @@ impl ItemsGlobal for Services {
         let value = if snbt.trim().is_empty() {
             None
         } else {
-            Some(
-                hybrid_nbt::snbt::parse(snbt)
-                    .map_err(|e| Error::invalid(format!("SNBT: {e}")))?,
-            )
+            Some(hybrid_nbt::snbt::parse(snbt).map_err(|e| Error::invalid(format!("SNBT: {e}")))?)
         };
         self.stacks.with(stack, |s| {
             if s.is_empty() {
@@ -609,9 +603,7 @@ pub(super) fn read_nbt(nbt: &[u8]) -> Result<Compound> {
 }
 
 /// A persistent component patch (`DataComponentPatch.CODEC`) every entry of which reads.
-pub(super) fn strict_patch(
-    components: &Compound,
-) -> Result<hybrid_protocol::item::ComponentPatch> {
+pub(super) fn strict_patch(components: &Compound) -> Result<hybrid_protocol::item::ComponentPatch> {
     for (key, value) in components.iter() {
         let name = key.strip_prefix('!').unwrap_or(key);
         let type_id = component_type(name)?;

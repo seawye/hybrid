@@ -4,12 +4,12 @@
 
 use std::path::PathBuf;
 
-use microbench::{Bench, bench_group, bench_main, black_box};
 use hybrid_base::ChunkPos;
 use hybrid_chunk::slots::WorldInfo;
 use hybrid_nbt::{Budget, Compound, Tag};
 use hybrid_storage::region::RegionFile;
 use hybrid_storage::{Codec, Compression};
+use microbench::{Bench, bench_group, bench_main, black_box};
 
 /// A full overworld chunk with block entities and ticks, as Vanilla saved it (zlib).
 const CHUNK: &[u8] = include_bytes!("../tests/data/chunk.-32.-24.zlib");

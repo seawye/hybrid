@@ -1,10 +1,10 @@
 //! `RuleTest` (`structure.templatesystem`) and `BlockReplacement`, the targets of ore and
 //! single block replacement features.
 
-use serde_json::Value;
 use hybrid_base::BlockPos;
 use hybrid_base::random::RandomSource;
 use hybrid_data::block::{BlockId, BlockState};
+use serde_json::Value;
 
 use super::state_field;
 use crate::Error;

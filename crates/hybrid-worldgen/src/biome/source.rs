@@ -10,10 +10,10 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
-use serde_json::Value;
 use hybrid_chunk::{BiomeId, Biomes, PalettedContainer, Strategy};
 use hybrid_data::registry::{HolderSetRef, qualify};
 use hybrid_datapack::LoadedPacks;
+use serde_json::Value;
 
 use super::BiomeRegistry;
 use super::climate::{

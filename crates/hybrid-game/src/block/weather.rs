@@ -330,8 +330,7 @@ pub fn brittle_ice_step_on(
         hybrid_data::tags::entity_type::DOES_NOT_BREAK_BRITTLE_ICE,
     )
     .unwrap_or(
-        kind == hybrid_data::entity::ids::STRAY
-            || kind == hybrid_data::entity::ids::FROSTBITE,
+        kind == hybrid_data::entity::ids::STRAY || kind == hybrid_data::entity::ids::FROSTBITE,
     );
     if immune {
         return;

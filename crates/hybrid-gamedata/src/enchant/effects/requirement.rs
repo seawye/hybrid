@@ -2,9 +2,9 @@
 
 use super::{EnchantContext, FloatRandom, LevelBased, Target};
 use crate::predicate::{DamageSourcePredicate, EntityPredicate};
-use serde_json::Value;
 use hybrid_data::registry::{HolderSetRef, qualify, qualify_entry};
 use hybrid_item::item::ItemStack;
+use serde_json::Value;
 
 /// A requirement of an effect (the loot conditions enchantments use).
 #[derive(Clone, Debug, PartialEq)]

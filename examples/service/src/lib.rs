@@ -33,8 +33,7 @@ impl Plugin for Service {
         hybrid_plugin::provide_service("greeter", 1, &GREETER)?;
         load.on::<event::PlayerJoin>().handle(|_, _ctx, e| {
             // SAFETY: `greeter` version 1 is a `Greeter`.
-            let Some((table, 1)) =
-                (unsafe { hybrid_plugin::find_service::<Greeter>("greeter") })?
+            let Some((table, 1)) = (unsafe { hybrid_plugin::find_service::<Greeter>("greeter") })?
             else {
                 return Ok(());
             };

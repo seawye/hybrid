@@ -11,12 +11,12 @@
     reason = "benchmark code builds its inputs by hand"
 )]
 
-use microbench::{Bench, bench_group, bench_main, black_box};
 use hybrid_distant::chunk::{Chunk, Names};
 use hybrid_distant::lod::{Height, Lod};
 use hybrid_distant::wire::Section;
 use hybrid_nbt::write::write_named;
 use hybrid_nbt::{Compound, List, Tag};
+use microbench::{Bench, bench_group, bench_main, black_box};
 
 const BLOCKS: [&str; 8] = [
     "minecraft:air",

@@ -5,7 +5,6 @@
 )]
 
 use super::*;
-use serde_json::Value;
 use hybrid_base::jcast;
 use hybrid_base::math::java_string_hash;
 use hybrid_base::{BlockPos, ChunkPos};
@@ -16,6 +15,7 @@ use hybrid_worldgen::proto::ProtoTick;
 use hybrid_worldgen::structure::structure::StructureKind;
 use hybrid_worldgen::structure::{GenerationContext, LevelHeight, StructureState};
 use hybrid_worldgen::{NeighbourBiomes, ProtoChunk, TerrainGenerator, TerrainJob};
+use serde_json::Value;
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 

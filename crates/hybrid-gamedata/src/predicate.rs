@@ -3,9 +3,9 @@
 //! conditions and enchantment requirements share them; unknown parts make a predicate fail
 //! (they are reported by the parser).
 
-use serde_json::Value;
 use hybrid_data::entity::EntityTypeId;
 use hybrid_data::registry::{HolderSetRef, is_identifier};
+use serde_json::Value;
 
 use hybrid_item::damage::{DamageKind, DamageTypes, tag};
 

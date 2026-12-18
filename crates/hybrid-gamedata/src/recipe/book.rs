@@ -3,7 +3,6 @@
 
 use std::collections::{HashMap, HashSet};
 
-use serde_json::Value;
 use hybrid_data::item::ids as items;
 use hybrid_data::registry::RECIPE_BOOK_CATEGORY;
 use hybrid_nbt::{Compound, Tag};
@@ -12,6 +11,7 @@ use hybrid_protocol::packets::play::clientbound::{
     RecipeBookAdd, RecipeBookRemove, RecipeBookSettings,
 };
 use hybrid_protocol::recipe_display::{RecipeDisplay, RecipeDisplayEntry, SlotDisplay};
+use serde_json::Value;
 
 use super::{CookingKind, Crafting, Ingredient, Recipes, Smithing};
 use hybrid_item::item::ItemStack;

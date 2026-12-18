@@ -9,10 +9,10 @@
     reason = "benchmark code builds its inputs by hand; the SEC-07 lints apply to the decoders, not to this"
 )]
 
-use microbench::{Bench, bench_group, bench_main, black_box};
 use hybrid_nbt::read::{read_named, read_network};
 use hybrid_nbt::write::{write_named, write_network};
 use hybrid_nbt::{Budget, Compound, Tag, snbt};
+use microbench::{Bench, bench_group, bench_main, black_box};
 
 const ITEM: &str = r#"{id:"minecraft:diamond_sword",count:1,components:{"minecraft:enchantments":{"minecraft:sharpness":5,"minecraft:unbreaking":3},"minecraft:custom_name":{text:"Blade",color:"aqua",italic:0b},"minecraft:damage":12}}"#;
 

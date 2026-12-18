@@ -1,9 +1,9 @@
 //! Features that pick or chain other placed features.
 
-use serde_json::Value;
 use hybrid_base::BlockPos;
 use hybrid_base::jcast;
 use hybrid_base::random::RandomSource;
+use serde_json::Value;
 
 use crate::Error;
 use crate::carver::providers::WeightedList;

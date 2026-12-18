@@ -9,7 +9,6 @@
 use hybrid_base::jcast;
 use std::sync::{Arc, OnceLock};
 
-use rustc_hash::{FxHashMap, FxHashSet};
 use hybrid_base::{BlockPos, ChunkPos};
 use hybrid_chunk::{
     BiomeId, Biomes, BlockBiomes, Chunk, ChunkLight, DenseBlocks, DensePool, HeightmapKind,
@@ -17,6 +16,7 @@ use hybrid_chunk::{
 };
 use hybrid_data::block::{BlockId, BlockState};
 use hybrid_nbt::Compound;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::structure::start::ChunkStarts;
 use crate::structure::{LongOpenHashSet, StructureId, StructureStart};

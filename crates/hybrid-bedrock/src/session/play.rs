@@ -2,12 +2,12 @@
 //! health, hunger, experience, effects, death and respawn, dimension and server changes, time,
 //! weather, sounds, titles and boss bars.
 
-use rustc_hash::FxHashMap;
 use hybrid_protocol::codec::{Decode, Reader as JReader};
 use hybrid_protocol::item::ItemStack;
 use hybrid_protocol::packets::play::clientbound::{self as pcb, GameMode};
 use hybrid_protocol::packets::play::serverbound::{self as psb, DigAction, Hand};
 use hybrid_protocol::types::BlockPos;
+use rustc_hash::FxHashMap;
 
 use super::{EYE, Entity, Session, f3, rid, uid};
 use crate::data::{Blocks, WATERLOGGED};
@@ -528,8 +528,7 @@ impl Session {
         if e.event == 1010 {
             use hybrid_protocol::components_nbt::RegistryNames;
             let Some(song) = usize::try_from(e.data).ok().and_then(|i| {
-                hybrid_protocol::item::InstalledRegistries
-                    .entry_name("minecraft:jukebox_song", i)
+                hybrid_protocol::item::InstalledRegistries.entry_name("minecraft:jukebox_song", i)
             }) else {
                 return;
             };

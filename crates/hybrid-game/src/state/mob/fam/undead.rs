@@ -3,9 +3,9 @@ use crate::state::MobData;
 use crate::state::mob::common::CommonGoal;
 use crate::state::mob::goals;
 use crate::state::mob::goals::TargetState;
-use skeletons::SkeletonState;
 use hybrid_base::{BlockPos, Vec3};
 use hybrid_world::entity::EntityId;
+use skeletons::SkeletonState;
 
 /// The kind state of the family's mobs (in [`super::Ext::Undead`]).
 #[derive(Clone, Debug, Default)]

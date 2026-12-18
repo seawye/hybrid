@@ -130,10 +130,7 @@ fn own_command_is_not_compared(session: &Path, packets: &Path) {
     assert_eq!(not_comparable(session, tick + 1, None), None);
     // Entries of recordings from before `kind`.
     assert_eq!(Untracked::of_entry(None, "plugin"), Untracked::Plugin);
-    assert_eq!(
-        Untracked::of_entry(None, "console hybrid"),
-        Untracked::Own
-    );
+    assert_eq!(Untracked::of_entry(None, "console hybrid"), Untracked::Own);
     assert_eq!(
         Untracked::of_entry(None, "console fill"),
         Untracked::Command

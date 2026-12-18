@@ -410,8 +410,7 @@ fn spawn_drop(level: &mut Level, id: EntityId, stack: ItemStack) -> Option<Entit
         .entities
         .player_mut(id)
         .map(|p| &mut p.survival.random)?;
-    let (at, velocity) =
-        hybrid_game::player::throw_motion(pos, eye, rot.y_rot, rot.x_rot, random);
+    let (at, velocity) = hybrid_game::player::throw_motion(pos, eye, rot.y_rot, rot.x_rot, random);
     hybrid_game::block::spawn_item(level, at, stack, velocity, 0, None)
 }
 
@@ -448,9 +447,7 @@ pub fn give_to(level: &mut Level, id: EntityId, prototype: &ItemStack, count: i3
             continue;
         };
         let pitch = ((random.next_float() - random.next_float()) * 0.7 + 1.0) * 2.0;
-        if let Some(sound) =
-            hybrid_data::registry::SOUND_EVENT.id("minecraft:entity.item.pickup")
-        {
+        if let Some(sound) = hybrid_data::registry::SOUND_EVENT.id("minecraft:entity.item.pickup") {
             // `SoundSource.PLAYERS`.
             level.play_sound(None, pos.x, pos.y, pos.z, sound, 7, 0.2, pitch);
         }

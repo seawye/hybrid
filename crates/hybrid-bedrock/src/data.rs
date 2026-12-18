@@ -615,9 +615,7 @@ mod tests {
     #[test]
     fn creative_content_parses() {
         use crate::io::Reader;
-        let shield_java = hybrid_data::registry::ITEM
-            .id("minecraft:shield")
-            .unwrap();
+        let shield_java = hybrid_data::registry::ITEM.id("minecraft:shield").unwrap();
         for p in [&V26_40, &V26_50, &V26_60, &V26_70] {
             let shield = p.items().bedrock(shield_java).0;
             let mut r = Reader::new(p.creative);

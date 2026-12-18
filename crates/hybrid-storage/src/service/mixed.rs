@@ -219,9 +219,7 @@ impl RegionStoreProvider {
             (None, WorldFormat::Anvil) => {
                 Arc::new(KeepUnreadable::new(anvil(), dir).guard(blocked))
             }
-            (None, WorldFormat::Hybrid) => {
-                Arc::new(KeepUnreadable::new(own(), dir).guard(blocked))
-            }
+            (None, WorldFormat::Hybrid) => Arc::new(KeepUnreadable::new(own(), dir).guard(blocked)),
         };
         Ok((Arc::new(store), codec))
     }

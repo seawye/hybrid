@@ -239,9 +239,8 @@ fn play_step_sound(t: &mut Tick<'_, '_>, pos: BlockPos, state: BlockState) {
         Kind::SulfurCube if super::super::fam::undead::cubes::has_body_item(m) => return,
         _ => {
             let st = state.block().sound();
-            let id = hybrid_protocol::packets::play::clientbound::SoundEvent(i32::from(
-                st.step_sound,
-            ));
+            let id =
+                hybrid_protocol::packets::play::clientbound::SoundEvent(i32::from(st.step_sound));
             play_sound_event(t, id, st.volume * 0.15, st.pitch);
             return;
         }

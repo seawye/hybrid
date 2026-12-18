@@ -123,11 +123,7 @@ pub trait GlobalWorlds {
     }
 
     /// Remove an idle extra generation, optionally after a confirmed save.
-    fn unload_now(
-        &mut self,
-        _world: hybrid_abi::WorldHandle,
-        _save: bool,
-    ) -> Result<(), Status> {
+    fn unload_now(&mut self, _world: hybrid_abi::WorldHandle, _save: bool) -> Result<(), Status> {
         Err(hybrid_abi::status::UNSUPPORTED)
     }
 
@@ -141,11 +137,7 @@ pub trait GlobalWorlds {
     }
 
     /// Transfer a player between two lent worlds before returning.
-    fn move_player_now(
-        &mut self,
-        _player: u128,
-        _to: &hybrid_abi::Location,
-    ) -> Result<(), Status> {
+    fn move_player_now(&mut self, _player: u128, _to: &hybrid_abi::Location) -> Result<(), Status> {
         Err(hybrid_abi::status::UNSUPPORTED)
     }
 

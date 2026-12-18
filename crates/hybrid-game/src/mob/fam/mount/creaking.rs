@@ -203,10 +203,7 @@ fn tear_down(t: &mut Tick<'_, '_>) {
         .with(CREAKING_HEART_STATE, CreakingHeartState::Awake)
         .unwrap_or(heart);
     for (state, count) in [
-        (
-            hybrid_data::block::ids::PALE_OAK_WOOD.default_state(),
-            100,
-        ),
+        (hybrid_data::block::ids::PALE_OAK_WOOD.default_state(), 100),
         (heart, 10),
     ] {
         let mut particle = crate::level::particles::simple("minecraft:block_crumble");

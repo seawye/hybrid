@@ -387,10 +387,7 @@ fn ominous_banner_goes_out_decodable() {
         slots: vec![(EquipmentSlot::Head.ordinal(), banner)],
     };
     let mut body = Vec::new();
-    hybrid_protocol::codec::write_varint(
-        &mut body,
-        <SetEquipment as hybrid_protocol::Packet>::ID,
-    );
+    hybrid_protocol::codec::write_varint(&mut body, <SetEquipment as hybrid_protocol::Packet>::ID);
     packet.encode(&mut body);
     assert_eq!(hybrid_protocol::sets::check_item_packet(&body), Ok(()));
 }

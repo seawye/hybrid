@@ -108,8 +108,7 @@ pub(super) fn block_type_of(block: Key) -> Result<BlockTypeInfo> {
 /// Static metadata of an item type.
 pub(super) fn item_type_of(item: Key) -> Result<ItemTypeInfo> {
     let name = keys::require(item)?;
-    let item =
-        ItemId::by_name(name).ok_or_else(|| Error::not_found(format!("no item {name}")))?;
+    let item = ItemId::by_name(name).ok_or_else(|| Error::not_found(format!("no item {name}")))?;
     let info = item.info();
     let flags = [
         (info.food.is_some(), item_type_flag::EDIBLE),
@@ -230,8 +229,8 @@ pub(super) fn entity_type_of(kind: Key) -> Result<EntityTypeInfo> {
 pub(super) fn attribute_of(attribute: Key) -> Result<AttributeInfo> {
     use hybrid_game::effect::attribute::Attribute;
     let name = keys::require(attribute)?;
-    let attribute = Attribute::by_name(name)
-        .ok_or_else(|| Error::not_found(format!("no attribute {name}")))?;
+    let attribute =
+        Attribute::by_name(name).ok_or_else(|| Error::not_found(format!("no attribute {name}")))?;
     let (min, max) = attribute.range();
     Ok(AttributeInfo {
         size: size_of_record::<AttributeInfo>(),

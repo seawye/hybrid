@@ -2,12 +2,12 @@
 //! off-hand uses, spear stabs, attributes without a Bedrock attribute (scale, jump strength,
 //! gravity), the spectator camera of `set_camera` and parrots on players' shoulders.
 
-use rustc_hash::FxHashMap;
 use hybrid_data::block::BlockKind;
 use hybrid_data::item::ItemId;
 use hybrid_protocol::packets::play::clientbound::GameMode;
 use hybrid_protocol::packets::play::serverbound::{self as psb, DigAction, Hand};
 use hybrid_protocol::types::BlockPos;
+use rustc_hash::FxHashMap;
 
 use super::{EYE, Kind, Session, f3, rid};
 use crate::entity;
@@ -714,10 +714,8 @@ impl Session {
             let height = if e.kind == Kind::Player {
                 EYE
             } else {
-                hybrid_data::entity::EntityTypeId::by_name(super::play::java_type_name(
-                    e.java_type,
-                ))
-                .map_or(0.0, |i| f64::from(i.info().eye_height))
+                hybrid_data::entity::EntityTypeId::by_name(super::play::java_type_name(e.java_type))
+                    .map_or(0.0, |i| f64::from(i.info().eye_height))
             };
             target = [
                 e.pos[0],

@@ -358,10 +358,8 @@ pub fn enderman_take_block(t: &mut Tick<'_, '_>) {
     let pos = BlockPos::new(x, y, z);
     let state = t.level.block(pos);
     let holdable = t.level.game_data().is_some_and(|d| {
-        d.tags.block(
-            state.block().0,
-            hybrid_data::tags::block::ENDERMAN_HOLDABLE,
-        )
+        d.tags
+            .block(state.block().0, hybrid_data::tags::block::ENDERMAN_HOLDABLE)
     });
     if !holdable {
         return;

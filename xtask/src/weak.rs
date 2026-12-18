@@ -217,12 +217,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
         if o.binary.is_none() {
             // The allocator of the release builds: the memory figures and the memory gate
             // are those of the server users run.
-            build.extend([
-                "-p",
-                "hybrid",
-                "--features",
-                "hybrid/release-allocator",
-            ]);
+            build.extend(["-p", "hybrid", "--features", "hybrid/release-allocator"]);
         }
         crate::devenv::run(Command::new(&cargo).current_dir(root).args(&build))?;
         (
@@ -230,10 +225,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
             crate::target_dir(root).join("loadtest-weak"),
         )
     };
-    let server_bin = o
-        .binary
-        .clone()
-        .unwrap_or_else(|| bin_dir.join("hybrid"));
+    let server_bin = o.binary.clone().unwrap_or_else(|| bin_dir.join("hybrid"));
     let server_bin =
         std::fs::canonicalize(&server_bin).map_err(|e| format!("{}: {e}", server_bin.display()))?;
     let loadbot = bin_dir.join("loadbot");
@@ -407,8 +399,7 @@ fn limited(cpu: u32, memory_mib: u64) -> (Command, &'static str) {
         return (cmd, "systemd scope: CPUQuota 100 %, MemoryMax, pinned");
     }
     // The helper starts the scope as the calling user.
-    if works(Command::new("sudo").args(["-n", "hybrid-limited", &cpu.to_string(), "64", "true"]))
-    {
+    if works(Command::new("sudo").args(["-n", "hybrid-limited", &cpu.to_string(), "64", "true"])) {
         let mut cmd = Command::new("sudo");
         cmd.args([
             "-n",

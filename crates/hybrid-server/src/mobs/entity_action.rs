@@ -762,9 +762,7 @@ impl WorldMobs {
                 }
                 for (player, action) in pending.by_ref() {
                     if let EntityAction::Attack { entity, pose } = action
-                        && env
-                            .hooks
-                            .wants(hybrid_game::hooks::EventKind::EntityDamage)
+                        && env.hooks.wants(hybrid_game::hooks::EventKind::EntityDamage)
                     {
                         unknown_entity_event(env.hooks, &ents, player, &action);
                         if ents.player(player).is_some_and(|p| {

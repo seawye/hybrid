@@ -1,10 +1,10 @@
 //! `NormalNoise`: the `worldgen/noise` parameters, their octave layout and normalisation, and the
 //! two ways Vanilla instantiates them.
 
-use serde_json::{Map, Value};
 use hybrid_base::jcast;
 use hybrid_base::jmath;
 use hybrid_base::random::{PositionalRandomFactory, RandomSource};
+use serde_json::{Map, Value};
 
 use super::perlin::PerlinNoise;
 use super::stack::{Layer, NoiseStack, legacy_nether_biome_stack};

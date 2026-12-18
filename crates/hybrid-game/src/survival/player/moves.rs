@@ -322,8 +322,7 @@ fn block_step_sound(
     muffled: bool,
 ) {
     let st = state.block().sound();
-    let sound =
-        hybrid_protocol::packets::play::clientbound::SoundEvent(i32::from(st.step_sound));
+    let sound = hybrid_protocol::packets::play::clientbound::SoundEvent(i32::from(st.step_sound));
     if muffled {
         step_sound_event(env, id, pos, sound, st.volume * 0.05, st.pitch * 0.8);
     } else {

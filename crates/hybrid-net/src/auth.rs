@@ -1,10 +1,10 @@
 //! Login authentication: the server key pair, Minecraft's server hash and the
 //! [`Authenticator`] slot with the session-server implementation (SEC-14).
 
+use hybrid_protocol::types::{GameProfile, Property, Uuid};
 use rsa::PrivateKey;
 use rsa::pkcs8::EncodePublicKey;
 use sha1::{Digest, Sha1};
-use hybrid_protocol::types::{GameProfile, Property, Uuid};
 use std::fmt::Write as _;
 
 /// The RSA key pair of a server run (1024 bits like Vanilla).

@@ -795,11 +795,10 @@ pub(crate) fn entity_collisions(
 /// The entity types whose boxes other entities can collide with (`canBeCollidedWith`): boats
 /// and rafts, shulkers and happy ghasts.
 fn solid_kinds() -> &'static hybrid_world::entity::KindSet {
-    static KINDS: std::sync::OnceLock<hybrid_world::entity::KindSet> =
-        std::sync::OnceLock::new();
+    static KINDS: std::sync::OnceLock<hybrid_world::entity::KindSet> = std::sync::OnceLock::new();
     KINDS.get_or_init(|| {
-        let kinds: Vec<hybrid_data::entity::EntityTypeId> = (0
-            ..hybrid_data::entity::ENTITY_TYPES.len())
+        let kinds: Vec<hybrid_data::entity::EntityTypeId> = (0..hybrid_data::entity::ENTITY_TYPES
+            .len())
             .filter_map(|i| u16::try_from(i).ok())
             .map(hybrid_data::entity::EntityTypeId)
             .filter(|&k| {

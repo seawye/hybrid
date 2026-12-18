@@ -2,10 +2,10 @@
 //! jigsaw pools and structure starts. The caller provides the [`WorldGenRegion`] (a copy of
 //! the live chunks) and applies what it recorded to the live world.
 
-use serde_json::{Value, json};
 use hybrid_base::random::DecorationRandom;
 use hybrid_base::{BlockPos, ChunkPos};
 use hybrid_datapack::LoadedPacks;
+use serde_json::{Value, json};
 
 use crate::Error;
 use crate::feature::{FeatureContext, FeatureEnv, FeatureId, FeatureParser, WorldGenRegion};

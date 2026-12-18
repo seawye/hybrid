@@ -655,10 +655,7 @@ pub(crate) fn purge(
                         bytes += run.bytes;
                     }
                     Err(e) => {
-                        hybrid_plugin::warn!(
-                            "Cannot delete trim {} of {dimension}: {e}",
-                            run.id
-                        );
+                        hybrid_plugin::warn!("Cannot delete trim {} of {dimension}: {e}", run.id);
                     }
                 }
             }
@@ -715,10 +712,7 @@ pub(crate) fn expire(shared: &Arc<Shared>) {
                         run.id
                     ),
                     Err(e) => {
-                        hybrid_plugin::warn!(
-                            "Cannot delete trim {} of {dimension}: {e}",
-                            run.id
-                        );
+                        hybrid_plugin::warn!("Cannot delete trim {} of {dimension}: {e}", run.id);
                     }
                 }
             }

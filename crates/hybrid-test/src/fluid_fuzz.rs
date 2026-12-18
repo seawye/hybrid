@@ -28,9 +28,9 @@
 use hybrid_base::jcast;
 use std::path::{Path, PathBuf};
 
-use serde_json::{Value, json};
 use hybrid_base::ChunkPos;
 use hybrid_nbt::{Compound, Tag};
+use serde_json::{Value, json};
 
 use crate::fuzz::Rng;
 

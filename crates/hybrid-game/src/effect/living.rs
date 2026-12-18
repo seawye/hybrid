@@ -1314,10 +1314,7 @@ fn spread_cobwebs(t: &mut Tick<'_, '_>, pos: Vec3) {
         let below = BlockPos::new(p.x, p.y - 1, p.z);
         if !chosen.contains(&p)
             && crate::block_types::can_be_replaced(t.level.block(p))
-            && crate::block_types::is_face_sturdy(
-                t.level.block(below),
-                hybrid_base::Direction::Up,
-            )
+            && crate::block_types::is_face_sturdy(t.level.block(below), hybrid_base::Direction::Up)
         {
             chosen.push(p);
             if i32::try_from(chosen.len()).unwrap_or(i32::MAX) >= max {

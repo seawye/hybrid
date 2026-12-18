@@ -16,12 +16,12 @@ mod visible;
 
 use std::sync::{Mutex, PoisonError};
 
-use rustc_hash::FxHashMap;
 use hybrid_base::java_int_map::JavaIntMap;
 use hybrid_base::math::pack_degrees;
 use hybrid_base::slot_map::SlotKey;
 use hybrid_base::{ChunkPos, SectionPos, Vec3};
 use hybrid_data::entity::EntityTypeId;
+use rustc_hash::FxHashMap;
 
 use super::{
     EntityTracker, EntityTrackerProvider, EntityUpdate, TrackerInput, TrackerOutput,

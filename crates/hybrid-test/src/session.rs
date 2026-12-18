@@ -372,9 +372,7 @@ fn merge_world(
     to: &Path,
     targets: &BTreeSet<u128>,
 ) -> Result<bool, String> {
-    use hybrid_storage::{
-        compression::Compression, entities::EntityStorage, region::RegionFile,
-    };
+    use hybrid_storage::{compression::Compression, entities::EntityStorage, region::RegionFile};
     let mut saved = EntityStorage::new(over, Compression::Deflate);
     let mut restored = EntityStorage::new(to, Compression::Deflate);
     let mut has_entities = false;

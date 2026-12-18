@@ -9,13 +9,13 @@ use crate::state::mob::{MobSettings, boss, nav, path, world_action::WorldAction}
 use crate::state::survival::blocks::{BlockAccess, BlockFacts};
 use crate::state::survival::player::ahead::PlayerAhead;
 use crate::state::{Entities, Level, PlayerData};
-use lend::PlayerLend;
 use hybrid_base::random::LegacyRandom;
 use hybrid_base::{Aabb, BlockPos, Vec3};
 use hybrid_item::damage::DamageTypes;
 use hybrid_protocol::packets::play::serverbound::Hand;
 use hybrid_protocol::text::Component;
 use hybrid_world::entity::{EntityId, EntityMut};
+use lend::PlayerLend;
 
 /// What the survival logic reads and writes besides the player.
 pub struct Env<'a> {

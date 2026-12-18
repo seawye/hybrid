@@ -188,8 +188,8 @@ fn threads() -> String {
     let mut names: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
     if let Ok(tasks) = hybrid_platform::fs::read_dir("/proc/self/task") {
         for task in tasks.flatten() {
-            let name = hybrid_platform::fs::read_to_string(task.path().join("comm"))
-                .unwrap_or_default();
+            let name =
+                hybrid_platform::fs::read_to_string(task.path().join("comm")).unwrap_or_default();
             *names.entry(name.trim().to_owned()).or_default() += 1;
         }
     }
@@ -228,9 +228,9 @@ fn log_tail(dir: &Path) -> Option<String> {
 fn write_zip(path: &Path, files: &[(&str, String)]) -> std::io::Result<()> {
     let tmp = path.with_extension("zip.tmp");
     let result = (|| {
-        let mut zip = ZipWriter::new(std::io::BufWriter::new(
-            hybrid_platform::fs::File::create(&tmp)?,
-        ));
+        let mut zip = ZipWriter::new(std::io::BufWriter::new(hybrid_platform::fs::File::create(
+            &tmp,
+        )?));
         let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
         for (name, text) in files {
             zip.start_file(*name, options)

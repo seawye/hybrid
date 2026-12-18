@@ -90,9 +90,7 @@ pub(crate) fn is_anvil_block(
     state: hybrid_data::block::BlockState,
 ) -> bool {
     crate::tags::block_known(data, state.block().0, hybrid_data::tags::block::ANVIL)
-        .unwrap_or_else(|| {
-            state.block().info().kind == hybrid_data::block::BlockKind::AnvilBlock
-        })
+        .unwrap_or_else(|| state.block().info().kind == hybrid_data::block::BlockKind::AnvilBlock)
 }
 
 /// `EnchantmentHelper.canStoreEnchantments`: the stack has its enchantment component (every
@@ -1149,8 +1147,7 @@ impl ContainerView<'_> {
         let unenchanted = !item
             .patch()
             .is_some_and(|p| p.is_removed(components::ENCHANTMENTS))
-            && hybrid_gamedata::enchant::read(item.component(components::ENCHANTMENTS))
-                .is_empty();
+            && hybrid_gamedata::enchant::read(item.component(components::ENCHANTMENTS)).is_empty();
         if item.is_empty() || enchantable == 0 || !unenchanted {
             for i in 0..3 {
                 self.set_data(i, 0);
@@ -1257,11 +1254,7 @@ impl ContainerView<'_> {
     }
 
     /// `EnchantmentMenu.clickMenuButton`.
-    fn enchant_button(
-        &mut self,
-        game_data: Option<&hybrid_gamedata::GameData>,
-        id: i32,
-    ) -> bool {
+    fn enchant_button(&mut self, game_data: Option<&hybrid_gamedata::GameData>, id: i32) -> bool {
         use crate::advancements::award::Award;
         let Some(d) = game_data else {
             return false;
@@ -1395,8 +1388,7 @@ fn enchantment_list(
     if enchantable <= 0 {
         return Vec::new();
     }
-    let mut results =
-        hybrid_gamedata::enchant::select_enchantment(e, random, item, cost, &e.table);
+    let mut results = hybrid_gamedata::enchant::select_enchantment(e, random, item, cost, &e.table);
     let is_book = item::item_id(item) == items::BOOK;
     if is_book && results.len() > 1 {
         let len = i32::try_from(results.len()).unwrap_or(1);

@@ -219,8 +219,7 @@ impl hybrid_chunk::slots::ChunkGenerator for MonumentGenerator {
             );
             let tags = Compound::new().with("structures", structures);
             let mut bytes = Vec::new();
-            hybrid_nbt::write::write_network_compound(&tags, &mut bytes)
-                .expect("structure tags");
+            hybrid_nbt::write::write_network_compound(&tags, &mut bytes).expect("structure tags");
             chunk.extra = Some(bytes.into());
         }
         chunk

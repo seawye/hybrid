@@ -44,10 +44,7 @@ fn bit_storage_align_keeps_values() {
         .collect::<Vec<_>>();
     section.insert("Palette", hybrid_nbt::List(palette));
     section.insert("BlockStates", data.clone());
-    level.insert(
-        "Sections",
-        hybrid_nbt::List(vec![Tag::Compound(section)]),
-    );
+    level.insert("Sections", hybrid_nbt::List(vec![Tag::Compound(section)]));
     super::proto::bit_storage_align(&mut level).unwrap();
     let Some(Tag::List(sections)) = level.get("Sections") else {
         panic!()

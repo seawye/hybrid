@@ -90,9 +90,7 @@ fn dried_ghast_tick(level: &mut Level, state: BlockState, pos: BlockPos) {
     // `spawnGhastling`.
     level.remove_block(pos, false);
     let ghastling = Game::new_ghastling(crate::seeds::new_entity_seed(&level.seeds));
-    let facing = state
-        .get(FACING)
-        .unwrap_or(hybrid_base::Direction::North);
+    let facing = state.get(FACING).unwrap_or(hybrid_base::Direction::North);
     let y_rot = facing_y_rot(facing);
     let at = Vec3::new(
         f64::from(pos.x) + 0.5,

@@ -151,10 +151,7 @@ fn broadcast(
 // --- Explosions ---------------------------------------------------------------------------
 
 /// `ServerExplosion.getIndirectSourceEntity`: a primed TNT's owner, a living source itself.
-fn indirect_source(
-    entities: &hybrid_game::entities::Entities,
-    id: EntityId,
-) -> Option<EntityId> {
+fn indirect_source(entities: &hybrid_game::entities::Entities, id: EntityId) -> Option<EntityId> {
     if let Some(tnt) = entities.primed_tnt(id) {
         return tnt.owner;
     }

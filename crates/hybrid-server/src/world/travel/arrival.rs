@@ -7,8 +7,6 @@ use super::{
 };
 use crate::global::Global;
 use crate::player_list::Uuid;
-use landing::Landing;
-use placement::{containing, free_position};
 use hybrid_base::{BlockPos, ChunkPos, Vec3};
 use hybrid_block::HorizontalAxis;
 use hybrid_config::GameMode;
@@ -24,6 +22,8 @@ use hybrid_protocol::packets::play::clientbound::{
 use hybrid_protocol::types::VarIntList;
 use hybrid_world::chunks::FULL_LEVEL;
 use hybrid_world::entity::{EntityFlags, EntityId, Rotation};
+use landing::Landing;
+use placement::{containing, free_position};
 use std::sync::Arc;
 
 impl ServerWorld {
@@ -589,7 +589,8 @@ impl ServerWorld {
         };
         let difficulty = crate::survival::change_difficulty(&global.world.level);
         let missing = hybrid_protocol::packets::play::clientbound::GameEvent {
-            event: hybrid_protocol::packets::play::clientbound::GameEvent::NO_RESPAWN_BLOCK_AVAILABLE,
+            event:
+                hybrid_protocol::packets::play::clientbound::GameEvent::NO_RESPAWN_BLOCK_AVAILABLE,
             param: 0.0,
         };
         if keep_all.is_some() {
@@ -718,9 +719,7 @@ impl ServerWorld {
             .and_then(|p| p.survival.respawn.as_ref())
             .filter(|r| r.dimension == self.dimension)
             .map(|r| r.pos)
-            .filter(|&pos| {
-                self.level.block(pos).block() == hybrid_data::block::ids::RESPAWN_ANCHOR
-            })
+            .filter(|&pos| self.level.block(pos).block() == hybrid_data::block::ids::RESPAWN_ANCHOR)
             .map(|pos| {
                 let seed = hybrid_base::random::RandomSource::next_long(self.level.random());
                 (pos, seed)
@@ -744,9 +743,7 @@ impl ServerWorld {
                 global,
                 frame,
                 &dimension,
-                |_, ents, env, _| {
-                    hybrid_game::riding::start_riding(ents, env, id, vehicle, true)
-                },
+                |_, ents, env, _| hybrid_game::riding::start_riding(ents, env, id, vehicle, true),
             );
         }
         if finish_tick {

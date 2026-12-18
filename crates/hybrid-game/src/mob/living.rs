@@ -591,8 +591,7 @@ fn ai_step(t: &mut Tick<'_, '_>) {
     {
         // Slow Falling and Levitation reset the fall distance before travelling.
         let m = t.mob();
-        if m.effects
-            .has(hybrid_item::effect::MobEffect::SLOW_FALLING)
+        if m.effects.has(hybrid_item::effect::MobEffect::SLOW_FALLING)
             || m.effects.has(hybrid_item::effect::MobEffect::LEVITATION)
         {
             m.fall_distance = 0.0;
@@ -1113,8 +1112,7 @@ fn play_block_fall_sound(t: &mut Tick<'_, '_>) {
         return;
     }
     let st = state.block().sound();
-    let sound =
-        hybrid_protocol::packets::play::clientbound::SoundEvent(i32::from(st.fall_sound));
+    let sound = hybrid_protocol::packets::play::clientbound::SoundEvent(i32::from(st.fall_sound));
     play_sound_event(t, sound, st.volume * 0.5, st.pitch * 0.75);
 }
 

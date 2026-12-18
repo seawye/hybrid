@@ -612,10 +612,7 @@ impl<'a> WorldGenRegion<'a> {
     /// order the part made it (`world` the block there before it, as the transformers changed
     /// it), the last one per position placed, then the held-back entities. The part itself
     /// read its own writes untransformed.
-    pub fn apply_transform(
-        &mut self,
-        transform: &mut dyn hybrid_chunk::slots::StructureTransform,
-    ) {
+    pub fn apply_transform(&mut self, transform: &mut dyn hybrid_chunk::slots::StructureTransform) {
         crate::structure::start::assert_no_pieces_held("a structure transformer");
         let Some(writes) = self.structure_writes.take() else {
             return;
@@ -733,8 +730,7 @@ pub fn block_entity_type(state: BlockState) -> Option<&'static str> {
     if id == u16::MAX {
         return None;
     }
-    hybrid_data::registry::Registry::by_name("minecraft:block_entity_type")
-        .and_then(|r| r.name(id))
+    hybrid_data::registry::Registry::by_name("minecraft:block_entity_type").and_then(|r| r.name(id))
 }
 
 impl std::fmt::Debug for WorldGenRegion<'_> {

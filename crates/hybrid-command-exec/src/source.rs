@@ -194,9 +194,7 @@ impl SourceEntity {
 fn plugin_sender_kind(kind: &SourceKind, entity: Option<&SourceEntity>) -> (u32, Option<u128>) {
     match (kind, entity) {
         (SourceKind::CommandBlock(_), _) => (hybrid_abi::commands::sender::COMMAND_BLOCK, None),
-        (SourceKind::Player { uuid, .. }, _) => {
-            (hybrid_abi::commands::sender::PLAYER, Some(*uuid))
-        }
+        (SourceKind::Player { uuid, .. }, _) => (hybrid_abi::commands::sender::PLAYER, Some(*uuid)),
         (SourceKind::Console | SourceKind::Rcon(_) | SourceKind::Server, Some(e)) => {
             (hybrid_abi::commands::sender::ENTITY, Some(e.uuid))
         }
@@ -261,11 +259,7 @@ impl hybrid_command::Source for CommandSource {
         self.level
     }
 
-    fn check_item_component(
-        &self,
-        component: &str,
-        value: &hybrid_nbt::Tag,
-    ) -> Result<(), String> {
+    fn check_item_component(&self, component: &str, value: &hybrid_nbt::Tag) -> Result<(), String> {
         super::items::encode_component(component, value, &self.global()).map(|_| ())
     }
 

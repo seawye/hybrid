@@ -2,9 +2,9 @@
 //! `WorldDimensionData` parses it as `FlatLevelGeneratorSettings` and puts it into the
 //! overworld of a new `minecraft:flat` world.
 
-use serde_json::{Map, Value};
 use hybrid_data::registry::{HolderSetRef, split_identifier};
 use hybrid_datapack::LoadedPacks;
+use serde_json::{Map, Value};
 
 /// `DimensionType.Y_SIZE`: the most block rows a layer list may have.
 const Y_SIZE: u64 = 4064;

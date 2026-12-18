@@ -258,10 +258,7 @@ pub fn toggle_of(
 }
 
 /// `ItemDespawnEvent` of the item entity `id`: whether it may despawn.
-pub fn item_despawn(
-    entities: &crate::state::Entities,
-    id: hybrid_world::entity::EntityId,
-) -> bool {
+pub fn item_despawn(entities: &crate::state::Entities, id: hybrid_world::entity::EntityId) -> bool {
     let Some(hooks) = entities.hooks_for(EventKind::ItemDespawn) else {
         return true;
     };

@@ -76,10 +76,7 @@ fn offers_generate_from_the_trade_sets_and_round_trip() {
     );
     // NBT.
     let nbt = hybrid_gamedata::trading::nbt::offers_to_nbt(&offers);
-    assert_eq!(
-        hybrid_gamedata::trading::nbt::offers_from_nbt(&nbt),
-        offers
-    );
+    assert_eq!(hybrid_gamedata::trading::nbt::offers_from_nbt(&nbt), offers);
     // Wire.
     let packet = merchant::offers_packet(&mut level, id, 3).expect("packet");
     let mut bytes = Vec::new();

@@ -79,11 +79,7 @@ fn fluid_flow_lends_chunk_data() {
     let water = ids::WATER.default_state();
     level.set_block(pos, water, update::ALL);
     super::fluid::tick(&mut level, pos, water, water.fluid_state());
-    assert_written(
-        &level,
-        &hooks,
-        pos.relative(hybrid_base::Direction::North),
-    );
+    assert_written(&level, &hooks, pos.relative(hybrid_base::Direction::North));
     assert!(
         !level
             .block(pos.relative(hybrid_base::Direction::North))

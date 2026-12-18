@@ -279,8 +279,7 @@ fn create_state(
     // charges of the mobs with a spawn cost. The checks only read and run as a parallel
     // phase; the counts and charges are added in the mobs' order.
     let level: &Level = level;
-    let mobs: Vec<(hybrid_world::entity::EntityId, &MobData)> =
-        level.entities.all_mobs().collect();
+    let mobs: Vec<(hybrid_world::entity::EntityId, &MobData)> = level.entities.all_mobs().collect();
     let counted = phases.map(&mobs, PHASE_PART, |part, out| {
         for &(id, m) in part {
             if !counts_for_caps(level, id, m) {

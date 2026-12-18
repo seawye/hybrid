@@ -259,10 +259,7 @@ fn mob_visibility(
         }
         crate::item::Patched::Removed => None,
         crate::item::Patched::Default => {
-            let fooled: &[&str] = match hybrid_data::registry::ITEM
-                .name(stack.item)
-                .unwrap_or("")
-            {
+            let fooled: &[&str] = match hybrid_data::registry::ITEM.name(stack.item).unwrap_or("") {
                 "minecraft:skeleton_skull" => &["minecraft:skeleton"],
                 "minecraft:zombie_head" => &["minecraft:zombie"],
                 "minecraft:creeper_head" => &["minecraft:creeper"],

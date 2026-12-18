@@ -18,10 +18,8 @@ use crate::dimensions::Environment;
 const WAIT: Duration = Duration::from_secs(180);
 
 fn start(name: &str, toml: &str) -> (PathBuf, Server) {
-    let dir = std::env::temp_dir().join(format!(
-        "hybrid-extra-worlds-{name}-{}",
-        std::process::id()
-    ));
+    let dir =
+        std::env::temp_dir().join(format!("hybrid-extra-worlds-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     (dir.clone(), start_in(&dir, toml))
@@ -389,8 +387,8 @@ fn invalid_density_rejects_world_before_saving_generator() {
         worldgen_cache_shift: 0,
         java_math: None,
     });
-    let spec = crate::worlds::WorldSpec::from_config(&hybrid_config::ExtraWorld::new("Broken"))
-        .unwrap();
+    let spec =
+        crate::worlds::WorldSpec::from_config(&hybrid_config::ExtraWorld::new("Broken")).unwrap();
     let error = server.open_world(&spec, false).unwrap_err().to_string();
     assert!(error.contains(key), "{error}");
     assert!(
@@ -736,8 +734,8 @@ fn failed_save_keeps_a_lent_world_and_its_generation() {
 fn folders_of_the_default_world_are_no_extra_worlds() {
     let (dir, mut server) = start("names", "");
     for name in ["world", "WORLD"] {
-        let spec = crate::worlds::WorldSpec::from_config(&hybrid_config::ExtraWorld::new(name))
-            .unwrap();
+        let spec =
+            crate::worlds::WorldSpec::from_config(&hybrid_config::ExtraWorld::new(name)).unwrap();
         assert!(server.open_world(&spec, true).is_err(), "{name}");
     }
     assert!(crate::worlds::dimension_key("../up").is_err());
@@ -862,11 +860,9 @@ fn forced_chunk_has_live_block_entities_when_a_world_reopens() {
             );
             assert_eq!(BlocksRead::get(w, world, pos).unwrap(), sign);
             let bytes = BlocksRead::entity_nbt_bytes(w, world, pos).unwrap();
-            let data = hybrid_nbt::read::read_named(
-                &mut &bytes[..],
-                &mut hybrid_nbt::Budget::network(),
-            )
-            .unwrap();
+            let data =
+                hybrid_nbt::read::read_named(&mut &bytes[..], &mut hybrid_nbt::Budget::network())
+                    .unwrap();
             assert!(data.get_bool_or("is_waxed", false));
             ChunksWrite::load(w, world, 1, 1).unwrap();
             BlocksWrite::merge_entity_nbt(w, world, pos, "{is_waxed:0b}").unwrap();

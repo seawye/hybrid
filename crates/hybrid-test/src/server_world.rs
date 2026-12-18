@@ -17,7 +17,6 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use serde_json::json;
 use hybrid_base::random::LegacyRandom;
 use hybrid_base::{BlockPos, ChunkPos, Vec3};
 use hybrid_data::block::{BlockId, BlockState};
@@ -28,6 +27,7 @@ use hybrid_game::survival::Difficulty;
 use hybrid_server::{Server, ServerBuilder, WorldId};
 use hybrid_world::chunks::Visibility;
 use hybrid_world::entity::EntityId;
+use serde_json::json;
 
 use crate::game_world::{
     FLAT_SEA_LEVEL, entity_detail, inside, install, observe_ticks, parity_seeds, spawn_mob,
@@ -1237,28 +1237,29 @@ impl ScenarioWorld for ServerWorld {
                 sequence: 0,
             })
         };
-        let packet =
-            match (&op.mode, target) {
-                (UseMode::Release, _) => action(DigAction::ReleaseUseItem),
-                (UseMode::Stab, _) => action(DigAction::Stab),
-                (UseMode::Attack(_), Some(entity_id)) => ServerboundPlay::Attack(
-                    hybrid_protocol::packets::play::serverbound::Attack { entity_id },
-                ),
-                (UseMode::Use, Some(entity_id)) => ServerboundPlay::Interact(
-                    hybrid_protocol::packets::play::serverbound::Interact {
-                        entity_id,
-                        hand: Hand::MainHand,
-                        location: hybrid_protocol::types::LpVec3::default(),
-                        using_secondary_action: false,
-                    },
-                ),
-                _ => ServerboundPlay::UseItem(UseItem {
+        let packet = match (&op.mode, target) {
+            (UseMode::Release, _) => action(DigAction::ReleaseUseItem),
+            (UseMode::Stab, _) => action(DigAction::Stab),
+            (UseMode::Attack(_), Some(entity_id)) => {
+                ServerboundPlay::Attack(hybrid_protocol::packets::play::serverbound::Attack {
+                    entity_id,
+                })
+            }
+            (UseMode::Use, Some(entity_id)) => {
+                ServerboundPlay::Interact(hybrid_protocol::packets::play::serverbound::Interact {
+                    entity_id,
                     hand: Hand::MainHand,
-                    sequence: 0,
-                    y_rot: rot.y_rot,
-                    x_rot: rot.x_rot,
-                }),
-            };
+                    location: hybrid_protocol::types::LpVec3::default(),
+                    using_secondary_action: false,
+                })
+            }
+            _ => ServerboundPlay::UseItem(UseItem {
+                hand: Hand::MainHand,
+                sequence: 0,
+                y_rot: rot.y_rot,
+                x_rot: rot.x_rot,
+            }),
+        };
         self.send(&op.entity, packet)
     }
 

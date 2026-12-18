@@ -238,8 +238,7 @@ fn apply_summon(level: &mut Level, a: &EnchantAction, summon: &Summon) -> Option
         return Some(id);
     }
     // `snapTo(..., wrapDegrees(level.getRandom().nextFloat() * 360), 0)`.
-    let yaw =
-        hybrid_base::math::wrap_degrees_f(RandomSource::next_float(level.random()) * 360.0);
+    let yaw = hybrid_base::math::wrap_degrees_f(RandomSource::next_float(level.random()) * 360.0);
     if kind == "minecraft:lightning_bolt" {
         if !Game::may_strike(
             level,

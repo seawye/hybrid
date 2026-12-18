@@ -278,7 +278,8 @@ fn main() {
             })
             .unwrap();
     };
-    let payload_id = <hybrid_protocol::packets::play::clientbound::CustomPayload as hybrid_protocol::Packet>::ID;
+    let payload_id =
+        <hybrid_protocol::packets::play::clientbound::CustomPayload as hybrid_protocol::Packet>::ID;
     let mut position: Option<(f64, f64)> = None;
     let mut level: Option<String> = None;
     let mut buffers: HashMap<i32, Vec<u8>> = HashMap::new();

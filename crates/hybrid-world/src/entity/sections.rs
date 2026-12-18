@@ -1,10 +1,10 @@
 //! Entities per section, in Vanilla's order.
 
-use rustc_hash::FxHashMap;
 use hybrid_base::Aabb;
 use hybrid_base::SectionPos;
 use hybrid_base::math::floor;
 use hybrid_data::entity::EntityTypeId;
+use rustc_hash::FxHashMap;
 
 use super::EntityId;
 

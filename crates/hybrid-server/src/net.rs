@@ -7,9 +7,7 @@ use std::sync::Arc;
 use hybrid_base::Vec3;
 use hybrid_config::{AutoOr, Config};
 use hybrid_datapack::LoadedPacks;
-use hybrid_game::player::{
-    ClientInformation, GameProfile, LevelInfo, PacketSink, ProfileProperty,
-};
+use hybrid_game::player::{ClientInformation, GameProfile, LevelInfo, PacketSink, ProfileProperty};
 use hybrid_net::{ConfigurationData, Joined, NetConfig, Network, StatusInfo};
 use hybrid_protocol::chat::RAW_CHAT_TYPE;
 use hybrid_protocol::text::Component;
@@ -793,9 +791,9 @@ pub(crate) fn arrival(
             .collect(),
     };
     let client = ClientInformation::from(&joined.client_info);
-    let inbox = Arc::new(std::sync::Mutex::new(
-        hybrid_game::player::ChatInbox::new(client.chat_visibility),
-    ));
+    let inbox = Arc::new(std::sync::Mutex::new(hybrid_game::player::ChatInbox::new(
+        client.chat_visibility,
+    )));
     let arrival = Arrival {
         uuid: joined.profile.id.0,
         profile,

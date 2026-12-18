@@ -912,8 +912,7 @@ pub fn damage_entities(
         );
         if dismount || knockback || damage {
             let dealt = base_damage
-                + hybrid_base::math::floor(relative * f64::from(kinetic.damage_multiplier))
-                    as f32;
+                + hybrid_base::math::floor(relative * f64::from(kinetic.damage_multiplier)) as f32;
             let stab = Stab {
                 deals_damage: damage,
                 deals_knockback: knockback,

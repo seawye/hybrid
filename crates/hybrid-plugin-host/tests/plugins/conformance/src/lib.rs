@@ -787,11 +787,7 @@ extern "C" fn idle_goal(
 ) {
 }
 
-extern "C" fn no_context_goal(
-    _: *mut c_void,
-    _: Ctx,
-    _: *const hybrid_abi::ai::GoalMob,
-) -> Bool {
+extern "C" fn no_context_goal(_: *mut c_void, _: Ctx, _: *const hybrid_abi::ai::GoalMob) -> Bool {
     0
 }
 

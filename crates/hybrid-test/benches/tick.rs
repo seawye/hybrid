@@ -20,10 +20,10 @@
 //! Under `cargo xtask callgrind -p hybrid-test --bench tick -- <filter>` the cost per tick
 //! is the difference of a `MICROBENCH_SMOKE_ITERS=N` and a `MICROBENCH_SMOKE_ITERS=2N` run.
 
-use microbench::{Bench, bench_group, bench_main};
 use hybrid_base::BlockPos;
 use hybrid_test::scenario::Scenario;
 use hybrid_test::world::{Execution, ScenarioWorld, parse_state};
+use microbench::{Bench, bench_group, bench_main};
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;

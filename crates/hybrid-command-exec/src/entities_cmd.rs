@@ -284,11 +284,8 @@ fn effect_give(
                     on_entity(env, target, move |entities, id, _, _| {
                         add_queued(job_data.as_deref(), entities, id, instance);
                     });
-                    hybrid_game::effect::can_be_affected(
-                        level_data.as_deref(),
-                        target.kind,
-                        effect,
-                    ) && !hybrid_game::effect::refuses_all_effects(target.kind)
+                    hybrid_game::effect::can_be_affected(level_data.as_deref(), target.kind, effect)
+                        && !hybrid_game::effect::refuses_all_effects(target.kind)
                 };
                 added += i32::from(changed);
             }

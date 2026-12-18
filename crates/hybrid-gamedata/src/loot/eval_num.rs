@@ -596,8 +596,7 @@ fn decode_block_state(data: &[u8]) -> Option<Vec<(String, String)>> {
 
 /// `DataComponents.ADDITIONAL_TRADE_COST` (a var int) on a stack.
 pub(super) fn set_additional_trade_cost(stack: &mut ItemStack, cost: i32) {
-    let Some(id) =
-        hybrid_data::registry::DATA_COMPONENT_TYPE.id("minecraft:additional_trade_cost")
+    let Some(id) = hybrid_data::registry::DATA_COMPONENT_TYPE.id("minecraft:additional_trade_cost")
     else {
         return;
     };

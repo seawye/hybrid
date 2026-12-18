@@ -394,12 +394,10 @@ impl Connection {
         };
         let resend_block = move |pos: hybrid_base::BlockPos, sink: &dyn PacketSink| {
             if let Some(level) = level {
-                sink.send(
-                    &hybrid_protocol::packets::play::clientbound::BlockUpdate {
-                        pos,
-                        state: i32::from(level.block(pos).0),
-                    },
-                );
+                sink.send(&hybrid_protocol::packets::play::clientbound::BlockUpdate {
+                    pos,
+                    state: i32::from(level.block(pos).0),
+                });
                 if let Some(packet) = crate::level::block_entity::update_packet(level, pos) {
                     sink.send(&packet);
                 }
