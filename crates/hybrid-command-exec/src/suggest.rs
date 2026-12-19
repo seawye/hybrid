@@ -432,7 +432,7 @@ mod tests {
 
     #[test]
     fn async_suggestions_event_honors_cancel_replace_and_range() {
-        assert!(run_with(SuggestAction::Cancel).is_empty());
+        assert_eq!(run_with(SuggestAction::Cancel), Vec::<Vec<u8>>::new());
 
         let replaced = run_with(SuggestAction::Replace(
             1,
