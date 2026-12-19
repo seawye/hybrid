@@ -303,9 +303,9 @@ mod tests {
             _: WorldId,
             _: u128,
             _: &str,
-            command: &str,
+            _command: &str,
         ) -> hybrid_plugin_host::TextDecision {
-            hybrid_plugin_host::TextDecision::Keep(command.to_owned())
+            hybrid_plugin_host::TextDecision::default()
         }
         fn plugin_command(
             &self,
