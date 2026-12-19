@@ -634,8 +634,9 @@ mod tests {
         let mut stack = ItemStack::new(dandelion, 1);
 
         // Cancelled place leaves pot empty and keeps stack intact.
+        let block = level.block(pos);
         assert_eq!(
-            flower_pot_use_item_on(&mut level, level.block(pos), pos, &ctx, &mut stack),
+            flower_pot_use_item_on(&mut level, block, pos, &ctx, &mut stack),
             ItemInteraction::Done(Interaction::Consume)
         );
         assert_eq!(level.block(pos), ids::FLOWER_POT.default_state());
@@ -643,8 +644,9 @@ mod tests {
 
         // Allowed place pots the dandelion and consumes the item.
         hooks.allow.store(true, Ordering::Relaxed);
+        let block = level.block(pos);
         assert_eq!(
-            flower_pot_use_item_on(&mut level, level.block(pos), pos, &ctx, &mut stack),
+            flower_pot_use_item_on(&mut level, block, pos, &ctx, &mut stack),
             ItemInteraction::Done(Interaction::Success)
         );
         assert_eq!(level.block(pos), potted.default_state());
@@ -652,16 +654,18 @@ mod tests {
 
         // Cancelled take keeps the potted dandelion.
         hooks.allow.store(false, Ordering::Relaxed);
+        let block = level.block(pos);
         assert_eq!(
-            flower_pot_use_without_item(&mut level, level.block(pos), pos, &ctx),
+            flower_pot_use_without_item(&mut level, block, pos, &ctx),
             Interaction::Consume
         );
         assert_eq!(level.block(pos), potted.default_state());
 
         // Allowed take clears the pot back to empty.
         hooks.allow.store(true, Ordering::Relaxed);
+        let block = level.block(pos);
         assert_eq!(
-            flower_pot_use_without_item(&mut level, level.block(pos), pos, &ctx),
+            flower_pot_use_without_item(&mut level, block, pos, &ctx),
             Interaction::Success
         );
         assert_eq!(level.block(pos), ids::FLOWER_POT.default_state());
