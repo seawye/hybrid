@@ -2,6 +2,12 @@ name: Sync Generated & Verify
 
 on:
   workflow_dispatch:
+    inputs:
+      golden_regen:
+        description: Space separated scenario names to record again from Vanilla
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: write
@@ -55,6 +61,14 @@ jobs:
         env:
           HYBRID_BLESS: "1"
         run: cargo test -p hybrid-plugin --test generated
+
+      - name: Record requested parity goldens from Vanilla
+        if: inputs.golden_regen != ''
+        env:
+          GOLDEN_REGEN: ${{ inputs.golden_regen }}
+        run: |
+          read -r -a names <<< "$GOLDEN_REGEN"
+          cargo xtask golden regen "${names[@]}"
 
       - name: Regenerate Pterodactyl eggs and configuration docs
         run: cargo xtask egg
