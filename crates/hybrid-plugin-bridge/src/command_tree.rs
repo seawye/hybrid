@@ -47,12 +47,12 @@ pub fn prepare_with_host<'a>(trees: &'a [CommandTree], host: &PluginHost) -> Cow
         let raw_args = is_raw_args(&tree.root);
         let brigadier_json = node_json(&tree.root).to_string();
         match host.command_registered(command, label, &[], label, &brigadier_json, raw_args) {
-            Some(Err(())) => continue,
+            Some(Err(())) => {}
             Some(Ok(Some(new_literal))) => {
                 let trimmed = new_literal.trim();
                 if !trimmed.is_empty() && trimmed.len() <= 64 && !trimmed.contains(' ') {
                     let mut renamed = tree.clone();
-                    renamed.root.name = trimmed.to_owned();
+                    trimmed.clone_into(&mut renamed.root.name);
                     out.push(renamed);
                 } else {
                     out.push(tree.clone());

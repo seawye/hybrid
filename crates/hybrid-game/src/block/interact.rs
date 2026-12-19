@@ -180,10 +180,10 @@ fn flower_pot_use_without_item(
         return Interaction::Consume;
     };
     let item = content.info().item;
-    let stack = if item != u16::MAX {
-        ItemStack::new(item, 1)
-    } else {
+    let stack = if item == u16::MAX {
         ItemStack::EMPTY
+    } else {
+        ItemStack::new(item, 1)
     };
     if let Some(hooks) = level.hooks().cloned() {
         let player = level.entities.store.get(ctx.player).map_or(0, |e| e.uuid());
