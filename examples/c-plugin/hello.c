@@ -5,7 +5,7 @@
  * (the one `hybrid --version` prints):
  *
  *   cc -shared -fPIC -O2 -I <hybrid>/crates/hybrid-abi/include \
- *      -DSOUL_TARGET='"x86_64-unknown-linux-gnu"' -o libhello_c.so hello.c
+ *      -DHYBRID_TARGET='"x86_64-unknown-linux-gnu"' -o libhello_c.so hello.c
  */
 
 #include <string.h>

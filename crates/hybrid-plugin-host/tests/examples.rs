@@ -113,7 +113,7 @@ fn build_c(out: &Path) -> Option<PathBuf> {
     let status = Command::new("cc")
         .args(["-shared", "-fPIC", "-O1", "-I"])
         .arg(root().join("crates/hybrid-abi/include"))
-        .arg(format!("-DSOUL_TARGET=\"{}\"", loader::TARGET))
+        .arg(format!("-DHYBRID_TARGET=\"{}\"", loader::TARGET))
         .arg("-o")
         .arg(&library)
         .arg(folder.join("hello.c"))

@@ -165,7 +165,7 @@ jobs:
       - run: cargo fmt --check --manifest-path fuzz/Cargo.toml
       # No foreign licence headers, decompiler artefacts or Minecraft assets (#534); about 1 s.
       - run: python3 scripts/provenance.py headers
-      # The plugin ABI's C names have the prefix Soul/SOUL_; under 1 s.
+      # The plugin ABI's C names have the prefix Hybrid/HYBRID_; under 1 s.
       - run: bash scripts/names.sh
       # Release scripts push only dev to main and the release tag, never into other repositories
       # such as the website (which shows versions by itself); under 1 s.

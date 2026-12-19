@@ -74,10 +74,6 @@ path = "scripts/provenance.py"
 rule = "*"
 reason = "The search patterns of this check."
 [[allow]]
-path = "NOTICE"
-rule = "*"
-reason = "The attributions of third-party material, as the licences require."
-[[allow]]
 path = "scripts/release/licenses/*"
 rule = "*"
 reason = "Licence texts of the runtime libraries shipped in the release archives."

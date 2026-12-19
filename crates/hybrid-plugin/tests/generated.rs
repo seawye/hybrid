@@ -295,11 +295,13 @@ fn record(out: &mut String, s: &StructLayout, kinds: &[String]) {
 
 /// The file of the records of an event area (the kind's high byte). Large areas are split so no
 /// file grows past the line limit: the later player events (from `PLAYER_CUSTOM_CLICK` on), the
-/// block mechanics (from `NOTE_PLAY` on) and reactions (from `BLOCK_PHYSICS` on), the containers (from `PREPARE_RESULT` on), the
-/// gameplay events (from `ENTITY_EXHAUSTION` on), the vehicle events and the areas after the
-/// world's (server, operator tools, voice) have their own.
+/// newest paper player events (from `PAPER_ASYNC_PLAYER_SEND_SUGGESTIONS` on), the block
+/// mechanics (from `NOTE_PLAY` on) and reactions (from `BLOCK_PHYSICS` on), the containers (from
+/// `PREPARE_RESULT` on), the gameplay events (from `ENTITY_EXHAUSTION` on), the vehicle events
+/// and the areas after the world's (server, operator tools, voice) have their own.
 fn area_file(kind: i64) -> &'static str {
     match kind >> 8 {
+        1 if kind >= 0x143 => "player_extra",
         1 if kind >= 0x122 => "player_actions",
         1 => "player",
         2 if kind >= 0x214 => "gameplay",
@@ -354,6 +356,7 @@ fn render() -> Vec<(String, String)> {
     let mut by_file: Vec<(&str, Vec<String>)> = [
         "player",
         "player_actions",
+        "player_extra",
         "entity",
         "gameplay",
         "vehicle",
