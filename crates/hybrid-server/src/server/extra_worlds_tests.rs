@@ -1330,7 +1330,7 @@ fn sequential_lent_worlds_is_sequential_and_visits_without_threads() {
     lent.lend();
     let mut visited = None;
     let code = lent.with_world(0, &mut |w| {
-        visited = Some(w.id());
+        visited = Some(w.handle().index);
         status::OK
     });
     assert_eq!(code, status::OK);
