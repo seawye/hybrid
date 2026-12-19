@@ -27,7 +27,7 @@ jobs:
           java-version: "25"
 
       - name: Install Rust toolchain
-        run: rustup toolchain install --profile minimal --component rustfmt,clippy
+        run: rustup toolchain install --profile minimal
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -50,6 +50,11 @@ jobs:
         env:
           HYBRID_BLESS: "1"
         run: cargo test -p hybrid-abi
+
+      - name: Bless plugin event views
+        env:
+          HYBRID_BLESS: "1"
+        run: cargo test -p hybrid-plugin --test generated
 
       - name: Regenerate Pterodactyl eggs and configuration docs
         run: cargo xtask egg

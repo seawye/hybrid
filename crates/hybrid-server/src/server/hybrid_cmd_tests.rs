@@ -55,15 +55,15 @@ fn hybrid_commands_answer() {
     let help = run(&mut server, "hybrid", "Page");
     assert!(help.contains("--- Hybrid commands (1/3) ---"), "{help}");
     assert!(help.contains("/hybrid profile [<seconds>] - "), "{help}");
-    let page = run(&mut server, "soul help 3", "Page");
+    let page = run(&mut server, "hyb help 3", "Page");
     assert!(
         page.contains("(3/3)") && page.contains("/hybrid dump"),
         "{page}"
     );
-    let usage = run(&mut server, "soul debug", "Usage");
+    let usage = run(&mut server, "hyb debug", "Usage");
     assert!(usage.contains("Usage: /hybrid debug <player>"), "{usage}");
 
-    let version = run(&mut server, "soul version", "Apache");
+    let version = run(&mut server, "hyb version", "Apache");
     assert!(
         version.contains("Thanks to everyone in the community"),
         "{version}"
@@ -78,21 +78,21 @@ fn hybrid_commands_answer() {
     let plain = run(&mut server, "tps", "");
     assert!(!plain.starts_with("TPS"), "{plain}");
 
-    let status = run(&mut server, "soul status", "Total");
+    let status = run(&mut server, "hyb status", "Total");
     assert!(status.contains("Hybrid status"), "{status}");
     assert!(status.contains(" • overworld: "), "{status}");
     assert!(status.contains("Memory: "), "{status}");
     assert!(status.contains("Total: "), "{status}");
 
-    let memory = run(&mut server, "soul memory", "Other");
+    let memory = run(&mut server, "hyb memory", "Other");
     assert!(memory.contains(" • Chunks: "), "{memory}");
     assert!(memory.contains(" • Other: "), "{memory}");
 
-    let chunks = run(&mut server, "soul chunks minecraft:overworld", "Top");
+    let chunks = run(&mut server, "hyb chunks minecraft:overworld", "Top");
     assert!(chunks.contains("Top chunks in overworld"), "{chunks}");
     let entities = run(
         &mut server,
-        "soul entities minecraft:overworld minecraft:zombie",
+        "hyb entities minecraft:overworld minecraft:zombie",
         "most zombie",
     );
     assert!(entities.contains("Entities in overworld: "), "{entities}");
@@ -106,15 +106,15 @@ fn hybrid_commands_answer() {
         "profile = \"vanilla\"\n[performance.threads]\ncompute = 3\n[performance.survival]\ntime-sync-interval = 40\n",
     )
     .unwrap();
-    let reload = run(&mut server, "soul reload config", "Reloaded");
+    let reload = run(&mut server, "hyb reload config", "Reloaded");
     assert!(reload.contains("Reloaded hybrid.toml"), "{reload}");
     assert!(reload.contains("Apply after a restart:"), "{reload}");
     assert!(reload.contains("performance.threads.compute"), "{reload}");
 
-    let debug = run(&mut server, "soul debug nobody", "");
+    let debug = run(&mut server, "hyb debug nobody", "");
     assert!(!debug.contains("Debug of"), "{debug}");
 
-    let profile = run(&mut server, "soul profile 1", "Report");
+    let profile = run(&mut server, "hyb profile 1", "Report");
     assert!(profile.contains("Profiling for 1 s"), "{profile}");
     assert!(profile.contains("Profile of "), "{profile}");
     let reports: Vec<_> = fs::read_dir(dir.join("profiles"))
@@ -293,11 +293,11 @@ fn schedule_commands_change_the_file_and_answer() {
     let toml = "# my comment\nprofile = \"vanilla\"\n";
     let (dir, mut server) = start("schedule", toml);
     step(&mut server);
-    let empty = run(&mut server, "soul schedule", "scheduled");
+    let empty = run(&mut server, "hyb schedule", "scheduled");
     assert!(empty.contains("No tasks are scheduled"), "{empty}");
     let added = run(
         &mut server,
-        "soul schedule add hello announce \"every 30m\" &6Hi",
+        "hyb schedule add hello announce \"every 30m\" &6Hi",
         "Next",
     );
     assert!(
@@ -311,48 +311,48 @@ fn schedule_commands_change_the_file_and_answer() {
     );
     let bad = run(
         &mut server,
-        "soul schedule add x backup daily 25:00",
+        "hyb schedule add x backup daily 25:00",
         "Invalid",
     );
     assert!(bad.contains("no time of day"), "{bad}");
     let twice = run(
         &mut server,
-        "soul schedule add hello backup daily 04:00",
+        "hyb schedule add hello backup daily 04:00",
         "exists",
     );
     assert!(twice.contains("A task hello exists already"), "{twice}");
-    let list = run(&mut server, "soul schedule list", "hello");
+    let list = run(&mut server, "hyb schedule list", "hello");
     assert!(list.contains("hello · announce · every 30m"), "{list}");
     assert!(list.contains("[run] [skip] [pause] [remove]"), "{list}");
-    let skip = run(&mut server, "soul schedule skip hello", "skipped");
+    let skip = run(&mut server, "hyb schedule skip hello", "skipped");
     assert!(skip.contains("The next run of hello is skipped"), "{skip}");
-    let paused = run(&mut server, "soul schedule pause hello", "Paused");
+    let paused = run(&mut server, "hyb schedule pause hello", "Paused");
     assert!(paused.contains("Paused hello"), "{paused}");
     assert!(
         fs::read_to_string(dir.join(HYBRID_FILE))
             .unwrap()
             .contains("paused = true")
     );
-    let resumed = run(&mut server, "soul schedule resume hello", "Resumed");
+    let resumed = run(&mut server, "hyb schedule resume hello", "Resumed");
     assert!(resumed.contains("Resumed hello"), "{resumed}");
-    let ran = run(&mut server, "soul schedule run hello", "Ran");
+    let ran = run(&mut server, "hyb schedule run hello", "Ran");
     assert!(ran.contains("Ran hello"), "{ran}");
     let (tx, rx) = mpsc::channel();
     server.handle().run_global(move |s| {
         let _ = tx.send(crate::commands::console_suggestions(
             &s.global().parts(),
             &**s.frame(),
-            "soul schedule run ",
+            "hyb schedule run ",
         ));
     });
     step(&mut server);
     let (_, names) = rx.recv_timeout(Duration::from_secs(5)).expect("an answer");
     assert_eq!(names, ["hello"]);
-    let removed = run(&mut server, "soul schedule remove hello", "Removed");
+    let removed = run(&mut server, "hyb schedule remove hello", "Removed");
     assert!(removed.contains("Removed the task hello"), "{removed}");
     let file = fs::read_to_string(dir.join(HYBRID_FILE)).unwrap();
     assert!(file.starts_with(toml) && !file.contains("hello"), "{file}");
-    let unknown = run(&mut server, "soul schedule run nope", "There is");
+    let unknown = run(&mut server, "hyb schedule run nope", "There is");
     assert!(
         unknown.contains("There is no scheduled task nope"),
         "{unknown}"

@@ -2,7 +2,7 @@
  * function of every interface the host offers and checks the rules no type expresses.
  *
  * Build it next to hybrid.h and cases.h (generated from the ABI definition):
- *     cc -std=c11 -shared -fPIC -pthread -I<include> -DSOUL_TARGET='"<target triple>"' \
+ *     cc -std=c11 -shared -fPIC -pthread -I<include> -DHYBRID_TARGET='"<target triple>"' \
  *         -o libhybrid_host_conformance.so conformance.c
  * and load it as a plugin. HYBRID_TARGET is the host's target triple (hosts that check it).
  *

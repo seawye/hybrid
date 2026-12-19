@@ -44,7 +44,7 @@ fn the_host_passes_the_conformance_plugin() {
             "-std=c11", "-Wall", "-Wextra", "-Werror", "-O1", "-shared", "-fPIC", "-pthread", "-I",
         ])
         .arg(abi().join("include"))
-        .arg(format!("-DSOUL_TARGET=\"{}\"", loader::TARGET))
+        .arg(format!("-DHYBRID_TARGET=\"{}\"", loader::TARGET))
         .arg("-o")
         .arg(&library)
         .arg(abi().join("conformance/conformance.c"))

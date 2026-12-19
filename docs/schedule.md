@@ -2,7 +2,7 @@
 
 Hybrid runs restarts, backups, announcements and console commands at fixed times by itself,
 without cron and without a plugin. The tasks live in `hybrid.toml` under `[schedule]`; the
-command `/hybrid schedule` (`/soul schedule`) lists them with their next runs and adds,
+command `/hybrid schedule` (`/hyb schedule`) lists them with their next runs and adds,
 removes, pauses, skips or runs them.
 
 ## Configuration
@@ -102,8 +102,8 @@ All need permission level 4 by default; each action has its own permission node.
 | Command | Permission | |
 |---|---|---|
 | `/hybrid schedule [list [<page>]]` | `hybrid.command.schedule` | The time zone and every task with its type, time and next run (relative, the full date on hover); paused and skipped tasks are marked. Buttons run (`[skip]`, `[pause]`/`[resume]`) or fill in (`[run]`, `[remove]`) the actions. |
-| `/hybrid schedule add <name> restart\|backup <when>` | `hybrid.command.schedule.add` | Adds a restart or backup task, e.g. `/soul schedule add nightly restart daily 04:00`. |
-| `/hybrid schedule add <name> announce\|command "<when>" <text>` | `hybrid.command.schedule.add` | Adds an announcement or command task; the time in quotes, e.g. `/soul schedule add vote announce "every 30m" &6Vote for us!`. |
+| `/hybrid schedule add <name> restart\|backup <when>` | `hybrid.command.schedule.add` | Adds a restart or backup task, e.g. `/hyb schedule add nightly restart daily 04:00`. |
+| `/hybrid schedule add <name> announce\|command "<when>" <text>` | `hybrid.command.schedule.add` | Adds an announcement or command task; the time in quotes, e.g. `/hyb schedule add vote announce "every 30m" &6Vote for us!`. |
 | `/hybrid schedule remove <task>` | `hybrid.command.schedule.remove` | Removes the task (and cancels its running restart countdown). |
 | `/hybrid schedule run <task>` | `hybrid.command.schedule.run` | Runs the task now (a restart: its full countdown); its times stay. |
 | `/hybrid schedule skip <task>` | `hybrid.command.schedule.skip` | Skips the task's next run; again: no longer. During a restart countdown of the task: cancels it. |

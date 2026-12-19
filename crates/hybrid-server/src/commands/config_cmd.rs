@@ -764,11 +764,11 @@ mod tests {
     /// The suggestions for `typed` from `candidates`, as the client gets them.
     fn complete(candidates: &[String], typed: &str) -> Vec<String> {
         let input = format!("hybrid config get {typed}");
-        let mut builder = SuggestionsBuilder::new(&input, 21);
+        let mut builder = SuggestionsBuilder::new(&input, 18);
         suggest_keys(&mut builder, candidates);
         let suggestions = builder.build();
         if !suggestions.texts().is_empty() {
-            assert_eq!(suggestions.to_packet(0, &input, usize::MAX).start, 21);
+            assert_eq!(suggestions.to_packet(0, &input, usize::MAX).start, 18);
         }
         suggestions
             .texts()
