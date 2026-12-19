@@ -24,6 +24,10 @@ use crate::{GlobalWorlds, Inner, Plugin, SendPtr, Shared};
 
 /// A stop-the-world task slower than this is logged as a warning.
 const SLOW_EXCLUSIVE: Duration = Duration::from_millis(50);
+/// Time budget for draining queued stop-the-world exclusive tasks in a single tick.
+/// At least one due task always runs; remaining due tasks yield to the next tick so worlds
+/// and chunk/network processing do not stall for seconds when many plugins fire startup tasks.
+const EXCLUSIVE_TICK_BUDGET: Duration = Duration::from_millis(25);
 /// After a plugin's slow stop-the-world task is logged, its further ones are counted for this
 /// long and logged as one line (#763).
 const SLOW_REPORT: Duration = Duration::from_secs(30);
@@ -442,7 +446,18 @@ impl Tasks {
         self.report_slow(false);
         let mut lent = false;
         let sequential = worlds.is_sequential();
-        for task in self.take_due(Queue::Exclusive, tick) {
+        let exclusive_start = hybrid_platform::time::now();
+        let mut ran_any = false;
+        let mut due = self.take_due(Queue::Exclusive, tick).into_iter();
+        while let Some(task) = due.next() {
+            if ran_any && exclusive_start.elapsed() >= EXCLUSIVE_TICK_BUDGET {
+                let next_tick = tick.saturating_add(1);
+                self.push(Queue::Exclusive, next_tick, task);
+                for rest in due {
+                    self.push(Queue::Exclusive, next_tick, rest);
+                }
+                break;
+            }
             let ran = match inner.plugin(task.plugin) {
                 Some(plugin) => {
                     if !lent {
@@ -457,6 +472,7 @@ impl Tasks {
                 }
                 None => status::NOT_FOUND,
             };
+            ran_any = true;
             self.finish(inner, task, Queue::Exclusive, tick, ran);
         }
     }
