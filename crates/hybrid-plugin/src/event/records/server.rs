@@ -503,3 +503,70 @@ impl<'a> ReloadEvent<'a> {
         self.raw.cause
     }
 }
+
+///  `PAPER_COMMAND_REGISTERED`. Since 1.35.
+///
+/// The record of [`PaperCommandRegistered`](super::super::PaperCommandRegistered).
+#[derive(Debug)]
+pub struct CommandRegisteredEvent<'a> {
+    raw: &'a mut abi::events::CommandRegisteredEvent,
+    lent: crate::event::Lent,
+}
+
+impl<'a> Event<'a> for CommandRegisteredEvent<'a> {
+    type Raw = abi::events::CommandRegisteredEvent;
+
+    fn wrap(raw: &'a mut abi::events::CommandRegisteredEvent, lent: crate::event::Lent) -> Self {
+        Self { raw, lent }
+    }
+
+    fn header(&self) -> &abi::EventHeader {
+        &self.raw.header
+    }
+
+    fn header_mut(&mut self) -> &mut abi::EventHeader {
+        &mut self.raw.header
+    }
+}
+
+impl<'a> CommandRegisteredEvent<'a> {
+    /// The record as the ABI passes it.
+    pub fn raw(&self) -> &abi::events::CommandRegisteredEvent {
+        self.raw
+    }
+
+    ///  The command name.
+    pub fn command(&self) -> &'a str {
+        self.lent.str(self.raw.command)
+    }
+
+    ///  The registered command label.
+    pub fn label(&self) -> &'a str {
+        self.lent.str(self.raw.label)
+    }
+
+    ///  The command's aliases.
+    pub fn aliases(&self) -> Vec<&'a str> {
+        self.lent.strs(self.raw.aliases)
+    }
+
+    ///  The Brigadier root literal name or node payload.
+    pub fn literal(&self) -> &'a str {
+        self.lent.str(self.raw.literal)
+    }
+
+    ///  Replaces the Brigadier root literal or node JSON payload.
+    pub fn set_literal(&mut self, text: &crate::Text) {
+        self.lent.set_text(self.raw.literal_out, text);
+    }
+
+    ///  Serialized Brigadier node and argument descriptor JSON.
+    pub fn brigadier_json(&self) -> &'a str {
+        self.lent.str(self.raw.brigadier_json)
+    }
+
+    ///  Non-zero when raw arguments are used.
+    pub fn raw_args(&self) -> bool {
+        self.raw.raw_args != 0
+    }
+}
