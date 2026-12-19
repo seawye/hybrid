@@ -1482,16 +1482,23 @@ impl Hooks<'_> {
     }
 }
 
-macro_rules! debug_fields {
-    ($ty:ty, $name:literal, $($field:ident : $value:expr),+ $(,)?) => {
-        impl std::fmt::Debug for $ty {
-            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.debug_struct($name)$(.field(stringify!($field), &$value))+ .finish_non_exhaustive()
-            }
-        }
-    };
+impl std::fmt::Debug for Services {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Services").field("dir", &self.dir).field("level_name", &self.level_name).finish_non_exhaustive()
+    }
 }
-debug_fields!(Services, "Services", dir: self.dir, level_name: self.level_name);
-debug_fields!(LevelView<'_>, "LevelView", world: self.id);
-debug_fields!(PluginWorld<'_>, "PluginWorld", world: self.0.id());
-debug_fields!(Hooks<'_>, "Hooks", world: self.world);
+impl std::fmt::Debug for LevelView<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LevelView").field("world", &self.id).finish_non_exhaustive()
+    }
+}
+impl std::fmt::Debug for PluginWorld<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PluginWorld").field("world", &self.0.id()).finish_non_exhaustive()
+    }
+}
+impl std::fmt::Debug for Hooks<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Hooks").field("world", &self.world).finish_non_exhaustive()
+    }
+}
