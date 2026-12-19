@@ -1,9 +1,11 @@
 //! The plugins' command trees ([`hybrid_plugin_host::CommandTree`]) in the server's
 //! Brigadier tree.
 
+use std::borrow::Cow;
+
 use hybrid_abi::commands::arg;
 use hybrid_command::{ArgumentType, Builder, Dispatcher, StringKind, argument, literal};
-use hybrid_plugin_host::{CommandNode, CommandTree};
+use hybrid_plugin_host::{CommandNode, CommandTree, PluginHost};
 
 /// Adds the plugins' trees to `dispatcher`; `key` maps a plugin command key to the
 /// dispatcher's. A plugin's top-level name replaces a built-in command of that name (renamed to
@@ -29,6 +31,119 @@ pub fn register<C: Copy>(
         }
         dispatcher.register(build(&tree.root, &key));
     }
+}
+
+/// Fires `PAPER_COMMAND_REGISTERED` for each tree when plugins listen, returning the
+/// surviving trees with any valid mutated root literal applied. Callers may run this outside
+/// command-tree locks before calling [`register`].
+pub fn prepare_with_host<'a>(trees: &'a [CommandTree], host: &PluginHost) -> Cow<'a, [CommandTree]> {
+    if !host.wants(hybrid_abi::events::event::PAPER_COMMAND_REGISTERED) {
+        return Cow::Borrowed(trees);
+    }
+    let mut out = Vec::with_capacity(trees.len());
+    for tree in trees {
+        let label = tree.root.name.as_str();
+        let command = label.split_once(':').map_or(label, |(_, cmd)| cmd);
+        let raw_args = is_raw_args(&tree.root);
+        let brigadier_json = node_json(&tree.root).to_string();
+        match host.command_registered(command, label, &[], label, &brigadier_json, raw_args) {
+            Some(Err(())) => continue,
+            Some(Ok(Some(new_literal))) => {
+                let trimmed = new_literal.trim();
+                if !trimmed.is_empty() && trimmed.len() <= 64 && !trimmed.contains(' ') {
+                    let mut renamed = tree.clone();
+                    renamed.root.name = trimmed.to_owned();
+                    out.push(renamed);
+                } else {
+                    out.push(tree.clone());
+                }
+            }
+            None | Some(Ok(None)) => out.push(tree.clone()),
+        }
+    }
+    Cow::Owned(out)
+}
+
+/// As [`register`], firing `PAPER_COMMAND_REGISTERED` through `host` when plugins listen.
+/// Cancelled commands are omitted from the tree; a valid mutated `literal` renames the root
+/// literal before registration.
+pub fn register_with_host<C: Copy>(
+    dispatcher: &mut Dispatcher<C>,
+    trees: &[CommandTree],
+    host: &PluginHost,
+    key: impl Fn(u32) -> C,
+) {
+    let prepared = prepare_with_host(trees, host);
+    register(dispatcher, &prepared, key);
+}
+
+fn is_raw_args(root: &CommandNode) -> bool {
+    root.children.len() == 1
+        && root.children[0].argument == Some(arg::GREEDY_STRING)
+        && root.children[0].name == "args"
+        && root.children[0].children.is_empty()
+}
+
+fn arg_type_name(kind: u32) -> &'static str {
+    match kind {
+        arg::BOOL => "brigadier:bool",
+        arg::INTEGER => "brigadier:integer",
+        arg::LONG => "brigadier:long",
+        arg::FLOAT => "brigadier:float",
+        arg::DOUBLE => "brigadier:double",
+        arg::WORD => "brigadier:word",
+        arg::STRING => "brigadier:string",
+        arg::PLAYER => "minecraft:player",
+        arg::PLAYERS => "minecraft:players",
+        arg::BLOCK_POS => "minecraft:block_pos",
+        arg::ENTITY => "minecraft:entity",
+        arg::ENTITIES => "minecraft:entities",
+        arg::VEC3 => "minecraft:vec3",
+        arg::ROTATION => "minecraft:rotation",
+        arg::IDENTIFIER => "minecraft:resource_location",
+        arg::BLOCK_STATE => "minecraft:block_state",
+        arg::ITEM_STACK => "minecraft:item_stack",
+        arg::COMPONENT => "minecraft:component",
+        arg::NBT_COMPOUND => "minecraft:nbt_compound_tag",
+        arg::GAME_MODE => "minecraft:gamemode",
+        arg::TIME => "minecraft:time",
+        arg::UUID => "minecraft:uuid",
+        _ => "brigadier:greedy_string",
+    }
+}
+
+fn node_json(node: &CommandNode) -> serde_json::Value {
+    let mut map = serde_json::Map::new();
+    map.insert("name".into(), serde_json::Value::from(node.name.as_str()));
+    if let Some(kind) = node.argument {
+        map.insert(
+            "argument".into(),
+            serde_json::Value::from(arg_type_name(kind)),
+        );
+    }
+    if let Some(min) = node.min {
+        map.insert("min".into(), serde_json::Value::from(min));
+    }
+    if let Some(max) = node.max {
+        map.insert("max".into(), serde_json::Value::from(max));
+    }
+    map.insert("level".into(), serde_json::Value::from(node.level));
+    if let Some(permission) = &node.permission {
+        map.insert(
+            "permission".into(),
+            serde_json::Value::from(permission.as_str()),
+        );
+    }
+    map.insert(
+        "executes".into(),
+        serde_json::Value::from(node.executes.is_some()),
+    );
+    if let Some(suggests) = &node.suggests {
+        map.insert("suggests".into(), serde_json::Value::from(suggests.as_str()));
+    }
+    let children: Vec<serde_json::Value> = node.children.iter().map(node_json).collect();
+    map.insert("children".into(), serde_json::Value::Array(children));
+    serde_json::Value::Object(map)
 }
 
 fn leak(s: &str) -> &'static str {
@@ -213,5 +328,77 @@ mod tests {
                 .ok(),
             Some(99)
         );
+    }
+
+    #[test]
+    fn prepare_with_host_keeps_trees_without_listeners_and_builds_json() {
+        let t = tree("custom", 3, true);
+        let prepared = prepare_with_host(std::slice::from_ref(&t), &PluginHost::empty());
+        assert!(matches!(prepared, Cow::Borrowed(_)));
+        assert_eq!(prepared.len(), 1);
+        assert_eq!(prepared[0].root.name, "custom");
+        assert!(!is_raw_args(&t.root));
+
+        let raw = CommandNode {
+            name: "legacy".into(),
+            argument: None,
+            min: None,
+            max: None,
+            level: 0,
+            permission: None,
+            executes: None,
+            suggests: None,
+            children: vec![CommandNode {
+                name: "args".into(),
+                argument: Some(arg::GREEDY_STRING),
+                min: None,
+                max: None,
+                level: 0,
+                permission: None,
+                executes: Some(1),
+                suggests: None,
+                children: Vec::new(),
+            }],
+        };
+        assert!(is_raw_args(&raw));
+        let json = node_json(&raw);
+        let root_obj = json.as_object().expect("root object");
+        assert_eq!(json["name"], "legacy");
+        assert!(!root_obj.contains_key("argument"));
+        assert!(!root_obj.contains_key("min"));
+        assert!(!root_obj.contains_key("max"));
+        assert!(!root_obj.contains_key("permission"));
+        assert!(!root_obj.contains_key("suggests"));
+
+        let child_obj = json["children"][0].as_object().expect("child object");
+        assert_eq!(child_obj["name"], "args");
+        assert_eq!(child_obj["argument"], "brigadier:greedy_string");
+        assert_eq!(child_obj["executes"], true);
+        assert!(!child_obj.contains_key("min"));
+        assert!(!child_obj.contains_key("max"));
+
+        let bounded = CommandNode {
+            name: "count".into(),
+            argument: Some(arg::INTEGER),
+            min: Some(1.0),
+            max: Some(64.0),
+            level: 2,
+            permission: Some("perm.count".into()),
+            executes: Some(7),
+            suggests: Some("plugin:nums".into()),
+            children: Vec::new(),
+        };
+        let bjson = node_json(&bounded);
+        assert_eq!(bjson["argument"], "brigadier:integer");
+        assert_eq!(bjson["min"], 1.0);
+        assert_eq!(bjson["max"], 64.0);
+        assert_eq!(bjson["permission"], "perm.count");
+        assert_eq!(bjson["suggests"], "plugin:nums");
+        assert_eq!(arg_type_name(arg::BOOL), "brigadier:bool");
+        assert_eq!(arg_type_name(arg::FLOAT), "brigadier:float");
+        assert_eq!(arg_type_name(arg::DOUBLE), "brigadier:double");
+        assert_eq!(arg_type_name(arg::WORD), "brigadier:word");
+        assert_eq!(arg_type_name(arg::STRING), "brigadier:string");
+        assert_eq!(arg_type_name(arg::PLAYER), "minecraft:player");
     }
 }

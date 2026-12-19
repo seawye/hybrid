@@ -172,12 +172,12 @@ rules! {
             extra_data: ExtraData = "extra-data", Setting, restart = true,
                 vanilla = ExtraData::Hybrid, balanced = ExtraData::Paper,
                 spigot = ExtraData::Spigot;
-            /// Format of the chunk, entity and POI files of new worlds: `"hybrid"`, the own
-            /// format (about 1.75 × smaller than Anvil, loads and saves several times faster,
-            /// `hybrid export` writes a Vanilla copy), or `"anvil"`, Vanilla's region files.
+            /// Format of the chunk, entity and POI files of new worlds: `"anvil"`, Vanilla's region
+            /// files (`.mca`, compatible with Paper/Spigot tools and region readers such as Chunky),
+            /// or `"hybrid"`, the own format (`.vwr`; `hybrid export` writes a Vanilla copy).
             /// An existing world keeps its format unless `convert-world` is set.
             world_format: WorldFormat = "world-format", Setting, restart = true,
-                vanilla = WorldFormat::Hybrid;
+                vanilla = WorldFormat::Anvil;
             /// Converts an existing world into `world-format` at startup, before it loads.
             /// The new files are read back and compared before the old ones are removed; if
             /// that fails, the world stays as it is and the server starts with it.

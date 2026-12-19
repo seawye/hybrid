@@ -153,6 +153,13 @@ fn flower_pot_use_item_on(
     if potted_content(state.block()).is_some() {
         return ItemInteraction::Done(Interaction::Consume);
     }
+    if let Some(hooks) = level.hooks().cloned() {
+        let player = level.entities.store.get(ctx.player).map_or(0, |e| e.uuid());
+        let world = crate::hooks::HookWorld::of(level);
+        if !hooks.flower_pot_manipulate(world, player, pos, stack, true) {
+            return ItemInteraction::Done(Interaction::Consume);
+        }
+    }
     level.set_block_and_update(pos, pot.default_state());
     level.game_event_at(Some(ctx.player), events().block_change, pos);
     level.award_stat(ctx.player, Stat::custom_named("minecraft:pot_flower"), 1);
@@ -173,8 +180,20 @@ fn flower_pot_use_without_item(
         return Interaction::Consume;
     };
     let item = content.info().item;
-    if item != u16::MAX {
-        level.give_to_player(ctx.player, ItemStack::new(item, 1));
+    let stack = if item != u16::MAX {
+        ItemStack::new(item, 1)
+    } else {
+        ItemStack::EMPTY
+    };
+    if let Some(hooks) = level.hooks().cloned() {
+        let player = level.entities.store.get(ctx.player).map_or(0, |e| e.uuid());
+        let world = crate::hooks::HookWorld::of(level);
+        if !hooks.flower_pot_manipulate(world, player, pos, &stack, false) {
+            return Interaction::Consume;
+        }
+    }
+    if !stack.is_empty() {
+        level.give_to_player(ctx.player, stack);
     }
     level.set_block_and_update(pos, ids::FLOWER_POT.default_state());
     level.game_event_at(Some(ctx.player), events().block_change, pos);
@@ -542,4 +561,116 @@ fn statue_use_item_on(
     level.set_block_and_update(pos, next);
     level.game_event_at(Some(ctx.player), events().block_change, pos);
     ItemInteraction::Done(Interaction::Success)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+    use crate::hooks::{GameHooks, HookWorld};
+
+    struct PotHooks {
+        allow: AtomicBool,
+        calls: Mutex<Vec<(u128, BlockPos, String, bool)>>,
+    }
+
+    impl GameHooks for PotHooks {
+        fn flower_pot_manipulate(
+            &self,
+            _world: HookWorld<'_>,
+            player: u128,
+            pos: BlockPos,
+            item: &ItemStack,
+            placing: bool,
+        ) -> bool {
+            self.calls.lock().unwrap().push((
+                player,
+                pos,
+                crate::hooks::item_snbt(item),
+                placing,
+            ));
+            self.allow.load(Ordering::Relaxed)
+        }
+    }
+
+    #[test]
+    fn flower_pot_manipulate_places_takes_and_honors_cancel() {
+        let mut level = crate::level::tests::flat_level();
+        let hooks = Arc::new(PotHooks {
+            allow: AtomicBool::new(false),
+            calls: Mutex::new(Vec::new()),
+        });
+        level.set_hooks(hooks.clone());
+        let network_ids = Arc::clone(level.network_ids_arc());
+        let uuid = 0xBEEF_u128;
+        let player = level.entities.spawn_player(
+            &network_ids,
+            uuid,
+            Vec3::new(0.0, -60.0, 0.0),
+            hybrid_world::entity::Rotation::default(),
+            crate::player::PlayerData::placeholder(),
+        );
+        let pos = BlockPos::new(2, -60, 2);
+        assert!(level.set_block(pos, ids::FLOWER_POT.default_state(), update::ALL));
+        let ctx = UseContext {
+            player,
+            may_build: true,
+            yaw: 0.0,
+            face: Direction::Up,
+            hit: Vec3::new(2.5, -59.6, 2.5),
+            infinite: false,
+            can_eat: false,
+            game_master: false,
+            main_hand: true,
+            off_hand_item: u16::MAX,
+            respawn_here: None,
+        };
+        let dandelion = hybrid_data::registry::ITEM
+            .id("minecraft:dandelion")
+            .expect("dandelion item");
+        let potted = BlockId::by_name("minecraft:potted_dandelion").expect("potted_dandelion");
+        let mut stack = ItemStack::new(dandelion, 1);
+
+        // Cancelled place leaves pot empty and keeps stack intact.
+        assert_eq!(
+            flower_pot_use_item_on(&mut level, level.block(pos), pos, &ctx, &mut stack),
+            ItemInteraction::Done(Interaction::Consume)
+        );
+        assert_eq!(level.block(pos), ids::FLOWER_POT.default_state());
+        assert_eq!(stack.count, 1);
+
+        // Allowed place pots the dandelion and consumes the item.
+        hooks.allow.store(true, Ordering::Relaxed);
+        assert_eq!(
+            flower_pot_use_item_on(&mut level, level.block(pos), pos, &ctx, &mut stack),
+            ItemInteraction::Done(Interaction::Success)
+        );
+        assert_eq!(level.block(pos), potted.default_state());
+        assert_eq!(stack.count, 0);
+
+        // Cancelled take keeps the potted dandelion.
+        hooks.allow.store(false, Ordering::Relaxed);
+        assert_eq!(
+            flower_pot_use_without_item(&mut level, level.block(pos), pos, &ctx),
+            Interaction::Consume
+        );
+        assert_eq!(level.block(pos), potted.default_state());
+
+        // Allowed take clears the pot back to empty.
+        hooks.allow.store(true, Ordering::Relaxed);
+        assert_eq!(
+            flower_pot_use_without_item(&mut level, level.block(pos), pos, &ctx),
+            Interaction::Success
+        );
+        assert_eq!(level.block(pos), ids::FLOWER_POT.default_state());
+
+        let calls = hooks.calls.lock().unwrap();
+        assert_eq!(calls.len(), 4);
+        assert_eq!((calls[0].0, calls[0].1, calls[0].3), (uuid, pos, true));
+        assert!(calls[0].2.contains("dandelion"));
+        assert_eq!((calls[2].0, calls[2].1, calls[2].3), (uuid, pos, false));
+        assert!(calls[2].2.contains("dandelion"));
+    }
 }

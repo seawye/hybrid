@@ -80,7 +80,10 @@ pub use scheduler::{ChunkRequest, ChunkRequestDone};
 use serial_lock::SerialLock;
 pub use server::ServerHost;
 pub use settings::{Game, ServerJar, Settings};
-pub use snapshot::{GlobalSnapshot, GlobalWrite, Snapshot, SnapshotPlayer, SnapshotWorld, TextBuf};
+pub use snapshot::{
+    GlobalSnapshot, GlobalWrite, Snapshot, SnapshotPlayer, SnapshotPlayerState, SnapshotWorld,
+    TextBuf,
+};
 
 /// Work for a world's owner ([`ServerHost::run_on_world`]).
 pub type WorldTask = Box<dyn FnOnce(&mut dyn crate::api::World) + Send>;
@@ -93,6 +96,11 @@ pub trait GlobalWorlds {
     /// that may use them and outside of every plugin call, so an owner that is in a plugin call
     /// finishes it first. The server gets the worlds back when it drops this value.
     fn lend(&mut self);
+    /// Whether worlds tick sequentially on the main thread so [`GlobalWorlds::lend`] pauses no
+    /// separate world threads.
+    fn is_sequential(&self) -> bool {
+        false
+    }
     /// End exactly one cross-world session and release its owner.
     fn close_remote(&mut self, _player: u128, _session: u64) -> bool {
         false
@@ -161,6 +169,10 @@ pub struct NoWorlds;
 
 impl GlobalWorlds for NoWorlds {
     fn lend(&mut self) {}
+
+    fn is_sequential(&self) -> bool {
+        true
+    }
 
     fn with_world(
         &mut self,

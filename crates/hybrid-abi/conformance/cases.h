@@ -212,6 +212,7 @@ static void conf_push_MerchantOffer(void *state, const HybridMerchantOffer *item
 static void conf_push_ObjectiveInfo(void *state, const HybridObjectiveInfo *item) { conf_pushed(state, item); }
 static void conf_push_PathPoint(void *state, const HybridPathPoint *item) { conf_pushed(state, item); }
 static void conf_push_PlayerPosition(void *state, const HybridPlayerPosition *item) { conf_pushed(state, item); }
+static void conf_push_PlayerSnapshot(void *state, const HybridPlayerSnapshot *item) { conf_pushed(state, item); }
 static void conf_push_PluginEntry(void *state, const HybridPluginEntry *item) { conf_pushed(state, item); }
 static void conf_push_PoiHit(void *state, const HybridPoiHit *item) { conf_pushed(state, item); }
 static void conf_push_RaidInfo(void *state, const HybridRaidInfo *item) { conf_pushed(state, item); }
@@ -2073,6 +2074,23 @@ static HybridStatus conf_call_Players_hidden_by_default(ConfCall *c, const void 
     HybridListSink_Uuid sink = {(uint32_t)sizeof sink, c, conf_push_Uuid};
     const HybridListSink_Uuid *out = &sink;
     return conf_done(c, t->hidden_by_default(c->plugin, out));
+}
+
+static HybridStatus conf_call_Players_snapshot(ConfCall *c, const void *table) {
+    const HybridPlayers *t = (const HybridPlayers *)table;
+    HybridUuid a1;
+    a1 = conf_uuid(c);
+    struct { HybridPlayerSnapshot v; uint8_t canary[CONF_CANARY]; } o;
+    HybridPlayerSnapshot *out = &o.v;
+    conf_out(c, out, sizeof o.v, o.canary, CONF_OUT_SIZED);
+    return conf_done(c, t->snapshot(c->plugin, a1, out));
+}
+
+static HybridStatus conf_call_Players_snapshots(ConfCall *c, const void *table) {
+    const HybridPlayers *t = (const HybridPlayers *)table;
+    HybridListSink_PlayerSnapshot sink = {(uint32_t)sizeof sink, c, conf_push_PlayerSnapshot};
+    const HybridListSink_PlayerSnapshot *out = &sink;
+    return conf_done(c, t->snapshots(c->plugin, out));
 }
 
 static HybridStatus conf_call_Scoreboard_objective_add(ConfCall *c, const void *table) {
@@ -6994,7 +7012,7 @@ static const ConfInterface conf_interfaces[CONF_INTERFACES] = {
     {"hybrid.trim", HYBRID_TRIM_MAJOR, HYBRID_TRIM_MINOR, sizeof(HybridTrim), CONF_TIER_EXTENSION},
 };
 
-#define CONF_FUNCTIONS 556
+#define CONF_FUNCTIONS 558
 static const ConfFunction conf_functions[CONF_FUNCTIONS] = {
     {0, "data_dir", offsetof(HybridLifecycle, data_dir), CONF_TIER_CORE, CONF_OWNER_HOST, CONF_F_STR_OUT, conf_call_Lifecycle_data_dir},
     {0, "plugins", offsetof(HybridLifecycle, plugins), CONF_TIER_CORE, CONF_OWNER_HOST, CONF_F_LIST_OUT, conf_call_Lifecycle_plugins},
@@ -7102,6 +7120,8 @@ static const ConfFunction conf_functions[CONF_FUNCTIONS] = {
     {4, "spectator_target", offsetof(HybridPlayers, spectator_target), CONF_TIER_CORE, CONF_OWNER_READ, CONF_F_CTX, conf_call_Players_spectator_target},
     {4, "move_now", offsetof(HybridPlayers, move_now), CONF_TIER_CORE, CONF_OWNER_HOST, CONF_F_CTX, conf_call_Players_move_now},
     {4, "hidden_by_default", offsetof(HybridPlayers, hidden_by_default), CONF_TIER_CORE, CONF_OWNER_GLOBAL, CONF_F_LIST_OUT, conf_call_Players_hidden_by_default},
+    {4, "snapshot", offsetof(HybridPlayers, snapshot), CONF_TIER_CORE, CONF_OWNER_GLOBAL, 0, conf_call_Players_snapshot},
+    {4, "snapshots", offsetof(HybridPlayers, snapshots), CONF_TIER_CORE, CONF_OWNER_GLOBAL, CONF_F_LIST_OUT, conf_call_Players_snapshots},
     {5, "objective_add", offsetof(HybridScoreboard, objective_add), CONF_TIER_COMMON, CONF_OWNER_GLOBAL, CONF_F_STR_IN, conf_call_Scoreboard_objective_add},
     {5, "objective_remove", offsetof(HybridScoreboard, objective_remove), CONF_TIER_COMMON, CONF_OWNER_GLOBAL, CONF_F_STR_IN, conf_call_Scoreboard_objective_remove},
     {5, "objective_display", offsetof(HybridScoreboard, objective_display), CONF_TIER_COMMON, CONF_OWNER_GLOBAL, CONF_F_STR_IN, conf_call_Scoreboard_objective_display},

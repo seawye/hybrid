@@ -82,6 +82,9 @@ typedef struct HybridItemFrameChangeEvent HybridItemFrameChangeEvent;
 typedef struct HybridCookieEvent HybridCookieEvent;
 typedef struct HybridPermissionsEvent HybridPermissionsEvent;
 typedef struct HybridPickItemEvent HybridPickItemEvent;
+typedef struct HybridSuggestionEntry HybridSuggestionEntry;
+typedef struct HybridAsyncPlayerSendSuggestionsEvent HybridAsyncPlayerSendSuggestionsEvent;
+typedef struct HybridPlayerFlowerPotManipulateEvent HybridPlayerFlowerPotManipulateEvent;
 typedef struct HybridEntityDamageEvent HybridEntityDamageEvent;
 typedef struct HybridEntityDeathEvent HybridEntityDeathEvent;
 typedef struct HybridEntitySpawnEvent HybridEntitySpawnEvent;
@@ -225,6 +228,7 @@ typedef struct HybridServerListPingEvent HybridServerListPingEvent;
 typedef struct HybridTickEvent HybridTickEvent;
 typedef struct HybridPluginStateEvent HybridPluginStateEvent;
 typedef struct HybridReloadEvent HybridReloadEvent;
+typedef struct HybridCommandRegisteredEvent HybridCommandRegisteredEvent;
 typedef struct HybridCommandNode HybridCommandNode;
 typedef struct HybridCommandSpec HybridCommandSpec;
 typedef struct HybridSender HybridSender;
@@ -247,6 +251,7 @@ typedef struct HybridResourcePackSpec HybridResourcePackSpec;
 typedef struct HybridPlayTimes HybridPlayTimes;
 typedef struct HybridPlayerPosition HybridPlayerPosition;
 typedef struct HybridKnownPlayer HybridKnownPlayer;
+typedef struct HybridPlayerSnapshot HybridPlayerSnapshot;
 typedef struct HybridTeamInfo HybridTeamInfo;
 typedef struct HybridObjectiveInfo HybridObjectiveInfo;
 typedef struct HybridScoreInfo HybridScoreInfo;
@@ -491,6 +496,9 @@ typedef struct HybridItems_SlotItem { const HybridSlotItem *ptr; size_t len; } H
 typedef struct HybridItems_Str { const HybridStr *ptr; size_t len; } HybridItems_Str;
 
 /** An array the caller passes. */
+typedef struct HybridItems_SuggestionEntry { const HybridSuggestionEntry *ptr; size_t len; } HybridItems_SuggestionEntry;
+
+/** An array the caller passes. */
 typedef struct HybridItems_Text { const HybridText *ptr; size_t len; } HybridItems_Text;
 
 /** An array the caller passes. */
@@ -606,6 +614,9 @@ typedef struct HybridListSink_PathPoint { uint32_t size; void *state; void (*pus
 
 /** Receives a list one element after another. */
 typedef struct HybridListSink_PlayerPosition { uint32_t size; void *state; void (*push)(void *state, const HybridPlayerPosition *item); } HybridListSink_PlayerPosition;
+
+/** Receives a list one element after another. */
+typedef struct HybridListSink_PlayerSnapshot { uint32_t size; void *state; void (*push)(void *state, const HybridPlayerSnapshot *item); } HybridListSink_PlayerSnapshot;
 
 /** Receives a list one element after another. */
 typedef struct HybridListSink_PluginEntry { uint32_t size; void *state; void (*push)(void *state, const HybridPluginEntry *item); } HybridListSink_PluginEntry;
@@ -2789,6 +2800,85 @@ struct HybridPickItemEvent {
      * infinite materials gets a new one); changeable.
      */
     int32_t source_slot;
+};
+
+/**
+ * One suggestion entry of `AsyncPlayerSendSuggestionsEvent`. Since 1.35.
+ */
+struct HybridSuggestionEntry {
+    /**
+     * The suggestion text.
+     */
+    HybridStr text;
+    /**
+     * Optional tooltip (`tooltip.text` empty when none).
+     */
+    HybridText tooltip;
+};
+
+/**
+ * `PAPER_ASYNC_PLAYER_SEND_SUGGESTIONS`. Since 1.35.
+ */
+struct HybridAsyncPlayerSendSuggestionsEvent {
+    /**
+     * Header; cancellable: no suggestions are sent to the client.
+     */
+    HybridEventHeader header;
+    /**
+     * The player.
+     */
+    HybridUuid player;
+    /**
+     * The command input buffer sent by the client.
+     */
+    HybridStr buffer;
+    /**
+     * Start offset of the Brigadier `StringRange`; changeable.
+     */
+    uint32_t start;
+    /**
+     * Length of the Brigadier `StringRange`; changeable.
+     */
+    uint32_t length;
+    /**
+     * The initial `(text, tooltip)` entries.
+     */
+    HybridItems_SuggestionEntry entries;
+    /**
+     * Replaces the suggestions: a JSON array of strings or of
+     * `{"text": ..., "tooltip": <text component>}`.
+     */
+    const HybridTextOut *suggestions_out;
+};
+
+/**
+ * `PAPER_PLAYER_FLOWER_POT_MANIPULATE`. Since 1.35.
+ */
+struct HybridPlayerFlowerPotManipulateEvent {
+    /**
+     * Header; cancellable: the flower pot and player item stay unchanged.
+     */
+    HybridEventHeader header;
+    /**
+     * The world.
+     */
+    HybridWorldHandle world;
+    /**
+     * The flower pot block position.
+     */
+    HybridBlockPos pos;
+    /**
+     * The player.
+     */
+    HybridUuid player;
+    /**
+     * The item put into or taken out of the pot, as SNBT.
+     */
+    HybridStr item_snbt;
+    /**
+     * Non-zero when placing an item into the pot, zero when taking one out.
+     */
+    HybridBool placing;
 };
 
 /**
@@ -6981,6 +7071,44 @@ struct HybridReloadEvent {
 };
 
 /**
+ * `PAPER_COMMAND_REGISTERED`. Since 1.35.
+ */
+struct HybridCommandRegisteredEvent {
+    /**
+     * Header; cancellable: the command is omitted from the player's command tree.
+     */
+    HybridEventHeader header;
+    /**
+     * The command name.
+     */
+    HybridStr command;
+    /**
+     * The registered command label.
+     */
+    HybridStr label;
+    /**
+     * The command's aliases.
+     */
+    HybridItems_Str aliases;
+    /**
+     * The Brigadier root literal name or node payload.
+     */
+    HybridStr literal;
+    /**
+     * Replaces the Brigadier root literal or node JSON payload.
+     */
+    const HybridTextOut *literal_out;
+    /**
+     * Serialized Brigadier node and argument descriptor JSON.
+     */
+    HybridStr brigadier_json;
+    /**
+     * Non-zero when raw arguments are used.
+     */
+    HybridBool raw_args;
+};
+
+/**
  * One node of a command tree.
  */
 struct HybridCommandNode {
@@ -7678,6 +7806,113 @@ struct HybridKnownPlayer {
      * empty when none does.
      */
     HybridStr name;
+};
+
+/**
+ * Since 1.20. Non-blocking per-tick snapshot of an online player (`snapshot`,
+ * `snapshots`), readable from any thread without waiting for its world.
+ */
+struct HybridPlayerSnapshot {
+    /**
+     * Size of this record in bytes.
+     */
+    uint32_t size;
+    /**
+     * Bits of `snapshot_flag`.
+     */
+    uint32_t flags;
+    /**
+     * The player.
+     */
+    HybridUuid player;
+    /**
+     * Its world (`WorldHandle::NONE` before it enters a world).
+     */
+    HybridWorldHandle world;
+    /**
+     * Entity network id (`prop::NETWORK_ID`).
+     */
+    int32_t entity_id;
+    /**
+     * Game mode (`game_mode`).
+     */
+    uint32_t game_mode;
+    /**
+     * Operator level (0 for none).
+     */
+    uint32_t op_level;
+    /**
+     * Ping in milliseconds.
+     */
+    int32_t ping;
+    /**
+     * Client view distance in chunks (2..=32).
+     */
+    int32_t client_view_distance;
+    /**
+     * Position of the feet.
+     */
+    HybridVec3 pos;
+    /**
+     * Eye position.
+     */
+    HybridVec3 eye;
+    /**
+     * Yaw in degrees.
+     */
+    float yaw;
+    /**
+     * Pitch in degrees.
+     */
+    float pitch;
+    /**
+     * Current health.
+     */
+    float health;
+    /**
+     * Maximum health.
+     */
+    float max_health;
+    /**
+     * Absorption hearts.
+     */
+    float absorption;
+    /**
+     * Food level (0..=20).
+     */
+    int32_t food;
+    /**
+     * Food saturation.
+     */
+    float saturation;
+    /**
+     * Food exhaustion.
+     */
+    float exhaustion;
+    /**
+     * Experience level.
+     */
+    int32_t xp_level;
+    /**
+     * Experience progress to the next level (0..=1).
+     */
+    float xp_progress;
+    /**
+     * Total experience points.
+     */
+    int32_t xp_total;
+    /**
+     * Walking speed (`prop::PLAYER_WALK_SPEED`).
+     */
+    float walk_speed;
+    /**
+     * Flying speed (`prop::PLAYER_FLY_SPEED`).
+     */
+    float fly_speed;
+    /**
+     * Selected hotbar slot (0..=8).
+     */
+    int32_t held_slot;
 };
 
 /**
@@ -11353,7 +11588,7 @@ struct HybridData {
 /* Tier: core. */
 #define HYBRID_EVENTS_NAME "hybrid.events"
 #define HYBRID_EVENTS_MAJOR 1
-#define HYBRID_EVENTS_MINOR 34
+#define HYBRID_EVENTS_MINOR 35
 struct HybridEvents {
     uint32_t size;
     uint16_t major;
@@ -11516,7 +11751,7 @@ struct HybridCommands {
 /* Tier: core. */
 #define HYBRID_PLAYERS_NAME "hybrid.players"
 #define HYBRID_PLAYERS_MAJOR 1
-#define HYBRID_PLAYERS_MINOR 19
+#define HYBRID_PLAYERS_MINOR 20
 struct HybridPlayers {
     uint32_t size;
     uint16_t major;
@@ -11841,6 +12076,16 @@ struct HybridPlayers {
      * viewer-specific overrides. Collected in one call without world access.
      */
     HybridStatus (*hidden_by_default)(HybridPluginId plugin, const HybridListSink_Uuid *out);
+    /**
+     * Since 1.20. Non-blocking per-tick snapshot of an online player, readable from any
+     * thread without waiting for its world. `status::NOT_FOUND` when offline.
+     */
+    HybridStatus (*snapshot)(HybridPluginId plugin, HybridUuid player, HybridPlayerSnapshot *out);
+    /**
+     * Since 1.20. `Players::snapshot` of every online player in one call, without
+     * waiting for their worlds.
+     */
+    HybridStatus (*snapshots)(HybridPluginId plugin, const HybridListSink_PlayerSnapshot *out);
 };
 
 /**
@@ -14996,6 +15241,9 @@ struct HybridTrim {
 #define HYBRID_EVENT_PLUGIN_ENABLE 2569u
 #define HYBRID_EVENT_PLUGIN_DISABLE 2570u
 #define HYBRID_EVENT_RESOURCES_RELOADED 2571u
+#define HYBRID_EVENT_PAPER_COMMAND_REGISTERED 2572u
+#define HYBRID_EVENT_PAPER_ASYNC_PLAYER_SEND_SUGGESTIONS 323u
+#define HYBRID_EVENT_PAPER_PLAYER_FLOWER_POT_MANIPULATE 324u
 #define HYBRID_EVENT_FIRST_CUSTOM 65536u
 
 /**
@@ -15644,6 +15892,21 @@ struct HybridTrim {
  */
 #define HYBRID_POSITION_FLAG_ALIVE 1u
 #define HYBRID_POSITION_FLAG_SPECTATOR 2u
+
+/**
+ * Since 1.20. Bits of `PlayerSnapshot::flags`.
+ */
+#define HYBRID_SNAPSHOT_FLAG_ONLINE 1u
+#define HYBRID_SNAPSHOT_FLAG_VALID 2u
+#define HYBRID_SNAPSHOT_FLAG_ALIVE 4u
+#define HYBRID_SNAPSHOT_FLAG_SPECTATOR 8u
+#define HYBRID_SNAPSHOT_FLAG_SNEAKING 16u
+#define HYBRID_SNAPSHOT_FLAG_SPRINTING 32u
+#define HYBRID_SNAPSHOT_FLAG_GLIDING 64u
+#define HYBRID_SNAPSHOT_FLAG_SWIMMING 128u
+#define HYBRID_SNAPSHOT_FLAG_FLYING 256u
+#define HYBRID_SNAPSHOT_FLAG_MAY_FLY 512u
+#define HYBRID_SNAPSHOT_FLAG_ON_GROUND 1024u
 
 /**
  * Since 1.4. Bits of `SignSpec::flags`.

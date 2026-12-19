@@ -770,6 +770,18 @@ decl! {
             /// Since 1.30. The server's data packs were reloaded
             /// ([`ReloadEvent`](crate::events::ReloadEvent)). Runs on the global owner.
             RESOURCES_RELOADED = 0xA0B,
+            /// Since 1.35. A command was registered and its Brigadier node is exposed
+            /// ([`CommandRegisteredEvent`](crate::events::CommandRegisteredEvent)); cancellable.
+            /// Runs on the global owner.
+            PAPER_COMMAND_REGISTERED = 0xA0C,
+            /// Since 1.35. Command suggestions are about to be sent to a player
+            /// ([`AsyncPlayerSendSuggestionsEvent`](crate::events::AsyncPlayerSendSuggestionsEvent));
+            /// cancellable.
+            PAPER_ASYNC_PLAYER_SEND_SUGGESTIONS = 0x143,
+            /// Since 1.35. A player puts an item into or removes one from a flower pot
+            /// ([`PlayerFlowerPotManipulateEvent`](crate::events::PlayerFlowerPotManipulateEvent));
+            /// cancellable.
+            PAPER_PLAYER_FLOWER_POT_MANIPULATE = 0x144,
             /// The first kind `kind_of` hands out to plugin events ([`CustomEvent`](crate::events::CustomEvent)).
             FIRST_CUSTOM = 0x10000,
         }

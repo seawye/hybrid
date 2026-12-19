@@ -6,8 +6,9 @@ use std::sync::Arc;
 
 use hybrid_abi::players::{
     BlockChange, ChatSpec, ClientInfo, EquipmentItem, KnownPlayer, ParticleSpec, PlayTimes,
-    PlayerInfo, PlayerPosition, PlayerState, ResourcePackSpec, SignSpec, SoundSpec, TitleSpec,
-    client_edition, client_flag, input_key, player_flag, position_flag, sound_source,
+    PlayerInfo, PlayerPosition, PlayerSnapshot, PlayerState, ResourcePackSpec, SignSpec, SoundSpec,
+    TitleSpec, client_edition, client_flag, input_key, player_flag, position_flag, snapshot_flag,
+    sound_source,
 };
 use hybrid_abi::{
     Aabb, BlockPos as AbiPos, ItemStack as Handle, Location, Str, Uuid as AbiUuid, Vec3 as AbiVec3,
@@ -15,8 +16,9 @@ use hybrid_abi::{
 };
 use hybrid_base::Vec3;
 use hybrid_game::advancements::Grant;
+use hybrid_game::entities::Entities;
 use hybrid_game::player::PacketSink;
-use hybrid_plugin_host::Text;
+use hybrid_plugin_host::{SnapshotPlayerState, Text};
 use hybrid_plugin_host::api::{Caller, Error, PlayersGlobal, PlayersRead, PlayersWrite, Result};
 use hybrid_protocol::packets::play::clientbound::{
     DeleteChat, DisguisedChat, LevelParticles, SetActionBarText, SetSubtitleText, SetTitleText,
@@ -168,7 +170,259 @@ fn position_of(
     })
 }
 
+/// Publishes non-blocking per-tick [`SnapshotPlayerState`] values for every player currently
+/// in `entities`, pruning stale offline entries when the map grows past the online roster.
+pub fn publish_player_snapshots(
+    parts: &crate::PluginParts,
+    roster: &crate::player_list::PlayerList,
+    entities: &Entities,
+) {
+    let mut updates = Vec::new();
+    for (id, p) in entities.all_players() {
+        let Some(e) = entities.store.get(id) else {
+            continue;
+        };
+        let flags = e.flags();
+        let dead = p.survival.is_dead_or_dying();
+        let spectator = p.game_mode == hybrid_config::GameMode::Spectator;
+        let client_view_distance = if p.client.view_distance > 0 {
+            i32::from(p.client.view_distance).clamp(2, 32)
+        } else {
+            p.chunk_view.view_distance.clamp(2, 32)
+        };
+        updates.push((
+            e.uuid(),
+            SnapshotPlayerState {
+                entity_id: e.network_id().0,
+                client_view_distance,
+                health: p.survival.health,
+                max_health: p.survival.max_health(),
+                absorption: p.survival.absorption,
+                food: p.survival.food.food_level,
+                saturation: p.survival.food.saturation,
+                exhaustion: p.survival.food.exhaustion,
+                xp_level: p.survival.xp.level,
+                xp_progress: p.survival.xp.progress,
+                xp_total: p.survival.xp.total,
+                walk_speed: p.survival.abilities.walking_speed,
+                fly_speed: p.survival.abilities.flying_speed,
+                held_slot: i32::try_from(p.inventory.selected).unwrap_or(0),
+                online: true,
+                valid: !dead,
+                sneaking: flags.contains(EntityFlags::CROUCHING),
+                sprinting: flags.contains(EntityFlags::SPRINTING),
+                gliding: flags.contains(EntityFlags::FALL_FLYING),
+                swimming: flags.contains(EntityFlags::SWIMMING),
+                flying: p.survival.flying || spectator,
+                may_fly: p.survival.abilities.mayfly
+                    || spectator
+                    || p.game_mode == hybrid_config::GameMode::Creative,
+                on_ground: flags.contains(EntityFlags::ON_GROUND),
+            },
+        ));
+    }
+    let needs_prune = parts
+        .player_snapshots
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .len()
+        > roster.count().saturating_add(8);
+    if updates.is_empty() && !needs_prune {
+        return;
+    }
+    let mut map = parts
+        .player_snapshots
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for (uuid, state) in updates {
+        map.insert(uuid, state);
+    }
+    if map.len() > roster.count().saturating_add(8) {
+        map.retain(|uuid, _| roster.contains(Uuid(*uuid)));
+    }
+}
+
+/// Removes a disconnected player's cached snapshot state.
+pub fn remove_player_snapshot(parts: &crate::PluginParts, uuid: u128) {
+    parts
+        .player_snapshots
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(&uuid);
+}
+
+/// A non-blocking per-tick snapshot of an online player from `Roster`, `Presence`, and
+/// [`PluginParts::player_snapshots`].
+fn snapshot_of(
+    global: &dyn PluginFrame,
+    uuid: Uuid,
+    world: hybrid_server_state::WorldId,
+    game_mode: hybrid_config::GameMode,
+    ping: u32,
+    remote: Option<hybrid_game::presence::RemotePlayer>,
+    state: Option<SnapshotPlayerState>,
+) -> PlayerSnapshot {
+    build_snapshot(
+        super::owners::handle_of(global, u32::from(world.0)).unwrap_or(WorldHandle::NONE),
+        global
+            .parts()
+            .roster
+            .access
+            .op_level(uuid.0)
+            .map_or(0, u32::from),
+        uuid,
+        game_mode,
+        ping,
+        remote,
+        state,
+    )
+}
+
+fn build_snapshot(
+    world: WorldHandle,
+    op_level: u32,
+    uuid: Uuid,
+    game_mode: hybrid_config::GameMode,
+    ping: u32,
+    remote: Option<hybrid_game::presence::RemotePlayer>,
+    state: Option<SnapshotPlayerState>,
+) -> PlayerSnapshot {
+    let v = |v: Vec3| AbiVec3 {
+        x: v.x,
+        y: v.y,
+        z: v.z,
+    };
+    let alive = remote.is_none_or(|r| r.alive) && state.is_none_or(|s| s.health > 0.0);
+    let spectator =
+        game_mode == hybrid_config::GameMode::Spectator || remote.is_some_and(|r| r.spectator);
+    let d = state.unwrap_or_else(|| SnapshotPlayerState {
+        health: if alive { 20.0 } else { 0.0 },
+        flying: spectator,
+        may_fly: spectator || game_mode == hybrid_config::GameMode::Creative,
+        ..SnapshotPlayerState::default()
+    });
+    let mut flags = 0u32;
+    if d.online {
+        flags |= snapshot_flag::ONLINE;
+    }
+    if d.valid {
+        flags |= snapshot_flag::VALID;
+    }
+    if alive {
+        flags |= snapshot_flag::ALIVE;
+    }
+    if spectator {
+        flags |= snapshot_flag::SPECTATOR;
+    }
+    if d.sneaking {
+        flags |= snapshot_flag::SNEAKING;
+    }
+    if d.sprinting {
+        flags |= snapshot_flag::SPRINTING;
+    }
+    if d.gliding {
+        flags |= snapshot_flag::GLIDING;
+    }
+    if d.swimming {
+        flags |= snapshot_flag::SWIMMING;
+    }
+    if d.flying {
+        flags |= snapshot_flag::FLYING;
+    }
+    if d.may_fly {
+        flags |= snapshot_flag::MAY_FLY;
+    }
+    if d.on_ground {
+        flags |= snapshot_flag::ON_GROUND;
+    }
+    let zero = AbiVec3 {
+        x: 0.0,
+        y: 0.0,
+        z: 0.0,
+    };
+    PlayerSnapshot {
+        size: hybrid_abi::size_of::<PlayerSnapshot>(),
+        flags,
+        player: AbiUuid::from_u128(uuid.0),
+        world,
+        entity_id: d.entity_id,
+        game_mode: super::plugin_game_mode(game_mode),
+        op_level,
+        ping: i32::try_from(ping).unwrap_or(i32::MAX),
+        client_view_distance: d.client_view_distance,
+        pos: remote.map_or(zero, |r| v(r.pos)),
+        eye: remote.map_or(zero, |r| v(r.eye)),
+        yaw: remote.map_or(0.0, |r| r.rot.0),
+        pitch: remote.map_or(0.0, |r| r.rot.1),
+        health: d.health,
+        max_health: d.max_health,
+        absorption: d.absorption,
+        food: d.food,
+        saturation: d.saturation,
+        exhaustion: d.exhaustion,
+        xp_level: d.xp_level,
+        xp_progress: d.xp_progress,
+        xp_total: d.xp_total,
+        walk_speed: d.walk_speed,
+        fly_speed: d.fly_speed,
+        held_slot: d.held_slot,
+    }
+}
+
 impl PlayersGlobal for Services {
+    fn snapshot(&self, _caller: &Caller<'_>, player: AbiUuid) -> Result<PlayerSnapshot> {
+        let global = self.live()?;
+        let (uuid, world, game_mode, ping, remote) = self.with_entry(player, |p| {
+            (
+                p.uuid,
+                p.world,
+                p.info.game_mode,
+                p.sink.latency_ms(),
+                p.presence.latest(),
+            )
+        })?;
+        let state = global
+            .plugin()
+            .player_snapshots
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&uuid.0)
+            .copied();
+        Ok(snapshot_of(
+            &*global, uuid, world, game_mode, ping, remote, state,
+        ))
+    }
+
+    fn snapshots(&self, _caller: &Caller<'_>, out: &mut dyn FnMut(&PlayerSnapshot)) -> Result<()> {
+        let global = self.live()?;
+        let entries = global.parts().roster.players.snapshot();
+        let snaps: Vec<PlayerSnapshot> = {
+            let states = global
+                .plugin()
+                .player_snapshots
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            entries
+                .iter()
+                .map(|entry| {
+                    snapshot_of(
+                        &*global,
+                        entry.uuid,
+                        entry.world,
+                        entry.info.game_mode,
+                        entry.sink.latency_ms(),
+                        entry.presence.latest(),
+                        states.get(&entry.uuid.0).copied(),
+                    )
+                })
+                .collect()
+        };
+        for snap in &snaps {
+            out(snap);
+        }
+        Ok(())
+    }
+
     fn position(&self, _caller: &Caller<'_>, player: AbiUuid) -> Result<PlayerPosition> {
         let global = self.live()?;
         let uuid = Uuid(player.to_u128());
@@ -1115,5 +1369,129 @@ impl PlayersWrite for LevelView<'_> {
         }
         stats.set(stat(name)?, value);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_uses_live_player_state() {
+        let world = WorldHandle {
+            index: 1,
+            generation: 2,
+        };
+        let state = SnapshotPlayerState {
+            entity_id: 77,
+            client_view_distance: 16,
+            health: 14.5,
+            max_health: 24.0,
+            absorption: 4.0,
+            food: 17,
+            saturation: 3.5,
+            exhaustion: 1.25,
+            xp_level: 9,
+            xp_progress: 0.75,
+            xp_total: 150,
+            walk_speed: 0.15,
+            fly_speed: 0.08,
+            held_slot: 5,
+            online: true,
+            valid: true,
+            sneaking: true,
+            sprinting: false,
+            gliding: true,
+            swimming: false,
+            flying: true,
+            may_fly: true,
+            on_ground: false,
+        };
+        let remote = hybrid_game::presence::RemotePlayer {
+            eye: Vec3::new(1.0, 65.62, 2.0),
+            pos: Vec3::new(1.0, 64.0, 2.0),
+            rot: (90.0, -15.0),
+            alive: true,
+            spectator: false,
+            world: 1,
+        };
+        let snap = build_snapshot(
+            world,
+            4,
+            Uuid(0xCAFE_BABE),
+            hybrid_config::GameMode::Creative,
+            23,
+            Some(remote),
+            Some(state),
+        );
+        assert_eq!(snap.entity_id, 77);
+        assert_eq!(snap.client_view_distance, 16);
+        assert_eq!(snap.op_level, 4);
+        assert_eq!(snap.ping, 23);
+        assert_eq!(snap.health, 14.5);
+        assert_eq!(snap.max_health, 24.0);
+        assert_eq!(snap.absorption, 4.0);
+        assert_eq!(snap.food, 17);
+        assert_eq!(snap.saturation, 3.5);
+        assert_eq!(snap.exhaustion, 1.25);
+        assert_eq!(snap.xp_level, 9);
+        assert_eq!(snap.xp_progress, 0.75);
+        assert_eq!(snap.xp_total, 150);
+        assert_eq!(snap.walk_speed, 0.15);
+        assert_eq!(snap.fly_speed, 0.08);
+        assert_eq!(snap.held_slot, 5);
+        assert_ne!(snap.flags & snapshot_flag::ONLINE, 0);
+        assert_ne!(snap.flags & snapshot_flag::VALID, 0);
+        assert_ne!(snap.flags & snapshot_flag::ALIVE, 0);
+        assert_ne!(snap.flags & snapshot_flag::SNEAKING, 0);
+        assert_eq!(snap.flags & snapshot_flag::SPRINTING, 0);
+        assert_ne!(snap.flags & snapshot_flag::GLIDING, 0);
+        assert_eq!(snap.flags & snapshot_flag::SWIMMING, 0);
+        assert_ne!(snap.flags & snapshot_flag::FLYING, 0);
+        assert_ne!(snap.flags & snapshot_flag::MAY_FLY, 0);
+        assert_eq!(snap.flags & snapshot_flag::ON_GROUND, 0);
+    }
+
+    #[test]
+    fn publish_player_snapshots_populates_and_removes() {
+        let parts = crate::PluginParts::new(
+            false,
+            hybrid_plugin_host::PluginHost::empty(),
+            Arc::new(hybrid_protocol::tap::PacketTap::new()),
+        );
+        let roster = crate::player_list::PlayerList::new(10);
+        let mut level = crate::test_level::flat_level();
+        let mut data = hybrid_game::player::PlayerData::placeholder();
+        data.survival.health = 15.0;
+        data.survival.xp.level = 7;
+        data.inventory.selected = 3;
+        data.client.view_distance = 12;
+        let uuid = 0x1234_5678_u128;
+        let network_ids = Arc::clone(level.network_ids_arc());
+        let id = level.entities.spawn_player(
+            &network_ids,
+            uuid,
+            Vec3::new(0.0, -60.0, 0.0),
+            hybrid_world::entity::Rotation::default(),
+            data,
+        );
+        let expected_net_id = level.entities.store.get(id).unwrap().network_id().0;
+        publish_player_snapshots(&parts, &roster, &level.entities);
+        let published = *parts
+            .player_snapshots
+            .read()
+            .unwrap()
+            .get(&uuid)
+            .expect("snapshot published");
+        assert_eq!(published.entity_id, expected_net_id);
+        assert_eq!(published.health, 15.0);
+        assert_eq!(published.xp_level, 7);
+        assert_eq!(published.held_slot, 3);
+        assert_eq!(published.client_view_distance, 12);
+        assert!(published.online);
+        assert!(published.valid);
+
+        remove_player_snapshot(&parts, uuid);
+        assert!(!parts.player_snapshots.read().unwrap().contains_key(&uuid));
     }
 }

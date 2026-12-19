@@ -4,11 +4,14 @@
 //! plugin request), so both are trait objects; the game hooks ([`crate::Hooks`],
 //! [`crate::WorldHooks`]) take the parts they need directly and dispatch statically.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hybrid_command_exec::{CommandFrame, WorldPorts};
 use hybrid_game::level::Level;
+use hybrid_plugin_host::SnapshotPlayerState;
+use hybrid_plugin_host::lockcheck::CheckedRwLock;
 use hybrid_protocol::packets::play::clientbound::{GameEvent, SetTime};
 use hybrid_protocol::text::Component;
 use hybrid_server_state::WorldId;
@@ -37,6 +40,8 @@ pub struct PluginParts {
     /// A plugin asked for chunks since the last tick (a chunk ticket or request): an empty
     /// server does not pause while plugins pregenerate, and a paused one resumes.
     pub plugin_chunk_work: std::sync::atomic::AtomicBool,
+    /// Per-tick non-blocking player state snapshots (`PlayersGlobal::snapshot`/`snapshots`).
+    pub player_snapshots: CheckedRwLock<HashMap<u128, SnapshotPlayerState>>,
 }
 
 impl PluginParts {
@@ -55,6 +60,7 @@ impl PluginParts {
             item_stacks: Arc::default(),
             client_views: crate::client_views::ClientViews::default(),
             plugin_chunk_work: std::sync::atomic::AtomicBool::new(false),
+            player_snapshots: CheckedRwLock::new("plugin.player_snapshots", HashMap::new()),
         }
     }
 }

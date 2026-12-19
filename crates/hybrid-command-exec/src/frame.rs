@@ -212,6 +212,20 @@ pub trait CommandFrame: Send + Sync + 'static {
         texts: &[&str],
     ) -> Option<Result<Option<String>, ()>>;
 
+    /// Paper's `AsyncPlayerSendSuggestionsEvent`: `Err` when cancelled, `Ok(Some(json))` when
+    /// a plugin replaced the suggestions (`start` and `length` are UTF-16 offsets and may move).
+    fn async_player_send_suggestions(
+        &self,
+        player: u128,
+        buffer: &str,
+        start: &mut u32,
+        length: &mut u32,
+        entries: &[(&str, Option<&str>)],
+    ) -> Option<Result<Option<String>, ()>> {
+        let _ = (player, buffer, start, length, entries);
+        None
+    }
+
     // --- Diagnostics ---
 
     /// Records a command of the server itself (`origin`: console, server, RCON) in the session

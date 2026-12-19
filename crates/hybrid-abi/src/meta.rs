@@ -452,6 +452,15 @@ pub const EVENT_RECORDS: &[EventRecord] = &[
     record(event::PLUGIN_ENABLE, "PluginStateEvent"),
     record(event::PLUGIN_DISABLE, "PluginStateEvent"),
     record(event::RESOURCES_RELOADED, "ReloadEvent"),
+    record(event::PAPER_COMMAND_REGISTERED, "CommandRegisteredEvent"),
+    record(
+        event::PAPER_ASYNC_PLAYER_SEND_SUGGESTIONS,
+        "AsyncPlayerSendSuggestionsEvent",
+    ),
+    record(
+        event::PAPER_PLAYER_FLOWER_POT_MANIPULATE,
+        "PlayerFlowerPotManipulateEvent",
+    ),
 ];
 
 const fn record(kind: u32, record: &'static str) -> EventRecord {

@@ -83,6 +83,13 @@ pub fn add_late_plugin_commands(global: &dyn PluginFrame) {
     if !global.plugin().plugins.late_commands_pending() {
         return;
     }
+    let Some(late) = global.plugin().plugins.late_command_trees() else {
+        return;
+    };
+    let prepared = crate::command_tree::prepare_with_host(&late, &global.plugin().plugins);
+    if prepared.is_empty() {
+        return;
+    }
     {
         let mut tree = global
             .parts()
@@ -90,13 +97,10 @@ pub fn add_late_plugin_commands(global: &dyn PluginFrame) {
             .commands
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(late) = global.plugin().plugins.late_command_trees() else {
-            return;
-        };
         let mut next = (**tree).clone();
         crate::command_tree::register(
             &mut next,
-            &late,
+            &prepared,
             hybrid_command_exec::syntax::CommandId::Plugin,
         );
         *tree = Arc::new(next);

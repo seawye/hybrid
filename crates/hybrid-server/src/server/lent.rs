@@ -195,6 +195,10 @@ impl GlobalWorlds for LentWorlds<'_> {
         }
     }
 
+    fn is_sequential(&self) -> bool {
+        matches!(self.server.worlds, Worlds::Sequential(_))
+    }
+
     fn with_world(
         &mut self,
         world: u32,

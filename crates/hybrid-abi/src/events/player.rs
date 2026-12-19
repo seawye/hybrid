@@ -690,5 +690,45 @@ decl! {
             /// infinite materials gets a new one); changeable.
             pub source_slot: i32,
         }
+        /// One suggestion entry of [`AsyncPlayerSendSuggestionsEvent`]. Since 1.35.
+        pub struct SuggestionEntry {
+            /// The suggestion text.
+            pub text: Str,
+            /// Optional tooltip (`tooltip.text` empty when none).
+            pub tooltip: Text,
+        }
+        /// `PAPER_ASYNC_PLAYER_SEND_SUGGESTIONS`. Since 1.35.
+        pub struct AsyncPlayerSendSuggestionsEvent {
+            /// Header; cancellable: no suggestions are sent to the client.
+            pub header: EventHeader,
+            /// The player.
+            pub player: Uuid,
+            /// The command input buffer sent by the client.
+            pub buffer: Str,
+            /// Start offset of the Brigadier `StringRange`; changeable.
+            pub start: u32,
+            /// Length of the Brigadier `StringRange`; changeable.
+            pub length: u32,
+            /// The initial `(text, tooltip)` entries.
+            pub entries: Items<SuggestionEntry>,
+            /// Replaces the suggestions: a JSON array of strings or of
+            /// `{"text": ..., "tooltip": <text component>}`.
+            pub suggestions_out: *const TextOut,
+        }
+        /// `PAPER_PLAYER_FLOWER_POT_MANIPULATE`. Since 1.35.
+        pub struct PlayerFlowerPotManipulateEvent {
+            /// Header; cancellable: the flower pot and player item stay unchanged.
+            pub header: EventHeader,
+            /// The world.
+            pub world: WorldHandle,
+            /// The flower pot block position.
+            pub pos: BlockPos,
+            /// The player.
+            pub player: Uuid,
+            /// The item put into or taken out of the pot, as SNBT.
+            pub item_snbt: Str,
+            /// Non-zero when placing an item into the pot, zero when taking one out.
+            pub placing: Bool,
+        }
     }
 }

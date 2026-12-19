@@ -524,8 +524,8 @@ fn new_worlds_are_dimension_folders_and_old_ones_stay() {
     assert!(!dir.join("Hub").exists());
     assert_paper_world(&hub_dir, "minecraft:the_nether");
     assert!(
-        hub_dir.join("hybrid/format").is_file(),
-        "a new world takes storage.world-format"
+        !hub_dir.join("hybrid/format").exists(),
+        "a new world takes storage.world-format (Anvil by default)"
     );
     let old = open(&services, "Old", world_create_flag::EXISTING).unwrap();
     let old = WorldId(u16::try_from(old.index).unwrap());
@@ -1316,6 +1316,26 @@ fn damage_and_death_read_live_player_distances() {
             (EventKind::PlayerDeath, 6, 5),
         ]
     );
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sequential_lent_worlds_is_sequential_and_visits_without_threads() {
+    use hybrid_plugin_host::GlobalWorlds;
+
+    let (dir, mut server) = start("lent-sequential", "");
+    let mut lent = crate::server::lent::LentWorlds::new(&mut server);
+    assert!(lent.is_sequential());
+    lent.lend();
+    let mut visited = None;
+    let code = lent.with_world(0, &mut |w| {
+        visited = Some(w.id());
+        status::OK
+    });
+    assert_eq!(code, status::OK);
+    assert_eq!(visited, Some(0));
+    drop(lent);
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }

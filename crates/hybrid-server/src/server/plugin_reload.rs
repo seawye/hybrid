@@ -83,9 +83,10 @@ impl Server {
     fn rebuild_commands(&self) {
         let mut commands =
             crate::commands::build_dispatcher(command_limits(&self.config), &self.config);
-        crate::plugins::command_tree::register(
+        crate::plugins::command_tree::register_with_host(
             &mut commands,
             &self.global.plugin.plugins.command_trees(),
+            &self.global.plugin.plugins,
             hybrid_command_exec::syntax::CommandId::Plugin,
         );
         *self

@@ -441,17 +441,18 @@ impl Tasks {
         }
         self.report_slow(false);
         let mut lent = false;
+        let sequential = worlds.is_sequential();
         for task in self.take_due(Queue::Exclusive, tick) {
-            if !lent {
-                worlds.lend();
-                lent = true;
-            }
             let ran = match inner.plugin(task.plugin) {
                 Some(plugin) => {
+                    if !lent {
+                        worlds.lend();
+                        lent = true;
+                    }
                     let start = hybrid_platform::time::now();
                     let mut ctx = CallCtx::global(worlds, &plugin);
                     let ran = call_task(&plugin, &task, task.run, &mut ctx);
-                    self.log_exclusive(&plugin, start.elapsed());
+                    self.log_exclusive(&plugin, start.elapsed(), sequential);
                     ran
                 }
                 None => status::NOT_FOUND,
@@ -462,8 +463,19 @@ impl Tasks {
 
     /// Logs a slow stop-the-world task: a plugin's first at once, its further ones within
     /// [`SLOW_REPORT`] as one line when that ends, so a plugin that stalls the server often
-    /// does not flood the console.
-    fn log_exclusive(&self, plugin: &Plugin, took: Duration) {
+    /// does not flood the console. Suppressed when `sequential` is true because all worlds
+    /// share the main thread and no separate world threads are paused.
+    fn log_exclusive(&self, plugin: &Plugin, took: Duration, sequential: bool) {
+        if sequential {
+            if took >= SLOW_EXCLUSIVE {
+                log::trace!(
+                    "Plugin {} ran an exclusive task for {} ms (sequential worlds)",
+                    plugin.id(),
+                    took.as_millis()
+                );
+            }
+            return;
+        }
         if took < SLOW_EXCLUSIVE {
             log::trace!(
                 "Plugin {} stopped every world for {} µs (an exclusive task)",

@@ -443,6 +443,11 @@ impl ServerWorld {
         );
         // Where the players are, for the projectiles of the other worlds' next tick.
         hybrid_game::presence::publish(&self.level.entities, self.id.0, ctx.tick);
+        crate::plugins::publish_player_snapshots(
+            &ctx.global.plugin,
+            &ctx.global.roster.players,
+            &self.level.entities,
+        );
         self.mobs.tick_player_items(
             &mut self.level,
             &mut self.survival,

@@ -945,9 +945,10 @@ fn new_global(
     let clock = Clock::new();
     let max_players = usize::try_from(config.properties.max_players).unwrap_or(0);
     let mut commands = crate::commands::build_dispatcher(command_limits(config), config);
-    crate::plugins::command_tree::register(
+    crate::plugins::command_tree::register_with_host(
         &mut commands,
         &parts.plugins.command_trees(),
+        &parts.plugins,
         hybrid_command_exec::syntax::CommandId::Plugin,
     );
     phases.lap("commands");

@@ -1,4 +1,4 @@
-abi 1.34
+abi 1.35
 type EventFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,event:*mutEventHeader)->Status
 const event::PLAYER_JOIN: u32 = 257
 const event::PLAYER_LEAVE: u32 = 258
@@ -254,6 +254,9 @@ const event::TICK_END: u32 = 2568
 const event::PLUGIN_ENABLE: u32 = 2569
 const event::PLUGIN_DISABLE: u32 = 2570
 const event::RESOURCES_RELOADED: u32 = 2571
+const event::PAPER_COMMAND_REGISTERED: u32 = 2572
+const event::PAPER_ASYNC_PLAYER_SEND_SUGGESTIONS: u32 = 323
+const event::PAPER_PLAYER_FLOWER_POT_MANIPULATE: u32 = 324
 const event::FIRST_CUSTOM: u32 = 65536
 const subscribe_flag::IGNORE_CANCELLED: u32 = 1
 const subscribe_flag::NESTED: u32 = 2
@@ -846,6 +849,24 @@ struct PickItemEvent size=96 align=8
   include_data: Bool @80
   target_slot: i32 @84
   source_slot: i32 @88
+struct SuggestionEntry size=40 align=8
+  text: Str @0
+  tooltip: Text @16
+struct AsyncPlayerSendSuggestionsEvent size=80 align=8
+  header: EventHeader @0
+  player: Uuid @16
+  buffer: Str @32
+  start: u32 @48
+  length: u32 @52
+  entries: Items<SuggestionEntry> @56
+  suggestions_out: *constTextOut @72
+struct PlayerFlowerPotManipulateEvent size=72 align=8
+  header: EventHeader @0
+  world: WorldHandle @12
+  pos: BlockPos @20
+  player: Uuid @32
+  item_snbt: Str @48
+  placing: Bool @64
 struct EntityDamageEvent size=96 align=8
   header: EventHeader @0
   world: WorldHandle @12
@@ -1814,6 +1835,15 @@ struct PluginStateEvent size=48 align=8
 struct ReloadEvent size=16 align=4
   header: EventHeader @0
   cause: u32 @12
+struct CommandRegisteredEvent size=112 align=8
+  header: EventHeader @0
+  command: Str @16
+  label: Str @32
+  aliases: Items<Str> @48
+  literal: Str @64
+  literal_out: *constTextOut @80
+  brigadier_json: Str @88
+  raw_args: Bool @104
 struct Events size=64 align=8
   subscribe(plugin:PluginId,spec:In<SubscribeSpec>)->u64 [host] @8
   unsubscribe(plugin:PluginId,handler:u64) [host] @16

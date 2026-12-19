@@ -115,6 +115,31 @@ decl! {
             /// The player is in spectator mode.
             SPECTATOR = 2,
         }
+        /// Since 1.20. Bits of [`PlayerSnapshot::flags`].
+        pub mod snapshot_flag: u32 {
+            /// The player is online.
+            ONLINE = 1,
+            /// The player session is valid (not removed from the server).
+            VALID = 2,
+            /// The player is alive (not dead).
+            ALIVE = 4,
+            /// The player is in spectator mode.
+            SPECTATOR = 8,
+            /// The player is sneaking.
+            SNEAKING = 16,
+            /// The player is sprinting.
+            SPRINTING = 32,
+            /// The player is gliding with an elytra.
+            GLIDING = 64,
+            /// The player is swimming.
+            SWIMMING = 128,
+            /// The player is currently flying.
+            FLYING = 256,
+            /// The player is allowed to fly.
+            MAY_FLY = 512,
+            /// The player is on the ground.
+            ON_GROUND = 1024,
+        }
         /// Since 1.4. Bits of [`SignSpec::flags`].
         pub mod sign_flag: u32 {
             /// The text glows (`has_glowing_text`).
@@ -368,14 +393,68 @@ decl! {
             /// empty when none does.
             pub name: Str,
         }
+        /// Since 1.20. Non-blocking per-tick snapshot of an online player (`snapshot`,
+        /// `snapshots`), readable from any thread without waiting for its world.
+        pub struct PlayerSnapshot {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// Bits of [`snapshot_flag`].
+            pub flags: u32,
+            /// The player.
+            pub player: Uuid,
+            /// Its world (`WorldHandle::NONE` before it enters a world).
+            pub world: WorldHandle,
+            /// Entity network id (`prop::NETWORK_ID`).
+            pub entity_id: i32,
+            /// Game mode (`game_mode`).
+            pub game_mode: u32,
+            /// Operator level (0 for none).
+            pub op_level: u32,
+            /// Ping in milliseconds.
+            pub ping: i32,
+            /// Client view distance in chunks (2..=32).
+            pub client_view_distance: i32,
+            /// Position of the feet.
+            pub pos: Vec3,
+            /// Eye position.
+            pub eye: Vec3,
+            /// Yaw in degrees.
+            pub yaw: f32,
+            /// Pitch in degrees.
+            pub pitch: f32,
+            /// Current health.
+            pub health: f32,
+            /// Maximum health.
+            pub max_health: f32,
+            /// Absorption hearts.
+            pub absorption: f32,
+            /// Food level (0..=20).
+            pub food: i32,
+            /// Food saturation.
+            pub saturation: f32,
+            /// Food exhaustion.
+            pub exhaustion: f32,
+            /// Experience level.
+            pub xp_level: i32,
+            /// Experience progress to the next level (0..=1).
+            pub xp_progress: f32,
+            /// Total experience points.
+            pub xp_total: i32,
+            /// Walking speed (`prop::PLAYER_WALK_SPEED`).
+            pub walk_speed: f32,
+            /// Flying speed (`prop::PLAYER_FLY_SPEED`).
+            pub fly_speed: f32,
+            /// Selected hotbar slot (0..=8).
+            pub held_slot: i32,
+        }
     }
 }
 
-output_by_pointer!(PlayerInfo, PlayerState, PlayTimes, PlayerPosition);
+output_by_pointer!(PlayerInfo, PlayerState, PlayTimes, PlayerPosition, PlayerSnapshot);
 
 interface! {
     /// Online players.
-    pub interface Players = "hybrid.players" (1, 19), export hybrid_players {
+    pub interface Players = "hybrid.players" (1, 20), export hybrid_players {
         /// The online players.
         fn online(plugin: PluginId) -> Each<Uuid> [global];
         /// The UUID of an online player by name (case-insensitive); [`status::NOT_FOUND`] for
@@ -587,6 +666,12 @@ interface! {
         /// Since 1.19. Online players whose `VISIBLE_BY_DEFAULT` is off, before any
         /// viewer-specific overrides. Collected in one call without world access.
         fn hidden_by_default(plugin: PluginId) -> Each<Uuid> [global];
+        /// Since 1.20. Non-blocking per-tick snapshot of an online player, readable from any
+        /// thread without waiting for its world. `status::NOT_FOUND` when offline.
+        fn snapshot(plugin: PluginId, player: Uuid) -> PlayerSnapshot [global];
+        /// Since 1.20. [`Players::snapshot`] of every online player in one call, without
+        /// waiting for their worlds.
+        fn snapshots(plugin: PluginId) -> Each<PlayerSnapshot> [global];
     }
 }
 

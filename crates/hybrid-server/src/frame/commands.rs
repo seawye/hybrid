@@ -212,6 +212,20 @@ impl CommandFrame for Frame {
             .tab_complete(player, line, start, texts)
     }
 
+    fn async_player_send_suggestions(
+        &self,
+        player: u128,
+        buffer: &str,
+        start: &mut u32,
+        length: &mut u32,
+        entries: &[(&str, Option<&str>)],
+    ) -> Option<Result<Option<String>, ()>> {
+        self.global
+            .plugin
+            .plugins
+            .async_player_send_suggestions(player, buffer, start, length, entries)
+    }
+
     fn record_command(&self, origin: &str, line: &str) {
         self.global.diagnostics.session.server_command(origin, line);
     }

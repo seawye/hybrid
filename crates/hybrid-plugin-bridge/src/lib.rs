@@ -131,6 +131,7 @@ pub use player_events::{
     game_mode_change, is_empty as text_is_empty, login, new_component, player_kick, player_message,
     plugin_game_mode, virtual_host,
 };
+pub use players::{publish_player_snapshots, remove_player_snapshot};
 pub use populators::with_populators;
 pub use trim::{StoredRun, TrimPorts};
 
@@ -981,6 +982,18 @@ impl GameHooks for WorldHooks {
     ) {
         self.hooks().structures_locate(world, locate);
     }
+
+    fn flower_pot_manipulate(
+        &self,
+        world: HookWorld<'_>,
+        player: u128,
+        pos: BlockPos,
+        item: &hybrid_game::item::ItemStack,
+        placing: bool,
+    ) -> bool {
+        self.hooks()
+            .flower_pot_manipulate(world, player, pos, item, placing)
+    }
 }
 
 /// Fires a game event of `world` from outside its tick (commands, global state): handlers get
@@ -1401,6 +1414,31 @@ impl GameHooks for Hooks<'_> {
             }
             _ => None,
         };
+    }
+
+    fn flower_pot_manipulate(
+        &self,
+        world: HookWorld<'_>,
+        player: u128,
+        pos: BlockPos,
+        item: &hybrid_game::item::ItemStack,
+        placing: bool,
+    ) -> bool {
+        if !self
+            .host
+            .wants(hybrid_abi::events::event::PAPER_PLAYER_FLOWER_POT_MANIPULATE)
+        {
+            return true;
+        }
+        let mut view = self.view(world);
+        self.host.player_flower_pot_manipulate(
+            Some(&mut view),
+            self.world,
+            [pos.x, pos.y, pos.z],
+            player,
+            &hybrid_game::hooks::item_snbt(item),
+            placing,
+        )
     }
 }
 

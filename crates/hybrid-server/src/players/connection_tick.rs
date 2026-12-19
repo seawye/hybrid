@@ -29,6 +29,7 @@ impl WorldPlayers {
         for (uuid, reconfigured) in std::mem::take(&mut self.left) {
             crate::scoreboard::left(&global.parts(), uuid);
             crate::client_views::left(&**frame, uuid, reconfigured);
+            crate::plugins::remove_player_snapshot(&global.plugin, uuid);
             global.systems.game.bossbars().player_disconnected(uuid);
             if let Some(entry) = global.roster.players.remove(Uuid(uuid)) {
                 global

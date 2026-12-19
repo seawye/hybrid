@@ -561,6 +561,19 @@ pub trait GameHooks<C: WorldTypes = World>: Sync {
         _locate: &mut crate::state::locate::StructuresLocate,
     ) {
     }
+
+    /// A player is about to insert an item into a flower pot (`placing = true`) or take one out
+    /// (`placing = false`; Paper's `PlayerFlowerPotManipulateEvent`). `false` cancels it.
+    fn flower_pot_manipulate(
+        &self,
+        _world: HookWorld<'_, C>,
+        _player: u128,
+        _pos: BlockPos,
+        _item: &crate::item::ItemStack,
+        _placing: bool,
+    ) -> bool {
+        true
+    }
 }
 
 /// The block of [`GameHooks::player_interact`]: its position, the clicked face as `Direction`

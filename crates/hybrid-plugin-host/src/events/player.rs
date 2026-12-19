@@ -396,6 +396,43 @@ impl PluginHost {
             },
         );
     }
+
+    /// A player is about to insert an item into a flower pot (`placing = true`) or take one out
+    /// (`placing = false`; `PAPER_PLAYER_FLOWER_POT_MANIPULATE`). Returns `false` when a plugin
+    /// cancelled it.
+    pub fn player_flower_pot_manipulate(
+        &self,
+        access: Option<&mut dyn crate::api::World>,
+        world: u32,
+        pos: [i32; 3],
+        player: u128,
+        item_snbt: &str,
+        placing: bool,
+    ) -> bool {
+        let kind = event::PAPER_PLAYER_FLOWER_POT_MANIPULATE;
+        if !self.wants(kind) {
+            return true;
+        }
+        !self.inner.fire_kind(
+            kind,
+            access,
+            false,
+            &mut |c: &mut bool, conv: &mut Conv, h: bus::Handlers<'_>| {
+                record!(
+                    h,
+                    c,
+                    kind,
+                    ev::PlayerFlowerPotManipulateEvent {
+                        world: conv.world(world),
+                        pos: block_pos(pos),
+                        player: id(player),
+                        item_snbt: abi::Str::new(item_snbt),
+                        placing: u32::from(placing),
+                    }
+                );
+            },
+        )
+    }
 }
 
 #[cfg(test)]

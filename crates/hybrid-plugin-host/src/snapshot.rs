@@ -23,7 +23,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, PoisonError};
 
 use arc_swap::ArcSwap;
-use hybrid_abi::players::{PlayerInfo, PlayerPosition, position_flag};
+use hybrid_abi::players::{
+    PlayerInfo, PlayerPosition, PlayerSnapshot, position_flag, snapshot_flag,
+};
 use hybrid_abi::server::ServerStats;
 use hybrid_abi::worlds::{WeatherInfo, WorldInfo};
 use hybrid_abi::{Location, Str, Uuid, Vec3, WorldHandle, size_of, status};
@@ -82,6 +84,88 @@ pub struct SnapshotPlayer {
     pub alive: bool,
     /// Whether it is in spectator mode.
     pub spectator: bool,
+}
+
+/// Optional extended non-blocking state for [`SnapshotPlayer`] published alongside a
+/// [`Snapshot`] (`GlobalSnapshot::publish_with_states`).
+#[derive(Clone, Copy, Debug)]
+pub struct SnapshotPlayerState {
+    /// Entity network id (`prop::NETWORK_ID`).
+    pub entity_id: i32,
+    /// Client view distance in chunks (`2..=32`).
+    pub client_view_distance: i32,
+    /// Current health.
+    pub health: f32,
+    /// Maximum health.
+    pub max_health: f32,
+    /// Absorption hearts.
+    pub absorption: f32,
+    /// Food level (`0..=20`).
+    pub food: i32,
+    /// Food saturation.
+    pub saturation: f32,
+    /// Food exhaustion.
+    pub exhaustion: f32,
+    /// Experience level.
+    pub xp_level: i32,
+    /// Experience progress (`0..=1`).
+    pub xp_progress: f32,
+    /// Total experience points.
+    pub xp_total: i32,
+    /// Walking speed.
+    pub walk_speed: f32,
+    /// Flying speed.
+    pub fly_speed: f32,
+    /// Selected hotbar slot (`0..=8`).
+    pub held_slot: i32,
+    /// Whether the player is online.
+    pub online: bool,
+    /// Whether the player session is valid.
+    pub valid: bool,
+    /// Whether the player is sneaking.
+    pub sneaking: bool,
+    /// Whether the player is sprinting.
+    pub sprinting: bool,
+    /// Whether the player is gliding.
+    pub gliding: bool,
+    /// Whether the player is swimming.
+    pub swimming: bool,
+    /// Whether the player is currently flying.
+    pub flying: bool,
+    /// Whether the player may fly.
+    pub may_fly: bool,
+    /// Whether the player is on the ground.
+    pub on_ground: bool,
+}
+
+impl Default for SnapshotPlayerState {
+    fn default() -> Self {
+        Self {
+            entity_id: 0,
+            client_view_distance: 10,
+            health: 20.0,
+            max_health: 20.0,
+            absorption: 0.0,
+            food: 20,
+            saturation: 5.0,
+            exhaustion: 0.0,
+            xp_level: 0,
+            xp_progress: 0.0,
+            xp_total: 0,
+            walk_speed: 0.1,
+            fly_speed: 0.05,
+            held_slot: 0,
+            online: true,
+            valid: true,
+            sneaking: false,
+            sprinting: false,
+            gliding: false,
+            swimming: false,
+            flying: false,
+            may_fly: false,
+            on_ground: true,
+        }
+    }
 }
 
 /// A world in a [`Snapshot`].
@@ -231,6 +315,8 @@ struct Published {
     by_uuid: HashMap<u128, usize>,
     /// Player index by lower-case name.
     by_name: HashMap<String, usize>,
+    /// Optional extended per-player state by UUID.
+    states: HashMap<u128, SnapshotPlayerState>,
 }
 
 impl Published {
@@ -275,6 +361,16 @@ impl GlobalSnapshot {
     /// Replaces the state plugins read; call it on the tick thread once per tick, after
     /// applying the writes of [`Self::take_writes`].
     pub fn publish(&self, snapshot: Snapshot) {
+        self.publish_with_states(snapshot, HashMap::new());
+    }
+
+    /// Replaces the state plugins read with extended per-player fields; call it on the tick
+    /// thread once per tick, after applying the writes of [`Self::take_writes`].
+    pub fn publish_with_states(
+        &self,
+        snapshot: Snapshot,
+        states: HashMap<u128, SnapshotPlayerState>,
+    ) {
         let mut by_uuid = HashMap::with_capacity(snapshot.players.len());
         let mut by_name = HashMap::with_capacity(snapshot.players.len());
         for (i, p) in snapshot.players.iter().enumerate() {
@@ -285,6 +381,7 @@ impl GlobalSnapshot {
             snapshot,
             by_uuid,
             by_name,
+            states,
         }));
     }
 
@@ -366,6 +463,20 @@ impl api::PlayersGlobal for GlobalSnapshot {
         Ok(())
     }
 
+    fn snapshot(&self, _: &Caller<'_>, player: Uuid) -> Result<PlayerSnapshot> {
+        let state = self.state.load();
+        let p = state.player(player)?;
+        Ok(player_snapshot(p, state.states.get(&p.uuid)))
+    }
+
+    fn snapshots(&self, _: &Caller<'_>, out: &mut dyn FnMut(&PlayerSnapshot)) -> Result<()> {
+        let state = self.state.load();
+        for p in &state.snapshot.players {
+            out(&player_snapshot(p, state.states.get(&p.uuid)));
+        }
+        Ok(())
+    }
+
     fn send_message(&self, _: &Caller<'_>, player: Uuid, message: Text<'_>) -> Result<()> {
         self.queue_for(player, |player| GlobalWrite::Message {
             player,
@@ -439,6 +550,78 @@ fn position(p: &SnapshotPlayer) -> Option<PlayerPosition> {
                 0
             },
     })
+}
+
+fn player_snapshot(p: &SnapshotPlayer, extra: Option<&SnapshotPlayerState>) -> PlayerSnapshot {
+    let d = extra.copied().unwrap_or_else(|| SnapshotPlayerState {
+        health: if p.alive { 20.0 } else { 0.0 },
+        ..SnapshotPlayerState::default()
+    });
+    let mut flags = 0u32;
+    if d.online {
+        flags |= snapshot_flag::ONLINE;
+    }
+    if d.valid {
+        flags |= snapshot_flag::VALID;
+    }
+    if p.alive {
+        flags |= snapshot_flag::ALIVE;
+    }
+    if p.spectator {
+        flags |= snapshot_flag::SPECTATOR;
+    }
+    if d.sneaking {
+        flags |= snapshot_flag::SNEAKING;
+    }
+    if d.sprinting {
+        flags |= snapshot_flag::SPRINTING;
+    }
+    if d.gliding {
+        flags |= snapshot_flag::GLIDING;
+    }
+    if d.swimming {
+        flags |= snapshot_flag::SWIMMING;
+    }
+    if d.flying {
+        flags |= snapshot_flag::FLYING;
+    }
+    if d.may_fly {
+        flags |= snapshot_flag::MAY_FLY;
+    }
+    if d.on_ground {
+        flags |= snapshot_flag::ON_GROUND;
+    }
+    PlayerSnapshot {
+        size: size_of::<PlayerSnapshot>(),
+        flags,
+        player: Uuid::from_u128(p.uuid),
+        world: p.world,
+        entity_id: d.entity_id,
+        game_mode: p.game_mode,
+        op_level: p.op_level,
+        ping: p.ping,
+        client_view_distance: d.client_view_distance,
+        pos: p.pos.unwrap_or(Vec3 {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+        }),
+        eye: p.eye,
+        yaw: p.yaw,
+        pitch: p.pitch,
+        health: d.health,
+        max_health: d.max_health,
+        absorption: d.absorption,
+        food: d.food,
+        saturation: d.saturation,
+        exhaustion: d.exhaustion,
+        xp_level: d.xp_level,
+        xp_progress: d.xp_progress,
+        xp_total: d.xp_total,
+        walk_speed: d.walk_speed,
+        fly_speed: d.fly_speed,
+        held_slot: d.held_slot,
+    }
 }
 
 impl api::ServerGlobal for GlobalSnapshot {
