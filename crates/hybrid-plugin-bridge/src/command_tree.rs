@@ -36,7 +36,10 @@ pub fn register<C: Copy>(
 /// Fires `PAPER_COMMAND_REGISTERED` for each tree when plugins listen, returning the
 /// surviving trees with any valid mutated root literal applied. Callers may run this outside
 /// command-tree locks before calling [`register`].
-pub fn prepare_with_host<'a>(trees: &'a [CommandTree], host: &PluginHost) -> Cow<'a, [CommandTree]> {
+pub fn prepare_with_host<'a>(
+    trees: &'a [CommandTree],
+    host: &PluginHost,
+) -> Cow<'a, [CommandTree]> {
     if !host.wants(hybrid_abi::events::event::PAPER_COMMAND_REGISTERED) {
         return Cow::Borrowed(trees);
     }
@@ -139,7 +142,10 @@ fn node_json(node: &CommandNode) -> serde_json::Value {
         serde_json::Value::from(node.executes.is_some()),
     );
     if let Some(suggests) = &node.suggests {
-        map.insert("suggests".into(), serde_json::Value::from(suggests.as_str()));
+        map.insert(
+            "suggests".into(),
+            serde_json::Value::from(suggests.as_str()),
+        );
     }
     let children: Vec<serde_json::Value> = node.children.iter().map(node_json).collect();
     map.insert("children".into(), serde_json::Value::Array(children));

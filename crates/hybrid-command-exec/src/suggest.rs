@@ -260,7 +260,14 @@ mod tests {
             false
         }
         fn stop(&self) {}
-        fn take_entity(&self, _: &mut Level, _: EntityId, _: Vec3, _: f32, _: f32) -> Option<Compound> {
+        fn take_entity(
+            &self,
+            _: &mut Level,
+            _: EntityId,
+            _: Vec3,
+            _: f32,
+            _: f32,
+        ) -> Option<Compound> {
             None
         }
         fn load_moved(&self, _: &mut Level, _: Compound) {}
@@ -285,7 +292,12 @@ mod tests {
             kind == hybrid_abi::events::event::PAPER_ASYNC_PLAYER_SEND_SUGGESTIONS
         }
         fn fire_event(&self, _: WorldId, _: &mut hybrid_game::hooks::Event) {}
-        fn game_mode_change(&self, _: u128, _: hybrid_config::GameMode, _: hybrid_config::GameMode) -> bool {
+        fn game_mode_change(
+            &self,
+            _: u128,
+            _: hybrid_config::GameMode,
+            _: hybrid_config::GameMode,
+        ) -> bool {
             true
         }
         fn player_kick(&self, _: WorldId, _: u128, _: Component) -> Option<Component> {
@@ -318,7 +330,13 @@ mod tests {
         ) -> Option<i32> {
             None
         }
-        fn has_permission(&self, _: u128, _: &str, _: bool, _: Option<hybrid_plugin_host::Location>) -> bool {
+        fn has_permission(
+            &self,
+            _: u128,
+            _: &str,
+            _: bool,
+            _: Option<hybrid_plugin_host::Location>,
+        ) -> bool {
             false
         }
         fn permission_answer(

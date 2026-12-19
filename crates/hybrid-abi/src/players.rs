@@ -450,7 +450,13 @@ decl! {
     }
 }
 
-output_by_pointer!(PlayerInfo, PlayerState, PlayTimes, PlayerPosition, PlayerSnapshot);
+output_by_pointer!(
+    PlayerInfo,
+    PlayerState,
+    PlayTimes,
+    PlayerPosition,
+    PlayerSnapshot
+);
 
 interface! {
     /// Online players.

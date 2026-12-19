@@ -585,12 +585,10 @@ mod tests {
             item: &ItemStack,
             placing: bool,
         ) -> bool {
-            self.calls.lock().unwrap().push((
-                player,
-                pos,
-                crate::hooks::item_snbt(item),
-                placing,
-            ));
+            self.calls
+                .lock()
+                .unwrap()
+                .push((player, pos, crate::hooks::item_snbt(item), placing));
             self.allow.load(Ordering::Relaxed)
         }
     }
