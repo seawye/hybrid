@@ -437,10 +437,11 @@ pub(super) fn set_spectator_target(
     if mode != GameMode::Spectator {
         return Err(status::INVALID_ARGUMENT);
     }
-    let target = if value.uuid == hybrid_abi::Uuid::NIL || value.uuid.to_u128() == player {
+    let target_uuid = value.uuid.to_u128();
+    let target = if target_uuid == 0 || target_uuid == player {
         None
     } else {
-        Some(any_entity(entities, value.uuid.to_u128())?)
+        Some(any_entity(entities, target_uuid)?)
     };
     hybrid_game::player::set_camera(entities, id, target, true);
     Ok(())
