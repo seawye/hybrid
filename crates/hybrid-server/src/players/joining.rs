@@ -678,7 +678,7 @@ impl WorldPlayers {
             sleeping: player.survival.sleeping_pos.is_some(),
             fall_distance: player.survival.fall_distance,
             fly_speed: if player.survival.flying {
-                player.survival.flying_speed
+                player.survival.abilities.flying_speed
             } else {
                 0.05
             },
@@ -1073,7 +1073,7 @@ fn collide_players(
                 sleeping: player.survival.sleeping_pos.is_some(),
                 fall_distance: player.survival.fall_distance,
                 fly_speed: if player.survival.flying {
-                    player.survival.flying_speed
+                    player.survival.abilities.flying_speed
                 } else {
                     0.05
                 },
