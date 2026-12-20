@@ -8,9 +8,7 @@ use std::sync::Arc;
 use hybrid_base::Vec3;
 use hybrid_config::{AutoOr, Config};
 use hybrid_datapack::LoadedPacks;
-use hybrid_game::player::{
-    ClientInformation, GameProfile, LevelInfo, PacketSink, ProfileProperty,
-};
+use hybrid_game::player::{ClientInformation, GameProfile, LevelInfo, PacketSink, ProfileProperty};
 use hybrid_net::{ConfigurationData, Joined, NetConfig, Network, StatusInfo};
 use hybrid_protocol::chat::RAW_CHAT_TYPE;
 use hybrid_protocol::text::Component;
@@ -381,8 +379,7 @@ fn load_language(root: &Path, pack: &VanillaPack) -> hybrid_protocol::text::Lang
         VanillaPack::Jar(jar) => Some(jar.as_path()),
         VanillaPack::Download | VanillaPack::None => None,
     };
-    let read =
-        |path: &Path| hybrid_platform::fs::read_to_string(path).map_err(|e| e.to_string());
+    let read = |path: &Path| hybrid_platform::fs::read_to_string(path).map_err(|e| e.to_string());
     let text = hybrid_datapack::vanilla::ensure_language(root, jar)
         .map_err(|e| e.to_string())
         .and_then(|(en_us, deprecated)| {
@@ -808,9 +805,9 @@ pub(crate) fn arrival(
             .collect(),
     };
     let client = ClientInformation::from(&joined.client_info);
-    let inbox = Arc::new(std::sync::Mutex::new(
-        hybrid_game::player::ChatInbox::new(client.chat_visibility),
-    ));
+    let inbox = Arc::new(std::sync::Mutex::new(hybrid_game::player::ChatInbox::new(
+        client.chat_visibility,
+    )));
     let arrival = Arrival {
         uuid: joined.profile.id.0,
         profile,

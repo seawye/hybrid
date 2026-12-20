@@ -23,9 +23,9 @@ use std::fmt::Write as _;
 use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
+use hybrid_data::registry::qualify;
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
-use hybrid_data::registry::qualify;
 
 use crate::{COMPLETE, Error, OpenedPack, begin_extraction, io_err};
 

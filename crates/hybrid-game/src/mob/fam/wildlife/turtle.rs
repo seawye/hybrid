@@ -546,10 +546,7 @@ pub(super) fn tick(t: &mut Tick<'_, '_>, g: &mut Goal) {
             let mut next = randompos::default_pos_towards(t, 16, 3, target, pi10)
                 .or_else(|| randompos::default_pos_towards(t, 8, 7, target, randompos::half_pi()));
             if let Some(n) = next {
-                let (xc, zc) = (
-                    hybrid_base::math::floor(n.x),
-                    hybrid_base::math::floor(n.z),
-                );
+                let (xc, zc) = (hybrid_base::math::floor(n.x), hybrid_base::math::floor(n.z));
                 let loaded = [(-34, -34), (34, -34), (-34, 34), (34, 34)]
                     .iter()
                     .all(|&(dx, dz)| t.level.is_loaded(BlockPos::new(xc + dx, 0, zc + dz)));

@@ -122,7 +122,10 @@ impl GameWorld {
     }
 
     /// One round of [`GameWorld::handle_clients`]; `resume`: only the packets that waited.
-    #[allow(clippy::too_many_lines, reason = "scenario client round handles all packet types")]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "scenario client round handles all packet types"
+    )]
     fn client_round(&mut self, resume: bool) -> Result<(), String> {
         use hybrid_config::{GameMode, Profile, RuleSet, WorldRules};
         use hybrid_game::player::{ChatContext, Handled, MoveContext, PlayContext, Swing};

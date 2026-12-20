@@ -644,9 +644,7 @@ fn cold(chunks: &Chunks, radius: i32) {
             .iter()
             .zip(&packings)
             .map(|(c, p)| {
-                c.heap_bytes()
-                    + p.as_ref()
-                        .map_or(0, hybrid_chunk::ColdPacking::heap_bytes)
+                c.heap_bytes() + p.as_ref().map_or(0, hybrid_chunk::ColdPacking::heap_bytes)
             })
             .sum();
         let start = thread_cpu_ns();

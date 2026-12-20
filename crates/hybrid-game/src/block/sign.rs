@@ -325,16 +325,14 @@ fn execute_click_commands(level: &mut Level, pos: BlockPos, player: EntityId, fr
             }
         }
     } else if any && let Some(p) = level.entities.player(player) {
-        p.connection.sink.send(
-            &hybrid_protocol::packets::play::clientbound::SystemChat {
+        p.connection
+            .sink
+            .send(&hybrid_protocol::packets::play::clientbound::SystemChat {
                 content: Component::translatable("sign.click_actions_disabled", vec![]).color(
-                    hybrid_protocol::text::Color::Named(
-                        hybrid_protocol::text::NamedColor::Red,
-                    ),
+                    hybrid_protocol::text::Color::Named(hybrid_protocol::text::NamedColor::Red),
                 ),
                 overlay: true,
-            },
-        );
+            });
     }
     any
 }

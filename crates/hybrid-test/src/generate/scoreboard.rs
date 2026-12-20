@@ -11,11 +11,11 @@
 //! - `gen_scoreboard_gamerule_<rule>`: every game rule queried and set to booleans and
 //!   integers in and out of range, with the player there to see what it changes.
 
-use serde_json::{Value, json};
 use hybrid_protocol::packets::play::serverbound::{
     Attack, ContainerInput, DigAction, Hand, PlayerActionPacket, SetCarriedItem, UseItem,
 };
 use hybrid_protocol::types::BlockPos as WirePos;
+use serde_json::{Value, json};
 
 use super::client::{PLAYER, Script, scenario};
 
@@ -84,9 +84,7 @@ pub(super) fn scoreboard() -> Result<Vec<(String, Value)>, String> {
         let path = stat.trim_start_matches("minecraft:");
         let registry = match path {
             "mined" => &hybrid_data::registry::BLOCK,
-            "crafted" | "used" | "broken" | "picked_up" | "dropped" => {
-                &hybrid_data::registry::ITEM
-            }
+            "crafted" | "used" | "broken" | "picked_up" | "dropped" => &hybrid_data::registry::ITEM,
             "killed" | "killed_by" => &hybrid_data::registry::ENTITY_TYPE,
             "custom" => &hybrid_data::registry::CUSTOM_STAT,
             other => return Err(format!("stat type {other}: no registry known")),

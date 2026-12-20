@@ -1,6 +1,6 @@
-pub(crate) use skull::Skull;
 use hybrid_base::Vec3;
 use hybrid_world::entity::EntityId;
+pub(crate) use skull::Skull;
 
 /// The kind state.
 #[derive(Clone, Debug, Default, hybrid_macros::CutTracked)]

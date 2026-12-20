@@ -369,7 +369,8 @@ impl Journal {
         let _guard = lock(&self.publishing);
         let files = PlayerFiles::new(&self.level);
         let previous = files.read_data(uuid)?.unwrap_or_default();
-        let value = |tag: &&hybrid_nbt::Tag| !matches!(tag, hybrid_nbt::Tag::List(l) if l.0.is_empty());
+        let value =
+            |tag: &&hybrid_nbt::Tag| !matches!(tag, hybrid_nbt::Tag::List(l) if l.0.is_empty());
         let same = [
             "Inventory",
             "equipment",

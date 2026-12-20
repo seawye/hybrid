@@ -392,8 +392,8 @@ fn set_game_mode(w: &mut PluginWorld<'_>, id: EntityId, value: f64) -> Result<()
         Ok(game_mode::SPECTATOR) => GameMode::Spectator,
         _ => return Err(status::INVALID_ARGUMENT),
     };
-    let target = hybrid_command_exec::local_target(w.0.entities(), w.0.id(), id)
-        .ok_or(status::NOT_FOUND)?;
+    let target =
+        hybrid_command_exec::local_target(w.0.entities(), w.0.id(), id).ok_or(status::NOT_FOUND)?;
     if target.game_mode == mode {
         return Ok(());
     }

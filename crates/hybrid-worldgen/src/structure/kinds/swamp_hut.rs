@@ -1,12 +1,12 @@
 //! Swamp huts (`SwampHutStructure`, `SwampHutPiece`).
 
-use serde_json::Value;
 use hybrid_base::{BlockPos, ChunkPos, Direction};
 use hybrid_chunk::HeightmapKind;
 use hybrid_data::block::property::STAIRS_SHAPE;
 use hybrid_data::block::values::StairsShape;
 use hybrid_data::block::{BlockState, ids};
 use hybrid_data::names;
+use serde_json::Value;
 
 use hybrid_nbt::Compound;
 

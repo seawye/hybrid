@@ -286,8 +286,7 @@ pub struct Level {
     /// The references exploration maps added to structure starts.
     pub(crate) structure_refs: Arc<structure_refs::StructureReferences>,
     /// The server's structure templates (`getStructureTemplateManager`, shared by all worlds).
-    pub(crate) templates:
-        Option<Arc<hybrid_worldgen::template::manager::StructureTemplateManager>>,
+    pub(crate) templates: Option<Arc<hybrid_worldgen::template::manager::StructureTemplateManager>>,
     /// The data packs loaded at start (template pools of jigsaw blocks).
     pub(crate) packs: Option<Arc<hybrid_datapack::LoadedPacks>>,
     pub(crate) min_y: i32,

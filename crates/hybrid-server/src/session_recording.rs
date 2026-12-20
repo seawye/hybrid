@@ -108,9 +108,9 @@ mod checkpoint;
 mod copy;
 mod recorder;
 
+use hybrid_data::names;
 pub(crate) use recorder::Recorder;
 pub(crate) use recorder::players::Cause;
-use hybrid_data::names;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 

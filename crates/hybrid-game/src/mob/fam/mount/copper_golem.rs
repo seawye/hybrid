@@ -203,8 +203,7 @@ fn can_turn_to_statue(t: &mut Tick<'_, '_>) -> bool {
 /// name; the golem is gone.
 fn turn_to_statue(t: &mut Tick<'_, '_>) {
     let pos = t.block_pos();
-    let Some(block) =
-        hybrid_data::registry::BLOCK.id(names::block::OXIDIZED_COPPER_GOLEM_STATUE)
+    let Some(block) = hybrid_data::registry::BLOCK.id(names::block::OXIDIZED_COPPER_GOLEM_STATUE)
     else {
         return;
     };
@@ -411,18 +410,12 @@ pub(crate) fn ready_for_shearing(data: Option<&hybrid_gamedata::GameData>, m: &M
     let s = m.equipment.get(EquipmentSlot::Saddle);
     !s.is_empty()
         && data.is_some_and(|d| {
-            d.tags.item(
-                s.item,
-                hybrid_data::tags::item::SHEARABLE_FROM_COPPER_GOLEM,
-            )
+            d.tags
+                .item(s.item, hybrid_data::tags::item::SHEARABLE_FROM_COPPER_GOLEM)
         })
 }
 
-fn drop_above(
-    env: &mut crate::state::context::Env<'_>,
-    pos: hybrid_base::Vec3,
-    stack: ItemStack,
-) {
+fn drop_above(env: &mut crate::state::context::Env<'_>, pos: hybrid_base::Vec3, stack: ItemStack) {
     if stack.is_empty() {
         return;
     }

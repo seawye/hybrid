@@ -13,7 +13,6 @@
 use hybrid_data::names;
 use std::sync::Arc;
 
-use serde_json::Value;
 use hybrid_base::random::{LegacyRandom, RandomSource};
 use hybrid_base::{BlockPos, Direction, Vec3};
 use hybrid_data::block::{BlockId, BlockState};
@@ -22,6 +21,7 @@ use hybrid_world::entity::EntityId;
 use hybrid_worldgen::anchor::VerticalAnchor;
 use hybrid_worldgen::carver::providers::IntProvider;
 use hybrid_worldgen::feature::state_provider::BlockStateProvider as NoiseProvider;
+use serde_json::Value;
 
 use super::{FloatRandom, LevelBased};
 use crate::explosion::ExplosionLook;

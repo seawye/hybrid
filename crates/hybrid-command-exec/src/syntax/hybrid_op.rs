@@ -189,8 +189,7 @@ impl HybridOp {
 
     /// Permission node of `hybrid ping <player>` (another player's ping), with its default
     /// level.
-    pub const PING_OTHERS: (&'static str, u8) =
-        ("hybrid.command.ping.others", level::GAMEMASTERS);
+    pub const PING_OTHERS: (&'static str, u8) = ("hybrid.command.ping.others", level::GAMEMASTERS);
     /// Permission node of Paper's `tps`, with its default level.
     pub const TPS: (&'static str, u8) = ("hybrid.command.tps", level::GAMEMASTERS);
     /// Permission node of Paper's `mspt`, with its default level.
@@ -235,12 +234,7 @@ impl HybridOp {
             "hybrid.command.profile",
             level::OWNERS,
         ),
-        (
-            HybridOp::Lag,
-            "lag",
-            "hybrid.command.lag",
-            level::ADMINS,
-        ),
+        (HybridOp::Lag, "lag", "hybrid.command.lag", level::ADMINS),
         (
             HybridOp::ReloadConfig,
             "reload",
@@ -277,12 +271,7 @@ impl HybridOp {
             "hybrid.command.players",
             level::ADMINS,
         ),
-        (
-            HybridOp::Ping,
-            "ping",
-            "hybrid.command.ping",
-            level::ALL,
-        ),
+        (HybridOp::Ping, "ping", "hybrid.command.ping", level::ALL),
         (
             HybridOp::Worlds,
             "worlds",
@@ -313,12 +302,7 @@ impl HybridOp {
             "hybrid.command.pregen",
             level::OWNERS,
         ),
-        (
-            HybridOp::Dump,
-            "dump",
-            "hybrid.command.dump",
-            level::OWNERS,
-        ),
+        (HybridOp::Dump, "dump", "hybrid.command.dump", level::OWNERS),
         (
             HybridOp::Tunnel,
             "tunnel",

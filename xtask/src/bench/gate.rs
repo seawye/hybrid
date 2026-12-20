@@ -706,11 +706,7 @@ fn regressions(
             })
             .collect();
         let limit = limits.regression(name);
-        for server in scenario
-            .servers
-            .iter()
-            .filter(|s| s.starts_with("hybrid"))
-        {
+        for server in scenario.servers.iter().filter(|s| s.starts_with("hybrid")) {
             let r = &run["scenarios"][name]["results"][*server];
             if r["status"] != "ok" || r["load"]["unreliable"] == true {
                 continue;
@@ -929,10 +925,7 @@ fn known_limits_are_reported_but_only_their_own_finding_is_excepted() {
         {"target": 1, "players": 1, "movement": "straight:sprint"},
         {"target": 1, "players": 1, "movement": "straight:10"}
     ]});
-    assert_eq!(
-        findings("weak", "hybrid-paper", &spread, &spread),
-        (1, 0)
-    );
+    assert_eq!(findings("weak", "hybrid-paper", &spread, &spread), (1, 0));
     assert_eq!(findings("weak", "hybrid", &spread, &spread), (0, 1));
     let mut other = spread.clone();
     other["limits"]["profile"] = json!("4c8g");
@@ -964,10 +957,7 @@ fn known_limits_are_reported_but_only_their_own_finding_is_excepted() {
         0
     );
     // Failing earlier than the published run, or slower before the stop, stays red.
-    assert_eq!(
-        findings("dense", "hybrid", &ramp(2000), &ramp(2500)).0,
-        0
-    );
+    assert_eq!(findings("dense", "hybrid", &ramp(2000), &ramp(2500)).0, 0);
     let mut slower = ramp(2500);
     slower["steps"][1]["mspt"]["p95"] = json!(20.0);
     assert_eq!(findings("dense", "hybrid", &slower, &ramp(2500)), (1, 1));

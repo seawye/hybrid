@@ -31,11 +31,7 @@ pub fn encode_data(w: &mut DataWriter<'_>, m: &MobData) {
 
 /// The conversion data of a zombie: each tracker of its kind
 /// (`ConversionTracker.addAdditionalSaveData`).
-pub fn save_conversion(
-    data: Option<&hybrid_gamedata::GameData>,
-    m: &MobData,
-    out: &mut Compound,
-) {
+pub fn save_conversion(data: Option<&hybrid_gamedata::GameData>, m: &MobData, out: &mut Compound) {
     let z = zs(m).cloned().unwrap_or_default();
     for which in [Affliction::Drowning, Affliction::Freezing] {
         if !which.applies(m.kind) {

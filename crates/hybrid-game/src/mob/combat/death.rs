@@ -14,13 +14,13 @@ use crate::state::Entities;
 use crate::state::Level;
 use crate::state::context::Env;
 use crate::state::damage::DamageSource;
-use names::mob_name;
 use hybrid_base::Vec3;
 use hybrid_base::random::RandomSource;
 use hybrid_gamedata::advancements::predicate::EntityView;
 use hybrid_protocol::SharedPacket;
 use hybrid_protocol::packets::play::clientbound::EntityEvent;
 use hybrid_world::entity::{EntityId, Pose};
+use names::mob_name;
 
 /// `checkTotemDeathProtection` of a dying mob: a death protection item in a hand is used up
 /// and the mob lives on with one health point.
@@ -707,8 +707,7 @@ pub fn create_wither_rose(
         ));
         return;
     }
-    let Some(item) = hybrid_data::registry::ITEM.id(hybrid_data::names::item::WITHER_ROSE)
-    else {
+    let Some(item) = hybrid_data::registry::ITEM.id(hybrid_data::names::item::WITHER_ROSE) else {
         return;
     };
     let (uuid, y_rot, velocity, item_random) = crate::seeds::new_item_entity(env.seeds);

@@ -203,13 +203,14 @@ pub fn read_gzip_nbt(path: &Path) -> io::Result<Option<Compound>> {
 /// Decodes the bytes of a gzip-compressed named NBT file read from `path`.
 pub fn decode_gzip_nbt(path: &Path, bytes: &[u8]) -> io::Result<Compound> {
     Compression::Gzip.decompress(bytes).and_then(|raw| {
-        hybrid_nbt::read::read_named(&mut raw.as_slice(), &mut Budget::record(raw.len()))
-            .map_err(|e| {
+        hybrid_nbt::read::read_named(&mut raw.as_slice(), &mut Budget::record(raw.len())).map_err(
+            |e| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
                     format!("{}: {e:?}", path.display()),
                 )
-            })
+            },
+        )
     })
 }
 
@@ -257,10 +258,8 @@ mod tests {
 
     #[test]
     fn atomic_write_keeps_old_and_falls_back() {
-        let dir = hybrid_platform::env::temp_dir().join(format!(
-            "hybrid-files-{}",
-            hybrid_platform::process::id()
-        ));
+        let dir = hybrid_platform::env::temp_dir()
+            .join(format!("hybrid-files-{}", hybrid_platform::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let path = dir.join("level.dat");
         let one = Compound::new().with("n", 1);

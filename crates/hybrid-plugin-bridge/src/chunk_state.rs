@@ -63,8 +63,7 @@ impl hybrid_plugin_host::api::chunks::ChunkCaptured for Captured {
                 codec,
                 dimension,
                 pos,
-            } => match hybrid_storage::blocking::load(&*store, &*codec, dimension, &[pos]).pop()
-            {
+            } => match hybrid_storage::blocking::load(&*store, &*codec, dimension, &[pos]).pop() {
                 Some(Ok(Some(chunk))) => std::sync::Arc::new(chunk),
                 Some(Ok(None)) => return Ok(None),
                 None => return Err(status::ERROR),

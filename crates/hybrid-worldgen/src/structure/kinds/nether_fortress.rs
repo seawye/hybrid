@@ -5,7 +5,6 @@
 //! their children in random order, then the whole fortress is moved to a random height between
 //! 48 and 70.
 
-use serde_json::Value;
 use hybrid_base::jcast;
 use hybrid_base::random::{DecorationRandom, LegacyRandom, RandomSource};
 use hybrid_base::{BlockPos, ChunkPos, Direction};
@@ -13,6 +12,7 @@ use hybrid_data::block::property::{EAST, NORTH, SOUTH, WEST};
 use hybrid_data::block::{BlockState, ids};
 use hybrid_data::names;
 use hybrid_nbt::{Compound, Tag};
+use serde_json::Value;
 
 use super::legacy::{PieceWeight, place_spawner};
 use crate::Error;

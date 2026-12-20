@@ -357,10 +357,7 @@ fn created_attributes(m: &MobData) -> Vec<Tag> {
         let mut c = Compound::new();
         c.insert("id", names::attribute::ARMOR);
         c.insert("base", super::Attrs::of(m.kind.type_id()).armor);
-        c.insert(
-            "modifiers",
-            hybrid_nbt::List(vec![Tag::Compound(modifier)]),
-        );
+        c.insert("modifiers", hybrid_nbt::List(vec![Tag::Compound(modifier)]));
         list.push(Tag::Compound(c));
     }
     if m.tick_count > 0 {

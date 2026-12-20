@@ -349,12 +349,7 @@ impl crate::physics::Blocks for MoveBlocks<'_> {
             .unwrap_or(hybrid_data::block::BlockState::AIR)
     }
 
-    fn states_in(
-        &self,
-        min: BlockPos,
-        max: BlockPos,
-        out: &mut [hybrid_data::block::BlockState],
-    ) {
+    fn states_in(&self, min: BlockPos, max: BlockPos, out: &mut [hybrid_data::block::BlockState]) {
         let mut slots = out.iter_mut();
         self.0.block_states_in(min, max, &mut |state| {
             if let Some(slot) = slots.next() {

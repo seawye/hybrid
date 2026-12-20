@@ -76,11 +76,10 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
     if a.binary.is_none() {
         crate::idlecpu::build(root, true, false)?;
     }
-    let binary = a.binary.clone().unwrap_or_else(|| {
-        crate::target_dir(root)
-            .join("release-fast")
-            .join("hybrid")
-    });
+    let binary = a
+        .binary
+        .clone()
+        .unwrap_or_else(|| crate::target_dir(root).join("release-fast").join("hybrid"));
     let out = crate::target_dir(root).join("light-check");
     // The compared chunks: the pregenerated square without its outer ring.
     let (low, high) = ((CENTER - a.radius) >> 4, (CENTER + a.radius) >> 4);

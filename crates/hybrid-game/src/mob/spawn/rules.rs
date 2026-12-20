@@ -118,11 +118,7 @@ pub fn check_spawn_obstruction(level: &Level, env: &Environment, mob: &MobData, 
             }
             let below = level.block(BlockPos::new(block.x, block.y - 1, block.z));
             below.block() == ids::GRASS_BLOCK
-                || in_block_tag(
-                    level.game_data(),
-                    below,
-                    hybrid_data::tags::block::LEAVES,
-                )
+                || in_block_tag(level.game_data(), below, hybrid_data::tags::block::LEAVES)
         }
         Kind::IronGolem => {
             let block = BlockPos::containing(pos.x, pos.y, pos.z);
@@ -523,8 +519,7 @@ pub fn in_block_tag(
     tag: hybrid_data::tags::BlockTag,
 ) -> bool {
     crate::tags::block_known(data, state.block().0, tag).unwrap_or_else(|| {
-        tag == hybrid_data::tags::block::ANIMALS_SPAWNABLE_ON
-            && state.block() == ids::GRASS_BLOCK
+        tag == hybrid_data::tags::block::ANIMALS_SPAWNABLE_ON && state.block() == ids::GRASS_BLOCK
     })
 }
 

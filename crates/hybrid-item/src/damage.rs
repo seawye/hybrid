@@ -118,10 +118,7 @@ pub mod tag {
             hybrid_data::tags::damage_type::BYPASSES_ENCHANTMENTS.name(),
             BYPASSES_ENCHANTMENTS,
         ),
-        (
-            hybrid_data::tags::damage_type::NO_IMPACT.name(),
-            NO_IMPACT,
-        ),
+        (hybrid_data::tags::damage_type::NO_IMPACT.name(), NO_IMPACT),
         (
             hybrid_data::tags::damage_type::NO_KNOCKBACK.name(),
             NO_KNOCKBACK,

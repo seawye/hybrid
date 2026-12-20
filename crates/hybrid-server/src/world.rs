@@ -663,8 +663,7 @@ impl ServerWorld {
     /// to go live then go live and are sent at once instead of with the next tick, while the
     /// time before the next tick allows.
     pub(crate) fn pump_chunks(&mut self) {
-        let started =
-            (self.profiling && self.profile.is_some()).then(hybrid_platform::time::now);
+        let started = (self.profiling && self.profile.is_some()).then(hybrid_platform::time::now);
         self.pump_and_send();
         if let Some(started) = started
             && let Some(profile) = self.profile.as_deref_mut()
@@ -1212,9 +1211,7 @@ impl ServerWorld {
         let store = &self.level.entities.store;
         let sections = store.sections();
         if sections.chunks().any(|(x, z)| {
-            !self
-                .level
-                .entities_loaded(hybrid_base::ChunkPos::new(x, z))
+            !self.level.entities_loaded(hybrid_base::ChunkPos::new(x, z))
                 && sections.in_chunk(x, z).any(|id| {
                     store
                         .get(id)

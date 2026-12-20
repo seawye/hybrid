@@ -57,8 +57,8 @@ fn decode_golden(chunks: &[((i32, i32), &[u8])]) -> Vec<(ChunkPos, Vec<u8>, Comp
         .iter()
         .map(|&((x, z), data)| {
             let bytes = crate::Compression::Deflate.decompress(data).unwrap();
-            let root = hybrid_nbt::read::read_named(&mut bytes.as_slice(), &mut Budget::file())
-                .unwrap();
+            let root =
+                hybrid_nbt::read::read_named(&mut bytes.as_slice(), &mut Budget::file()).unwrap();
             (ChunkPos::new(x, z), bytes, root)
         })
         .collect()

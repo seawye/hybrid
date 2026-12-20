@@ -23,7 +23,6 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use serde_json::{Value, json};
 use hybrid_base::math::java_string_hash;
 use hybrid_base::random::DecorationRandom;
 use hybrid_base::{BlockPos, ChunkPos};
@@ -33,6 +32,7 @@ use hybrid_worldgen::proto::ProtoTick;
 use hybrid_worldgen::{
     DimensionSpec, NeighbourBiomes, ProtoChunk, ReferencedStarts, TerrainGenerator, TerrainJob,
 };
+use serde_json::{Value, json};
 
 /// The recorded heightmaps, in golden order.
 const HEIGHTMAPS: [(HeightmapKind, &str); 4] = [

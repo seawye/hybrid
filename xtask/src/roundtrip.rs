@@ -67,10 +67,7 @@ const LEGS: &[(&str, &str)] = &[
         "made-own",
         "world made by Hybrid (own format) -> export -> Vanilla",
     ),
-    (
-        "paper",
-        "Paper world -> Hybrid (balanced profile) -> Paper",
-    ),
+    ("paper", "Paper world -> Hybrid (balanced profile) -> Paper"),
     (
         "spigot",
         "Spigot world (world_nether, world_the_end) -> Hybrid (spigot profile) -> Spigot",
@@ -790,9 +787,7 @@ fn hybrid_tool(ctx: &Ctx, name: &str, args: &[&str]) -> Result<()> {
     let dir = ctx.out.join(name);
     let mut cmd = Command::new(&ctx.hybrid);
     clean_env(&mut cmd);
-    cmd.current_dir(&dir)
-        .env("HYBRID_EULA", "true")
-        .args(args);
+    cmd.current_dir(&dir).env("HYBRID_EULA", "true").args(args);
     let out = cmd.output().map_err(|e| format!("hybrid: {e}"))?;
     let log = dir.join(format!("{}.log", args[0]));
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();

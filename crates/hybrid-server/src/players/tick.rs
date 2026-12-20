@@ -7,9 +7,6 @@ use crate::blocks::WorldLevel;
 use crate::global::Global;
 use crate::player_list::Uuid;
 use game_mode::game_mode_id;
-use menus::drop_menus_on_leave;
-use orbs::touch_orb;
-use pearls::PEARLS_TAG;
 use hybrid_base::hash::FxHashSet;
 use hybrid_base::{Aabb, BlockPos};
 use hybrid_config::GameMode;
@@ -30,6 +27,9 @@ use hybrid_protocol::packets::play::clientbound::{
 use hybrid_protocol::text::{Component, style};
 use hybrid_storage::player_data::{JsonFile, MenuReturn, PlayerData as SavedPlayer};
 use hybrid_world::entity::{EntityFlags, EntityId};
+use menus::drop_menus_on_leave;
+use orbs::touch_orb;
+use pearls::PEARLS_TAG;
 
 impl WorldPlayers {
     /// `ServerGamePacketListenerImpl.tick` and `ServerPlayer.doTick` for blocks and items: the
@@ -109,8 +109,7 @@ impl WorldPlayers {
                 .inventory
                 .craft_prepare_event(level.game_data(), &hooks, uuid);
             equipment_updates(level.game_data(), &ctx, player, &me, network_id, &mut lists);
-            if let Some(update) = hybrid_game::effect::player_speed_instance(network_id, player)
-            {
+            if let Some(update) = hybrid_game::effect::player_speed_instance(network_id, player) {
                 lists.attributes.push((id, update));
             }
             touch(
@@ -649,8 +648,7 @@ impl WorldPlayers {
         live.insert("current_impulse_context_reset_grace_time", Tag::Int(0));
         live.insert("spawn_extra_particles_on_fall", Tag::Byte(0));
         if let Some((attacker, tick)) = player.survival.last_hurt_by_mob
-            && let Some(uuid) =
-                hybrid_game::mob::last_hurt_by_mob_uuid(player, entities, attacker)
+            && let Some(uuid) = hybrid_game::mob::last_hurt_by_mob_uuid(player, entities, attacker)
         {
             live.insert("last_hurt_by_mob", Tag::uuid(uuid));
             live.insert(
@@ -1229,10 +1227,7 @@ pub(crate) fn broadcast_inventories_rest(level: &mut Level) {
 fn broadcast_menus(
     level: &mut Level,
     only: Option<&[EntityId]>,
-    container: impl Fn(
-        &mut hybrid_game::menu::ContainerView<'_>,
-        &dyn hybrid_game::player::PacketSink,
-    ),
+    container: impl Fn(&mut hybrid_game::menu::ContainerView<'_>, &dyn hybrid_game::player::PacketSink),
 ) {
     let mut players = level.entities.lend_players();
     for row in 0..players.len() {

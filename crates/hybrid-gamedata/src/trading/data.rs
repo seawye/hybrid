@@ -4,8 +4,8 @@
 use hybrid_data::names;
 use std::collections::HashMap;
 
-use serde_json::Value;
 use hybrid_data::registry::{HolderSetRef, qualify, qualify_entry};
+use serde_json::Value;
 
 use super::{ItemCost, MerchantOffer, MerchantOffers};
 use crate::loot::{LootCondition, LootEval, LootFloat, LootFunction, LootInt, LootTables};
@@ -371,8 +371,7 @@ fn component_patch(v: Option<&Value>) -> Result<hybrid_protocol::item::Component
 
 /// The type id of `minecraft:additional_trade_cost`.
 fn additional_trade_cost_type() -> Option<u16> {
-    hybrid_data::registry::DATA_COMPONENT_TYPE
-        .id(names::data_component_type::ADDITIONAL_TRADE_COST)
+    hybrid_data::registry::DATA_COMPONENT_TYPE.id(names::data_component_type::ADDITIONAL_TRADE_COST)
 }
 
 /// `ItemStack.remove(type)` of a patched component.

@@ -570,15 +570,13 @@ fn kill_drops(
         ));
     };
     let ents = &env.level.entities;
-    let Some(this_facts) = hybrid_game::mob::attack_facts(env.level.game_data(), ents, id)
-    else {
+    let Some(this_facts) = hybrid_game::mob::attack_facts(env.level.game_data(), ents, id) else {
         return Err(CommandError::new(
             "commands.drop.no_loot_table.entity",
             vec![ErrArg::Component(Box::new(target.display(env.global)))],
         ));
     };
-    let killer =
-        this.and_then(|k| hybrid_game::mob::attack_facts(env.level.game_data(), ents, k));
+    let killer = this.and_then(|k| hybrid_game::mob::attack_facts(env.level.game_data(), ents, k));
     let player = this
         .filter(|&k| ents.player(k).is_some())
         .and_then(|k| hybrid_game::mob::attack_facts(env.level.game_data(), ents, k));
@@ -718,14 +716,7 @@ fn output(
                 }
                 // `new ItemEntity(level, x, y, z, stack)`: the motion comes from the item's own
                 // random, not the level's.
-                hybrid_game::block::spawn_item_moving(
-                    env.level,
-                    pos,
-                    drop.clone(),
-                    None,
-                    10,
-                    None,
-                );
+                hybrid_game::block::spawn_item_moving(env.level, pos, drop.clone(), None, 10, None);
                 used.track(drop, 1);
             }
         }

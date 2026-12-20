@@ -1,8 +1,8 @@
 //! Small features: `FillLayerFeature`, `OverlayFeature` and `ReplaceBlockFeature`.
 
-use serde_json::Value;
 use hybrid_base::BlockPos;
 use hybrid_data::block::BlockState;
+use serde_json::Value;
 
 use super::rule_test::BlockReplacement;
 use super::state_field;

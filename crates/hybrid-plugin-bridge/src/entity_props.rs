@@ -77,8 +77,7 @@ fn decor_flag(
     id: EntityId,
     key: &str,
 ) -> Result<f64> {
-    let data =
-        hybrid_command_exec::entity_nbt(game_data, entities, id).ok_or(status::NOT_FOUND)?;
+    let data = hybrid_command_exec::entity_nbt(game_data, entities, id).ok_or(status::NOT_FOUND)?;
     Ok(flag(data.get_bool_or(key, false)))
 }
 
@@ -771,9 +770,8 @@ fn set_mob(w: &mut PluginWorld<'_>, id: EntityId, prop: u32, value: f64, on: boo
             return Ok(());
         }
         // CraftBukkit: `setHealth(0)`, then `die(generic)` at once (no damage, as Paper).
-        let source = hybrid_game::survival::DamageSource::of(
-            w.1.parts().world.level.damage_types.generic,
-        );
+        let source =
+            hybrid_game::survival::DamageSource::of(w.1.parts().world.level.damage_types.generic);
         let (w_level, w_frame) = w.0.level_and_frame();
         w_frame.with_entities(w_level, &dimension, |level, ents, e, cx| {
             match ents.mob_mut(id) {
@@ -959,8 +957,7 @@ pub(super) fn mount(w: &mut PluginWorld<'_>, passenger: u128, vehicle: u128) -> 
     let v = any_entity(entities, vehicle)?;
     // Plugins may seat entities on players (`startRiding(vehicle, true)`); only `/ride` refuses
     // player vehicles.
-    if entities.player(v).is_none()
-        && hybrid_command_exec::mount_refusal(entities, t, v).is_some()
+    if entities.player(v).is_none() && hybrid_command_exec::mount_refusal(entities, t, v).is_some()
     {
         return Err(status::INVALID_ARGUMENT);
     }

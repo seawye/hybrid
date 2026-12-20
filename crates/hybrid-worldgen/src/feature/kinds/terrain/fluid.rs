@@ -1,11 +1,11 @@
 //! Fluid related features: `LakeFeature`, `SpringFeature` and `UnderwaterMagmaFeature`.
 
-use serde_json::Value;
 use hybrid_base::jcast;
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Direction};
 use hybrid_data::block::{BlockState, flags as state_flags, ids};
 use hybrid_data::fluid::FluidState;
+use serde_json::Value;
 
 use super::column::Column;
 use super::{

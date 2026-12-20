@@ -13,8 +13,8 @@ pub mod attribute;
 pub mod instance;
 pub mod potion;
 
-pub use instance::EffectInstance;
 use hybrid_data::names;
+pub use instance::EffectInstance;
 
 /// A `minecraft:mob_effect` registry id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

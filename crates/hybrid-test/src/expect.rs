@@ -20,8 +20,8 @@
 //! [`check`] gives the failed checks and the facts the run showed (the change counts, the
 //! alternative that held).
 
-use serde_json::Value;
 use hybrid_base::BlockPos;
+use serde_json::Value;
 
 use crate::trace::{Frame, Trace};
 

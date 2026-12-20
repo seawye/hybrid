@@ -1046,10 +1046,7 @@ fn load_plain(
         entities.spawn_item(network_id, uuid, pos, Vec3::new(0.0, 0.0, 0.0), 0.0, data)
     } else if kind == ids::FALLING_BLOCK {
         let mut data = FallingBlockData::new(
-            block_state(
-                "BlockState",
-                hybrid_data::block::ids::SAND.default_state(),
-            ),
+            block_state("BlockState", hybrid_data::block::ids::SAND.default_state()),
             nbt.get_bool_or("DropItem", true),
             BlockPos::new(0, 0, 0),
             // The seed the fresh UUID's entity took: one draw of the seed stream per entity.
@@ -1081,10 +1078,7 @@ fn load_plain(
         };
         let data = PrimedTntData {
             fuse: short("fuse", 80),
-            state: block_state(
-                "block_state",
-                hybrid_data::block::ids::TNT.default_state(),
-            ),
+            state: block_state("block_state", hybrid_data::block::ids::TNT.default_state()),
             owner: None,
             explosion_power: power,
             fluid_tracked: false,

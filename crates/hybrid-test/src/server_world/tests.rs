@@ -280,10 +280,8 @@ fn mobs_stay_still_on_the_block_ticking_simulation_ring() {
     use hybrid_base::{BlockPos, ChunkPos};
     use hybrid_world::chunks::Visibility;
 
-    let snapshot = std::env::temp_dir().join(format!(
-        "hybrid-entity-ticking-ring-{}",
-        std::process::id()
-    ));
+    let snapshot =
+        std::env::temp_dir().join(format!("hybrid-entity-ticking-ring-{}", std::process::id()));
     std::fs::create_dir_all(snapshot.join("region")).unwrap();
     let json = serde_json::json!({
         "world": {"seed": 1, "snapshot": snapshot},

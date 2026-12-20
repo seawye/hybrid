@@ -138,8 +138,7 @@ pub fn throw(
     );
     // The potion's own random (its constructor takes the next entity seed), then `shoot`
     // draws the spread from it.
-    let mut own =
-        hybrid_base::random::LegacyRandom::new(crate::seeds::new_entity_seed(env.seeds));
+    let mut own = hybrid_base::random::LegacyRandom::new(crate::seeds::new_entity_seed(env.seeds));
     let (velocity, rot) = Game::shoot(&mut own, dir, 0.5, 1.0);
     let uuid = crate::seeds::new_uuid(env.seeds);
     let on_ground = flags.contains(EntityFlags::ON_GROUND);

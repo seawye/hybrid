@@ -12,9 +12,7 @@ use hybrid_abi::{
 use hybrid_base::Direction;
 use hybrid_nbt::Tag;
 use hybrid_plugin_host::SetMode;
-use hybrid_plugin_host::api::{
-    BlocksGlobal, BlocksRead, BlocksWrite, Caller, Error, Result, keys,
-};
+use hybrid_plugin_host::api::{BlocksGlobal, BlocksRead, BlocksWrite, Caller, Error, Result, keys};
 
 use super::{
     LevelView, LevelWrite, PluginWorld, ReadWorld, Services, biomes_light, block_data, block_spawn,
@@ -1063,10 +1061,9 @@ mod tests {
         let mut level = crate::test_level::flat_level();
         let chest = BlockId::by_name("minecraft:chest").expect("block");
         let air = BlockId::by_name("minecraft:air").expect("block");
-        let nbt = hybrid_nbt::snbt::parse_compound(
-            "{Items:[{Slot:0b,id:\"minecraft:stone\",count:64}]}",
-        )
-        .expect("snbt");
+        let nbt =
+            hybrid_nbt::snbt::parse_compound("{Items:[{Slot:0b,id:\"minecraft:stone\",count:64}]}")
+                .expect("snbt");
         let mut dropped = |at: hybrid_base::BlockPos, mode: u32| {
             level.set_block(at, chest.default_state(), set_flags(SetMode::Update));
             assert_eq!(block_spawn::merge_into(&mut level, at, &nbt), Ok(()));

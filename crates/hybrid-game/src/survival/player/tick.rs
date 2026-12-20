@@ -318,8 +318,7 @@ pub fn do_tick_ai(
         let s = &mut player.survival;
         let riding = entity.as_ref().flags().contains(EntityFlags::PASSENGER);
         if (s.flying && !riding && player.connection.paper.flying_spares_falls())
-            || s.effects
-                .has(hybrid_item::effect::MobEffect::SLOW_FALLING)
+            || s.effects.has(hybrid_item::effect::MobEffect::SLOW_FALLING)
             || s.effects.has(hybrid_item::effect::MobEffect::LEVITATION)
         {
             reset_fall_distance(player);

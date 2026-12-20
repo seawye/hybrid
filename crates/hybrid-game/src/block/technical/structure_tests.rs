@@ -50,8 +50,7 @@ fn editor(sink: &NullSink) -> Editor<'_> {
 }
 
 fn temp_dir(name: &str) -> std::path::PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("hybrid-structure-{name}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("hybrid-structure-{name}-{}", std::process::id()));
     let _ = hybrid_platform::fs::remove_dir_all(&dir);
     dir
 }
@@ -101,10 +100,7 @@ const BLOCK: BlockPos = BlockPos::new(0, -60, 0);
 fn structure_block(mode: Mode) -> BlockState {
     ids::STRUCTURE_BLOCK
         .default_state()
-        .with(
-            hybrid_data::block::property::STRUCTURE_MODE,
-            mode.value(),
-        )
+        .with(hybrid_data::block::property::STRUCTURE_MODE, mode.value())
         .expect("mode")
 }
 

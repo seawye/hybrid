@@ -4,13 +4,13 @@
 //! Every type of `BlockPredicateType` is ported. Offsets (`offset`, `Vec3i.offsetCodec(16)`) are
 //! part of the predicates that have one and are applied before the state is read.
 
-use serde_json::Value;
 use hybrid_base::{BlockPos, Direction};
 use hybrid_chunk::{BiomeId, HeightmapKind};
 use hybrid_data::block::BlockState;
 use hybrid_data::fluid::FluidState;
 use hybrid_data::names;
 use hybrid_data::registry::FLUID;
+use serde_json::Value;
 
 use super::FeatureParser;
 use super::placement::parse_heightmap;

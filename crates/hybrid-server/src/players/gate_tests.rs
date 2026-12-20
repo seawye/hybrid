@@ -9,12 +9,10 @@ fn only_disconnect_reaches_a_client_before_login() {
     let kick = encode_body(&Disconnect {
         reason: Component::text("bye"),
     });
-    let chat = encode_body(
-        &hybrid_protocol::packets::play::clientbound::SystemChat {
-            content: Component::text("hi"),
-            overlay: false,
-        },
-    );
+    let chat = encode_body(&hybrid_protocol::packets::play::clientbound::SystemChat {
+        content: Component::text("hi"),
+        overlay: false,
+    });
     assert!(crate::net_sink::passes_gate(false, &kick));
     assert!(!crate::net_sink::passes_gate(false, &chat));
     assert!(crate::net_sink::passes_gate(true, &chat));

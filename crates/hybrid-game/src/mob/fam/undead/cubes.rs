@@ -28,9 +28,9 @@ pub use touch::player_touch;
 mod interact;
 mod paper;
 mod sulfur;
+pub use hybrid_gamedata::archetypes::{ArchetypeItems, Archetypes};
 pub use interact::*;
 pub use paper::*;
-pub use hybrid_gamedata::archetypes::{ArchetypeItems, Archetypes};
 pub use sulfur::*;
 
 pub use crate::state::mob::fam::undead::cubes::{CubeState, Traits};

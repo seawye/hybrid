@@ -173,8 +173,7 @@ fn examples_and_conformance_load_through_the_abi() {
         .collect();
     packages.push("hybrid-conformance".to_owned());
     build(&packages);
-    let dir =
-        std::env::temp_dir().join(format!("hybrid-plugin-examples-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("hybrid-plugin-examples-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let plugins = dir.join("plugins");
     let mut ids = Vec::new();

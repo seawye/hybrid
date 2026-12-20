@@ -359,9 +359,9 @@ impl ServerWorld {
             let message = crate::players::joined_message(global, &name, uuid);
             let message = crate::plugins::player_message(&**frame, message, |json| {
                 plugins.player_join(
-                    hybrid_plugin_host::EventWorlds::Own(Some(
-                        &mut crate::plugins::PluginWorld(self, &**frame),
-                    )),
+                    hybrid_plugin_host::EventWorlds::Own(Some(&mut crate::plugins::PluginWorld(
+                        self, &**frame,
+                    ))),
                     uuid,
                     &name,
                     json,

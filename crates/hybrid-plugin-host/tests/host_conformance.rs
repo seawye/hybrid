@@ -29,8 +29,7 @@ fn the_host_passes_the_conformance_plugin() {
         run_host(Path::new(&dir));
         return;
     }
-    let dir =
-        std::env::temp_dir().join(format!("hybrid-host-conformance-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("hybrid-host-conformance-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let package = dir.join("plugins/host-conformance");
     std::fs::create_dir_all(&package).unwrap();

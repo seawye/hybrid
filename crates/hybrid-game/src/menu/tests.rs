@@ -1132,8 +1132,7 @@ fn enchanting_table_enchants_with_lapis_and_levels() {
             let seed = view.menu.data[3];
             let item = view.item(0).clone();
             for slot in 0..3usize {
-                let mut r =
-                    hybrid_base::random::LegacyRandom::new(i64::from(seed) + slot as i64);
+                let mut r = hybrid_base::random::LegacyRandom::new(i64::from(seed) + slot as i64);
                 let cost = view.menu.data[slot];
                 let list = crate::enchant::select_enchantment(
                     &d.enchanting,

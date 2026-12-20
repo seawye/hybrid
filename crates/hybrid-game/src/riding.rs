@@ -35,9 +35,7 @@ fn vehicle_attachment(ents: &Entities, passenger: EntityId, vehicle_width: f32) 
     // The attachments scale with the dimensions (`EntityDimensions.scale`).
     if let Some(p) = ents.player(passenger) {
         let scale = crate::effect::attribute_map::scale_of(&p.survival.effects.modifiers);
-        let y = hybrid_data::entity::ids::PLAYER
-            .info()
-            .vehicle_attachment[1];
+        let y = hybrid_data::entity::ids::PLAYER.info().vehicle_attachment[1];
         return y * f64::from(scale as f32);
     }
     let Some(m) = ents.mob(passenger) else {

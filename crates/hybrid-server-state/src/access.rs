@@ -344,8 +344,7 @@ impl Access {
             .map(|t| hybrid_config::properties::parse(&t))
             .unwrap_or_default();
         map.insert(key.to_owned(), value.to_owned());
-        if let Err(e) =
-            hybrid_config::write_private(&path, hybrid_config::properties::render(&map))
+        if let Err(e) = hybrid_config::write_private(&path, hybrid_config::properties::render(&map))
         {
             log::error!("Failed to write {}: {e}", path.display());
         }

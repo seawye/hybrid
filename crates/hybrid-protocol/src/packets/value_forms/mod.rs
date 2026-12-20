@@ -85,11 +85,8 @@ impl PacketValue for SoundEvent {
     }
 
     fn from_tag(tag: &Tag, names: Names<'_>) -> Result<Self> {
-        let id = crate::value::registry_from_tag(
-            hybrid_data::names::registry::SOUND_EVENT,
-            tag,
-            names,
-        )?;
+        let id =
+            crate::value::registry_from_tag(hybrid_data::names::registry::SOUND_EVENT, tag, names)?;
         i32::try_from(id)
             .map(SoundEvent)
             .map_err(|_| Error::Invalid("sound event"))

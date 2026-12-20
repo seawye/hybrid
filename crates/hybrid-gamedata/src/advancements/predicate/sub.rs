@@ -5,10 +5,10 @@ use super::{
     ItemPredicate, MobEffectsPredicate, ModifierTest, Res, SubPredicate, World, compounds, object,
     pages_of, string, text_nbt,
 };
-use serde_json::{Map, Value};
 use hybrid_data::names;
 use hybrid_data::registry;
 use hybrid_item::item::ItemStack;
+use serde_json::{Map, Value};
 
 /// `NbtPredicate.CODEC` (`TagParser.LENIENT_CODEC`): SNBT or the compound itself.
 pub(super) fn lenient_nbt(v: &Value) -> Res<hybrid_nbt::Tag> {
@@ -218,9 +218,7 @@ impl SubPredicate {
                 let actual = registry::DATA_COMPONENT_TYPE
                     .id(names::data_component_type::CUSTOM_DATA)
                     .and_then(nbt)
-                    .unwrap_or_else(
-                        || hybrid_nbt::Tag::Compound(hybrid_nbt::Compound::new()),
-                    );
+                    .unwrap_or_else(|| hybrid_nbt::Tag::Compound(hybrid_nbt::Compound::new()));
                 hybrid_item::item_nbt::compare_nbt(expected, &actual)
             }
             SubPredicate::JukeboxPlayable(songs) => {

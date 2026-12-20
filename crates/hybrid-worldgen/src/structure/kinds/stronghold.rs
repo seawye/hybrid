@@ -9,17 +9,15 @@
 //! Not ported: `StartPiece.getLocatorPosition` (the portal room's position, for `/locate`
 //! and eyes of ender); it does not affect generation.
 
-use serde_json::Value;
 use hybrid_base::jcast;
 use hybrid_base::random::{DecorationRandom, LegacyRandom, RandomSource};
 use hybrid_base::{BlockPos, ChunkPos, Direction};
-use hybrid_data::block::property::{
-    DOUBLE_BLOCK_HALF, EAST, EYE, NORTH, SLAB_TYPE, SOUTH, WEST,
-};
+use hybrid_data::block::property::{DOUBLE_BLOCK_HALF, EAST, EYE, NORTH, SLAB_TYPE, SOUTH, WEST};
 use hybrid_data::block::values::{DoubleBlockHalf, SlabType};
 use hybrid_data::block::{BlockState, ids};
 use hybrid_data::names;
 use hybrid_nbt::{Compound, Tag};
+use serde_json::Value;
 
 use super::legacy::{PieceWeight, place_spawner};
 use crate::Error;

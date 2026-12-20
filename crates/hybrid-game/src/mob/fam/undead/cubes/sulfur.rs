@@ -150,11 +150,7 @@ fn sound_settings(game_data: Option<&hybrid_gamedata::GameData>, m: &MobData) ->
         .unwrap_or_default()
 }
 
-fn archetype_sound(
-    data: Option<&hybrid_gamedata::GameData>,
-    m: &MobData,
-    which: &str,
-) -> String {
+fn archetype_sound(data: Option<&hybrid_gamedata::GameData>, m: &MobData, which: &str) -> String {
     let s = sound_settings(data, m);
     if which == "hit" { s.hit } else { s.push }
 }
@@ -244,10 +240,7 @@ fn eye_and_look(ents: &crate::state::Entities, id: EntityId) -> Option<(Vec3, Ve
 
 /// `Vec2.rotate(angle)`.
 fn rotate((x, y): (f32, f32), angle: f64) -> (f32, f32) {
-    let (cos, sin) = (
-        hybrid_base::math::cos(angle),
-        hybrid_base::math::sin(angle),
-    );
+    let (cos, sin) = (hybrid_base::math::cos(angle), hybrid_base::math::sin(angle));
     (x * cos - y * sin, y * cos + x * sin)
 }
 

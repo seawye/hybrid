@@ -354,8 +354,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
             target.name(),
             target.port()
         );
-        let with_plugins =
-            target == Target::Hybrid && !(plugins.is_empty() && o.bukkit.is_empty());
+        let with_plugins = target == Target::Hybrid && !(plugins.is_empty() && o.bukkit.is_empty());
         let before = load_sample(&host);
         let reset = if o.fresh_world {
             bench_cmd(&host, &["reset", target.name()]).map(drop)
@@ -677,10 +676,7 @@ fn deploy_or_restart(target: Target, o: &Options, host: &str, bin_dir: &Path) ->
     }
     match target {
         Target::Hybrid if o.deploy => {
-            let binary = o
-                .binary
-                .clone()
-                .unwrap_or_else(|| bin_dir.join("hybrid"));
+            let binary = o.binary.clone().unwrap_or_else(|| bin_dir.join("hybrid"));
             let file =
                 std::fs::File::open(&binary).map_err(|e| format!("{}: {e}", binary.display()))?;
             crate::devenv::run(
@@ -1373,17 +1369,14 @@ fn finish(child: &mut Child, grace: Duration) {
 /// `hybrid-bench <args>` on the test server; its output.
 pub(crate) fn bench_cmd(host: &str, args: &[&str]) -> Result<String> {
     let quoted: Vec<String> = args.iter().map(|a| sh_quote(a)).collect();
-    command_output(
-        Command::new("ssh").args([host, &format!("hybrid-bench {}", quoted.join(" "))]),
-    )
+    command_output(Command::new("ssh").args([host, &format!("hybrid-bench {}", quoted.join(" "))]))
 }
 
 /// `hybrid-bench <args>` on the test server; the last line of its output as JSON.
 pub(crate) fn bench_json(host: &str, args: &[&str]) -> Result<Value> {
     let out = bench_cmd(host, args)?;
     let line = out.lines().last().unwrap_or_default();
-    serde_json::from_str(line)
-        .map_err(|e| format!("hybrid-bench {}: {e}: {out}", args.join(" ")))
+    serde_json::from_str(line).map_err(|e| format!("hybrid-bench {}: {e}: {out}", args.join(" ")))
 }
 
 fn sh_quote(s: &str) -> String {

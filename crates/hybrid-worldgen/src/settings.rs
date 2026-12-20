@@ -2,11 +2,11 @@
 
 use std::sync::Arc;
 
-use serde_json::Value;
 use hybrid_chunk::slots::{DensitySource, PluginDensity};
 use hybrid_data::block::BlockState;
 use hybrid_data::names;
 use hybrid_datapack::LoadedPacks;
+use serde_json::Value;
 
 use crate::Error;
 use crate::biome::climate::{Parameter, parameter_bounds};

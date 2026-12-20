@@ -146,11 +146,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
     let exe = std::env::current_exe().map_err(|e| format!("xtask: {e}"))?;
     let xtask = run_dir.stage(&exe, "xtask")?;
     for s in &mut sides {
-        let file = if micro.is_some() {
-            "bench"
-        } else {
-            "hybrid"
-        };
+        let file = if micro.is_some() { "bench" } else { "hybrid" };
         s.binary = run_dir.stage(&s.binary, &format!("{}-{file}", s.label))?;
     }
     let driver = match &mut pregen {
@@ -843,9 +839,7 @@ fn measure(root: &Path, host: &str, pair: &Pair, side: &Side) -> Result<Value> {
     // measure the same thing on both sides.
     match kind {
         "loadtest" if !inner.contains(&"--server") => cmd.args(["--server", "hybrid"]),
-        "bench" if !inner.contains(&"--servers") => {
-            cmd.args(["--servers", "hybrid,hybrid-paper"])
-        }
+        "bench" if !inner.contains(&"--servers") => cmd.args(["--servers", "hybrid,hybrid-paper"]),
         _ => &mut cmd,
     };
     if kind == "loadtest" {

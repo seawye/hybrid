@@ -4,8 +4,8 @@
 
 use std::collections::HashMap;
 
-use serde_json::Value;
 use hybrid_base::Direction;
+use serde_json::Value;
 
 use crate::enchant::world::StateProvider;
 

@@ -4,7 +4,6 @@
 
 use std::hint::black_box;
 
-use microbench::{Bench, bench_group, bench_main};
 use hybrid_base::{ChunkPos, Vec3};
 use hybrid_config::{Profile, RuleSet, WorldRules};
 use hybrid_data::entity::ids;
@@ -12,6 +11,7 @@ use hybrid_world::entity::{EntityId, EntityStore, NetworkId, NewEntity};
 use hybrid_world::tracking::{
     ChunkTracker, EntityTracker, TrackerInput, TrackerOutput, TrackerSettings, Viewer, inline_fork,
 };
+use microbench::{Bench, bench_group, bench_main};
 
 /// A small deterministic generator.
 fn next(seed: &mut u64) -> f64 {

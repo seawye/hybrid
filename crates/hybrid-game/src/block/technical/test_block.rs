@@ -322,12 +322,10 @@ impl BlockBasedTest {
             return Err(Self::missing(Mode::Start));
         };
         if starts.len() != 1 {
-            return Err(Self::fail(
-                hybrid_protocol::text::Component::translatable(
-                    "test_block.error.too_many",
-                    vec![Mode::Start.display_name()],
-                ),
-            ));
+            return Err(Self::fail(hybrid_protocol::text::Component::translatable(
+                "test_block.error.too_many",
+                vec![Mode::Start.display_name()],
+            )));
         }
         self.block(level, start)?;
         trigger(level, self.absolute(start));

@@ -1348,9 +1348,11 @@ fn spawn_event_lends_persistent_data_only_for_the_new_entity() {
             let stacks = crate::items::Stacks::default();
             let uuid = event.entity;
             let mut view = LevelView::new(world, 0, 0, &stacks).with_entity_data(uuid, data);
-            assert!(view.owns(&hybrid_plugin_host::api::Subject::Entity(
-                Uuid::from_u128(uuid)
-            )));
+            assert!(
+                view.owns(&hybrid_plugin_host::api::Subject::Entity(Uuid::from_u128(
+                    uuid
+                )))
+            );
             assert_eq!(view.persistent_mut(1), Err(Error::wrong_owner()));
             let values = view.persistent_mut(uuid).expect("spawn data");
             assert_eq!(values.remove("test:old"), Some(Tag::Int(7)));

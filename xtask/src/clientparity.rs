@@ -27,8 +27,8 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use serde_json::{Value, json};
 use hybrid_datagen::{cache, vanilla};
+use serde_json::{Value, json};
 
 use crate::Result;
 use crate::realclients::{self, Client, Server, VersionResult};
@@ -487,15 +487,7 @@ fn compare_version(
             return diff;
         }
     };
-    let leg = play(
-        &hybrid,
-        java,
-        &dir,
-        client,
-        index,
-        ports.relay_hybrid,
-        list,
-    );
+    let leg = play(&hybrid, java, &dir, client, index, ports.relay_hybrid, list);
     let server_log = hybrid.stop();
     match leg {
         Ok(mut l) => {

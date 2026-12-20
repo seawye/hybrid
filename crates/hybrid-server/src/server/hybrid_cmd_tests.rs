@@ -61,10 +61,7 @@ fn hybrid_commands_answer() {
         "{page}"
     );
     let usage = run(&mut server, "soul debug", "Usage");
-    assert!(
-        usage.contains("Usage: /hybrid debug <player>"),
-        "{usage}"
-    );
+    assert!(usage.contains("Usage: /hybrid debug <player>"), "{usage}");
 
     let version = run(&mut server, "soul version", "Apache");
     assert!(

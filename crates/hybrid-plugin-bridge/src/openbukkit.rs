@@ -12,10 +12,10 @@ use hybrid_platform::fs;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
-use sha2::{Digest as _, Sha256};
 use hybrid_config::OpenBukkitRules;
 use hybrid_plugin_host::loader;
 use hybrid_protocol::text::style;
+use sha2::{Digest as _, Sha256};
 
 /// The pinned layer release (see the file).
 const PINS: &str = include_str!("../openbukkit.txt");
@@ -612,9 +612,7 @@ fn java_found(layer: &Path) -> bool {
     if configured_java_home(layer) || runtime_home(&layer.join("runtime")).is_some() {
         return true;
     }
-    if hybrid_platform::env::var_os("JAVA_HOME")
-        .is_some_and(|home| usable_java(Path::new(&home)))
-    {
+    if hybrid_platform::env::var_os("JAVA_HOME").is_some_and(|home| usable_java(Path::new(&home))) {
         return true;
     }
     hybrid_platform::env::var_os("PATH").is_some_and(|path| {
@@ -899,10 +897,8 @@ mod tests {
     }
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = hybrid_platform::env::temp_dir().join(format!(
-            "hybrid-{name}-{}",
-            hybrid_platform::process::id()
-        ));
+        let dir = hybrid_platform::env::temp_dir()
+            .join(format!("hybrid-{name}-{}", hybrid_platform::process::id()));
         let _ = fs::remove_dir_all(&dir);
         assert!(fs::create_dir_all(&dir).is_ok());
         dir
@@ -1045,8 +1041,7 @@ mod tests {
         let rules = |pins: String| {
             use hybrid_config::RuleSet as _;
             let mut rules =
-                hybrid_config::ServerRules::for_profile(hybrid_config::Profile::Vanilla)
-                    .openbukkit;
+                hybrid_config::ServerRules::for_profile(hybrid_config::Profile::Vanilla).openbukkit;
             rules.pins = pins;
             rules
         };

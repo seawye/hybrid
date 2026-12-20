@@ -463,12 +463,8 @@ pub fn wears_freeze_immune(
     .into_iter()
     .any(|slot| {
         let id = crate::item::item_id(m.equipment.get(slot));
-        item_known(
-            data,
-            id.0,
-            hybrid_data::tags::item::FREEZE_IMMUNE_WEARABLES,
-        )
-        .unwrap_or_else(|| leather.contains(&id))
+        item_known(data, id.0, hybrid_data::tags::item::FREEZE_IMMUNE_WEARABLES)
+            .unwrap_or_else(|| leather.contains(&id))
     })
 }
 

@@ -31,9 +31,9 @@ mod neighbors;
 pub(crate) use crate::particles;
 pub(crate) use crate::place_area as place;
 pub(crate) use crate::state::level::redstone_memo;
+pub use hybrid_gamedata::particle_options;
 #[cfg(test)]
 pub(crate) use neighbors::STEPS as NEIGHBOR_STEPS;
-pub use hybrid_gamedata::particle_options;
 pub(crate) mod signal;
 pub(crate) use crate::state::level::structure_refs;
 pub(super) mod tick;
@@ -171,11 +171,7 @@ impl LevelOutput {
     /// Adds a packet for the players near a position (position, range, packet).
     pub fn push_nearby(
         &mut self,
-        entry: (
-            hybrid_base::Vec3,
-            f64,
-            Arc<hybrid_protocol::SharedPacket>,
-        ),
+        entry: (hybrid_base::Vec3, f64, Arc<hybrid_protocol::SharedPacket>),
     ) {
         let (pos, range, packet) = entry;
         self.nearby_packets.push((pos, range, packet, None));

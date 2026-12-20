@@ -1,8 +1,8 @@
 //! Checks of Vanilla's side of a scenario before it is compared: a replay whose players
 //! stray from the session, a build that does not do what it expects.
 
-use serde_json::Value;
 use hybrid_test::trace::Trace;
+use serde_json::Value;
 
 use super::{Args, Outcome};
 
@@ -42,9 +42,7 @@ pub(super) fn stray(text: &str, expected: &Trace) -> Option<(u32, String)> {
     let moves = hybrid_test::follow::stray(&scenario, expected).map(|s| (s.tick, s.to_string()));
     moves
         .into_iter()
-        .chain(hybrid_test::follow::encounter_mismatch(
-            &scenario, expected,
-        ))
+        .chain(hybrid_test::follow::encounter_mismatch(&scenario, expected))
         .min_by_key(|s| s.0)
 }
 

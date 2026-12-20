@@ -1000,10 +1000,8 @@ pub fn interact(
             // the minecart away from the player.
             let stack = crate::mob::animal::held(ents, player, hand);
             let fuel = env.data.is_some_and(|d| {
-                d.tags.item(
-                    stack.item,
-                    hybrid_data::tags::item::FURNACE_MINECART_FUEL,
-                )
+                d.tags
+                    .item(stack.item, hybrid_data::tags::item::FURNACE_MINECART_FUEL)
             });
             let ppos = ents.store.get(player).map(|e| e.pos());
             let mpos = ents.store.get(target).map(|e| e.pos());

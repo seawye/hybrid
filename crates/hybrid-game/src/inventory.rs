@@ -836,8 +836,7 @@ impl MenuSlots for PlayerInventory {
         match armor_slot(slot) {
             // `ArmorSlot.mayPlace`: `isEquippableInSlot` for the player.
             Some(eq) => item::equippable(stack).is_some_and(|e| {
-                e.slot == eq
-                    && e.can_be_equipped_by(game_data, hybrid_data::entity::ids::PLAYER.0)
+                e.slot == eq && e.can_be_equipped_by(game_data, hybrid_data::entity::ids::PLAYER.0)
             }),
             None => slot != 0,
         }

@@ -576,8 +576,7 @@ pub fn looked_at(
         eye.y + view.y * 100.0,
         eye.z + view.z * 100.0,
     );
-    let area =
-        hybrid_base::Aabb::new(eye.x, eye.y, eye.z, to.x, to.y, to.z).inflate(1.0, 1.0, 1.0);
+    let area = hybrid_base::Aabb::new(eye.x, eye.y, eye.z, to.x, to.y, to.z).inflate(1.0, 1.0, 1.0);
     let mut nearest: Option<(EntityId, f64)> = None;
     store.for_each_in(&area, false, |other| {
         if other == player || spectator(other) {

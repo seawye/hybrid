@@ -527,11 +527,7 @@ fn matches_after_tags(
 }
 
 /// The [`Check`] of a selector's named predicate.
-fn check_of(
-    game_data: Option<&hybrid_gamedata::GameData>,
-    global: &Parts<'_>,
-    id: &str,
-) -> Check {
+fn check_of(game_data: Option<&hybrid_gamedata::GameData>, global: &Parts<'_>, id: &str) -> Check {
     if let Some(c) = super::loot_cmd::score_checks(game_data, global, id) {
         return Check::Scores(c);
     }

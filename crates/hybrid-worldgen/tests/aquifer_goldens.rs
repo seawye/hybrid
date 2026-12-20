@@ -3,7 +3,6 @@
 
 mod common;
 
-use serde_json::Value;
 use hybrid_base::jcast;
 use hybrid_data::block::BlockState;
 use hybrid_worldgen::RandomState;
@@ -11,6 +10,7 @@ use hybrid_worldgen::aquifer::{Aquifer, AquiferFunctions, GlobalFluidPicker};
 use hybrid_worldgen::density::{DensityCompiler, SamplerContext};
 use hybrid_worldgen::settings::NoiseGeneratorSettings;
 use hybrid_worldgen::volume::DensityVolume;
+use serde_json::Value;
 
 fn int(v: &Value) -> i64 {
     v.as_i64().expect("int")

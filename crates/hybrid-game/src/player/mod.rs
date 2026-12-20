@@ -363,10 +363,7 @@ pub fn with_player_hooks<R>(
 /// container listener (`slotChanged`) checks `inventory_changed` at once and fires
 /// `INVENTORY_SLOT_CHANGE`. With a container open, the inventory menu is not the
 /// `containerMenu`: the open menu's broadcast in the player's tick sends the change.
-pub fn sync_inventory(
-    entities: &mut crate::state::Entities,
-    id: hybrid_world::entity::EntityId,
-) {
+pub fn sync_inventory(entities: &mut crate::state::Entities, id: hybrid_world::entity::EntityId) {
     if entities
         .player(id)
         .is_some_and(|p| p.inventory.container.is_none())
@@ -382,10 +379,7 @@ pub fn sync_inventory(
 /// The slot packets of what a plugin put into a player's inventory, as Paper's
 /// `CraftInventoryPlayer.setItem` sends them: the inventory's container listener
 /// (`INVENTORY_SLOT_CHANGE`) notices the change in the player's next tick.
-pub fn send_inventory(
-    entities: &mut crate::state::Entities,
-    id: hybrid_world::entity::EntityId,
-) {
+pub fn send_inventory(entities: &mut crate::state::Entities, id: hybrid_world::entity::EntityId) {
     if let Some(p) = entities.player_mut(id) {
         let sink = std::sync::Arc::clone(&p.connection.sink);
         p.inventory.broadcast_changes(sink.as_ref());

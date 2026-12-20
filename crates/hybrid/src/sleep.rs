@@ -14,9 +14,9 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use nix::poll::{PollFd, PollFlags};
 use hybrid_platform::process::inherit::{Inheritance, pass_on};
 use hybrid_server::{Inherited, SleepHandover};
+use nix::poll::{PollFd, PollFlags};
 
 /// The listening socket's descriptor: set for the sleeping listener.
 const SLEEP: &str = "HYBRID_SLEEP";
@@ -180,9 +180,7 @@ pub fn woken(inheritance: &Inheritance) -> Option<(Inherited, &'static str)> {
 /// This program with this process's arguments.
 fn this_program() -> std::process::Command {
     let mut arguments = std::env::args_os();
-    let name = arguments
-        .next()
-        .unwrap_or_else(|| OsString::from("hybrid"));
+    let name = arguments.next().unwrap_or_else(|| OsString::from("hybrid"));
     let exe = std::env::current_exe().unwrap_or_else(|_| name.clone().into());
     let mut command = std::process::Command::new(exe);
     command.arg0(name).args(arguments);

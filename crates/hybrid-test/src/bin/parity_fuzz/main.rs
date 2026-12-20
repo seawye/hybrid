@@ -110,7 +110,6 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
 use hybrid_test::fluid_fuzz;
 use hybrid_test::fuzz;
 use hybrid_test::recorded_version::Check;
@@ -120,6 +119,7 @@ use hybrid_test::session::NotComparable;
 use hybrid_test::trace::Trace;
 use hybrid_test::vanilla_cache::VanillaCache;
 use hybrid_test::world::Execution;
+use serde_json::Value;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod checks;
@@ -1183,10 +1183,7 @@ fn count_outcome(name: &str, outcome: &Outcome, tally: &mut Tally, equal: &mut V
         }
         Outcome::HybridError(e) => {
             tally.hybrid_errors += 1;
-            println!(
-                "{name}: Hybrid fails: {}",
-                e.lines().next().unwrap_or("")
-            );
+            println!("{name}: Hybrid fails: {}", e.lines().next().unwrap_or(""));
         }
         Outcome::Strays(e) => {
             tally.strays += 1;

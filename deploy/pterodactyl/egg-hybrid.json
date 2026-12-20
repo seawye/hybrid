@@ -624,6 +624,66 @@
       "field_type": "text"
     },
     {
+      "name": "Server: Voice Chat",
+      "description": "Enable built-in proximity voice chat (Simple Voice Chat 2.6+ clients, zero JVM cost). Automatically yields when a Java voice plugin (Simple Voice Chat or Plasmo Voice) is present. default: the value in server.properties (Minecraft's default: false). server.properties: voice-chat.",
+      "env_variable": "HYBRID_VOICE_CHAT",
+      "default_value": "default",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:default,true,false",
+      "field_type": "text"
+    },
+    {
+      "name": "Server: Voice Chat Distance",
+      "description": "Maximum proximity voice hearing distance in blocks. Range: 1 to 512. Empty: the value in server.properties (Minecraft's default: 48). server.properties: voice-chat-distance.",
+      "env_variable": "HYBRID_VOICE_CHAT_DISTANCE",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|integer|between:1,512",
+      "field_type": "text"
+    },
+    {
+      "name": "Server: Voice Chat Groups",
+      "description": "Allow players to create and join voice groups. default: the value in server.properties (Minecraft's default: true). server.properties: voice-chat-groups.",
+      "env_variable": "HYBRID_VOICE_CHAT_GROUPS",
+      "default_value": "default",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:default,true,false",
+      "field_type": "text"
+    },
+    {
+      "name": "Server: Voice Chat Host",
+      "description": "Public host or address advertised to voice clients (empty = same address players joined). Empty: the value in server.properties (Minecraft's default: empty). server.properties: voice-chat-host.",
+      "env_variable": "HYBRID_VOICE_CHAT_HOST",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Server: Voice Chat Port",
+      "description": "UDP port for built-in voice chat (-1 shares server-port; 1..=65535 uses a dedicated port). Range: -1 to 65535. Empty: the value in server.properties (Minecraft's default: -1). server.properties: voice-chat-port.",
+      "env_variable": "HYBRID_VOICE_CHAT_PORT",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|integer|between:-1,65535",
+      "field_type": "text"
+    },
+    {
+      "name": "Server: Voice Chat Whisper Distance",
+      "description": "Whisper voice hearing distance in blocks. Range: 1 to 512. Empty: the value in server.properties (Minecraft's default: 24). server.properties: voice-chat-whisper-distance.",
+      "env_variable": "HYBRID_VOICE_CHAT_WHISPER_DISTANCE",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|integer|between:1,512",
+      "field_type": "text"
+    },
+    {
       "name": "Performance: Tick › Parallel Dimensions",
       "description": "Dimensions tick in parallel, each on its own thread (decision D2). Cross-dimension effects then apply at the end of the tick instead of immediately: an entity entering a portal from the overworld arrives one tick later, `execute in` other dimensions runs at the end of the tick. `false` (the `vanilla` profile) ticks the dimensions one after another in Vanilla's exact order. default: hybrid.toml decides, else the profile (balanced profile: true). hybrid.toml: performance.tick.parallel-dimensions.",
       "env_variable": "HYBRID_PERFORMANCE__TICK__PARALLEL_DIMENSIONS",
@@ -1875,7 +1935,7 @@
     },
     {
       "name": "Storage: World Format",
-      "description": "Format of the chunk, entity and POI files of new worlds: `\"hybrid\"`, the own format (about 1.75 × smaller than Anvil, loads and saves several times faster, `hybrid export` writes a Vanilla copy), or `\"anvil\"`, Vanilla's region files. An existing world keeps its format unless `convert-world` is set. default: hybrid.toml decides, else the profile (balanced profile: hybrid). hybrid.toml: storage.world-format.",
+      "description": "Format of the chunk, entity and POI files of new worlds: `\"hybrid\"`, the own format (about 1.75 × smaller than Anvil, loads and saves several times faster, `hybrid export` writes a Vanilla copy), or `\"anvil\"`, Vanilla's region files. An existing world keeps its format unless `convert-world` is set. default: hybrid.toml decides, else the profile (balanced profile: anvil). hybrid.toml: storage.world-format.",
       "env_variable": "HYBRID_STORAGE__WORLD_FORMAT",
       "default_value": "default",
       "user_viewable": true,
@@ -2535,7 +2595,7 @@
     },
     {
       "name": "Movement: Unsent Chunk Check",
-      "description": "Players that try to move into a chunk the server has not sent them yet (still loading or generating) are held where they are (teleported back) until it is there, so a fast flight (elytra, riptide) or a client that stopped waiting for its terrain never falls through the missing ground into the void or ends up inside the terrain once it arrives. Spectators are not held. Off in the `vanilla` profile: Vanilla accepts such moves, and its client glides on through chunks it does not have. Applies to every world. default: hybrid.toml decides, else the profile (balanced profile: true). hybrid.toml: movement.unsent-chunk-check.",
+      "description": "Players that try to move into a chunk the server has not sent them yet (still loading or generating) are held where they are (teleported back) until it is there, so a fast flight (elytra, riptide) or a client that stopped waiting for its terrain never falls through the missing ground into the void or ends up inside the terrain once it arrives. Spectators are not held. Off in the `vanilla` profile: Vanilla accepts such moves, and its client glides on through chunks it does not have. Applies to every world. default: hybrid.toml decides, else the profile (balanced profile: false). hybrid.toml: movement.unsent-chunk-check.",
       "env_variable": "HYBRID_MOVEMENT__UNSENT_CHUNK_CHECK",
       "default_value": "default",
       "user_viewable": true,

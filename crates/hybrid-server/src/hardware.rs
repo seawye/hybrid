@@ -110,9 +110,7 @@ impl Hardware {
 
     fn detect(dir: &Path, limits: &Limits, class: HardwareClass, measure: bool) -> Hardware {
         let steal = hybrid_platform::limits::steal_share();
-        let memory = limits
-            .memory
-            .or_else(hybrid_platform::limits::total_memory);
+        let memory = limits.memory.or_else(hybrid_platform::limits::total_memory);
         let mut hardware = Hardware {
             class,
             score: None,

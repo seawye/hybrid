@@ -93,10 +93,7 @@ fn profile_of_the_file_wins_over_keep_and_is_reported() {
     assert_eq!(config.profile, Profile::Vanilla);
     assert_eq!(report, Vec::new());
 
-    let (config, report) = build(
-        "profile = \"vanilla\"\n",
-        &[("HYBRID_PROFILE", "balanced")],
-    );
+    let (config, report) = build("profile = \"vanilla\"\n", &[("HYBRID_PROFILE", "balanced")]);
     assert_eq!(config.profile, Profile::Balanced);
     assert_eq!(report.len(), 1);
     assert_eq!(

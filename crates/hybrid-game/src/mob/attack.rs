@@ -976,10 +976,7 @@ pub(crate) fn extra_knockback(
             combat::knock_living(ents, env, target, f64::from(amount), sin, -cos, by);
         } else if ents.mob(target).is_none() {
             // Other entities are pushed (`Entity.push`); the dragon's parts take only the hit.
-            let (s, c) = (
-                hybrid_base::math::sin(rad),
-                hybrid_base::math::cos(rad),
-            );
+            let (s, c) = (hybrid_base::math::sin(rad), hybrid_base::math::cos(rad));
             let push = Vec3::new(f64::from(-s * amount), 0.1, f64::from(c * amount));
             push_entity(ents, target, push);
         }

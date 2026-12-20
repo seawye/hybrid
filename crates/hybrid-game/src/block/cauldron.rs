@@ -137,10 +137,8 @@ fn use_item_on(
         }
     } else if water {
         let dye_removable = level.game_data().is_some_and(|d| {
-            d.tags.item(
-                stack.item,
-                hybrid_data::tags::item::CAULDRON_CAN_REMOVE_DYE,
-            )
+            d.tags
+                .item(stack.item, hybrid_data::tags::item::CAULDRON_CAN_REMOVE_DYE)
         });
         if dye_removable {
             return dyed_item(level, state, pos, ctx, stack);
@@ -235,8 +233,7 @@ fn is_under_water(level: &Level, pos: BlockPos) -> bool {
 /// `potion.is(Potions.WATER)`.
 fn is_water_potion(stack: &ItemStack) -> bool {
     crate::recipe::potion_of(stack).is_some()
-        && crate::recipe::potion_of(stack)
-            == hybrid_data::registry::POTION.id(names::potion::WATER)
+        && crate::recipe::potion_of(stack) == hybrid_data::registry::POTION.id(names::potion::WATER)
 }
 
 /// `PotionContents.createItemStack(Items.POTION, Potions.WATER)`.

@@ -1019,10 +1019,7 @@ pub fn can_see_sky_from_below_water(level: &Level, pos: BlockPos) -> bool {
 /// `Math.sin` and `Math.cos` of `yRot * (float)(Math.PI / 180.0)`.
 fn java_sin_cos(y_rot: f32) -> (f64, f64) {
     let rad = f64::from(y_rot * (std::f64::consts::PI / 180.0) as f32);
-    (
-        hybrid_base::jmath::sin(rad),
-        hybrid_base::jmath::cos(rad),
-    )
+    (hybrid_base::jmath::sin(rad), hybrid_base::jmath::cos(rad))
 }
 
 #[cfg(test)]
@@ -1143,9 +1140,7 @@ mod tests {
         for seed in 0..50 {
             let mut m = MobData::new(Kind::Guardian, seed);
             for stack in death_loot(&mut m, false) {
-                let name = hybrid_data::registry::ITEM
-                    .name(stack.item)
-                    .unwrap_or("");
+                let name = hybrid_data::registry::ITEM.name(stack.item).unwrap_or("");
                 assert!(
                     matches!(
                         name,

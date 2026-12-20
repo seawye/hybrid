@@ -22,9 +22,7 @@ impl Conn {
     pub(super) fn client_protocol(&self) -> i32 {
         self.adapter
             .as_ref()
-            .map_or(hybrid_protocol::PROTOCOL_VERSION, |a| {
-                a.version().protocol
-            })
+            .map_or(hybrid_protocol::PROTOCOL_VERSION, |a| a.version().protocol)
     }
 
     /// Compression from here on, both ways.

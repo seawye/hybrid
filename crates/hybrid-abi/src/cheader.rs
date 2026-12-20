@@ -498,10 +498,7 @@ mod tests {
             .arg(&path)
             .status();
         if let Ok(status) = compiled {
-            assert!(
-                status.success(),
-                "the C compiler refuses include/hybrid.h"
-            );
+            assert!(status.success(), "the C compiler refuses include/hybrid.h");
         }
     }
 }

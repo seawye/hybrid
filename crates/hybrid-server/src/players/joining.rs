@@ -268,12 +268,11 @@ impl WorldPlayers {
                 "{name} is back after the restart ({:.1}s)",
                 pause.as_secs_f64()
             );
-            info.sink.send(
-                &hybrid_protocol::packets::play::clientbound::SystemChat {
+            info.sink
+                .send(&hybrid_protocol::packets::play::clientbound::SystemChat {
                     content: crate::operator::restart::resumed_message(pause),
                     overlay: false,
-                },
-            );
+                });
         }
         if info.resumed.is_none()
             && !global
@@ -344,8 +343,7 @@ impl WorldPlayers {
             *last = player.inventory.equipment(slot).clone();
         }
         // The first `collectEquipmentChanges`: the equipment's attribute modifiers.
-        player.survival.equipment_modifiers =
-            hybrid_game::effect::attribute::Modifiers::default();
+        player.survival.equipment_modifiers = hybrid_game::effect::attribute::Modifiers::default();
         if let Some(update) = hybrid_game::effect::player_equipment_update(
             Some(&*global.world.game()),
             info.network_id,
@@ -1160,9 +1158,7 @@ fn load_progress(
             .and_then(hybrid_nbt::Tag::as_compound),
         Some(&*global.world.game()),
     ) {
-        (Some(c), Some(d)) => {
-            hybrid_game::recipe::book::PlayerRecipeBook::load(c, &d.recipes.book)
-        }
+        (Some(c), Some(d)) => hybrid_game::recipe::book::PlayerRecipeBook::load(c, &d.recipes.book),
         _ => hybrid_game::recipe::book::PlayerRecipeBook::default(),
     };
     (stats, advancements, recipe_book)

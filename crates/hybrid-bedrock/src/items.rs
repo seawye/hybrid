@@ -443,8 +443,7 @@ fn goat_horn(stack: &ItemStack) -> Option<u16> {
     use hybrid_protocol::components_nbt::RegistryNames;
     let mut r = hybrid_protocol::codec::Reader::new(stack.component(ids::INSTRUMENT)?);
     let id = usize::try_from(r.varint().ok()?.checked_sub(1)?).ok()?;
-    let name =
-        hybrid_protocol::item::InstalledRegistries.entry_name("minecraft:instrument", id)?;
+    let name = hybrid_protocol::item::InstalledRegistries.entry_name("minecraft:instrument", id)?;
     let i = GOAT_HORNS.iter().position(|&n| n == name)?;
     u16::try_from(i).ok()
 }
@@ -968,8 +967,7 @@ impl Items {
                     })
             })
             .collect();
-        let components =
-            hybrid_data::registry::Registry::by_name("minecraft:data_component_type");
+        let components = hybrid_data::registry::Registry::by_name("minecraft:data_component_type");
         let damage_component = components.and_then(|r| r.id("minecraft:damage"));
         let lore_component = components.and_then(|r| r.id("minecraft:lore"));
         let shield = hybrid_data::registry::ITEM
@@ -1187,9 +1185,7 @@ impl Items {
     /// block and are not eaten or worn, so the client predicts nothing the Java item would not.
     fn model_item(&self, stack: &ItemStack) -> Option<(i16, u16)> {
         let raw = stack.component(ids::ITEM_MODEL)?;
-        let name = hybrid_protocol::codec::Reader::new(raw)
-            .string(256)
-            .ok()?;
+        let name = hybrid_protocol::codec::Reader::new(raw).string(256).ok()?;
         let model = ItemId::by_name(name).filter(|m| m.0 != stack.item)?;
         let plain = |i: ItemId| {
             usize::from(i.0) < hybrid_data::item::ITEMS.len() && {

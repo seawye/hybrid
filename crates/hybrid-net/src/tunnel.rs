@@ -1226,8 +1226,7 @@ mod tests {
 
     #[test]
     fn the_pass_is_kept_per_relay_until_it_expires() {
-        let dir =
-            std::env::temp_dir().join(format!("hybrid-tunnel-pass-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("hybrid-tunnel-pass-{}", std::process::id()));
         hybrid_platform::fs::create_dir_all(&dir).unwrap();
         assert_eq!(load_pass(&dir, "relay:25580", 10), None);
         store_pass(&dir, "relay:25580", "00aa", 100).unwrap();

@@ -188,8 +188,7 @@ impl ContainerView<'_> {
         };
         let guarded = (self.menu.session != 0 || self.menu.shared.is_some())
             && hooks.wants(
-                if input
-                    == hybrid_protocol::packets::play::serverbound::ContainerInput::QuickCraft
+                if input == hybrid_protocol::packets::play::serverbound::ContainerInput::QuickCraft
                 {
                     crate::hooks::EventKind::InventoryDrag
                 } else {
@@ -647,13 +646,11 @@ pub fn open(
 /// `ServerPlayer.openMenu` without a menu for a spectator: `container.spectatorCantOpen`.
 fn spectator_cant_open(sink: &dyn PacketSink) {
     use hybrid_protocol::text::{Color, NamedColor};
-    sink.send(
-        &hybrid_protocol::packets::play::clientbound::SystemChat {
-            content: Component::translatable("container.spectatorCantOpen", Vec::new())
-                .color(Color::Named(NamedColor::Red)),
-            overlay: true,
-        },
-    );
+    sink.send(&hybrid_protocol::packets::play::clientbound::SystemChat {
+        content: Component::translatable("container.spectatorCantOpen", Vec::new())
+            .color(Color::Named(NamedColor::Red)),
+        overlay: true,
+    });
 }
 
 /// `BaseContainerBlockEntity.sendChestLockedNotifications`: the `container.isLocked` overlay
@@ -664,12 +661,10 @@ fn send_chest_locked(
     title: &Component,
     sink: &dyn PacketSink,
 ) {
-    sink.send(
-        &hybrid_protocol::packets::play::clientbound::SystemChat {
-            content: Component::translatable("container.isLocked", vec![title.clone()]),
-            overlay: true,
-        },
-    );
+    sink.send(&hybrid_protocol::packets::play::clientbound::SystemChat {
+        content: Component::translatable("container.isLocked", vec![title.clone()]),
+        overlay: true,
+    });
     let center = |p: BlockPos| {
         (
             f64::from(p.x) + 0.5,
@@ -1267,8 +1262,7 @@ pub fn menu_still_valid(
         return true;
     }
     let in_range = |pos| !menu.reachable || in_range(pos);
-    let in_entity_range =
-        |bounds: &hybrid_base::Aabb| !menu.reachable || in_entity_range(bounds);
+    let in_entity_range = |bounds: &hybrid_base::Aabb| !menu.reachable || in_entity_range(bounds);
     // `getBlockEntity(pos) == this`: still the block entity it was opened on.
     let same = |pos: BlockPos, half: usize| {
         let id = level.block_entity_identity(pos);

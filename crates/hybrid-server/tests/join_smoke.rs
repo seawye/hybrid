@@ -844,8 +844,7 @@ fn data_packs_are_listed_enabled_disabled_and_created() {
 /// fails as a whole and keeps the previous data until the file is fixed.
 #[test]
 fn registry_errors_fail_the_start_and_the_reload() {
-    let dir =
-        std::env::temp_dir().join(format!("hybrid-registry-errors-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("hybrid-registry-errors-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let pack = dir.join("world/datapacks/test");
     std::fs::create_dir_all(pack.join("data/t/function")).unwrap();
@@ -1045,11 +1044,8 @@ fn vanilla_player_data_round_trips() {
     handle.stop();
     thread.join().unwrap();
 
-    let read = |path: &std::path::Path| {
-        hybrid_storage::files::read_gzip_nbt(path)
-            .unwrap()
-            .unwrap()
-    };
+    let read =
+        |path: &std::path::Path| hybrid_storage::files::read_gzip_nbt(path).unwrap().unwrap();
     let (before, after) = (read(&original), read(&file));
     let keys = |c: &hybrid_nbt::Compound| {
         let mut k: Vec<String> = c

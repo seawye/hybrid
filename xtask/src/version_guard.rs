@@ -357,9 +357,11 @@ mod tests {
                 .map(str::to_owned)
                 .into()
         );
-        assert!(command(Suite::Scenarios, &p.scenarios).starts_with(
-            "HYBRID_SCENARIO=ancient_city_warden_dig,block_break_player cargo test"
-        ));
+        assert!(
+            command(Suite::Scenarios, &p.scenarios).starts_with(
+                "HYBRID_SCENARIO=ancient_city_warden_dig,block_break_player cargo test"
+            )
+        );
     }
 
     #[test]

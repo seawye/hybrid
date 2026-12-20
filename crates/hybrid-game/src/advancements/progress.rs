@@ -931,10 +931,7 @@ mod tests {
             fn dimension(&self) -> &'static str {
                 "minecraft:overworld"
             }
-            fn block(
-                &self,
-                _: hybrid_base::BlockPos,
-            ) -> Option<hybrid_data::block::BlockState> {
+            fn block(&self, _: hybrid_base::BlockPos) -> Option<hybrid_data::block::BlockState> {
                 None
             }
             fn biome(&self, _: hybrid_base::BlockPos) -> Option<String> {

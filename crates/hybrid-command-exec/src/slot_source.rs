@@ -11,13 +11,13 @@ use hybrid_data::names;
 use std::cell::Cell;
 use std::rc::Rc;
 
-use serde_json::{Map, Value};
 use hybrid_data::registry::{HolderSetRef, qualify};
 use hybrid_game::advancements::predicate::ItemPredicate;
 use hybrid_game::block::ContainerRef;
 use hybrid_game::item::ItemStack;
 use hybrid_protocol::components::ids;
 use hybrid_world::entity::EntityId;
+use serde_json::{Map, Value};
 
 use hybrid_item::bundle::Contents;
 
@@ -368,9 +368,7 @@ pub fn copies(env: &Env<'_>, ctx: &Ctx, src: &Src) -> Vec<ItemStack> {
         // `ComponentSlotCollection.itemCopies`: nothing without the component.
         Src::Contents(inner, component) => copies(env, ctx, inner)
             .iter()
-            .flat_map(|s| {
-                hybrid_game::loot::container_contents(s, *component).unwrap_or_default()
-            })
+            .flat_map(|s| hybrid_game::loot::container_contents(s, *component).unwrap_or_default())
             .collect(),
     }
 }
@@ -632,8 +630,7 @@ impl Mutable {
                 Ok(())
             }
             Mutable::Plain(_, items) => {
-                hybrid_game::loot::set_container_contents(stack, component, items)
-                    .map_err(overflow)
+                hybrid_game::loot::set_container_contents(stack, component, items).map_err(overflow)
             }
         }
     }

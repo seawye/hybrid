@@ -10,11 +10,11 @@ use hybrid_data::block::property::{AGE, EAST, LEAVES, NORTH, SOUTH, STAGE, UP, W
 use hybrid_data::block::values::BambooLeaves;
 use std::sync::LazyLock;
 
-use serde_json::Value;
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Direction};
 use hybrid_chunk::HeightmapKind;
 use hybrid_data::block::{BlockState, ids};
+use serde_json::Value;
 
 pub use multiface::MultifaceGrowthFeature;
 pub use patch::{VegetationPatchFeature, WaterloggedVegetationPatchFeature};

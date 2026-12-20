@@ -1026,8 +1026,8 @@ mod tests {
     /// writes the file; the file itself is not touched.
     #[test]
     fn a_staged_save_is_the_reload_point() {
-        let dir = hybrid_platform::env::temp_dir()
-            .join(format!("stage-reload-{}", std::process::id()));
+        let dir =
+            hybrid_platform::env::temp_dir().join(format!("stage-reload-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let store = PlayerDataStore::files(&dir);
         let mut old = PlayerData::default();

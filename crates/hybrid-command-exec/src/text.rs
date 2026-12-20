@@ -273,8 +273,7 @@ impl Context<'_, '_> {
         self.nbt_count = self.nbt_count.saturating_add(1);
         let commands = self.env.global.systems.commands();
         let limits = commands.limits();
-        let Ok(path) = hybrid_command::nbt_path::parse(&mut StringReader::new(path), limits)
-        else {
+        let Ok(path) = hybrid_command::nbt_path::parse(&mut StringReader::new(path), limits) else {
             return Ok(Component::empty());
         };
         let roots: Vec<Tag> = match source {

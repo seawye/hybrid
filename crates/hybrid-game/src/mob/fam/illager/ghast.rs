@@ -70,9 +70,7 @@ pub fn face_movement_direction(t: &mut Tick<'_, '_>) {
     let y_rot = match t.target().and_then(|id| t.other(id)) {
         None => {
             let v = t.velocity();
-            Some(
-                -jcast::d2f(hybrid_base::math::atan2(v.x, v.z)) * (180.0 / std::f32::consts::PI),
-            )
+            Some(-jcast::d2f(hybrid_base::math::atan2(v.x, v.z)) * (180.0 / std::f32::consts::PI))
         }
         Some(o) if o.pos.distance_to_sqr(p) < 4096.0 => {
             let (xd, zd) = (o.pos.x - p.x, o.pos.z - p.z);

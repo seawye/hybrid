@@ -250,14 +250,7 @@ impl GameWorld {
         if let Some(fence) = bind_fence {
             let network_ids = Arc::clone(&self.network_ids);
             self.with_env(|level, ents, env, _| {
-                hybrid_game::mob::bind_player_mobs(
-                    ents,
-                    Some(level),
-                    env,
-                    &network_ids,
-                    id,
-                    fence,
-                );
+                hybrid_game::mob::bind_player_mobs(ents, Some(level), env, &network_ids, id, fence);
             });
         }
     }

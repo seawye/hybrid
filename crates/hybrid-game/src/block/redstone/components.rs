@@ -271,8 +271,7 @@ fn first_arrow_in(
         }
     }
     let (x, y, z) = (f64::from(pos.x), f64::from(pos.y), f64::from(pos.z));
-    let aabb =
-        hybrid_base::Aabb::new(x + b[0], y + b[1], z + b[2], x + b[3], y + b[4], z + b[5]);
+    let aabb = hybrid_base::Aabb::new(x + b[0], y + b[1], z + b[2], x + b[3], y + b[4], z + b[5]);
     let store = &level.entities.store;
     let mut found = None;
     store.for_each_in(&aabb, false, |id| {

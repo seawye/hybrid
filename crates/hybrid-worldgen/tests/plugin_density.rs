@@ -13,7 +13,6 @@ mod common;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use serde_json::json;
 use hybrid_base::{ChunkPos, jcast};
 use hybrid_chunk::slots::{DensitySource, PluginDensity};
 use hybrid_worldgen::density::{DensityCompiler, DensityParser, FnId, Program, SamplerContext};
@@ -23,6 +22,7 @@ use hybrid_worldgen::volume::DensityVolume;
 use hybrid_worldgen::{
     DimensionSpec, NeighbourBiomes, ProtoChunk, ReferencedStarts, TerrainGenerator, TerrainJob,
 };
+use serde_json::json;
 
 const SEED: i64 = 914;
 /// Chunks `-RADIUS..RADIUS` on both axes.

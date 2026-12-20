@@ -540,8 +540,7 @@ impl Session {
         packs_applied: u64,
     ) -> Result<Session, String> {
         let dir = root.join(utc_name(hybrid_platform::time::wall()));
-        hybrid_platform::fs::create_dir_all(&dir)
-            .map_err(|e| format!("{}: {e}", dir.display()))?;
+        hybrid_platform::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let file = hybrid_platform::fs::File::create(dir.join("packets.jsonl"))
             .map_err(|e| e.to_string())?;
         log::info!("Session recording started in {}", dir.display());

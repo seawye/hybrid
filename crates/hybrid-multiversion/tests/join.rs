@@ -18,7 +18,6 @@
 use std::io::{self, Read, Write};
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
 use hybrid_protocol::client::TestClient;
 use hybrid_protocol::codec::{Reader, write_str, write_varint};
 use hybrid_protocol::packets::handshake::Intent;
@@ -28,6 +27,7 @@ use hybrid_protocol::packets::play::serverbound::{
 use hybrid_protocol::sets::ClientboundPlay;
 use hybrid_protocol::types::{GameProfile, Uuid};
 use hybrid_server::{ServerBuilder, VanillaPack, VirtualConnection, VirtualOpener};
+use serde_json::Value;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -312,10 +312,8 @@ impl OldClient {
 
 /// Skips one network NBT tag (heightmaps before 1.21.5).
 fn skip_nbt(r: &mut Reader<'_>) {
-    let mut budget = hybrid_nbt::Budget::new(
-        hybrid_nbt::read::NETWORK_QUOTA,
-        hybrid_nbt::read::MAX_DEPTH,
-    );
+    let mut budget =
+        hybrid_nbt::Budget::new(hybrid_nbt::read::NETWORK_QUOTA, hybrid_nbt::read::MAX_DEPTH);
     let n = hybrid_nbt::read::skip_network(r.rest(), &mut budget).unwrap();
     r.take(n).unwrap();
 }

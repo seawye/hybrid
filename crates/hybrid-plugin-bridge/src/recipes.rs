@@ -2,7 +2,6 @@
 //! recipe files of the plugin's namespace, through the same recipe manager) and the recipes
 //! players have discovered.
 
-use serde_json::{Map, Value};
 use hybrid_abi::recipes::{
     PatternKey, Recipe, RecipeChoice, RecipeIngredient, choice_kind, recipe_category, recipe_type,
 };
@@ -17,6 +16,7 @@ use hybrid_nbt::Tag;
 use hybrid_plugin_host::api::{
     Caller, Error, RecipesGlobal, RecipesRead, RecipesWrite, Result, generate,
 };
+use serde_json::{Map, Value};
 
 use super::{LevelView, PluginWorld, ReadWorld, Services};
 use crate::PluginFrame;
@@ -729,15 +729,14 @@ impl RecipesWrite for PluginWorld<'_> {
         // `awardRecipes` with Bukkit's `PlayerRecipeDiscoverEvent`, as Paper's `discoverRecipe`.
         let kinds = [hybrid_game::hooks::EventKind::RecipeDiscover];
         let entities = self.0.entities_mut();
-        let changed =
-            hybrid_game::player::with_player_hooks(entities, id, &kinds, |p, events| {
-                if discovered {
-                    p.unlock_recipes(data, events, &[&key])
-                } else {
-                    p.lock_recipes(data, &[&key])
-                }
-            })
-            .ok_or_else(|| Error::not_found("no such player"))?;
+        let changed = hybrid_game::player::with_player_hooks(entities, id, &kinds, |p, events| {
+            if discovered {
+                p.unlock_recipes(data, events, &[&key])
+            } else {
+                p.lock_recipes(data, &[&key])
+            }
+        })
+        .ok_or_else(|| Error::not_found("no such player"))?;
         // `CriterionTrigger.trigger` runs at once: the `recipe_unlocked` advancements (and
         // their Bukkit events) are granted within the call, as on Paper.
         if changed > 0 {

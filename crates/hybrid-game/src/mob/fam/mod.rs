@@ -153,8 +153,7 @@ impl<'a> SpawnContext<'a> {
 
 /// `SpecialDates.isHalloween`: October 20 to November 3 (UTC).
 pub fn is_halloween() -> bool {
-    let Ok(now) =
-        hybrid_platform::time::wall().duration_since(hybrid_platform::time::UNIX_EPOCH)
+    let Ok(now) = hybrid_platform::time::wall().duration_since(hybrid_platform::time::UNIX_EPOCH)
     else {
         return false;
     };
@@ -1061,10 +1060,7 @@ pub(crate) fn bucket_default(
     use hybrid_world::entity::EntityFlags;
     let mut stack = super::equipment::stack(item);
     if let Some(name) = m.custom_name.as_deref() {
-        stack.set_component(
-            hybrid_protocol::components::ids::CUSTOM_NAME,
-            name.into(),
-        );
+        stack.set_component(hybrid_protocol::components::ids::CUSTOM_NAME, name.into());
     }
     let mut data = Compound::new();
     if m.no_ai {
@@ -1172,10 +1168,7 @@ pub fn load_from_bucket(m: &mut MobData, stack: &crate::item::ItemStack) {
             m.age_locked = tag.get_bool_or("AgeLocked", false);
             if let Some(b) = m.brain.as_deref_mut() {
                 let cooldown = super::brain::MemoryType::HasHuntingCooldown;
-                match tag
-                    .get("HuntingCooldown")
-                    .and_then(hybrid_nbt::Tag::as_i64)
-                {
+                match tag.get("HuntingCooldown").and_then(hybrid_nbt::Tag::as_i64) {
                     Some(t) => b.set_with_expiry(cooldown, super::brain::MemValue::Bool(true), t),
                     None => b.erase(cooldown),
                 }

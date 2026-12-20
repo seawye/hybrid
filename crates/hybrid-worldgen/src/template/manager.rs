@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
-use rustc_hash::FxHashMap;
 use hybrid_datapack::LoadedPacks;
+use rustc_hash::FxHashMap;
 
 use super::structure::StructureTemplate;
 use crate::Error;

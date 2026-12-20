@@ -68,8 +68,7 @@ fn assert_same_as_vanilla(
             .unwrap();
         let (compression, data) = file.read(*pos).unwrap().unwrap();
         let nbt = compression.decompress(&data).unwrap();
-        let read =
-            hybrid_nbt::read::read_named(&mut nbt.as_slice(), &mut Budget::file()).unwrap();
+        let read = hybrid_nbt::read::read_named(&mut nbt.as_slice(), &mut Budget::file()).unwrap();
         let full = anvil.read(*pos, &read).unwrap().status == ChunkStatus::Full;
         let ignored: &[&str] = if full {
             &["DataVersion"]
@@ -145,10 +144,7 @@ fn convert_and_export_keep_every_chunk() {
     .unwrap();
     assert!(export.join("world/level.dat").exists());
     assert!(!marker_path(&export.join("world")).exists());
-    assert_eq!(
-        count_files(&export.join("world"), WorldFormat::Hybrid),
-        0
-    );
+    assert_eq!(count_files(&export.join("world"), WorldFormat::Hybrid), 0);
     assert_same_as_vanilla(&export.join("world"), &chunks, &info);
 
     convert_world(
@@ -250,8 +246,8 @@ fn paper_world_round_trip() {
     let mut all = Vec::new();
     for dim in dims {
         for (pos, bytes) in anvil_records(&dim_dir(source, dim).join("region")) {
-            let root = hybrid_nbt::read::read_named(&mut bytes.as_slice(), &mut Budget::file())
-                .unwrap();
+            let root =
+                hybrid_nbt::read::read_named(&mut bytes.as_slice(), &mut Budget::file()).unwrap();
             all.push((ChunkPos::new(pos.0, pos.1), bytes, root));
         }
     }
@@ -726,14 +722,7 @@ fn a_killed_conversion_resumes() {
         finish_interrupted(&server, &level, std::slice::from_ref(&level), None).unwrap(),
         Interrupted::Pending(WorldFormat::Hybrid)
     );
-    let stats = convert_world(
-        &server,
-        &level,
-        dims,
-        WorldFormat::Hybrid,
-        &settings(None),
-    )
-    .unwrap();
+    let stats = convert_world(&server, &level, dims, WorldFormat::Hybrid, &settings(None)).unwrap();
     assert_eq!(stats.files, 3);
     assert_eq!(
         detect(&level, std::slice::from_ref(&level)).unwrap(),

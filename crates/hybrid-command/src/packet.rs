@@ -2,9 +2,7 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use hybrid_protocol::commands::{
-    CommandTree, Node as WireNode, NodeKind as WireKind, Suggestions,
-};
+use hybrid_protocol::commands::{CommandTree, Node as WireNode, NodeKind as WireKind, Suggestions};
 
 use crate::source::Source;
 use crate::tree::{Dispatcher, NodeId, NodeKind};

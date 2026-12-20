@@ -10,8 +10,8 @@
 //!
 //! A trigger the generator neither drives nor lists in [`NOT_DRIVEN`] fails the family.
 
-use serde_json::{Value, json};
 use hybrid_protocol::packets::play::serverbound::{Hand, UseItem};
+use serde_json::{Value, json};
 
 use super::client::{PLAYER, Pack, Script, name_part, scenario};
 

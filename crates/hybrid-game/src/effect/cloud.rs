@@ -519,10 +519,7 @@ pub fn spawn_lingering(
         hybrid_protocol::components::ids::CUSTOM_DATA,
     )
     .and_then(|v| {
-        hybrid_item::item_nbt::component_to_nbt(
-            hybrid_protocol::components::ids::CUSTOM_DATA,
-            &v,
-        )
+        hybrid_item::item_nbt::component_to_nbt(hybrid_protocol::components::ids::CUSTOM_DATA, &v)
     })
     .and_then(|t| match t {
         Tag::Compound(c) => Some(c),

@@ -191,9 +191,7 @@ impl FluidTags {
         Self {
             water: tag(names::fluid::WATER),
             lava: tag(names::fluid::LAVA),
-            bubble_column_can_occupy: tag(
-                hybrid_data::tags::fluid::BUBBLE_COLUMN_CAN_OCCUPY.name()
-            ),
+            bubble_column_can_occupy: tag(hybrid_data::tags::fluid::BUBBLE_COLUMN_CAN_OCCUPY.name()),
             supports_frogspawn: tag(hybrid_data::tags::fluid::SUPPORTS_FROGSPAWN.name()),
             supports_lily_pad: tag(hybrid_data::tags::fluid::SUPPORTS_LILY_PAD.name()),
             supports_sugar_cane_adjacently: tag(

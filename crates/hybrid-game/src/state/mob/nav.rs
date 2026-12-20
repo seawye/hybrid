@@ -134,8 +134,7 @@ pub struct PathQueue {
     /// Reserved nodes the searches did not use, for the next tick's budget.
     pub(crate) carry: u64,
     /// The waiting searches and their results by the mob whose navigation asked.
-    pub(crate) pending:
-        hybrid_base::hash::FxHashMap<hybrid_world::entity::EntityId, Deferred>,
+    pub(crate) pending: hybrid_base::hash::FxHashMap<hybrid_world::entity::EntityId, Deferred>,
     /// The game time of the newest request.
     pub(crate) now: i64,
     /// Phases run, for the periodic sweep of old entries.

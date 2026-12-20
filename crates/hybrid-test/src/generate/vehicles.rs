@@ -27,12 +27,12 @@ mod boats;
 mod carts;
 mod mounts;
 
-use serde_json::{Value, json};
 use hybrid_protocol::packets::play::serverbound::{
     Attack, Hand, Input, Interact, MoveFlags, MovePlayerRot, MoveVehicle, PaddleBoat, PlayerInput,
     SetCarriedItem,
 };
 use hybrid_protocol::types::{LpVec3, Vec3};
+use serde_json::{Value, json};
 
 use super::client::{PLAYER, Script};
 

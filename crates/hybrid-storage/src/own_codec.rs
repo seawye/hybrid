@@ -691,8 +691,7 @@ fn read_biomes<S: Strategy>(
     };
     let bits = r.u8()?;
     if bits == 0 {
-        let value =
-            hybrid_chunk::wire::read_varint(&mut r.bytes).map_err(|e| invalid(pos, e))?;
+        let value = hybrid_chunk::wire::read_varint(&mut r.bytes).map_err(|e| invalid(pos, e))?;
         let value = u16::try_from(value).map_err(|_| invalid(pos, "biome id too large"))?;
         return Ok(PalettedContainer::new(map(value)?));
     }

@@ -303,8 +303,7 @@ impl Server {
             Some(Box::new(move |archive| {
                 let moved = archive.and_then(|backup| {
                     if let Some(parent) = path.parent() {
-                        hybrid_platform::fs::create_dir_all(parent)
-                            .map_err(|e| e.to_string())?;
+                        hybrid_platform::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
                     }
                     let result = if zip {
                         hybrid_platform::fs::rename(&backup, &path).or_else(|_| {

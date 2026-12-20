@@ -323,10 +323,7 @@ impl PlayerList {
     }
 
     /// The world of an online player with its published presence.
-    pub fn presence(
-        &self,
-        uuid: Uuid,
-    ) -> Option<(WorldId, Arc<hybrid_game::presence::Presence>)> {
+    pub fn presence(&self, uuid: Uuid) -> Option<(WorldId, Arc<hybrid_game::presence::Presence>)> {
         self.lock()
             .iter()
             .find(|p| p.uuid == uuid)

@@ -295,9 +295,8 @@ fn plugin_data(world: &impl PersistentData, uuid: u128, nbt: &mut Compound) -> R
 pub(super) fn entity_nbt(w: &(impl ReadWorld + PersistentData), entity: u128) -> Result<Compound> {
     let entities = w.entities()?;
     let id = any_entity(entities, entity)?;
-    let mut nbt =
-        hybrid_command_exec::entity_nbt(crate::game_data_of(w).as_deref(), entities, id)
-            .ok_or(status::NOT_FOUND)?;
+    let mut nbt = hybrid_command_exec::entity_nbt(crate::game_data_of(w).as_deref(), entities, id)
+        .ok_or(status::NOT_FOUND)?;
     if let Some(lent) = w.lent_attributes(entity) {
         lent.survival.save(&mut nbt);
     }
@@ -317,10 +316,7 @@ pub(super) fn entity_nbt(w: &(impl ReadWorld + PersistentData), entity: u128) ->
                 .world
                 .dimensions
                 .name_or_overworld(hybrid_server_state::WorldId(world));
-            nbt.insert(
-                "Dimension",
-                hybrid_nbt::Tag::String(dimension.to_owned()),
-            );
+            nbt.insert("Dimension", hybrid_nbt::Tag::String(dimension.to_owned()));
             nbt.insert(
                 "DataVersion",
                 hybrid_nbt::Tag::Int(hybrid_data::version::DATA_VERSION),

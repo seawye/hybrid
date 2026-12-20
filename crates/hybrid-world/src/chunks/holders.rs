@@ -511,10 +511,7 @@ impl super::Chunks {
 
 /// LevelChunk.getBlockState hides stored air variants until the section has a non-air block.
 #[inline]
-pub(super) fn level_block(
-    section: hybrid_chunk::SectionBlocks<'_>,
-    pos: BlockPos,
-) -> BlockStateId {
+pub(super) fn level_block(section: hybrid_chunk::SectionBlocks<'_>, pos: BlockPos) -> BlockStateId {
     if section.is_empty() {
         return hybrid_data::block::BlockState::AIR.0;
     }

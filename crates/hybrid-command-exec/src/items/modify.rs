@@ -11,7 +11,6 @@ use super::{
     slot_range, slot_set, slots_arg, source_items, sync_inventory,
 };
 use crate::syntax::ItemOp;
-use select::Target;
 use hybrid_command::error::CommandError;
 use hybrid_command::{Arg as ErrArg, Args};
 use hybrid_data::names;
@@ -19,6 +18,7 @@ use hybrid_data::registry::{DATA_COMPONENT_TYPE, ITEM};
 use hybrid_protocol::codec::{Reader, write_varint};
 use hybrid_protocol::components::ids as component_ids;
 use hybrid_protocol::text::{Arg, Color, Component, NamedColor};
+use select::Target;
 
 /// `/item (replace|fill|override|modify) ...`.
 pub fn item(

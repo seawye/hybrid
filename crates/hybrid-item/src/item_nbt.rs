@@ -237,9 +237,7 @@ mod tests {
 
     #[test]
     fn ids_without_namespace_read_as_minecraft() {
-        let diamond = hybrid_data::registry::ITEM
-            .id("minecraft:diamond")
-            .unwrap();
+        let diamond = hybrid_data::registry::ITEM.id("minecraft:diamond").unwrap();
         for id in ["diamond", ":diamond", "minecraft:diamond"] {
             let mut c = Compound::new();
             c.insert("id", id);

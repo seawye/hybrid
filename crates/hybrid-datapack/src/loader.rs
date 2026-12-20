@@ -5,10 +5,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use serde_json::Value;
-use serde_json::value::RawValue;
 use hybrid_data::dynamic_registries::{DIMENSION, WORLD};
 use hybrid_data::registry::{HolderSetRef, Registry, qualify_entry};
+use serde_json::Value;
+use serde_json::value::RawValue;
 
 use crate::{Error, io_err};
 
@@ -653,15 +653,13 @@ mod tests {
 
     /// A pack with two enchantments and the given extra files.
     fn pack(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("hybrid-modify-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("hybrid-modify-{name}-{}", std::process::id()));
         let _ = hybrid_platform::fs::remove_dir_all(&dir);
         let enchantments = dir.join("data/minecraft/enchantment");
         hybrid_platform::fs::create_dir_all(&enchantments).unwrap();
         hybrid_platform::fs::write(enchantments.join("sharpness.json"), r#"{ "max_level": 5 }"#)
             .unwrap();
-        hybrid_platform::fs::write(enchantments.join("smite.json"), r#"{"max_level":5}"#)
-            .unwrap();
+        hybrid_platform::fs::write(enchantments.join("smite.json"), r#"{"max_level":5}"#).unwrap();
         dir
     }
 

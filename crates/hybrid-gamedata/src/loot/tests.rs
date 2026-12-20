@@ -988,8 +988,7 @@ fn score_checks_test_like_the_predicate() {
             "{id}"
         );
     }
-    let mut ids =
-        hybrid_base::slot_map::SlotMap::<hybrid_world::entity::EntityId, ()>::default();
+    let mut ids = hybrid_base::slot_map::SlotMap::<hybrid_world::entity::EntityId, ()>::default();
     let this = ids.insert(());
     let values = [None, Some(-3), Some(0), Some(3), Some(7)];
     let mut tested = 0;

@@ -410,9 +410,7 @@ struct PendingDoors<'a> {
 impl physics::Blocks for PendingDoors<'_> {
     fn state(&self, pos: BlockPos) -> BlockState {
         use hybrid_block::PosExt;
-        use hybrid_data::block::{
-            BlockKind, property::DOUBLE_BLOCK_HALF, values::DoubleBlockHalf,
-        };
+        use hybrid_data::block::{BlockKind, property::DOUBLE_BLOCK_HALF, values::DoubleBlockHalf};
 
         let state = self.blocks.state(pos);
         if !matches!(

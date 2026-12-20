@@ -845,11 +845,7 @@ fn packet_name(key: &str) -> &str {
 /// both directions maps to the first one; good enough to point at the code.
 fn packet_structs(root: &Path) -> Result<BTreeMap<String, String>> {
     let mut files = Vec::new();
-    vanilla::collect_files(
-        &root.join("crates/hybrid-protocol/src"),
-        "rs",
-        &mut files,
-    )?;
+    vanilla::collect_files(&root.join("crates/hybrid-protocol/src"), "rs", &mut files)?;
     files.sort();
     let mut out = BTreeMap::new();
     for f in files {

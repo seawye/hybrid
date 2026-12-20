@@ -85,8 +85,7 @@ pub struct KindData {
     pub max_damage_cooldown: FxHashMap<EntityId, i32>,
     /// The attributes plugins gave mobs and players beyond their type's
     /// (`Attributable.registerAttribute`; not saved).
-    pub registered_attributes:
-        FxHashMap<EntityId, Vec<hybrid_item::effect::attribute::Attribute>>,
+    pub registered_attributes: FxHashMap<EntityId, Vec<hybrid_item::effect::attribute::Attribute>>,
     /// The equipment of the mobs that held any when a plugin listening to
     /// `EQUIPMENT_CHANGE` last saw them (`lastEquipmentItems`, by `EquipmentSlot` ordinal):
     /// empty while no plugin listens ([`crate::mob::equipment::changed_event`]).

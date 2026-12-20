@@ -383,11 +383,7 @@ fn wither_rose(entity: &mut EntityMut<'_>, player: &mut PlayerData, env: &mut En
     }
     crate::status::active::add(
         &mut host,
-        hybrid_item::effect::EffectInstance::new(
-            hybrid_item::effect::MobEffect::WITHER,
-            40,
-            0,
-        ),
+        hybrid_item::effect::EffectInstance::new(hybrid_item::effect::MobEffect::WITHER, 40, 0),
     );
     Game::sync_player(entity, player, env);
 }
@@ -756,11 +752,7 @@ fn combust(
 }
 
 /// `igniteForTicks`.
-fn ignite_for_ticks(
-    data: Option<&hybrid_gamedata::GameData>,
-    player: &mut PlayerData,
-    ticks: i32,
-) {
+fn ignite_for_ticks(data: Option<&hybrid_gamedata::GameData>, player: &mut PlayerData, ticks: i32) {
     let burning =
         Game::equipment_attribute(data, &player.inventory, names::attribute::BURNING_TIME, 1.0);
     let ticks = Game::burning_ticks(ticks, burning);

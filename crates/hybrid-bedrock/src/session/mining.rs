@@ -7,8 +7,8 @@
 //! (`BlockState.getDestroyProgress`): the held tool, the mining attributes, the dig effects, water
 //! at the eyes and the ground. Digs of others get their speed from the timing of their stages.
 
-use rustc_hash::FxHashMap;
 use hybrid_data::block::{BlockState, flags};
+use rustc_hash::FxHashMap;
 
 use super::Session;
 use crate::chunk::{Container, JavaBlocks};

@@ -80,10 +80,7 @@ fn unaware_mob_thinks_nothing_but_falls() {
     let y = level.entities.store.get(id).expect("zombie").pos().y;
     assert!(y < -59.0, "fell to the ground: {y}");
     let saved = level.save_entity(id).expect("saved");
-    assert_eq!(
-        saved.get(super::AWARE_KEY),
-        Some(&hybrid_nbt::Tag::Byte(0))
-    );
+    assert_eq!(saved.get(super::AWARE_KEY), Some(&hybrid_nbt::Tag::Byte(0)));
     assert!(level.entities.set_aware(id, true));
     assert!(level.entities.paper(id).is_none());
     let loaded = load(

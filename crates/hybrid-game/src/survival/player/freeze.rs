@@ -37,12 +37,8 @@ pub(super) fn player_can_freeze(
     .into_iter()
     .any(|slot| {
         let id = crate::item::item_id(player.inventory.equipment(slot));
-        crate::tags::item_known(
-            data,
-            id.0,
-            hybrid_data::tags::item::FREEZE_IMMUNE_WEARABLES,
-        )
-        .unwrap_or_else(|| leather.contains(&id))
+        crate::tags::item_known(data, id.0, hybrid_data::tags::item::FREEZE_IMMUNE_WEARABLES)
+            .unwrap_or_else(|| leather.contains(&id))
     })
 }
 

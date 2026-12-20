@@ -5,8 +5,7 @@ use hybrid_command::{ArgumentType, Builder, Dispatcher, StringKind, argument, li
 use hybrid_data::names;
 
 use super::{
-    CommandId, FetchProfileOp, RandomOp, HybridOp, StopwatchOp, TestOp, WaypointOp, level,
-    suggest,
+    CommandId, FetchProfileOp, HybridOp, RandomOp, StopwatchOp, TestOp, WaypointOp, level, suggest,
 };
 
 fn int() -> ArgumentType {
@@ -268,19 +267,17 @@ pub(super) fn register_hybrid(d: &mut Dispatcher<CommandId>, options: super::Ser
                 ))
                 .then(guarded(
                     HybridOp::Entities,
-                    literal("entities")
-                        .executes(run(HybridOp::Entities))
-                        .then(
-                            world().executes(run(HybridOp::Entities)).then(
-                                argument(
-                                    "type",
-                                    ArgumentType::Resource {
-                                        registry: names::registry::ENTITY_TYPE,
-                                    },
-                                )
-                                .executes(run(HybridOp::Entities)),
-                            ),
+                    literal("entities").executes(run(HybridOp::Entities)).then(
+                        world().executes(run(HybridOp::Entities)).then(
+                            argument(
+                                "type",
+                                ArgumentType::Resource {
+                                    registry: names::registry::ENTITY_TYPE,
+                                },
+                            )
+                            .executes(run(HybridOp::Entities)),
                         ),
+                    ),
                 ))
                 .then(guarded(
                     HybridOp::Memory,
@@ -288,8 +285,7 @@ pub(super) fn register_hybrid(d: &mut Dispatcher<CommandId>, options: super::Ser
                 ))
                 .then(guarded(
                     HybridOp::ReloadConfig,
-                    literal("reload")
-                        .then(literal("config").executes(run(HybridOp::ReloadConfig))),
+                    literal("reload").then(literal("config").executes(run(HybridOp::ReloadConfig))),
                 ))
                 .then(guarded(
                     HybridOp::Debug,
@@ -310,12 +306,10 @@ pub(super) fn register_hybrid(d: &mut Dispatcher<CommandId>, options: super::Ser
             root = root.then(guarded(
                 HybridOp::Session,
                 literal("session").executes(run(HybridOp::Session)).then(
-                    literal("mark")
-                        .executes(run(HybridOp::SessionMark))
-                        .then(
-                            argument("note", ArgumentType::String(StringKind::GreedyPhrase))
-                                .executes(run(HybridOp::SessionMark)),
-                        ),
+                    literal("mark").executes(run(HybridOp::SessionMark)).then(
+                        argument("note", ArgumentType::String(StringKind::GreedyPhrase))
+                            .executes(run(HybridOp::SessionMark)),
+                    ),
                 ),
             ));
         }
@@ -481,17 +475,13 @@ fn operator_nodes(root: Builder<CommandId>) -> Builder<CommandId> {
     ))
     .then(guarded(HybridOp::PregenStatus, pregen_node()))
     .then(guarded(HybridOp::Config, config_node()))
-    .then(guarded(
-        HybridOp::Dump,
-        status("dump", HybridOp::Dump),
-    ))
+    .then(guarded(HybridOp::Dump, status("dump", HybridOp::Dump)))
     .then(guarded(
         HybridOp::Tunnel,
         status("tunnel", HybridOp::Tunnel)
             .then(status("status", HybridOp::Tunnel))
             .then(
-                status("on", HybridOp::TunnelOn)
-                    .then(status("confirm", HybridOp::TunnelOnConfirm)),
+                status("on", HybridOp::TunnelOn).then(status("confirm", HybridOp::TunnelOnConfirm)),
             )
             .then(status("off", HybridOp::TunnelOff))
             .then(
@@ -579,11 +569,7 @@ fn schedule_node() -> Builder<CommandId> {
             "hybrid.command.schedule.remove",
             ScheduleOp::Remove,
         ))
-        .then(task(
-            "run",
-            "hybrid.command.schedule.run",
-            ScheduleOp::Run,
-        ))
+        .then(task("run", "hybrid.command.schedule.run", ScheduleOp::Run))
         .then(task(
             "skip",
             "hybrid.command.schedule.skip",
@@ -613,20 +599,12 @@ fn config_node() -> Builder<CommandId> {
     };
     literal("config")
         .executes(run(HybridOp::Config))
-        .then(
-            literal("list")
-                .executes(run(HybridOp::Config))
-                .then(rest(
-                    "section",
-                    suggest::HYBRID_CONFIG_SECTION,
-                    HybridOp::ConfigList,
-                )),
-        )
-        .then(literal("get").then(rest(
-            "key",
-            suggest::HYBRID_CONFIG_KEY,
-            HybridOp::ConfigGet,
+        .then(literal("list").executes(run(HybridOp::Config)).then(rest(
+            "section",
+            suggest::HYBRID_CONFIG_SECTION,
+            HybridOp::ConfigList,
         )))
+        .then(literal("get").then(rest("key", suggest::HYBRID_CONFIG_KEY, HybridOp::ConfigGet)))
         .then(literal("set").then(rest(
             "setting",
             suggest::HYBRID_CONFIG_SET,
@@ -745,13 +723,11 @@ fn plugins_node() -> Builder<CommandId> {
         .then(literal("enable").then(plugin(HybridOp::PluginsEnable)))
         .then(literal("disable").then(plugin(HybridOp::PluginsDisable)))
         .then(
-            literal("load")
-                .executes(run(HybridOp::PluginsLoad))
-                .then(
-                    argument("file", ArgumentType::String(StringKind::GreedyPhrase))
-                        .suggests(suggest::PLUGIN_FILES)
-                        .executes(run(HybridOp::PluginsLoad)),
-                ),
+            literal("load").executes(run(HybridOp::PluginsLoad)).then(
+                argument("file", ArgumentType::String(StringKind::GreedyPhrase))
+                    .suggests(suggest::PLUGIN_FILES)
+                    .executes(run(HybridOp::PluginsLoad)),
+            ),
         )
 }
 

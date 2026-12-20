@@ -131,9 +131,7 @@ fn item(stack: &hybrid_protocol::item::ItemStack) -> String {
     if stack.count <= 0 || stack.item == 0 {
         return "empty".to_owned();
     }
-    let name = hybrid_data::registry::ITEM
-        .name(stack.item)
-        .unwrap_or("?");
+    let name = hybrid_data::registry::ITEM.name(stack.item).unwrap_or("?");
     format!("{name} {}", stack.count)
 }
 

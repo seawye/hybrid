@@ -5,13 +5,13 @@
 //! left out. The world generation spreader never merges cursors, so the cursor bookkeeping of
 //! `updateCursors` reduces to dropping discharged and far away cursors.
 
-use serde_json::Value;
 use hybrid_base::jcast;
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Direction};
 use hybrid_data::block::property::{CAN_SUMMON, WATERLOGGED};
 use hybrid_data::block::{BlockState, flags as state_flags, ids};
 use hybrid_data::names;
+use serde_json::Value;
 
 use super::{axis, is, is_face_full, is_source, is_still_water, shuffle, shuffled_directions};
 use crate::Error;
@@ -80,8 +80,7 @@ impl FeatureType for SculkPatchFeature {
             tags: Tags {
                 replaceable_world_gen: parser
                     .block_tag(hybrid_data::tags::block::SCULK_REPLACEABLE_WORLD_GEN.name()),
-                replaceable: parser
-                    .block_tag(hybrid_data::tags::block::SCULK_REPLACEABLE.name()),
+                replaceable: parser.block_tag(hybrid_data::tags::block::SCULK_REPLACEABLE.name()),
                 growth_inhibitors: parser
                     .block_tag(hybrid_data::tags::block::SCULK_GROWTH_INHIBITORS.name()),
                 fire: parser.block_tag(names::block::FIRE),

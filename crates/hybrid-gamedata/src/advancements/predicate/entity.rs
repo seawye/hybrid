@@ -6,11 +6,11 @@ use super::{
     object, string,
 };
 use crate::stats::{Stat, StatType};
-use serde_json::{Map, Value};
 use hybrid_base::Vec3;
 use hybrid_config::GameMode;
 use hybrid_data::names;
 use hybrid_data::registry::qualify;
+use serde_json::{Map, Value};
 
 /// A slot of `SlotRange`s an entity has.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -523,8 +523,7 @@ impl EntityPredicate {
                 if !e.on_ground {
                     return false;
                 }
-                let below =
-                    hybrid_base::block_pos_of(Vec3::new(e.pos.x, e.pos.y - 0.2, e.pos.z));
+                let below = hybrid_base::block_pos_of(Vec3::new(e.pos.x, e.pos.y - 0.2, e.pos.z));
                 let center = Vec3::new(
                     f64::from(below.x) + 0.5,
                     f64::from(below.y) + 0.5,

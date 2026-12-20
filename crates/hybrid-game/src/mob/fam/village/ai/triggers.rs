@@ -267,9 +267,9 @@ fn trigger_stroll_and_village(t: &mut Tick<'_, '_>, b: &mut Behavior, now: i64) 
                 }
             }
             // `Collections.shuffle(list)`: a random of its own, not the mob's.
-            let mut own = hybrid_base::random::LegacyRandom::new(
-                crate::seeds::new_shuffle_seed(&t.level.seeds),
-            );
+            let mut own = hybrid_base::random::LegacyRandom::new(crate::seeds::new_shuffle_seed(
+                &t.level.seeds,
+            ));
             crate::poi::shuffle(&mut list, &mut own);
             let dims = t.core().dims();
             let mut scratch = Vec::new();
@@ -656,9 +656,9 @@ pub fn prepare_villager_beds(
     };
     let center = BlockPos::containing(pos.x, pos.y, pos.z);
     let c = center.chunk();
-    if (c.z - 3..=c.z + 3).all(|z| {
-        (c.x - 3..=c.x + 3).all(|x| ents.poi.is_loaded(hybrid_base::ChunkPos::new(x, z)))
-    }) {
+    if (c.z - 3..=c.z + 3)
+        .all(|z| (c.x - 3..=c.x + 3).all(|x| ents.poi.is_loaded(hybrid_base::ChunkPos::new(x, z))))
+    {
         return;
     }
     let records = ents.poi.available_beds(&level.chunks, center);

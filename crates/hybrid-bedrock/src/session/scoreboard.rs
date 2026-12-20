@@ -2,9 +2,9 @@
 //! line under player name tags, teams as the colours, prefixes
 //! and suffixes of player name tags, plus entity teleports and the own movement speed.
 
-use rustc_hash::FxHashMap;
 use hybrid_protocol::codec::{Decode, Reader as JReader};
 use hybrid_protocol::packets::play::clientbound::{self as pcb, relative};
+use rustc_hash::FxHashMap;
 
 use super::Session;
 use crate::packets::{self as bp, id};
@@ -556,8 +556,7 @@ impl Session {
             _ => "",
         };
         let state = self.recent_blocks.get(&pos).copied().or_else(|| {
-            hybrid_data::block::BlockId::by_name(fallback)
-                .map(|b| u32::from(b.default_state().0))
+            hybrid_data::block::BlockId::by_name(fallback).map(|b| u32::from(b.default_state().0))
         });
         let Some(state) = state else {
             return;
@@ -605,17 +604,15 @@ impl Session {
         for (line, part) in lines.iter_mut().zip(text.split('\n')) {
             *line = part.chars().filter(|c| !c.is_control()).take(384).collect();
         }
-        self.java_send(
-            &hybrid_protocol::packets::play::serverbound::SignUpdate {
-                pos: hybrid_protocol::types::BlockPos {
-                    x: sign[0],
-                    y: sign[1],
-                    z: sign[2],
-                },
-                lines,
-                front,
+        self.java_send(&hybrid_protocol::packets::play::serverbound::SignUpdate {
+            pos: hybrid_protocol::types::BlockPos {
+                x: sign[0],
+                y: sign[1],
+                z: sign[2],
             },
-        );
+            lines,
+            front,
+        });
         Ok(())
     }
 }

@@ -161,8 +161,7 @@ mod tests {
     #[test]
     fn data_pack_changes_take_effect() {
         let pack = vanilla_pack();
-        let custom =
-            std::env::temp_dir().join(format!("hybrid-variants-{}", std::process::id()));
+        let custom = std::env::temp_dir().join(format!("hybrid-variants-{}", std::process::id()));
         let dir = custom.join("data/minecraft/wolf_variant");
         hybrid_platform::fs::create_dir_all(&dir).unwrap();
         hybrid_platform::fs::write(

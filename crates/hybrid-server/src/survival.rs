@@ -44,10 +44,10 @@ mod player_ticks;
     reason = "re-exports the split-off items to the sibling modules"
 )]
 pub use deliver::*;
-pub(crate) use player_ticks::PortalRequests;
 pub(crate) use hybrid_command_exec::world_sync::{
     broadcast_time, change_difficulty, clock_update, full_time_sync, thunder_bits, weather_code,
 };
+pub(crate) use player_ticks::PortalRequests;
 
 /// Block access of a world's loaded chunks.
 pub(crate) struct WorldBlocks<'a>(pub(crate) &'a Chunks);

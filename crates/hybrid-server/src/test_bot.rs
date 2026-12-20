@@ -52,12 +52,12 @@ pub(crate) fn spawn(opener: &VirtualOpener, count: u8) {
     for n in 1..=count {
         let name = name(n);
         let opener = opener.clone();
-        let spawned = hybrid_platform::thread::named(format!("Test bot {name}")).spawn(
-            move || match run(&opener, &name, f64::from(n)) {
+        let spawned = hybrid_platform::thread::named(format!("Test bot {name}")).spawn(move || {
+            match run(&opener, &name, f64::from(n)) {
                 Ok(()) => log::info!("Test bot {name} stopped"),
                 Err(e) => log::warn!("Test bot {name} stopped: {e}"),
-            },
-        );
+            }
+        });
         if let Err(e) = spawned {
             log::warn!("Cannot start a test bot: {e}");
         }

@@ -11,9 +11,7 @@ use hybrid_data::block::property::{
     ENABLED, EXTENDED, EYE, FACING, HAS_BOOK, INSTRUMENT, LIT, LOCKED, ORIENTATION, PISTON_TYPE,
     PLAYLIST_MODE, RAIL_SHAPE, SIGNAL_FIRE, TRIGGERED, WATERLOGGED,
 };
-use hybrid_data::block::values::{
-    self, FrontAndTop, NoteBlockInstrument, PistonType, RailShape,
-};
+use hybrid_data::block::values::{self, FrontAndTop, NoteBlockInstrument, PistonType, RailShape};
 use hybrid_data::block::{BlockId, BlockKind, BlockState, flags, ids};
 
 use super::signal;

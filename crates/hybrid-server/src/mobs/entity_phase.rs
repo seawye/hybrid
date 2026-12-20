@@ -269,21 +269,9 @@ impl WorldMobs {
             } else if mob::is_arrow_kind(kind) {
                 mob::tick_arrow(level_ref, &mut *ents, &mut env, &mut self.cx, id);
             } else if is_missile {
-                hybrid_game::mob::missile_tick(
-                    level_ref,
-                    &mut *ents,
-                    &mut env,
-                    &mut self.cx,
-                    id,
-                );
+                hybrid_game::mob::missile_tick(level_ref, &mut *ents, &mut env, &mut self.cx, id);
             } else if kind == ids::AREA_EFFECT_CLOUD {
-                hybrid_game::effect::cloud_tick(
-                    level_ref,
-                    &mut *ents,
-                    &mut env,
-                    &mut self.cx,
-                    id,
-                );
+                hybrid_game::effect::cloud_tick(level_ref, &mut *ents, &mut env, &mut self.cx, id);
             } else if is_decor {
                 hybrid_game::decoration::tick(level_ref, &mut *ents, &mut env, &mut self.cx, id);
             }

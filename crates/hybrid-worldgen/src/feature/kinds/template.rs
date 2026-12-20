@@ -4,11 +4,11 @@
 use hybrid_base::jcast;
 use std::sync::Arc;
 
-use serde_json::Value;
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Direction};
 use hybrid_chunk::HeightmapKind;
 use hybrid_data::block::ids;
+use serde_json::Value;
 
 use crate::Error;
 use crate::carver::providers::WeightedList;
@@ -218,9 +218,9 @@ impl FeatureType for TemplateFeature {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
     use hybrid_base::ChunkPos;
     use hybrid_base::random::DecorationRandom;
+    use serde_json::json;
 
     use super::*;
     use crate::feature::{FeatureEnv, FeatureId};

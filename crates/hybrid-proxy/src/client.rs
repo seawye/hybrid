@@ -428,9 +428,7 @@ async fn key_exchange_login(
     let protocol = rx
         .adapter
         .as_ref()
-        .map_or(hybrid_protocol::PROTOCOL_VERSION, |a| {
-            a.version().protocol
-        });
+        .map_or(hybrid_protocol::PROTOCOL_VERSION, |a| a.version().protocol);
     let exchange = hybrid_protocol::session::Exchange::server(protocol, true)
         .map_err(|_| Error::Invalid("key exchange"))?;
     tx.send(&login::KeyRequest {

@@ -8,9 +8,7 @@ use hybrid_abi::status;
 use hybrid_abi::{Str, Value};
 use hybrid_base::Vec3 as GameVec3;
 use hybrid_game::entities::Entities;
-use hybrid_game::survival::{
-    CombatEntry, CombatTracker, DamageSource, DamageTypes, FallLocation,
-};
+use hybrid_game::survival::{CombatEntry, CombatTracker, DamageSource, DamageTypes, FallLocation};
 use hybrid_nbt::{Compound, List, Tag};
 use hybrid_world::entity::EntityId;
 
@@ -180,8 +178,7 @@ fn player_change(ents: &mut Entities, entity: u128, what: u32) -> Result<Value> 
 
 /// `startAutoSpinAttack(ticks, damage, item)` with the plugin's item.
 fn riptide(w: &mut PluginWorld<'_>, entity: u128, spec: &ActionSpec) -> Result<Value> {
-    let c =
-        hybrid_nbt::snbt::parse_compound(data(spec)?).map_err(|_| status::INVALID_ARGUMENT)?;
+    let c = hybrid_nbt::snbt::parse_compound(data(spec)?).map_err(|_| status::INVALID_ARGUMENT)?;
     let damage = match c.get("damage") {
         Some(Tag::Float(f)) => *f,
         Some(Tag::Double(d)) => {

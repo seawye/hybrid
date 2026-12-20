@@ -1,11 +1,11 @@
 //! `GeodeFeature` with `GeodeBlockSettings`, `GeodeLayerSettings` and `GeodeCrackSettings`.
 
-use serde_json::Value;
 use hybrid_base::jcast;
 use hybrid_base::random::{LegacyRandom, RandomSource};
 use hybrid_base::{BlockPos, Direction};
 use hybrid_data::block::property::{FACING, WATERLOGGED};
 use hybrid_data::block::{BlockState, ids};
+use serde_json::Value;
 
 use super::{is, is_source, safe_set_block, schedule_fluid_tick};
 use crate::Error;

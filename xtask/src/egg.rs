@@ -24,11 +24,11 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
 use hybrid_config::{
     KEEP, PropertyKind, RuleInfo, RuleSet, ServerProperties, ServerRules, ValueType, WorldRules,
     env_name,
 };
+use serde_json::{Value, json};
 
 use crate::Result;
 
@@ -731,9 +731,7 @@ fn rule_entries<R: RuleSet>(entries: &mut Vec<Entry>, scope: &str) {
             BEDROCK_PORT_EMPTY.to_owned()
         } else {
             let keep = if fixed { KEEP } else { "Empty" };
-            format!(
-                "{keep}: hybrid.toml decides, else the profile ({profile} profile: {shown})."
-            )
+            format!("{keep}: hybrid.toml decides, else the profile ({profile} profile: {shown}).")
         };
         let _ = write!(description, " {keep} hybrid.toml: {}.", info.key);
         let (area, sub) = info.group.split_once('.').unwrap_or((info.group, ""));
@@ -1001,8 +999,8 @@ fn regex_matches(pattern: &str, value: &str) -> Result<bool> {
 }
 
 fn default_image() -> String {
-    let image = std::env::var("HYBRID_IMAGE")
-        .unwrap_or_else(|_| crate::docker::DEFAULT_IMAGE.to_owned());
+    let image =
+        std::env::var("HYBRID_IMAGE").unwrap_or_else(|_| crate::docker::DEFAULT_IMAGE.to_owned());
     format!("{image}:dev")
 }
 

@@ -113,8 +113,7 @@ fn java_sees_bedrock_player(java: &mut TestClient<TcpStream>) {
                 start_x = Some(e.position.x);
             }
             ClientboundPlay::EntityPositionSync(s) if Some(s.entity_id) == bedrock_entity => {
-                if let hybrid_protocol::packets::play::clientbound::PositionPath::Linear(p) =
-                    s.path
+                if let hybrid_protocol::packets::play::clientbound::PositionPath::Linear(p) = s.path
                 {
                     moved |= p.x > start_x.unwrap_or(f64::MAX) + 0.5;
                 }

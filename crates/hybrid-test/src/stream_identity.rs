@@ -138,8 +138,7 @@ pub fn run(players: usize, mode: Mode) -> Result<Vec<(String, Stream)>, String> 
         if let Some(walker) = pos.get(usize::try_from(target_lane).map_err(|e| e.to_string())? + 1)
         {
             let (now, next) = (walker.x, walker.x + step);
-            let cell =
-                |x: f64| hybrid_base::math::floor(if forwards { x + 0.3 } else { x - 0.3 });
+            let cell = |x: f64| hybrid_base::math::floor(if forwards { x + 0.3 } else { x - 0.3 });
             let entered = cell(next);
             if entered != cell(now) && (3..=8).contains(&entered) && !placed.contains(&entered) {
                 placed.push(entered);

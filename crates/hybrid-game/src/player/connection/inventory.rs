@@ -72,7 +72,7 @@ pub(super) fn select_bundle_item(slot: i32, index: i32, play: &mut PlayContext<'
             index,
         );
         contents.toggle_selected(index);
-        play.inventory.bundle_selection = (contents.selected >= 0)
-            .then(|| (hybrid_item::bundle::key(&stack), contents.selected));
+        play.inventory.bundle_selection =
+            (contents.selected >= 0).then(|| (hybrid_item::bundle::key(&stack), contents.selected));
     }
 }

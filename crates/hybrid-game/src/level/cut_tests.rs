@@ -309,13 +309,10 @@ fn stored_diamonds(level: &Level) -> i64 {
     }
     let read = |data: &[u8]| {
         let mut input = data;
-        hybrid_nbt::read::read_network(
-            &mut input,
-            &mut hybrid_nbt::Budget::record(data.len()),
-        )
-        .ok()
-        .flatten()
-        .map_or(0, |t| sum(&t))
+        hybrid_nbt::read::read_network(&mut input, &mut hybrid_nbt::Budget::record(data.len()))
+            .ok()
+            .flatten()
+            .map_or(0, |t| sum(&t))
     };
     let mut total = 0;
     for x in -2..4 {

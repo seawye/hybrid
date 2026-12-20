@@ -641,9 +641,7 @@ fn distance(v: &Value) -> Result<Option<u8>> {
 }
 
 fn write_player(w: &mut PluginWorld<'_>, id: EntityId, p: u32, v: &Value) -> Result<()> {
-    use hybrid_protocol::packets::play::clientbound::{
-        SetChunkCacheRadius, SetSimulationDistance,
-    };
+    use hybrid_protocol::packets::play::clientbound::{SetChunkCacheRadius, SetSimulationDistance};
     let world_view = w.0.view_distance();
     let world_simulation = w.0.level().chunks.settings().simulation_distance;
     let player =

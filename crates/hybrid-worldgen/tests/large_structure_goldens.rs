@@ -24,7 +24,6 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use serde_json::{Value, json};
 use hybrid_base::math::java_string_hash;
 use hybrid_base::{BlockPos, ChunkPos};
 use hybrid_chunk::HeightmapKind;
@@ -41,6 +40,7 @@ use hybrid_worldgen::{
     DimensionSpec, NeighbourBiomes, NeighbourStarts, ProtoChunk, ReferencedStarts,
     TerrainGenerator, TerrainJob,
 };
+use serde_json::{Value, json};
 
 /// Differences listed per mismatching start.
 const MAX_DIFFS: usize = 40;

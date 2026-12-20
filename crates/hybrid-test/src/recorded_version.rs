@@ -10,8 +10,8 @@
 
 use std::path::Path;
 
-use serde_json::Value;
 use hybrid_data::version::{DATA_VERSION, PROTOCOL_VERSION, VERSION_ID};
+use serde_json::Value;
 
 /// A version whose recordings replay on this build, and why that comparison holds.
 #[derive(Debug)]

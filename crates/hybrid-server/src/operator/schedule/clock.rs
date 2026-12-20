@@ -2,10 +2,10 @@
 //! zone, through daylight saving changes (cron's rules: a skipped time of a fixed task runs an
 //! hour later, a repeated hour runs fixed tasks once and intervals twice).
 
+use hybrid_config::schedule::When;
 use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::{AmbiguousOffset, TimeZone};
-use hybrid_config::schedule::When;
 
 /// Days looked ahead for a next run; a `when` without one in this time never runs.
 const SEARCH_DAYS: u32 = 8 * 366;

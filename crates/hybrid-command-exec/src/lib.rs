@@ -470,9 +470,7 @@ pub fn resolve_book_stack(
         world,
         others: Vec::new(),
     };
-    hybrid_game::book::resolve_for_item(stack, &mut |c| {
-        text::resolve(&env, &source, c, None).ok()
-    });
+    hybrid_game::book::resolve_for_item(stack, &mut |c| text::resolve(&env, &source, c, None).ok());
 }
 
 /// `WrittenBookContent.resolveForItem` with the player's command source.

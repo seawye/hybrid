@@ -92,9 +92,7 @@ pub(super) fn touch_orb(
                 other: orb.uuid(),
                 other_type: names::entity_type::EXPERIENCE_ORB.to_owned(),
                 value: i64::from(points),
-                ..hybrid_game::hooks::Event::new(
-                    hybrid_game::hooks::EventKind::PlayerExpChange,
-                )
+                ..hybrid_game::hooks::Event::new(hybrid_game::hooks::EventKind::PlayerExpChange)
             };
             hooks.event(hybrid_game::hooks::HookWorld::of(level), &mut ev);
             points = i32::try_from(ev.value.clamp(0, i64::from(i32::MAX))).unwrap_or(0);

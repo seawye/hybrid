@@ -187,8 +187,7 @@ impl BlockFacts {
             Landing::Slime
         } else if block == special::HONEY_BLOCK {
             Landing::Honey
-        } else if (block == special::POINTED_DRIPSTONE
-            || block == hybrid_data::block::ids::ICICLE)
+        } else if (block == special::POINTED_DRIPSTONE || block == hybrid_data::block::ids::ICICLE)
             && state.get(VERTICAL_DIRECTION) == Some(Direction::Up)
             && state.get(THICKNESS) == Some(DripstoneThickness::Tip)
         {

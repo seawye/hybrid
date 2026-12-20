@@ -997,8 +997,7 @@ fn equipment_drop_chances(
     let tags: &dyn hybrid_gamedata::predicate::EntityTags = combat;
     // `Enchantment.damageContext` with the killer as the entity (as Vanilla passes it).
     let cx = super::attack::damage_context(data, ents, types, tags, killer, source);
-    let random: &mut dyn hybrid_gamedata::enchant::FloatRandom = if ents.player(killer).is_some()
-    {
+    let random: &mut dyn hybrid_gamedata::enchant::FloatRandom = if ents.player(killer).is_some() {
         match ents.player_mut(killer) {
             Some(p) => &mut p.survival.random,
             None => return chances,

@@ -327,11 +327,7 @@ pub(super) fn prepare(ctx: &Ctx, scenarios: &[&Scenario], deploy: bool) -> Resul
     if !deploy {
         return Ok(());
     }
-    install(
-        &ctx.host,
-        "hybrid-proxy",
-        &ctx.bin_dir.join("hybrid-proxy"),
-    )?;
+    install(&ctx.host, "hybrid-proxy", &ctx.bin_dir.join("hybrid-proxy"))?;
     let binary = ctx.bin_dir.join("hybrid");
     let file = std::fs::File::open(&binary).map_err(|e| format!("{}: {e}", binary.display()))?;
     crate::devenv::run(

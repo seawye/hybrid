@@ -835,12 +835,10 @@ fn hit_living(
     arrow_kills(env.data, ents, h.a, target, source.remote);
     // `PLAY_ARROW_HIT_SOUND` to a player who shot another player (also from another world).
     let hit_sound = || {
-        hybrid_protocol::SharedPacket::of(
-            &hybrid_protocol::packets::play::clientbound::GameEvent {
-                event: 6,
-                param: 0.0,
-            },
-        )
+        hybrid_protocol::SharedPacket::of(&hybrid_protocol::packets::play::clientbound::GameEvent {
+            event: 6,
+            param: 0.0,
+        })
     };
     if let Some(owner) = h.a.owner
         && owner != target

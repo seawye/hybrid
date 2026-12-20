@@ -6,10 +6,10 @@ use hybrid_data::block::values::FrontAndTop;
 use hybrid_data::names;
 use std::sync::OnceLock;
 
-use rustc_hash::FxHashSet;
 use hybrid_base::{BlockPos, Direction, Vec3};
 use hybrid_data::block::{BlockId, BlockState, flags as block_flags, ids};
 use hybrid_nbt::{Compound, List, Tag};
+use rustc_hash::FxHashSet;
 
 use super::bounding_box::BoundingBox;
 use super::liquid::{is_liquid_block_container, is_source, place_liquid};
@@ -636,10 +636,7 @@ impl StructureTemplate {
             .collect();
         tag.insert("entities", Tag::List(List(entities)));
         tag.insert("size", ints([self.size.x, self.size.y, self.size.z]));
-        tag.insert(
-            "DataVersion",
-            Tag::Int(hybrid_data::version::DATA_VERSION),
-        );
+        tag.insert("DataVersion", Tag::Int(hybrid_data::version::DATA_VERSION));
         tag
     }
 
@@ -1029,8 +1026,7 @@ impl StructureTemplate {
             for &(pos, _) in &placed {
                 if !settings.known_shape && neighbours_in_region(level, pos) {
                     let state = level.block(pos);
-                    let new_state =
-                        hybrid_block::update_from_neighbour_shapes(level, state, pos);
+                    let new_state = hybrid_block::update_from_neighbour_shapes(level, state, pos);
                     if state != new_state {
                         level.set_block(
                             pos,

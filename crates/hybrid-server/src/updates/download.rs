@@ -13,8 +13,8 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use sha2::{Digest, Sha256};
 use hybrid_net::handover;
+use sha2::{Digest, Sha256};
 
 use super::version::Release;
 
@@ -85,10 +85,7 @@ pub struct PluginBuild {
 
 /// See [`PluginBuild`].
 pub fn plugin_build() -> PluginBuild {
-    let (version, minecraft) = (
-        env!("CARGO_PKG_VERSION"),
-        hybrid_data::version::VERSION_ID,
-    );
+    let (version, minecraft) = (env!("CARGO_PKG_VERSION"), hybrid_data::version::VERSION_ID);
     PluginBuild {
         asset: format!("{}-gnu", stem(version, minecraft)),
         page: format!("{}/tag/v{version}%2Bmc{minecraft}", super::DOWNLOADS),
@@ -99,10 +96,7 @@ impl PluginBuild {
     /// Downloads it from this program's own release (no other version) to `to`, checked against
     /// the release's `SHA256SUMS`; `to` is removed when that fails.
     pub fn fetch(&self, to: &Path) -> Result<(), String> {
-        let (version, minecraft) = (
-            env!("CARGO_PKG_VERSION"),
-            hybrid_data::version::VERSION_ID,
-        );
+        let (version, minecraft) = (env!("CARGO_PKG_VERSION"), hybrid_data::version::VERSION_ID);
         let release = super::own_release(version, minecraft)?;
         let result = download_checked(&release, &self.asset, to);
         if result.is_err() {

@@ -1,12 +1,12 @@
 //! Block state, block, fluid, location and distance predicates.
 
 use super::{Bounds, IdSet, ItemPredicate, Res, World, object, string};
-use serde_json::{Map, Value};
 use hybrid_base::{BlockPos, Vec3};
 use hybrid_data::block::BlockState;
 use hybrid_data::names;
 use hybrid_data::registry::{self, qualify};
 use hybrid_item::item::ItemStack;
+use serde_json::{Map, Value};
 
 /// A property value matcher of `StatePropertiesPredicate`.
 #[derive(Clone, Debug, PartialEq)]
@@ -137,8 +137,7 @@ impl BlockPredicate {
         let nbt = match o.get("nbt") {
             None => None,
             Some(Value::String(s)) => Some(
-                hybrid_nbt::snbt::parse_compound(s)
-                    .map_err(|e| format!("bad nbt {s}: {e:?}"))?,
+                hybrid_nbt::snbt::parse_compound(s).map_err(|e| format!("bad nbt {s}: {e:?}"))?,
             ),
             Some(other) => return Err(format!("bad nbt {other}")),
         };
@@ -193,9 +192,7 @@ impl BlockPredicate {
     ) -> bool {
         self.matches_state_only(state, world)
             && self.nbt.as_ref().is_none_or(|expected| {
-                nbt.is_some_and(|actual| {
-                    hybrid_item::item_nbt::compare_compounds(expected, actual)
-                })
+                nbt.is_some_and(|actual| hybrid_item::item_nbt::compare_compounds(expected, actual))
             })
             && self.components.as_ref().is_none_or(|p| {
                 components.is_some_and(|c| p.test(game_data, &component_carrier(c), world))

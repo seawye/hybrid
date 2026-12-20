@@ -10,9 +10,9 @@
 use hybrid_data::names;
 use std::collections::HashMap;
 
-use serde_json::Value;
 use hybrid_data::registry::qualify;
 use hybrid_nbt::{Compound, Tag};
+use serde_json::Value;
 
 use crate::spawn_data::{SpawnData, SpawnPotentials};
 

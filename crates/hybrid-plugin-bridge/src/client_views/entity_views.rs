@@ -39,9 +39,7 @@ pub fn set(
         .plugins
         .set_entity_view(plugin, viewer, entity, view)
         .map_err(|code| match code {
-            hybrid_abi::status::LIMIT => {
-                Error::new(code, "the viewer has too many entity views")
-            }
+            hybrid_abi::status::LIMIT => Error::new(code, "the viewer has too many entity views"),
             code => Error::new(code, "entity views need the server's packet protocol"),
         })?;
     resend(global, viewer, entity);

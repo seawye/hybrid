@@ -30,10 +30,10 @@ use std::fmt::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
-use serde_json::{Value, json};
 use hybrid_base::ChunkPos;
 use hybrid_nbt::{Compound, Tag};
 use hybrid_worldgen::proto::WgHeightmap;
+use serde_json::{Value, json};
 
 use hybrid_worldgen::structure::{
     Beardifier, StructurePiece, StructurePlacement, StructureStart, StructureState,

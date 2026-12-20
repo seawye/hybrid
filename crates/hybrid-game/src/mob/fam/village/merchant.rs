@@ -336,8 +336,7 @@ fn replenish_offers(level: &Level, ents: &mut Entities, id: EntityId) {
             match villager_trade(&*hooks, world, kind, uuid, type_name, index, &snbt) {
                 None => continue,
                 Some(new) => {
-                    replaced =
-                        new.and_then(|n| hybrid_gamedata::trading::nbt::offer_from_snbt(&n));
+                    replaced = new.and_then(|n| hybrid_gamedata::trading::nbt::offer_from_snbt(&n));
                 }
             }
         }

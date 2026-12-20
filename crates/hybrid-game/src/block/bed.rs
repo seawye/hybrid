@@ -60,10 +60,7 @@ fn in_tag(
 }
 
 /// `DismountHelper.nonClimbableShape`'s top: none for climbable blocks and open trapdoors.
-fn non_climbable_top(
-    data: Option<&hybrid_gamedata::GameData>,
-    state: BlockState,
-) -> Option<f64> {
+fn non_climbable_top(data: Option<&hybrid_gamedata::GameData>, state: BlockState) -> Option<f64> {
     let climbable = in_tag(data, state, hybrid_data::tags::block::CLIMBABLE, |n| {
         n.ends_with("ladder") || n.ends_with("vines") || n == names::block::SCAFFOLDING
     });

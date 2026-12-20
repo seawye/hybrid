@@ -343,8 +343,7 @@ pub fn update_cursors(
             && let Some(faces) = faces
         {
             let particles =
-                jcast::d2i(hybrid_base::jmath::log1p(f64::from(charge)) / f64::from(2.3_f32))
-                    + 1;
+                jcast::d2i(hybrid_base::jmath::log1p(f64::from(charge)) / f64::from(2.3_f32)) + 1;
             level.level_event(None, CHARGE_EVENT, pos, (particles << 6) + i32::from(faces));
         }
     }

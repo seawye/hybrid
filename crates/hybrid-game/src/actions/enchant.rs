@@ -7,9 +7,7 @@ use crate::state::{Entities, Level, PlayerData};
 use crate::status::attribute::Modifiers;
 use hybrid_base::Vec3;
 use hybrid_gamedata::GameData;
-use hybrid_gamedata::enchant::world::{
-    EnchantAction, FloatProvider, ParticleSpawn, WorldEffect,
-};
+use hybrid_gamedata::enchant::world::{EnchantAction, FloatProvider, ParticleSpawn, WorldEffect};
 use hybrid_protocol::packets::play::clientbound::SoundSource;
 use hybrid_world::entity::{EntityId, EntityMut};
 

@@ -5,9 +5,9 @@
 use hybrid_base::jcast;
 use std::sync::Arc;
 
-use rustc_hash::FxHashMap;
 use hybrid_base::math::f2i;
 use hybrid_base::random::RandomSource;
+use rustc_hash::FxHashMap;
 
 use super::function::{
     ALL_AXES, AXIS_X, AXIS_Y, AXIS_Z, Axis, BinaryOp, DensityFunction, F32, F64, Holder, Kind,

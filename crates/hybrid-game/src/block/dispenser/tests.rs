@@ -264,10 +264,9 @@ fn shulker_box_is_placed_with_its_name() {
     let name = hybrid_protocol::text::Component::text("Loot");
     let mut bytes = Vec::new();
     hybrid_protocol::codec::Encode::encode(&name, &mut bytes);
-    boxed.patch_mut().set(
-        hybrid_protocol::components::ids::CUSTOM_NAME,
-        bytes.into(),
-    );
+    boxed
+        .patch_mut()
+        .set(hybrid_protocol::components::ids::CUSTOM_NAME, bytes.into());
     let mut level = level_with(&[boxed]);
     fire(&mut level);
     let placed = level.block(TARGET);
@@ -291,9 +290,7 @@ fn shulker_box_is_placed_with_its_name() {
 #[test]
 fn water_potion_makes_mud() {
     let mut potion = stack(items::POTION, 1);
-    let water = hybrid_data::registry::POTION
-        .id("minecraft:water")
-        .unwrap();
+    let water = hybrid_data::registry::POTION.id("minecraft:water").unwrap();
     potion.patch_mut().set(
         hybrid_protocol::components::ids::POTION_CONTENTS,
         crate::recipe::potion_contents(water),

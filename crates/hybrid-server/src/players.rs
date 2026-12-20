@@ -728,9 +728,7 @@ impl WorldPlayers {
             }
             taken.push(std::mem::replace(
                 packet,
-                hybrid_protocol::packets::play::clientbound::UpdateAttributes {
-                    body: Vec::new(),
-                },
+                hybrid_protocol::packets::play::clientbound::UpdateAttributes { body: Vec::new() },
             ));
             false
         });
@@ -784,8 +782,7 @@ impl WorldPlayers {
             // All of an entity's dirty attributes go out in one packet (`getAttributesToSync`).
             match sent.iter_mut().find(|(e, _)| e == id) {
                 Some((_, merged)) => {
-                    if let Some(both) =
-                        hybrid_game::effect::attribute::merge_updates(merged, &body)
+                    if let Some(both) = hybrid_game::effect::attribute::merge_updates(merged, &body)
                     {
                         *merged = both;
                     }

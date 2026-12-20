@@ -142,8 +142,7 @@ impl PacketProtocol for TapProtocol {
     ) -> Result<Vec<u8>, (Status, String)> {
         let (state, direction) = state_direction(state, direction)?;
         let names = &hybrid_protocol::item::InstalledRegistries;
-        hybrid_protocol::value::encode_body(state, direction, id, value, names)
-            .map_err(value_error)
+        hybrid_protocol::value::encode_body(state, direction, id, value, names).map_err(value_error)
     }
 }
 

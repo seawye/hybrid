@@ -8,7 +8,6 @@
 
 mod common;
 
-use serde_json::Value;
 use hybrid_base::jcast;
 use hybrid_worldgen::RandomState;
 use hybrid_worldgen::density::{
@@ -16,6 +15,7 @@ use hybrid_worldgen::density::{
 };
 use hybrid_worldgen::settings::NoiseGeneratorSettings;
 use hybrid_worldgen::volume::DensityVolume;
+use serde_json::Value;
 
 fn ints(v: &Value) -> Vec<i64> {
     v.as_array()

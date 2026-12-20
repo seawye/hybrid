@@ -1,10 +1,10 @@
 //! Blob shaped features: `BlockBlobFeature`, `ReplaceBlobsFeature` and `DiskFeature`.
 
-use serde_json::Value;
 use hybrid_base::jcast;
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Direction};
 use hybrid_data::block::{BlockId, BlockState};
+use serde_json::Value;
 
 use super::{mark_above_for_post_processing, state_field};
 use crate::Error;

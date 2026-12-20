@@ -120,9 +120,7 @@ fn candle_cake_use_item_on(
     stack: &mut ItemStack,
 ) -> ItemInteraction {
     let id = item::item_id(stack);
-    if id == hybrid_data::item::ids::FLINT_AND_STEEL
-        || id == hybrid_data::item::ids::FIRE_CHARGE
-    {
+    if id == hybrid_data::item::ids::FLINT_AND_STEEL || id == hybrid_data::item::ids::FIRE_CHARGE {
         return ItemInteraction::Pass;
     }
     // `candleHit`: above half the block.

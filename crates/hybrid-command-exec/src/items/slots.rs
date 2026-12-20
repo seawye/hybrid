@@ -7,7 +7,6 @@ use super::super::{exec, loot_cmd, slot_source};
 use super::super::{execute, select};
 use super::{ItemInput, error, missing, replace_feedback, targets, unsupported};
 use crate::syntax::ItemOp;
-use select::Target;
 use hybrid_command::error::CommandError;
 use hybrid_command::{Arg as ErrArg, ArgValue, Args, GameValue, SlotSourceArg};
 use hybrid_data::entity::ids as entity_ids;
@@ -20,6 +19,7 @@ use hybrid_game::item::{self, EquipmentSlot, ItemStack};
 use hybrid_game::level::Level;
 use hybrid_protocol::text::{Arg, Component};
 use hybrid_world::entity::EntityId;
+use select::Target;
 
 /// A slot of an entity (`SlotProvider.getSlot`): player inventory indices 0–42, the ender
 /// chest, the cursor, the crafting grid, or the stack of an item entity.

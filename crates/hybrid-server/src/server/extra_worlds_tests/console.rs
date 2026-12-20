@@ -60,9 +60,7 @@ fn console_hit_fires_player_velocity_at_the_next_tracker() {
             if event.kind == kind_of(action::PLAYER_VELOCITY)
                 && event.flags >> 24 == action::PLAYER_VELOCITY
             {
-                let time = world
-                    .level
-                    .map_or(-1, hybrid_game::level::Level::game_time);
+                let time = world.level.map_or(-1, hybrid_game::level::Level::game_time);
                 self.0.lock().unwrap().1.push(time);
             }
         }

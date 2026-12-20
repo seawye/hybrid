@@ -195,9 +195,7 @@ pub fn use_on(
     if face == hybrid_base::Direction::Down {
         return false;
     }
-    let replace = level
-        .block(pos)
-        .has(hybrid_data::block::flags::REPLACEABLE);
+    let replace = level.block(pos).has(hybrid_data::block::flags::REPLACEABLE);
     let at = if replace { pos } else { pos.relative(face) };
     let bottom = Vec3::new(
         f64::from(at.x) + 0.5,
@@ -914,10 +912,7 @@ fn breaking_particles(ents: &Entities, env: &mut Env<'_>, id: EntityId) {
         except: None,
         packet: SharedPacket::of(
             &hybrid_protocol::packets::play::clientbound::LevelParticles {
-                particle: hybrid_protocol::packets::play::clientbound::Particle {
-                    kind,
-                    options,
-                },
+                particle: hybrid_protocol::packets::play::clientbound::Particle { kind, options },
                 override_limiter: false,
                 always_show: false,
                 x: pos.x,

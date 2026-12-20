@@ -42,10 +42,9 @@ pub(crate) fn map_invisible(
     ARMOR.iter().any(|&slot| {
         let s = inventory.equipment(slot);
         !s.is_empty()
-            && data.tags.item(
-                s.item,
-                hybrid_data::tags::item::MAP_INVISIBILITY_EQUIPMENT,
-            )
+            && data
+                .tags
+                .item(s.item, hybrid_data::tags::item::MAP_INVISIBILITY_EQUIPMENT)
     })
 }
 

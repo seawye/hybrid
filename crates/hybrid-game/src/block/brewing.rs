@@ -56,10 +56,8 @@ impl Default for BrewingStand {
 pub fn is_potion_input(data: Option<&hybrid_gamedata::GameData>, stack: &ItemStack) -> bool {
     data.is_some_and(|d| {
         d.recipes.brewing.iter().any(|r| r.input.test(stack))
-            || d.tags.item(
-                stack.item,
-                hybrid_data::tags::item::BREWING_POTION_INPUTS,
-            )
+            || d.tags
+                .item(stack.item, hybrid_data::tags::item::BREWING_POTION_INPUTS)
     })
 }
 

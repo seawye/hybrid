@@ -591,9 +591,7 @@ pub fn locate(
             continue;
         };
         let shape = shape_of(&registry, env.level, p);
-        let facing = block
-            .rotation(shape)
-            .rotate(hybrid_base::Direction::North);
+        let facing = block.rotation(shape).rotate(hybrid_base::Direction::North);
         let tp = p.relative_by(facing, 3);
         let yaw = facing_yaw(facing.opposite()) as i32;
         let command = format!(

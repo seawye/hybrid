@@ -8,8 +8,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use microbench::{Bench, bench_group, bench_main, black_box};
 use hybrid_plugin_host::{NoWorlds, PlaceFacts, PluginHost, Settings, loader};
+use microbench::{Bench, bench_group, bench_main, black_box};
 
 const LIBRARY: &str = "hybrid_bench_plugin";
 
@@ -27,13 +27,7 @@ fn library() -> PathBuf {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let status = Command::new(cargo)
         .current_dir(&root)
-        .args([
-            "build",
-            "-q",
-            "-p",
-            "hybrid-bench-plugin",
-            "--target-dir",
-        ])
+        .args(["build", "-q", "-p", "hybrid-bench-plugin", "--target-dir"])
         .arg(&target)
         .args(if measure {
             &["--profile", "release-fast"][..]

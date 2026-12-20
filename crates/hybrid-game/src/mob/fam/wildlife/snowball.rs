@@ -689,8 +689,8 @@ fn egg_variant(item: Option<&ItemStack>) -> i32 {
     let Some(item) = item else {
         return 1;
     };
-    if let Some(id) = hybrid_data::registry::DATA_COMPONENT_TYPE
-        .id(names::data_component_type::CHICKEN_VARIANT)
+    if let Some(id) =
+        hybrid_data::registry::DATA_COMPONENT_TYPE.id(names::data_component_type::CHICKEN_VARIANT)
         && let Some(v) = item.patch().and_then(|p| p.get(id))
         && let Ok(v) = hybrid_protocol::codec::Reader::new(v).varint()
     {

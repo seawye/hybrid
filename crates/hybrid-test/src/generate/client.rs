@@ -5,13 +5,13 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use serde_json::{Value, json};
 use hybrid_protocol::Packet;
 use hybrid_protocol::packets::play::serverbound::{
     ContainerButtonClick, ContainerClick, ContainerClose, ContainerInput, Hand, HashedStack,
     UseItemOn,
 };
 use hybrid_protocol::types::BlockPos as WirePos;
+use serde_json::{Value, json};
 
 use crate::scenario::to_hex;
 

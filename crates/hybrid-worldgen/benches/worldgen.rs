@@ -20,8 +20,6 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use microbench::{BatchSize, Bench, bench_group, bench_main};
-use serde_json::json;
 use hybrid_base::ChunkPos;
 use hybrid_chunk::facts;
 use hybrid_chunk::slots::{DensitySource, PluginDensity};
@@ -35,6 +33,8 @@ use hybrid_worldgen::{
     DimensionSpec, NeighbourBiomes, ProtoChunk, ReferencedStarts, TerrainGenerator, TerrainJob,
     TerrainSteps,
 };
+use microbench::{BatchSize, Bench, bench_group, bench_main};
+use serde_json::json;
 
 fn packs() -> LoadedPacks {
     let cache = std::env::var_os("HYBRID_CACHE").map_or_else(
@@ -44,10 +44,8 @@ fn packs() -> LoadedPacks {
     let jar = std::env::var_os("HYBRID_SERVER_JAR").map(PathBuf::from);
     let pack = hybrid_datapack::vanilla::ensure_vanilla_pack(&cache, jar.as_deref()).unwrap();
     let packs = hybrid_datapack::load(&[pack.as_path()]).unwrap();
-    let motion = hybrid_worldgen::blocks::BlockSet::from_tag(
-        &packs,
-        "minecraft:blocks_motion_in_heightmap",
-    );
+    let motion =
+        hybrid_worldgen::blocks::BlockSet::from_tag(&packs, "minecraft:blocks_motion_in_heightmap");
     let motion_no_leaves = hybrid_worldgen::blocks::BlockSet::from_tag(
         &packs,
         "minecraft:blocks_motion_in_heightmap_no_leaves",

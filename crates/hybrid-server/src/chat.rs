@@ -250,10 +250,11 @@ pub(crate) fn next_joint_request(
                 Err(kick) => JointRequest::Done(kick.map(|k| *k)),
             }
         }
-        ChatRequest::Admin(hybrid_game::player::AdminRequest::PluginMessage {
-            channel,
-            data,
-        }) if plugins.wants_channel(&channel) => JointRequest::PluginMessage { channel, data },
+        ChatRequest::Admin(hybrid_game::player::AdminRequest::PluginMessage { channel, data })
+            if plugins.wants_channel(&channel) =>
+        {
+            JointRequest::PluginMessage { channel, data }
+        }
         request => JointRequest::Done(handle_request(
             level,
             global,

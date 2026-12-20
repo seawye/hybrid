@@ -730,9 +730,7 @@ fn place_template(
     strict: bool,
 ) -> Result<i32, CommandError> {
     use hybrid_game::level::PlaceArea;
-    use hybrid_worldgen::template::{
-        Mirror, Rotation, StructurePlaceSettings, StructureProcessor,
-    };
+    use hybrid_worldgen::template::{Mirror, Rotation, StructurePlaceSettings, StructureProcessor};
     let id = args
         .identifier("template")
         .ok_or_else(|| missing("template"))?;

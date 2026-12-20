@@ -32,9 +32,7 @@ use hybrid_storage::{
     AnvilCodec, Compression, IoPool, KeepUnreadable, OwnCodec, RegionStoreProvider, StoreSettings,
     WorldFormat,
 };
-use hybrid_world::chunks::{
-    ChunkSettings, ChunkSlots, Chunks, Executor, PlayerArea, SaveSettings,
-};
+use hybrid_world::chunks::{ChunkSettings, ChunkSlots, Chunks, Executor, PlayerArea, SaveSettings};
 use hybrid_world::tracking::{CrowdSettings, EntityTrackerProvider, TrackerSettings};
 
 use crate::dimensions::Environment;
@@ -775,9 +773,7 @@ pub(crate) fn read_level_data(
 /// What Paper 26 gives a world it creates in `level_overrides.dat` besides the spawn
 /// (`PaperLevelOverrides.createFromLiveLevelData`): the server's game time, default game mode
 /// and difficulty, not hardcore, initialized.
-pub(crate) fn level_overrides_defaults(
-    level: &crate::level::LevelState,
-) -> hybrid_nbt::Compound {
+pub(crate) fn level_overrides_defaults(level: &crate::level::LevelState) -> hybrid_nbt::Compound {
     let difficulty = hybrid_nbt::Compound::new()
         .with(
             "difficulty",

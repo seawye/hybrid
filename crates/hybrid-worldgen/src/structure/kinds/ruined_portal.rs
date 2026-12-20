@@ -5,11 +5,11 @@ use hybrid_data::block::property::PERSISTENT;
 use hybrid_data::names;
 use std::sync::Arc;
 
-use serde_json::Value;
 use hybrid_base::random::{LegacyRandom, RandomSource};
 use hybrid_base::{BlockPos, ChunkPos, Direction};
 use hybrid_chunk::{HeightmapKind, facts};
 use hybrid_data::block::{BlockId, BlockState, ids};
+use serde_json::Value;
 
 use super::nether_fossil::ignore_structure_and_air;
 use hybrid_nbt::Compound;
@@ -612,10 +612,7 @@ impl RuinedPortalPiece {
         }
         if hybrid_block::is_collision_face_full(state, direction) {
             let vine = ids::VINE.default_state();
-            let vine = vine.set(
-                hybrid_block::direction_property(direction.opposite()),
-                true,
-            );
+            let vine = vine.set(hybrid_block::direction_property(direction.opposite()), true);
             level.set_block_and_update(neighbour, vine);
         }
     }

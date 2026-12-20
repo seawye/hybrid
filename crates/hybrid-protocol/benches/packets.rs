@@ -10,7 +10,6 @@
     reason = "benchmark code builds its inputs by hand; the SEC-07 lints apply to the decoders, not to this"
 )]
 
-use microbench::{Bench, bench_group, bench_main, black_box};
 use hybrid_protocol::compress::Codec;
 use hybrid_protocol::frame::{FrameDecoder, FrameEncoder};
 use hybrid_protocol::packets::play::clientbound::SetEntityMotion;
@@ -18,6 +17,7 @@ use hybrid_protocol::packets::play::serverbound::{MoveFlags, MovePlayerPosRot};
 use hybrid_protocol::sets::ServerboundPlay;
 use hybrid_protocol::types::{LpVec3, Vec3};
 use hybrid_protocol::{Encode, Packet, State};
+use microbench::{Bench, bench_group, bench_main, black_box};
 
 /// Vanilla's default network compression threshold.
 const THRESHOLD: i32 = 256;

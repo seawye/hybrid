@@ -65,8 +65,8 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 
 pub use blocks::Blocks;
-use serde_json::{Map, Value};
 use hybrid_base::BlockPos;
+use serde_json::{Map, Value};
 
 /// Format version the recorder writes.
 pub const FORMAT: u64 = 1;

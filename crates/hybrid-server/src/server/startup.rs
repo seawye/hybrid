@@ -52,8 +52,7 @@ pub(super) fn prepare_dimensions(worlds: &mut [ServerWorld], global: &crate::glo
                     dimension.clone(),
                     pos,
                 );
-                world.level_mut().own_spawn =
-                    Some(hybrid_server_state::level::spawn_place(&spawn));
+                world.level_mut().own_spawn = Some(hybrid_server_state::level::spawn_place(&spawn));
                 (dimension, pos)
             }));
         }

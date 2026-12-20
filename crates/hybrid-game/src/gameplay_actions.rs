@@ -928,10 +928,7 @@ pub fn collide(
 }
 
 /// Paper's `EntityJumpEvent` of the mob `id` about to jump: whether it may.
-pub fn entity_jump(
-    entities: &crate::state::Entities,
-    id: hybrid_world::entity::EntityId,
-) -> bool {
+pub fn entity_jump(entities: &crate::state::Entities, id: hybrid_world::entity::EntityId) -> bool {
     allowed(entities, action::ENTITY_JUMP, id, |a| a)
 }
 

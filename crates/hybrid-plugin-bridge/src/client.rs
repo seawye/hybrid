@@ -13,9 +13,7 @@ use hybrid_abi::client::{
 use hybrid_abi::entities::effect_flag;
 use hybrid_abi::players::EquipmentItem;
 use hybrid_abi::scoreboard::{display_slot, render_type};
-use hybrid_abi::{
-    BlockPos as AbiPos, Key, Location, Str, Uuid as AbiUuid, WorldHandle, bossbars,
-};
+use hybrid_abi::{BlockPos as AbiPos, Key, Location, Str, Uuid as AbiUuid, WorldHandle, bossbars};
 use hybrid_base::Vec3;
 use hybrid_data::entity::EntityTypeId;
 use hybrid_game::scoreboard::{CriteriaKind, Objective, RenderType, Scoreboard, Team};

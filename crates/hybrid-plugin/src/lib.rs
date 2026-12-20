@@ -99,6 +99,13 @@ pub use entity_view::EntityView;
 pub use entry::{Concurrent, Mode, Serialized};
 pub use error::{Error, ErrorCode, Result};
 pub use event::{Event, EventKind, ItemRef};
+pub use hybrid_abi as abi;
+pub use hybrid_abi::entities::prop;
+pub use hybrid_abi::size_of as record_size;
+pub use hybrid_abi::{Aabb, BlockBox, BlockPos, Location, Uuid, Vec3, WorldHandle};
+/// Vanilla's registry entry and tag names as typed constants (`keys::block::STONE`,
+/// `keys::tag::block::LOGS`), for [`Key::named`].
+pub use hybrid_keys as keys;
 pub use item::{
     AttributeModifier, Consumable, ConsumeEffect, CustomModelData, Effect, Equippable, Food,
     ItemMeta, ItemStack, Operation, Potion, Profile, Rarity, SlotGroup, UseAnimation,
@@ -113,13 +120,6 @@ pub use offline::{OfflinePlayer, PlayTimes};
 pub use owner_local::OwnerLocal;
 pub use player::{Player, PlayerMut};
 pub use props::{Action, BlockAction, PropValue};
-pub use hybrid_abi as abi;
-pub use hybrid_abi::entities::prop;
-pub use hybrid_abi::size_of as record_size;
-pub use hybrid_abi::{Aabb, BlockBox, BlockPos, Location, Uuid, Vec3, WorldHandle};
-/// Vanilla's registry entry and tag names as typed constants (`keys::block::STONE`,
-/// `keys::tag::block::LOGS`), for [`Key::named`].
-pub use hybrid_keys as keys;
 pub use text::{
     ClickEvent, Component, Decoration, Head, HoverEvent, NbtSource, Text, TextColor, click_callback,
 };

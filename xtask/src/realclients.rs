@@ -20,8 +20,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
 use hybrid_datagen::{cache, vanilla};
+use serde_json::{Value, json};
 
 use crate::Result;
 
@@ -234,11 +234,7 @@ pub(crate) fn server_lines(server_log: &str, r: &VersionResult) -> Vec<String> {
 }
 
 /// The Hybrid binary: `binary` if given, else built from this checkout with `profile`.
-pub(crate) fn hybrid_binary(
-    root: &Path,
-    binary: Option<&Path>,
-    profile: &str,
-) -> Result<PathBuf> {
+pub(crate) fn hybrid_binary(root: &Path, binary: Option<&Path>, profile: &str) -> Result<PathBuf> {
     let binary = if let Some(b) = binary {
         b.to_owned()
     } else {

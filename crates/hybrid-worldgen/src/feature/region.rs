@@ -618,10 +618,7 @@ impl<'a> WorldGenRegion<'a> {
     /// order the part made it (`world` the block there before it, as the transformers changed
     /// it), the last one per position placed, then the held-back entities. The part itself
     /// read its own writes untransformed.
-    pub fn apply_transform(
-        &mut self,
-        transform: &mut dyn hybrid_chunk::slots::StructureTransform,
-    ) {
+    pub fn apply_transform(&mut self, transform: &mut dyn hybrid_chunk::slots::StructureTransform) {
         crate::structure::start::assert_no_pieces_held("a structure transformer");
         let Some(writes) = self.structure_writes.take() else {
             return;

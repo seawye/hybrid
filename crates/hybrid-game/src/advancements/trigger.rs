@@ -1,11 +1,11 @@
 //! Criterion triggers (`CriteriaTriggers`, `SimpleCriterionTrigger`): the trigger types, the
 //! conditions of their instances, and the events the game fires them with.
 
-use serde_json::{Map, Value};
 use hybrid_base::{BlockPos, Vec3};
 use hybrid_data::block::BlockState;
 use hybrid_data::names;
 use hybrid_data::registry::{MINECRAFT, qualify, split_identifier};
+use serde_json::{Map, Value};
 
 use super::predicate::{
     Bounds, Condition, Context, DamagePredicate, DamageSourcePredicate, DistancePredicate,

@@ -14,11 +14,11 @@
 use hybrid_base::jcast;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use rustc_hash::FxHashMap;
 use hybrid_base::math::{clamp, clamped_map, floor, map};
 use hybrid_base::random::{PositionalRandomFactory, RandomSource};
 use hybrid_base::{BlockPos, ChunkPos};
 use hybrid_data::block::{BlockId, BlockState, ids};
+use rustc_hash::FxHashMap;
 
 use crate::density::{DensityCompiler, FnId, Program, SamplerContext};
 use crate::mth::floor_f;

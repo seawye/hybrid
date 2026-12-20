@@ -822,8 +822,7 @@ fn apply_tick_scores(level: &mut Level, global: &Global, dimension: &str) {
     let hooks = crate::plugins::hooks(global, dimension);
     // Without a statistic objective and a plugin listening for the increases, the changes
     // change nothing: dropped in place, without taking and handing them on.
-    if !hooks.wants(hybrid_game::hooks::EventKind::PlayerStatistic)
-        && !has_stat_objectives(global)
+    if !hooks.wants(hybrid_game::hooks::EventKind::PlayerStatistic) && !has_stat_objectives(global)
     {
         let ids: Vec<EntityId> = level.entities.all_players().map(|(id, _)| id).collect();
         for id in ids {

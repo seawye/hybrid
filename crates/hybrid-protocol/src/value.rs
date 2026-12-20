@@ -682,10 +682,8 @@ impl PacketValue for Nbt {
 impl PacketValue for RawNbt {
     fn to_tag(&self, _: Names<'_>) -> Tag {
         let mut input = self.0.as_slice();
-        let mut budget = hybrid_nbt::Budget::new(
-            hybrid_nbt::read::NETWORK_QUOTA,
-            hybrid_nbt::read::MAX_DEPTH,
-        );
+        let mut budget =
+            hybrid_nbt::Budget::new(hybrid_nbt::read::NETWORK_QUOTA, hybrid_nbt::read::MAX_DEPTH);
         hybrid_nbt::read::read_network(&mut input, &mut budget)
             .ok()
             .flatten()

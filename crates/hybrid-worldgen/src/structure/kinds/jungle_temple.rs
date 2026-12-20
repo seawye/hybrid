@@ -1,6 +1,5 @@
 //! Jungle temples (`JungleTempleStructure`, `JungleTemplePiece`).
 
-use serde_json::Value;
 use hybrid_base::random::{DecorationRandom, RandomSource};
 use hybrid_base::{BlockPos, ChunkPos, Direction};
 use hybrid_data::block::property::{
@@ -10,6 +9,7 @@ use hybrid_data::block::property::{
 use hybrid_data::block::values::{AttachFace, RedstoneSide};
 use hybrid_data::block::{BlockState, ids};
 use hybrid_data::names;
+use serde_json::Value;
 
 use hybrid_nbt::Compound;
 

@@ -19,10 +19,10 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
-use serde_json::Value;
 use hybrid_base::random::RandomSource;
 use hybrid_data::names;
 pub use hybrid_item::item::slot_group_matches;
+use serde_json::Value;
 
 use hybrid_item::item::EquipmentSlot;
 

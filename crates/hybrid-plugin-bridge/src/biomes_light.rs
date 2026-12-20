@@ -56,15 +56,9 @@ pub(super) fn set_biome(w: &mut PluginWorld<'_>, area: BlockBox, biome: &str) ->
         .id_of(&hybrid_data::registry::qualify(biome))
         .ok_or(status::INVALID_ARGUMENT)?;
     let corner = |[x, y, z]: [i32; 3]| BlockPos::new(x, y, z);
-    hybrid_command_exec::fill_biome_box(
-        level,
-        corner(area.min),
-        corner(area.max),
-        biome,
-        &|_| true,
-    )
-    .map(|_| ())
-    .map_err(|_| status::NOT_FOUND)
+    hybrid_command_exec::fill_biome_box(level, corner(area.min), corner(area.max), biome, &|_| true)
+        .map(|_| ())
+        .map_err(|_| status::NOT_FOUND)
 }
 
 /// `getBrightness(SKY)` and `getBrightness(BLOCK)`; [`status::NOT_FOUND`] outside loaded

@@ -870,8 +870,7 @@ pub fn trigger(b: &mut Behavior, t: &mut Tick<'_, '_>, now: i64) -> bool {
                 if state.collision_shape().is_empty() && supports {
                     let spawn = BlockPos::new(rel.x, rel.y + 1, rel.z);
                     if t.level.block(spawn).is_air()
-                        && let Some(id) =
-                            hybrid_data::registry::BLOCK.id(names::block::FROGSPAWN)
+                        && let Some(id) = hybrid_data::registry::BLOCK.id(names::block::FROGSPAWN)
                     {
                         let block = hybrid_data::block::BlockId(id).default_state();
                         t.cx.actions

@@ -123,11 +123,8 @@ impl ConfigurationData {
                     continue;
                 }
                 let mut bytes = Vec::new();
-                if hybrid_nbt::write::write_network(
-                    &hybrid_nbt::json::to_nbt(contents),
-                    &mut bytes,
-                )
-                .is_err()
+                if hybrid_nbt::write::write_network(&hybrid_nbt::json::to_nbt(contents), &mut bytes)
+                    .is_err()
                 {
                     bytes = vec![10, 0];
                 }

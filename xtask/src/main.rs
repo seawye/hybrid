@@ -803,8 +803,7 @@ fn require_vanilla_profile(value: Option<&str>) -> Result<()> {
     match value.map(str::trim).filter(|v| !v.is_empty()) {
         None => Ok(()),
         Some(name)
-            if hybrid_config::Profile::parse(name)
-                == Some(hybrid_config::Profile::Vanilla) =>
+            if hybrid_config::Profile::parse(name) == Some(hybrid_config::Profile::Vanilla) =>
         {
             Ok(())
         }

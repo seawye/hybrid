@@ -2,10 +2,10 @@
 //! a model, so each head with a profile becomes a small player entity with a head-only model
 //! ([`Skin::skull`]) at the block, like Geyser (MIT) does it. Its skin is the profile's Java skin.
 
-use rustc_hash::FxHashMap;
 use hybrid_base::Direction;
 use hybrid_data::block::BlockState;
 use hybrid_data::block::property::{FACING, ROTATION};
+use rustc_hash::FxHashMap;
 
 use super::Session;
 use crate::packets::{self as bp, id};

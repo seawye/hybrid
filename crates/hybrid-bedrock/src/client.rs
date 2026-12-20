@@ -1,8 +1,8 @@
 //! A headless Bedrock client for tests and tools: RakNet handshake, offline login, encryption,
 //! resource pack handshake, then raw packets. It speaks only what the frontend needs.
 
-use p384::elliptic_curve::Generate;
 use hybrid_platform::time::Duration;
+use p384::elliptic_curve::Generate;
 use std::collections::VecDeque;
 use std::net::SocketAddr;
 

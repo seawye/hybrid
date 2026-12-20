@@ -323,8 +323,7 @@ impl GameSystems {
         }
         // Paper 26 keeps the scheduled functions in the overworld's folder.
         let paper = || {
-            let overworld =
-                hybrid_storage::dimension_dir(data.dir(), names::dimension::OVERWORLD);
+            let overworld = hybrid_storage::dimension_dir(data.dir(), names::dimension::OVERWORLD);
             hybrid_storage::read_saved_data(&overworld, SCHEDULED_EVENTS).unwrap_or_else(|e| {
                 log::error!("Cannot read {SCHEDULED_EVENTS} of the overworld: {e}");
                 None
