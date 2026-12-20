@@ -428,7 +428,10 @@ impl Plugin {
             Some(None) => return (self.refuse(crash::Refused::Deadlock, what, event), Duration::ZERO),
             lock => lock,
         };
-        let wait = lock.as_ref().map_or(Duration::ZERO, serial_lock::SerialGuard::waited);
+        let wait = lock
+            .as_ref()
+            .and_then(Option::as_ref)
+            .map_or(Duration::ZERO, serial_lock::SerialGuard::waited);
         let result = if self.timing.is_on() {
             self.timing.time(f)
         } else {
