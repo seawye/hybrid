@@ -84,6 +84,7 @@ fn ctx<'a>(rules: &'a MovementRules, blocks: &'a World) -> MoveContext<'a> {
         movement_check: true,
         too_fast_exempt: false,
         fall_distance: 0.0,
+        fly_speed: 0.05,
         staying_on_surface: false,
         elytra_movement_check: true,
         ahead: None,
@@ -463,8 +464,8 @@ fn moves_into_unsent_chunks_are_held() {
         hybrid_config::Profile::Balanced,
     );
     assert!(
-        balanced.movement.unsent_chunk_check,
-        "on in the balanced profile"
+        !balanced.movement.unsent_chunk_check,
+        "off in the balanced profile"
     );
     let rules = MovementRules {
         unsent_chunk_check: true,
@@ -506,4 +507,60 @@ fn moves_into_unsent_chunks_are_held() {
 
 fn start_body() -> Body {
     start().1
+}
+
+#[test]
+fn elevated_fly_speed_scales_too_fast_limit() {
+    let rules = rules();
+    let world = World::default();
+    let sink = Sink::default();
+
+    // At default fly_speed (0.05), a 20-block jump in one tick fails moved-too-quickly (400 > 100).
+    let (mut mv_default, mut body_default) = start();
+    let base_ctx = MoveContext {
+        no_wrong_move_check: true,
+        no_physics: true,
+        ..ctx(&rules, &world)
+    };
+    mv_default
+        .handle_move(
+            MoveRequest {
+                pos: Some(Vec3::new(20.5, 64.0, 0.5)),
+                rot: None,
+                on_ground: false,
+                horizontal_collision: false,
+            },
+            &mut body_default,
+            base_ctx,
+            &sink,
+        )
+        .unwrap();
+    assert!(
+        (body_default.pos.x - 0.5).abs() < 1e-9,
+        "default fly_speed should reject 20-block move"
+    );
+
+    // At elevated fly_speed (0.5, e.g. /flyspeed 5), the same 20-block move is accepted.
+    let (mut mv_fast, mut body_fast) = start();
+    let fast_ctx = MoveContext {
+        fly_speed: 0.5,
+        ..base_ctx
+    };
+    mv_fast
+        .handle_move(
+            MoveRequest {
+                pos: Some(Vec3::new(20.5, 64.0, 0.5)),
+                rot: None,
+                on_ground: false,
+                horizontal_collision: false,
+            },
+            &mut body_fast,
+            fast_ctx,
+            &sink,
+        )
+        .unwrap();
+    assert!(
+        (body_fast.pos.x - 20.5).abs() < 1e-9,
+        "elevated fly_speed should allow 20-block move without rubberband"
+    );
 }

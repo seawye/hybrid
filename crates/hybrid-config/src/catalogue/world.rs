@@ -189,7 +189,7 @@ rules! {
             /// profile: Vanilla accepts such moves, and its client glides on
             /// through chunks it does not have.
             unsent_chunk_check: bool = "unsent-chunk-check", Fix,
-                vanilla = false, balanced = true, spigot = true;
+                vanilla = false, balanced = false, spigot = false;
         }
         /// What portals do for the players of this world.
         portals: PortalRules = "portals" {

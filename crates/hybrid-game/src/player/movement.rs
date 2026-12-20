@@ -91,6 +91,8 @@ pub struct MoveContext<'a> {
     pub too_fast_exempt: bool,
     /// The player's `fallDistance` before this tick's moves.
     pub fall_distance: f64,
+    /// Current flying speed (`abilities.flying_speed`, default `0.05`) while flying, else `0.05`.
+    pub fly_speed: f32,
     /// `isStayingOnGroundSurface` and not `abilities.flying`: the player's moves back off
     /// from edges ([`super::edge::back_off`]).
     pub staying_on_surface: bool,
@@ -664,6 +666,19 @@ impl Movement {
             && (!fall_flying || ctx.elytra_movement_check)
     }
 
+    /// Distance-squared speed limit per move packet: Vanilla's `100.0` (`300.0` for elytra),
+    /// scaled quadratically when a plugin raises `abilities.flying_speed` above Vanilla's `0.05`
+    /// (e.g. `/flyspeed 5..10`).
+    fn speed_limit(ctx: MoveContext<'_>, fall_flying: bool) -> f32 {
+        let base: f32 = if fall_flying { 300.0 } else { 100.0 };
+        if ctx.fly_speed > 0.05 && ctx.fly_speed.is_finite() {
+            let scale = (ctx.fly_speed / 0.05).clamp(1.0, 20.0);
+            base * scale * scale
+        } else {
+            base
+        }
+    }
+
     /// The speed check subtracts the current velocity. When a batch crosses its distance
     /// limit, earlier jumps and collisions must have run before checking the next move.
     pub(super) fn needs_move_effects(
@@ -684,7 +699,7 @@ impl Movement {
             ServerboundPlay::MovePlayerPosRot(p) => Vec3::new(p.x, p.y, p.z),
             _ => return false,
         };
-        let limit = if fall_flying { 300.0 } else { 100.0 };
+        let limit = f64::from(Self::speed_limit(ctx, fall_flying));
         target.distance_to_sqr(self.first_good) > limit
             && self.last_good.distance_to_sqr(self.first_good) <= limit
     }
@@ -743,7 +758,7 @@ impl Movement {
                 delta_packets = 1;
             }
             if self.should_check_movement(ctx, body.fall_flying) {
-                let meters_per_tick: f32 = if body.fall_flying { 300.0 } else { 100.0 };
+                let meters_per_tick = Self::speed_limit(ctx, body.fall_flying);
                 let limit = f64::from(
                     meters_per_tick * f32::from(i16::try_from(delta_packets).unwrap_or(1)),
                 );

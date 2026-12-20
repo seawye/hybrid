@@ -390,6 +390,7 @@ impl WorldPlayers {
             movement_check,
             too_fast_exempt: false,
             fall_distance: 0.0,
+            fly_speed: 0.05,
             staying_on_surface: false,
             elytra_movement_check,
             ahead: None,
@@ -676,6 +677,11 @@ impl WorldPlayers {
             may_fly,
             sleeping: player.survival.sleeping_pos.is_some(),
             fall_distance: player.survival.fall_distance,
+            fly_speed: if player.survival.flying {
+                player.survival.flying_speed
+            } else {
+                0.05
+            },
             too_fast_exempt: t
                 .ctx
                 .rules
@@ -1066,6 +1072,11 @@ fn collide_players(
                 blocks: Some(level),
                 sleeping: player.survival.sleeping_pos.is_some(),
                 fall_distance: player.survival.fall_distance,
+                fly_speed: if player.survival.flying {
+                    player.survival.flying_speed
+                } else {
+                    0.05
+                },
                 staying_on_surface: flags.contains(EntityFlags::CROUCHING)
                     && !player.survival.flying,
                 ..ctx

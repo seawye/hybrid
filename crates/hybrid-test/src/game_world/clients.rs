@@ -138,6 +138,7 @@ impl GameWorld {
             movement_check: self.rules.bool(Rule::PLAYER_MOVEMENT_CHECK),
             too_fast_exempt: false,
             fall_distance: 0.0,
+            fly_speed: 0.05,
             staying_on_surface: false,
             elytra_movement_check: self.rules.bool(Rule::ELYTRA_MOVEMENT_CHECK),
             ahead: None,
