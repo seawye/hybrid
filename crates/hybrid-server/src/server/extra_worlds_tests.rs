@@ -524,8 +524,8 @@ fn new_worlds_are_dimension_folders_and_old_ones_stay() {
     assert!(!dir.join("Hub").exists());
     assert_paper_world(&hub_dir, "minecraft:the_nether");
     assert!(
-        hub_dir.join("hybrid/format").is_file(),
-        "a new world takes storage.world-format"
+        !hub_dir.join("hybrid/format").is_file(),
+        "a new world takes storage.world-format (anvil by default)"
     );
     let old = open(&services, "Old", world_create_flag::EXISTING).unwrap();
     let old = WorldId(u16::try_from(old.index).unwrap());
