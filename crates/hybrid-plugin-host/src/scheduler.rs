@@ -300,6 +300,8 @@ struct SlowTasks {
     count: u32,
     longest: Duration,
     total: Duration,
+    lock_wait: Duration,
+    body: Duration,
 }
 
 /// Frees a task's user data through the plugin.
@@ -598,8 +600,8 @@ impl Tasks {
                 Some(plugin) => {
                     let start = hybrid_platform::time::now();
                     let mut ctx = CallCtx::global(worlds, &plugin);
-                    let ran = call_task(&plugin, &task, task.run, &mut ctx);
-                    self.log_exclusive(&plugin, start.elapsed());
+                    let (ran, lock_wait, body) = call_task_timed(&plugin, &task, task.run, &mut ctx);
+                    self.log_exclusive(&plugin, start.elapsed(), lock_wait, body);
                     ran
                 }
                 None => status::NOT_FOUND,
@@ -612,12 +614,15 @@ impl Tasks {
     /// Logs a slow stop-the-world task: a plugin's first at once, its further ones within
     /// [`SLOW_REPORT`] as one line when that ends, so a plugin that stalls the server often
     /// does not flood the console.
-    fn log_exclusive(&self, plugin: &Plugin, took: Duration) {
+    fn log_exclusive(&self, plugin: &Plugin, took: Duration, lock_wait: Duration, body: Duration) {
         if took < SLOW_EXCLUSIVE {
             log::trace!(
-                "Plugin {} stopped every world for {} µs (an exclusive task)",
+                "Plugin {} stopped every world for {} µs (an exclusive task: lock wait {} µs, \
+                 task {} µs)",
                 plugin.id(),
-                took.as_micros()
+                took.as_micros(),
+                lock_wait.as_micros(),
+                body.as_micros()
             );
             return;
         }
@@ -626,13 +631,17 @@ impl Tasks {
             seen.count += 1;
             seen.longest = seen.longest.max(took);
             seen.total += took;
+            seen.lock_wait += lock_wait;
+            seen.body += body;
             return;
         }
         log::warn!(
-            "Plugin {} stopped every world for {} ms (an exclusive task); further ones within \
-             {} s are counted",
+            "Plugin {} stopped every world for {} ms (an exclusive task: lock wait {} ms, \
+             task {} ms); further ones within {} s are counted",
             plugin.id(),
             took.as_millis(),
+            lock_wait.as_millis(),
+            body.as_millis(),
             SLOW_REPORT.as_secs()
         );
         slow.insert(
@@ -642,6 +651,8 @@ impl Tasks {
                 count: 0,
                 longest: Duration::ZERO,
                 total: Duration::ZERO,
+                lock_wait: Duration::ZERO,
+                body: Duration::ZERO,
             },
         );
     }
@@ -658,10 +669,12 @@ impl Tasks {
             if ended && seen.count > 0 {
                 log::warn!(
                     "Plugin {plugin} stopped every world {} more times in {} s (exclusive \
-                     tasks): {} ms in total, the longest {} ms",
+                     tasks): {} ms in total (lock wait {} ms, task {} ms), the longest {} ms",
                     seen.count,
                     seen.since.elapsed().as_secs(),
                     seen.total.as_millis(),
+                    seen.lock_wait.as_millis(),
+                    seen.body.as_millis(),
                     seen.longest.as_millis()
                 );
             }
@@ -838,10 +851,25 @@ fn call_task(
     f: abi::scheduler::TaskFn,
     ctx: &mut CallCtx<'_, '_>,
 ) -> Status {
-    plugin.call("a scheduled task", || {
+    call_task_timed(plugin, task, f, ctx).0
+}
+
+/// Calls one of a task's functions with a context, returning `(status, lock_wait, body_exec)`.
+fn call_task_timed(
+    plugin: &Plugin,
+    task: &Task,
+    f: abi::scheduler::TaskFn,
+    ctx: &mut CallCtx<'_, '_>,
+) -> (Status, Duration, Duration) {
+    let mut body = Duration::ZERO;
+    let (ran, lock_wait) = plugin.call_timed("a scheduled task", || {
+        let start = hybrid_platform::time::now();
         // SAFETY: the plugin's task and user data live until its drop function runs.
-        unsafe { f(task.user.0, ctx.as_raw()) }
-    })
+        let ran = unsafe { f(task.user.0, ctx.as_raw()) };
+        body = start.elapsed();
+        ran
+    });
+    (ran, lock_wait, body)
 }
 
 /// A host reference for a background job.

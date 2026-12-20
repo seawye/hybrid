@@ -474,6 +474,16 @@ impl Level {
         std::mem::take(&mut self.player_awards)
     }
 
+    /// Marks that a plugin cancelled a block interaction, so the caller resyncs inventory.
+    pub fn mark_plugin_denied(&mut self) {
+        self.entities.membership.plugin_denied = true;
+    }
+
+    /// Takes and clears the flag set by [`Self::mark_plugin_denied`].
+    pub fn take_plugin_denied(&mut self) -> bool {
+        std::mem::take(&mut self.entities.membership.plugin_denied)
+    }
+
     /// Takes the sign editors blocks asked to open.
     pub fn take_sign_editors(&mut self) -> Vec<(EntityId, BlockPos, bool)> {
         std::mem::take(&mut self.sign_editors)

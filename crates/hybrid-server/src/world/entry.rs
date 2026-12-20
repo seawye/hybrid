@@ -31,18 +31,17 @@ impl PairAtOnce {
             .collect();
         Some(Arc::new(PairAtOnce { ranges }))
     }
-}
 
-impl EntityCallbacks for PairAtOnce {
-    fn entered(&self, entities: &Entities, id: EntityId) -> Option<Pairing> {
-        let e = entities.store.get(id)?;
-        // Players pair through their join and respawn.
-        if e.kind() == ids::PLAYER {
-            return None;
-        }
-        let range = self.ranges.get(usize::from(e.kind().0)).copied()?;
+    /// The players within tracking range of `id` whose chunk view currently holds it.
+    fn viewers_of(&self, entities: &Entities, id: EntityId) -> Vec<EntityId> {
+        let Some(e) = entities.store.get(id) else {
+            return Vec::new();
+        };
+        let Some(range) = self.ranges.get(usize::from(e.kind().0)).copied() else {
+            return Vec::new();
+        };
         if range <= 0 {
-            return None;
+            return Vec::new();
         }
         let range = f64::from(range);
         let (pos, uuid) = (e.pos(), e.uuid());
@@ -88,6 +87,18 @@ impl EntityCallbacks for PairAtOnce {
             }
             false
         });
+        viewers
+    }
+}
+
+impl EntityCallbacks for PairAtOnce {
+    fn entered(&self, entities: &Entities, id: EntityId) -> Option<Pairing> {
+        let e = entities.store.get(id)?;
+        // Players pair through their join and respawn.
+        if e.kind() == ids::PLAYER {
+            return None;
+        }
+        let viewers = self.viewers_of(entities, id);
         if viewers.is_empty() {
             return None;
         }
@@ -106,6 +117,10 @@ impl EntityCallbacks for PairAtOnce {
             packets,
             remove,
         })
+    }
+
+    fn viewers(&self, entities: &Entities, id: EntityId) -> Vec<EntityId> {
+        self.viewers_of(entities, id)
     }
 }
 

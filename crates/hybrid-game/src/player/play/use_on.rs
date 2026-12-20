@@ -52,6 +52,9 @@ impl Digging {
         self.bind_fence = None;
         self.start_using = None;
         self.plugin_denied = false;
+        if let Some(level) = ctx.level.level_mut() {
+            level.take_plugin_denied();
+        }
         let pos = p.pos;
         let face = direction_wrapped(p.face);
         if !ctx.actor.within_block_range(pos, 1.0) {
@@ -154,7 +157,12 @@ impl Digging {
                 block_update(sink, ctx.level, pos);
                 block_update(sink, ctx.level, relative(pos, face));
             }
-            if std::mem::take(&mut self.plugin_denied) {
+            if std::mem::take(&mut self.plugin_denied)
+                || ctx
+                    .level
+                    .level_mut()
+                    .is_some_and(crate::level::Level::take_plugin_denied)
+            {
                 ctx.inventory.send_all(sink);
             }
         }

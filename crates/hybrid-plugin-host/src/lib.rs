@@ -55,6 +55,7 @@ mod user;
 pub use timing::PluginTime;
 
 use crate::lockcheck::{CheckedMutex, CheckedRwLock};
+use hybrid_platform::time::Duration;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
@@ -345,8 +346,12 @@ impl Plugin {
     /// Calls into the plugin: records it for crash reports, holds its lock in serialized mode,
     /// refuses re-entrant calls and disables it when it panicked. `what` names the call in logs.
     pub(crate) fn call(&self, what: &str, f: impl FnOnce() -> Status) -> Status {
+        self.call_timed(what, f).0
+    }
+
+    pub(crate) fn call_timed(&self, what: &str, f: impl FnOnce() -> Status) -> (Status, Duration) {
         if !self.takes_calls() {
-            return status::DISABLED;
+            return (status::DISABLED, Duration::ZERO);
         }
         self.enter(what, None, true, f)
     }
@@ -358,7 +363,7 @@ impl Plugin {
         if !self.takes_calls() {
             return status::DISABLED;
         }
-        self.enter(what, None, false, f)
+        self.enter(what, None, false, f).0
     }
 
     /// [`Plugin::call`] of an event handler of `kind`; it may nest into a call of the plugin
@@ -373,7 +378,7 @@ impl Plugin {
         if !self.takes_calls() {
             return status::DISABLED;
         }
-        self.enter("an event handler", Some((kind, nested)), locked, f)
+        self.enter("an event handler", Some((kind, nested)), locked, f).0
     }
 
     /// [`Plugin::call`] of a pure query (the permission provider's check): it may nest into a
@@ -382,7 +387,7 @@ impl Plugin {
         if !self.takes_calls() {
             return status::DISABLED;
         }
-        self.enter(what, Some((u32::MAX, true)), true, f)
+        self.enter(what, Some((u32::MAX, true)), true, f).0
     }
 
     /// [`Plugin::call`] of one of its commands: it may nest into a call of the plugin running on
@@ -392,18 +397,18 @@ impl Plugin {
         if !self.takes_calls() {
             return status::DISABLED;
         }
-        self.enter("a command", Some((u32::MAX, true)), true, f)
+        self.enter("a command", Some((u32::MAX, true)), true, f).0
     }
 
     /// [`Plugin::call`] also for a disabled plugin (cleanup: `disable`, dropping user data).
     pub(crate) fn call_always(&self, what: &str, f: impl FnOnce() -> Status) -> Status {
-        self.enter(what, None, true, f)
+        self.enter(what, None, true, f).0
     }
 
     /// [`Plugin::call_always`] of the plugin's `drop` for its user data, also nested into a call
     /// of the plugin on this thread that removed what held the data (a refused drop would leak).
     pub(crate) fn call_drop(&self, what: &str, f: impl FnOnce() -> Status) -> Status {
-        self.enter(what, Some((u32::MAX, true)), true, f)
+        self.enter(what, Some((u32::MAX, true)), true, f).0
     }
 
     fn enter(
@@ -412,18 +417,18 @@ impl Plugin {
         event: Option<(u32, bool)>,
         locked: bool,
         f: impl FnOnce() -> Status,
-    ) -> Status {
+    ) -> (Status, Duration) {
         lockcheck::assert_free(self.id(), what);
         let nested = event.is_some_and(|(_, n)| n);
         let _entered = match crash::enter(self.tag, nested) {
             Ok(entered) => entered,
-            Err(refused) => return self.refuse(refused, what, event),
+            Err(refused) => return (self.refuse(refused, what, event), Duration::ZERO),
         };
-        let serial = self.serialized.as_ref().filter(|_| locked);
-        let _lock = match serial.map(SerialLock::lock) {
-            Some(None) => return self.refuse(crash::Refused::Deadlock, what, event),
+        let lock = match self.serialized.as_ref().filter(|_| locked).map(SerialLock::lock) {
+            Some(None) => return (self.refuse(crash::Refused::Deadlock, what, event), Duration::ZERO),
             lock => lock,
         };
+        let wait = lock.as_ref().map_or(Duration::ZERO, serial_lock::SerialGuard::waited);
         let result = if self.timing.is_on() {
             self.timing.time(f)
         } else {
@@ -435,7 +440,7 @@ impl Plugin {
                 self.id()
             );
         }
-        result
+        (result, wait)
     }
 
     /// Drops a refused call, logged once per reason and event kind.
@@ -640,6 +645,8 @@ impl Inner {
     pub(crate) fn server(&self) -> Option<&Arc<dyn ServerHost>> {
         self.server.get()
     }
+
+    pub(crate) fn early_server(&self) -> Option<&Arc<dyn ServerHost>> { self.settings.early_server.as_ref() }
 }
 
 /// The plugin host of a server.

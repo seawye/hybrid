@@ -351,8 +351,17 @@ pub(crate) fn global(
 ) -> Result<()> {
     let (inner, plugin) = resolve(id)?;
     note_change(&plugin, changes);
-    let server = inner.server().ok_or_else(Error::wrong_phase)?;
-    f(server.api(), &Caller::new(&plugin))
+    if let Some(server) = inner.server() {
+        return f(server.api(), &Caller::new(&plugin));
+    }
+    let early = inner.early_server().ok_or_else(Error::wrong_phase)?;
+    f(early.api(), &Caller::new(&plugin)).map_err(|e| {
+        if e.code == status::UNSUPPORTED {
+            Error::wrong_phase()
+        } else {
+            e
+        }
+    })
 }
 
 /// Runs a `[host]` function; `changes` as for [`global`].

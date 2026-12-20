@@ -12,6 +12,11 @@ pub trait EntityCallbacks: Send + Sync {
     /// `ChunkMap.addEntity` for the entity `id` that just entered `entities`: the players it
     /// is paired with at once and its spawn packets; `None` if no player sees it.
     fn entered(&self, entities: &Entities, id: EntityId) -> Option<Pairing>;
+
+    /// The players tracking `id` right now (`ChunkMap.getPlayersWatching`), or empty if none.
+    fn viewers(&self, _entities: &Entities, _id: EntityId) -> Vec<EntityId> {
+        Vec::new()
+    }
 }
 
 /// The players an entity is paired with when it enters, and what they get.
@@ -49,4 +54,16 @@ pub(crate) struct Membership {
     /// Game event listener registrations of entered entities: (registration to drop, one
     /// to add).
     pub(crate) listeners: Vec<(Option<Listener>, Listener)>,
+    /// Whether a plugin cancelled a block interaction, requiring an inventory resync.
+    pub(crate) plugin_denied: bool,
+}
+
+impl Entities {
+    /// The players tracking `id` right now, according to the installed [`EntityCallbacks`].
+    pub fn viewers(&self, id: EntityId) -> Vec<EntityId> {
+        self.membership
+            .callbacks
+            .as_ref()
+            .map_or_else(Vec::new, |cb| cb.viewers(self, id))
+    }
 }

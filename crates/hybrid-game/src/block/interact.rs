@@ -154,6 +154,15 @@ fn flower_pot_use_item_on(
     if potted_content(state.block()).is_some() {
         return ItemInteraction::Done(Interaction::Consume);
     }
+    if !crate::gameplay_actions::allowed_in(
+        level,
+        crate::gameplay_actions::action::FLOWER_POT_MANIPULATE,
+        ctx.player,
+        |a| a.pos(pos).item(stack).flags(1),
+    ) {
+        level.mark_plugin_denied();
+        return ItemInteraction::Done(Interaction::Consume);
+    }
     level.set_block_and_update(pos, pot.default_state());
     level.game_event_at(Some(ctx.player), events().block_change, pos);
     level.award_stat(
@@ -178,8 +187,22 @@ fn flower_pot_use_without_item(
         return Interaction::Consume;
     };
     let item = content.info().item;
-    if item != u16::MAX {
-        level.give_to_player(ctx.player, ItemStack::new(item, 1));
+    let plant = if item == u16::MAX {
+        ItemStack::EMPTY
+    } else {
+        ItemStack::new(item, 1)
+    };
+    if !crate::gameplay_actions::allowed_in(
+        level,
+        crate::gameplay_actions::action::FLOWER_POT_MANIPULATE,
+        ctx.player,
+        |a| a.pos(pos).item(&plant),
+    ) {
+        level.mark_plugin_denied();
+        return Interaction::Pass;
+    }
+    if !plant.is_empty() {
+        level.give_to_player(ctx.player, plant);
     }
     level.set_block_and_update(pos, ids::FLOWER_POT.default_state());
     level.game_event_at(Some(ctx.player), events().block_change, pos);

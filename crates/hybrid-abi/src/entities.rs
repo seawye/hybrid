@@ -654,6 +654,9 @@ decl! {
             /// Since 1.18. UUID that ignited the creeper. Writing a UUID ignites it, nil for
             /// no source. Writing false extinguishes it and clears the source.
             CREEPER_IGNITER = 289,
+            /// Since 1.22. Players: the entity a spectator player watches (`Camera`,
+            /// `setSpectatorTarget`), a [`value_tag::UUID`] (nil: none, watching itself).
+            PLAYER_SPECTATOR_TARGET = 290,
         }
         /// Since 1.13. Why an experience orb was added ([`prop::XP_ORB_REASON`]; Paper's
         /// `ExperienceOrb.SpawnReason`).
@@ -1040,7 +1043,7 @@ output_by_pointer!(AttributeValue);
 
 interface! {
     /// Entities on their owner.
-    pub interface Entities = "hybrid.entities" (1, 21), export hybrid_entities {
+    pub interface Entities = "hybrid.entities" (1, 22), export hybrid_entities {
         /// Where the entity is.
         fn location(ctx: Ctx, entity: Uuid) -> Location [read(entity)];
         /// Its type.

@@ -154,4 +154,9 @@ crate::props::prop_methods! {
     get warden_since_warning: i64 = prop::PLAYER_WARDEN_SINCE_WARNING;
     /// Sets [`warden_since_warning`](Self::warden_since_warning).
     set set_warden_since_warning: i64 = prop::PLAYER_WARDEN_SINCE_WARNING;
+    /// Since 1.22. Players: the entity a spectator player watches (`Camera`,
+    /// `setSpectatorTarget`), a `value_tag::UUID` (nil: none, watching itself).
+    get spectator_target: Option<Uuid> = prop::PLAYER_SPECTATOR_TARGET;
+    /// Sets [`spectator_target`](Self::spectator_target).
+    set set_spectator_target: Option<Uuid> = prop::PLAYER_SPECTATOR_TARGET;
 }

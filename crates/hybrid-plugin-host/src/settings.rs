@@ -6,7 +6,7 @@ use std::sync::Arc;
 use crate::packets::Protocol;
 
 /// Settings of the host (`plugins.*` in `hybrid.toml`).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct Settings {
     /// Load plugins at all.
     pub enabled: bool,
@@ -23,6 +23,8 @@ pub struct Settings {
     pub data_version: i32,
     /// Provides Mojang's server jar (`vanilla_server_jar`); `None` when the server has none.
     pub server_jar: Option<ServerJar>,
+    /// Early-phase server services available during plugin `load` before worlds exist.
+    pub early_server: Option<Arc<dyn crate::ServerHost>>,
     /// The server's packet protocol for packet listeners; `None` refuses them
     /// ([`PacketProtocol`](crate::PacketProtocol)).
     pub packet_protocol: Option<Protocol>,
@@ -34,6 +36,28 @@ pub struct Settings {
     /// The built-in event kinds the server fires (`events.fired_kinds`); `None` for every
     /// kind of the definition. Subscribing to another one answers `UNSUPPORTED`.
     pub fired_events: Option<Vec<u32>>,
+}
+
+impl std::fmt::Debug for Settings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Settings")
+            .field("enabled", &self.enabled)
+            .field("skip_crashed", &self.skip_crashed)
+            .field("development", &self.development)
+            .field("pins", &self.pins)
+            .field("skip", &self.skip)
+            .field("data_version", &self.data_version)
+            .field("server_jar", &self.server_jar)
+            .field(
+                "early_server",
+                &self.early_server.as_ref().map(|_| "ServerHost"),
+            )
+            .field("packet_protocol", &self.packet_protocol)
+            .field("data_registries", &self.data_registries)
+            .field("game", &self.game)
+            .field("fired_events", &self.fired_events)
+            .finish()
+    }
 }
 
 /// What the server is, for plugins (`data.game`); the data version is

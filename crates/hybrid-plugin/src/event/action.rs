@@ -978,3 +978,20 @@ impl EventKind for EntityInteract {
         event.action() == gameplay_action::ENTITY_INTERACT
     }
 }
+
+/// Since 1.37. Paper's `PlayerFlowerPotManipulateEvent`: the player `entity` is about
+/// to place (`flags` 1) or take `item` in or out of the flower pot at `pos`.
+/// Cancellable: nothing changes.
+///
+/// Kind: `GAMEPLAY_ACTION`.
+#[derive(Debug)]
+pub enum FlowerPotManipulate {}
+
+impl EventKind for FlowerPotManipulate {
+    const KIND: u32 = event::GAMEPLAY_ACTION;
+    type Event<'a> = ActionEvent<'a>;
+
+    fn accepts(event: &ActionEvent<'_>) -> bool {
+        event.action() == gameplay_action::FLOWER_POT_MANIPULATE
+    }
+}

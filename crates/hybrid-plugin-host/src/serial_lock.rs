@@ -3,6 +3,8 @@
 use std::sync::atomic::Ordering;
 use std::sync::{Mutex, PoisonError};
 
+use hybrid_platform::time::Duration;
+
 /// A token of the current thread, never 0 and unique among threads (for [`SerialLock`]).
 fn thread_token() -> usize {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
@@ -30,6 +32,14 @@ pub(crate) struct SerialLock {
 pub(crate) struct SerialGuard<'a> {
     lock: &'a SerialLock,
     guard: Option<std::sync::MutexGuard<'a, ()>>,
+    wait: Duration,
+}
+
+impl SerialGuard<'_> {
+    /// How long acquiring this guard waited on contention (`Duration::ZERO` when uncontended).
+    pub(crate) fn waited(&self) -> Duration {
+        self.wait
+    }
 }
 
 /// Threads blocked on a held [`SerialLock`]: (thread token, the lock it waits for).
@@ -49,22 +59,26 @@ impl SerialLock {
             return Some(SerialGuard {
                 lock: self,
                 guard: None,
+                wait: Duration::ZERO,
             });
         }
-        let guard = match self.lock.try_lock() {
-            Ok(guard) => guard,
-            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+        let (guard, wait) = match self.lock.try_lock() {
+            Ok(guard) => (guard, Duration::ZERO),
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => {
+                (poisoned.into_inner(), Duration::ZERO)
+            }
             Err(std::sync::TryLockError::WouldBlock) => self.wait(me)?,
         };
         self.holder.store(me, Ordering::Release);
         Some(SerialGuard {
             lock: self,
             guard: Some(guard),
+            wait,
         })
     }
 
     /// Blocks until the lock is free, unless that closes a wait cycle.
-    fn wait(&self, me: usize) -> Option<std::sync::MutexGuard<'_, ()>> {
+    fn wait(&self, me: usize) -> Option<(std::sync::MutexGuard<'_, ()>, Duration)> {
         {
             let mut waits = WAITS.lock().unwrap_or_else(PoisonError::into_inner);
             if closes_cycle(&waits.0, self, me) {
@@ -72,13 +86,15 @@ impl SerialLock {
             }
             waits.0.push((me, std::ptr::from_ref(self)));
         }
+        let start = hybrid_platform::time::now();
         let guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+        let waited = start.elapsed();
         WAITS
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .0
             .retain(|&(thread, _)| thread != me);
-        Some(guard)
+        Some((guard, waited))
     }
 }
 
@@ -107,6 +123,41 @@ impl Drop for SerialGuard<'_> {
             // Cleared before the unlock, so the next holder's token is never overwritten.
             self.lock.holder.store(0, Ordering::Release);
             drop(guard);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+
+    #[test]
+    fn serial_lock_tracks_contention_wait_separately_from_uncontended_paths() {
+        let lock = Arc::new(SerialLock::default());
+        let outer = lock.lock();
+        assert!(outer.as_ref().is_some_and(|g| g.waited() == Duration::ZERO));
+        let nested = lock.lock();
+        assert!(nested.as_ref().is_some_and(|g| g.waited() == Duration::ZERO));
+        drop(nested);
+
+        let other = Arc::clone(&lock);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let thread = hybrid_platform::thread::named("serial-lock-wait-test".to_owned())
+            .spawn(move || {
+                let waited = other.lock().map(|g| g.waited());
+                let _ = tx.send(waited);
+            })
+            .ok();
+        assert!(thread.is_some());
+        hybrid_platform::thread::sleep(Duration::from_millis(15));
+        drop(outer);
+
+        let waited = rx.recv_timeout(Duration::from_secs(5)).ok().flatten();
+        assert!(waited.is_some_and(|d| d >= Duration::from_millis(5)));
+        if let Some(handle) = thread {
+            assert!(handle.join().is_ok());
         }
     }
 }

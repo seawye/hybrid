@@ -19,7 +19,7 @@ use super::player_props::{any_entity, whole};
 
 type Result<T> = std::result::Result<T, i32>;
 
-fn ours(p: u32) -> bool {
+pub(super) fn ours(p: u32) -> bool {
     matches!(
         p,
         prop::COLLIDABLE
@@ -82,7 +82,12 @@ fn cart_factor(c: &mut CartMods, p: u32) -> Option<&mut f64> {
 }
 
 fn living(entities: &Entities, id: EntityId) -> bool {
-    entities.mob(id).is_some() || entities.player(id).is_some()
+    entities.mob(id).is_some()
+        || entities.player(id).is_some()
+        || entities
+            .store
+            .loc(id)
+            .is_some_and(|loc| loc.kind == ids::PLAYER)
 }
 
 /// A `Mob` (no armor stand or mannequin).
@@ -171,7 +176,8 @@ pub(super) fn set(w: &mut PluginWorld<'_>, id: EntityId, p: u32, value: f64) -> 
     Some(set_in(entities, id, p, value))
 }
 
-fn set_in(entities: &mut Entities, id: EntityId, p: u32, value: f64) -> Result<()> {
+/// Sets one of this module's properties directly on `entities`.
+pub(super) fn set_in(entities: &mut Entities, id: EntityId, p: u32, value: f64) -> Result<()> {
     let done = match p {
         prop::COLLIDABLE if living(entities, id) => {
             let on = whole(value, 0..=1)? == 1;

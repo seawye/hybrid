@@ -159,6 +159,7 @@ fn prop_tag(p: u32) -> u32 {
         | prop::PLAYER_SATURATED_REGEN_RATE
         | prop::PLAYER_UNSATURATED_REGEN_RATE
         | prop::PLAYER_STARVATION_RATE => value_tag::INT,
+        prop::PLAYER_SPECTATOR_TARGET => value_tag::UUID,
         _ => value_tag::FLOAT,
     }
 }
@@ -344,8 +345,8 @@ impl Viewers for PluginWorld<'_> {
 }
 
 impl Viewers for LevelView<'_> {
-    fn viewers_of(&self, _entity: u128) -> Result<Vec<u128>> {
-        Err(Error::unsupported())
+    fn viewers_of(&self, entity: u128) -> Result<Vec<u128>> {
+        entity_props::viewers_in(ReadWorld::entities(self).map_err(err)?, entity).map_err(err)
     }
 }
 
@@ -444,6 +445,14 @@ fn get_many(w: &impl ReadWorld, entity: Uuid, props: &[u32], out: &mut [Value]) 
 }
 
 fn get(w: &impl ReadWorld, entity: Uuid, p: u32) -> Result<Value> {
+    if p == prop::PLAYER_SPECTATOR_TARGET {
+        let uuid = player_props::spectator_target(w, entity.to_u128()).map_err(err)?;
+        return Ok(Value {
+            tag: value_tag::UUID,
+            uuid,
+            ..tagged(p, 0.0)
+        });
+    }
     if let Some(r) = entity_objects::get(w, entity.to_u128(), p) {
         return r.map_err(err);
     }
@@ -691,60 +700,6 @@ fn with_rotation(mut nbt: Compound, yaw: f32, pitch: f32) -> Result<Compound> {
     Ok(nbt)
 }
 
-fn clear_field(w: &mut PluginWorld<'_>, entity: Uuid, p: u32, value: &Value) -> Result<()> {
-    use hybrid_game::mob::MemoryType;
-    use hybrid_item::effect::potion::PotionContents;
-    let ents = w.0.entities_mut();
-    let id = player_props::any_entity(ents, entity.to_u128()).map_err(err)?;
-    if p == prop::FORGET_MEMORY {
-        if value.tag != value_tag::KEY {
-            return Err(Error::invalid("expected a memory key"));
-        }
-        let name = keys::require(value.key)?;
-        let name = name.strip_prefix("minecraft:").unwrap_or(name);
-        let memory = MemoryType::ALL
-            .into_iter()
-            .find(|m| m.name() == name && m.serializable())
-            .ok_or_else(|| Error::invalid("unknown serialized memory"))?;
-        let brain = ents
-            .mob_mut(id)
-            .and_then(|m| m.brain.as_deref_mut())
-            .filter(|b| b.is_registered(memory))
-            .ok_or_else(|| Error::invalid("memory is not registered"))?;
-        brain.erase(memory);
-        return Ok(());
-    }
-    if value.tag != value_tag::BOOL || value.i != 1 {
-        return Err(Error::invalid("expected true to clear a potion field"));
-    }
-    let clear = |contents: &mut PotionContents| {
-        if p == prop::CLEAR_BASE_POTION {
-            contents.potion.take().is_some()
-        } else {
-            contents.custom_color.take().is_some()
-        }
-    };
-    let changed = if let Some(cloud) = ents.cloud_mut(id) {
-        clear(&mut cloud.contents)
-    } else if let Some(arrow) = ents.arrow_mut(id) {
-        let mut contents = PotionContents::of_stack(&arrow.item);
-        if !clear(&mut contents) {
-            return Ok(());
-        }
-        arrow.item.set_component(
-            hybrid_protocol::components::ids::POTION_CONTENTS,
-            contents.encode(),
-        );
-        true
-    } else {
-        return Err(Error::invalid("expected a cloud or arrow"));
-    };
-    if changed && let Some(mut entity) = ents.store.get_mut(id) {
-        entity.mark_data_dirty();
-    }
-    Ok(())
-}
-
 fn spawn_data(spec: &SpawnSpec) -> Result<(&'static str, [f64; 3], Compound)> {
     if (spec.size as usize) < size_of::<SpawnSpec>() {
         return Err(Error::invalid("the spawn spec is too small"));
@@ -851,7 +806,15 @@ impl EntitiesWrite for PluginWorld<'_> {
             p,
             prop::CLEAR_POTION_COLOR | prop::CLEAR_BASE_POTION | prop::FORGET_MEMORY
         ) {
-            return clear_field(self, entity, p, value);
+            return entity_props::clear_field(self.0.entities_mut(), entity, p, value);
+        }
+        if p == prop::PLAYER_SPECTATOR_TARGET {
+            return player_props::set_spectator_target(
+                self.0.entities_mut(),
+                entity.to_u128(),
+                value,
+            )
+            .map_err(err);
         }
         if let Some(r) = entity_objects::set(self, entity.to_u128(), p, value) {
             return r.map_err(err);
@@ -1191,6 +1154,15 @@ impl EntitiesWrite for LevelView<'_> {
 
     fn set(&mut self, entity: Uuid, p: u32, value: &Value) -> Result<()> {
         let uuid = entity.to_u128();
+        if p == prop::PLAYER_SPECTATOR_TARGET {
+            let entities = self.event_entities()?;
+            return player_props::set_spectator_target(entities, uuid, value).map_err(err);
+        }
+        if super::paper_props::ours(p) {
+            let entities = self.event_entities()?;
+            let id = player_props::any_entity(entities, uuid).map_err(err)?;
+            return super::paper_props::set_in(entities, id, p, number(value)?).map_err(err);
+        }
         if p == prop::GLOWING {
             let on = player_props::whole(number(value)?, 0..=1).map_err(err)? == 1;
             let glowing = self.lent_attributes(uuid).map(|a| {

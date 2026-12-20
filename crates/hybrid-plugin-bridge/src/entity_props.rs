@@ -1092,6 +1092,18 @@ pub(super) fn viewers(w: &PluginWorld<'_>, entity: u128) -> Result<Vec<u128>> {
         .collect())
 }
 
+/// The players `entity` is shown to inside a lent world (`LevelView`), or empty if gone.
+pub(super) fn viewers_in(entities: &Entities, entity: u128) -> Result<Vec<u128>> {
+    let Some(id) = entities.store.by_uuid(entity) else {
+        return Ok(Vec::new());
+    };
+    Ok(entities
+        .viewers(id)
+        .into_iter()
+        .filter_map(|p| entities.store.get(p).map(|e| e.uuid()))
+        .collect())
+}
+
 /// `/attribute ... base set`; a base outside the attribute's range is `INVALID_ARGUMENT`.
 pub(super) fn set_attribute_base(
     entities: &mut Entities,
@@ -1215,4 +1227,66 @@ pub(super) fn write_lent_attribute(
             })
         }
     }
+}
+
+/// Clears a potion color, base potion or registered mob memory (`CLEAR_*`, `FORGET_MEMORY`).
+pub(super) fn clear_field(
+    entities: &mut Entities,
+    entity: hybrid_abi::Uuid,
+    prop_id: u32,
+    value: &hybrid_abi::Value,
+) -> hybrid_plugin_host::api::Result<()> {
+    use hybrid_abi::value_tag;
+    use hybrid_game::mob::MemoryType;
+    use hybrid_item::effect::potion::PotionContents;
+    use hybrid_plugin_host::api::{Error, keys};
+
+    let id = any_entity(entities, entity.to_u128()).map_err(Error::code)?;
+    if prop_id == p::FORGET_MEMORY {
+        if value.tag != value_tag::KEY {
+            return Err(Error::invalid("expected a memory key"));
+        }
+        let name = keys::require(value.key)?;
+        let name = name.strip_prefix("minecraft:").unwrap_or(name);
+        let memory = MemoryType::ALL
+            .into_iter()
+            .find(|m| m.name() == name && m.serializable())
+            .ok_or_else(|| Error::invalid("unknown serialized memory"))?;
+        let brain = entities
+            .mob_mut(id)
+            .and_then(|m| m.brain.as_deref_mut())
+            .filter(|b| b.is_registered(memory))
+            .ok_or_else(|| Error::invalid("memory is not registered"))?;
+        brain.erase(memory);
+        return Ok(());
+    }
+    if value.tag != value_tag::BOOL || value.i != 1 {
+        return Err(Error::invalid("expected true to clear a potion field"));
+    }
+    let clear = |contents: &mut PotionContents| {
+        if prop_id == p::CLEAR_BASE_POTION {
+            contents.potion.take().is_some()
+        } else {
+            contents.custom_color.take().is_some()
+        }
+    };
+    let changed = if let Some(cloud) = entities.cloud_mut(id) {
+        clear(&mut cloud.contents)
+    } else if let Some(arrow) = entities.arrow_mut(id) {
+        let mut contents = PotionContents::of_stack(&arrow.item);
+        if !clear(&mut contents) {
+            return Ok(());
+        }
+        arrow.item.set_component(
+            hybrid_protocol::components::ids::POTION_CONTENTS,
+            contents.encode(),
+        );
+        true
+    } else {
+        return Err(Error::invalid("expected a cloud or arrow"));
+    };
+    if changed && let Some(mut entity) = entities.store.get_mut(id) {
+        entity.mark_data_dirty();
+    }
+    Ok(())
 }

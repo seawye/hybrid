@@ -1,4 +1,4 @@
-abi 1.36
+abi 1.37
 type EventFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,event:*mutEventHeader)->Status
 type ChatRenderFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,request:*constChatRenderRequest,out:*constTextOut,)->Status
 type ChatRendererSetFn = unsafeextern"C"fn(state:*mutc_void,ctx:Ctx,render:Option<ChatRenderFn>,user:*mutc_void,)
@@ -465,6 +465,7 @@ const gameplay_action::SLIME_WANDER: u32 = 54
 const gameplay_action::SLIME_CHANGE_DIRECTION: u32 = 55
 const gameplay_action::PLAYER_NATURAL_SPAWN: u32 = 56
 const gameplay_action::ENTITY_INTERACT: u32 = 57
+const gameplay_action::FLOWER_POT_MANIPULATE: u32 = 58
 const hanging_cause::DEFAULT: u32 = 0
 const hanging_cause::ENTITY: u32 = 1
 const hanging_cause::EXPLOSION: u32 = 2

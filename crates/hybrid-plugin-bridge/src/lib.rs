@@ -55,6 +55,7 @@ pub mod command_tree;
 mod commands;
 mod data;
 mod dialogs;
+mod early;
 mod entities;
 mod entity_actions;
 mod entity_gap_acts;
@@ -189,6 +190,7 @@ pub fn load<T>(
                 version: env!("CARGO_PKG_VERSION").to_owned(),
             },
             fired_events: None,
+            early_server: Some(Arc::new(early::EarlyServices)),
         },
     );
     builtin_voice::maybe_load(&host, &dir.join("plugins"), config);

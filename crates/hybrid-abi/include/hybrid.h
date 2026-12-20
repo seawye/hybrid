@@ -12122,7 +12122,7 @@ struct SoulData {
 /* Tier: core. */
 #define SOUL_EVENTS_NAME "hybrid.events"
 #define SOUL_EVENTS_MAJOR 1
-#define SOUL_EVENTS_MINOR 36
+#define SOUL_EVENTS_MINOR 37
 struct SoulEvents {
     uint32_t size;
     uint16_t major;
@@ -13008,7 +13008,7 @@ struct SoulServer {
 /* Tier: common. */
 #define SOUL_ENTITIES_NAME "hybrid.entities"
 #define SOUL_ENTITIES_MAJOR 1
-#define SOUL_ENTITIES_MINOR 21
+#define SOUL_ENTITIES_MINOR 22
 struct SoulEntities {
     uint32_t size;
     uint16_t major;
@@ -16329,6 +16329,7 @@ struct SoulServices {
 #define SOUL_GAMEPLAY_ACTION_SLIME_CHANGE_DIRECTION 55u
 #define SOUL_GAMEPLAY_ACTION_PLAYER_NATURAL_SPAWN 56u
 #define SOUL_GAMEPLAY_ACTION_ENTITY_INTERACT 57u
+#define SOUL_GAMEPLAY_ACTION_FLOWER_POT_MANIPULATE 58u
 
 /**
  * Since 1.10. Why a hanging entity breaks (`gameplay_action::HANGING_BREAK`),
@@ -17048,6 +17049,7 @@ struct SoulServices {
 #define SOUL_PROP_CLEAR_BASE_POTION 287u
 #define SOUL_PROP_FORGET_MEMORY 288u
 #define SOUL_PROP_CREEPER_IGNITER 289u
+#define SOUL_PROP_PLAYER_SPECTATOR_TARGET 290u
 
 /**
  * Since 1.13. Why an experience orb was added (`prop::XP_ORB_REASON`; Paper's

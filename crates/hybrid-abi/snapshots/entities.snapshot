@@ -1,4 +1,4 @@
-abi 1.21
+abi 1.22
 const prop::HEALTH: u32 = 1
 const prop::MAX_HEALTH: u32 = 2
 const prop::ABSORPTION: u32 = 3
@@ -235,6 +235,7 @@ const prop::CLEAR_POTION_COLOR: u32 = 286
 const prop::CLEAR_BASE_POTION: u32 = 287
 const prop::FORGET_MEMORY: u32 = 288
 const prop::CREEPER_IGNITER: u32 = 289
+const prop::PLAYER_SPECTATOR_TARGET: u32 = 290
 const xp_orb_reason::UNKNOWN: u32 = 0
 const xp_orb_reason::PLAYER_DEATH: u32 = 1
 const xp_orb_reason::ENTITY_DEATH: u32 = 2

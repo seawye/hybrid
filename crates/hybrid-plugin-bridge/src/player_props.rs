@@ -407,3 +407,41 @@ fn set_game_mode(w: &mut PluginWorld<'_>, id: EntityId, value: f64) -> Result<()
         Err(status::ERROR)
     }
 }
+
+/// The spectator camera target of `player` (`prop::PLAYER_SPECTATOR_TARGET`), or
+/// `Uuid::NIL` when watching itself.
+pub(super) fn spectator_target(w: &impl ReadWorld, player: u128) -> Result<hybrid_abi::Uuid> {
+    let entities = w.entities()?;
+    let id = player_id(entities, player)?;
+    Ok(entities
+        .player(id)
+        .and_then(|p| p.connection.camera)
+        .and_then(|camera| entities.store.get(camera))
+        .map_or(hybrid_abi::Uuid::NIL, |e| {
+            hybrid_abi::Uuid::from_u128(e.uuid())
+        }))
+}
+
+/// Sets a spectator player's camera target (`Player.setSpectatorTarget`), without running
+/// commands.
+pub(super) fn set_spectator_target(
+    entities: &mut Entities,
+    player: u128,
+    value: &hybrid_abi::Value,
+) -> Result<()> {
+    if value.tag != hybrid_abi::value_tag::UUID {
+        return Err(status::INVALID_ARGUMENT);
+    }
+    let id = player_id(entities, player)?;
+    let mode = entities.player(id).ok_or(status::WRONG_OWNER)?.game_mode;
+    if mode != GameMode::Spectator {
+        return Err(status::INVALID_ARGUMENT);
+    }
+    let target = if value.uuid == hybrid_abi::Uuid::NIL || value.uuid.to_u128() == player {
+        None
+    } else {
+        Some(any_entity(entities, value.uuid.to_u128())?)
+    };
+    hybrid_game::player::set_camera(entities, id, target, true);
+    Ok(())
+}

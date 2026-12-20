@@ -534,6 +534,10 @@ codes! {
         /// about to trigger the block at `pos` by touching it (a pressure plate, a tripwire,
         /// farmland it tramples). Cancellable: it does not.
         ENTITY_INTERACT = 57,
+        /// Since 1.37. Paper's `PlayerFlowerPotManipulateEvent`: the player `entity` is about
+        /// to place (`flags` 1) or take `item` in or out of the flower pot at `pos`.
+        /// Cancellable: nothing changes.
+        FLOWER_POT_MANIPULATE = 58,
     }
 
     /// Since 1.10. Why a hanging entity breaks (`gameplay_action::HANGING_BREAK`),
