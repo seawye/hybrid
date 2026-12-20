@@ -2574,7 +2574,7 @@
     },
     {
       "name": "Movement: Unsent Chunk Check",
-      "description": "Players that try to move into a chunk the server has not sent them yet (still loading or generating) are held where they are (teleported back) until it is there, so a fast flight (elytra, riptide) or a client that stopped waiting for its terrain never falls through the missing ground into the void or ends up inside the terrain once it arrives. Spectators are not held. Off in the `vanilla` profile: Vanilla accepts such moves, and its client glides on through chunks it does not have. Applies to every world. default: hybrid.toml decides, else the profile (balanced profile: true). hybrid.toml: movement.unsent-chunk-check.",
+      "description": "Players that try to move into a chunk the server has not sent them yet (still loading or generating) are held where they are (teleported back) until it is there, so a fast flight (elytra, riptide) or a client that stopped waiting for its terrain never falls through the missing ground into the void or ends up inside the terrain once it arrives. Spectators are not held. Off in the `vanilla` profile: Vanilla accepts such moves, and its client glides on through chunks it does not have. Applies to every world. default: hybrid.toml decides, else the profile (balanced profile: false). hybrid.toml: movement.unsent-chunk-check.",
       "env_variable": "HYBRID_MOVEMENT__UNSENT_CHUNK_CHECK",
       "default_value": "default",
       "user_viewable": true,
