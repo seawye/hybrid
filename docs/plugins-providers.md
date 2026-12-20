@@ -6,7 +6,8 @@
 
 `slots::generator(name, replace, create)` registers a generator; worlds choose it with
 `generator = "plugin:<name>[:<id>]"` ([Worlds](worlds.md#world-generators)), and `replace`
-makes it the generator of worlds that name none. `create` makes one `ChunkGenerator` per world;
+makes it the generator of worlds that name none. `create` makes one `ChunkGenerator` per world
+from its `GenWorldView` (name, seed, height, biomes, and the `<id>` as `generator_id()`);
 its `steps` say which of the server's own steps still run (biomes, caves, decorations,
 structures, mobs) and which the plugin does. Generators run on many threads at once and get
 whole chunks as arrays of numeric block state ids (`BlockState::parse(..).0`).
@@ -17,8 +18,127 @@ slots::generator("flat", false, |_world| {
 })?;
 ```
 
+`slots::Generator::named(name)` registers one with optional calls, which its `ChunkGenerator`
+answers through default methods; each is made only when chosen:
+
+- `.replace()`: as `replace` above.
+- `.biomes_at()`: a generator with its own biome step answers `biomes_at` for single 4×4×4
+  cells. The server's structures (villages, monuments, strongholds), carvers and
+  `/locate biome` then follow the plugin's biomes instead of the built-in biome source. It is
+  called from many threads at once; an error stops the world's generation.
+- `.population()`: `populate` gets the 3×3 areas of the populate step (blocks as in `step`) and
+  a `Population` that adds entities as SNBT with `id` and an absolute `Pos` inside an area.
+  Without it, `populate` runs `step(gen_step::POPULATE, ..)`.
+- `.block_entities()`: `Population::block_entity(cx, cz, snbt)` also adds block entities (with
+  `id` and absolute `x`, `y`, `z`) to the area of chunk `cx`, `cz`; the block there must have
+  that type.
+- `.existing_block_entities()`: `Population::existing()` lists the block entities the areas hold
+  (type, position, network NBT); the server copies them out for every call.
+- `.spawn()`: `spawn` names the column where the spawn search of a new world starts (Vanilla's
+  generator origin, the role of Bukkit's `getFixedSpawnLocation`), for example dry land the
+  generator knows of. The server searches that chunk first, then the chunks around it, for a
+  column a player can spawn on. Without it, or when `spawn` returns `None`, the search starts
+  at chunk 0, 0.
+
+In the populate step, `GenChunkView::structures()` lists the boxes (lowest and highest block) of
+the structure pieces that reach the area, also in its chunks whose structures the server
+places later, so a generator can keep its trees and rocks out of villages and outposts
+(`hybrid.slots` 1.12). A piece that settles on the ground only when it is placed (a temple,
+an igloo, a shipwreck, a buried treasure) reaches over the world's whole height until then. It
+is empty in other steps and without the built-in structures.
+
+```rust
+slots::Generator::named("lands").biomes_at().population().register(|world| {
+    Ok(Box::new(Lands::new(world)?) as Box<dyn ChunkGenerator>)
+})?;
+```
+
+A record the server cannot place (outside the call's areas, a block entity on the wrong block)
+stops the world's generation.
+
+### Density functions
+
+A generator that keeps the server's terrain steps can still shape the terrain and the climate:
+`slots::density_function(name, create)` registers the density function type
+`<plugin>:<name>`, and a generator registered with `.densities()` names in
+`ChunkGenerator::densities` which density functions of the world's noise settings its types
+replace, as (target, type) pairs. A target is a noise router field (`final_density`, `depth`,
+`continents`, `erosion`, `ridges`, `temperature`, `vegetation`, `chunk_surface_level`) or a
+`worldgen/density_function` entry (`minecraft:overworld/sloped_cheese`), which is then replaced
+wherever the settings use it. Everything else of the built-in generator follows: biomes, noise
+caves, aquifers, ore veins, surface rules, carvers, structure heights and their terrain
+adaptation, `/locate` and the spawn search.
+
+`create` makes one `DensityFunction` per world, with the least and greatest value it can have
+(`Density::new(f, min, max)`; the server skips sampling where these bounds show the result
+cannot change, so values outside them generate wrong terrain) and, with `.columns()`, that it
+does not depend on Y. `sample(grid, out)` gets regular grids of block positions (the corners of
+the interpolation cells, one point per column for column functions; single points where the
+server looks values up one by one) and writes one value per point, Y fastest, then X, then Z.
+It runs on many threads at once, must give the same value for the same position every time,
+and an error stops the world's generation.
+
+```rust
+slots::density_function("height", |world| {
+    Ok(Density::new(Height::new(world.seed()), -1.0, 1.0).columns())
+})?;
+slots::Generator::named("lands").densities().register(|world| {
+    Ok(Box::new(Lands::new(world)?) as Box<dyn ChunkGenerator>)
+})?;
+// In Lands: fn densities(&self) -> Vec<(String, String)> {
+//     vec![("minecraft:overworld/continents".into(), "lands:height".into())]
+// }
+```
+
+### Feature rules
+
+A generator that keeps the server's features step can change how often it places single
+placed features: registered with `.feature_rules()`, it returns from
+`ChunkGenerator::feature_rules` (feature, scale) rules for its world. The feature is a
+`worldgen/placed_feature` key as the biomes list it (`minecraft:ore_diamond`,
+`minecraft:trees_plains`) or `#` and a tag of them; the scale is 0 (skipped) to 64: 1 keeps
+Vanilla's placements, 0.5 places each with probability one half, 2.5 runs the placement twice
+and a third time at half the positions. A later rule overrides an earlier one, so a tag can be
+scaled and single features of it set apart. Every other feature keeps its Vanilla random, and an
+unknown key or tag or a scale out of range stops the world from starting (`hybrid.slots`
+1.9).
+
+```rust
+slots::Generator::named("lands").feature_rules().register(|world| {
+    Ok(Box::new(Lands::new(world)?) as Box<dyn ChunkGenerator>)
+})?;
+// In Lands: fn feature_rules(&self) -> Vec<(String, f32)> {
+//     vec![("minecraft:ore_diamond".into(), 0.5), ("minecraft:trees_plains".into(), 0.0)]
+// }
+```
+
+A rule can also change from chunk to chunk, for regions richer in some features than others:
+`ChunkGenerator::regional_feature_rules` returns (feature, scale, factor) rules, applied after
+the others, whose scale is multiplied in each decorated chunk by the factor at that index (below
+64) that `ChunkGenerator::feature_factors` writes for the chunk. Factors must be a pure function
+of the chunk; the call comes once per decorated chunk from many threads at once, and an error
+stops the world's generation like a failed step (`hybrid.slots` 1.11).
+
+```rust
+// In Lands: richer in coal where the ground is low, poorer elsewhere.
+fn regional_feature_rules(&self) -> Vec<(String, f32, u32)> {
+    vec![("minecraft:ore_coal_upper".into(), 1.0, 0)]
+}
+fn feature_factors(&self, chunk_x: i32, chunk_z: i32, out: &mut [f32]) -> Result<()> {
+    out[0] = if self.lowland(chunk_x, chunk_z) { 2.0 } else { 0.5 };
+    Ok(())
+}
+```
+
 `slots::populator(stage, f)` adds blocks after a stage of every world's generation.
 Declare `provides = ["chunk-generator"]` in `plugin.toml`.
+
+Blocks a generator writes are stored as they are. Water or lava it places next to air would
+stay still, and fences, walls or vines would keep the shape they were written with, so
+`GenChunkView::mark_post_processing(&positions)` marks them, as Vanilla's generation does: when
+the chunk becomes full, a marked fluid flows and a marked block takes its shape from its
+neighbours. It accepts absolute positions in the view's area, in its terrain steps and in
+population, not in the biome step (`hybrid.slots` 1.7).
 
 ## Permission provider
 
@@ -43,9 +163,69 @@ statistics and advancements (UTF-8 JSON).
 - At shutdown the plugins' `disable` comes first, then the players are saved; the store keeps
   answering until `close`, which comes once after the last write.
 
+## Standard contracts
+
+`hybrid.services` 1.0 has four contracts plugins provide and use without knowing each other:
+placeholders, an economy, groups with their meta, and protection. The SDK's
+`hybrid_plugin::services` wraps them. Each provider registers with a `ServicePriority`
+(`Lowest` to `Highest`); a consumer asks the host, which asks the provider of the highest
+priority, of equal priorities the later registration (as Bukkit's services manager). A provider
+registered in `load` answers from then on, so plugins can use it in their `enable` whatever the
+order; a plugin's providers and listeners go away when it is disabled. The contracts are passive: nothing runs
+until a plugin asks, and they never keep a sleeping server awake.
+
+Providers answer from their own data, from any thread and several at once, and read no world:
+a provider that is slow to answer slows the caller, which may be a tick. Every consumer call
+answers `NotFound` when no plugin provides the contract.
+
+| Contract | Provide | Use |
+|---|---|---|
+| Placeholders | `register_placeholders(namespace, priority, \|player, params\| ...)` | `resolve_placeholders(player, text)`, `placeholder(namespace, params, player)` |
+| Economy | `register_economy(priority, impl EconomyProvider)` | `Economy::balance`, `deposit`, `withdraw`, `transfer`, `format`, `currency_name`, `has_account`, `create_account` |
+| Groups | `register_groups(priority, impl GroupsProvider)`, `groups_changed(holder)` | `Groups::of`, `all`, `primary`, `prefix`, `suffix`, `meta`, `value`; `on_groups_changed` |
+| Protection | `register_protection(priority, impl ProtectionProvider)` | `may(player, action, world, pos)` |
+
+```rust
+use hybrid_plugin::services::{self, Action, Economy, ServicePriority};
+
+services::register_placeholders("coins", ServicePriority::Normal, |player, params| {
+    if params != "balance" {
+        return None;
+    }
+    Economy::balance(player?, "").ok().map(|b| b.to_string())
+})?;
+let line = services::resolve_placeholders(Some(player), "You have %coins_balance% coins")?;
+if services::may(Some(player), Action::Break, world, pos)? { /* ... */ }
+```
+
+- **Placeholders** are written `%<namespace>_<params>%` (or `%<namespace>%`; with
+  `resolve_bracket_placeholders`, `{<namespace>_<params>}`). The namespace has ASCII letters,
+  digits, `-` and `.` and is compared without case. A placeholder nobody resolves stays in the
+  text as it is.
+- **Economy**: accounts by player UUID, amounts as `f64`, the default currency is the empty
+  name. A change answers an `Outcome`: done, or refused with a `Refusal` (insufficient funds,
+  no account, invalid amount, limit, failed), with the balance afterwards when known. Negative
+  and non-finite amounts are refused before the provider is asked. A provider without its own
+  `transfer` gets a withdrawal and a deposit; when the deposit fails, the withdrawal is paid
+  back.
+- **Groups**: a player's groups (primary first), every group, and prefix, suffix and meta values
+  of players and groups, per world (empty: everywhere). It adds to the
+  [permission provider](#permission-provider), which still answers permission checks. A groups
+  provider reports changes with `groups_changed`; listeners registered with
+  `on_groups_changed` hear them on the reporting thread.
+- **Protection**: `may` asks the providers by priority until one allows or denies; without an
+  answer (and without providers) the action is allowed, and a provider that fails denies. The
+  actions are placing, breaking, using a block, damaging an entity and entering a position.
+  Providers only answer; protecting the blocks (cancelling events) stays their own work.
+
+With the Open Bukkit Layer, the contracts connect to Paper plugins in both directions: a native
+economy, groups provider and placeholders serve Vault and PlaceholderAPI users, and Vault
+economies and groups, PlaceholderAPI expansions and WorldGuard regions answer native plugins.
+Without a native provider, Paper plugins behave exactly as on Paper.
+
 ## Services
 
-Plugins offer each other C tables:
+Besides the standard contracts, plugins offer each other their own C tables:
 
 ```rust
 #[repr(C)]

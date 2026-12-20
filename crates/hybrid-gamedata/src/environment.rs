@@ -11,10 +11,11 @@
 )]
 
 use hybrid_base::hash::FxHashMap;
+use hybrid_data::names::environment_attribute as attribute;
 use std::collections::HashMap;
 
-use hybrid_data::registry::{HolderSetRef, qualify};
 use serde_json::Value;
+use hybrid_data::registry::{HolderSetRef, qualify};
 
 /// A float attribute of `EnvironmentAttributes` (types `float` and `angle_degrees`, the ones
 /// `AttributeType.toFloat` converts; no attribute of type `integer` exists).
@@ -50,65 +51,65 @@ const fn attr(
 
 /// The float attributes in registry order.
 pub static FLOAT_ATTRIBUTES: [FloatAttribute; 18] = [
-    attr("minecraft:visual/fog_start_distance", 0.0, ANY, true),
+    attr(attribute::VISUAL_FOG_START_DISTANCE, 0.0, ANY, true),
     attr(
-        "minecraft:visual/fog_end_distance",
+        attribute::VISUAL_FOG_END_DISTANCE,
         1024.0,
         NON_NEGATIVE,
         true,
     ),
     attr(
-        "minecraft:visual/sky_fog_end_distance",
+        attribute::VISUAL_SKY_FOG_END_DISTANCE,
         512.0,
         NON_NEGATIVE,
         true,
     ),
     attr(
-        "minecraft:visual/cloud_fog_end_distance",
+        attribute::VISUAL_CLOUD_FOG_END_DISTANCE,
         2048.0,
         NON_NEGATIVE,
         true,
     ),
-    attr("minecraft:visual/water_fog_start_distance", -8.0, ANY, true),
+    attr(attribute::VISUAL_WATER_FOG_START_DISTANCE, -8.0, ANY, true),
     attr(
-        "minecraft:visual/water_fog_end_distance",
+        attribute::VISUAL_WATER_FOG_END_DISTANCE,
         96.0,
         NON_NEGATIVE,
         true,
     ),
-    attr("minecraft:visual/cloud_height", 192.33, ANY, true),
-    attr("minecraft:visual/sun_angle", 0.0, ANY, true),
-    attr("minecraft:visual/moon_angle", 0.0, ANY, true),
-    attr("minecraft:visual/star_angle", 0.0, ANY, true),
-    attr("minecraft:visual/star_brightness", 0.0, UNIT, true),
-    attr("minecraft:visual/sky_light_factor", 1.0, UNIT, true),
-    attr("minecraft:audio/music_volume", 1.0, UNIT, true),
+    attr(attribute::VISUAL_CLOUD_HEIGHT, 192.33, ANY, true),
+    attr(attribute::VISUAL_SUN_ANGLE, 0.0, ANY, true),
+    attr(attribute::VISUAL_MOON_ANGLE, 0.0, ANY, true),
+    attr(attribute::VISUAL_STAR_ANGLE, 0.0, ANY, true),
+    attr(attribute::VISUAL_STAR_BRIGHTNESS, 0.0, UNIT, true),
+    attr(attribute::VISUAL_SKY_LIGHT_FACTOR, 1.0, UNIT, true),
+    attr(attribute::AUDIO_MUSIC_VOLUME, 1.0, UNIT, true),
     attr(
-        "minecraft:gameplay/sky_light_level",
+        attribute::GAMEPLAY_SKY_LIGHT_LEVEL,
         15.0,
         (0.0, 15.0),
         false,
     ),
     attr(
-        "minecraft:gameplay/turtle_egg_hatch_chance",
+        attribute::GAMEPLAY_TURTLE_EGG_HATCH_CHANCE,
         0.002,
         UNIT,
         true,
     ),
     attr(
-        "minecraft:gameplay/surface_slime_spawn_chance",
+        attribute::GAMEPLAY_SURFACE_SLIME_SPAWN_CHANCE,
         0.0,
         UNIT,
         true,
     ),
     attr(
-        "minecraft:gameplay/cat_waking_up_gift_chance",
+        attribute::GAMEPLAY_CAT_WAKING_UP_GIFT_CHANCE,
         0.0,
         UNIT,
         true,
     ),
     attr(
-        "minecraft:gameplay/creature_world_gen_spawn_probability",
+        attribute::GAMEPLAY_CREATURE_WORLD_GEN_SPAWN_PROBABILITY,
         0.1,
         (0.0, 0.999_999_9),
         true,
@@ -171,70 +172,70 @@ pub static DISCRETE_ATTRIBUTES: [DiscreteAttribute; 19] = {
     use DiscreteKind::{Activity, BedRule, Bool, MoonPhase, TriState};
     [
         discrete(
-            "minecraft:visual/moon_phase",
+            attribute::VISUAL_MOON_PHASE,
             MoonPhase,
             "\"full_moon\"",
             true,
         ),
-        discrete("minecraft:audio/firefly_bush_sounds", Bool, "false", true),
-        discrete("minecraft:gameplay/can_start_raid", Bool, "true", true),
-        discrete("minecraft:gameplay/water_evaporates", Bool, "false", true),
+        discrete(attribute::AUDIO_FIREFLY_BUSH_SOUNDS, Bool, "false", true),
+        discrete(attribute::GAMEPLAY_CAN_START_RAID, Bool, "true", true),
+        discrete(attribute::GAMEPLAY_WATER_EVAPORATES, Bool, "false", true),
         discrete(
-            "minecraft:gameplay/bed_rule",
+            attribute::GAMEPLAY_BED_RULE,
             BedRule,
             CAN_SLEEP_WHEN_DARK,
             true,
         ),
         discrete(
-            "minecraft:gameplay/straw_bed_rule",
+            attribute::GAMEPLAY_STRAW_BED_RULE,
             BedRule,
             DESTROY_ON_LEAVE,
             true,
         ),
         discrete(
-            "minecraft:gameplay/respawn_anchor_works",
+            attribute::GAMEPLAY_RESPAWN_ANCHOR_WORKS,
             Bool,
             "false",
             true,
         ),
         discrete(
-            "minecraft:gameplay/nether_portal_spawns_piglin",
+            attribute::GAMEPLAY_NETHER_PORTAL_SPAWNS_PIGLIN,
             Bool,
             "false",
             true,
         ),
-        discrete("minecraft:gameplay/fast_lava", Bool, "false", false),
+        discrete(attribute::GAMEPLAY_FAST_LAVA, Bool, "false", false),
         discrete(
-            "minecraft:gameplay/increased_fire_burnout",
+            attribute::GAMEPLAY_INCREASED_FIRE_BURNOUT,
             Bool,
             "false",
             true,
         ),
         discrete(
-            "minecraft:gameplay/eyeblossom_open",
+            attribute::GAMEPLAY_EYEBLOSSOM_OPEN,
             TriState,
             "\"default\"",
             true,
         ),
-        discrete("minecraft:gameplay/piglins_zombify", Bool, "true", true),
-        discrete("minecraft:gameplay/snow_golem_melts", Bool, "false", true),
-        discrete("minecraft:gameplay/creaking_active", Bool, "false", true),
-        discrete("minecraft:gameplay/bees_stay_in_hive", Bool, "false", true),
-        discrete("minecraft:gameplay/monsters_burn", Bool, "false", true),
+        discrete(attribute::GAMEPLAY_PIGLINS_ZOMBIFY, Bool, "true", true),
+        discrete(attribute::GAMEPLAY_SNOW_GOLEM_MELTS, Bool, "false", true),
+        discrete(attribute::GAMEPLAY_CREAKING_ACTIVE, Bool, "false", true),
+        discrete(attribute::GAMEPLAY_BEES_STAY_IN_HIVE, Bool, "false", true),
+        discrete(attribute::GAMEPLAY_MONSTERS_BURN, Bool, "false", true),
         discrete(
-            "minecraft:gameplay/can_pillager_patrol_spawn",
+            attribute::GAMEPLAY_CAN_PILLAGER_PATROL_SPAWN,
             Bool,
             "true",
             true,
         ),
         discrete(
-            "minecraft:gameplay/villager_activity",
+            attribute::GAMEPLAY_VILLAGER_ACTIVITY,
             Activity,
             "\"minecraft:idle\"",
             true,
         ),
         discrete(
-            "minecraft:gameplay/baby_villager_activity",
+            attribute::GAMEPLAY_BABY_VILLAGER_ACTIVITY,
             Activity,
             "\"minecraft:idle\"",
             true,
@@ -1027,15 +1028,15 @@ struct TimelineTracks {
 fn weather_modifier(attribute: &str, thunder: bool) -> Option<Modifier> {
     let alpha = if thunder { 0.527_343_75 } else { 0.3125 };
     Some(match attribute {
-        "minecraft:gameplay/sky_light_level" => Modifier {
+        attribute::GAMEPLAY_SKY_LIGHT_LEVEL => Modifier {
             op: Op::AlphaBlend,
             argument: (4.0, alpha),
         },
-        "minecraft:visual/sky_light_factor" => Modifier {
+        attribute::VISUAL_SKY_LIGHT_FACTOR => Modifier {
             op: Op::AlphaBlend,
             argument: (0.24, alpha),
         },
-        "minecraft:visual/star_brightness" => Modifier {
+        attribute::VISUAL_STAR_BRIGHTNESS => Modifier {
             op: Op::Override,
             argument: (0.0, 1.0),
         },
@@ -1169,9 +1170,9 @@ impl EnvironmentAttributes {
         }
         let mut time_based = discrete_bit(attr::BEES_STAY_IN_HIVE);
         for name in [
-            "minecraft:gameplay/sky_light_level",
-            "minecraft:visual/sky_light_factor",
-            "minecraft:visual/star_brightness",
+            attribute::GAMEPLAY_SKY_LIGHT_LEVEL,
+            attribute::VISUAL_SKY_LIGHT_FACTOR,
+            attribute::VISUAL_STAR_BRIGHTNESS,
         ] {
             time_based |= float_attribute(name).map_or(0, float_bit);
         }

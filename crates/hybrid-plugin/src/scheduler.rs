@@ -48,6 +48,7 @@ fn schedule<T>(
         drop: Some(drop_box::<T>),
         user: user.user(),
         retired: None,
+        flags: 0,
     };
     user.settle(raw::scheduler::schedule(&spec)).map(TaskId)
 }
@@ -87,6 +88,25 @@ pub fn run_on(
 ) -> Result<TaskId> {
     let task: Once = Mutex::new(Some(Box::new(f)));
     schedule(owner, delay_ticks, 0, run_once, task)
+}
+
+/// Requests a chunk of `world` from any thread without waiting ([`crate::World::request_chunk`]).
+pub(crate) fn request_chunk(
+    world: abi::WorldHandle,
+    (x, z): (i32, i32),
+    flags: u32,
+    f: impl FnOnce(&Ctx<'_>) -> Result<()> + Send + 'static,
+) -> Result<()> {
+    let task: Once = Mutex::new(Some(Box::new(f)));
+    let user = Handover::new(task);
+    let spec = abi::chunks::ChunkRequestSpec {
+        size: hybrid_abi::size_of::<abi::chunks::ChunkRequestSpec>(),
+        run: run_once,
+        drop: Some(drop_box::<Once>),
+        user: user.user(),
+    };
+    user.settle(raw::chunks::request(world, x, z, flags, &spec))
+        .map(drop)
 }
 
 /// Runs `f` on `owner` every `period_ticks` (at least 1), first after `delay_ticks`, until

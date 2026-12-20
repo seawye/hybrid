@@ -10,7 +10,7 @@ use hybrid_world::entity::EntityId;
 
 /// The attribute values a mob uses (`AttributeMap` with the base values and the spawn
 /// modifiers folded in).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, hybrid_macros::CutTracked)]
 pub struct Attrs {
     pub max_health: f64,
     pub movement_speed: f64,
@@ -40,7 +40,7 @@ pub struct Attrs {
 /// one family has lives in [`MobData::ext`] (a family's state, [`fam::classic`] for the kinds
 /// without a family) or [`MobData::boss`], never here: a new kind adds its fields there, and
 /// the test `mob_data_size` keeps this record from growing unnoticed.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, hybrid_macros::CutTracked)]
 pub struct MobData {
     pub kind: Kind,
     /// The yaw `LivingEntity`'s constructor drew; a mob only placed with `snapTo` keeps it as
@@ -95,6 +95,10 @@ pub struct MobData {
     pub last_damage_cause: Option<EntityId>,
     pub last_hurt_by_player: Option<EntityId>,
     pub last_hurt_by_player_time: i32,
+    /// `lastHurtByPlayer` while it is a player in another world (the owner of a projectile
+    /// that hit; `last_hurt_by_player` is then `None`). Boxed: rare, and every mob carries the
+    /// field.
+    pub last_hurt_by_remote: Option<Box<crate::state::damage::RemoteCause>>,
     pub last_hurt_by_mob: Option<EntityId>,
     pub last_hurt_by_mob_time: i32,
     pub last_hurt_mob: Option<EntityId>,
@@ -134,7 +138,7 @@ pub struct MobData {
     pub known_speed: Vec3,
     /// `recentKineticEnemies`: the entities a kinetic weapon in use hit, with the game time.
     pub stabbed: Vec<(EntityId, i64)>,
-    pub sheared: bool,
+    pub sheared: crate::state::cut::Tracked<bool>,
     pub climbing: bool,
     /// The path a melee goal computed in `canUse` for its `start`.
     pub goal_path: Option<path::Path>,

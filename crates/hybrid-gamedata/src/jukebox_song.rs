@@ -76,7 +76,8 @@ pub fn inline_song(r: &mut hybrid_protocol::codec::Reader<'_>) -> Option<Jukebox
         }
     }
     let mut rest = r.take_rest();
-    hybrid_nbt::read::read_network(&mut rest, &mut hybrid_nbt::read::Budget::network()).ok()?;
+    hybrid_nbt::read::read_network(&mut rest, &mut hybrid_nbt::read::Budget::network())
+        .ok()?;
     let mut r = hybrid_protocol::codec::Reader::new(rest);
     Some(JukeboxSong {
         name: String::new(),

@@ -7,6 +7,7 @@ use super::{
 use crate::codec::{Error, Reader, Result};
 use crate::types::MAX_STRING;
 use hybrid_base::BlockPos;
+use hybrid_data::names;
 use hybrid_nbt::{Compound, List, Tag};
 
 impl Conv<'_> {
@@ -236,7 +237,7 @@ impl Conv<'_> {
             let predicate = r.u8()? != 0;
             let id = Self::read_entry_id(r)?;
             let name = if predicate {
-                self.entry_name("minecraft:data_component_predicate_type", id)?
+                self.entry_name(names::registry::DATA_COMPONENT_PREDICATE_TYPE, id)?
             } else {
                 let t = u16::try_from(id).map_err(|_| Error::Invalid("component type"))?;
                 type_name(t)
@@ -297,7 +298,7 @@ impl Conv<'_> {
     }
 
     fn template_to_nbt(&mut self, r: &mut Reader<'_>) -> Result<Tag> {
-        let item = self.entry_name("minecraft:item", Self::read_entry_id(r)?)?;
+        let item = self.entry_name(names::registry::ITEM, Self::read_entry_id(r)?)?;
         let count = r.varint()?;
         let mut c = Compound::new();
         c.insert("id", item);
@@ -355,7 +356,7 @@ impl Conv<'_> {
     }
 
     fn effect_to_nbt(&mut self, r: &mut Reader<'_>) -> Result<Tag> {
-        let id = self.entry_name("minecraft:mob_effect", Self::read_entry_id(r)?)?;
+        let id = self.entry_name(names::registry::MOB_EFFECT, Self::read_entry_id(r)?)?;
         let mut chain = Vec::new();
         loop {
             if chain.len() > crate::components::MAX_HIDDEN_EFFECTS {

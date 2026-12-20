@@ -189,7 +189,7 @@ impl Entities {
         let Some(kinds) = self.kinds_of_mut(id) else {
             return false;
         };
-        let state = kinds.paper.entry(id).or_default();
+        let state = kinds.paper.get_or_insert_with(id, PaperState::default);
         change(state);
         if *state == PaperState::default() {
             kinds.paper.remove(&id);

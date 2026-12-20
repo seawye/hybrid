@@ -1,11 +1,12 @@
 //! Block state, block, fluid, location and distance predicates.
 
 use super::{Bounds, IdSet, ItemPredicate, Res, World, object, string};
+use serde_json::{Map, Value};
 use hybrid_base::{BlockPos, Vec3};
 use hybrid_data::block::BlockState;
+use hybrid_data::names;
 use hybrid_data::registry::{self, qualify};
 use hybrid_item::item::ItemStack;
-use serde_json::{Map, Value};
 
 /// A property value matcher of `StatePropertiesPredicate`.
 #[derive(Clone, Debug, PartialEq)]
@@ -136,7 +137,8 @@ impl BlockPredicate {
         let nbt = match o.get("nbt") {
             None => None,
             Some(Value::String(s)) => Some(
-                hybrid_nbt::snbt::parse_compound(s).map_err(|e| format!("bad nbt {s}: {e:?}"))?,
+                hybrid_nbt::snbt::parse_compound(s)
+                    .map_err(|e| format!("bad nbt {s}: {e:?}"))?,
             ),
             Some(other) => return Err(format!("bad nbt {other}")),
         };
@@ -175,7 +177,7 @@ impl BlockPredicate {
             && self
                 .blocks
                 .as_ref()
-                .is_none_or(|b| b.contains("minecraft:block", state.block().name(), world))
+                .is_none_or(|b| b.contains(names::registry::BLOCK, state.block().name(), world))
             && self.state.as_ref().is_none_or(|s| s.matches(state))
     }
 
@@ -191,7 +193,9 @@ impl BlockPredicate {
     ) -> bool {
         self.matches_state_only(state, world)
             && self.nbt.as_ref().is_none_or(|expected| {
-                nbt.is_some_and(|actual| hybrid_item::item_nbt::compare_compounds(expected, actual))
+                nbt.is_some_and(|actual| {
+                    hybrid_item::item_nbt::compare_compounds(expected, actual)
+                })
             })
             && self.components.as_ref().is_none_or(|p| {
                 components.is_some_and(|c| p.test(game_data, &component_carrier(c), world))
@@ -224,7 +228,7 @@ impl BlockPredicate {
 /// A stack whose effective components are exactly `components` (every default of the
 /// carrier item removed), so item predicates test a block entity's `collectComponents`.
 fn component_carrier(components: &[(u16, Box<[u8]>)]) -> ItemStack {
-    let item = registry::ITEM.id("minecraft:stone").unwrap_or(1);
+    let item = registry::ITEM.id(names::item::STONE).unwrap_or(1);
     let mut stack = ItemStack::new(item, 1);
     let types = u16::try_from(registry::DATA_COMPONENT_TYPE.len()).unwrap_or(u16::MAX);
     for t in 0..types {
@@ -261,10 +265,10 @@ impl FluidPredicate {
         let info = fluid.info();
         let name = registry::FLUID
             .name(info.fluid)
-            .unwrap_or("minecraft:empty");
+            .unwrap_or(names::fluid::EMPTY);
         self.fluids
             .as_ref()
-            .is_none_or(|f| f.contains("minecraft:fluid", name, world))
+            .is_none_or(|f| f.contains(names::registry::FLUID, name, world))
             && self.state.as_ref().is_none_or(|s| {
                 // 26.4 `FlowingFluid.SOURCE` and `LEVEL` (8 for sources) of every fluid but
                 // the empty one.
@@ -374,7 +378,7 @@ impl LocationPredicate {
             let inside = loaded
                 && world
                     .biome(pos)
-                    .is_some_and(|b| biomes.contains("minecraft:worldgen/biome", &b, world));
+                    .is_some_and(|b| biomes.contains(names::registry::WORLDGEN_BIOME, &b, world));
             if !inside {
                 return false;
             }

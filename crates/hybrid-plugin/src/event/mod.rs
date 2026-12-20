@@ -27,6 +27,9 @@ use std::marker::PhantomData;
 
 use hybrid_abi::{self as abi, EventHeader};
 
+mod chat;
+#[rustfmt::skip]
+pub mod action;
 #[rustfmt::skip]
 mod kinds;
 #[rustfmt::skip]
@@ -34,6 +37,7 @@ mod kinds_world;
 #[rustfmt::skip]
 mod records;
 
+pub use chat::{ChatRender, ChatRenderFn};
 pub use kinds::*;
 pub use kinds_world::*;
 pub use records::*;
@@ -44,6 +48,12 @@ pub trait EventKind: 'static {
     const KIND: u32;
     /// The view handlers get.
     type Event<'a>: Event<'a>;
+
+    /// Whether a handler of this kind gets an event of [`Self::KIND`]: the kinds of
+    /// [`action`] take only the events of their action.
+    fn accepts(_event: &Self::Event<'_>) -> bool {
+        true
+    }
 }
 
 /// The typed view of an event record during its handler.

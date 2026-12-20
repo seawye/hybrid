@@ -12,7 +12,7 @@
 //!         .requires("myplugin.heal")
 //!         .then(Command::argument("target", ArgType::Player).executes(|_, ctx, inv| {
 //!             for player in inv.players("target") {
-//!                 ctx.entity(player).set(prop::HEALTH, &Value::float(20.0))?;
+//!                 ctx.entity(player).set_health(20.0)?;
 //!             }
 //!             Ok(1)
 //!         })),
@@ -107,6 +107,56 @@ pub enum ArgType {
     Time,
     /// A UUID.
     Uuid,
+    /// A loaded world by its dimension id ([`Invocation::world_arg`]). Needs a host with
+    /// commands 1.8, as all types below.
+    World,
+    /// A position whose whole numbers stay on the block corner ([`Invocation::vec3`]).
+    FinePosition,
+    /// An existing entry of a registry the client knows, e.g. `minecraft:enchantment`
+    /// ([`Invocation::string`]: the entry's id).
+    Resource(&'static str),
+    /// A key of any registry, not checked against its entries ([`Invocation::string`]).
+    ResourceKey(&'static str),
+    /// A named chat colour ([`Invocation::int`]: 0 black ..= 15 white).
+    NamedColor,
+    /// A colour as six hex digits ([`Invocation::int`]: `0xRRGGBB`).
+    HexColor,
+    /// An item predicate as typed ([`Invocation::string`]).
+    ItemPredicate,
+    /// A block predicate as typed ([`Invocation::string`]).
+    BlockPredicate,
+    /// An integer range like `1..5` ([`Invocation::range`]).
+    IntegerRange,
+    /// A number range like `0.5..2` ([`Invocation::range`]).
+    DoubleRange,
+    /// The rest of the input as a chat message signed by the client ([`Invocation::string`]:
+    /// a JSON text component, selectors resolved).
+    SignedMessage,
+    /// A scoreboard display slot ([`Invocation::int`]: its protocol id).
+    ScoreboardDisplaySlot,
+    /// An objective criterion ([`Invocation::string`]).
+    ObjectiveCriteria,
+    /// A yaw in degrees, `~` relative to the sender ([`Invocation::float`]).
+    Angle,
+    /// Axes like `xz` ([`Invocation::int`]: bits 1 `x`, 2 `y`, 4 `z`).
+    Axes,
+    /// A block column `x z` ([`Invocation::block_pos`], `y` 0).
+    ColumnBlockPos,
+    /// A column position `x z` ([`Invocation::vec3`], `y` 0).
+    ColumnFinePosition,
+    /// Player profiles: selected players or a name ([`Invocation::entities`]: their UUIDs).
+    PlayerProfiles,
+    /// A structure mirror ([`Invocation::int`]: 0 `none`, 1 `left_right`, 2 `front_back`).
+    TemplateMirror,
+    /// A structure rotation ([`Invocation::int`]: 0 `none`, 1 `clockwise_90`, 2 `180`, 3
+    /// `counterclockwise_90`).
+    TemplateRotation,
+    /// A heightmap type ([`Invocation::string`]).
+    Heightmap,
+    /// An entity anchor ([`Invocation::int`]: 0 `feet`, 1 `eyes`).
+    EntityAnchor,
+    /// A text style as typed ([`Invocation::string`]).
+    Style,
 }
 
 impl ArgType {
@@ -135,6 +185,29 @@ impl ArgType {
             ArgType::GameMode => (arg::GAME_MODE, None, None),
             ArgType::Time => (arg::TIME, None, None),
             ArgType::Uuid => (arg::UUID, None, None),
+            ArgType::World => (arg::WORLD, None, None),
+            ArgType::FinePosition => (arg::FINE_POSITION, None, None),
+            ArgType::Resource(_) => (arg::RESOURCE, None, None),
+            ArgType::ResourceKey(_) => (arg::RESOURCE_KEY, None, None),
+            ArgType::NamedColor => (arg::NAMED_COLOR, None, None),
+            ArgType::HexColor => (arg::HEX_COLOR, None, None),
+            ArgType::ItemPredicate => (arg::ITEM_PREDICATE, None, None),
+            ArgType::BlockPredicate => (arg::BLOCK_PREDICATE, None, None),
+            ArgType::IntegerRange => (arg::INTEGER_RANGE, None, None),
+            ArgType::DoubleRange => (arg::DOUBLE_RANGE, None, None),
+            ArgType::SignedMessage => (arg::SIGNED_MESSAGE, None, None),
+            ArgType::ScoreboardDisplaySlot => (arg::SCOREBOARD_DISPLAY_SLOT, None, None),
+            ArgType::ObjectiveCriteria => (arg::OBJECTIVE_CRITERIA, None, None),
+            ArgType::Angle => (arg::ANGLE, None, None),
+            ArgType::Axes => (arg::AXES, None, None),
+            ArgType::ColumnBlockPos => (arg::COLUMN_BLOCK_POS, None, None),
+            ArgType::ColumnFinePosition => (arg::COLUMN_FINE_POSITION, None, None),
+            ArgType::PlayerProfiles => (arg::PLAYER_PROFILES, None, None),
+            ArgType::TemplateMirror => (arg::TEMPLATE_MIRROR, None, None),
+            ArgType::TemplateRotation => (arg::TEMPLATE_ROTATION, None, None),
+            ArgType::Heightmap => (arg::HEIGHTMAP, None, None),
+            ArgType::EntityAnchor => (arg::ENTITY_ANCHOR, None, None),
+            ArgType::Style => (arg::STYLE, None, None),
         }
     }
 }
@@ -253,6 +326,7 @@ struct Tree<P: 'static, M: Mode<P>> {
 /// Registers a tree.
 pub(crate) fn register<P: Send + 'static, M: Mode<P>>(command: Command<P, M>) -> Result<()> {
     let mut names: Vec<(String, Option<String>)> = Vec::new();
+    let mut registries: Vec<abi::Str> = Vec::new();
     let mut nodes = Vec::new();
     let mut tree = Tree::<P, M> {
         execs: Vec::new(),
@@ -263,7 +337,13 @@ pub(crate) fn register<P: Send + 'static, M: Mode<P>>(command: Command<P, M>) ->
         let index = u32::try_from(nodes.len()).map_err(|_| Error::msg("command tree too large"))?;
         let (kind, name, ty) = match c.kind {
             Kind::Literal(name) => (node::LITERAL, name, (arg::BOOL, None, None)),
-            Kind::Argument(name, ty) => (node::ARGUMENT, name, ty.encode()),
+            Kind::Argument(name, ty) => {
+                if let ArgType::Resource(r) | ArgType::ResourceKey(r) = ty {
+                    registries.resize(nodes.len(), abi::Str::EMPTY);
+                    registries.push(abi::Str::new(r));
+                }
+                (node::ARGUMENT, name, ty.encode())
+            }
         };
         let executes = c.executes.map_or(0, |f| {
             tree.execs.push(f);
@@ -305,6 +385,7 @@ pub(crate) fn register<P: Send + 'static, M: Mode<P>>(command: Command<P, M>) ->
         suggest: Some(suggest::<P, M>),
         user: user.user(),
         flags: 0,
+        registries: abi::Items::new(&registries),
     };
     user.settle(raw::commands::add(&spec))
 }
@@ -368,7 +449,8 @@ unsafe extern "C" fn suggest<P: Send + 'static, M: Mode<P>>(
             if size < std::mem::offset_of!(cmd::SuggestRequest, has_rotation) {
                 return status::INVALID_ARGUMENT;
             }
-            let rotation = (size >= size_of::<cmd::SuggestRequest>() && (*raw).has_rotation != 0)
+            let rotation = (size >= std::mem::offset_of!(cmd::SuggestRequest, start)
+                && (*raw).has_rotation != 0)
                 .then(|| ((*raw).yaw, (*raw).pitch));
             (
                 usize::try_from((*raw).provider).unwrap_or(0),
@@ -501,9 +583,26 @@ macro_rules! args_api {
                 self.find(name).map(|a| a.pos)
             }
 
-            /// A `Vec3` argument, or a `Rotation` as (yaw, pitch, 0).
+            /// A `Vec3`, `FinePosition` or `ColumnFinePosition` argument, or a `Rotation` as
+            /// (yaw, pitch, 0).
             pub fn vec3(&self, name: &str) -> Option<Vec3> {
                 self.find(name).map(|a| a.vec)
+            }
+
+            /// The world of a `World` argument.
+            pub fn world_arg(&self, name: &str) -> Option<WorldHandle> {
+                self.find(name).filter(|a| a.kind == arg::WORLD).map(|a| {
+                    let bits = a.integer.cast_unsigned();
+                    WorldHandle {
+                        index: bits as u32,
+                        generation: (bits >> 32) as u32,
+                    }
+                })
+            }
+
+            /// The bounds of an `IntegerRange` or `DoubleRange` argument; infinite when open.
+            pub fn range(&self, name: &str) -> Option<(f64, f64)> {
+                self.find(name).map(|a| (a.vec.x, a.vec.y))
             }
 
             /// Who runs the command.

@@ -5,6 +5,7 @@
 //! stack's patch or the item's default component) and shows
 //! the totem animation (entity event 35).
 
+use hybrid_data::names;
 use hybrid_protocol::codec::Reader;
 use hybrid_protocol::packets::play::clientbound::EntityEvent;
 use hybrid_world::entity::EntityId;
@@ -23,7 +24,8 @@ pub fn death_protection(
     if stack.is_empty() {
         return None;
     }
-    let id = hybrid_data::registry::DATA_COMPONENT_TYPE.id("minecraft:death_protection")?;
+    let id = hybrid_data::registry::DATA_COMPONENT_TYPE
+        .id(names::data_component_type::DEATH_PROTECTION)?;
     if let Some(p) = stack.patch() {
         if let Some(v) = p.get(id) {
             return Some(decode_effects(data, v));

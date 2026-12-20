@@ -1,9 +1,9 @@
+pub(crate) use skull::Skull;
 use hybrid_base::Vec3;
 use hybrid_world::entity::EntityId;
-pub(crate) use skull::Skull;
 
 /// The kind state.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, hybrid_macros::CutTracked)]
 pub struct State {
     /// `DATA_ID_INV`: ticks of the charge-up left.
     pub invulnerable_ticks: i32,
@@ -44,7 +44,7 @@ pub(crate) mod skull {
     use hybrid_world::entity::EntityId;
 
     /// The kind data of a `wither_skull` (`WitherSkull`).
-    #[derive(Clone, Debug, Default, PartialEq)]
+    #[derive(Clone, Debug, Default, PartialEq, hybrid_macros::CutTracked)]
     pub struct Skull {
         /// The shooter (`Projectile.owner`).
         pub owner: Option<EntityId>,

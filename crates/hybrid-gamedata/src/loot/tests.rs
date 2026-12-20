@@ -695,6 +695,115 @@ fn named_and_inline_predicates_modifiers_and_tables() {
     assert_eq!(summary(&out), vec![("minecraft:stone", 5)]);
 }
 
+/// `set_contents` and `modify_contents` of a bundle fail as Vanilla's `ArithmeticException`
+/// once the weight's fraction overflows: the bundle keeps its contents, a table drops nothing.
+#[test]
+fn bundle_contents_overflow_fails_without_changes() {
+    let parse = |t: &str| serde_json::from_str::<Value>(t).expect("json");
+    let stones = |sizes: &[(&str, i32)]| {
+        sizes
+            .iter()
+            .map(|(item, n)| {
+                format!(
+                    r#"{{"type": "minecraft:item", "name": "minecraft:{item}", "modifier": [
+                        {{"type": "minecraft:set_components",
+                          "components": {{"minecraft:max_stack_size": {n}}}}}]}}"#
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let set = |sizes: &[(&str, i32)]| {
+        parse(&format!(
+            r#"{{"type": "minecraft:set_contents", "component": "minecraft:bundle_contents",
+                "entries": [{}]}}"#,
+            stones(sizes)
+        ))
+    };
+    let tables = LootTables::empty();
+    let ctx = LootContext::empty();
+    let mut rng = XoroshiroRandom::new(1);
+    let mut bundle = ItemStack::new(
+        hybrid_data::registry::ITEM
+            .id("minecraft:bundle")
+            .expect("bundle"),
+        1,
+    );
+    tables
+        .modify(
+            None,
+            None,
+            Some(&set(&[
+                ("dirt", 61),
+                ("stone", 59),
+                ("stone", 53),
+                ("stone", 47),
+                ("stone", 43),
+            ])),
+            &mut bundle,
+            &ctx,
+            &mut rng,
+        )
+        .expect("five fit");
+    let before = bundle.clone();
+    assert_eq!(
+        hybrid_item::bundle::items(&before).map(|i| i.len()),
+        Some(5)
+    );
+    let six = set(&[
+        ("stone", 61),
+        ("stone", 59),
+        ("stone", 53),
+        ("stone", 47),
+        ("stone", 43),
+        ("stone", 41),
+    ]);
+    assert_eq!(
+        tables.modify(None, None, Some(&six), &mut bundle, &ctx, &mut rng),
+        Err(CONTENTS_OVERFLOW.to_owned())
+    );
+    assert_eq!(bundle, before);
+    // `modify_contents` rebuilds through the same insert: with a stone of 61 added, a dirt
+    // of 41 for the one of 61 overflows.
+    let mut stone = ItemStack::new(items::STONE.0, 1);
+    tables
+        .modify(
+            None,
+            None,
+            Some(&set(&[("stone", 61)])),
+            &mut stone,
+            &ctx,
+            &mut rng,
+        )
+        .expect("stone");
+    let mut items = hybrid_item::bundle::items(&before).expect("bundle");
+    items.extend(hybrid_item::bundle::items(&stone).into_iter().flatten());
+    hybrid_item::bundle::set_items(&mut bundle, &items);
+    let before = bundle.clone();
+    let modify = parse(
+        r#"{"type": "minecraft:modify_contents", "component": "minecraft:bundle_contents",
+            "modifier": {"type": "minecraft:filtered", "item_filter": {"items": "minecraft:dirt"},
+                         "on_pass": {"type": "minecraft:set_components",
+                                     "components": {"minecraft:max_stack_size": 41}}}}"#,
+    );
+    assert_eq!(
+        tables.modify(None, None, Some(&modify), &mut bundle, &ctx, &mut rng),
+        Err(CONTENTS_OVERFLOW.to_owned())
+    );
+    assert_eq!(bundle, before);
+    let table = parse(&format!(
+        r#"{{"pools": [{{"rolls": 1, "entries": [{{"type": "minecraft:item",
+            "name": "minecraft:bundle", "modifier": [{six}]}}]}}]}}"#
+    ));
+    let mut out = vec![ItemStack::new(items::STONE.0, 1)];
+    assert!(
+        tables
+            .roll_inline(None, &table, &ctx, &mut rng, &mut out)
+            .is_err()
+    );
+    assert_eq!(summary(&out), vec![("minecraft:stone", 1)]);
+}
+
 /// The filter of the enchanted villager trades: `[{}]` is "any enchantment".
 #[test]
 fn filtered_any_enchantment() {
@@ -762,4 +871,176 @@ fn json_numbers_keep_long_precision() {
     // `CompoundTag.CODEC` converts JSON like `JsonOps.convertTo`: the smallest type.
     assert_eq!(c.get("small"), Some(&hybrid_nbt::Tag::Byte(7)));
     assert!(stack.component(ids::REPAIR_COST).is_some());
+}
+
+#[test]
+fn predicates_that_read_only_scores() {
+    let parse = |t: &str| serde_json::from_str::<Value>(t).expect("json");
+    let named = |id: &str, json: &str| (id.to_owned(), Ok(parse(json)));
+    let tables = LootTables::from_files(
+        Vec::new(),
+        vec![
+            named(
+                "test:lowest",
+                r#"{"type": "minecraft:entity_scores", "entity": "this", "scores": {"f":
+                    {"max": {"type": "minecraft:score", "target": {"type": "minecraft:fixed",
+                    "name": "min"}, "score": "f"}}}}"#,
+            ),
+            named(
+                "test:both",
+                r#"{"type": "minecraft:all_of", "terms": ["test:lowest",
+                    {"type": "minecraft:inverted", "term": "test:lowest"}]}"#,
+            ),
+            named(
+                "test:chance",
+                r#"{"type": "minecraft:random_chance", "chance": 0.5}"#,
+            ),
+            named(
+                "test:mixed",
+                r#"{"type": "minecraft:any_of", "terms": ["test:lowest", "test:chance"]}"#,
+            ),
+            named(
+                "test:killer",
+                r#"{"type": "minecraft:entity_scores", "entity": "attacker", "scores": {"f": 1}}"#,
+            ),
+            named(
+                "test:place",
+                r#"{"type": "minecraft:entity_properties", "entity": "this",
+                    "predicate": {"distance": {"absolute": {"min": 1.4}}}}"#,
+            ),
+        ],
+        Vec::new(),
+    );
+    for (id, only) in [
+        ("test:lowest", true),
+        ("test:both", true),
+        ("test:chance", false),
+        ("test:mixed", false),
+        ("test:killer", false),
+        ("test:place", false),
+        ("test:unknown", false),
+    ] {
+        assert_eq!(tables.reads_only_scores(id), only, "{id}");
+    }
+}
+
+#[test]
+fn score_checks_test_like_the_predicate() {
+    // Every predicate that [`LootTables::score_checks`] takes gives the same answer through
+    // the checks as through the full test, for scores of `this` and of the fixed holders
+    // missing, below, at and above the bounds.
+    let parse = |t: &str| serde_json::from_str::<Value>(t).expect("json");
+    let named = |id: &str, json: &str| (id.to_owned(), Ok(parse(json)));
+    let fixed = |name: &str, objective: &str| {
+        format!(
+            r#"{{"type": "minecraft:score", "target": {{"type": "minecraft:fixed", "name": "{name}"}}, "score": "{objective}"}}"#
+        )
+    };
+    let tables = LootTables::from_files(
+        Vec::new(),
+        vec![
+            named(
+                "test:lowest",
+                &format!(
+                    r#"{{"type": "minecraft:entity_scores", "entity": "this", "scores": {{"f": {{"max": {}}}}}}}"#,
+                    fixed("min", "f")
+                ),
+            ),
+            named(
+                "test:parent",
+                &format!(
+                    r#"{{"type": "minecraft:entity_scores", "entity": "this", "scores": {{"i": {}}}}}"#,
+                    fixed("cur", "p")
+                ),
+            ),
+            named(
+                "test:both",
+                &format!(
+                    r#"{{"type": "minecraft:entity_scores", "entity": "this", "scores": {{"f": {{"min": -2, "max": {}}}, "i": 3}}}}"#,
+                    fixed("min", "f")
+                ),
+            ),
+            named(
+                "test:range",
+                r#"{"type": "minecraft:entity_scores", "entity": "this", "scores": {"f": {"min": 0, "max": 5}}}"#,
+            ),
+            named(
+                "test:any",
+                r#"{"type": "minecraft:entity_scores", "entity": "this", "scores": {"f": {}}}"#,
+            ),
+            named(
+                "test:own",
+                r#"{"type": "minecraft:entity_scores", "entity": "this", "scores": {"f": {"max":
+                    {"type": "minecraft:score", "target": "this", "score": "i"}}}}"#,
+            ),
+            named(
+                "test:killer",
+                r#"{"type": "minecraft:entity_scores", "entity": "attacker", "scores": {"f": 1}}"#,
+            ),
+        ],
+        Vec::new(),
+    );
+    for id in ["test:own", "test:killer", "test:unknown"] {
+        let ctx = LootContext::empty();
+        let mut rng = XoroshiroRandom::new(1);
+        assert!(
+            tables.score_checks(None, id, &ctx, &mut rng).is_none(),
+            "{id}"
+        );
+    }
+    let mut ids =
+        hybrid_base::slot_map::SlotMap::<hybrid_world::entity::EntityId, ()>::default();
+    let this = ids.insert(());
+    let values = [None, Some(-3), Some(0), Some(3), Some(7)];
+    let mut tested = 0;
+    for id in [
+        "test:lowest",
+        "test:parent",
+        "test:both",
+        "test:range",
+        "test:any",
+    ] {
+        let mut cases = Vec::new();
+        for f in values {
+            for i in values {
+                for min in values {
+                    for cur in values {
+                        cases.push((f, i, min, cur));
+                    }
+                }
+            }
+        }
+        for (f, i, min, cur) in cases {
+            let score = |_: hybrid_world::entity::EntityId, objective: &str| match objective {
+                "f" => f,
+                "i" => i,
+                _ => None,
+            };
+            let named_score = |holder: &str, _: &str| match holder {
+                "min" => min,
+                "cur" => cur,
+                _ => None,
+            };
+            let ctx = LootContext {
+                this_entity: Some(this),
+                score: Some(&score),
+                named_score: Some(&named_score),
+                ..LootContext::empty()
+            };
+            let mut rng = XoroshiroRandom::new(1);
+            let full = tables
+                .test_predicate(None, Some(id), None, &ctx, &mut rng)
+                .expect("known predicate");
+            let checks = tables
+                .score_checks(None, id, &ctx, &mut rng)
+                .unwrap_or_else(|| panic!("{id}: a score check"));
+            assert_eq!(
+                checks.test(|o| score(this, o)),
+                full,
+                "{id} {f:?} {i:?} {min:?} {cur:?}"
+            );
+            tested += 1;
+        }
+    }
+    assert_eq!(tested, 5 * 625);
 }

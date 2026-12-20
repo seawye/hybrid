@@ -195,6 +195,9 @@ struct Collected {
     /// The memory the server holds itself in KiB, every second ([`cgroup_held_kib`], else
     /// `RssAnon` + `RssShmem`).
     owned: Vec<(f64, u64)>,
+    /// The most file pages the server mapped that its cgroup pays for (`file_mapped`, KiB):
+    /// mostly its own program, read back after it paged it out.
+    mapped_max_kib: u64,
     /// The overworld's view distance after each change memory pressure made (server log).
     view_distances: Vec<(f64, u8)>,
     /// CPU time in clock ticks per thread group ([`THREAD_GROUPS`]), every second.
@@ -212,20 +215,27 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
     let (bin_dir, base) = if let Some(dir) = &o.prebuilt {
         (dir.clone(), dir.join("loadtest-weak"))
     } else {
-        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
         let mut build = vec!["build", "--locked", "--profile", o.profile, "-p", "loadbot"];
         if o.binary.is_none() {
             // The allocator of the release builds: the memory figures and the memory gate
             // are those of the server users run.
-            build.extend(["-p", "hybrid", "--features", "hybrid/release-allocator"]);
+            build.extend([
+                "-p",
+                "hybrid",
+                "--features",
+                "hybrid/release-allocator",
+            ]);
         }
-        crate::devenv::run(Command::new(&cargo).current_dir(root).args(&build))?;
+        crate::devenv::run(crate::devenv::cargo(root).args(&build))?;
         (
             crate::target_dir(root).join(o.profile),
             crate::target_dir(root).join("loadtest-weak"),
         )
     };
-    let server_bin = o.binary.clone().unwrap_or_else(|| bin_dir.join("hybrid"));
+    let server_bin = o
+        .binary
+        .clone()
+        .unwrap_or_else(|| bin_dir.join("hybrid"));
     let server_bin =
         std::fs::canonicalize(&server_bin).map_err(|e| format!("{}: {e}", server_bin.display()))?;
     let loadbot = bin_dir.join("loadbot");
@@ -299,7 +309,10 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
         start,
     };
     let result = run.measure(&o, &dir, &loadbot, &bot_cpus);
-    let cgroup = run.pid.map_or(Value::Null, cgroup_memory);
+    let mapped_max_kib = run.data.lock().map_or(0, |d| d.mapped_max_kib);
+    let cgroup = run
+        .pid
+        .map_or(Value::Null, |pid| cgroup_memory(pid, mapped_max_kib));
     run.stop();
     let mut result = result?;
     result["commit"] = json!(commit);
@@ -399,7 +412,8 @@ fn limited(cpu: u32, memory_mib: u64) -> (Command, &'static str) {
         return (cmd, "systemd scope: CPUQuota 100 %, MemoryMax, pinned");
     }
     // The helper starts the scope as the calling user.
-    if works(Command::new("sudo").args(["-n", "hybrid-limited", &cpu.to_string(), "64", "true"])) {
+    if works(Command::new("sudo").args(["-n", "hybrid-limited", &cpu.to_string(), "64", "true"]))
+    {
         let mut cmd = Command::new("sudo");
         cmd.args([
             "-n",
@@ -415,7 +429,7 @@ fn limited(cpu: u32, memory_mib: u64) -> (Command, &'static str) {
 }
 
 /// Memory accounting of the server's cgroup, if it has its own (`memory.peak`, OOM kills).
-fn cgroup_memory(pid: u32) -> Value {
+fn cgroup_memory(pid: u32, mapped_max_kib: u64) -> Value {
     let Ok(cgroup) = std::fs::read_to_string(format!("/proc/{pid}/cgroup")) else {
         return Value::Null;
     };
@@ -434,11 +448,30 @@ fn cgroup_memory(pid: u32) -> Value {
             .find_map(|l| l.strip_prefix("oom_kill "))
             .and_then(|v| v.trim().parse::<u64>().ok())
     });
+    let stat = read("memory.stat").unwrap_or_default();
+    let program_mib = round(Some(mapped_max_kib as f64 / 1024.0));
+    let refaults = stat_value(&stat, "workingset_refault_file");
+    let major_faults = stat_value(&stat, "pgmajfault");
+    let max = read("memory.max").map(|v| v.trim().to_owned());
+    // A memory limit pays for the program pages the server read itself: when they do not fit
+    // next to what it holds, the system reads them again all the time and ticks stall.
+    if max.as_deref().is_some_and(|m| m != "max") {
+        println!(
+            "== cgroup: program and other mapped file pages up to {} MiB in the limit, {} file \
+             refaults, {} major faults",
+            show(&program_mib),
+            refaults.map_or("-".to_owned(), |v| v.to_string()),
+            major_faults.map_or("-".to_owned(), |v| v.to_string()),
+        );
+    }
     json!({
         "path": path,
         "memory_peak_mib": round(mib("memory.peak")),
-        "memory_max": read("memory.max").map(|v| v.trim().to_owned()),
+        "memory_max": max,
         "oom_kills": oom,
+        "mapped_file_max_mib": program_mib,
+        "file_refaults": refaults,
+        "major_faults": major_faults,
     })
 }
 
@@ -446,20 +479,27 @@ fn cgroup_memory(pid: u32) -> Value {
 /// file pages the system can drop, exactly (the process's `RssAnon` is a per-CPU estimate
 /// that reads tens of MiB too high on hosts with many CPUs). `None` outside a cgroup v2.
 fn cgroup_held_kib(pid: u32) -> Option<u64> {
+    let stat = cgroup_stat(pid)?;
+    Some((stat_value(&stat, "anon")? + stat_value(&stat, "shmem").unwrap_or(0)) >> 10)
+}
+
+/// The `memory.stat` of the process's cgroup (v2).
+fn cgroup_stat(pid: u32) -> Option<String> {
     let cgroup = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
     let path = cgroup.lines().find_map(|l| l.strip_prefix("0::"))?;
-    let stat = std::fs::read_to_string(
+    std::fs::read_to_string(
         Path::new("/sys/fs/cgroup")
             .join(path.trim_start_matches('/'))
             .join("memory.stat"),
     )
-    .ok()?;
-    let value = |key: &str| {
-        stat.lines()
-            .find_map(|l| l.strip_prefix(key)?.strip_prefix(' '))
-            .and_then(|v| v.trim().parse::<u64>().ok())
-    };
-    Some((value("anon")? + value("shmem").unwrap_or(0)) >> 10)
+    .ok()
+}
+
+/// One counter of a `memory.stat`.
+fn stat_value(stat: &str, key: &str) -> Option<u64> {
+    stat.lines()
+        .find_map(|l| l.strip_prefix(key)?.strip_prefix(' '))
+        .and_then(|v| v.trim().parse::<u64>().ok())
 }
 
 /// Logs the server's output and notes when it is ready.
@@ -1019,6 +1059,7 @@ fn sample(pid: u32, tick_log: &Path, start: Instant, data: &Mutex<Collected>) {
         };
         let rss = kib("VmRSS:");
         let owned = cgroup_held_kib(pid).unwrap_or_else(|| kib("RssAnon:") + kib("RssShmem:"));
+        let mapped = cgroup_stat(pid).and_then(|s| stat_value(&s, "file_mapped"));
         let cpu = std::fs::read_to_string(format!("/proc/{pid}/stat")).map_or(0, |s| stat_cpu(&s));
         let mut new = String::new();
         if let Ok(mut f) = std::fs::File::open(tick_log)
@@ -1051,6 +1092,7 @@ fn sample(pid: u32, tick_log: &Path, start: Instant, data: &Mutex<Collected>) {
         if let Ok(mut d) = data.lock() {
             d.stats.push((t, rss, cpu));
             d.owned.push((t, owned));
+            d.mapped_max_kib = d.mapped_max_kib.max(mapped.unwrap_or(0) >> 10);
             d.threads.push((t, groups));
             d.ticks.extend(lines.into_iter().map(|ms| (t, ms)));
         }

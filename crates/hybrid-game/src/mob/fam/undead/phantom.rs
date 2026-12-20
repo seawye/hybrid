@@ -12,6 +12,7 @@
 use hybrid_base::random::{LegacyRandom, RandomSource};
 use hybrid_base::{BlockPos, Vec3};
 use hybrid_chunk::HeightmapKind;
+use hybrid_data::names;
 use hybrid_nbt::{Compound, Tag};
 use hybrid_world::entity::{Dimensions, EntityId};
 
@@ -71,15 +72,15 @@ pub fn set_size(m: &mut MobData, size: i32) {
 // --- Properties -------------------------------------------------------------------------
 
 pub fn ambient_sound(_m: &MobData) -> Option<&'static str> {
-    Some("minecraft:entity.phantom.ambient")
+    Some(names::sound_event::ENTITY_PHANTOM_AMBIENT)
 }
 
 pub fn hurt_sound(_data: Option<&hybrid_gamedata::GameData>, _m: &MobData) -> &'static str {
-    "minecraft:entity.phantom.hurt"
+    names::sound_event::ENTITY_PHANTOM_HURT
 }
 
 pub fn death_sound(_data: Option<&hybrid_gamedata::GameData>, _m: &MobData) -> &'static str {
-    "minecraft:entity.phantom.death"
+    names::sound_event::ENTITY_PHANTOM_DEATH
 }
 
 pub fn experience_reward(m: &mut MobData) -> i32 {
@@ -508,7 +509,7 @@ pub fn goal_tick(t: &mut Tick<'_, '_>, g: &mut Goal) {
                     let secs = 8 + t.mob().random.next_int_bounded(4);
                     *next_sweep = goals::reduced(secs * 20);
                     let pitch = 0.95 + t.mob().random.next_float() * 0.1;
-                    sound(t, "minecraft:entity.phantom.swoop", 10.0, pitch);
+                    sound(t, names::sound_event::ENTITY_PHANTOM_SWOOP, 10.0, pitch);
                 }
             }
         }

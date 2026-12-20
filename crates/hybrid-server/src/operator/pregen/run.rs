@@ -33,6 +33,20 @@ const LOOKAHEAD: usize = 2048;
 /// the chunks of the ring before must still be loaded when the next ring needs them.
 const RING_SHARE: f64 = 0.8;
 
+/// How much longer than the order needs to come back to a chunk's neighbours a chunk it
+/// released stays loaded ([`Chunks::set_pregen_hold`]).
+///
+/// [`Chunks::set_pregen_hold`]: hybrid_world::chunks::Chunks::set_pregen_hold
+const HOLD_MARGIN: f64 = 2.0;
+
+/// The pace of the run: chunks done per second, measured over a second at least.
+#[derive(Debug)]
+struct Pace {
+    /// Chunks done when the measurement started.
+    from: u64,
+    since: Instant,
+}
+
 /// The ring of the spiral `next` is in while the run still measures whether the spiral goes on.
 #[derive(Debug)]
 struct Ring {
@@ -81,8 +95,11 @@ pub(crate) struct Run {
     looking: usize,
     /// Chunks to generate, waiting for a ticket: position, chunk.
     queue: VecDeque<(u64, ChunkPos)>,
-    /// The chunks with a ticket: position, chunk, ticket.
-    admitted: Vec<(u64, ChunkPos, TicketId)>,
+    /// The chunks with a ticket: their position and ticket.
+    admitted: FxHashMap<ChunkPos, (u64, TicketId)>,
+    /// Whether the last tick let the run give tickets ([`admit`]); between ticks it follows.
+    room: bool,
+    pace: Pace,
 }
 
 impl std::fmt::Debug for Run {
@@ -99,6 +116,7 @@ impl std::fmt::Debug for Run {
 
 impl Run {
     pub(super) fn new(job: Arc<Job>, next: u64, order: Order, open: bool) -> Run {
+        let done = job.done.load(Ordering::Relaxed);
         Run {
             job,
             next,
@@ -109,7 +127,12 @@ impl Run {
             batches: FxHashMap::default(),
             looking: 0,
             queue: VecDeque::new(),
-            admitted: Vec::new(),
+            admitted: FxHashMap::default(),
+            room: false,
+            pace: Pace {
+                from: done,
+                since: hybrid_platform::time::now(),
+            },
         }
     }
 
@@ -186,7 +209,8 @@ impl Run {
                     store, dimension, ..
                 } = world.chunks().capture_for_reader(pos)
             {
-                let (target, results) = CompletionTarget::channel();
+                // The answers wake the world, so its tickets follow between ticks.
+                let (target, results) = CompletionTarget::with_waker(world.chunks().inbox_waker());
                 self.store = Some(Lookups {
                     store,
                     dimension,
@@ -251,8 +275,43 @@ impl Run {
         );
     }
 
-    /// Gives the waiting chunks their tickets while fewer than `max_in_flight` have one.
-    fn give_tickets(&mut self, world: &mut ServerWorld) {
+    /// Once a second: how long the chunks the run releases stay loaded, [`HOLD_MARGIN`] times
+    /// the time the order needs at its pace to come back to their neighbours: the next ring of
+    /// the spiral, else the next tile. Without progress (paused, no room) the unload delay.
+    fn hold(&mut self, world: &mut ServerWorld) {
+        let elapsed = self.pace.since.elapsed();
+        if elapsed < Duration::from_secs(1) {
+            return;
+        }
+        // Chunks done, not `next`: that runs ahead by the lookahead first and stops at the end
+        // of the order while the chunks before it are still being generated.
+        let done = self.job.done.load(Ordering::Relaxed);
+        let chunks = done.saturating_sub(self.pace.from);
+        self.pace = Pace {
+            from: done,
+            since: hybrid_platform::time::now(),
+        };
+        let back = self
+            .ring
+            .as_ref()
+            .map_or(super::TILE_LEN, |ring| 8 * (ring.k + 1));
+        #[allow(
+            clippy::cast_precision_loss,
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "positions stay far below 2^52, the cast saturates"
+        )]
+        let ticks = (chunks > 0).then(|| {
+            let seconds = elapsed.as_secs_f64() * back as f64 / chunks as f64;
+            (seconds * HOLD_MARGIN * 20.0).ceil() as u64
+        });
+        world.chunks_mut().set_pregen_hold(ticks);
+    }
+
+    /// Gives the waiting chunks their tickets while fewer than `max_in_flight` have one;
+    /// whether it gave any.
+    fn give_tickets(&mut self, world: &mut ServerWorld) -> bool {
+        let mut gave = false;
         while self.admitted.len() < self.job.max_in_flight
             && let Some((index, pos)) = self.queue.pop_front()
         {
@@ -262,13 +321,66 @@ impl Run {
                 continue;
             }
             let ticket = world.chunks_mut().add_pregen_ticket(pos, FULL_LEVEL);
-            self.admitted.push((index, pos, ticket));
+            self.admitted.insert(pos, (index, ticket));
+            gave = true;
         }
+        gave
+    }
+
+    /// Whether `pos` is a chunk of the run with a ticket.
+    pub(crate) fn wants(&self, pos: ChunkPos) -> bool {
+        self.admitted.contains_key(&pos)
+    }
+
+    /// Takes the tickets of those of `chunks` that are full now.
+    fn release(&mut self, world: &mut ServerWorld, chunks: &[ChunkPos]) -> bool {
+        let mut released = false;
+        for &pos in chunks {
+            if world.chunks().is_full(pos)
+                && let Some((_, ticket)) = self.admitted.remove(&pos)
+            {
+                world.chunks_mut().remove_ticket(ticket);
+                self.job.done.fetch_add(1, Ordering::Relaxed);
+                released = true;
+            }
+        }
+        released
+    }
+
+    /// Gives up the chunks with a ticket that cannot become full: they or a chunk they need
+    /// were refused on load (an unreadable or inconsistent record, logged with the chunk). They
+    /// are left as they are on disk and count as done, so the run goes on instead of waiting
+    /// for them forever.
+    fn give_up_refused(&mut self, world: &mut ServerWorld) {
+        let refused: Vec<ChunkPos> = self
+            .admitted
+            .keys()
+            .copied()
+            .filter(|&pos| !world.chunks().is_full(pos) && world.chunks().blocked_by_refusal(pos))
+            .collect();
+        let Some(&first) = refused.first() else {
+            return;
+        };
+        for &pos in &refused {
+            if let Some((_, ticket)) = self.admitted.remove(&pos) {
+                world.chunks_mut().remove_ticket(ticket);
+            }
+        }
+        let count = refused.len() as u64;
+        self.job.done.fetch_add(count, Ordering::Relaxed);
+        self.job.failed.fetch_add(count, Ordering::Relaxed);
+        log::warn!(
+            "Pregeneration of {}: {count} chunks (first {}, {}) skipped, they or a chunk they \
+             need could not be loaded (see the error above); they stay as they are",
+            self.job.dimension,
+            first.x,
+            first.z
+        );
     }
 
     /// Every chunk of the order before this position is done.
     fn resume_at(&self) -> u64 {
-        let admitted = self.admitted.iter().map(|&(i, ..)| i);
+        let admitted = self.admitted.values().map(|&(i, _)| i);
         let queued = self.queue.iter().map(|&(i, _)| i);
         let looking = self
             .batches
@@ -315,15 +427,18 @@ pub(crate) fn admit(world: &mut ServerWorld, global: &Global) {
         .plugin_chunk_work
         .store(true, Ordering::Relaxed);
     if job.cancelled.load(Ordering::Relaxed) {
-        for (_, _, ticket) in run.admitted.drain(..) {
+        for (_, (_, ticket)) in run.admitted.drain() {
             world.chunks_mut().remove_ticket(ticket);
         }
+        world.chunks_mut().set_pregen_hold(None);
         finish(world.frame(), job, false);
         return;
     }
     job.measure_disk(|| world.data.dir().join("region"));
     run.apply_lookups();
-    if !job.paused.load(Ordering::Relaxed) && ticks_have_room(global) {
+    run.room = !job.paused.load(Ordering::Relaxed) && ticks_have_room(global);
+    run.hold(world);
+    if run.room {
         run.give_tickets(world);
         run.look_up(world);
     } else if let Some(ring) = &mut run.ring {
@@ -340,21 +455,47 @@ pub(crate) fn collect(world: &mut ServerWorld) {
         return;
     };
     let job = Arc::clone(&run.job);
-    let mut released = Vec::new();
-    run.admitted.retain(|&(_, pos, ticket)| {
-        let full = world.chunks().is_full(pos);
-        if full {
-            released.push(ticket);
-        }
-        !full
-    });
-    for ticket in released {
-        world.chunks_mut().remove_ticket(ticket);
-        job.done.fetch_add(1, Ordering::Relaxed);
+    let full: Vec<ChunkPos> = run
+        .admitted
+        .keys()
+        .copied()
+        .filter(|&pos| world.chunks().is_full(pos))
+        .collect();
+    run.release(world, &full);
+    run.give_up_refused(world);
+    end_or_keep(world, run, &job);
+}
+
+/// Between ticks, after the world's chunk runtime applied finished jobs: the chunks of
+/// `promoted` that went live lose their ticket, the answered lookups are applied and, while
+/// the last tick left room, the next chunks get their tickets at once instead of with the next
+/// tick, so the workers do not wait for it. Whether tickets changed (the caller applies them).
+pub(crate) fn between_ticks(world: &mut ServerWorld, promoted: &[ChunkPos]) -> bool {
+    let Some(mut run) = world.pregen.take() else {
+        return false;
+    };
+    let job = Arc::clone(&run.job);
+    if job.cancelled.load(Ordering::Relaxed) {
+        // The next tick ends it.
+        world.pregen = Some(run);
+        return false;
     }
+    let mut changed = run.release(world, promoted);
+    run.apply_lookups();
+    if run.room && !job.paused.load(Ordering::Relaxed) {
+        changed |= run.give_tickets(world);
+        run.look_up(world);
+    }
+    end_or_keep(world, run, &job);
+    changed
+}
+
+/// Ends the pregeneration when every chunk is done, else keeps the run.
+fn end_or_keep(world: &mut ServerWorld, run: Box<Run>, job: &Arc<Job>) {
     job.resume_at.store(run.resume_at(), Ordering::Relaxed);
     if run.finished() {
-        finish(world.frame(), job, true);
+        world.chunks_mut().set_pregen_hold(None);
+        finish(world.frame(), Arc::clone(job), true);
         return;
     }
     world.pregen = Some(run);

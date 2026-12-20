@@ -11,6 +11,7 @@ use hybrid_abi::entities::prop;
 use hybrid_abi::status;
 use hybrid_abi::{Str, Uuid, Value, Vec3, key, value_tag};
 use hybrid_base::{BlockPos, Vec3 as GameVec3};
+use hybrid_data::names;
 use hybrid_game::entities::Entities;
 use hybrid_game::mob::{
     self, Kind, MissileKind, MobData, PandaState,
@@ -170,7 +171,7 @@ pub(super) fn block_of(v: &Value) -> Result<Option<BlockPos>> {
 }
 
 /// The mob flag of a property.
-fn mob_flag(p: u32) -> Option<Flag> {
+pub(super) fn mob_flag(p: u32) -> Option<Flag> {
     Some(match p {
         prop::JUMPING => Flag::Jumping,
         prop::AGGRESSIVE => Flag::Aggressive,
@@ -243,7 +244,14 @@ fn read(w: &impl ReadWorld, entity: u128, p: u32) -> Result<Value> {
                 .is_some_and(|e| e.flags().contains(EntityFlags::POSE_FIXED)),
         ),
         prop::KILLER => match ents.player(id) {
-            Some(p) => uuid_of(ents, p.survival.last_hurt_by_player.map(|(k, _)| k)),
+            // `getLastHurtByPlayer`, also while that player is in another world.
+            Some(p) => match p.survival.last_hurt_by_player {
+                Some((Some(k), _)) => uuid_of(ents, Some(k)),
+                Some((None, _)) if p.survival.last_hurt_by_elsewhere.1.is_some() => {
+                    uuid(p.survival.last_hurt_by_player_uuid)
+                }
+                _ => uuid(0),
+            },
             None => uuid_of(ents, mob(ents, id)?.last_hurt_by_player),
         },
         _ => read_kind(w, ents, id, p)?,
@@ -253,7 +261,8 @@ fn read(w: &impl ReadWorld, entity: u128, p: u32) -> Result<Value> {
 /// `getDefaultGravity`: the gravity attribute of a living entity, the type's for the others.
 fn default_gravity(w: &impl ReadWorld, ents: &Entities, id: EntityId, entity: u128) -> Result<f64> {
     if ents.mob(id).is_some() || ents.player(id).is_some() {
-        return super::entity_props::attribute(w, entity, "minecraft:gravity").map(|(_, v)| v);
+        return super::entity_props::attribute(w, entity, names::attribute::GRAVITY)
+            .map(|(_, v)| v);
     }
     let kind = ents.store.get(id).ok_or(status::NOT_FOUND)?.kind();
     Ok(hybrid_game::plugin_state::default_gravity(kind))
@@ -475,13 +484,25 @@ fn set_killer(ents: &mut Entities, id: EntityId, v: &Value) -> Result<()> {
                 .ok_or(status::INVALID_ARGUMENT)?,
         )
     };
+    // Which player it is, kept when one of them changes worlds.
+    let life = killer
+        .and_then(|k| Some((ents.store.get(k)?, ents.player(k)?)))
+        .map_or(0, |(e, p)| {
+            hybrid_game::presence::life(e.network_id().0, p.connection.presence.lives())
+        });
     // Paper's `setKiller`: `setLastHurtByMob` of a killer first, then the player.
     if let Some(p) = ents.player_mut(id) {
+        let s = &mut p.survival;
         if let Some(k) = killer {
-            p.survival.last_hurt_by_mob = Some((k, p.survival.tick_count));
-            p.survival.last_hurt_by_mob_uuid = v.uuid.to_u128();
+            s.last_hurt_by_mob = Some((Some(k), s.tick_count));
+            s.last_hurt_by_mob_uuid = v.uuid.to_u128();
+            s.last_hurt_by_lives.0 = life;
+            s.last_hurt_by_elsewhere.0 = None;
         }
-        p.survival.last_hurt_by_player = killer.map(|k| (k, KILLER_MEMORY));
+        s.last_hurt_by_player = killer.map(|k| (Some(k), KILLER_MEMORY));
+        s.last_hurt_by_player_uuid = v.uuid.to_u128();
+        s.last_hurt_by_lives.1 = life;
+        s.last_hurt_by_elsewhere.1 = None;
         return Ok(());
     }
     let m = ents.mob_mut(id).ok_or(status::INVALID_ARGUMENT)?;
@@ -620,7 +641,9 @@ fn distance(v: &Value) -> Result<Option<u8>> {
 }
 
 fn write_player(w: &mut PluginWorld<'_>, id: EntityId, p: u32, v: &Value) -> Result<()> {
-    use hybrid_protocol::packets::play::clientbound::{SetChunkCacheRadius, SetSimulationDistance};
+    use hybrid_protocol::packets::play::clientbound::{
+        SetChunkCacheRadius, SetSimulationDistance,
+    };
     let world_view = w.0.view_distance();
     let world_simulation = w.0.level().chunks.settings().simulation_distance;
     let player =

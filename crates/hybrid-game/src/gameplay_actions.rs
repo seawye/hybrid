@@ -10,6 +10,7 @@ pub use crate::hooks::codes::{
     knockback_cause, power_cause, remove_cause, unleash_reason,
 };
 use hybrid_base::{BlockPos, Vec3};
+use hybrid_data::names;
 
 use crate::hooks::{Event, GameHooks, HookWorld, Place, item_snbt};
 use crate::item::ItemStack;
@@ -278,7 +279,7 @@ pub fn item_inside_veto<'a>(
     let uuid = entities.store.get(id)?.uuid();
     let world = HookWorld::of(level);
     Some(move |cell: &crate::state::motion::Cell| {
-        inside_allowed(&*hooks, world, uuid, "minecraft:item", cell.pos)
+        inside_allowed(&*hooks, world, uuid, names::registry::ITEM, cell.pos)
     })
 }
 
@@ -605,7 +606,7 @@ pub fn player_knockback(
         .and_then(|by| {
             world
                 .entities
-                .or(world.level.map(|l| &l.entities))?
+                .or(world.level.map(|l| &*l.entities))?
                 .store
                 .get(by)
         })
@@ -613,7 +614,7 @@ pub fn player_knockback(
         // A lent attacker (another player) by its UUID.
         .or(by_uuid.map(|u| (u, "")));
     let (by, by_kind) = by.unwrap_or((0, ""));
-    let f = Action::new(action::KNOCKBACK, uuid, "minecraft:player")
+    let f = Action::new(action::KNOCKBACK, uuid, names::entity_type::PLAYER)
         .other(by, by_kind)
         .cause(cause)
         .amount(power)
@@ -787,7 +788,7 @@ pub fn player_pose_changed(
     pose: hybrid_world::entity::Pose,
 ) {
     if wants(hooks, action::POSE_CHANGE) {
-        Action::new(action::POSE_CHANGE, uuid, "minecraft:player")
+        Action::new(action::POSE_CHANGE, uuid, names::entity_type::PLAYER)
             .value(i64::from(pose as u8))
             .fire(hooks, world);
     }
@@ -813,7 +814,7 @@ pub fn armor_change(
     old: &ItemStack,
     new: &ItemStack,
 ) {
-    Action::new(action::ARMOR_CHANGE, uuid, "minecraft:player")
+    Action::new(action::ARMOR_CHANGE, uuid, names::entity_type::PLAYER)
         .cause(crate::gameplay_events::equipment_slot(slot))
         .item(new)
         .other_item(old)
@@ -831,7 +832,7 @@ pub fn player_jump(
     if !wants(hooks, action::PLAYER_JUMP) {
         return;
     }
-    Action::new(action::PLAYER_JUMP, uuid, "minecraft:player")
+    Action::new(action::PLAYER_JUMP, uuid, names::entity_type::PLAYER)
         .from(from, rot.y_rot, rot.x_rot)
         .to(to, rot.y_rot, rot.x_rot)
         .fire(hooks, world);
@@ -861,7 +862,7 @@ pub(crate) fn kind_of_2_16(action: u32) -> Option<EventKind> {
 /// Paper's `ClientTickEndEvent` of the player `uuid`.
 pub fn client_tick_end(hooks: &dyn GameHooks, world: HookWorld<'_>, uuid: u128) {
     if wants(hooks, action::CLIENT_TICK_END) {
-        Action::new(action::CLIENT_TICK_END, uuid, "minecraft:player").fire(hooks, world);
+        Action::new(action::CLIENT_TICK_END, uuid, names::entity_type::PLAYER).fire(hooks, world);
     }
 }
 
@@ -882,7 +883,7 @@ pub fn player_chunks(
         } else {
             action::PLAYER_CHUNK_UNLOAD
         };
-        Action::new(a, uuid, "minecraft:player")
+        Action::new(a, uuid, names::entity_type::PLAYER)
             .pos(BlockPos::new(pos.x, 0, pos.z))
             .fire(hooks, world);
     }
@@ -927,7 +928,10 @@ pub fn collide(
 }
 
 /// Paper's `EntityJumpEvent` of the mob `id` about to jump: whether it may.
-pub fn entity_jump(entities: &crate::state::Entities, id: hybrid_world::entity::EntityId) -> bool {
+pub fn entity_jump(
+    entities: &crate::state::Entities,
+    id: hybrid_world::entity::EntityId,
+) -> bool {
     allowed(entities, action::ENTITY_JUMP, id, |a| a)
 }
 
@@ -983,7 +987,7 @@ pub fn player_velocity(
     if !wants(hooks, action::PLAYER_VELOCITY) {
         return Some(velocity);
     }
-    let f = Action::new(action::PLAYER_VELOCITY, uuid, "minecraft:player")
+    let f = Action::new(action::PLAYER_VELOCITY, uuid, names::entity_type::PLAYER)
         .to(velocity, 0.0, 0.0)
         .fire(hooks, world);
     (!f.cancelled).then_some(f.to)
@@ -1002,7 +1006,7 @@ pub fn fail_move(
     if !wants(hooks, action::FAIL_MOVE) {
         return (false, true);
     }
-    let f = Action::new(action::FAIL_MOVE, uuid, "minecraft:player")
+    let f = Action::new(action::FAIL_MOVE, uuid, names::entity_type::PLAYER)
         .cause(cause)
         .from(from, 0.0, 0.0)
         .to(to, 0.0, 0.0)

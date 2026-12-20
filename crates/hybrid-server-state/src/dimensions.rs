@@ -8,13 +8,14 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
+use hybrid_data::names;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use serde_json::Value;
 use hybrid_data::registry::{HolderSetRef, qualify};
 use hybrid_datapack::LoadedPacks;
-use serde_json::Value;
 
 use crate::WorldId;
 use crate::level::{DimensionFacts, DimensionTimelines};
@@ -47,6 +48,19 @@ struct Dimension {
     /// the last a plugin set, 0 before the world was first loaded.
     view_distance: AtomicU8,
     simulation_distance: AtomicU8,
+    /// Where its players are, for range checks of plugin broadcasts ([`Dimensions::players`]).
+    players: PlayersAt,
+}
+
+/// Players of a world (UUIDs) and where their feet are.
+pub type PlayerPositions = Arc<[(u128, hybrid_base::Vec3)]>;
+
+/// The players of a world and where their feet are, as the world published them last: kept
+/// only once a plugin broadcast asked for them, so a server without such plugins pays nothing.
+#[derive(Debug, Default)]
+struct PlayersAt {
+    wanted: AtomicBool,
+    at: Mutex<Option<PlayerPositions>>,
 }
 
 type Segment = [OnceLock<Dimension>; SEGMENT];
@@ -81,18 +95,18 @@ impl Environment {
     /// The dimension type key.
     pub fn kind(self) -> &'static str {
         match self {
-            Environment::Normal => "minecraft:overworld",
-            Environment::Nether => "minecraft:the_nether",
-            Environment::TheEnd => "minecraft:the_end",
+            Environment::Normal => names::worldgen::noise_settings::OVERWORLD,
+            Environment::Nether => names::dimension::THE_NETHER,
+            Environment::TheEnd => names::dimension::THE_END,
         }
     }
 
     /// The environment of a dimension type key; `None` for other types.
     pub fn of_kind(kind: &str) -> Option<Environment> {
         match kind {
-            "minecraft:overworld" => Some(Environment::Normal),
-            "minecraft:the_nether" => Some(Environment::Nether),
-            "minecraft:the_end" => Some(Environment::TheEnd),
+            names::worldgen::noise_settings::OVERWORLD => Some(Environment::Normal),
+            names::dimension::THE_NETHER => Some(Environment::Nether),
+            names::dimension::THE_END => Some(Environment::TheEnd),
             _ => None,
         }
     }
@@ -203,6 +217,7 @@ impl Dimensions {
             generation: AtomicU32::new(0),
             view_distance: AtomicU8::new(0),
             simulation_distance: AtomicU8::new(0),
+            players: PlayersAt::default(),
         });
         self.0.len.store(len + 1, Ordering::Release);
         Ok(world)
@@ -215,7 +230,38 @@ impl Dimensions {
             && !loaded
         {
             d.generation.fetch_add(1, Ordering::AcqRel);
+            *d.players.at.lock().unwrap_or_else(PoisonError::into_inner) = None;
         }
+    }
+
+    /// Whether world `world` publishes its players for [`Dimensions::players`].
+    pub fn players_wanted(&self, world: WorldId) -> bool {
+        self.get(world)
+            .is_some_and(|d| d.players.wanted.load(Ordering::Relaxed))
+    }
+
+    /// The players of world `world` and where their feet are, as it ends a tick (published
+    /// with the players' presence, see `hybrid_game::presence::publish`).
+    pub fn publish_players(&self, world: WorldId, players: PlayerPositions) {
+        if let Some(d) = self.get(world) {
+            *d.players.at.lock().unwrap_or_else(PoisonError::into_inner) = Some(players);
+        }
+    }
+
+    /// The players of world `world` and where their feet are as it published them last;
+    /// `None` until it published them once after the first call, which asks it to.
+    pub fn players(&self, world: WorldId) -> Option<PlayerPositions> {
+        let d = self.get(world)?;
+        let at = d
+            .players
+            .at
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if at.is_none() {
+            d.players.wanted.store(true, Ordering::Relaxed);
+        }
+        at
     }
 
     /// The generation of a world slot: it grows each time a loaded world is unloaded, so
@@ -270,7 +316,8 @@ impl Dimensions {
 
     /// The key of a world's dimension, the overworld's for an unknown world.
     pub fn name_or_overworld(&self, world: WorldId) -> &str {
-        self.name(world).unwrap_or("minecraft:overworld")
+        self.name(world)
+            .unwrap_or(names::worldgen::noise_settings::OVERWORLD)
     }
 
     /// `Level.canHaveWeather`: the dimension type has sky light and no ceiling, and the world
@@ -278,7 +325,7 @@ impl Dimensions {
     /// advances them once per tick.
     pub fn can_have_weather(&self, world: WorldId) -> bool {
         self.get(world).is_some_and(|d| {
-            d.facts.has_sky_light && !d.facts.has_ceiling && d.id != "minecraft:the_end"
+            d.facts.has_sky_light && !d.facts.has_ceiling && d.id != names::dimension::THE_END
         })
     }
 
@@ -374,7 +421,7 @@ impl Dimensions {
 /// What the server needs of the dimension type `kind` and the index of its default clock.
 fn type_facts(packs: Option<&LoadedPacks>, kind: &str) -> (DimensionFacts, Option<usize>) {
     let json: Option<Value> = packs
-        .and_then(|p| p.registry("minecraft:dimension_type"))
+        .and_then(|p| p.registry(names::registry::DIMENSION_TYPE))
         .and_then(|r| r.get(kind))
         .and_then(|e| serde_json::from_str(e.json.get()).ok());
     let field = |key: &str| json.as_ref().and_then(|v| v.get(key));
@@ -388,8 +435,8 @@ fn type_facts(packs: Option<&LoadedPacks>, kind: &str) -> (DimensionFacts, Optio
             .and_then(|v| i32::try_from(v).ok())
             // Without the registry: the Vanilla dimension types' heights.
             .unwrap_or(match kind {
-                "minecraft:the_nether" => 128,
-                "minecraft:the_end" => 256,
+                names::dimension::THE_NETHER => 128,
+                names::dimension::THE_END => 256,
                 _ => 384,
             }),
         has_ceiling: flag("has_ceiling"),
@@ -401,7 +448,7 @@ fn type_facts(packs: Option<&LoadedPacks>, kind: &str) -> (DimensionFacts, Optio
         .and_then(Value::as_str)
         .and_then(|c| {
             packs?
-                .registry("minecraft:world_clock")?
+                .registry(names::registry::WORLD_CLOCK)?
                 .entries()
                 .iter()
                 .position(|e| e.id == c)
@@ -433,7 +480,7 @@ fn environment_facts(
         facts.ambient_light = field("ambient_light")
             .and_then(Value::as_f64)
             .unwrap_or(0.0) as f32;
-        facts.sky_light_level = attribute("minecraft:gameplay/sky_light_level")
+        facts.sky_light_level = attribute(names::environment_attribute::GAMEPLAY_SKY_LIGHT_LEVEL)
             .and_then(Value::as_f64)
             .map_or(15.0, |v| v.clamp(0.0, 15.0) as f32);
     }
@@ -456,20 +503,22 @@ fn environment_facts(
     };
     let flag =
         |name: &str, default: bool| attribute(name).and_then(Value::as_bool).unwrap_or(default);
-    facts.nether_portal_spawns_piglins =
-        flag("minecraft:gameplay/nether_portal_spawns_piglin", false);
-    facts.can_start_raid = flag("minecraft:gameplay/can_start_raid", true);
-    facts.piglins_zombify = flag("minecraft:gameplay/piglins_zombify", true);
+    facts.nether_portal_spawns_piglins = flag(
+        names::environment_attribute::GAMEPLAY_NETHER_PORTAL_SPAWNS_PIGLIN,
+        false,
+    );
+    facts.can_start_raid = flag(names::environment_attribute::GAMEPLAY_CAN_START_RAID, true);
+    facts.piglins_zombify = flag(names::environment_attribute::GAMEPLAY_PIGLINS_ZOMBIFY, true);
     let mut timelines = DimensionTimelines::default();
     let mut add = |id: &str| match &*qualify(id) {
-        "minecraft:day" => timelines.day = true,
-        "minecraft:moon" => timelines.moon = true,
-        "minecraft:early_game" => timelines.early_game = true,
+        names::timeline::DAY => timelines.day = true,
+        names::timeline::MOON => timelines.moon = true,
+        names::timeline::EARLY_GAME => timelines.early_game = true,
         _ => {}
     };
     let mut entry = |s: &str| match HolderSetRef::parse(s) {
         HolderSetRef::Tag(tag) => packs
-            .and_then(|p| p.tags("minecraft:timeline"))
+            .and_then(|p| p.tags(names::registry::TIMELINE))
             .and_then(|t| t.get(&*tag))
             .into_iter()
             .flatten()
@@ -508,7 +557,7 @@ fn vanilla_environment(kind: &str) -> DimensionFacts {
         },
     };
     match kind {
-        "minecraft:the_nether" => DimensionFacts {
+        names::dimension::THE_NETHER => DimensionFacts {
             has_sky_light: false,
             has_fixed_time: true,
             ambient_light: 0.1,
@@ -521,7 +570,7 @@ fn vanilla_environment(kind: &str) -> DimensionFacts {
             timelines: DimensionTimelines::default(),
             ..overworld
         },
-        "minecraft:the_end" => DimensionFacts {
+        names::dimension::THE_END => DimensionFacts {
             has_fixed_time: true,
             ambient_light: 0.25,
             monster_light_test: (15, 15),
@@ -634,6 +683,30 @@ mod tests {
         )
         .unwrap();
         assert_eq!(dims.logical_height_of("minecraft:caves"), 128);
+    }
+
+    /// A world publishes its players only once a broadcast asked, and forgets them unloaded.
+    #[test]
+    fn players_after_the_first_ask() {
+        let dims = Dimensions::vanilla();
+        let lobby = dims
+            .register(
+                "minecraft:lobby",
+                "minecraft:overworld",
+                Some("lobby"),
+                None,
+                0,
+            )
+            .unwrap();
+        dims.set_loaded(lobby, true);
+        assert!(!dims.players_wanted(lobby));
+        assert!(dims.players(lobby).is_none());
+        assert!(dims.players_wanted(lobby));
+        let at = hybrid_base::Vec3::new(1.0, 2.0, 3.0);
+        dims.publish_players(lobby, Arc::from([(7u128, at)]));
+        assert_eq!(dims.players(lobby).as_deref(), Some(&[(7u128, at)][..]));
+        dims.set_loaded(lobby, false);
+        assert!(dims.players(lobby).is_none());
     }
 
     #[test]

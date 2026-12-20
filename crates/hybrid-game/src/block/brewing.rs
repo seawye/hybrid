@@ -11,6 +11,7 @@ use crate::hooks::EventKind;
 use hybrid_base::BlockPos;
 use hybrid_data::block::BlockState;
 use hybrid_data::block::property::{HAS_BOTTLE_0, HAS_BOTTLE_1, HAS_BOTTLE_2};
+use hybrid_data::names;
 use hybrid_nbt::{Compound, Tag};
 
 use crate::hooks::HookWorld;
@@ -55,8 +56,10 @@ impl Default for BrewingStand {
 pub fn is_potion_input(data: Option<&hybrid_gamedata::GameData>, stack: &ItemStack) -> bool {
     data.is_some_and(|d| {
         d.recipes.brewing.iter().any(|r| r.input.test(stack))
-            || d.tags
-                .item(stack.item, hybrid_data::tags::item::BREWING_POTION_INPUTS)
+            || d.tags.item(
+                stack.item,
+                hybrid_data::tags::item::BREWING_POTION_INPUTS,
+            )
     })
 }
 
@@ -112,7 +115,7 @@ fn fuel_values(level: &mut Level, pos: BlockPos, stack: &ItemStack) -> (i32, f32
                     uses
                 }
                 // Data without the provider registry (unit tests): Vanilla's default.
-                None if id == "minecraft:brewing/uses_default" => FUEL_USES,
+                None if id == names::context_int_provider::BREWING_USES_DEFAULT => FUEL_USES,
                 None => 0,
             },
         },

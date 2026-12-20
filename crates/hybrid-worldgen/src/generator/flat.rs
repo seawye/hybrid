@@ -1,6 +1,7 @@
 //! Superflat terrain: its settings and the layers it builds.
 
 use hybrid_base::jcast;
+use hybrid_data::names;
 
 #[allow(clippy::wildcard_imports, reason = "moved out of the parent module")]
 use super::*;
@@ -33,12 +34,12 @@ impl FlatSettings {
                 state(ids::DIRT),
                 state(ids::GRASS_BLOCK),
             ],
-            biome: "minecraft:plains".to_owned(),
+            biome: names::worldgen::biome::PLAINS.to_owned(),
             lakes: false,
             features: false,
             structure_overrides: Some(vec![
-                "minecraft:strongholds".to_owned(),
-                "minecraft:villages".to_owned(),
+                names::worldgen::structure_set::STRONGHOLDS.to_owned(),
+                names::worldgen::structure_set::VILLAGES.to_owned(),
             ]),
         }
     }
@@ -91,7 +92,7 @@ impl FlatSettings {
         Ok(Self {
             layers,
             biome: json.get("biome").and_then(Value::as_str).map_or_else(
-                || "minecraft:plains".to_owned(),
+                || names::worldgen::biome::PLAINS.to_owned(),
                 |name| hybrid_data::registry::qualify(name).into_owned(),
             ),
             lakes: flag("lakes"),

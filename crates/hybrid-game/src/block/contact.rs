@@ -2,6 +2,7 @@
 //! `FarmlandBlock.fallOn` trampling.
 
 use crate::actions::{Game, PlayerActions};
+use hybrid_data::names;
 
 use hybrid_base::{Aabb, BlockPos, Vec3};
 use hybrid_block::StateExt;
@@ -152,7 +153,7 @@ pub fn honey_effect(
             env.out,
             None,
             pos,
-            "minecraft:block.honey_block.slide",
+            names::sound_event::BLOCK_HONEY_BLOCK_SLIDE,
             hybrid_protocol::packets::play::clientbound::SoundSource::Neutral,
             1.0,
             1.0,
@@ -410,8 +411,10 @@ pub fn push_entities_up_from(level: &mut Level, gap: Aabb) {
             }
             continue;
         }
+        // `Entity.teleportTo` → `snapTo`: the old position moves along.
         let p = e.as_ref().pos();
         e.set_pos(hybrid_base::Vec3::new(p.x, p.y + 1.0 + offset, p.z));
+        e.set_old_pos();
     }
 }
 

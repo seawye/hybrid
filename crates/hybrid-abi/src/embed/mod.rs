@@ -116,7 +116,7 @@ interface! {
         fn start(options: In<StartOptions>, out: InOut<Instance>) [host];
         /// Wait for world loading. TIMEOUT leaves the instance running.
         fn wait_ready(instance: Instance, timeout_ms: u32) [host];
-        /// Query `HYBRID_EMBED_STATE_*`.
+        /// Query `SOUL_EMBED_STATE_*`.
         fn state(instance: Instance, out: InOut<u32>) [host];
         /// Enqueue a console command.
         fn command(instance: Instance, line: Str) [host];

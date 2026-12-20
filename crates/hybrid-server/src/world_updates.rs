@@ -8,6 +8,7 @@
     reason = "packed section-relative coordinates: the low byte is meant"
 )]
 
+use hybrid_data::names;
 use std::sync::Arc;
 
 use hybrid_base::hash::FxHashMap;
@@ -641,10 +642,10 @@ fn explode_packet(explosion: &hybrid_game::level::ExplosionEvent) -> Arc<SharedP
     }
     // `isSmall() ? EXPLOSION : EXPLOSION_EMITTER` (simple particles without options).
     let main = match (explosion.wind_sound.is_some(), explosion.small) {
-        (true, true) => "minecraft:gust_emitter_small",
-        (true, false) => "minecraft:gust_emitter_large",
-        (false, true) => "minecraft:explosion",
-        (false, false) => "minecraft:explosion_emitter",
+        (true, true) => names::particle_type::GUST_EMITTER_SMALL,
+        (true, false) => names::particle_type::GUST_EMITTER_LARGE,
+        (false, true) => names::particle_type::EXPLOSION,
+        (false, false) => names::particle_type::EXPLOSION_EMITTER,
     };
     body.push(1);
     write_varint(&mut body, particle(main));
@@ -653,7 +654,7 @@ fn explode_packet(explosion: &hybrid_game::level::ExplosionEvent) -> Arc<SharedP
     let sound = SOUND_EVENT
         .id(explosion
             .wind_sound
-            .unwrap_or("minecraft:entity.generic.explode"))
+            .unwrap_or(names::sound_event::ENTITY_GENERIC_EXPLODE))
         .unwrap_or(0);
     write_varint(&mut body, i32::from(sound) + 1);
     if explosion.wind_sound.is_some() {
@@ -662,7 +663,10 @@ fn explode_packet(explosion: &hybrid_game::level::ExplosionEvent) -> Arc<SharedP
     } else {
         // `DEFAULT_EXPLOSION_BLOCK_PARTICLES`: poof (0.5, 1.0) and smoke (1.0, 1.0), weight 1.
         write_varint(&mut body, 2);
-        for (name, scaling) in [("minecraft:poof", 0.5_f32), ("minecraft:smoke", 1.0_f32)] {
+        for (name, scaling) in [
+            (names::particle_type::POOF, 0.5_f32),
+            (names::particle_type::SMOKE, 1.0_f32),
+        ] {
             write_varint(&mut body, particle(name));
             body.extend_from_slice(&scaling.to_be_bytes());
             body.extend_from_slice(&1.0_f32.to_be_bytes());

@@ -8,12 +8,13 @@ pub mod world;
 
 pub use effects::*;
 use hybrid_base::jcast;
+use hybrid_data::names;
 
 use std::collections::HashMap;
 
+use serde_json::Value;
 use hybrid_data::registry::{HolderSetRef, ITEM, is_identifier};
 use hybrid_protocol::codec::{Reader, write_varint};
-use serde_json::Value;
 
 use hybrid_base::random::RandomSource;
 
@@ -230,7 +231,7 @@ impl ValueEffect {
 fn repair_with_xp(json: &Value) -> Option<Vec<ValueEffect>> {
     let list = json
         .get("effects")?
-        .get("minecraft:repair_with_xp")?
+        .get(names::enchantment_effect_component_type::REPAIR_WITH_XP)?
         .as_array()?;
     Some(
         list.iter()
@@ -313,8 +314,10 @@ fn int_range(v: Option<&Value>) -> Option<(i32, i32)> {
     }
     let v = v.get("value").unwrap_or(v);
     match v.get("type").and_then(Value::as_str) {
-        Some("minecraft:constant" | "constant") => int(v.get("value")).map(|n| (n, n)),
-        Some("minecraft:uniform" | "uniform") => {
+        Some(names::context_int_provider_type::CONSTANT | "constant") => {
+            int(v.get("value")).map(|n| (n, n))
+        }
+        Some(names::context_int_provider_type::UNIFORM | "uniform") => {
             Some((int(v.get("min_inclusive"))?, int(v.get("max_inclusive"))?))
         }
         _ => None,
@@ -381,8 +384,8 @@ impl Enchanting {
             .collect();
         let item = |s: &str| ITEM.id(s);
         let enchantment = |s: &str| ids.get(s).copied();
-        let curses = enchantment_tag("minecraft:curse");
-        let table = enchantment_tag("minecraft:in_enchanting_table");
+        let curses = enchantment_tag(hybrid_data::tags::enchantment::CURSE.name());
+        let table = enchantment_tag(hybrid_data::tags::enchantment::IN_ENCHANTING_TABLE.name());
         let list = entries
             .iter()
             .zip(0u32..)
@@ -416,7 +419,8 @@ impl Enchanting {
             })
             .collect();
         let table = table.clone();
-        let mob_spawn = enchantment_tag("minecraft:on_mob_spawn_equipment");
+        let mob_spawn =
+            enchantment_tag(hybrid_data::tags::enchantment::ON_MOB_SPAWN_EQUIPMENT.name());
         let named = |n: &str| ITEM.id(n);
         let enchantable = items::ENCHANTABLE
             .iter()
@@ -516,7 +520,9 @@ impl Enchanting {
         let fallback;
         let p = match self.providers.get(provider) {
             Some(p) => p,
-            None if self.providers.is_empty() && provider == "minecraft:mob_spawn_equipment" => {
+            None if self.providers.is_empty()
+                && provider == names::enchantment_provider::MOB_SPAWN_EQUIPMENT =>
+            {
                 fallback = Provider::ByCostWithDifficulty {
                     enchantments: self.mob_spawn.clone(),
                     min_cost: 5,
@@ -752,7 +758,7 @@ impl Enchanting {
     ) {
         self.enchant_from_provider(
             stack,
-            "minecraft:mob_spawn_equipment",
+            names::enchantment_provider::MOB_SPAWN_EQUIPMENT,
             special_multiplier,
             random,
         );

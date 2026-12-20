@@ -2,6 +2,7 @@
 //! one stack of items inside (`ContainerSingleItem`), wobbling when used.
 
 use crate::actions::{BlockNbt, Game};
+use hybrid_data::names;
 
 use hybrid_base::BlockPos;
 use hybrid_base::jcast;
@@ -181,7 +182,7 @@ fn use_item_on(
         0.7 + 0.5 * pitch_bend,
     );
     level.send_particles(
-        crate::particles::simple("minecraft:dust_plume"),
+        crate::particles::simple(names::particle_type::DUST_PLUME),
         hybrid_base::Vec3::new(
             f64::from(pos.x) + 0.5,
             f64::from(pos.y) + 1.2,

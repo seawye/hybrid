@@ -12,13 +12,16 @@
 //! out. `HYBRID_COLOR=always|never` overrides the detection,
 //! `NO_COLOR` turns colours off, `FORCE_COLOR` or `CLICOLOR_FORCE` on.
 //!
+//! Every line is written, however often the same one comes, as by Vanilla and Paper: panels,
+//! log watchers and plugins that read the console expect each one.
+//!
 //! With [`start_file`] the same lines, always plain, also go to `logs/latest.log` ([`logfile`]).
 
 use std::fmt::{self, Write as _};
 use std::io::{IsTerminal as _, Write as _};
 use std::path::Path;
 use std::sync::{Mutex, OnceLock, PoisonError};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use log::{Level, LevelFilter, Log, Metadata, Record};
 
@@ -39,50 +42,6 @@ type Tap = Box<dyn Fn(&str, Option<&str>) + Send + Sync>;
 /// The control socket's copy of the console ([`crate::control`]).
 static TAP: OnceLock<Tap> = OnceLock::new();
 
-/// Lines one place in the server's code logs per second on average below ERROR, in bursts of
-/// [`SITE_BURST`]: a client that triggers a warning with every packet cannot flood the log
-/// and the disk. What is left out is counted on the next line from that place.
-const SITE_RATE: f64 = 20.0;
-const SITE_BURST: f64 = 200.0;
-
-static SITES: Sites = Sites(Mutex::new(None));
-
-/// Per place in the code (file and line): tokens, last refill, lines left out.
-type SiteMap = std::collections::HashMap<(usize, u32), (f64, Instant, u64)>;
-
-struct Sites(Mutex<Option<SiteMap>>);
-
-impl Sites {
-    /// `None`: leave the line out; else the number of lines left out before it.
-    fn admit(&self, record: &Record<'_>) -> Option<u64> {
-        let (Some(file), Some(line)) = (record.file_static(), record.line()) else {
-            return Some(0);
-        };
-        if record.level() == Level::Error
-            || !record
-                .module_path_static()
-                .is_some_and(|m| m.starts_with("hybrid"))
-        {
-            return Some(0);
-        }
-        let now = Instant::now();
-        let mut sites = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let (tokens, last, left_out) = sites
-            .get_or_insert_with(Default::default)
-            .entry((file.as_ptr().addr(), line))
-            .or_insert((SITE_BURST, now, 0));
-        let elapsed = now.saturating_duration_since(*last).as_secs_f64();
-        *tokens = (*tokens + elapsed * SITE_RATE).min(SITE_BURST);
-        *last = now;
-        if *tokens < 1.0 {
-            *left_out = left_out.saturating_add(1);
-            return None;
-        }
-        *tokens -= 1.0;
-        Some(std::mem::take(left_out))
-    }
-}
-
 struct ConsoleLogger {
     level: LevelFilter,
     color: bool,
@@ -102,26 +61,7 @@ impl Log for ConsoleLogger {
         if !self.enabled(record.metadata()) {
             return;
         }
-        let Some(left_out) = SITES.admit(record) else {
-            return;
-        };
-        if left_out > 0 {
-            self.emit(
-                &Record::builder()
-                    .level(record.level())
-                    .target(record.target())
-                    .module_path(record.module_path())
-                    .file(record.file())
-                    .line(record.line())
-                    .args(format_args!(
-                        "{} ({left_out} similar lines left out)",
-                        record.args()
-                    ))
-                    .build(),
-            );
-        } else {
-            self.emit(record);
-        }
+        self.emit(record);
     }
 
     fn flush(&self) {
@@ -145,9 +85,12 @@ impl ConsoleLogger {
     }
 
     fn write(&self, record: &Record<'_>) {
-        let secs = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
+        // The lines show the local time of day, as Vanilla's.
+        let secs = hybrid_base::date::local_secs(
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs()),
+        );
         let tap = TAP.get();
         if HIDE_IPS.load(std::sync::atomic::Ordering::Relaxed) {
             return self.write_hidden(secs, record, tap);
@@ -900,5 +843,50 @@ mod tests {
             "[P] bold hex end"
         );
         assert_eq!(render("no codes", false), "no codes");
+    }
+
+    /// Console feedback, plugin loggers and late RCON lines each log from one place in the
+    /// code: a burst from there must not hold back other lines from the same place.
+    #[test]
+    fn every_line_from_one_place_is_written() {
+        struct Collect(std::sync::Arc<Mutex<Vec<String>>>);
+        impl rustyline::ExternalPrinter for Collect {
+            fn print(&mut self, msg: String) -> rustyline::Result<()> {
+                self.0
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(msg);
+                Ok(())
+            }
+        }
+        let lines = std::sync::Arc::new(Mutex::new(Vec::new()));
+        set_printer(Box::new(Collect(lines.clone())));
+        let logger = ConsoleLogger {
+            level: LevelFilter::Info,
+            color: false,
+        };
+        let log = |message: &str| {
+            logger.log(
+                &Record::builder()
+                    .level(Level::Info)
+                    .module_path_static(Some("hybrid::test"))
+                    .file_static(Some(file!()))
+                    .line(Some(1))
+                    .args(format_args!("every-line-test {message}"))
+                    .build(),
+            );
+        };
+        for _ in 0..1000 {
+            log("Summoned new Pig");
+        }
+        log("Unknown or incomplete command<--[HERE]");
+        let _ = take_printer();
+        let lines = lines.lock().unwrap_or_else(PoisonError::into_inner);
+        let ours: Vec<_> = lines
+            .iter()
+            .filter(|l| l.contains("every-line-test"))
+            .collect();
+        assert_eq!(ours.len(), 1001);
+        assert!(ours[1000].ends_with("every-line-test Unknown or incomplete command<--[HERE]\n"));
     }
 }

@@ -6,13 +6,14 @@
   },
   "exported_at": "2026-11-24T00:00:00+00:00",
   "name": "Hybrid (Simple)",
-  "author": "seawye@users.noreply.github.com",
+  "author": "hybrid@hthoene.de",
   "description": "Hybrid: a Minecraft Java Edition server that plays exactly like the official one, but is faster and needs less memory. This egg shows only the basic settings; everything else uses the defaults of the chosen server type. A value entered here wins over server.properties at every start; empty or \"default\" lets the file decide. For every setting use the egg \"Hybrid\" (servers can switch between the two). The image (Startup page) picks the Minecraft version; the default \"Latest Minecraft\" always runs the newest release (the newest beta while no release exists) and follows new versions on the next restart, other new versions appear after re-importing this egg. https://github.com/seawye/hybrid",
   "features": [
     "eula"
   ],
   "docker_images": {
     "Latest Minecraft": "seawye/hybrid:latest",
+    "Minecraft 26.4.1 - Beta": "seawye/hybrid:mc26.4.1-beta",
     "Minecraft 26.4 - Beta": "seawye/hybrid:mc26.4-beta",
     "Latest Minecraft - Beta": "seawye/hybrid:beta"
   },

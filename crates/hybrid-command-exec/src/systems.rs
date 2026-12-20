@@ -3,6 +3,7 @@
 //! profilers. Each sits behind its own lock, held only for one command's change. The
 //! scoreboard, the command storage and the scheduled functions are the world's saved data.
 
+use hybrid_data::names;
 use hybrid_plugin_host::lockcheck::{CheckedMutex, CheckedMutexGuard, CheckedRwLock};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -65,19 +66,27 @@ impl CommandStorage {
         self.entries.get(id)
     }
 
-    /// The compound of an id, taken out (an empty one if none); [`Self::set`] puts it back.
+    /// The compound of an id, taken out (an empty one if none); [`Self::set`] must put it
+    /// back, which also drops the entry left empty here.
     pub fn take(&mut self, id: &str) -> Compound {
-        self.entries.remove(id).unwrap_or_default()
+        self.entries
+            .get_mut(id)
+            .map(std::mem::take)
+            .unwrap_or_default()
     }
 
     /// `set`: an empty compound removes the id.
-    pub fn set(&mut self, id: String, data: Compound) {
-        self.dirty
-            .insert(hybrid_data::registry::split_identifier(&id).0.to_owned());
+    pub fn set(&mut self, id: &str, data: Compound) {
+        let namespace = hybrid_data::registry::split_identifier(id).0;
+        if !self.dirty.contains(namespace) {
+            self.dirty.insert(namespace.to_owned());
+        }
         if data.is_empty() {
-            self.entries.remove(&id);
+            self.entries.remove(id);
+        } else if let Some(slot) = self.entries.get_mut(id) {
+            *slot = data;
         } else {
-            self.entries.insert(id, data);
+            self.entries.insert(id.to_owned(), data);
         }
     }
 
@@ -314,7 +323,8 @@ impl GameSystems {
         }
         // Paper 26 keeps the scheduled functions in the overworld's folder.
         let paper = || {
-            let overworld = hybrid_storage::dimension_dir(data.dir(), "minecraft:overworld");
+            let overworld =
+                hybrid_storage::dimension_dir(data.dir(), names::dimension::OVERWORLD);
             hybrid_storage::read_saved_data(&overworld, SCHEDULED_EVENTS).unwrap_or_else(|e| {
                 log::error!("Cannot read {SCHEDULED_EVENTS} of the overworld: {e}");
                 None

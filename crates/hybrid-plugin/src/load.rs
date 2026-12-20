@@ -196,6 +196,9 @@ where
             )
         };
         let mut event = <E::Event<'_> as Event<'_>>::wrap(raw, lent);
+        if !E::accepts(&event) {
+            return status::OK;
+        }
         let ctx = Ctx::new(ctx);
         report(
             "an event handler",

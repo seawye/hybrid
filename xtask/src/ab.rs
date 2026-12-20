@@ -63,12 +63,16 @@ struct Side {
     binary: PathBuf,
     /// Server rules of this side only (`--a-rule`/`--b-rule`, passed as loadtest `--rule`).
     rules: Vec<String>,
+    /// The Open Bukkit Layer build of this side only (`--a-layer`/`--b-layer`, passed as
+    /// loadtest `--layer`).
+    layer: Option<String>,
 }
 
 /// What `ab` itself is told, before the `--`.
 struct Options<'a> {
     sides: Vec<&'a str>,
     rules: [Vec<String>; 2],
+    layers: [Option<String>; 2],
     rounds: usize,
     /// Whether `--rounds` was given (else `micro` takes its own default).
     rounds_given: bool,
@@ -101,7 +105,12 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
     if kind != "loadtest" && o.rules.iter().any(|r| !r.is_empty()) {
         return Err("ab: --a-rule and --b-rule need `loadtest` (bench sets no rules)".into());
     }
-    let pregen = (kind == "pregen")
+    if kind != "loadtest" && o.layers.iter().any(Option::is_some) {
+        return Err(
+            "ab: --a-layer and --b-layer need `loadtest` (pregen: its own --b-layer)".into(),
+        );
+    }
+    let mut pregen = (kind == "pregen")
         .then(|| pregen::parse(inner))
         .transpose()?;
     let micro = (kind == "micro").then(|| micro::parse(inner)).transpose()?;
@@ -127,15 +136,36 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
         side(root, "A", a, ra, target)?,
         side(root, "B", b, rb, target)?,
     ];
+    for (s, layer) in sides.iter_mut().zip(&o.layers) {
+        if let Some(dir) = layer {
+            s.name = format!("{} with the layer build {dir}", s.name);
+        }
+        s.layer.clone_from(layer);
+    }
     let run_dir = RunDir::create(root)?;
     let exe = std::env::current_exe().map_err(|e| format!("xtask: {e}"))?;
     let xtask = run_dir.stage(&exe, "xtask")?;
     for s in &mut sides {
-        let file = if micro.is_some() { "bench" } else { "hybrid" };
+        let file = if micro.is_some() {
+            "bench"
+        } else {
+            "hybrid"
+        };
         s.binary = run_dir.stage(&s.binary, &format!("{}-{file}", s.label))?;
     }
-    let driver = match pregen {
-        Some(_) => Some(run_dir.stage(&root.join(pregen::DRIVER), "pregen-ab.py")?),
+    let driver = match &mut pregen {
+        Some(p) => {
+            if p.wants_chunky {
+                let jar = crate::robustness::chunky_jar(root)?;
+                p.chunky = Some(run_dir.stage(&jar, "Chunky.jar")?);
+            }
+            if let Some(dir) = &p.b_layer {
+                let tar = run_dir.dir.join("B-layer.tar");
+                pregen::pack_layer(dir, &tar)?;
+                p.layer_tar = Some(tar);
+            }
+            Some(run_dir.stage(&root.join(pregen::DRIVER), "pregen-ab.py")?)
+        }
         None => None,
     };
     println!("== run directory: {}", run_dir.dir.display());
@@ -241,15 +271,15 @@ enum Outcome {
 
 /// Runs the whole pair on `host`, whose lock the caller holds; on the nightly series' machine
 /// gives up before a run when the runs so far say the rest (up to the most rounds it may take)
-/// would not end before the series.
+/// would not end before the series, or when a series run (also a release check's) reserved it.
 fn measure_pair(root: &Path, host: &str, pair: &Pair, o: &Options) -> Result<Outcome> {
     let until = free_until(host)?;
     let started = Instant::now();
     let hw = loadtest::hardware(host)?;
     println!("{}", machine_line(host, &hw));
-    if let Some((_, driver)) = &pair.pregen {
+    if let Some((args, driver)) = &pair.pregen {
         let [a, b] = &pair.sides;
-        pregen::prepare(host, [&a.binary, &b.binary], driver)?;
+        pregen::prepare(host, [&a.binary, &b.binary], driver, args)?;
     }
     if pair.micro.is_some() {
         let [a, b] = &pair.sides;
@@ -296,6 +326,12 @@ fn measure_rounds(
     let stop = loop {
         let order = if round % 2 == 0 { [0, 1] } else { [1, 0] };
         for i in order {
+            // A release benchmark run reserves the machine while the pair measures: its
+            // free-until drops to now, and the pair gives the machine up after the run in hand.
+            let until = match free_until(host) {
+                Ok(Some(t)) => Some(until.map_or(t, |u| u.min(t))),
+                _ => until,
+            };
             let left = u32::try_from(most.saturating_sub(runs.len())).unwrap_or(u32::MAX);
             if until.is_some_and(|t| SystemTime::now() + longest * left + MARGIN > t) {
                 let whole = longest * u32::try_from(most).unwrap_or(u32::MAX) + MARGIN;
@@ -498,6 +534,7 @@ fn parse<'a>(own: &[&'a str]) -> Result<Options<'a>> {
     let mut o = Options {
         sides: Vec::new(),
         rules: [Vec::new(), Vec::new()],
+        layers: [None, None],
         rounds: ROUNDS,
         rounds_given: false,
         until: None,
@@ -534,6 +571,13 @@ fn parse<'a>(own: &[&'a str]) -> Result<Options<'a>> {
                     return Err(format!("{arg} needs <key>=<value>"));
                 }
                 o.rules[usize::from(*arg == "--b-rule")].push(rule.to_owned());
+            }
+            "--a-layer" | "--b-layer" => {
+                let dir = std::fs::canonicalize(value()?)
+                    .map_err(|e| format!("{arg}: {e}"))?
+                    .to_string_lossy()
+                    .into_owned();
+                o.layers[usize::from(*arg == "--b-layer")] = Some(dir);
             }
             "--host" => o.hosts = vec![value()?.to_owned()],
             other => o.sides.push(other),
@@ -613,6 +657,7 @@ fn side(
             name: shown(name.to_owned()),
             binary: file,
             rules,
+            layer: None,
         });
     }
     let commit = git(
@@ -639,6 +684,7 @@ fn side(
         name: shown(format!("{name} = {commit}")),
         binary,
         rules,
+        layer: None,
     })
 }
 
@@ -797,7 +843,9 @@ fn measure(root: &Path, host: &str, pair: &Pair, side: &Side) -> Result<Value> {
     // measure the same thing on both sides.
     match kind {
         "loadtest" if !inner.contains(&"--server") => cmd.args(["--server", "hybrid"]),
-        "bench" if !inner.contains(&"--servers") => cmd.args(["--servers", "hybrid,hybrid-paper"]),
+        "bench" if !inner.contains(&"--servers") => {
+            cmd.args(["--servers", "hybrid,hybrid-paper"])
+        }
         _ => &mut cmd,
     };
     if kind == "loadtest" {
@@ -805,6 +853,9 @@ fn measure(root: &Path, host: &str, pair: &Pair, side: &Side) -> Result<Value> {
         cmd.arg("--binary").arg(binary).arg("--no-gate");
         for rule in &side.rules {
             cmd.args(["--rule", rule]);
+        }
+        if let Some(layer) = &side.layer {
+            cmd.args(["--layer", layer]);
         }
     } else {
         let file = std::fs::File::open(binary).map_err(|e| format!("{}: {e}", binary.display()))?;
@@ -937,6 +988,24 @@ fn metrics(kind: &str, result: &Value) -> Vec<(String, Option<f64>)> {
             };
             out.push((format!("{n}: MSPT p50"), s["mspt"]["p50"].as_f64()));
             out.push((format!("{n}: MSPT p95"), s["mspt"]["p95"].as_f64()));
+            // Plugin scenarios (`--scenario plugin-writes`): the tail of the ticks and the
+            // plugin's own time; its failed writes are a share near zero.
+            let plugin = &s["plugin"];
+            if plugin.is_object() {
+                out.push((format!("{n}: MSPT p99"), s["mspt"]["p99"].as_f64()));
+                let jitter = s["mspt"]["stddev"].as_f64();
+                out.push((format!("{n}: tick jitter (stddev ms)"), jitter));
+                for (label, key) in [
+                    ("plugin callback us mean", "callback_us_mean"),
+                    ("plugin callback us p99", "callback_us_p99"),
+                    ("plugin callback ms per s", "callback_ms_per_s"),
+                    ("plugin writes per s", "writes_per_s"),
+                ] {
+                    out.push((format!("{n}: {label}"), plugin[key].as_f64()));
+                }
+                let failed = plugin["failed_percent"].as_f64();
+                out.push((format!("{n}: plugin writes failed {SHARE}"), failed));
+            }
             let chunks = s["bots"]["chunks_per_s"].as_f64();
             out.push((format!("{n}: chunks/s"), chunks));
             out.push((format!("{n}: RSS MiB"), s["server"]["rss_mib"].as_f64()));

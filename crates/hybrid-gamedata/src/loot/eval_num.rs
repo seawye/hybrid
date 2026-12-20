@@ -5,12 +5,13 @@ use super::{
     FloatRange, IntProvider, IntRange, LootTables, LootTags, MAX_STATE_STRING, OVERFLOW, Parser,
     ScoreTarget, StoredNumber, Unary, ValueMatcher, property_key, property_values,
 };
+use hybrid_base::hash::FxHashMap;
 use hybrid_data::block::BlockState;
 use hybrid_data::item::ids as items;
+use hybrid_data::names;
 use hybrid_protocol::codec::{Reader, write_len, write_str};
 use hybrid_protocol::components::ids;
 use hybrid_protocol::item::ItemStack;
-use std::collections::HashMap;
 
 impl<'t> Eval<'t, '_> {
     /// `ContextIntProvider.getInt`: 0 on an arithmetic failure.
@@ -596,7 +597,8 @@ fn decode_block_state(data: &[u8]) -> Option<Vec<(String, String)>> {
 
 /// `DataComponents.ADDITIONAL_TRADE_COST` (a var int) on a stack.
 pub(super) fn set_additional_trade_cost(stack: &mut ItemStack, cost: i32) {
-    let Some(id) = hybrid_data::registry::DATA_COMPONENT_TYPE.id("minecraft:additional_trade_cost")
+    let Some(id) = hybrid_data::registry::DATA_COMPONENT_TYPE
+        .id(names::data_component_type::ADDITIONAL_TRADE_COST)
     else {
         return;
     };
@@ -609,7 +611,7 @@ pub(super) fn set_additional_trade_cost(stack: &mut ItemStack, cost: i32) {
 
 /// A parser for loot parts outside loot tables: named predicates and item modifiers are not
 /// available.
-fn standalone_parser(names: &HashMap<String, u32>) -> Parser<'_> {
+fn standalone_parser(names: &FxHashMap<String, u32>) -> Parser<'_> {
     static NO_TAGS: std::sync::OnceLock<LootTags> = std::sync::OnceLock::new();
     Parser {
         predicates: names,
@@ -630,9 +632,9 @@ pub(super) fn names_parser(tables: Option<&LootTables>) -> Parser<'_> {
 }
 
 /// The empty name map of [`standalone_parser`].
-fn no_names() -> &'static HashMap<String, u32> {
-    static EMPTY: std::sync::OnceLock<HashMap<String, u32>> = std::sync::OnceLock::new();
-    EMPTY.get_or_init(HashMap::new)
+fn no_names() -> &'static FxHashMap<String, u32> {
+    static EMPTY: std::sync::OnceLock<FxHashMap<String, u32>> = std::sync::OnceLock::new();
+    EMPTY.get_or_init(Default::default)
 }
 
 /// Logs the unsupported parts a standalone parse met.

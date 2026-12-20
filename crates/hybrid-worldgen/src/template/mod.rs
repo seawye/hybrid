@@ -26,9 +26,9 @@ pub mod voxel;
 
 use std::sync::Arc;
 
+use serde_json::Value;
 use hybrid_data::block::{BlockId, BlockState};
 use hybrid_datapack::LoadedPacks;
-use serde_json::Value;
 
 pub use bounding_box::BoundingBox;
 pub use manager::{StructureTemplateManager, TemplateRef};

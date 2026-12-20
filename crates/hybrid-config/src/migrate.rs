@@ -11,6 +11,7 @@
 //! `<level>/dimensions/minecraft/<name>/`). Settings without an equivalent are listed once in
 //! the log. The original files are only read.
 
+use hybrid_data::names;
 use hybrid_platform::fs;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -144,9 +145,9 @@ pub fn migrate(dir: &Path, properties: &ServerProperties) -> Option<Migration> {
 
     // The worlds: the default world's dimensions under Bukkit's names, then the extra worlds.
     let mut worlds: Vec<(String, String)> = [
-        ("minecraft:overworld", level.to_owned()),
-        ("minecraft:the_nether", format!("{level}_nether")),
-        ("minecraft:the_end", format!("{level}_the_end")),
+        (names::dimension::OVERWORLD, level.to_owned()),
+        (names::dimension::THE_NETHER, format!("{level}_nether")),
+        (names::dimension::THE_END, format!("{level}_the_end")),
     ]
     .into_iter()
     .map(|(d, n)| (d.to_owned(), n))

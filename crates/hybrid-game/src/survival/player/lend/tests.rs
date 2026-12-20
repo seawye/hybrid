@@ -36,7 +36,7 @@ impl Witness {
         if entity != self.player {
             return;
         }
-        let entities = world.entities.or(world.level.map(|l| &l.entities));
+        let entities = world.entities.or(world.level.map(|l| &*l.entities));
         let readable = entities.is_some_and(|e| {
             let Some(id) = e.store.by_uuid(self.player) else {
                 return false;
@@ -154,6 +154,8 @@ fn damage_path(kind: Option<crate::hooks::EventKind>) -> Vec<(crate::hooks::Even
         crate::lightning::thunder_hit(level, ents, env, cx, id, zombie);
         crate::mob::combat::hurt(level, ents, env, cx, id, hit, 1000.0);
     });
+    // The hits' velocity event, where the tracker sends the motion.
+    crate::survival::velocity_events(&mut level);
     std::mem::take(&mut *hooks.seen.lock().unwrap())
 }
 

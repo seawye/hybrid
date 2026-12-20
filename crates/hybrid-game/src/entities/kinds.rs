@@ -131,21 +131,17 @@ impl KindData {
 
     /// Drops the side state a removed player has.
     pub(super) fn forget_player(&mut self, id: EntityId) {
-        self.tags.remove(&id);
-        self.persistent.remove(&id);
-        if !self.foreign.is_empty() {
-            self.foreign.remove(&id);
-        }
-        if !self.paper.is_empty() {
-            self.paper.remove(&id);
-        }
+        self.tags.forget(&id);
+        self.persistent.forget(&id);
+        self.foreign.forget(&id);
+        self.paper.forget(&id);
         if !self.spawn_info.is_empty() {
             self.spawn_info.remove(&id);
         }
         if !self.orb_info.is_empty() {
             self.orb_info.remove(&id);
         }
-        self.extras.remove(&id);
+        self.extras.forget(&id);
         if !self.stuck_arrows.is_empty() {
             self.stuck_arrows.remove(&id);
         }

@@ -2,6 +2,7 @@
 //! `id[prop=value,...]{nbt}` and, for predicates, `#tag[prop=value,...]{nbt}`.
 
 use hybrid_data::block::{BlockId, BlockState, PROPERTIES, PropertyInfo};
+use hybrid_data::names;
 use hybrid_nbt::Compound;
 
 use crate::argument::{ArgValue, ParseCtx};
@@ -12,7 +13,7 @@ use crate::snbt;
 use crate::suggestion::{Suggestions, SuggestionsBuilder};
 use crate::values::parse_identifier;
 
-const BLOCK_REGISTRY: &str = "minecraft:block";
+const BLOCK_REGISTRY: &str = names::registry::BLOCK;
 
 /// What may follow where parsing stopped (`BlockStateParser.suggestions`).
 #[derive(Debug, Clone)]

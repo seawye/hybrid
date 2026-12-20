@@ -2,12 +2,12 @@
 //! health, hunger, experience, effects, death and respawn, dimension and server changes, time,
 //! weather, sounds, titles and boss bars.
 
+use rustc_hash::FxHashMap;
 use hybrid_protocol::codec::{Decode, Reader as JReader};
 use hybrid_protocol::item::ItemStack;
 use hybrid_protocol::packets::play::clientbound::{self as pcb, GameMode};
 use hybrid_protocol::packets::play::serverbound::{self as psb, DigAction, Hand};
 use hybrid_protocol::types::BlockPos;
-use rustc_hash::FxHashMap;
 
 use super::{EYE, Entity, Session, f3, rid, uid};
 use crate::data::{Blocks, WATERLOGGED};
@@ -127,6 +127,7 @@ impl Session {
                         self.dig_breaking(DigAction::StartDestroyBlock, a.pos, a.face);
                     } else {
                         self.dig(DigAction::StartDestroyBlock, a.pos, a.face);
+                        self.dig_started(a.pos);
                     }
                 }
                 action::CONTINUE_DESTROY_BLOCK | action::CRACK_BREAK => {
@@ -138,12 +139,14 @@ impl Session {
                             w.breaking = Some(a.pos);
                         }
                         self.dig(DigAction::StartDestroyBlock, a.pos, a.face);
+                        self.dig_started(a.pos);
                     }
                 }
                 action::ABORT_BREAK => {
                     if let Some(w) = &mut self.world {
                         w.breaking = None;
                     }
+                    self.dig_stopped();
                     if !creative {
                         self.dig(DigAction::AbortDestroyBlock, a.pos, a.face);
                     }
@@ -159,6 +162,10 @@ impl Session {
                         }
                     } else {
                         self.dig_breaking(DigAction::StopDestroyBlock, a.pos, a.face);
+                        if let Some(ticks) = self.dig_finished(a.pos) {
+                            let deadline = self.mining.clock.wrapping_add(ticks);
+                            self.predictions.late(a.pos, deadline);
+                        }
                     }
                 }
                 _ => {}
@@ -481,31 +488,6 @@ impl Session {
         }
     }
 
-    pub(super) fn java_block_destruction(&mut self, d: &pcb::BlockDestruction) {
-        let pos = block_center(d.pos);
-        if d.progress <= 9 {
-            let known = self
-                .world
-                .as_mut()
-                .is_some_and(|w| w.cracking.insert(d.id, d.progress).is_some());
-            if !known {
-                // Bedrock animates on its own: about one second for a full crack.
-                self.send(
-                    id::LEVEL_EVENT,
-                    &bp::level_event(level_event::START_BLOCK_CRACKING, pos, 65_535 / 20),
-                );
-            }
-        } else {
-            if let Some(w) = &mut self.world {
-                w.cracking.remove(&d.id);
-            }
-            self.send(
-                id::LEVEL_EVENT,
-                &bp::level_event(level_event::STOP_BLOCK_CRACKING, pos, 0),
-            );
-        }
-    }
-
     pub(super) fn java_level_event(&mut self, e: &pcb::LevelEvent) {
         // 2001: a block was destroyed (particles and sound of the state in `data`).
         if e.event == 2001 {
@@ -528,7 +510,8 @@ impl Session {
         if e.event == 1010 {
             use hybrid_protocol::components_nbt::RegistryNames;
             let Some(song) = usize::try_from(e.data).ok().and_then(|i| {
-                hybrid_protocol::item::InstalledRegistries.entry_name("minecraft:jukebox_song", i)
+                hybrid_protocol::item::InstalledRegistries
+                    .entry_name("minecraft:jukebox_song", i)
             }) else {
                 return;
             };
@@ -561,7 +544,7 @@ impl Session {
         let Ok(s) = pcb::SoundDirect::decode(&mut r) else {
             return false;
         };
-        if let Some(name) = crate::data::sound_name(s.sound.as_str()) {
+        if let Some(name) = crate::data::sound_name(s.sound.as_str(), self.version) {
             let pos = [s.x, s.y, s.z].map(|v| f32_of(f64::from(v) / 8.0));
             self.send(
                 id::PLAY_SOUND,
@@ -577,7 +560,7 @@ impl Session {
             .and_then(|i| {
                 hybrid_data::registry::Registry::by_name("minecraft:sound_event")?.name(i)
             })
-            .and_then(crate::data::sound_name)
+            .and_then(|s| crate::data::sound_name(s, self.version))
         else {
             return;
         };

@@ -1,5 +1,7 @@
 # What the plugin host answers UNSUPPORTED without a game server and its settings
 # (tests/host_conformance.rs): the server's packet protocol and its Vanilla server jar.
 hybrid.network.protocol_version
+hybrid.network.decode
+hybrid.network.encode
 hybrid.network.subscribe_transactions
 hybrid.hosting.vanilla_server_jar

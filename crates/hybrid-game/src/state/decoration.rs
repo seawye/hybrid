@@ -1,7 +1,7 @@
 use hybrid_nbt::Compound;
 
 /// The kind data of a decoration entity.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, hybrid_macros::CutTracked)]
 pub enum DecorData {
     /// `item_frame` and `glow_item_frame`.
     Frame(Box<hanging::Frame>),
@@ -15,7 +15,7 @@ pub enum DecorData {
 }
 
 /// A decoration entity: its kind data and the `Entity` fields it keeps.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, hybrid_macros::CutTracked)]
 pub struct Decor {
     pub data: DecorData,
     /// `getCustomName` as network NBT.
@@ -29,7 +29,7 @@ pub struct Decor {
     /// `tickCount`.
     pub tick_count: i32,
     /// The stored fields the game does not model (custom data, fire, …), written back.
-    pub extra: Compound,
+    pub extra: crate::state::cut::Tracked<Compound>,
     /// The entity's own random (`Entity.random`, seeded from the entity seed stream).
     pub random: hybrid_base::random::LegacyRandom,
 }

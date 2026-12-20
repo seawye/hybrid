@@ -200,9 +200,10 @@ mod tests {
         assert!(
             matches!(level.block_entity(hopper), Some(BlockEntity::Hopper(h)) if h.sleep.is_asleep())
         );
-        let nbt =
-            hybrid_nbt::snbt::parse_compound("{Items:[{Slot:0b,id:\"minecraft:stone\",count:2}]}")
-                .expect("snbt");
+        let nbt = hybrid_nbt::snbt::parse_compound(
+            "{Items:[{Slot:0b,id:\"minecraft:stone\",count:2}]}",
+        )
+        .expect("snbt");
         assert_eq!(merge_into(&mut level, chest, &nbt), Ok(()));
         tick(&mut level);
         assert_eq!(

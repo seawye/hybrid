@@ -605,7 +605,7 @@ dependencies = [
 
 [[package]]
 name = "hybrid-base"
-version = "0.1.0-beta.34"
+version = "0.1.0-beta.35"
 dependencies = [
  "bumpalo",
  "libm",
@@ -618,7 +618,7 @@ dependencies = [
 
 [[package]]
 name = "hybrid-data"
-version = "0.1.0-beta.34"
+version = "0.1.0-beta.35"
 dependencies = [
  "hybrid-base",
  "hybrid-datagen",
@@ -626,7 +626,7 @@ dependencies = [
 
 [[package]]
 name = "hybrid-datagen"
-version = "0.1.0-beta.34"
+version = "0.1.0-beta.35"
 dependencies = [
  "serde_json",
  "sha1",
@@ -646,7 +646,7 @@ dependencies = [
 
 [[package]]
 name = "hybrid-macros"
-version = "0.1.0-beta.34"
+version = "0.1.0-beta.35"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -655,14 +655,14 @@ dependencies = [
 
 [[package]]
 name = "hybrid-nbt"
-version = "0.1.0-beta.34"
+version = "0.1.0-beta.35"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "hybrid-platform"
-version = "0.1.0-beta.34"
+version = "0.1.0-beta.35"
 dependencies = [
  "getrandom 0.4.3",
  "libc",
@@ -678,7 +678,7 @@ dependencies = [
 
 [[package]]
 name = "hybrid-protocol"
-version = "0.1.0-beta.34"
+version = "0.1.0-beta.35"
 dependencies = [
  "aes",
  "libdeflater",

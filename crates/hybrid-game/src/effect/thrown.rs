@@ -14,6 +14,7 @@
 use crate::actions::{
     ExperienceOrbActions, Game, MobActions, MobMissile, MobProjectile, SpearActions,
 };
+use hybrid_data::names;
 
 use hybrid_base::random::RandomSource;
 use hybrid_base::{Aabb, BlockPos, Direction, Vec3};
@@ -46,8 +47,8 @@ pub fn is_thrown_potion(kind: EntityTypeId) -> bool {
 /// The entity type a potion item is thrown as, if it is throwable.
 pub fn kind_of(stack: &ItemStack) -> Option<EntityTypeId> {
     match hybrid_data::registry::ITEM.name(stack.item)? {
-        "minecraft:splash_potion" => Some(ids::SPLASH_POTION),
-        "minecraft:lingering_potion" => Some(ids::LINGERING_POTION),
+        names::item::SPLASH_POTION => Some(ids::SPLASH_POTION),
+        names::item::LINGERING_POTION => Some(ids::LINGERING_POTION),
         _ => None,
     }
 }
@@ -83,7 +84,7 @@ pub fn spawn_shot(
         SpecialData::ThrownPotion(Box::new(ThrownPotion {
             owner: None,
             owner_uuid: None,
-            stack: potion,
+            stack: potion.into(),
             left_owner: false,
             tick_count: 0,
             has_been_shot: false,
@@ -108,12 +109,16 @@ pub fn throw(
     let known_movement = Game::known_movement(ents, thrower);
     let e = ents.store.get(thrower)?;
     let (pos, rot, flags) = (e.pos(), e.rot(), e.flags());
-    let eye = f64::from(e.dims().height / 1.8 * 1.62);
+    // `getEyeY()`: the pose's eye height (a crouching thrower's is 1.27, not 1.5 / 1.8 * 1.62).
+    let eye = crate::player_size::player_eye_height(ents, thrower);
     let (sound, source) = if kind == ids::SPLASH_POTION {
-        ("minecraft:entity.splash_potion.throw", SoundSource::Players)
+        (
+            names::sound_event::ENTITY_SPLASH_POTION_THROW,
+            SoundSource::Players,
+        )
     } else {
         (
-            "minecraft:entity.lingering_potion.throw",
+            names::sound_event::ENTITY_LINGERING_POTION_THROW,
             SoundSource::Neutral,
         )
     };
@@ -133,7 +138,8 @@ pub fn throw(
     );
     // The potion's own random (its constructor takes the next entity seed), then `shoot`
     // draws the spread from it.
-    let mut own = hybrid_base::random::LegacyRandom::new(crate::seeds::new_entity_seed(env.seeds));
+    let mut own =
+        hybrid_base::random::LegacyRandom::new(crate::seeds::new_entity_seed(env.seeds));
     let (velocity, rot) = Game::shoot(&mut own, dir, 0.5, 1.0);
     let uuid = crate::seeds::new_uuid(env.seeds);
     let on_ground = flags.contains(EntityFlags::ON_GROUND);
@@ -156,7 +162,7 @@ pub fn throw(
         SpecialData::ThrownPotion(Box::new(ThrownPotion {
             owner: Some(thrower),
             owner_uuid,
-            stack: potion,
+            stack: potion.into(),
             left_owner: false,
             tick_count: 0,
             has_been_shot: false,
@@ -370,7 +376,10 @@ fn on_hit(
     }
     Game::land_event(t.env.out, t.level, id, owner, block.map(|(b, _)| b), at);
     if let Some((pos, face)) = block
-        && PotionContents::of_stack(&stack).is_in(t.level.game_data(), "minecraft:douses_fire")
+        && PotionContents::of_stack(&stack).is_in(
+            t.level.game_data(),
+            hybrid_data::tags::potion::DOUSES_FIRE.name(),
+        )
     {
         // `douseFire` around the block in front of the hit face.
         let at = pos.relative(face);
@@ -424,7 +433,7 @@ fn douse_fire(t: &mut SpecialTick<'_, '_>, pos: BlockPos, owner: Option<EntityId
                 f64::from(pos.y) + 0.5,
                 f64::from(pos.z) + 0.5,
             ),
-            "minecraft:block.candle.extinguish",
+            names::sound_event::BLOCK_CANDLE_EXTINGUISH,
             SoundSource::Blocks,
             1.0,
             1.0,
@@ -496,9 +505,9 @@ pub fn load(kind: EntityTypeId, tag: &Compound) -> ThrownPotion {
     };
     let stack = if stack.is_empty() {
         let name = if kind == ids::LINGERING_POTION {
-            "minecraft:lingering_potion"
+            names::item::LINGERING_POTION
         } else {
-            "minecraft:splash_potion"
+            names::item::SPLASH_POTION
         };
         ItemStack::new(hybrid_data::registry::ITEM.id(name).unwrap_or(0), 1)
     } else {
@@ -507,7 +516,7 @@ pub fn load(kind: EntityTypeId, tag: &Compound) -> ThrownPotion {
     ThrownPotion {
         owner: None,
         owner_uuid,
-        stack,
+        stack: stack.into(),
         left_owner: tag.get_bool_or("LeftOwner", false),
         tick_count: 0,
         has_been_shot: tag.get_bool_or("HasBeenShot", false),
@@ -529,8 +538,10 @@ pub(crate) fn enderman_potion_hurts(
     }
     let hurts = match ents.special(id) {
         Some(crate::state::mob::boss::special::SpecialData::ThrownPotion(p)) => {
-            crate::effect::potion::PotionContents::of_stack(&p.stack)
-                .is_in(data, "minecraft:hurts_water_sensitive_entities")
+            crate::effect::potion::PotionContents::of_stack(&p.stack).is_in(
+                data,
+                hybrid_data::tags::potion::HURTS_WATER_SENSITIVE_ENTITIES.name(),
+            )
         }
         _ => false,
     };

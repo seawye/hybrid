@@ -9,6 +9,7 @@
 
 use hybrid_base::random::RandomSource;
 use hybrid_base::{Aabb, Vec3};
+use hybrid_data::names;
 use hybrid_nbt::Compound;
 use hybrid_world::entity::{Dimensions, EntityId};
 
@@ -27,9 +28,9 @@ pub use touch::player_touch;
 mod interact;
 mod paper;
 mod sulfur;
-pub use hybrid_gamedata::archetypes::{ArchetypeItems, Archetypes};
 pub use interact::*;
 pub use paper::*;
+pub use hybrid_gamedata::archetypes::{ArchetypeItems, Archetypes};
 pub use sulfur::*;
 
 pub use crate::state::mob::fam::undead::cubes::{CubeState, Traits};
@@ -147,45 +148,45 @@ pub fn ambient_sound(_m: &MobData) -> Option<&'static str> {
 
 pub fn hurt_sound(_data: Option<&hybrid_gamedata::GameData>, m: &MobData) -> &'static str {
     match (m.kind, is_tiny(m)) {
-        (Kind::Slime, true) => "minecraft:entity.slime.hurt_small",
-        (Kind::Slime, false) => "minecraft:entity.slime.hurt",
-        (Kind::MagmaCube, true) => "minecraft:entity.magma_cube.hurt_small",
-        (Kind::MagmaCube, false) => "minecraft:entity.magma_cube.hurt",
-        (_, true) => "minecraft:entity.small_sulfur_cube.hurt",
-        (_, false) => "minecraft:entity.sulfur_cube.hurt",
+        (Kind::Slime, true) => names::sound_event::ENTITY_SLIME_HURT_SMALL,
+        (Kind::Slime, false) => names::sound_event::ENTITY_SLIME_HURT,
+        (Kind::MagmaCube, true) => names::sound_event::ENTITY_MAGMA_CUBE_HURT_SMALL,
+        (Kind::MagmaCube, false) => names::sound_event::ENTITY_MAGMA_CUBE_HURT,
+        (_, true) => names::sound_event::ENTITY_SMALL_SULFUR_CUBE_HURT,
+        (_, false) => names::sound_event::ENTITY_SULFUR_CUBE_HURT,
     }
 }
 
 pub fn death_sound(_data: Option<&hybrid_gamedata::GameData>, m: &MobData) -> &'static str {
     match (m.kind, is_tiny(m)) {
-        (Kind::Slime, true) => "minecraft:entity.slime.death_small",
-        (Kind::Slime, false) => "minecraft:entity.slime.death",
-        (Kind::MagmaCube, true) => "minecraft:entity.magma_cube.death_small",
-        (Kind::MagmaCube, false) => "minecraft:entity.magma_cube.death",
-        (_, true) => "minecraft:entity.small_sulfur_cube.death",
-        (_, false) => "minecraft:entity.sulfur_cube.death",
+        (Kind::Slime, true) => names::sound_event::ENTITY_SLIME_DEATH_SMALL,
+        (Kind::Slime, false) => names::sound_event::ENTITY_SLIME_DEATH,
+        (Kind::MagmaCube, true) => names::sound_event::ENTITY_MAGMA_CUBE_DEATH_SMALL,
+        (Kind::MagmaCube, false) => names::sound_event::ENTITY_MAGMA_CUBE_DEATH,
+        (_, true) => names::sound_event::ENTITY_SMALL_SULFUR_CUBE_DEATH,
+        (_, false) => names::sound_event::ENTITY_SULFUR_CUBE_DEATH,
     }
 }
 
 fn squish_sound(m: &MobData) -> &'static str {
     match (m.kind, is_tiny(m)) {
-        (Kind::Slime, true) => "minecraft:entity.slime.squish_small",
-        (Kind::Slime, false) => "minecraft:entity.slime.squish",
-        (Kind::MagmaCube, true) => "minecraft:entity.magma_cube.squish_small",
-        (Kind::MagmaCube, false) => "minecraft:entity.magma_cube.squish",
-        (_, true) => "minecraft:entity.small_sulfur_cube.squish",
-        (_, false) if has_body_item(m) => "minecraft:entity.sulfur_cube.bounce",
-        (_, false) => "minecraft:entity.sulfur_cube.squish",
+        (Kind::Slime, true) => names::sound_event::ENTITY_SLIME_SQUISH_SMALL,
+        (Kind::Slime, false) => names::sound_event::ENTITY_SLIME_SQUISH,
+        (Kind::MagmaCube, true) => names::sound_event::ENTITY_MAGMA_CUBE_SQUISH_SMALL,
+        (Kind::MagmaCube, false) => names::sound_event::ENTITY_MAGMA_CUBE_SQUISH,
+        (_, true) => names::sound_event::ENTITY_SMALL_SULFUR_CUBE_SQUISH,
+        (_, false) if has_body_item(m) => names::sound_event::ENTITY_SULFUR_CUBE_BOUNCE,
+        (_, false) => names::sound_event::ENTITY_SULFUR_CUBE_SQUISH,
     }
 }
 
 fn jump_sound(m: &MobData) -> &'static str {
     match (m.kind, is_tiny(m)) {
-        (Kind::Slime, true) => "minecraft:entity.slime.jump_small",
-        (Kind::Slime, false) => "minecraft:entity.slime.jump",
-        (Kind::MagmaCube, _) => "minecraft:entity.magma_cube.jump",
-        (_, true) => "minecraft:entity.small_sulfur_cube.jump",
-        (_, false) => "minecraft:entity.sulfur_cube.jump",
+        (Kind::Slime, true) => names::sound_event::ENTITY_SLIME_JUMP_SMALL,
+        (Kind::Slime, false) => names::sound_event::ENTITY_SLIME_JUMP,
+        (Kind::MagmaCube, _) => names::sound_event::ENTITY_MAGMA_CUBE_JUMP,
+        (_, true) => names::sound_event::ENTITY_SMALL_SULFUR_CUBE_JUMP,
+        (_, false) => names::sound_event::ENTITY_SULFUR_CUBE_JUMP,
     }
 }
 
@@ -422,7 +423,7 @@ fn deal_damage(t: &mut Tick<'_, '_>, target: EntityId) {
     {
         let r = &mut t.mob().random;
         let pitch = (r.next_float() - r.next_float()) * 0.2 + 1.0;
-        sound(t, "minecraft:entity.slime.attack", 1.0, pitch);
+        sound(t, names::sound_event::ENTITY_SLIME_ATTACK, 1.0, pitch);
         crate::mob::attack::post_attack_effects(t.level, t.ents, t.env, t.cx, target, &source);
     }
 }

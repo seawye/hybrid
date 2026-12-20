@@ -1,5 +1,6 @@
 //! The tick's environment of a world's mobs.
 
+use hybrid_data::names;
 use hybrid_game::level::{Level, LevelEnvironment};
 use hybrid_game::mob::Environment;
 
@@ -39,7 +40,7 @@ pub(super) fn environment_with(
         let clocks = global.world.level.clocks();
         let inputs = &mut level.attribute_inputs;
         inputs.set_clocks(clocks.clocks.iter().map(|c| c.total_ticks));
-        let day = clocks.timeline("minecraft:day").and_then(|t| {
+        let day = clocks.timeline(names::timeline::DAY).and_then(|t| {
             let c = clocks.clocks.get(t.clock)?;
             // `Timelines.OVERWORLD_DAY` period count (villagers' restock days).
             Some((
@@ -59,7 +60,7 @@ pub(super) fn environment_with(
     // `canHaveWeather`.
     let w = survival.weather;
     level.attribute_inputs.weather =
-        (facts.has_sky_light && !facts.has_ceiling && dimension != "minecraft:the_end")
+        (facts.has_sky_light && !facts.has_ceiling && dimension != names::dimension_type::THE_END)
             .then(|| (w.rain(), w.thunder()));
     if let Some((Some((tick, inputs, env)), key)) = memo.as_ref().map(|(m, k)| (&**m, *k))
         && *tick == key
@@ -90,8 +91,8 @@ pub(super) fn environment_with(
     env.day_count = day_count;
     env.sea_level = level.climate().map_or(
         match dimension {
-            "minecraft:the_nether" => 32,
-            "minecraft:the_end" => 0,
+            names::dimension::THE_NETHER => 32,
+            names::dimension::THE_END => 0,
             _ => 63,
         },
         |c| c.sea_level,

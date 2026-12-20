@@ -154,7 +154,7 @@ fn random(
                     tr(
                         "commands.random.roll",
                         vec![
-                            Arg::from(source.display_name()),
+                            Arg::from(source.display_name(global)),
                             Arg::Int(value),
                             Arg::Int(min),
                             Arg::Int(max),
@@ -362,22 +362,24 @@ fn fetch_profile(
     }
 }
 
-/// Java's `Date.toString` in UTC.
+/// Java's `Date.toString` (in the local time zone).
 fn java_date(secs: u64) -> String {
     const DAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
-    let (y, mo, d, h, mi, s) = crate::access::utc(secs);
+    let local = hybrid_base::date::local_secs(secs);
+    let (y, mo, d, h, mi, s) = crate::access::utc(local);
+    let zone = hybrid_platform::time::local_zone_name(i64::try_from(secs).unwrap_or(0));
     let weekday = DAYS
-        .get(usize::try_from((secs / 86_400) % 7).unwrap_or(0))
+        .get(usize::try_from((local / 86_400) % 7).unwrap_or(0))
         .copied()
         .unwrap_or("Thu");
     let month = MONTHS
         .get(usize::from(mo.saturating_sub(1)))
         .copied()
         .unwrap_or("Jan");
-    format!("{weekday} {month} {d:02} {h:02}:{mi:02}:{s:02} UTC {y}")
+    format!("{weekday} {month} {d:02} {h:02}:{mi:02}:{s:02} {zone} {y}")
 }
 
 /// `VersionCommand.dumpVersion`; the build time is the server's start.

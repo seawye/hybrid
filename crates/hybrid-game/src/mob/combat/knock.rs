@@ -2,6 +2,7 @@
 
 #[allow(clippy::wildcard_imports, reason = "moved out of the parent module")]
 use super::*;
+use hybrid_data::names;
 
 /// `LivingEntity.knockback(power, xd, zd)`: the new velocity, `None` when the resistance
 /// absorbs it.
@@ -88,7 +89,7 @@ pub fn apply_knockback_by(
         super::super::equipment::attribute(
             data,
             m,
-            "minecraft:knockback_resistance",
+            names::attribute::KNOCKBACK_RESISTANCE,
             base,
             0.0,
             1.0,

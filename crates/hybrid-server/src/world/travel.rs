@@ -14,6 +14,7 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
+use hybrid_data::names;
 use std::sync::Arc;
 
 use crate::player_list::Uuid;
@@ -47,7 +48,7 @@ const NETHER: WorldId = WorldId(1);
 /// The End.
 const END: WorldId = WorldId(2);
 /// The End's dimension key (`Level.END`).
-const END_DIMENSION: &str = "minecraft:the_end";
+const END_DIMENSION: &str = names::dimension::THE_END;
 
 /// Whether nether portals of `world` lead to the overworld: the Nether, or an extra world of
 /// the nether environment (Bukkit's `getTypeKey() == LevelStem.NETHER`).
@@ -80,6 +81,7 @@ const PORTAL_TRAVEL_SOUND: i32 = 1032;
 
 /// A player on its way into a world.
 pub(crate) struct Traveller {
+    _transit: Option<hybrid_storage::journal::Transit>,
     uuid: u128,
     network_id: NetworkId,
     data: PlayerData,
@@ -154,6 +156,7 @@ enum Route {
 /// An entity besides players on its way into a world through a portal
 /// (`teleportCrossDimension` without passengers).
 pub(crate) struct EntityTraveller {
+    _transit: Option<hybrid_storage::journal::Transit>,
     /// Its stored data (`restoreFrom`), without passengers.
     nbt: hybrid_nbt::Compound,
     /// Its box size when it left.
@@ -425,7 +428,7 @@ impl ServerWorld {
                 arrival.pos = place.vec();
             }
         }
-        let Some(traveller) = self.take_player(id, Route::Pearl(arrival)) else {
+        let Some(traveller) = self.take_player(id, Route::Pearl(arrival), target) else {
             return;
         };
         if target == self.id {

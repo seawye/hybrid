@@ -16,6 +16,7 @@ use hybrid_command::Source as _;
 use hybrid_command::error::CommandError;
 use hybrid_command::selector::{AdvancementCheck, EntitySelector, Filter, Order};
 use hybrid_data::entity::{EntityTypeId, ids};
+use hybrid_data::names;
 use hybrid_game::entities::Entities;
 use hybrid_protocol::text::Component;
 use hybrid_world::entity::{EntityId, KindSet};
@@ -60,68 +61,127 @@ impl Target {
         if self.is_player() {
             self.name.clone()
         } else {
-            hybrid_protocol::types::Uuid(self.uuid).to_string()
+            hybrid_protocol::types::Uuid(self.uuid)
+                .text()
+                .as_str()
+                .to_owned()
         }
     }
 
     /// `getDisplayName`: the name in its team's format, showing the entity on hover, its
     /// UUID as insertion (players: their name, with a click that suggests `/tell`).
     pub fn display(&self, global: &Parts<'_>) -> Component {
-        if self.is_player() {
-            return crate::scoreboard::display_name(global, &self.name, self.uuid);
-        }
-        let name = self.custom.as_deref().cloned().unwrap_or_else(|| {
-            let key = self.type_key.as_deref().map_or_else(
-                || format!("entity.{}", self.kind.name().replace(':', ".")),
-                str::to_owned,
-            );
-            Component::translatable(key, vec![])
-        });
-        let uuid = hybrid_protocol::types::Uuid(self.uuid).to_string();
-        let board = global.systems.game.scoreboard();
-        match board.team_of(&uuid) {
-            Some(team) => team.format_name(name.clone()),
-            None => name.clone(),
-        }
-        .hover(hybrid_protocol::text::HoverEvent::ShowEntity {
-            id: self.kind.name().to_owned(),
-            uuid: self.uuid,
-            name: Some(name),
-        })
-        .insertion(uuid)
+        entity_display(
+            global,
+            self.kind,
+            &self.name,
+            self.uuid,
+            self.custom.as_deref(),
+            self.type_key.as_deref(),
+        )
     }
 
     /// The entity as a command source entity.
-    pub fn source_entity(&self, global: &Parts<'_>) -> SourceEntity {
+    pub fn source_entity(&self) -> SourceEntity {
         SourceEntity {
             uuid: self.uuid,
             world: self.world,
             id: self.entity,
             kind: self.kind,
             name: self.name.clone(),
-            display: self.display(global),
+            custom: self.custom.clone(),
+            type_key: self.type_key.clone(),
             eye_height: f64::from(self.kind.info().eye_height),
         }
     }
 }
 
+/// `Entity.getDisplayName` of an entity's names, with its team's format as it is now.
+pub(crate) fn entity_display(
+    global: &Parts<'_>,
+    kind: EntityTypeId,
+    name: &str,
+    uuid: u128,
+    custom: Option<&Component>,
+    type_key: Option<&str>,
+) -> Component {
+    if kind == ids::PLAYER {
+        return crate::scoreboard::display_name(global, name, uuid);
+    }
+    let shown = custom.cloned().unwrap_or_else(|| {
+        let key = type_key.map_or_else(
+            || format!("entity.{}", kind.name().replace(':', ".")),
+            str::to_owned,
+        );
+        Component::translatable(key, vec![])
+    });
+    let text = hybrid_protocol::types::Uuid(uuid).to_string();
+    let board = global.systems.game.scoreboard();
+    match board.team_of(&text) {
+        Some(team) => team.format_name(shown.clone()),
+        None => shown.clone(),
+    }
+    .hover(hybrid_protocol::text::HoverEvent::ShowEntity {
+        id: kind.name().to_owned(),
+        uuid,
+        name: Some(shown),
+    })
+    .insertion(text)
+}
+
 /// The English name of a type without a custom name (`EntityType.getDescription`): the words
 /// of its path, capitalised.
 pub fn type_name(kind: EntityTypeId) -> String {
-    title_words(kind.name().rsplit(':').next().unwrap_or(""))
+    // Built once from the static registry: one per entity type.
+    static NAMES: std::sync::OnceLock<Box<[String]>> = std::sync::OnceLock::new();
+    let path = |name: &'static str| name.rsplit_once(':').map_or(name, |(_, path)| path);
+    NAMES
+        .get_or_init(|| {
+            hybrid_data::registry::ENTITY_TYPE
+                .entries
+                .iter()
+                .map(|name| title_words(path(name)))
+                .collect()
+        })
+        .get(usize::from(kind.0))
+        .cloned()
+        .unwrap_or_else(|| title_words(path(kind.name())))
+}
+
+/// The part after the last dot of a translation key.
+fn last_part(key: &str) -> &str {
+    key.rsplit_once('.').map_or(key, |(_, last)| last)
 }
 
 /// The words of a path (`oak_log`), capitalised (`Oak Log`).
 fn title_words(path: &str) -> String {
-    path.split('_')
-        .map(|w| {
-            let mut c = w.chars();
-            c.next()
-                .map(|f| f.to_uppercase().chain(c).collect::<String>())
-                .unwrap_or_default()
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+    if path.is_ascii() {
+        let mut out = String::with_capacity(path.len());
+        let mut first = true;
+        for b in path.bytes() {
+            out.push(match b {
+                b'_' => ' ',
+                _ if first => char::from(b.to_ascii_uppercase()),
+                _ => char::from(b),
+            });
+            first = b == b'_';
+        }
+        return out;
+    }
+    let mut out = String::with_capacity(path.len());
+    let mut first = true;
+    for c in path.chars() {
+        if c == '_' {
+            out.push(' ');
+            first = true;
+        } else if first {
+            out.extend(c.to_uppercase());
+            first = false;
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// The target of an entity of this world.
@@ -165,11 +225,8 @@ fn set_name(target: &mut Target, entities: &Entities, id: EntityId) {
     let item_key = entities
         .item(id)
         .map(|item| super::items::item_name_key(item.stack.item));
-    let name = match type_key.as_deref().and_then(|k| k.rsplit('.').next()) {
-        _ if item_key.is_some() => item_key
-            .as_deref()
-            .and_then(|k| k.rsplit('.').next())
-            .map_or(name, title_words),
+    let name = match type_key.as_deref().map(last_part) {
+        _ if item_key.is_some() => item_key.as_deref().map(last_part).map_or(name, title_words),
         Some("none") | None => name,
         Some(profession) => {
             let mut c = profession.chars();
@@ -192,38 +249,80 @@ pub fn online_players(entities: &Entities, global: &Parts<'_>, world: WorldId) -
             Some((e.uuid(), id, e.pos(), e.rot().y_rot, e.rot().x_rot))
         })
         .collect();
+    let by_uuid: hybrid_base::hash::FxHashMap<u128, usize> =
+        local.iter().enumerate().map(|(i, l)| (l.0, i)).collect();
     let mut all: Vec<Target> = global
         .roster
         .players
         .snapshot()
         .into_iter()
-        .map(|p| {
-            let here = local
-                .iter()
-                .find(|l| l.0 == p.uuid.0)
-                .filter(|_| p.world == world);
-            Target {
-                uuid: p.uuid.0,
-                name: p.name,
-                world: p.world,
-                entity: here.map(|l| l.1),
-                place: here.map(|l| (l.2, l.3, l.4)),
-                game_mode: p.info.game_mode,
-                kind: ids::PLAYER,
-                custom: None,
-                type_key: None,
-            }
-        })
+        .map(|p| listed_target(p, &local, &by_uuid, world))
         .collect();
     // Players of this world without a player list entry (the parity harness's players).
+    let listed: hybrid_base::hash::FxHashSet<u128> = all.iter().map(|t| t.uuid).collect();
     for &(uuid, id, ..) in &local {
-        if !all.iter().any(|t| t.uuid == uuid)
+        if !listed.contains(&uuid)
             && let Some(t) = self::local(entities, world, id)
         {
             all.push(t);
         }
     }
     all
+}
+
+/// The first of [`online_players`] whose name equals `name` ignoring ASCII case
+/// (`PlayerList.getPlayerByName`).
+pub fn online_player_named(
+    entities: &Entities,
+    global: &Parts<'_>,
+    world: WorldId,
+    name: &str,
+) -> Option<Target> {
+    let local_of = |uuid: u128| {
+        let id = find_uuid(entities, uuid)?;
+        entities.player(id)?;
+        let e = entities.store.get(id)?;
+        Some((e.uuid(), id, e.pos(), e.rot().y_rot, e.rot().x_rot))
+    };
+    if let Some(p) = global.roster.players.named(name) {
+        let local: Vec<_> = local_of(p.uuid.0).into_iter().collect();
+        let by_uuid = local.iter().enumerate().map(|(i, l)| (l.0, i)).collect();
+        return Some(listed_target(p, &local, &by_uuid, world));
+    }
+    entities
+        .all_players()
+        .filter_map(|(id, _)| self::local(entities, world, id))
+        .find(|t| {
+            t.name.eq_ignore_ascii_case(name)
+                && !global
+                    .roster
+                    .players
+                    .contains(crate::player_list::Uuid(t.uuid))
+        })
+}
+
+/// The target of a player list entry, with its entity when it is in this world.
+fn listed_target(
+    p: crate::player_list::PlayerEntry,
+    local: &[(u128, EntityId, Vec3, f32, f32)],
+    by_uuid: &hybrid_base::hash::FxHashMap<u128, usize>,
+    world: WorldId,
+) -> Target {
+    let here = by_uuid
+        .get(&p.uuid.0)
+        .and_then(|&i| local.get(i))
+        .filter(|_| p.world == world);
+    Target {
+        uuid: p.uuid.0,
+        name: p.name,
+        world: p.world,
+        entity: here.map(|l| l.1),
+        place: here.map(|l| (l.2, l.3, l.4)),
+        game_mode: p.info.game_mode,
+        kind: ids::PLAYER,
+        custom: None,
+        type_key: None,
+    }
 }
 
 /// `Mth.wrapDegrees`.
@@ -287,6 +386,21 @@ struct Ctx<'a> {
     origin: Vec3,
     aabb: Option<Aabb>,
     filter_name: bool,
+    /// The predicate filters as [`Check`]s, made at their first test (by the filter's
+    /// address).
+    checks: Checks,
+}
+
+type Checks = std::cell::RefCell<Vec<(usize, Check)>>;
+
+/// How a selector's named predicate is tested on each target of one selection.
+enum Check {
+    /// In full ([`super::loot_cmd::test_predicate`]).
+    Full,
+    /// Score-only, its bounds evaluated once.
+    Scores(hybrid_gamedata::loot::ScoreChecks),
+    /// `nbt` of the UUID alone: whether the target has this UUID.
+    Uuid(u128),
 }
 
 fn has_tag(tags: &[String], tag: &str) -> bool {
@@ -297,6 +411,18 @@ fn has_tag(tags: &[String], tag: &str) -> bool {
     }
 }
 
+/// `Entity.isAlive`: not removed (still in the store) and, for a `LivingEntity`, health above
+/// zero. Dead mobs stay in unticked chunks until their death animation runs out.
+fn is_alive(entities: &Entities, id: EntityId) -> bool {
+    if let Some(m) = entities.mob(id) {
+        return m.is_alive();
+    }
+    if let Some(p) = entities.player(id) {
+        return !p.survival.is_dead_or_dying();
+    }
+    entities.store.contains(id)
+}
+
 /// Reject tag misses before building names and display data. Never skip a preceding
 /// predicate, which may consume randomness.
 fn matching_local(
@@ -305,10 +431,12 @@ fn matching_local(
     world: WorldId,
     id: EntityId,
 ) -> Option<Target> {
+    let mut tags = None;
     for filter in &selector.filters {
         match filter {
             Filter::Tag { tag, inverted }
-                if has_tag(ctx.entities.tags_of(id), tag) == *inverted =>
+                if has_tag(tags.get_or_insert_with(|| ctx.entities.tags_of(id)), tag)
+                    == *inverted =>
             {
                 return None;
             }
@@ -317,7 +445,7 @@ fn matching_local(
         }
     }
     let target = local_target(ctx.entities, world, id, ctx.filter_name)?;
-    matches(ctx.level.game_data(), selector, &target, ctx).then_some(target)
+    matches_after_tags(ctx.level.game_data(), selector, &target, ctx, true).then_some(target)
 }
 
 /// Whether a target passes the selector's predicates (`EntitySelector.getPredicate`).
@@ -326,6 +454,18 @@ fn matches(
     selector: &EntitySelector,
     target: &Target,
     ctx: &Ctx<'_>,
+) -> bool {
+    matches_after_tags(data, selector, target, ctx, false)
+}
+
+/// [`matches`]; `tags_passed`: the tag filters before the first predicate filter passed
+/// already ([`matching_local`]), so they are not read again.
+fn matches_after_tags(
+    data: Option<&hybrid_gamedata::GameData>,
+    selector: &EntitySelector,
+    target: &Target,
+    ctx: &Ctx<'_>,
+    tags_passed: bool,
 ) -> bool {
     if let Some(range) = &selector.distance {
         let Some((pos, _, _)) = target.place else {
@@ -375,10 +515,32 @@ fn matches(
     {
         return false;
     }
-    selector
-        .filters
-        .iter()
-        .all(|filter| filter_matches(data, filter, target, ctx))
+    let mut skip_tags = tags_passed;
+    selector.filters.iter().all(|filter| {
+        match filter {
+            Filter::Tag { .. } if skip_tags => return true,
+            Filter::Predicate { .. } => skip_tags = false,
+            _ => {}
+        }
+        filter_matches(data, filter, target, ctx)
+    })
+}
+
+/// The [`Check`] of a selector's named predicate.
+fn check_of(
+    game_data: Option<&hybrid_gamedata::GameData>,
+    global: &Parts<'_>,
+    id: &str,
+) -> Check {
+    if let Some(c) = super::loot_cmd::score_checks(game_data, global, id) {
+        return Check::Scores(c);
+    }
+    global
+        .world
+        .game()
+        .loot
+        .uuid_check(id)
+        .map_or(Check::Full, Check::Uuid)
 }
 
 fn filter_matches(
@@ -389,9 +551,17 @@ fn filter_matches(
 ) -> bool {
     let systems = &ctx.global.systems;
     match filter {
-        Filter::Alive => match target.entity.and_then(|id| ctx.entities.player(id)) {
-            Some(p) => !p.survival.is_dead_or_dying(),
-            None => true,
+        Filter::Alive => match target.entity {
+            Some(id) => is_alive(ctx.entities, id),
+            // A player of another world as its world published it last.
+            None => {
+                !target.is_player()
+                    || ctx
+                        .entities
+                        .elsewhere
+                        .find(target.uuid)
+                        .is_none_or(|p| p.alive)
+            }
         },
         Filter::Name { name, inverted } => (target.name == *name) != *inverted,
         Filter::GameMode { mode, inverted } => {
@@ -412,7 +582,7 @@ fn filter_matches(
         Filter::TypeTag { tag, inverted } => {
             systems
                 .game
-                .in_tag("minecraft:entity_type", tag, target.kind.name())
+                .in_tag(names::registry::ENTITY_TYPE, tag, target.kind.name())
                 != *inverted
         }
         Filter::Tag { tag, inverted } => {
@@ -468,6 +638,33 @@ fn filter_matches(
         // `LootContextParamSets.SELECTOR`: the entity at its position. The level's random is
         // not reachable here; a random seeded by the game time and the entity stands in.
         Filter::Predicate { id, inverted } => {
+            // An `entity_scores` test of `this` with fixed bounds: the same for every target
+            // of this selection, so its bounds are evaluated once. An `nbt` test of the UUID
+            // alone needs no saved data.
+            let key = std::ptr::from_ref(filter) as usize;
+            let mut checks = ctx.checks.borrow_mut();
+            let at = checks
+                .iter()
+                .position(|(k, _)| *k == key)
+                .unwrap_or_else(|| {
+                    checks.push((key, check_of(game_data, ctx.global, id)));
+                    checks.len().saturating_sub(1)
+                });
+            match checks.get(at) {
+                Some((_, Check::Scores(c))) => {
+                    return super::loot_cmd::test_score_checks(
+                        c,
+                        ctx.global,
+                        ctx.entities,
+                        target.entity,
+                    ) != *inverted;
+                }
+                Some((_, Check::Uuid(uuid))) => {
+                    return (target.entity.is_some() && target.uuid == *uuid) != *inverted;
+                }
+                _ => {}
+            }
+            drop(checks);
             let origin = target.place.map_or(ctx.origin, |p| p.0);
             let mut rng = hybrid_base::random::LegacyRandom::new(
                 ctx.global.world.level.game_time() ^ (target.uuid as i64),
@@ -485,7 +682,7 @@ fn filter_matches(
                 target.entity,
                 origin,
                 weather,
-                &(Some(id.clone()), None),
+                (Some(id), None),
                 &mut rng,
             )
             .unwrap_or(false);
@@ -511,6 +708,7 @@ fn context<'a>(selector: &EntitySelector, source: &CommandSource, env: &'a Env<'
             .filters
             .iter()
             .any(|f| matches!(f, Filter::Name { .. })),
+        checks: Checks::default(),
     }
 }
 
@@ -553,12 +751,48 @@ pub fn first(
     Ok(if selector.current_entity {
         current(selector, source, env, true)
     } else {
-        select(selector, source, env).into_iter().next()
+        let mut first = select_unnamed(selector, source, env).into_iter().next();
+        if let Some(t) = &mut first {
+            name_local(t, selector, env);
+        }
+        first
     })
 }
 
 /// `EntitySelector.findEntities`. The caller checks counts and the selector permission.
 pub fn select(selector: &EntitySelector, source: &CommandSource, env: &Env<'_>) -> Vec<Target> {
+    let mut found = select_unnamed(selector, source, env);
+    for t in &mut found {
+        name_local(t, selector, env);
+    }
+    found
+}
+
+/// The names of a non-player of the command's level that [`select_unnamed`] left out (`getName`, the
+/// custom name and the type name key). They only read the entity, so making them after the
+/// selection (sorted and cut to its limit) gives the same names.
+fn name_local(target: &mut Target, selector: &EntitySelector, env: &Env<'_>) {
+    // Only targets of `env.level` keep their entity id.
+    if let Some(id) = target.entity
+        && target.name.is_empty()
+        && !target.is_player()
+        && !selector
+            .filters
+            .iter()
+            .any(|f| matches!(f, Filter::Name { .. }))
+    {
+        set_name(target, &env.level.entities, id);
+    }
+}
+
+/// [`select`] without the names of the non-players of the command's level (`name` is empty
+/// for them):
+/// for callers that only need UUIDs, players' names, places and types (score holders).
+pub fn select_unnamed(
+    selector: &EntitySelector,
+    source: &CommandSource,
+    env: &Env<'_>,
+) -> Vec<Target> {
     let (entities, global) = (&env.level.entities, env.global);
     let here = source.world;
     let players = || online_players(entities, global, here);
@@ -600,7 +834,7 @@ pub fn select(selector: &EntitySelector, source: &CommandSource, env: &Env<'_>) 
             .collect();
     }
     if selector.current_entity {
-        return current(selector, source, env, true).into_iter().collect();
+        return current(selector, source, env, false).into_iter().collect();
     }
     let ctx = context(selector, source, env);
     let origin = ctx.origin;
@@ -702,7 +936,7 @@ pub fn count(
         select_entities(selector, env, &ctx, source.world, limit, &mut hits);
         return Ok(hits.len());
     }
-    Ok(select(selector, source, env).len())
+    Ok(select_unnamed(selector, source, env).len())
 }
 
 /// The entity scan of [`select`] for a selector that includes non-players.
@@ -726,7 +960,7 @@ fn select_entities(
             if found.len() < limit
                 && let Some(t) = matching_local(selector, ctx, here, id)
             {
-                found.push(|| named(t, ctx, id));
+                found.push(|| t);
             }
         };
         if let Some(kind) = type_id {
@@ -745,7 +979,7 @@ fn select_entities(
         if type_id.is_none_or(|t| entities.store.loc(id).is_some_and(|l| l.kind == t))
             && let Some(t) = matching_local(selector, ctx, here, id)
         {
-            found.push(|| named(t, ctx, id));
+            found.push(|| t);
         }
     }
     if !selector.world_limited {
@@ -758,6 +992,7 @@ fn select_entities(
                 origin,
                 aabb: ctx.aabb,
                 filter_name: ctx.filter_name,
+                checks: Checks::default(),
             };
             for id in level.entities.store.ids() {
                 let kind = level.entities.store.loc(id).map(|l| l.kind);
@@ -823,6 +1058,29 @@ pub fn optional(
 ) -> Result<Vec<Target>, CommandError> {
     check_permission(source, selector)?;
     Ok(select(selector, source, env))
+}
+
+/// [`optional`] without the names of non-players ([`select_unnamed`]); [`with_names`] makes
+/// them when a target is shown.
+pub fn optional_unnamed(
+    env: &Env<'_>,
+    source: &CommandSource,
+    selector: &EntitySelector,
+) -> Result<Vec<Target>, CommandError> {
+    check_permission(source, selector)?;
+    Ok(select_unnamed(selector, source, env))
+}
+
+/// A target of [`select_unnamed`] with its names, as [`select`] gives it.
+pub fn with_names<'t>(target: &'t Target, env: &Env<'_>) -> std::borrow::Cow<'t, Target> {
+    match target.entity {
+        Some(id) if target.name.is_empty() && !target.is_player() => {
+            let mut named = target.clone();
+            set_name(&mut named, &env.level.entities, id);
+            std::borrow::Cow::Owned(named)
+        }
+        _ => std::borrow::Cow::Borrowed(target),
+    }
 }
 
 fn check_permission(source: &CommandSource, selector: &EntitySelector) -> Result<(), CommandError> {

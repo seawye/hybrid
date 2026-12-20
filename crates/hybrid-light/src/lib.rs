@@ -247,7 +247,8 @@ impl LightEngine for BfsLightEngine {
     /// Light is a function of each state's emission, dampening and occlusion shape and of
     /// which sections are empty, so a change that keeps all of them keeps every light level.
     fn changes_light(&self, old: u16, new: u16) -> bool {
-        let air = |state| hybrid_chunk::facts::block_flags(state) & hybrid_chunk::facts::AIR != 0;
+        let air =
+            |state| hybrid_chunk::facts::block_flags(state) & hybrid_chunk::facts::AIR != 0;
         let facts = LightFacts::get();
         LightFacts::light(old) != LightFacts::light(new)
             || air(old) != air(new)

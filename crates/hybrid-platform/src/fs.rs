@@ -32,6 +32,8 @@ pub trait Files {
     fn copy_owner(like: &Metadata, file: &Path);
     /// Bytes free on the disk of the existing path `path`, where the target tells.
     fn free_space(path: &Path) -> Option<u64>;
+    /// Waits for the exclusive lock of `file`.
+    fn lock(file: &File) -> io::Result<()>;
     /// Takes the exclusive lock of `file` for this process without waiting.
     fn try_lock(file: &File) -> Result<(), TryLockError>;
     /// The archive whose files the target serves as the read-only folder `dir`, where it has
@@ -82,6 +84,11 @@ pub fn symlink(original: &Path, link: &Path, dir: bool) -> io::Result<()> {
 /// and the process may (an update keeps the program's owner). Does nothing otherwise.
 pub fn copy_owner(like: &Metadata, file: &Path) {
     <Current as Files>::copy_owner(like, file);
+}
+
+/// Waits for the exclusive lock of `file` where the host allows shared folders.
+pub fn lock(file: &File) -> io::Result<()> {
+    <Current as Files>::lock(file)
 }
 
 /// Takes the exclusive lock of `file` for this process without waiting (`session.lock`). Where

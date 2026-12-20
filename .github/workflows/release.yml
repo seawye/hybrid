@@ -1,7 +1,7 @@
 name: Release
 
 # Builds the server for Windows, Linux and macOS and publishes a GitHub release for a version
-# tag v<version>+mc<minecraft version> (e.g. v0.1.0-beta.1+mc26.4; docs/development.md,
+# tag v<version>+mc<minecraft version> (e.g. v0.1.0-beta.1+mc26.4.1; docs/development.md,
 # "Releases"). Pre-release versions become GitHub pre-releases. A manual run is a dry run: it
 # builds and uploads the archives as workflow artifacts and publishes nothing. The Docker Hub
 # image and the proxy image are built from the same Linux binaries (job docker, as OCI archives;
@@ -30,6 +30,7 @@ on:
     branches: [dev]
     paths:
       - .github/workflows/release.yml
+      - .github/workflows/plugin-build.yml
       - .github/actions/setup-buildx/**
       - scripts/release/**
   workflow_dispatch:
@@ -127,8 +128,6 @@ jobs:
   # hybrid-gnu (glibc 2.28), which loads plugins (crates/hybrid/src/runtime.rs). Every binary
   # of a platform embeds the third-party licences of all of that platform's targets (`licences`).
   # i686 uses one glibc binary on Linux and one MSVC executable on Windows, both without plugin bundles.
-  # The jobs of the binaries that load plugins (`plugins`) also build the libraries of the
-  # first-party plugins for their target (artifacts plugins-<os>-<arch>, packed by job plugins).
   build:
     name: Build ${{ matrix.os }}-${{ matrix.arch }} ${{ matrix.file }}
     needs: [meta, vanilla-data]
@@ -144,9 +143,9 @@ jobs:
           - { os: windows, arch: i686, file: hybrid.exe, runner: windows-latest, target: i686-pc-windows-msvc, smoke: true, licences: i686-pc-windows-msvc }
           - { os: linux, arch: x86_64, file: hybrid, runner: ubuntu-latest, target: x86_64-unknown-linux-musl, zig: true, smoke: true, licences: x86_64-unknown-linux-musl x86_64-unknown-linux-gnu }
           - { os: linux, arch: x86_64, file: hybrid-x86-64-v3, runner: ubuntu-latest, target: x86_64-unknown-linux-musl, zig: true, rustflags: -C target-cpu=x86-64-v3, licences: x86_64-unknown-linux-musl x86_64-unknown-linux-gnu }
-          - { os: linux, arch: x86_64, file: hybrid-gnu, runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, glibc: ".2.28", features: release-allocator, zig: true, smoke: true, plugins: true, licences: x86_64-unknown-linux-musl x86_64-unknown-linux-gnu }
+          - { os: linux, arch: x86_64, file: hybrid-gnu, runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, glibc: ".2.28", features: release-allocator, zig: true, smoke: true, licences: x86_64-unknown-linux-musl x86_64-unknown-linux-gnu }
           - { os: linux, arch: aarch64, file: hybrid, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, zig: true, smoke: true, licences: aarch64-unknown-linux-musl aarch64-unknown-linux-gnu }
-          - { os: linux, arch: aarch64, file: hybrid-gnu, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, glibc: ".2.28", features: release-allocator, zig: true, smoke: true, plugins: true, licences: aarch64-unknown-linux-musl aarch64-unknown-linux-gnu }
+          - { os: linux, arch: aarch64, file: hybrid-gnu, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, glibc: ".2.28", features: release-allocator, zig: true, smoke: true, licences: aarch64-unknown-linux-musl aarch64-unknown-linux-gnu }
           # The static proxy binaries, only for the proxy image (artifacts proxy-linux-<arch>).
           - { os: linux, arch: x86_64, file: hybrid-proxy, package: hybrid-proxy, runner: ubuntu-latest, target: x86_64-unknown-linux-musl, zig: true, smoke: true, licences: x86_64-unknown-linux-musl }
           - { os: linux, arch: aarch64, file: hybrid-proxy, package: hybrid-proxy, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, zig: true, smoke: true, licences: aarch64-unknown-linux-musl }
@@ -155,9 +154,9 @@ jobs:
           - { os: windows, arch: x86_64, file: hybrid.dll, package: hybrid-embed, runner: windows-latest, target: x86_64-pc-windows-msvc, smoke: true, licences: x86_64-pc-windows-msvc }
           - { os: macos, arch: aarch64, file: libhybrid.dylib, package: hybrid-embed, runner: macos-latest, target: aarch64-apple-darwin, smoke: true, licences: aarch64-apple-darwin x86_64-apple-darwin }
           - { os: macos, arch: x86_64, file: libhybrid.dylib, package: hybrid-embed, runner: macos-latest, target: x86_64-apple-darwin, licences: aarch64-apple-darwin x86_64-apple-darwin }
-          - { os: windows, arch: x86_64, file: hybrid.exe, runner: windows-latest, target: x86_64-pc-windows-msvc, smoke: true, plugins: true, licences: x86_64-pc-windows-msvc }
-          - { os: macos, arch: aarch64, file: hybrid, runner: macos-latest, target: aarch64-apple-darwin, smoke: true, plugins: true, licences: aarch64-apple-darwin }
-          - { os: macos, arch: x86_64, file: hybrid, runner: macos-latest, target: x86_64-apple-darwin, plugins: true, licences: x86_64-apple-darwin }
+          - { os: windows, arch: x86_64, file: hybrid.exe, runner: windows-latest, target: x86_64-pc-windows-msvc, smoke: true, licences: x86_64-pc-windows-msvc }
+          - { os: macos, arch: aarch64, file: hybrid, runner: macos-latest, target: aarch64-apple-darwin, smoke: true, licences: aarch64-apple-darwin }
+          - { os: macos, arch: x86_64, file: hybrid, runner: macos-latest, target: x86_64-apple-darwin, licences: x86_64-apple-darwin }
     defaults:
       run:
         shell: bash
@@ -217,11 +216,11 @@ jobs:
         if: matrix.zig
         with:
           version: 0.14.1
-      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         if: matrix.zig
         with:
           tool: cargo-zigbuild
-      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-about
       - name: Install 32-bit runtime for the smoke test
@@ -296,81 +295,13 @@ jobs:
           name: ${{ matrix.package == 'hybrid-embed' && format('embed-{0}-{1}', matrix.os, matrix.arch) || matrix.package && format('proxy-{0}-{1}', matrix.os, matrix.arch) || format('bin-{0}-{1}-{2}', matrix.os, matrix.arch, matrix.file) }}
           path: bin/*
           if-no-files-found: error
-      # The first-party plugins (plugins/<name>) for this target, as their packages want them:
-      # <name>/native/<target>/<library>.
-      - name: First-party plugins
-        if: matrix.plugins
-        env:
-          EXTRA_RUSTFLAGS: ${{ matrix.rustflags }}
-        run: |
-          build=build
-          [[ "${{ matrix.zig }}" == true ]] && build=zigbuild
-          [[ -n "$EXTRA_RUSTFLAGS" ]] && export RUSTFLAGS="$EXTRA_RUSTFLAGS"
-          for name in trim voice tablist distant; do
-            cargo "$build" --release --locked -p "hybrid-$name" \
-                --target "${{ matrix.target }}${{ matrix.glibc }}"
-            case "${{ matrix.os }}" in
-              windows) lib="hybrid_$name.dll" ;;
-              macos) lib="libhybrid_$name.dylib" ;;
-              *) lib="libhybrid_$name.so" ;;
-            esac
-            mkdir -p "plugins-out/$name/native/${{ matrix.target }}"
-            cp "target/${{ matrix.target }}/release/$lib" "plugins-out/$name/native/${{ matrix.target }}/"
-          done
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: matrix.plugins
-        with:
-          name: plugins-${{ matrix.os }}-${{ matrix.arch }}
-          path: plugins-out/
-          if-no-files-found: error
 
-  # The first-party plugins (trim: docs/worlds.md#trimming-barely-visited-chunks, voice:
-  # docs/voice.md, tablist: docs/tablist.md, distant: docs/distant.md), each as one package for
-  # every system: plugin.toml,
-  # LICENSE, NOTICE, THIRD-PARTY-LICENSES and each platform's library in native/<target>/ of a
-  # zip, released as
-  # hybrid-<version>-mc<mc>-<name>.hyb. Not in the archives: a server loads them only from
-  # plugins/.
   plugins:
-    name: First-party plugins
-    needs: [meta, build]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: plugins-*
-          path: plugins-out
-          merge-multiple: true
-      - run: rustup toolchain install --profile minimal
-      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
-        with:
-          tool: cargo-about
-      - name: Package
-        env:
-          NAME: ${{ needs.meta.outputs.name }}
-        run: |
-          mkdir dist
-          for name in trim voice tablist distant; do
-            out="plugins-out/$name"
-            for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-pc-windows-msvc \
-                aarch64-apple-darwin x86_64-apple-darwin; do
-              ls "$out/native/$target/"* > /dev/null
-            done
-            cp "plugins/hybrid-$name/plugin.toml" LICENSE NOTICE "$out/"
-            scripts/release/third-party-licenses.py --crate "hybrid-$name" \
-                --target x86_64-unknown-linux-gnu --target aarch64-unknown-linux-gnu \
-                --target x86_64-pc-windows-msvc --target aarch64-apple-darwin \
-                --target x86_64-apple-darwin --output "$out/THIRD-PARTY-LICENSES"
-            (cd "$out" && zip -X -r -9 "../../dist/$NAME-$name.hyb" .)
-            unzip -l "dist/$NAME-$name.hyb"
-          done
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: first-party-plugins
-          path: dist/*.hyb
-          if-no-files-found: error
+    needs: meta
+    if: needs.meta.outputs.publish != 'true'
+    uses: ./.github/workflows/plugin-build.yml
+    with:
+      server: ${{ github.sha }}
 
   # The web bundle (the server in a browser tab, docs/browser.md): the web shell's module and
   # runtime with manifest.json (version, commit, SHA-256 of every file), LICENSE, NOTICE and the
@@ -399,7 +330,7 @@ jobs:
         with:
           key: release-web
           save-if: ${{ github.ref == 'refs/heads/dev' }}
-      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-about
       - name: WASI SDK
@@ -800,7 +731,7 @@ jobs:
     # Only with every platform, the jars, both images and the web bundle; also when sign
     # was skipped (no tag), never when it failed. !failure() alone would let a timed-out
     # (cancelled) build through.
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.package.result == 'success' && (needs.sign.result == 'success' || needs.sign.result == 'skipped') && needs.jar.result == 'success' && needs.docker.result == 'success' && needs.web.result == 'success' && needs.plugins.result == 'success' }}
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.package.result == 'success' && (needs.sign.result == 'success' || needs.sign.result == 'skipped') && needs.jar.result == 'success' && needs.docker.result == 'success' && needs.web.result == 'success' && ((needs.meta.outputs.publish == 'true' && needs.plugins.result == 'skipped') || needs.plugins.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # The Docker Hub secrets belong to the docker-hub environment; a dry run needs none.
@@ -815,6 +746,13 @@ jobs:
       DOCKER_TAGS: ${{ needs.meta.outputs.docker_tags }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: needs.meta.outputs.publish == 'true'
+      - name: Verify published plugin packages
+        if: needs.meta.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/release/verify-plugins.sh "${{ needs.meta.outputs.tag }}" "${{ needs.meta.outputs.name }}" "$GITHUB_SHA"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: hybrid-*
@@ -824,11 +762,6 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: web-bundle
-          path: dist
-      # The first-party plugins of job plugins.
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: first-party-plugins
           path: dist
       # The images of job docker (image/hybrid.tar, image/hybrid-proxy.tar).
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -898,6 +831,7 @@ jobs:
           TAG: ${{ needs.meta.outputs.tag }}
           REPO: ${{ github.repository }}
         run: |
+          if compgen -G "dist/*.soul" > /dev/null; then echo "::error::Unexpected plugin package"; exit 1; fi
           (cd dist && sha256sum hybrid-* > SHA256SUMS && cat SHA256SUMS)
           {
             if [[ "$PRERELEASE" == true ]]; then
@@ -907,13 +841,13 @@ jobs:
             fi
             echo
             if [[ "$SIGNED" == true ]]; then
-              signature="\`hybrid.exe\` is code-signed (publisher: Open Source Developer Hybrid Contributors)."
+              signature="\`hybrid.exe\` is code-signed (publisher: Open Source Developer Hannes Thöne)."
             else
               signature="\`hybrid.exe\` is not code-signed in this release; Windows SmartScreen may warn on the first start."
             fi
             echo "**32-bit x86** requires a Pentium 4 compatible CPU with SSE2. Choose \`linux-i686\` for 32-bit glibc 2.28+ (including distributions labelled \`i386\`) or \`windows-i686\` for Windows 10 / Server 2016 or newer. An actual 80386 cannot run these builds. Launcher jars and plugin downloads are for 64-bit systems only."
             echo
-            echo "Download the archive for your system, unpack it (Linux and macOS: \`tar -xf <file>.tar.xz\`) and start \`hybrid\` (\`hybrid.exe\` on Windows); the README.txt inside explains the first start. Or download only the program without unpacking (\`${NAME}-<os>-<arch>\`, Windows: \`${NAME}-windows-<arch>.exe\`), put it into its own folder and start it there; the first start writes LICENSE, NOTICE, THIRD-PARTY-LICENSES and README.txt next to it, \`--license\` prints the licence and \`--license --third-party\` the licences of the third-party software in it. On Linux and macOS make it executable once with \`chmod +x <file>\`; on macOS the binary is not signed, so also run \`xattr -d com.apple.quarantine <file>\` (or open it once with right-click > Open). Plugins on 64-bit Linux run on \`hybrid-gnu\`: the archive holds it; the single program downloads \`${NAME}-linux-<arch>-gnu\` of this release next to itself as \`hybrid-gnu\` when \`plugins/\` holds plugins (offline: put it there yourself). Hosts that only start a jar: \`${NAME}-<os>-<arch>.jar\` for the host's system or \`${NAME}.jar\` for every system (\`java -jar <file>.jar nogui\` starts the program for the machine; [docs](https://github.com/${REPO}/blob/${TAG}/docs/server-jar.md)). Licence: [LICENSE](https://github.com/${REPO}/blob/${TAG}/LICENSE), [NOTICE](https://github.com/${REPO}/blob/${TAG}/NOTICE). Docker: \`docker pull seawye/hybrid:${VERSION}-mc${MC}\`. Trimming barely visited chunks (\`/trim\`): put \`${NAME}-trim.soul\` into \`plugins/\` ([docs](https://github.com/${REPO}/blob/${TAG}/docs/worlds.md#trimming-barely-visited-chunks)). Live RAM and CPU numbers in the tab list: \`${NAME}-tablist.soul\` ([docs](https://github.com/${REPO}/blob/${TAG}/docs/tablist.md)). Voice chat for the Simple Voice Chat mod: put \`${NAME}-voice.soul\` into \`plugins/\` ([docs](https://github.com/${REPO}/blob/${TAG}/docs/voice.md)). Distant terrain for the Distant Horizons mod: \`${NAME}-distant.soul\` ([docs](https://github.com/${REPO}/blob/${TAG}/docs/distant.md)). The server in a browser tab: \`${NAME}-web.tar.gz\` (the web bundle; \`${NAME}-web.json\` is its manifest with the SHA-256 of every file; [docs](https://github.com/${REPO}/blob/${TAG}/docs/browser.md)). Checksums: SHA256SUMS (signed with Sigstore: SHA256SUMS.sigstore.json; build provenance: \`gh attestation verify <file> --repo ${REPO}\`). $signature"
+            echo "Download the archive for your system, unpack it (Linux and macOS: \`tar -xf <file>.tar.xz\`) and start \`hybrid\` (\`hybrid.exe\` on Windows); the README.txt inside explains the first start. Or download only the program without unpacking (\`${NAME}-<os>-<arch>\`, Windows: \`${NAME}-windows-<arch>.exe\`), put it into its own folder and start it there; the first start writes LICENSE, NOTICE, THIRD-PARTY-LICENSES and README.txt next to it, \`--license\` prints the licence and \`--license --third-party\` the licences of the third-party software in it. On Linux and macOS make it executable once with \`chmod +x <file>\`; on macOS the binary is not signed, so also run \`xattr -d com.apple.quarantine <file>\` (or open it once with right-click > Open). Plugins on 64-bit Linux run on \`hybrid-gnu\`: the archive holds it; the single program downloads \`${NAME}-linux-<arch>-gnu\` of this release next to itself as \`hybrid-gnu\` when \`plugins/\` holds plugins (offline: put it there yourself). Hosts that only start a jar: \`${NAME}-<os>-<arch>.jar\` for the host's system or \`${NAME}.jar\` for every system (\`java -jar <file>.jar nogui\` starts the program for the machine; [docs](https://github.com/${REPO}/blob/${TAG}/docs/server-jar.md)). Licence: [LICENSE](https://github.com/${REPO}/blob/${TAG}/LICENSE), [NOTICE](https://github.com/${REPO}/blob/${TAG}/NOTICE). Docker: \`docker pull seawye/hybrid:${VERSION}-mc${MC}\`. Trimming barely visited chunks (\`/trim\`): put [\`${NAME}-trim.soul\`](https://github.com/${REPO}-trim/releases/tag/${TAG}) into \`plugins/\` ([docs](https://github.com/${REPO}/blob/${TAG}/docs/worlds.md#trimming-barely-visited-chunks)). Live RAM and CPU numbers in the tab list: [\`${NAME}-tablist.soul\`](https://github.com/${REPO}-tablist/releases/tag/${TAG}) ([docs](https://github.com/${REPO}/blob/${TAG}/docs/tablist.md)). Voice chat for the Simple Voice Chat mod: put [\`${NAME}-voice.soul\`](https://github.com/${REPO}-voice/releases/tag/${TAG}) into \`plugins/\` ([docs](https://github.com/${REPO}/blob/${TAG}/docs/voice.md)). Distant terrain for the Distant Horizons mod: [\`${NAME}-distant.soul\`](https://github.com/${REPO}-distant/releases/tag/${TAG}) ([docs](https://github.com/${REPO}/blob/${TAG}/docs/distant.md)). The server in a browser tab: \`${NAME}-web.tar.gz\` (the web bundle; \`${NAME}-web.json\` is its manifest with the SHA-256 of every file; [docs](https://github.com/${REPO}/blob/${TAG}/docs/browser.md)). Checksums: SHA256SUMS (signed with Sigstore: SHA256SUMS.sigstore.json; build provenance: \`gh attestation verify <file> --repo ${REPO}\`). $signature"
             # The version's section of CHANGELOG.md, without its heading.
             changes="$(awk -v v="## $VERSION" '$0 == v { on = 1; next } on && /^## / { exit } on' CHANGELOG.md)"
             if [[ -n "${changes//[[:space:]]/}" ]]; then
@@ -932,8 +866,6 @@ jobs:
           subject-path: |
             dist/hybrid-*
             dist/SHA256SUMS
-      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-        if: needs.meta.outputs.publish == 'true'
       # SHA256SUMS signed apart from the release: `cosign verify-blob --bundle SHA256SUMS.sigstore.json`.
       - name: Sign SHA256SUMS
         if: needs.meta.outputs.publish == 'true'

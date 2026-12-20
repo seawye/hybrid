@@ -9,6 +9,7 @@ use hybrid_block::{PosExt, StateExt};
 use hybrid_data::block::property::LEVEL;
 use hybrid_data::block::{BlockId, BlockState, ids};
 use hybrid_data::item::ids as items;
+use hybrid_data::names;
 use hybrid_protocol::components::ids as components;
 use hybrid_world::entity::EntityId;
 
@@ -136,8 +137,10 @@ fn use_item_on(
         }
     } else if water {
         let dye_removable = level.game_data().is_some_and(|d| {
-            d.tags
-                .item(stack.item, hybrid_data::tags::item::CAULDRON_CAN_REMOVE_DYE)
+            d.tags.item(
+                stack.item,
+                hybrid_data::tags::item::CAULDRON_CAN_REMOVE_DYE,
+            )
         });
         if dye_removable {
             return dyed_item(level, state, pos, ctx, stack);
@@ -232,13 +235,14 @@ fn is_under_water(level: &Level, pos: BlockPos) -> bool {
 /// `potion.is(Potions.WATER)`.
 fn is_water_potion(stack: &ItemStack) -> bool {
     crate::recipe::potion_of(stack).is_some()
-        && crate::recipe::potion_of(stack) == hybrid_data::registry::POTION.id("minecraft:water")
+        && crate::recipe::potion_of(stack)
+            == hybrid_data::registry::POTION.id(names::potion::WATER)
 }
 
 /// `PotionContents.createItemStack(Items.POTION, Potions.WATER)`.
 fn water_potion() -> ItemStack {
     let mut stack = ItemStack::new(items::POTION.0, 1);
-    if let Some(water) = hybrid_data::registry::POTION.id("minecraft:water") {
+    if let Some(water) = hybrid_data::registry::POTION.id(names::potion::WATER) {
         stack.set_component(
             components::POTION_CONTENTS,
             crate::recipe::potion_contents(water),
@@ -280,7 +284,11 @@ fn bottle_used(
     used: hybrid_data::item::ItemId,
 ) {
     filled_result(level, ctx, stack, new, true);
-    level.award_stat(ctx.player, Stat::custom_named("minecraft:use_cauldron"), 1);
+    level.award_stat(
+        ctx.player,
+        Stat::custom_named(names::custom_stat::USE_CAULDRON),
+        1,
+    );
     level.award_stat(ctx.player, Stat::of(StatType::Used, used.0), 1);
 }
 
@@ -309,7 +317,11 @@ fn fill_bucket(
     }
     let used = item::item_id(stack);
     filled_result(level, ctx, stack, filled, true);
-    level.award_stat(ctx.player, Stat::custom_named("minecraft:use_cauldron"), 1);
+    level.award_stat(
+        ctx.player,
+        Stat::custom_named(names::custom_stat::USE_CAULDRON),
+        1,
+    );
     level.award_stat(ctx.player, Stat::of(StatType::Used, used.0), 1);
     level.set_block_and_update(pos, ids::CAULDRON.default_state());
     play(level, pos, sound);
@@ -332,7 +344,11 @@ fn empty_bucket(
     }
     let used = item::item_id(stack);
     filled_result(level, ctx, stack, ItemStack::new(items::BUCKET.0, 1), true);
-    level.award_stat(ctx.player, Stat::custom_named("minecraft:fill_cauldron"), 1);
+    level.award_stat(
+        ctx.player,
+        Stat::custom_named(names::custom_stat::FILL_CAULDRON),
+        1,
+    );
     level.award_stat(ctx.player, Stat::of(StatType::Used, used.0), 1);
     level.set_block_and_update(pos, new_state);
     play(level, pos, sound);
@@ -366,7 +382,11 @@ fn dyed_item(
         // The stack itself changes, also in creative.
         level.player_effect(ctx.player, PlayerEffect::SetHand(stack.clone()));
     }
-    level.award_stat(ctx.player, Stat::custom_named("minecraft:clean_armor"), 1);
+    level.award_stat(
+        ctx.player,
+        Stat::custom_named(names::custom_stat::CLEAN_ARMOR),
+        1,
+    );
     lower_fill_level(level, state, pos);
     ItemInteraction::Done(Interaction::Success)
 }
@@ -402,7 +422,11 @@ fn banner(
         Some(bytes) => cleaned.set_component(components::BANNER_PATTERNS, bytes),
     }
     filled_result(level, ctx, stack, cleaned, false);
-    level.award_stat(ctx.player, Stat::custom_named("minecraft:clean_banner"), 1);
+    level.award_stat(
+        ctx.player,
+        Stat::custom_named(names::custom_stat::CLEAN_BANNER),
+        1,
+    );
     lower_fill_level(level, state, pos);
     ItemInteraction::Done(Interaction::Success)
 }
@@ -462,7 +486,7 @@ fn shulker_box(
     filled_result(level, ctx, stack, cleaned, false);
     level.award_stat(
         ctx.player,
-        Stat::custom_named("minecraft:clean_shulker_box"),
+        Stat::custom_named(names::custom_stat::CLEAN_SHULKER_BOX),
         1,
     );
     lower_fill_level(level, state, pos);

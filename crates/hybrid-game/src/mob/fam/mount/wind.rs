@@ -10,6 +10,7 @@
 
 use hybrid_base::random::RandomSource;
 use hybrid_base::{Aabb, BlockPos, Vec3};
+use hybrid_data::names;
 use hybrid_nbt::Compound;
 use hybrid_world::entity::{EntityId, Rotation};
 
@@ -99,7 +100,7 @@ pub fn player_throw(
         env.out,
         None,
         pos,
-        "minecraft:entity.wind_charge.throw",
+        names::sound_event::ENTITY_WIND_CHARGE_THROW,
         hybrid_protocol::packets::play::clientbound::SoundSource::Neutral,
         0.5,
         pitch,
@@ -344,7 +345,7 @@ fn on_hit_entity(t: &mut MissileTick<'_, '_>, target: EntityId, owner: Option<En
             p.survival.last_hurt_mob = living.then_some((target, p.survival.tick_count));
         }
     }
-    let kind = t.env.types.named("minecraft:wind_charge");
+    let kind = t.env.types.named(names::entity_type::WIND_CHARGE);
     let mut source = DamageSource::of(kind);
     source.direct = Some(t.id);
     source.cause = owner;
@@ -393,13 +394,13 @@ fn burst(t: &mut MissileTick<'_, '_>, pos: Vec3) {
         .missile(t.id)
         .is_some_and(|d| d.kind == MissileKind::BreezeWindCharge);
     let (radius, knockback, sound) = if breeze {
-        (3.0, 1.0, "minecraft:entity.breeze.wind_burst")
+        (3.0, 1.0, names::sound_event::ENTITY_BREEZE_WIND_BURST)
     } else {
         // `Optional.of(1.22F)`: a float.
         (
             1.2,
             f64::from(1.22_f32),
-            "minecraft:entity.wind_charge.wind_burst",
+            names::sound_event::ENTITY_WIND_CHARGE_WIND_BURST,
         )
     };
     let id = t.id;

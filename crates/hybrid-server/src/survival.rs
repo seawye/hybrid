@@ -8,6 +8,7 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
+use hybrid_data::names;
 use std::sync::Arc;
 
 use hybrid_base::hash::FxHashMap;
@@ -36,16 +37,17 @@ use crate::global::Global;
 use crate::level::LevelState;
 
 mod deliver;
+mod kills;
 mod player_ticks;
 #[allow(
     unused_imports,
     reason = "re-exports the split-off items to the sibling modules"
 )]
 pub use deliver::*;
+pub(crate) use player_ticks::PortalRequests;
 pub(crate) use hybrid_command_exec::world_sync::{
     broadcast_time, change_difficulty, clock_update, full_time_sync, thunder_bits, weather_code,
 };
-pub(crate) use player_ticks::PortalRequests;
 
 /// Block access of a world's loaded chunks.
 pub(crate) struct WorldBlocks<'a>(pub(crate) &'a Chunks);
@@ -89,6 +91,8 @@ pub(crate) struct WorldSurvival {
     pub(crate) min_y: i32,
     /// Paper's void damage of the world (a copy of the level's, set with it).
     pub(crate) void_damage: hybrid_game::level::VoidDamage,
+    /// The level's `invulnerable_heal_exhaustion` (a copy, set with the world's rules).
+    pub(crate) invulnerable_heal_exhaustion: bool,
     /// `logicalHeight` of the dimension type.
     pub(crate) logical_height: i32,
     /// The world's entity tracker (its `seen_by` are the receivers of tracking effects).
@@ -115,6 +119,9 @@ pub(crate) struct WorldSurvival {
     /// What holds a player's place while plugins see the world from its tick (kept while
     /// plugins listen to damage events).
     lend_spares: Option<survival::LendSpares>,
+    /// The world's dimension key (the plugins' hooks and the advancement checks of a kill,
+    /// [`kills::award_now`]).
+    dimension: String,
 }
 
 /// Receivers from which effects are delivered in parallel parts (fewer: on the tick thread).
@@ -332,7 +339,7 @@ impl WorldSurvival {
         tracker: Box<dyn hybrid_world::tracking::EntityTracker>,
         climate: Option<Climate>,
     ) -> WorldSurvival {
-        let overworld = dimension == "minecraft:overworld";
+        let overworld = dimension == names::dimension::OVERWORLD;
         WorldSurvival {
             weather: if can_have_weather {
                 LevelWeather::prepare(&level.weather())
@@ -341,6 +348,7 @@ impl WorldSurvival {
             },
             can_have_weather,
             ticks_time: overworld,
+            dimension: dimension.to_owned(),
             tick_time: None,
             effects: Vec::new(),
             settled: 0,
@@ -349,6 +357,7 @@ impl WorldSurvival {
             climate: climate.map(Arc::new),
             min_y,
             void_damage: hybrid_game::level::VoidDamage::default(),
+            invulnerable_heal_exhaustion: true,
             logical_height,
             player_range: tracker.range(hybrid_data::entity::ids::PLAYER).max(0),
             tracker,
@@ -471,6 +480,7 @@ impl WorldSurvival {
             raining_at,
             border: None,
             void_damage: self.void_damage,
+            invulnerable_heal_exhaustion: self.invulnerable_heal_exhaustion,
             enter_gateway,
             random,
             out: &mut self.effects,
@@ -676,7 +686,7 @@ impl WorldSurvival {
         let mut random = level.lend_random();
         let mut out = Vec::new();
         let mut cx = hybrid_game::mob::MobContext::default();
-        let mut ents = std::mem::take(&mut level.entities);
+        let mut ents = level.lend_entities();
         let r = {
             let level: &hybrid_game::level::Level = level;
             let blocks = WorldBlocks(&level.chunks);
@@ -714,6 +724,7 @@ impl WorldSurvival {
                 raining_at: &raining,
                 border: None,
                 void_damage: level.settings.void_damage,
+                invulnerable_heal_exhaustion: level.settings.invulnerable_heal_exhaustion,
                 enter_gateway: &mut no_gateway,
                 random: &mut random,
                 out: &mut out,
@@ -722,7 +733,7 @@ impl WorldSurvival {
             };
             f(level, &mut ents, &mut env, &mut cx)
         };
-        level.entities = ents;
+        level.return_entities(ents);
         level.restore_random(random);
         for action in std::mem::take(&mut cx.actions) {
             use hybrid_game::mob::WorldAction;
@@ -749,13 +760,17 @@ impl WorldSurvival {
         level.tracking_effects.extend(out.extract_if(.., |e| {
             matches!(e, Effect::Tracking { .. } | Effect::TrackingAt { .. })
         }));
-        if out.iter().any(|e| !matches!(e, Effect::GameEvent { .. })) {
+        kills::award_now(level, global, frame, dimension, &mut out);
+        let seeds = level.seeds.clone();
+        let deliver = |level: &mut Level, part: &[Effect]| {
+            if part.iter().all(|e| matches!(e, Effect::GameEvent { .. })) {
+                return;
+            }
             let mut random = level.lend_random();
-            let seeds = level.seeds.clone();
             level.with_spawn_world(|entities, level, network_ids| {
                 deliver_simple(
                     &seeds,
-                    &out,
+                    part,
                     entities,
                     level,
                     network_ids,
@@ -765,7 +780,8 @@ impl WorldSurvival {
                 );
             });
             level.restore_random(random);
-        }
+        };
+        kills::spawn_with_deaths(level, global, frame, dimension, &mut out, deliver);
         for effect in &out {
             if let Effect::GameEvent {
                 event,
@@ -834,6 +850,7 @@ impl WorldSurvival {
                 raining_at: &raining,
                 border: None,
                 void_damage: hybrid_game::level::VoidDamage::default(),
+                invulnerable_heal_exhaustion: true,
                 enter_gateway: &mut no_gateway,
                 random: &mut random,
                 out: &mut out,
@@ -871,16 +888,25 @@ impl WorldSurvival {
             }
         };
         if done.is_some() {
-            deliver_simple(
-                &world.seeds,
-                &out,
-                &mut world.entities,
-                None,
-                &global.roster.network_ids,
-                &mut random,
-                global,
-                frame,
-            );
+            // The kills' rewards may draw from the level random.
+            world.restore_random(random);
+            kills::award_now(world, global, frame, dimension, &mut out);
+            let deliver = |world: &mut Level, part: &[Effect]| {
+                let mut random = world.lend_random();
+                deliver_simple(
+                    &world.seeds,
+                    part,
+                    &mut world.entities,
+                    None,
+                    &global.roster.network_ids,
+                    &mut random,
+                    global,
+                    frame,
+                );
+                world.restore_random(random);
+            };
+            kills::spawn_with_deaths(world, global, frame, dimension, &mut out, deliver);
+            random = world.lend_random();
         }
         world.restore_random(random);
         for effect in out {

@@ -1,6 +1,7 @@
 //! Potions (`Potions`, the `minecraft:potion` registry) and the item components that carry
 //! effects: `potion_contents`, `potion_duration_scale` and `suspicious_stew_effects`.
 
+use hybrid_data::names;
 use hybrid_protocol::codec::{Reader, write_varint};
 use hybrid_protocol::components::ids;
 
@@ -275,11 +276,13 @@ impl PotionContents {
         let Some(potion) = self.potion.filter(|_| self.custom_effects.is_empty()) else {
             return false;
         };
-        match data.and_then(|d| d.registry_tags().get("minecraft:potion")) {
+        match data.and_then(|d| d.registry_tags().get(names::registry::POTION)) {
             Some(tags) => tags
                 .get(tag)
                 .is_some_and(|ids| ids.contains(&u32::from(potion))),
-            None => tag != "minecraft:tradeable" && Some(potion) == water_id(),
+            None => {
+                tag != hybrid_data::tags::potion::TRADEABLE.name() && Some(potion) == water_id()
+            }
         }
     }
 }
@@ -287,7 +290,7 @@ impl PotionContents {
 /// The registry id of `minecraft:water`.
 #[inline]
 pub fn water_id() -> Option<u16> {
-    hybrid_data::registry::POTION.id("minecraft:water")
+    hybrid_data::registry::POTION.id(names::potion::WATER)
 }
 
 /// `PotionContents.getColorOptional`: the amplifier-weighted mix of the visible effects.
@@ -323,8 +326,8 @@ pub fn duration_scale(stack: &ItemStack) -> f32 {
         return f32::from_be_bytes(bytes);
     }
     match hybrid_data::registry::ITEM.name(stack.item) {
-        Some("minecraft:lingering_potion") => 0.25,
-        Some("minecraft:tipped_arrow") => 0.125,
+        Some(names::item::LINGERING_POTION) => 0.25,
+        Some(names::item::TIPPED_ARROW) => 0.125,
         _ => 1.0,
     }
 }

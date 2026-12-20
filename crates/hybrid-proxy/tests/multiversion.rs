@@ -15,10 +15,10 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
+use serde_json::Value;
 use hybrid_protocol::codec::{Reader, write_str, write_varint};
 use hybrid_proxy::{Proxy, ProxyConfig};
 use hybrid_server::{ServerBuilder, VanillaPack};
-use serde_json::Value;
 
 const TIMEOUT: Duration = Duration::from_secs(20);
 const SECRET: &str = "multiversion-proxy-secret";
@@ -99,8 +99,10 @@ fn oldest_version_client_through_the_proxy() {
 
 /// A client of `release` (protocol `protocol`, data in `data/multiversion/<data>/`).
 fn through_the_proxy(data: &str, release: &str, protocol: i32) {
-    let dir =
-        std::env::temp_dir().join(format!("hybrid-proxy-mv-{}-{release}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "hybrid-proxy-mv-{}-{release}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(

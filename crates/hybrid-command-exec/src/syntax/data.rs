@@ -1,6 +1,7 @@
 //! Syntax of `data` and `tag`.
 
 use hybrid_command::{ArgumentType, Builder, Dispatcher, StringKind, argument, literal};
+use hybrid_data::names;
 
 use super::{CommandId, ComputeType, DataOp, ModifyOp, ModifySource, TagOp, level, suggest};
 
@@ -68,15 +69,15 @@ fn compute(id: impl Fn(ComputeType) -> CommandId, scale: bool) -> Builder<Comman
     literal("compute")
         .then(providers(
             literal("default"),
-            "minecraft:command_compute_default",
+            names::context_key_set::COMMAND_COMPUTE_DEFAULT,
         ))
         .then(literal("block").then(providers(
             argument("computePos", ArgumentType::BlockPos),
-            "minecraft:command_compute_position",
+            names::context_key_set::COMMAND_COMPUTE_POSITION,
         )))
         .then(literal("entity").then(providers(
             argument("computeTarget", entity()),
-            "minecraft:command_compute_entity",
+            names::context_key_set::COMMAND_COMPUTE_ENTITY,
         )))
 }
 

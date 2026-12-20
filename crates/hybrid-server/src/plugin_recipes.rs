@@ -4,6 +4,7 @@
 //! swapped in at the next global pre-phase, and every player gets the recipes and the recipe
 //! book again, as after `/reload`.
 
+use hybrid_data::names;
 use std::sync::{Arc, PoisonError};
 
 use hybrid_game::recipe::Recipes;
@@ -28,7 +29,7 @@ pub(crate) fn changed(global: &Global, frame: &std::sync::Arc<crate::frame::Fram
             let game = global.world.game();
             let recipes = Recipes::load_with(
                 &roots,
-                &|tag| game.tag_entries("minecraft:item", tag),
+                &|tag| game.tag_entries(names::registry::ITEM, tag),
                 &extra,
             );
             let recipes = Arc::new(recipes);

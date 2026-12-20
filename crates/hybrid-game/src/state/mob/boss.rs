@@ -1,5 +1,5 @@
 /// The kind specific state of a boss (`None` for other mobs).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, hybrid_macros::CutTracked)]
 pub enum Ext {
     #[default]
     None,

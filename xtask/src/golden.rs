@@ -219,7 +219,12 @@ fn sets(root: &Path, key: &Key) -> Result<Vec<Set>> {
         }
     }
     Ok(vec![
-        part_set(root, "worldgen", "", "crates/hybrid-worldgen/tests/goldens")?,
+        part_set(
+            root,
+            "worldgen",
+            "",
+            "crates/hybrid-worldgen/tests/goldens",
+        )?,
         part_set(root, "data", "data", "crates/hybrid-test/goldens/data")?,
         Set {
             name: "scenarios",

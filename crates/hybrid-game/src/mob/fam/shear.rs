@@ -15,8 +15,8 @@ use crate::state::context::Env;
 pub fn ready(data: Option<&hybrid_gamedata::GameData>, m: &MobData) -> bool {
     m.is_alive()
         && match m.kind {
-            Kind::Sheep => !m.sheared && !m.baby,
-            Kind::SnowGolem => wildlife::st(m).pumpkin,
+            Kind::Sheep => !*m.sheared && !m.baby,
+            Kind::SnowGolem => *wildlife::st(m).pumpkin,
             Kind::Mooshroom => !m.baby,
             Kind::Bogged => undead::skeletons::ready_for_shearing(m),
             Kind::CopperGolem => mount::copper_golem::ready_for_shearing(data, m),

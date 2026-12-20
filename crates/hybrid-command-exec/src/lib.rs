@@ -31,6 +31,7 @@ pub mod nbt_ops;
 pub mod pack_cmd;
 pub mod particle;
 pub mod player_data;
+pub mod prepared;
 pub mod schedule;
 pub mod scores;
 pub mod select;
@@ -422,12 +423,10 @@ pub fn install_map_explorer(global: &Parts<'_>) {
 }
 
 /// The local time zone's offset from UTC at the Unix time `secs` (the system's time zone, as
-/// `localtime_r` sees it), for the command block output stamps; 0 outside jiff's range.
+/// read once), for the command block output stamps; 0 outside the supported range.
 #[cfg(unix)]
 pub fn local_offset(secs: i64) -> i64 {
-    jiff::Timestamp::from_second(secs).map_or(0, |time| {
-        i64::from(jiff::tz::TimeZone::system().to_offset(time).seconds())
-    })
+    i64::from(hybrid_platform::time::local_offset(secs))
 }
 
 /// Installs the local time zone of the command block output stamps.
@@ -471,7 +470,9 @@ pub fn resolve_book_stack(
         world,
         others: Vec::new(),
     };
-    hybrid_game::book::resolve_for_item(stack, &mut |c| text::resolve(&env, &source, c, None).ok());
+    hybrid_game::book::resolve_for_item(stack, &mut |c| {
+        text::resolve(&env, &source, c, None).ok()
+    });
 }
 
 /// `WrittenBookContent.resolveForItem` with the player's command source.
@@ -599,7 +600,7 @@ pub fn player_source(
         world,
         entity.pos(),
         (entity.rot().y_rot, entity.rot().x_rot),
-        Some(target.source_entity(global)),
+        Some(target.source_entity()),
     ))
 }
 
@@ -839,50 +840,96 @@ pub fn run_player_command(
     command: &str,
     signed: Option<&SignedCommand>,
 ) -> Option<Component> {
+    let ready = match prepare_player_command(level, global, frame, id, world, command, signed) {
+        Ok(ready) => ready,
+        Err(kick) => return kick.map(|k| *k),
+    };
+    // The handlers of the command event read the player's world like Paper's (read-only).
+    let decision = frame.player_command(level, world, ready.uuid, &ready.name, &ready.command);
+    finish_player_command(level, global, frame, id, world, ready, decision)
+}
+
+/// A player's command whose signed arguments were checked, before its command event.
+#[derive(Debug)]
+pub struct ReadyCommand {
+    /// The player.
+    pub uuid: u128,
+    /// Its name.
+    pub name: String,
+    /// The command line (without the slash).
+    pub command: String,
+    signed: SignedArguments,
+}
+
+/// [`run_player_command`] up to the command event: the signed arguments are checked. `Err`
+/// with a kick reason (or none) when the command is refused.
+pub fn prepare_player_command(
+    level: &mut hybrid_game::level::Level,
+    global: &Parts<'_>,
+    frame: &dyn crate::CommandFrame,
+    id: EntityId,
+    world: WorldId,
+    command: &str,
+    signed: Option<&SignedCommand>,
+) -> Result<ReadyCommand, Option<Box<Component>>> {
     let entities = &mut level.entities;
-    let source = player_source(entities, global, frame, id, world)?;
-    let uuid = source.uuid()?;
+    let source = player_source(entities, global, frame, id, world).ok_or(None)?;
+    let uuid = source.uuid().ok_or(None)?;
     let name = source.text_name().to_owned();
     let commands = global.systems.commands();
     let parse = commands.parse(command, &source);
     let signable = parse.signable_arguments(&commands);
-    let signed_arguments = {
-        let player = entities.player_mut(id)?;
-        let sink = Arc::clone(&player.connection.sink);
-        let chain = &mut player.connection.chat.chain;
-        let enforce = global.roster.chat.enforce_secure;
-        let result = match signed {
-            None if enforce && !signable.is_empty() => {
-                log::error!(
-                    "Received unsigned command packet from {name}, but the command requires signable arguments: {command}"
-                );
-                Err(ChainError::InvalidCommandSignature)
-            }
-            None => Ok(SignedArguments::new()),
-            Some(signed) => {
-                collect_signed_arguments(chain, uuid, signed, &signable, enforce, command)
-            }
-        };
-        match result {
-            Ok(arguments) => arguments,
-            Err(e) => {
-                if e == ChainError::InvalidCommandSignature {
-                    sink.send(&SystemChat {
-                        content: Component::translatable(e.key(), vec![])
-                            .color(Color::Named(NamedColor::Red)),
-                        overlay: false,
-                    });
-                } else {
-                    decode_failure(sink.as_ref(), &name, e);
-                }
-                return (global.roster.chat.count_refused_commands)
-                    .then(|| command_spam(player, global, uuid))
-                    .flatten();
-            }
+    let player = entities.player_mut(id).ok_or(None)?;
+    let sink = Arc::clone(&player.connection.sink);
+    let chain = &mut player.connection.chat.chain;
+    let enforce = global.roster.chat.enforce_secure;
+    let result = match signed {
+        None if enforce && !signable.is_empty() => {
+            log::error!(
+                "Received unsigned command packet from {name}, but the command requires signable arguments: {command}"
+            );
+            Err(ChainError::InvalidCommandSignature)
         }
+        None => Ok(SignedArguments::new()),
+        Some(signed) => collect_signed_arguments(chain, uuid, signed, &signable, enforce, command),
     };
-    // The handlers of the command event read the player's world like Paper's (read-only).
-    let decision = { frame.player_command(level, world, uuid, &name, command) };
+    match result {
+        Ok(signed) => Ok(ReadyCommand {
+            uuid,
+            name,
+            command: command.to_owned(),
+            signed,
+        }),
+        Err(e) => {
+            if e == ChainError::InvalidCommandSignature {
+                sink.send(&SystemChat {
+                    content: Component::translatable(e.key(), vec![])
+                        .color(Color::Named(NamedColor::Red)),
+                    overlay: false,
+                });
+            } else {
+                decode_failure(sink.as_ref(), &name, e);
+            }
+            Err((global.roster.chat.count_refused_commands)
+                .then(|| command_spam(player, global, uuid))
+                .flatten()
+                .map(Box::new))
+        }
+    }
+}
+
+/// [`run_player_command`] after the command event (`decision`): the player `id` of `world`
+/// (where it is now) runs the command or a plugin's replacement. Returns a kick reason.
+pub fn finish_player_command(
+    level: &mut hybrid_game::level::Level,
+    global: &Parts<'_>,
+    frame: &dyn crate::CommandFrame,
+    id: EntityId,
+    world: WorldId,
+    ready: ReadyCommand,
+    decision: hybrid_plugin_host::TextDecision,
+) -> Option<Component> {
+    let uuid = ready.uuid;
     if decision.cancelled {
         // A cancelled command still counts towards the spam limit.
         return level
@@ -890,17 +937,23 @@ pub fn run_player_command(
             .player_mut(id)
             .and_then(|player| command_spam(player, global, uuid));
     }
+    let source = player_source(&level.entities, global, frame, id, world)?;
+    let commands = global.systems.commands();
     let replaced = decision.text.map(|t| match t {
         hybrid_plugin_host::NewText::Plain(s) | hybrid_plugin_host::NewText::Json(s) => s,
     });
     // A plugin's replacement runs instead of the original (parsed anew, without the
     // original's signatures), so what is logged is what runs.
-    let (parse, signed_arguments) = match replaced.as_deref() {
-        Some(text) if text != command => (commands.parse(text, &source), SignedArguments::new()),
-        _ => (parse, signed_arguments),
+    let (command, signed_arguments) = match replaced {
+        Some(text) if text != ready.command => (text, SignedArguments::new()),
+        _ => (ready.command, ready.signed),
     };
-    let command = replaced.as_deref().unwrap_or(command);
-    log::info!("{name} issued server command: /{}", logged_command(command));
+    let parse = commands.parse(&command, &source);
+    log::info!(
+        "{} issued server command: /{}",
+        ready.name,
+        logged_command(&command)
+    );
     let mut env = Env {
         frame,
         level,
@@ -914,10 +967,11 @@ pub fn run_player_command(
             let line = engine::Line {
                 parsed: Arc::new(parsed),
                 signed: Some(Arc::new(signed_arguments)),
+                prepared: None,
             };
             run_line(&mut env, line, source);
         }
-        Err(e) => command_failed(&source, global, &e, command, || unknown),
+        Err(e) => command_failed(&source, global, &e, &command, || unknown),
     }
     command_spam(env.level.entities.player_mut(id)?, global, uuid)
 }
@@ -1052,6 +1106,7 @@ pub fn run_command_on_level(
         engine::Line {
             parsed: Arc::new(parsed),
             signed: None,
+            prepared: None,
         },
         source,
     );
@@ -1234,6 +1289,7 @@ fn run_server_command_at(
             let line = engine::Line {
                 parsed: Arc::new(parsed),
                 signed: None,
+                prepared: None,
             };
             run_line(&mut env, line, source);
             drop(env);

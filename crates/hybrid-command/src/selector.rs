@@ -2,6 +2,7 @@
 //! `EntitySelectorParser` and `EntitySelectorOptions`). The parser builds a typed
 //! [`EntitySelector`]; the game evaluates it against its entities.
 
+use hybrid_data::names;
 use hybrid_data::registry::ENTITY_TYPE;
 use hybrid_nbt::Compound;
 use hybrid_protocol::text::Component;
@@ -344,7 +345,7 @@ impl<'r, 'a> SelectorParser<'r, 'a> {
                 CommandError::new("argument.entity.selector.missing", vec![]).at(self.reader),
             );
         };
-        let player = || Some("minecraft:player".to_owned());
+        let player = || Some(names::entity_type::PLAYER.to_owned());
         let alive = match kind {
             'a' => {
                 self.sel.max_results = i32::MAX;
@@ -746,7 +747,7 @@ impl<'r, 'a> SelectorParser<'r, 'a> {
                     vec![Arg::from(id)],
                 ));
             }
-            if id == "minecraft:player" && !inverted {
+            if id == names::entity_type::PLAYER && !inverted {
                 self.sel.includes_entities = false;
             }
             if !inverted {

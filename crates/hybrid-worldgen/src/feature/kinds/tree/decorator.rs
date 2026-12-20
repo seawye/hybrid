@@ -1,6 +1,8 @@
 //! Tree decorators (`treedecorators/`): vines, cocoa, beehives, moss, mushrooms and ground
 //! cover placed after a tree's logs and leaves.
 
+use rustc_hash::FxHashSet;
+use serde_json::Value;
 use hybrid_base::jcast;
 use hybrid_base::random::{DecorationRandom, RandomSource};
 use hybrid_base::{BlockPos, Direction};
@@ -8,9 +10,8 @@ use hybrid_chunk::HeightmapKind;
 use hybrid_data::block::property::{AGE, CREAKING_HEART_STATE, FACING, NATURAL, TIP};
 use hybrid_data::block::values::CreakingHeartState;
 use hybrid_data::block::{BlockState, ids};
+use hybrid_data::names;
 use hybrid_nbt::{Compound, List, Tag};
-use rustc_hash::FxHashSet;
-use serde_json::Value;
 
 use super::{
     HORIZONTAL, JavaHashSet, TREE_UPDATE_FLAGS, TreeBlocks, clockwise, parse_direction,
@@ -225,10 +226,10 @@ impl TreeDecorator {
                 probability: probability(json, "probability")?,
             },
             "pale_moss" => {
-                let name = "minecraft:pale_moss_patch";
+                let name = names::worldgen::feature::PALE_MOSS_PATCH;
                 let registered = parser
                     .packs()
-                    .registry("minecraft:worldgen/feature")
+                    .registry(names::registry::WORLDGEN_FEATURE)
                     .and_then(|r| r.get(name))
                     .is_some();
                 Self::PaleMoss {
@@ -615,7 +616,8 @@ fn beehive(c: &mut DecoratorContext<'_, '_, '_>, probability: f32) {
     let Some(entity) = level.block_entity_mut(hive_pos) else {
         return;
     };
-    if !matches!(entity.get("id"), Some(Tag::String(id)) if id == "minecraft:beehive") {
+    if !matches!(entity.get("id"), Some(Tag::String(id)) if id == names::block_entity_type::BEEHIVE)
+    {
         return;
     }
     let mut bees = match entity.remove("bees") {
@@ -626,7 +628,7 @@ fn beehive(c: &mut DecoratorContext<'_, '_, '_>, probability: f32) {
     for _ in 0..num_bees {
         let ticks_in_hive = random.next_int_bounded(599);
         let mut entity_data = Compound::new();
-        entity_data.insert("id", Tag::String("minecraft:bee".into()));
+        entity_data.insert("id", Tag::String(names::entity_type::BEE.into()));
         let mut bee = Compound::new();
         bee.insert("entity_data", Tag::Compound(entity_data));
         bee.insert("ticks_in_hive", Tag::Int(ticks_in_hive));

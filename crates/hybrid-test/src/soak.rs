@@ -301,8 +301,12 @@ impl Report {
 /// The Java sources of the scenario recorder: a change to any of them re-records Vanilla (the
 /// harness version is only bumped for changes to every golden, #302).
 const RECORDER_SOURCES: &[&str] = &[
-    include_str!("../../../tools/extractor/src/dev/hybrid/extractor/golden/ScenarioRecorder.java"),
-    include_str!("../../../tools/extractor/src/dev/hybrid/extractor/golden/ScenarioEntities.java"),
+    include_str!(
+        "../../../tools/extractor/src/dev/hybrid/extractor/golden/ScenarioRecorder.java"
+    ),
+    include_str!(
+        "../../../tools/extractor/src/dev/hybrid/extractor/golden/ScenarioEntities.java"
+    ),
     include_str!("../../../tools/extractor/src/dev/hybrid/extractor/golden/ParityServer.java"),
     include_str!("../../../tools/extractor/src/dev/hybrid/extractor/golden/ParityHooks.java"),
     include_str!("../../../tools/extractor/src/dev/hybrid/extractor/golden/ParityAgent.java"),

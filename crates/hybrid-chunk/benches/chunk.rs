@@ -2,10 +2,10 @@
 
 use std::hint::black_box;
 
+use microbench::{BatchSize, Bench, bench_group, bench_main};
 use hybrid_chunk::facts::{self, Tables};
 use hybrid_chunk::packet::encode_chunk_with_light;
 use hybrid_chunk::{Chunk, LightNibbles, Section};
-use microbench::{BatchSize, Bench, bench_group, bench_main};
 
 const STATE_COUNT: usize = 35_723;
 static FLAGS: [u8; STATE_COUNT] = {

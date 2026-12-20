@@ -633,21 +633,26 @@ fn collide(c: &mut Cart<'_, '_>, aabb: Aabb, delta: Vec3) -> Vec3 {
     boxes.clear();
     let area = aabb.expand_towards(delta.x, delta.y, delta.z);
     let view = c.level.view();
-    if c.ents.minecart_improvements {
+    let ignoring;
+    let blocks: &dyn physics::Blocks = if c.ents.minecart_improvements {
         // `MinecartCollisionContext`: the block under the rail and the one a slope climbs onto
         // do not collide.
-        let ignore = super::improved::collision_ignored(c.level, c.pos());
-        physics::colliders(
-            &Ignoring {
-                inner: &view,
-                ignore,
-            },
-            &area,
-            &mut boxes,
-        );
+        ignoring = Ignoring {
+            inner: &view,
+            ignore: super::improved::collision_ignored(c.level, c.pos()),
+        };
+        &ignoring
     } else {
-        physics::colliders(&view, &area, &mut boxes);
-    }
+        &view
+    };
+    physics::colliders_for(
+        blocks,
+        &area,
+        &mut boxes,
+        None,
+        physics::SnowCollision::None,
+        Some(aabb.min_y),
+    );
     physics::border_boxes(&c.level.border, &aabb, &area, &mut boxes);
     let size = (area.max_x - area.min_x + area.max_y - area.min_y + area.max_z - area.min_z) / 3.0;
     if size >= 1.0e-7 {
@@ -1094,6 +1099,34 @@ pub(super) fn apply_effects_along(c: &mut Cart<'_, '_>, movements: &[Movement]) 
             c.data_mut().fall_distance = 0.0;
         }
     }
+    // `FIRE_IGNITE` and `LAVA_IGNITE` of the blocks on the way, `EXTINGUISH` of water, then
+    // rain (`isInRain`); the extinguish sound when it went out.
+    let previous = c.data().fire_ticks;
+    if previous != 0 || !hazards.is_empty() {
+        use super::fire;
+        let lava = c.env.types.lava;
+        let (pos, top) = c
+            .ents
+            .store
+            .get(id)
+            .map_or((Vec3::ZERO, 0.0), |e| (e.pos(), e.aabb().max_y));
+        let data = c.data_mut();
+        for &(kind, _) in &hazards {
+            let by = if kind == lava {
+                fire::Ignite::Lava
+            } else {
+                fire::Ignite::Fire
+            };
+            fire::ignite(&mut data.fire_ticks, by);
+        }
+        let rain = data.fire_ticks > 0 && fire::in_rain(c.level, pos, top);
+        let data = c.data_mut();
+        if fire::settle(&mut data.fire_ticks, previous, water_visited, rain)
+            && let Some(m) = c.ents.minecart_mut(id)
+        {
+            fire::extinguished_sound(c.env, &mut m.random, pos);
+        }
+    }
     // Lava and fire hurt once per visited cell, independently of AbstractMinecart.tick.
     for (kind, amount) in hazards {
         let source = super::DamageSource::of(kind);
@@ -1298,6 +1331,33 @@ pub fn push_by(ents: &mut Entities, cart: EntityId, other: EntityId) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn minecart_moves_past_a_scaffolding_post_at_ground_level() {
+        for improved in [false, true] {
+            let mut level = crate::level::tests::flat_level();
+            level.entities.minecart_improvements = improved;
+            level.set_block_and_update(
+                BlockPos::new(12, -60, 10),
+                block_ids::SCAFFOLDING
+                    .default_state()
+                    .set(hybrid_data::block::property::DISTANCE, 0),
+            );
+            let nbt = hybrid_nbt::snbt::parse_compound(
+                r#"{id:"minecraft:minecart",UUID:[I;0,0,0,1],Pos:[12.75d,-60.0d,11.125d],
+                    Motion:[-0.25d,0.0d,0.0d]}"#,
+            )
+            .expect("snbt");
+            assert!(level.load_entity(nbt));
+            let id = level.entities.store.by_uuid(1).expect("cart id");
+            crate::mob::brain::tests::with_tick(&mut level, id, 0, |t| {
+                crate::minecart::tick(t.level, t.ents, t.env, t.cx, t.id);
+            });
+            let cart = level.entities.store.get(id).expect("cart");
+            assert_eq!(cart.pos().x.to_bits(), 12.5_f64.to_bits());
+            assert!(cart.velocity().x < 0.0);
+        }
+    }
 
     #[test]
     fn exits_of_slopes_go_down_on_the_low_side() {

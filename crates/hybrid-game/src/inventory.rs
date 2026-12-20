@@ -5,6 +5,7 @@
 //! 9–35 main inventory, 36–44 hotbar, 45 off hand. Inventory indices: 0–8 hotbar, 9–35 main,
 //! 36–39 armour (feet, legs, chest, head), 40 off hand.
 
+use hybrid_data::names;
 use hybrid_protocol::packets::play::clientbound::{ContainerSetSlot, SetPlayerInventory};
 use hybrid_protocol::packets::play::serverbound::{ContainerInput, HashedStack};
 
@@ -265,8 +266,8 @@ impl PlayerInventory {
     }
 
     /// `Inventory.add(slot, stack)`: moves what fits from `stack` into the inventory (`slot`
-    /// `None` = anywhere). Returns whether anything was added. With infinite materials a stack
-    /// that does not fit is consumed.
+    /// `None` = anywhere). Returns whether the stack was consumed. Partial insertion leaves the
+    /// remainder in `stack` and returns false. Infinite materials consume any remainder.
     pub fn add(&mut self, slot: Option<usize>, stack: &mut ItemStack, infinite: bool) -> bool {
         if stack.is_empty() {
             return false;
@@ -301,7 +302,7 @@ impl PlayerInventory {
                     *stack = ItemStack::EMPTY;
                     return true;
                 }
-                return stack.count < last;
+                return false;
             }
         }
     }
@@ -506,7 +507,7 @@ impl PlayerInventory {
     ) -> bool {
         let info = menu::MenuEventInfo {
             player,
-            key: "minecraft:inventory",
+            key: names::creative_mode_tab::INVENTORY,
             flags: 0,
             world,
         };
@@ -817,7 +818,11 @@ impl MenuSlots for PlayerInventory {
     }
 
     fn before_set_by_player(&mut self, slot: usize, stack: &ItemStack, previous: &ItemStack) {
-        if let Some(eq) = armor_slot(slot) {
+        let equipment = match slot {
+            45 => Some(EquipmentSlot::OffHand),
+            _ => armor_slot(slot),
+        };
+        if let Some(eq) = equipment {
             self.equips.push((eq, previous.clone(), stack.clone()));
         }
     }
@@ -831,7 +836,8 @@ impl MenuSlots for PlayerInventory {
         match armor_slot(slot) {
             // `ArmorSlot.mayPlace`: `isEquippableInSlot` for the player.
             Some(eq) => item::equippable(stack).is_some_and(|e| {
-                e.slot == eq && e.can_be_equipped_by(game_data, hybrid_data::entity::ids::PLAYER.0)
+                e.slot == eq
+                    && e.can_be_equipped_by(game_data, hybrid_data::entity::ids::PLAYER.0)
             }),
             None => slot != 0,
         }

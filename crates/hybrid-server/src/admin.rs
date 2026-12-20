@@ -135,10 +135,9 @@ pub(crate) fn server_data(
     motd: hybrid_protocol::text::Component,
     icon: Option<Vec<u8>>,
 ) -> std::sync::Arc<hybrid_protocol::SharedPacket> {
-    hybrid_protocol::SharedPacket::of(&hybrid_protocol::packets::play::clientbound::ServerData {
-        motd,
-        icon,
-    })
+    hybrid_protocol::SharedPacket::of(
+        &hybrid_protocol::packets::play::clientbound::ServerData { motd, icon },
+    )
 }
 
 /// The bytes of [`server_icon`]: a 64x64 PNG.

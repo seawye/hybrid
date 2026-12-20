@@ -5,10 +5,12 @@ use super::{
     EntityTarget, Entry, EntryKind, FloatProvider, Func, FuncKind, ItemPredicate, ItemSet, Pool,
     Table, TableRef, ValueMatcher, block_entity_parts, full_item_predicate, holder_entries,
 };
+use serde_json::{Map, Value};
+use hybrid_base::hash::FxHashMap;
 use hybrid_data::block::BlockId;
 use hybrid_data::item::ItemId;
+use hybrid_data::names;
 use hybrid_data::registry::{HolderSetRef, qualify};
-use serde_json::{Map, Value};
 use std::collections::HashMap;
 
 pub(super) type Res<T> = Result<T, String>;
@@ -205,10 +207,10 @@ fn state_value(v: &Value) -> Res<Box<str>> {
 }
 
 pub(super) struct Parser<'n> {
-    pub(super) predicates: &'n HashMap<String, u32>,
-    pub(super) modifiers: &'n HashMap<String, u32>,
-    pub(super) ints: &'n HashMap<String, u32>,
-    pub(super) floats: &'n HashMap<String, u32>,
+    pub(super) predicates: &'n FxHashMap<String, u32>,
+    pub(super) modifiers: &'n FxHashMap<String, u32>,
+    pub(super) ints: &'n FxHashMap<String, u32>,
+    pub(super) floats: &'n FxHashMap<String, u32>,
     /// The tags of predicates, item modifiers and loot tables.
     pub(super) tags: &'n LootTags,
     /// Unsupported features met since the last drain.
@@ -310,20 +312,22 @@ impl Parser<'_> {
         };
         let expand = o.get("expand").and_then(Value::as_bool).unwrap_or(false);
         let kind = match ty.as_str() {
-            "minecraft:item" => EntryKind::Item(item_id(string(field(o, "name")?)?)?),
-            "minecraft:tag" => EntryKind::Items {
+            names::entity_type::ITEM => EntryKind::Item(item_id(string(field(o, "name")?)?)?),
+            names::loot_pool_entry_type::TAG => EntryKind::Items {
                 items: item_set(field(o, "items")?)?,
                 expand,
             },
-            "minecraft:empty" => EntryKind::Empty,
-            "minecraft:dynamic" => EntryKind::Dynamic(qualify(string(field(o, "name")?)?).into()),
-            "minecraft:loot_table" => EntryKind::Tables {
+            names::loot_pool_entry_type::EMPTY => EntryKind::Empty,
+            names::loot_pool_entry_type::DYNAMIC => {
+                EntryKind::Dynamic(qualify(string(field(o, "name")?)?).into())
+            }
+            names::loot_pool_entry_type::LOOT_TABLE => EntryKind::Tables {
                 tables: self.table_refs(field(o, "value")?)?,
                 expand,
             },
-            "minecraft:alternatives" => EntryKind::Alternatives(children(self)?),
-            "minecraft:sequence" => EntryKind::Sequence(children(self)?),
-            "minecraft:group" => EntryKind::Group(children(self)?),
+            names::loot_pool_entry_type::ALTERNATIVES => EntryKind::Alternatives(children(self)?),
+            names::loot_pool_entry_type::SEQUENCE => EntryKind::Sequence(children(self)?),
+            names::loot_pool_entry_type::GROUP => EntryKind::Group(children(self)?),
             other => {
                 self.unsupported(format!("entry type {other} (drops nothing)"));
                 EntryKind::Empty
@@ -403,20 +407,24 @@ impl Parser<'_> {
     pub(super) fn cond_typed(&mut self, o: &Map<String, Value>) -> Res<Cond> {
         let ty = type_of(o)?;
         Ok(match ty.as_str() {
-            "minecraft:inverted" => Cond::Inverted(Box::new(self.cond(field(o, "term")?)?)),
-            "minecraft:any_of" => Cond::AnyOf(self.cond_set(field(o, "terms")?)?),
-            "minecraft:all_of" => Cond::AllOf(self.cond_set(field(o, "terms")?)?),
-            "minecraft:survives_explosion" => Cond::SurvivesExplosion,
-            "minecraft:random_chance" => {
+            names::loot_condition_type::INVERTED => {
+                Cond::Inverted(Box::new(self.cond(field(o, "term")?)?))
+            }
+            names::loot_condition_type::ANY_OF => Cond::AnyOf(self.cond_set(field(o, "terms")?)?),
+            names::loot_condition_type::ALL_OF => Cond::AllOf(self.cond_set(field(o, "terms")?)?),
+            names::loot_condition_type::SURVIVES_EXPLOSION => Cond::SurvivesExplosion,
+            names::loot_condition_type::RANDOM_CHANCE => {
                 Cond::RandomChance(self.float_provider(field(o, "chance")?)?)
             }
-            "minecraft:random_chance_with_enchanted_bonus" => Cond::EnchantedChance {
-                enchantment: qualify(string(field(o, "enchantment")?)?).into(),
-                unenchanted: float(field(o, "unenchanted_chance")?)?,
-                enchanted: crate::enchant::LevelBased::parse(field(o, "enchanted_chance")?)
-                    .ok_or("unsupported `enchanted_chance`")?,
-            },
-            "minecraft:table_bonus" => {
+            names::loot_condition_type::RANDOM_CHANCE_WITH_ENCHANTED_BONUS => {
+                Cond::EnchantedChance {
+                    enchantment: qualify(string(field(o, "enchantment")?)?).into(),
+                    unenchanted: float(field(o, "unenchanted_chance")?)?,
+                    enchanted: crate::enchant::LevelBased::parse(field(o, "enchanted_chance")?)
+                        .ok_or("unsupported `enchanted_chance`")?,
+                }
+            }
+            names::loot_condition_type::TABLE_BONUS => {
                 let chances = field(o, "chances")?
                     .as_array()
                     .ok_or("`chances` is not a list")?
@@ -431,7 +439,7 @@ impl Parser<'_> {
                     chances,
                 }
             }
-            "minecraft:match_tool" => match o.get("predicate") {
+            names::loot_condition_type::MATCH_TOOL => match o.get("predicate") {
                 None => Cond::MatchTool(None),
                 Some(p) => {
                     let mark = self.unsupported.len();
@@ -447,7 +455,7 @@ impl Parser<'_> {
                     }
                 }
             },
-            "minecraft:match_block" if block_entity_parts(o) => {
+            names::loot_condition_type::MATCH_BLOCK if block_entity_parts(o) => {
                 match crate::advancements::predicate::BlockPredicate::parse(o) {
                     Ok(full) => Cond::MatchBlockFull(Box::new(full)),
                     Err(e) => {
@@ -456,14 +464,14 @@ impl Parser<'_> {
                     }
                 }
             }
-            "minecraft:match_block" => match self.block_predicate(o)? {
+            names::loot_condition_type::MATCH_BLOCK => match self.block_predicate(o)? {
                 Some(p) => Cond::MatchBlock(Box::new(p)),
                 None => Cond::Const(false),
             },
-            "minecraft:entity_properties" => self.cond_entity_properties(o)?,
-            "minecraft:location_check" => self.cond_location_check(o)?,
-            "minecraft:killed_by_player" => Cond::KilledByPlayer,
-            "minecraft:time_check" => Cond::Time {
+            names::loot_condition_type::ENTITY_PROPERTIES => self.cond_entity_properties(o)?,
+            names::loot_condition_type::LOCATION_CHECK => self.cond_location_check(o)?,
+            names::loot_condition_type::KILLED_BY_PLAYER => Cond::KilledByPlayer,
+            names::loot_condition_type::TIME_CHECK => Cond::Time {
                 clock: qualify(string(field(o, "clock")?)?).into(),
                 period: o
                     .get("period")
@@ -472,8 +480,8 @@ impl Parser<'_> {
                 value: self.int_range(field(o, "value")?)?,
             },
             // `ENCHANTMENT_ACTIVE` is only in enchantment effect contexts (`enchant::effects`).
-            "minecraft:enchantment_active_check" => Cond::Const(false),
-            "minecraft:environment_attribute_check" => {
+            names::loot_condition_type::ENCHANTMENT_ACTIVE_CHECK => Cond::Const(false),
+            names::loot_condition_type::ENVIRONMENT_ATTRIBUTE_CHECK => {
                 let attribute = string(field(o, "attribute")?)?;
                 let discrete = crate::environment::discrete_attribute(attribute);
                 match crate::environment::float_attribute(attribute) {
@@ -491,19 +499,19 @@ impl Parser<'_> {
                     }
                 }
             }
-            "minecraft:weather_check" => Cond::Weather {
+            names::loot_condition_type::WEATHER_CHECK => Cond::Weather {
                 raining: o.get("raining").and_then(Value::as_bool),
                 thundering: o.get("thundering").and_then(Value::as_bool),
             },
-            "minecraft:int_value_check" => Cond::IntValue(
+            names::loot_condition_type::INT_VALUE_CHECK => Cond::IntValue(
                 self.int_provider(field(o, "value")?)?,
                 self.int_range(field(o, "test")?)?,
             ),
-            "minecraft:float_value_check" => Cond::FloatValue(
+            names::loot_condition_type::FLOAT_VALUE_CHECK => Cond::FloatValue(
                 self.float_provider(field(o, "value")?)?,
                 self.float_range(field(o, "test")?)?,
             ),
-            "minecraft:entity_scores" => {
+            names::loot_condition_type::ENTITY_SCORES => {
                 let target = match string(field(o, "entity")?)? {
                     "this" => EntityTarget::This,
                     "attacker" => EntityTarget::Attacker,
@@ -519,7 +527,7 @@ impl Parser<'_> {
                     .collect::<Res<Box<[_]>>>()?;
                 Cond::Scores(target, scores)
             }
-            "minecraft:damage_source_properties" => {
+            names::loot_condition_type::DAMAGE_SOURCE_PROPERTIES => {
                 let p = crate::predicate::DamageSourcePredicate::parse(
                     o.get("predicate").unwrap_or(&Value::Null),
                 );
@@ -666,9 +674,9 @@ impl Parser<'_> {
         if let Some(p) = o.get("predicates") {
             for (key, value) in object(p)? {
                 let name = qualify(key);
-                let list = if name == "minecraft:enchantments" {
+                let list = if name == names::data_component_type::ENCHANTMENTS {
                     &mut enchantments
-                } else if name == "minecraft:stored_enchantments" {
+                } else if name == names::data_component_type::STORED_ENCHANTMENTS {
                     &mut stored_enchantments
                 } else {
                     // A component type that is no predicate type: `AnyValue`.

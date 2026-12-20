@@ -2,6 +2,7 @@
 
 use hybrid_base::Direction;
 use hybrid_data::block::{BlockId, BlockState};
+use hybrid_data::names;
 use hybrid_nbt::{Compound, Tag};
 use hybrid_protocol::packets::play::serverbound::{JigsawGenerate, SetJigsawBlock};
 use hybrid_worldgen::template::structure::jigsaw_front;
@@ -13,7 +14,7 @@ use crate::state::level::Level;
 use crate::state::level::block_entity::BlockEntity;
 
 /// `JigsawBlockEntity.EMPTY_ID` (and `Pools.EMPTY`).
-const EMPTY: &str = "minecraft:empty";
+const EMPTY: &str = names::fluid::EMPTY;
 
 /// The most levels a jigsaw block generates: the edit screen's slider ends at 20, larger
 /// values from modified clients would only cost the server time.
@@ -52,7 +53,7 @@ impl Default for Jigsaw {
             name: EMPTY.to_owned(),
             target: EMPTY.to_owned(),
             pool: EMPTY.to_owned(),
-            final_state: "minecraft:air".to_owned(),
+            final_state: names::block::AIR.to_owned(),
             joint: Joint::Rollable,
             placement_priority: 0,
             selection_priority: 0,
@@ -83,7 +84,7 @@ impl Jigsaw {
         self.name = identifier_or(nbt, "name");
         self.target = identifier_or(nbt, "target");
         self.pool = identifier_or(nbt, "pool");
-        string_or(nbt, "final_state", "minecraft:air").clone_into(&mut self.final_state);
+        string_or(nbt, "final_state", names::block::AIR).clone_into(&mut self.final_state);
         self.joint = nbt
             .get("joint")
             .and_then(Tag::as_str)
@@ -159,7 +160,7 @@ pub fn handle_generate(level: &mut Level, p: &JigsawGenerate, editor: &Editor<'_
         return;
     };
     let generator = generation.terrain();
-    if !wgp::has_entry(&packs, "minecraft:worldgen/template_pool", &pool) {
+    if !wgp::has_entry(&packs, names::registry::WORLDGEN_TEMPLATE_POOL, &pool) {
         return;
     }
     let height = hybrid_worldgen::structure::LevelHeight {

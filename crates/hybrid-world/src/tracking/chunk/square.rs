@@ -1,7 +1,7 @@
 //! The squares of chunks around viewers and the cells of `nearby` they register in.
 
-use hybrid_base::ChunkPos;
 use rustc_hash::FxHashMap;
+use hybrid_base::ChunkPos;
 
 pub(super) fn in_square(center: ChunkPos, radius: i32, chunk: ChunkPos) -> bool {
     (chunk.x - center.x).abs() <= radius && (chunk.z - center.z).abs() <= radius

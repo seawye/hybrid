@@ -53,6 +53,12 @@ impl Draft {
             out.insert("Bukkit.invisible", true);
         }
         out.insert("PersistenceRequired", self.mob.data.persistent);
+        // `IsBaby` of the kinds that save it: `finalizeSpawn` may have made a baby, which a
+        // plugin's spawn consumer reads (`isBaby`) and may undo.
+        let kind = self.mob.data.kind;
+        if mob::is_zombie(kind) || matches!(kind, mob::Kind::Piglin | mob::Kind::Zoglin) {
+            out.insert("IsBaby", self.mob.data.baby);
+        }
         if !self.saved {
             out.insert("Bukkit.persist", false);
         }

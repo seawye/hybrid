@@ -45,6 +45,7 @@ pub fn backup_restore(
     }
     let level = &config.properties.level_name;
     let _lock = crate::server::lock_world(&dir.join(level))?;
+    crate::server::recover_world(dir, &dir.join(level))?;
     let file = entry
         .path
         .file_name()

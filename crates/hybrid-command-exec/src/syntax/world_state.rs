@@ -2,6 +2,7 @@
 //! forceload, locate, setworldspawn, spawnpoint, spreadplayers, tick, worldborder.
 
 use hybrid_command::{ArgumentType, Dispatcher, argument, literal};
+use hybrid_data::names;
 
 use super::{CommandId, ForceLoadOp, LocateOp, TickOp, WorldBorderOp, level};
 
@@ -66,7 +67,7 @@ pub(super) fn register_locate(d: &mut Dispatcher<CommandId>) {
                     argument(
                         "structure",
                         ArgumentType::ResourceOrTag {
-                            registry: "minecraft:worldgen/structure",
+                            registry: names::registry::WORLDGEN_STRUCTURE,
                         },
                     )
                     .executes(CommandId::Locate(LocateOp::Structure)),
@@ -77,7 +78,7 @@ pub(super) fn register_locate(d: &mut Dispatcher<CommandId>) {
                     argument(
                         "biome",
                         ArgumentType::ResourceOrTag {
-                            registry: "minecraft:worldgen/biome",
+                            registry: names::registry::WORLDGEN_BIOME,
                         },
                     )
                     .executes(CommandId::Locate(LocateOp::Biome)),
@@ -88,7 +89,7 @@ pub(super) fn register_locate(d: &mut Dispatcher<CommandId>) {
                     argument(
                         "poi",
                         ArgumentType::ResourceOrTag {
-                            registry: "minecraft:point_of_interest_type",
+                            registry: names::registry::POINT_OF_INTEREST_TYPE,
                         },
                     )
                     .executes(CommandId::Locate(LocateOp::Poi)),

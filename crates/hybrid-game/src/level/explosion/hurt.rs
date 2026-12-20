@@ -1,6 +1,7 @@
 //! Entity damage and knockback of explosions, with the exposure raycasts.
 
 use crate::actions::{DecorationActions, Game, ItemEntityActions, MobActions, MobBoss};
+use hybrid_data::names;
 
 use super::super::Level;
 use super::{ExplosionHurt, ExplosionStyle, Shapes};
@@ -210,6 +211,8 @@ impl Level {
         let mob = self.entities.mob(id);
         let eye = match mob {
             Some(mob) => Game::eye_height(mob),
+            // `getEyeY()`: a player's from its pose (crouching 1.27).
+            None if player.is_some() => crate::player_size::player_eye_height(&self.entities, id),
             None => f64::from(kind.info().eye_height),
         };
         let origin = if kind == entity_ids::TNT {
@@ -251,7 +254,7 @@ impl Level {
         }
         // `EXPLOSION_KNOCKBACK_RESISTANCE` of any living entity, with its equipment (Blast
         // Protection).
-        let name = "minecraft:explosion_knockback_resistance";
+        let name = names::attribute::EXPLOSION_KNOCKBACK_RESISTANCE;
         let resistance = match mob {
             Some(m) => Game::attribute(
                 self.game_data(),
@@ -330,7 +333,9 @@ impl Level {
         let destroyed = self.entities.item_mut(id).is_some_and(|d| {
             // `ItemStack.canBeHurtBy`: the nether star resists explosions
             // (`damage_resistant` with `#is_explosion`).
-            if crate::item::damage_resistant(&d.stack) == Some("minecraft:is_explosion") {
+            if crate::item::damage_resistant(&d.stack)
+                == Some(hybrid_data::tags::damage_type::IS_EXPLOSION.name())
+            {
                 return false;
             }
             let health = (f32::from(d.health) - amount) as i16;
@@ -338,7 +343,8 @@ impl Level {
             health <= 0
         });
         if self.entities.item(id).is_some_and(|d| {
-            crate::item::damage_resistant(&d.stack) != Some("minecraft:is_explosion")
+            crate::item::damage_resistant(&d.stack)
+                != Some(hybrid_data::tags::damage_type::IS_EXPLOSION.name())
         }) {
             // `gameEvent(ENTITY_DAMAGE, source.getEntity())`.
             self.game_event(

@@ -260,7 +260,7 @@ pub fn find_spawn(
     let count = i32::try_from((side * side).min(1024)).unwrap_or(1024);
     let coprime = if count <= 16 { count - 1 } else { 17 };
     // PlayerSpawnFinder's independent random, seeded in parity runs like ParityHooks.spawnRandom.
-    let seed = level.seeds.parity_shuffle_seed().unwrap_or_else(|| {
+    let seed = level.seeds.parity_spawn_seed().unwrap_or_else(|| {
         hybrid_platform::time::wall()
             .duration_since(hybrid_platform::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos() as i64)

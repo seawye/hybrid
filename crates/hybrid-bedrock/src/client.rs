@@ -1,8 +1,8 @@
 //! A headless Bedrock client for tests and tools: RakNet handshake, offline login, encryption,
 //! resource pack handshake, then raw packets. It speaks only what the frontend needs.
 
-use hybrid_platform::time::Duration;
 use p384::elliptic_curve::Generate;
+use hybrid_platform::time::Duration;
 use std::collections::VecDeque;
 use std::net::SocketAddr;
 
@@ -414,6 +414,14 @@ pub fn read_update_block(body: &[u8]) -> Option<([i32; 3], u32, u32)> {
     let rid = r.varu32().ok()?;
     r.varu32().ok()?;
     Some((pos, rid, r.varu32().ok()?))
+}
+
+/// Reads `level_event`: the event, the block of its position and its data.
+pub fn read_level_event(body: &[u8]) -> Option<(i32, [i32; 3], i32)> {
+    let mut r = Reader::new(body);
+    let event = r.vari32().ok()?;
+    let pos = r.vec3().ok()?.map(|v| crate::num::floor_i32(f64::from(v)));
+    Some((event, pos, r.vari32().ok()?))
 }
 
 /// Bedrock runtime id of air.

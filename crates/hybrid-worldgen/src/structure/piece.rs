@@ -7,6 +7,7 @@
 
 use hybrid_base::jcast;
 use hybrid_data::block::property::FACING;
+use hybrid_data::names;
 use std::any::Any;
 use std::fmt;
 
@@ -205,6 +206,13 @@ pub trait StructurePiece: Any + Send + Sync + fmt::Debug {
     /// .getProjection()`, `getGroundLevelDelta()`, `getJunctions()`). `None` for other pieces.
     fn pool_element(&self) -> Option<super::pool::PoolElementInfo<'_>> {
         None
+    }
+
+    /// Whether the height of [`Self::bounding_box`] is final. Pieces that settle on the ground
+    /// when they are placed (temples, swamp huts, igloos, shipwrecks, ocean ruins, buried
+    /// treasures) say `false` until then: their box stands at a placeholder height before.
+    fn height_settled(&self) -> bool {
+        true
     }
 
     /// `getBoundingBox()`.
@@ -617,7 +625,7 @@ pub trait StructurePiece: Any + Send + Sync + fmt::Debug {
         self.place_block(level, state, x, y, z, chunk_bb);
         if matches!(
             level.block_entity_id(pos),
-            Some("minecraft:dispenser" | "minecraft:dropper")
+            Some(names::block_entity_type::DISPENSER | names::block_entity_type::DROPPER)
         ) {
             set_loot_table(level, pos, loot_table, random.next_long());
         }
@@ -733,7 +741,7 @@ pub fn create_chest_at(
     level.set_block(pos, state, 2);
     if matches!(
         level.block_entity_id(pos),
-        Some("minecraft:chest" | "minecraft:trapped_chest")
+        Some(names::block_entity_type::CHEST | names::block_entity_type::TRAPPED_CHEST)
     ) {
         set_loot_table(level, pos, loot_table, random.next_long());
     }

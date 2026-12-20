@@ -37,6 +37,9 @@ pub enum CommonGoal {
         walk: f64,
         sprint: f64,
         to_avoid: Option<EntityId>,
+        /// Where `to_avoid` was last seen: Vanilla keeps measuring to a removed entity's
+        /// last position until the path ends.
+        avoid_pos: Vec3,
     },
     /// `RangedAttackGoal(mob, speed, intervalMin, intervalMax, radius)`; the attack is the
     /// family's `perform_ranged_attack`.

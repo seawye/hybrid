@@ -1,10 +1,11 @@
 //! Syntax of the block and generation commands: clone, fill, fillbiome, place, setblock.
 
 use hybrid_command::{ArgumentType, Builder, Dispatcher, argument, literal};
+use hybrid_data::names;
 
 use super::{CloneFilter, CloneMode, CommandId, FillMode, PlaceOp, SetBlockMode, level, suggest};
 
-const BIOMES: &str = "minecraft:worldgen/biome";
+const BIOMES: &str = names::registry::WORLDGEN_BIOME;
 
 fn clone_id(filter: CloneFilter, mode: CloneMode, strict: bool) -> CommandId {
     CommandId::Clone {
@@ -146,7 +147,7 @@ pub(super) fn register_place(d: &mut Dispatcher<CommandId>) {
                     argument(
                         "pool",
                         ArgumentType::ResourceKey {
-                            registry: "minecraft:worldgen/template_pool",
+                            registry: names::registry::WORLDGEN_TEMPLATE_POOL,
                         },
                     )
                     .then(
@@ -169,7 +170,7 @@ pub(super) fn register_place(d: &mut Dispatcher<CommandId>) {
                     argument(
                         "structure",
                         ArgumentType::ResourceKey {
-                            registry: "minecraft:worldgen/structure",
+                            registry: names::registry::WORLDGEN_STRUCTURE,
                         },
                     )
                     .executes(CommandId::Place(PlaceOp::Structure))

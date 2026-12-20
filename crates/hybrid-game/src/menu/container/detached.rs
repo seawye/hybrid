@@ -77,6 +77,7 @@ impl SharedItems {
 
     pub(super) fn commit(
         &mut self,
+        level: &Level,
         slots: &[ItemStack],
         player: Option<u128>,
         swap: Option<usize>,
@@ -93,6 +94,9 @@ impl SharedItems {
                 self.replace(i, stack.clone(), player);
                 changed = true;
             }
+        }
+        if changed && let Some(hooks) = level.hooks() {
+            hooks.shared_inventory_changed();
         }
         self.version += u64::from(changed);
     }
@@ -266,6 +270,7 @@ pub(super) fn with_halves<R>(
     let (result, swap) = f(view);
     for (i, items) in &mut locked {
         items.commit(
+            view.level,
             &view.menu.local[*i * 27..*i * 27 + 27],
             action.then_some(view.menu.player),
             swap.and_then(|slot| slot.checked_sub(*i * 27)),

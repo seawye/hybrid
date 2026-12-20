@@ -1,0 +1,18 @@
+{
+  "voice": {
+    "repo": "https://github.com/seawye/hybrid-voice",
+    "rev": "a43ad280828f3581f5925d71297dcb6c8fc31168"
+  },
+  "trim": {
+    "repo": "https://github.com/seawye/hybrid-trim",
+    "rev": "b9816fda86222c88e4dec2ffbd329bac42c8d84c"
+  },
+  "tablist": {
+    "repo": "https://github.com/seawye/hybrid-tablist",
+    "rev": "ee82470736fbfa2735afa470d87c8ebe9bc5c778"
+  },
+  "distant": {
+    "repo": "https://github.com/seawye/hybrid-distant",
+    "rev": "8201011d491a2ec19afd3a069a3350b71c77be5f"
+  }
+}

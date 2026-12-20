@@ -160,7 +160,8 @@ exec "$kit/parity_fuzz" --java "$java" --agent "$kit/golden-agent.jar" --classpa
 fn fetch_recording(root: &Path, port: &str, name: &str) -> Result<std::path::PathBuf> {
     let host = std::env::var("HYBRID_TEST_HOST")
         .map_err(|_| "set HYBRID_TEST_HOST to fetch remote recordings")?;
-    let base = std::env::var("HYBRID_RECORDINGS_ROOT").unwrap_or_else(|_| "/opt/hybrid".into());
+    let base =
+        std::env::var("HYBRID_RECORDINGS_ROOT").unwrap_or_else(|_| "/opt/hybrid".into());
     let remote = format!("{base}/{port}/recordings");
     let name = if name == "latest" {
         let out = Command::new("ssh")

@@ -13,11 +13,11 @@ pub struct Attached {
 }
 
 /// An item frame (`ItemFrame`, `GlowItemFrame` by its type).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, hybrid_macros::CutTracked)]
 pub struct Frame {
     pub attached: Attached,
     /// `DATA_ITEM`.
-    pub item: ItemStack,
+    pub item: crate::state::cut::Tracked<ItemStack>,
     /// `DATA_ROTATION` (0–7).
     pub rotation: i32,
     /// `dropChance`.

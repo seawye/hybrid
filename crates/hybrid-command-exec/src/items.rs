@@ -8,6 +8,7 @@
 
 use hybrid_base::random::RandomSource as _;
 use hybrid_command::error::CommandError;
+use hybrid_data::names;
 
 use hybrid_command::{Arg as ErrArg, Args, GameValue, ItemArg};
 use hybrid_data::entity::ids as entity_ids;
@@ -153,25 +154,31 @@ pub fn encode_component(
     let component = |tag: &Tag| Component::try_from_nbt(tag).map_err(|_| malformed());
     let mut out = Vec::new();
     match name {
-        "minecraft:max_stack_size" => write_varint(&mut out, range(value, 1, 99)?),
-        "minecraft:max_damage" => write_varint(&mut out, range(value, 1, i32::MAX)?),
-        "minecraft:ominous_bottle_amplifier" => write_varint(&mut out, range(value, 0, 4)?),
-        "minecraft:damage" | "minecraft:repair_cost" => {
+        names::data_component_type::MAX_STACK_SIZE => write_varint(&mut out, range(value, 1, 99)?),
+        names::data_component_type::MAX_DAMAGE => {
+            write_varint(&mut out, range(value, 1, i32::MAX)?);
+        }
+        names::data_component_type::OMINOUS_BOTTLE_AMPLIFIER => {
+            write_varint(&mut out, range(value, 0, 4)?);
+        }
+        names::data_component_type::DAMAGE | names::data_component_type::REPAIR_COST => {
             write_varint(&mut out, range(value, 0, i32::MAX)?);
         }
         // `Unit.CODEC`: any map.
-        "minecraft:unbreakable" => {
+        names::data_component_type::UNBREAKABLE => {
             if !matches!(value, Tag::Compound(_)) {
                 return Err(format!("Not a map: {}", shown(value)));
             }
         }
         // `Codec.BOOL`: a number, true unless its byte value is 0.
-        "minecraft:enchantment_glint_override" => {
+        names::data_component_type::ENCHANTMENT_GLINT_OVERRIDE => {
             let v = value.as_i64().ok_or_else(|| "Not a number".to_owned())?;
             out.push(u8::from(v & 0xFF != 0));
         }
-        "minecraft:custom_name" | "minecraft:item_name" => component(value)?.encode(&mut out),
-        "minecraft:lore" => {
+        names::data_component_type::CUSTOM_NAME | names::data_component_type::ITEM_NAME => {
+            component(value)?.encode(&mut out);
+        }
+        names::data_component_type::LORE => {
             let Tag::List(lines) = value else {
                 return Err(malformed());
             };
@@ -183,7 +190,8 @@ pub fn encode_component(
                 component(line)?.encode(&mut out);
             }
         }
-        "minecraft:enchantments" | "minecraft:stored_enchantments" => {
+        names::data_component_type::ENCHANTMENTS
+        | names::data_component_type::STORED_ENCHANTMENTS => {
             let Tag::Compound(levels) = value else {
                 return Err(format!("Not a map: {}", shown(value)));
             };
@@ -209,7 +217,7 @@ pub fn encode_component(
                 write_varint(&mut out, level);
             }
         }
-        "minecraft:rarity" => {
+        names::data_component_type::RARITY => {
             let Some(text) = value.as_str() else {
                 return Err("Not a string".to_owned());
             };
@@ -219,7 +227,7 @@ pub fn encode_component(
                 .ok_or_else(|| format!("Unknown element name: {text}"))?;
             write_varint(&mut out, count_int(rarity));
         }
-        "minecraft:custom_data" => match value {
+        names::data_component_type::CUSTOM_DATA => match value {
             Tag::Compound(_) => {
                 hybrid_nbt::write::write_network(value, &mut out).map_err(|_| malformed())?;
             }
@@ -254,10 +262,10 @@ struct ServerNames(std::sync::Arc<hybrid_gamedata::GameData>);
 
 impl hybrid_protocol::components::Registries for ServerNames {
     fn size(&self, registry: &str) -> Option<usize> {
-        if registry == "minecraft:enchantment" {
+        if registry == names::registry::ENCHANTMENT {
             return Some(self.0.enchanting.list.len());
         }
-        if registry == "minecraft:block_transformer" {
+        if registry == names::registry::BLOCK_TRANSFORMER {
             return Some(self.0.block_transformers.entries.len());
         }
         hybrid_protocol::components::Registries::size(&InstalledRegistries, registry)
@@ -270,14 +278,14 @@ impl hybrid_protocol::components::Registries for ServerNames {
 
 impl components_nbt::RegistryNames for ServerNames {
     fn entry_name(&self, registry: &str, id: usize) -> Option<std::borrow::Cow<'_, str>> {
-        if registry == "minecraft:enchantment" {
+        if registry == names::registry::ENCHANTMENT {
             return self
                 .0
                 .enchanting
                 .get(u32::try_from(id).ok()?)
                 .map(|e| e.name.as_str().into());
         }
-        if registry == "minecraft:block_transformer" {
+        if registry == names::registry::BLOCK_TRANSFORMER {
             return self
                 .0
                 .block_transformers
@@ -289,13 +297,13 @@ impl components_nbt::RegistryNames for ServerNames {
     }
 
     fn entry_id(&self, registry: &str, name: &str) -> Option<usize> {
-        if registry == "minecraft:enchantment" {
+        if registry == names::registry::ENCHANTMENT {
             return self
                 .0
                 .enchantment_id(name)
                 .and_then(|e| usize::try_from(e).ok());
         }
-        if registry == "minecraft:block_transformer" {
+        if registry == names::registry::BLOCK_TRANSFORMER {
             return self.0.block_transformers.id_of(name);
         }
         InstalledRegistries.entry_id(registry, name)
@@ -410,7 +418,8 @@ fn spawn_drop(level: &mut Level, id: EntityId, stack: ItemStack) -> Option<Entit
         .entities
         .player_mut(id)
         .map(|p| &mut p.survival.random)?;
-    let (at, velocity) = hybrid_game::player::throw_motion(pos, eye, rot.y_rot, rot.x_rot, random);
+    let (at, velocity) =
+        hybrid_game::player::throw_motion(pos, eye, rot.y_rot, rot.x_rot, random);
     hybrid_game::block::spawn_item(level, at, stack, velocity, 0, None)
 }
 
@@ -447,7 +456,9 @@ pub fn give_to(level: &mut Level, id: EntityId, prototype: &ItemStack, count: i3
             continue;
         };
         let pitch = ((random.next_float() - random.next_float()) * 0.7 + 1.0) * 2.0;
-        if let Some(sound) = hybrid_data::registry::SOUND_EVENT.id("minecraft:entity.item.pickup") {
+        if let Some(sound) =
+            hybrid_data::registry::SOUND_EVENT.id(names::sound_event::ENTITY_ITEM_PICKUP)
+        {
             // `SoundSource.PLAYERS`.
             level.play_sound(None, pos.x, pos.y, pos.z, sound, 7, 0.2, pitch);
         }

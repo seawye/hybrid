@@ -1,0 +1,20 @@
+{
+  "description": "The server step after a client move carries one player through a vine and only brushes the other player's bounding box against a vine. Both land beside the vines. Only the second player takes fall damage.",
+  "tier": "fast",
+  "region": [[3, -61, 7], [11, -50, 8]],
+  "ticks": 18,
+  "setup": [
+    {"op": "set", "pos": [4, -60, 8], "block": "minecraft:vine[north=true]"},
+    {"op": "set", "pos": [10, -60, 8], "block": "minecraft:vine[north=true]"}
+  ],
+  "entities": [
+    {"name": "through", "type": "minecraft:player", "client": true, "pos": [4.5, -52.0, 8.05]},
+    {"name": "beside", "type": "minecraft:player", "client": true, "pos": [10.5, -52.0, 7.95]}
+  ],
+  "actions": [
+    {"tick": 16, "op": "packet", "entity": "through", "packet": "move_player_pos", "data": "4012000000000000c04d4ccccccccccd402019999999999a00", "what": "MovePlayerPos { x: 4.5, y: -58.6, z: 8.05, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"},
+    {"tick": 16, "op": "packet", "entity": "beside", "packet": "move_player_pos", "data": "4025000000000000c04d4ccccccccccd401fcccccccccccd00", "what": "MovePlayerPos { x: 10.5, y: -58.6, z: 7.95, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"},
+    {"tick": 18, "op": "packet", "entity": "through", "packet": "move_player_pos", "data": "4012000000000000c04e000000000000401f33333333333301", "what": "MovePlayerPos { x: 4.5, y: -60.0, z: 7.8, flags: MoveFlags { on_ground: true, horizontal_collision: false } }"},
+    {"tick": 18, "op": "packet", "entity": "beside", "packet": "move_player_pos", "data": "4025000000000000c04e000000000000401f33333333333301", "what": "MovePlayerPos { x: 10.5, y: -60.0, z: 7.8, flags: MoveFlags { on_ground: true, horizontal_collision: false } }"}
+  ]
+}

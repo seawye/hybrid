@@ -320,6 +320,10 @@ pub(super) fn player_source(
             .filter(|m| m.kind == Kind::Wolf && m.tame)
             .and_then(|m| super::tame::owner_of(ents, m))
     });
+    source.cause_creative_player = source
+        .cause
+        .and_then(|c| ents.player(c))
+        .is_some_and(|p| p.game_mode == hybrid_config::GameMode::Creative);
     // `ServerPlayer.hurtServer`: a player-caused hit (also through projectiles, potions and
     // arrows of a player) fails `canHarmPlayer` (the pvp rule, teams without friendly fire).
     let harmer = source
@@ -332,7 +336,11 @@ pub(super) fn player_source(
                 .and_then(|a| a.owner)
                 .filter(|&o| ents.player(o).is_some())
         });
-    if harmer.is_some_and(|h| !super::attack::can_harm_player(ents, env, target, h)) {
+    if harmer.is_some_and(|h| !super::attack::can_harm_player(ents, env, target, h))
+        || source
+            .remote
+            .is_some_and(|r| !super::attack::can_harm_player_elsewhere(ents, env, target, r.uuid))
+    {
         return None;
     }
     Some(source)
@@ -442,23 +450,23 @@ fn with_projectile_motion(ents: &Entities, mut source: DamageSource) -> DamageSo
     if let Some(e) = source.direct.and_then(|d| ents.store.get(d))
         && matches!(
             e.kind().name(),
-            "minecraft:arrow"
-                | "minecraft:spectral_arrow"
-                | "minecraft:trident"
-                | "minecraft:fireball"
-                | "minecraft:small_fireball"
-                | "minecraft:dragon_fireball"
-                | "minecraft:wither_skull"
-                | "minecraft:wind_charge"
-                | "minecraft:breeze_wind_charge"
-                | "minecraft:snowball"
-                | "minecraft:ice_ball"
-                | "minecraft:egg"
-                | "minecraft:ender_pearl"
-                | "minecraft:experience_bottle"
-                | "minecraft:llama_spit"
-                | "minecraft:shulker_bullet"
-                | "minecraft:fishing_bobber"
+            hybrid_data::names::entity_type::ARROW
+                | hybrid_data::names::entity_type::SPECTRAL_ARROW
+                | hybrid_data::names::entity_type::TRIDENT
+                | hybrid_data::names::entity_type::FIREBALL
+                | hybrid_data::names::entity_type::SMALL_FIREBALL
+                | hybrid_data::names::entity_type::DRAGON_FIREBALL
+                | hybrid_data::names::entity_type::WITHER_SKULL
+                | hybrid_data::names::entity_type::WIND_CHARGE
+                | hybrid_data::names::entity_type::BREEZE_WIND_CHARGE
+                | hybrid_data::names::entity_type::SNOWBALL
+                | hybrid_data::names::entity_type::ICE_BALL
+                | hybrid_data::names::entity_type::EGG
+                | hybrid_data::names::entity_type::ENDER_PEARL
+                | hybrid_data::names::entity_type::EXPERIENCE_BOTTLE
+                | hybrid_data::names::entity_type::LLAMA_SPIT
+                | hybrid_data::names::entity_type::SHULKER_BULLET
+                | hybrid_data::names::entity_type::FISHING_BOBBER
         )
     {
         source.projectile_motion = Some(e.velocity());
@@ -599,6 +607,7 @@ fn apply_hit(
         {
             m.last_hurt_by_player = owner;
             m.last_hurt_by_player_time = if owner.is_some() { 100 } else { 0 };
+            m.last_hurt_by_remote = None;
         }
         if let Some(m) = ents.mob_mut(target) {
             if living {
@@ -608,7 +617,21 @@ fn apply_hit(
             if is_player {
                 m.last_hurt_by_player = Some(cause);
                 m.last_hurt_by_player_time = 100;
+                m.last_hurt_by_remote = None;
             }
+        }
+    } else if let Some(remote) = source.remote
+        && let Some(m) = ents.mob_mut(target)
+    {
+        // A player in another world: `lastHurtByPlayer`, and as `lastHurtByMob` it replaces
+        // the attacker before (no mob of this world can reach it).
+        m.last_hurt_by_player = None;
+        m.last_hurt_by_player_time = 100;
+        m.last_hurt_by_remote = Some(Box::new(remote));
+        if angers(env.data, ents, env.types, target, &source)
+            && let Some(m) = ents.mob_mut(target)
+        {
+            m.last_hurt_by_mob = None;
         }
     }
     let Some(e) = ents.store.get(target) else {
@@ -726,16 +749,25 @@ fn apply_hit(
         };
         super::fam::after_hurt(&mut h, mob_kind, damage);
     }
-    // `PLAYER_HURT_ENTITY` of the player that caused it.
+    // `PLAYER_HURT_ENTITY` of the player that caused it, also in another world.
+    let types = env.types;
+    let event = |ents: &Entities| {
+        let victim = view::snapshot(env.data, ents, target)
+            .unwrap_or_else(|| Box::new(EntityView::new(mob_kind.name(), pos)));
+        Event::PlayerHurtEntity(
+            victim,
+            view::damage_event(env.data, ents, types, &source, damage, damage, false),
+        )
+    };
     if let Some(player) = source.cause.filter(|&c| ents.player(c).is_some()) {
-        let types = env.types;
-        view::fire(ents, player, TriggerKind::PLAYER_HURT_ENTITY, |ents| {
-            let victim = view::snapshot(env.data, ents, target)
-                .unwrap_or_else(|| Box::new(EntityView::new(mob_kind.name(), pos)));
-            Event::PlayerHurtEntity(
-                victim,
-                view::damage_event(env.data, ents, types, &source, damage, damage, false),
-            )
+        view::fire(ents, player, TriggerKind::PLAYER_HURT_ENTITY, event);
+    } else if let Some(remote) = source.remote {
+        let event = Box::new(event(ents));
+        ents.remote_awards.push(view::RemoteAward::Trigger {
+            player: remote.uuid,
+            world: remote.world,
+            kind: TriggerKind::PLAYER_HURT_ENTITY,
+            event,
         });
     }
     true
@@ -803,12 +835,18 @@ fn mob_armor_values(data: Option<&hybrid_gamedata::GameData>, m: &super::MobData
         if stack.is_empty() {
             continue;
         }
-        crate::item::attribute_modifiers(data, stack, slot, "minecraft:armor", &mut armor);
         crate::item::attribute_modifiers(
             data,
             stack,
             slot,
-            "minecraft:armor_toughness",
+            hybrid_data::names::attribute::ARMOR,
+            &mut armor,
+        );
+        crate::item::attribute_modifiers(
+            data,
+            stack,
+            slot,
+            hybrid_data::names::attribute::ARMOR_TOUGHNESS,
             &mut toughness,
         );
     }
@@ -959,7 +997,8 @@ fn equipment_drop_chances(
     let tags: &dyn hybrid_gamedata::predicate::EntityTags = combat;
     // `Enchantment.damageContext` with the killer as the entity (as Vanilla passes it).
     let cx = super::attack::damage_context(data, ents, types, tags, killer, source);
-    let random: &mut dyn hybrid_gamedata::enchant::FloatRandom = if ents.player(killer).is_some() {
+    let random: &mut dyn hybrid_gamedata::enchant::FloatRandom = if ents.player(killer).is_some()
+    {
         match ents.player_mut(killer) {
             Some(p) => &mut p.survival.random,
             None => return chances,
@@ -1129,7 +1168,7 @@ fn angers(
         return false;
     }
     let id = types.get(source.kind).id.as_str();
-    !(id == "minecraft:wind_charge"
+    !(id == hybrid_data::names::damage_type::WIND_CHARGE
         && ents.store.get(target).is_some_and(|e| {
             crate::status::entity_in_tag(
                 data,
@@ -1207,7 +1246,7 @@ pub fn attack_damage(data: Option<&hybrid_gamedata::GameData>, m: &super::MobDat
             data,
             m.equipment.get(slot),
             slot,
-            "minecraft:attack_damage",
+            hybrid_data::names::attribute::ATTACK_DAMAGE,
             &mut mods,
         );
     }
@@ -1376,17 +1415,29 @@ fn named_table_loot(
         return None;
     }
     let this = super::attack::facts(env.data, ents, target)?;
+    // A player in another world is known by its type only.
+    let remote_player = hybrid_gamedata::predicate::EntityFacts {
+        kind: Some(hybrid_data::entity::ids::PLAYER),
+        ..Default::default()
+    };
     let attacker = source
         .cause
-        .and_then(|c| super::attack::facts(env.data, ents, c));
+        .and_then(|c| super::attack::facts(env.data, ents, c))
+        .or(source.remote.map(|_| remote_player));
     let direct = source
         .direct
         .and_then(|c| super::attack::facts(env.data, ents, c));
     let m = ents.mob(target)?;
-    let last_player = m
-        .last_hurt_by_player
-        .filter(|_| m.last_hurt_by_player_time > 0)
-        .and_then(|p| super::attack::facts(env.data, ents, p));
+    let last_hurt_by_player = death::last_hurt_by_player(ents, m);
+    let attacking_player = match last_hurt_by_player {
+        Some(death::LastPlayer::Here(p)) => Some(p),
+        _ => None,
+    };
+    let last_player = match last_hurt_by_player {
+        Some(death::LastPlayer::Here(p)) => super::attack::facts(env.data, ents, p),
+        Some(death::LastPlayer::Elsewhere(_)) => Some(remote_player),
+        None => None,
+    };
     // `ATTACKING_ENTITY`'s equipment: a mob killer's Looting counts like a player's.
     let killer_equipment = source
         .cause
@@ -1410,9 +1461,7 @@ fn named_table_loot(
         ids: crate::loot::LootEntities {
             attacker: source.cause,
             direct_attacker: source.direct,
-            attacking_player: m
-                .last_hurt_by_player
-                .filter(|_| m.last_hurt_by_player_time > 0),
+            attacking_player,
         },
     };
     let origin = ents.store.get(target).map(|e| e.pos());

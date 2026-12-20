@@ -4,11 +4,11 @@
 
 mod common;
 
+use serde_json::Value;
 use hybrid_worldgen::RandomState;
 use hybrid_worldgen::biome::BiomeRegistry;
 use hybrid_worldgen::carver::providers::{FloatProvider, HeightProvider, IntProvider};
 use hybrid_worldgen::feature::{BlockPredicate, BlockStateProvider, FeatureParser};
-use serde_json::Value;
 
 const PREDICATES: &[&str] = &[
     "matching_blocks",

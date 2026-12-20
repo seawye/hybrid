@@ -191,7 +191,10 @@ pub(super) fn dismount_vehicle(
         env.blocks
             .block_state(at)
             .zip(env.data)
-            .is_some_and(|(s, d)| d.tags.block(s.block().0, hybrid_data::tags::block::PORTALS))
+            .is_some_and(|(s, d)| {
+                d.tags
+                    .block(s.block().0, hybrid_data::tags::block::PORTALS)
+            })
     };
     if !removed && !in_portal {
         return dismount_location(ents, env, vehicle, passenger);

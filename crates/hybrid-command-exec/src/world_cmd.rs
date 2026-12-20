@@ -15,6 +15,7 @@ use hybrid_base::{BlockPos, ChunkPos, Vec3};
 use hybrid_command::error::CommandError;
 use hybrid_command::{Arg as ErrArg, Args};
 use hybrid_data::block::BlockState;
+use hybrid_data::names;
 use hybrid_game::level::Level;
 use hybrid_game::player::display_name;
 use hybrid_game::survival::{Difficulty, RespawnConfig};
@@ -162,11 +163,10 @@ pub fn force_load(
             }
             // `CommandResponseTracker` over the changed chunks.
             let mut changed = Vec::new();
-            let Level { chunks, forced, .. } = &mut *env.level;
             for x in min.x..=max.x {
                 for z in min.z..=max.z {
                     let pos = ChunkPos::new(x, z);
-                    if forced.set(chunks, pos, add) {
+                    if env.level.set_chunk_forced(pos, add) {
                         changed.push(pos);
                     }
                 }
@@ -592,8 +592,8 @@ impl Spot {
         y < max_height
             && !hybrid_game::block::is_liquid(state)
             && global.systems.game.in_tag(
-                "minecraft:block",
-                "minecraft:entities_can_teleport_to",
+                names::registry::BLOCK,
+                hybrid_data::tags::block::ENTITIES_CAN_TELEPORT_TO.name(),
                 state.block().name(),
             )
     }

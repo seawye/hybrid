@@ -266,6 +266,30 @@ fn builds_and_uses_the_inventory(version: &'static Version) {
         // The dropped stone is an item entity, which proves the server moved the stack.
         until(&mut c, "item entity", id::ADD_ITEM_ACTOR, |_| true).await;
 
+        // Digging the stone by hand shows a crack at the server's speed (hardness 1.5, the
+        // wrong tool: 1/150 of the block per tick); an abort removes it.
+        let dig = client::auth_input_with_blocks(
+            &input(3),
+            version,
+            &[(block_action::START_BREAK, target, 1)],
+        );
+        c.send(id::PLAYER_AUTH_INPUT, &dig).await.unwrap();
+        let crack = until(&mut c, "crack", id::LEVEL_EVENT, |b| {
+            client::read_level_event(b).is_some_and(|(e, p, _)| e == 3600 && p == target)
+        })
+        .await;
+        assert_eq!(client::read_level_event(&crack), Some((3600, target, 437)));
+        let abort = client::auth_input_with_blocks(
+            &input(4),
+            version,
+            &[(block_action::ABORT_BREAK, target, 1)],
+        );
+        c.send(id::PLAYER_AUTH_INPUT, &abort).await.unwrap();
+        until(&mut c, "crack removed", id::LEVEL_EVENT, |b| {
+            client::read_level_event(b).is_some_and(|(e, p, _)| e == 3601 && p == target)
+        })
+        .await;
+
         // A chest: place it on the stone, open it and move the stones into it.
         handle.console("give .Builder minecraft:chest 1".into());
         chest_phase(&mut c, version, target, air).await;

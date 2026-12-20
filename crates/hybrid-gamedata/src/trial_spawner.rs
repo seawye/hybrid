@@ -7,11 +7,12 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
+use hybrid_data::names;
 use std::collections::HashMap;
 
+use serde_json::Value;
 use hybrid_data::registry::qualify;
 use hybrid_nbt::{Compound, Tag};
-use serde_json::Value;
 
 use crate::spawn_data::{SpawnData, SpawnPotentials};
 
@@ -42,11 +43,14 @@ impl Default for TrialConfig {
             ticks_between_spawn: 40,
             spawn_potentials: SpawnPotentials::default(),
             loot_tables_to_eject: vec![
-                ("minecraft:spawners/trial_chamber/consumables".to_owned(), 1),
-                ("minecraft:spawners/trial_chamber/key".to_owned(), 1),
+                (
+                    names::loot_table::SPAWNERS_TRIAL_CHAMBER_CONSUMABLES.to_owned(),
+                    1,
+                ),
+                (names::loot_table::SPAWNERS_TRIAL_CHAMBER_KEY.to_owned(), 1),
             ],
             items_to_drop_when_ominous:
-                "minecraft:spawners/trial_chamber/items_to_drop_when_ominous".to_owned(),
+                names::loot_table::SPAWNERS_TRIAL_CHAMBER_ITEMS_TO_DROP_WHEN_OMINOUS.to_owned(),
         }
     }
 }

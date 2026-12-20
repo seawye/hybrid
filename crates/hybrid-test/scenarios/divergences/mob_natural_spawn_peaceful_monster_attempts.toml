@@ -1,0 +1,3 @@
+tick = 184
+cause = "Vanilla draws the level random five more times at the end of tick 184 in peaceful (the level random state is five LCG steps ahead); the draws before match call by call. Not found yet: replacing the level random with a logging one in the recorder hides them too."
+owner = "gameplay-developer"

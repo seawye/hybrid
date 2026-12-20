@@ -127,7 +127,12 @@ impl Adapter {
             cbs.push(cb);
             sbs.push(sb);
         }
-        let (cb, sb) = crate::v26_3::open(!cbs.is_empty());
+        if version.protocol <= crate::generated::v26_3::PROTOCOL {
+            let (cb, sb) = crate::v26_3::open(!cbs.is_empty());
+            cbs.push(cb);
+            sbs.push(sb);
+        }
+        let (cb, sb) = crate::v26_4::open();
         cbs.push(cb);
         sbs.push(sb);
         let replies = Arc::new(Replies::default());

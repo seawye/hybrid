@@ -152,7 +152,12 @@ mod tests {
     #[test]
     fn unavailable_servers_are_named() {
         let o = only(&["hybrid-paper", "velocity", "vanilla"]);
-        let (run, skipped) = select("pregen", &["hybrid", "paper", "vanilla"], false, Some(&o));
+        let (run, skipped) = select(
+            "pregen",
+            &["hybrid", "paper", "vanilla"],
+            false,
+            Some(&o),
+        );
         assert_eq!(run, ["vanilla"]);
         assert_eq!(skipped.len(), 2);
         assert!(skipped[0].starts_with("skip pregen on hybrid-paper:"));

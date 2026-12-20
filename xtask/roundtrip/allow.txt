@@ -111,12 +111,20 @@ v0-xu only * */Entities[U]/*
 v0-xu * */region/r.mca@/block_entities*
 v0-xu * */region/r.mca@/fluid_ticks*
 v0-xu value players/data/<uuid>.dat/*
+# The Vanilla world holds water ticks that wash gravel into a cave at chunk -3,-1; Hybrid may
+# stop while it still falls.
+v0-xu file only B dimensions/minecraft/overworld/entities/r.-1.-1.mca
 
 # --- Spigot's startup tick ---------------------------------------------------------------------
 # Spigot runs a tick before the freeze: entities move and count down (a lead falls), the jukebox
 # counter and the player's position change.
 s0x-s0xs value */Entities[U]/*
 s0x-s0xs value players/data/<uuid>.dat/Pos[]
+# Whether the entities of its forced chunks are loaded in that tick varies the same way: when
+# they are, the leashed wolf finds its fence knot and homes at it (`PathfinderMob.whenLeashedTo`,
+# Vanilla does the same in every leash tick; the game stays frozen in the Hybrid run).
+s0x-s0xs only B */Entities[U]/home_pos
+s0x-s0xs only B */Entities[U]/home_radius
 # Whether its forced chunks are loaded and ticking in that tick varies from run to run (the s0-ss
 # baseline of one commit has their changes in some runs and not in others): then block entities
 # count (furnaces, hoppers, hives, jukeboxes), a sculk sensor takes its pending vibration, a
@@ -177,6 +185,10 @@ o1204v-o1204x,o1214v-o1214x,o12111v-o12111x only B dimensions/*/region/r.mca@/en
 o1204v-o1204x,o1214v-o1214x,o12111v-o12111x only A dimensions/*/region/r.mca@/block_entities[P]
 o1204v-o1204x,o1214v-o1214x,o12111v-o12111x * dimensions/*/region/r.mca@/block_ticks*
 o1204v-o1204x,o1214v-o1214x,o12111v-o12111x * dimensions/*/region/r.mca@/fluid_ticks[]*
+# The fluid tick count of a chunk the upgrade generates on: Vanilla's own two upgrades differ in
+# it (decoration order), and Hybrid keeps a fixed count apart from Vanilla's in two chunks
+# (water ticks at a chunk edge, stale ticks under a shipwreck). Ticks the old world saved are kept.
+o1204v-o1204x,o1214v-o1214x,o12111v-o12111x len dimensions/*/region/r.mca@/fluid_ticks
 # Fields Vanilla writes through its codecs once it loaded the data and Hybrid keeps as the
 # data fixers left them; both read alike: a plain text name as {text}, map decoration types
 # without namespace, a mineshaft piece's D as an int, the id of structure starts, the default

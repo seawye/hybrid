@@ -11,6 +11,7 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
+use hybrid_data::names;
 use std::borrow::Cow;
 
 use hybrid_data::item::ConsumeEffectInfo;
@@ -155,7 +156,7 @@ pub fn read_effects<D: TagSource + ?Sized>(
     for _ in 0..count {
         let kind = registry.name(u16::try_from(r.varint().ok()?).ok()?)?;
         out.push(match kind {
-            "minecraft:apply_effects" => {
+            names::consume_effect_type::APPLY_EFFECTS => {
                 let n = usize::try_from(r.varint().ok()?).ok()?;
                 let mut list = Vec::with_capacity(n.min(64));
                 for _ in 0..n {
@@ -163,28 +164,34 @@ pub fn read_effects<D: TagSource + ?Sized>(
                 }
                 ConsumeEffect::Apply(list, r.f32().ok()?)
             }
-            "minecraft:remove_effects" => ConsumeEffect::Remove(match read_holder_set(r)? {
-                HolderSet::Ids(ids) => ids
-                    .into_iter()
-                    .filter_map(|id| MobEffect::from_id(i32::from(id)))
-                    .collect(),
-                // A `#minecraft:mob_effect` tag of the loaded data packs.
-                HolderSet::Tag(tag) => game_data
-                    .and_then(|d| {
-                        d.registry_tags()
-                            .get("minecraft:mob_effect")
-                            .and_then(|t| t.get(&tag))
-                            .map(|ids| {
-                                ids.iter()
-                                    .filter_map(|&id| MobEffect::from_id(i32::try_from(id).ok()?))
-                                    .collect()
-                            })
-                    })
-                    .unwrap_or_default(),
-            }),
-            "minecraft:clear_all_effects" => ConsumeEffect::ClearAll,
-            "minecraft:teleport_randomly" => ConsumeEffect::Teleport(r.f32().ok()?, read_bool(r)?),
-            "minecraft:play_sound" => ConsumeEffect::PlaySound(read_sound(r)?),
+            names::consume_effect_type::REMOVE_EFFECTS => {
+                ConsumeEffect::Remove(match read_holder_set(r)? {
+                    HolderSet::Ids(ids) => ids
+                        .into_iter()
+                        .filter_map(|id| MobEffect::from_id(i32::from(id)))
+                        .collect(),
+                    // A `#minecraft:mob_effect` tag of the loaded data packs.
+                    HolderSet::Tag(tag) => game_data
+                        .and_then(|d| {
+                            d.registry_tags()
+                                .get(names::registry::MOB_EFFECT)
+                                .and_then(|t| t.get(&tag))
+                                .map(|ids| {
+                                    ids.iter()
+                                        .filter_map(|&id| {
+                                            MobEffect::from_id(i32::try_from(id).ok()?)
+                                        })
+                                        .collect()
+                                })
+                        })
+                        .unwrap_or_default(),
+                })
+            }
+            names::consume_effect_type::CLEAR_ALL_EFFECTS => ConsumeEffect::ClearAll,
+            names::consume_effect_type::TELEPORT_RANDOMLY => {
+                ConsumeEffect::Teleport(r.f32().ok()?, read_bool(r)?)
+            }
+            names::consume_effect_type::PLAY_SOUND => ConsumeEffect::PlaySound(read_sound(r)?),
             _ => return None,
         });
     }

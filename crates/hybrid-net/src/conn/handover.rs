@@ -255,12 +255,19 @@ impl Conn {
         // starts.
         self.keepalive.login_mark = None;
         self.keepalive.next = tokio::time::Instant::now();
-        let mut verdict = self.login_check(&profile)?;
-        let overridden = loop {
+        let (id, name) = (profile.id, profile.name.clone());
+        let mut verdict = self.login_check(profile)?;
+        let (overridden, changed) = loop {
             tokio::select! {
                 v = &mut verdict => break login_answer(v)?,
                 packet = self.recv(ServerboundPlay::decode) => self.waiting(&packet?)?,
             }
+        };
+        // The client plays as who it is already: a plugin's profile only brings its properties.
+        let profile = GameProfile {
+            id,
+            name,
+            properties: changed.properties,
         };
         // A play keepalive after `start_configuration` would reach the client in configuration.
         self.keepalive.enabled = false;

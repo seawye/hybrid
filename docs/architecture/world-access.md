@@ -60,7 +60,7 @@ changes are immediate.
   `mob_creeper_explode`, `mob_enderman_teleport`.
 
 This shape (read-only world plus a queue of changes) is what read-only parallel phases and
-region mode need. Do not hand an entity tick `&mut Level`.
+parallel chunk ticks need. Do not hand an entity tick `&mut Level`.
 
 ## Rule 2: synchronous chunk loads block the tick
 

@@ -15,6 +15,7 @@
 )]
 
 use crate::actions::{FireworkActions, Game};
+use hybrid_data::names;
 
 use hybrid_base::Vec3;
 use hybrid_base::random::LegacyRandom;
@@ -28,8 +29,8 @@ use crate::state::Entities;
 use hybrid_gamedata::enchant::FloatRandom;
 pub use hybrid_item::components::{charged, set_charged};
 
-pub const CROSSBOW: &str = "minecraft:crossbow";
-const FIREWORK_ROCKET: &str = "minecraft:firework_rocket";
+pub const CROSSBOW: &str = names::item::CROSSBOW;
+const FIREWORK_ROCKET: &str = names::item::FIREWORK_ROCKET;
 /// `MAX_CHARGE_DURATION` in seconds.
 const MAX_CHARGE_DURATION: f32 = 1.25;
 /// `ARROW_POWER`.
@@ -51,7 +52,7 @@ fn is_firework(stack: &ItemStack) -> bool {
 pub fn is_arrow(data: Option<&hybrid_gamedata::GameData>, stack: &ItemStack) -> bool {
     !stack.is_empty()
         && data.map_or_else(
-            || item::item_id(stack).name() == "minecraft:arrow",
+            || item::item_id(stack).name() == names::item::ARROW,
             |d| d.tags.item(stack.item, hybrid_data::tags::item::ARROWS),
         )
 }
@@ -103,9 +104,9 @@ pub fn sounds(data: Option<&hybrid_gamedata::GameData>, crossbow: &ItemStack) ->
         };
     }
     Sounds {
-        start: Some("minecraft:item.crossbow.loading_start".to_owned()),
-        mid: Some("minecraft:item.crossbow.loading_middle".to_owned()),
-        end: Some("minecraft:item.crossbow.loading_end".to_owned()),
+        start: Some(names::sound_event::ITEM_CROSSBOW_LOADING_START.to_owned()),
+        mid: Some(names::sound_event::ITEM_CROSSBOW_LOADING_MIDDLE.to_owned()),
+        end: Some(names::sound_event::ITEM_CROSSBOW_LOADING_END.to_owned()),
     }
 }
 
@@ -218,7 +219,7 @@ pub fn mob_projectile(
         main.clone()
     } else {
         hybrid_data::registry::ITEM
-            .id("minecraft:arrow")
+            .id(names::item::ARROW)
             .map_or(ItemStack::EMPTY, |a| ItemStack::new(a, 1))
     }
 }
@@ -382,7 +383,7 @@ pub struct Target {
 /// `ProjectileWeaponItem.shoot` with `CrossbowItem.createProjectile` and `shootProjectile`:
 /// every loaded projectile flies off (Multishot spreads them by its angle), each with its
 /// shot sound, and costs the weapon durability through `hurt_weapon` (1, 3 for a rocket),
-/// which reports whether the weapon broke. `random` is the shooter's.
+/// which stops the volley on breakage or replacement. Returns whether any projectile fired.
 #[allow(clippy::too_many_arguments, reason = "split borrows of world state")]
 pub fn shoot(
     seeds: &crate::seeds::Seeds,
@@ -399,7 +400,8 @@ pub fn shoot(
     uncertainty: f32,
     target: Option<Target>,
     mut hurt_weapon: impl FnMut(&mut Entities, i32) -> bool,
-) {
+) -> bool {
+    let mut fired = false;
     let max_angle = data.map_or(0.0, |d| {
         d.enchants.projectile_spread(data, weapon, random, 0.0)
     });
@@ -436,17 +438,20 @@ pub fn shoot(
         let start = Vec3::new(shooter.pos.x, start_y, shooter.pos.z);
         if rocket {
             // `new FireworkRocketEntity(level, projectile, shooter, x, eyeY - 0.15, z, true)`.
-            let id = Game::crossbow_rocket(
+            let Some(id) = Game::crossbow_rocket(
                 seeds,
                 ents,
                 network_ids,
                 shooter.id,
                 start,
+                weapon,
                 projectile,
                 to_vec3(dir),
                 power,
                 uncertainty,
-            );
+            ) else {
+                break;
+            };
             ents.launched(level, id, Some(shooter.id));
         } else {
             // `Arrow(owner)`: players' arrows can be picked up, free ones in creative only.
@@ -483,13 +488,14 @@ pub fn shoot(
                 a.crossbow_sound = true;
             }
         }
+        fired = true;
         let pitch = shot_pitch(random, i);
         let seed = crate::output::sound_seed(seeds);
         crate::output::play_sound(
             out,
             None,
             shooter.pos,
-            "minecraft:item.crossbow.shoot",
+            names::sound_event::ITEM_CROSSBOW_SHOOT,
             shooter.source,
             1.0,
             pitch,
@@ -499,6 +505,7 @@ pub fn shoot(
             break;
         }
     }
+    fired
 }
 
 /// `getShootingPower`: rockets fly slower.
@@ -619,7 +626,8 @@ pub fn mob_shoot(t: &mut crate::mob::Tick<'_, '_>, target: Option<EntityId>, pow
     }
     let projectiles = charged(&weapon);
     set_charged(&mut weapon, &[]);
-    t.mob().equipment.set(slot, weapon.clone());
+    let set_weapon = |t: &mut crate::mob::Tick<'_, '_>, stack| t.mob().equipment.set(slot, stack);
+    set_weapon(t, weapon.clone());
     if projectiles.is_empty() {
         return;
     }
@@ -648,7 +656,8 @@ pub fn mob_shoot(t: &mut crate::mob::Tick<'_, '_>, target: Option<EntityId>, pow
         .filter(|h| crate::gameplay_events::wants_item(&***h))
         .cloned();
     let level_random = &mut *t.env.random;
-    shoot(
+    let mut expected = weapon.clone();
+    let fired = shoot(
         &t.level.seeds,
         t.level.game_data(),
         t.ents,
@@ -664,9 +673,12 @@ pub fn mob_shoot(t: &mut crate::mob::Tick<'_, '_>, target: Option<EntityId>, pow
         target,
         |ents, amount| {
             // `hurtAndBreak` of the crossbow (as `living::hurt_equipment`).
-            let Some(mut s) = ents.mob(id).map(|m| m.equipment.get(slot).clone()) else {
-                return false;
-            };
+            if ents
+                .mob(id)
+                .is_none_or(|m| m.equipment.get(slot) != &expected)
+            {
+                return true;
+            }
             let owner = item_hooks.as_deref().and_then(|h| {
                 crate::gameplay_events::ItemOwner::of(
                     ents,
@@ -677,7 +689,7 @@ pub fn mob_shoot(t: &mut crate::mob::Tick<'_, '_>, target: Option<EntityId>, pow
             });
             let change = crate::durability::change_by(
                 t.level.game_data(),
-                &s,
+                &expected,
                 amount,
                 false,
                 &mut *level_random,
@@ -689,12 +701,16 @@ pub fn mob_shoot(t: &mut crate::mob::Tick<'_, '_>, target: Option<EntityId>, pow
             let Some(m) = ents.mob_mut(id) else {
                 return false;
             };
-            let d = item::damage(&s) + change;
-            broke |= crate::durability::apply(&mut s, d);
-            m.equipment.set(slot, s);
+            let d = item::damage(&expected) + change;
+            broke |= crate::durability::apply(&mut expected, d);
+            m.equipment.set(slot, expected.clone());
             broke
         },
     );
+    if !fired && t.mob_ref().equipment.get(slot) == &weapon {
+        set_charged(&mut weapon, &projectiles);
+        set_weapon(t, weapon);
+    }
     t.mob().random = random;
     if broke {
         crate::mob::living::entity_event(t, id, crate::durability::break_event(slot));

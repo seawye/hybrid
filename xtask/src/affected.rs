@@ -58,14 +58,20 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// The packages a change since `since` (committed, uncommitted or untracked) can affect, sorted;
-/// `None` for the whole workspace.
-pub fn packages(root: &Path, since: &str) -> Result<Option<Vec<String>>> {
+/// The files a change since `since` touches: committed, uncommitted or untracked.
+pub(crate) fn changed_files(root: &Path, since: &str) -> Result<Vec<String>> {
     let mut files = git(root, &["diff", "--name-only", "--no-renames", "-z", since])?;
     files.extend(git(
         root,
         &["ls-files", "-z", "--others", "--exclude-standard"],
     )?);
+    Ok(files)
+}
+
+/// The packages a change since `since` (committed, uncommitted or untracked) can affect, sorted;
+/// `None` for the whole workspace.
+pub fn packages(root: &Path, since: &str) -> Result<Option<Vec<String>>> {
+    let files = changed_files(root, since)?;
     let meta = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned()))
         .current_dir(root)
         .args([

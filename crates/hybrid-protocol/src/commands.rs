@@ -3,6 +3,7 @@
 
 use crate::codec::{Decode, DecodeLimited, Encode, Error, Reader, Result, write_len, write_varint};
 use crate::types::Identifier;
+use hybrid_data::names;
 use hybrid_data::registry::{
     COMMAND_ARGUMENT_TYPE, COMMAND_SUGGESTION_TYPE, CONTEXT_KEY_SET, Registry,
 };
@@ -82,9 +83,9 @@ impl Parser {
     pub const fn string(kind: StringKind) -> Self {
         Self {
             name: match kind {
-                StringKind::SingleWord => "minecraft:word",
-                StringKind::QuotablePhrase => "minecraft:quoted_string",
-                StringKind::GreedyPhrase => "minecraft:greedy_string",
+                StringKind::SingleWord => names::command_argument_type::WORD,
+                StringKind::QuotablePhrase => names::command_argument_type::QUOTED_STRING,
+                StringKind::GreedyPhrase => names::command_argument_type::GREEDY_STRING,
             },
             props: ParserProps::String(kind),
         }
@@ -94,7 +95,7 @@ impl Parser {
     fn id(&self) -> i32 {
         COMMAND_ARGUMENT_TYPE
             .id(self.name)
-            .or_else(|| COMMAND_ARGUMENT_TYPE.id("minecraft:word"))
+            .or_else(|| COMMAND_ARGUMENT_TYPE.id(names::command_argument_type::WORD))
             .map_or(0, i32::from)
     }
 }
@@ -151,48 +152,52 @@ impl Decode for Parser {
         let name = registry_name(&COMMAND_ARGUMENT_TYPE, r.varint()?)
             .ok_or(Error::Invalid("unknown argument type"))?;
         let props = match name {
-            "minecraft:float" => {
+            names::command_argument_type::FLOAT => {
                 let f = r.u8()?;
                 ParserProps::Float {
                     min: if f & 1 != 0 { Some(r.f32()?) } else { None },
                     max: if f & 2 != 0 { Some(r.f32()?) } else { None },
                 }
             }
-            "minecraft:double" => {
+            names::command_argument_type::DOUBLE => {
                 let f = r.u8()?;
                 ParserProps::Double {
                     min: if f & 1 != 0 { Some(r.f64()?) } else { None },
                     max: if f & 2 != 0 { Some(r.f64()?) } else { None },
                 }
             }
-            "minecraft:integer" => {
+            names::command_argument_type::INTEGER => {
                 let f = r.u8()?;
                 ParserProps::Integer {
                     min: if f & 1 != 0 { Some(r.i32()?) } else { None },
                     max: if f & 2 != 0 { Some(r.i32()?) } else { None },
                 }
             }
-            "minecraft:long" => {
+            names::command_argument_type::LONG => {
                 let f = r.u8()?;
                 ParserProps::Long {
                     min: if f & 1 != 0 { Some(r.i64()?) } else { None },
                     max: if f & 2 != 0 { Some(r.i64()?) } else { None },
                 }
             }
-            "minecraft:word" => ParserProps::String(StringKind::SingleWord),
-            "minecraft:quoted_string" => ParserProps::String(StringKind::QuotablePhrase),
-            "minecraft:greedy_string" => ParserProps::String(StringKind::GreedyPhrase),
-            "minecraft:entity" => {
+            names::command_argument_type::WORD => ParserProps::String(StringKind::SingleWord),
+            names::command_argument_type::QUOTED_STRING => {
+                ParserProps::String(StringKind::QuotablePhrase)
+            }
+            names::command_argument_type::GREEDY_STRING => {
+                ParserProps::String(StringKind::GreedyPhrase)
+            }
+            names::command_argument_type::ENTITY => {
                 let f = r.u8()?;
                 ParserProps::Entity {
                     single: f & 1 != 0,
                     players_only: f & 2 != 0,
                 }
             }
-            "minecraft:score_holder" => ParserProps::ScoreHolder {
+            names::command_argument_type::SCORE_HOLDER => ParserProps::ScoreHolder {
                 multiple: r.u8()? & 1 != 0,
             },
-            "minecraft:time" => {
+            names::command_argument_type::TIME => {
                 let f = r.u8()?;
                 let min = if f & 1 != 0 { r.i32()? } else { i32::MIN };
                 if f & 2 != 0 {
@@ -200,23 +205,29 @@ impl Decode for Parser {
                 }
                 ParserProps::Time { min }
             }
-            "minecraft:vec2" | "minecraft:vec3" => ParserProps::Vec {
-                center: r.u8()? != 0,
-            },
-            "minecraft:resource_or_tag" | "minecraft:resource" | "minecraft:resource_selector" => {
+            names::command_argument_type::VEC2 | names::command_argument_type::VEC3 => {
+                ParserProps::Vec {
+                    center: r.u8()? != 0,
+                }
+            }
+            names::command_argument_type::RESOURCE_OR_TAG
+            | names::command_argument_type::RESOURCE
+            | names::command_argument_type::RESOURCE_SELECTOR => {
                 ParserProps::Registry(Identifier::decode(r)?)
             }
-            "minecraft:loot_table"
-            | "minecraft:loot_predicate"
-            | "minecraft:loot_modifier"
-            | "minecraft:slot_source"
-            | "minecraft:context_float_provider"
-            | "minecraft:context_int_provider" => ParserProps::Context(
+            names::registry::LOOT_TABLE
+            | names::command_argument_type::LOOT_PREDICATE
+            | names::command_argument_type::LOOT_MODIFIER
+            | names::registry::SLOT_SOURCE
+            | names::registry::CONTEXT_FLOAT_PROVIDER
+            | names::registry::CONTEXT_INT_PROVIDER => ParserProps::Context(
                 registry_name(&CONTEXT_KEY_SET, r.varint()?)
                     .ok_or(Error::Invalid("unknown context key set"))?,
             ),
             // A pattern and an optional error component: never sent by this server.
-            "minecraft:pattern" => return Err(Error::Invalid("pattern argument")),
+            names::command_argument_type::PATTERN => {
+                return Err(Error::Invalid("pattern argument"));
+            }
             _ => ParserProps::None,
         };
         Ok(Self { name, props })
@@ -258,7 +269,7 @@ impl Suggestions {
         Self::Type(
             COMMAND_SUGGESTION_TYPE
                 .name(id)
-                .unwrap_or("minecraft:ask_server"),
+                .unwrap_or(names::command_suggestion_type::ASK_SERVER),
         )
     }
 }
@@ -268,7 +279,7 @@ impl Suggestions {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Type(name) => name,
-            Self::Literal(_) => "minecraft:literal",
+            Self::Literal(_) => names::command_suggestion_type::LITERAL,
         }
     }
 }
@@ -292,7 +303,7 @@ impl Decode for Suggestions {
     fn decode(r: &mut Reader<'_>) -> Result<Self> {
         let name = registry_name(&COMMAND_SUGGESTION_TYPE, r.varint()?)
             .ok_or(Error::Invalid("unknown suggestion type"))?;
-        if name != "minecraft:literal" {
+        if name != names::command_suggestion_type::LITERAL {
             return Ok(Self::Type(name));
         }
         let n = r.len_prefix("literal suggestions", 1 << 16, 1)?;

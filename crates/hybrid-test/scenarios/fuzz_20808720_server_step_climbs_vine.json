@@ -1,0 +1,276 @@
+{
+  "description": "Random parity scenario (#132), seed 20808720: a knocked-back player whose server-side step ends in a vine against a wall climbs (onClimbable after the move), so it no longer pushes the spider.",
+  "tier": "fast",
+  "time": 13000,
+  "difficulty": "easy",
+  "region": [
+    [
+      0,
+      -62,
+      0
+    ],
+    [
+      15,
+      -36,
+      15
+    ]
+  ],
+  "ticks": 91,
+  "setup": [
+    {
+      "op": "set",
+      "pos": [
+        8,
+        -59,
+        10
+      ],
+      "block": "minecraft:cobblestone"
+    },
+    {
+      "op": "set",
+      "pos": [
+        8,
+        -60,
+        9
+      ],
+      "block": "minecraft:vine[north=true]"
+    },
+    {
+      "op": "place",
+      "pos": [
+        8,
+        -61,
+        5
+      ],
+      "block": "minecraft:water"
+    }
+  ],
+  "entities": [
+    {
+      "name": "p",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        11.5,
+        -58.0,
+        10.5
+      ],
+      "rot": [
+        315.0,
+        0.0
+      ],
+      "inventory": [
+        [
+          0,
+          "minecraft:bone_meal",
+          8
+        ],
+        [
+          1,
+          "minecraft:iron_pickaxe",
+          1
+        ],
+        [
+          2,
+          "minecraft:shears",
+          1
+        ],
+        [
+          3,
+          "minecraft:iron_pickaxe",
+          1
+        ],
+        [
+          4,
+          "minecraft:diamond_shovel",
+          1
+        ],
+        [
+          5,
+          "minecraft:wheat",
+          8
+        ],
+        [
+          20,
+          "minecraft:bone_meal",
+          8
+        ],
+        [
+          35,
+          "minecraft:stone_pickaxe",
+          1
+        ]
+      ]
+    },
+    {
+      "name": "m1",
+      "type": "minecraft:spider",
+      "pos": [
+        8.5,
+        -60,
+        6.5
+      ],
+      "rot": [
+        180.0,
+        0.0
+      ],
+      "seed": 55729,
+      "finalize": false
+    }
+  ],
+  "actions": [
+    {
+      "tick": 27,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "402bdd69bc6fd5d0c04db596c82e019b4020229643902a3000",
+      "what": "MovePlayerPos { x: 13.932447327281722, y: -59.418664, z: 8.067552672718278, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    },
+    {
+      "tick": 31,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "402d14c42b8bcb44c04d9f228300ffac401dd677a8e8697800",
+      "what": "MovePlayerPos { x: 14.540559159102152, y: -59.243240714538246, z: 7.459440840897848, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    },
+    {
+      "tick": 32,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "402d629ac752c8a1c04db2a23b295308401d3aca715a6ebe00",
+      "what": "MovePlayerPos { x: 14.69258711705726, y: -59.39557590024748, z: 7.3074128829427405, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    },
+    {
+      "tick": 33,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "402db0716319c5fec04dcfc720953f25401c9f1d39cc740400",
+      "what": "MovePlayerPos { x: 14.844615075012367, y: -59.62326438224253, z: 7.155384924987633, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    },
+    {
+      "tick": 34,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "402dfe47fee0c35bc04df65fd115556f401c0370023e794a00",
+      "what": "MovePlayerPos { x: 14.996643032967475, y: -59.92479909459768, z: 7.003356967032525, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    },
+    {
+      "tick": 35,
+      "op": "packet",
+      "entity": "p",
+      "packet": "player_input",
+      "data": "00",
+      "what": "PlayerInput(Input { forward: false, backward: false, left: false, right: false, jump: false, shift: false, sprint: false })"
+    },
+    {
+      "tick": 51,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "4025140003795e34c04e000000000000401b9676c1c17cfb01",
+      "what": "MovePlayerPos { x: 10.53906260353606, y: -60.0, z: 6.89693739646395, flags: MoveFlags { on_ground: true, horizontal_collision: false } }"
+    },
+    {
+      "tick": 54,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "402365eb88981687c04e000000000000401b9676c1c17cfb01",
+      "what": "MovePlayerPos { x: 9.699062603536062, y: -60.0, z: 6.89693739646395, flags: MoveFlags { on_ground: true, horizontal_collision: false } }"
+    },
+    {
+      "tick": 55,
+      "op": "packet",
+      "entity": "p",
+      "packet": "player_command",
+      "data": "000200",
+      "what": "PlayerCommand { entity_id: 0, action: StopSprinting, data: 0 }",
+      "target": "p"
+    },
+    {
+      "tick": 55,
+      "op": "packet",
+      "entity": "p",
+      "packet": "player_input",
+      "data": "00",
+      "what": "PlayerInput(Input { forward: false, backward: false, left: false, right: false, jump: false, shift: false, sprint: false })"
+    },
+    {
+      "tick": 72,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "40232c93110b366dc04db596c82e019b401e20e8e352f00c00",
+      "what": "MovePlayerPos { x: 9.587059528940893, y: -59.418664, z: 7.5321383971568245, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    },
+    {
+      "tick": 75,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "4022f33a997e5653c04d957a5c4cab72402055ad8272318e00",
+      "what": "MovePlayerPos { x: 9.475056454345724, y: -59.167796647488004, z: 8.167339397849698, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    },
+    {
+      "tick": 76,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "4022e01d1c4f60f5c04d9f228300ffac4020c215dd5fc4bb00",
+      "what": "MovePlayerPos { x: 9.437722096147334, y: -59.243240714538246, z: 8.379073064747322, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    },
+    {
+      "tick": 77,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "4022ccff9f206b97c04db2a23b29530840212e7e384d57e800",
+      "what": "MovePlayerPos { x: 9.400387737948945, y: -59.39557590024748, z: 8.590806731644946, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    },
+    {
+      "tick": 78,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "4022b9e221f17639c04dcfc720953f2540219ae6933aeb1500",
+      "what": "MovePlayerPos { x: 9.363053379750555, y: -59.62326438224253, z: 8.80254039854257, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    },
+    {
+      "tick": 79,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "4022a6c4a4c280dbc04df65fd115556f4022074eee287e4200",
+      "what": "MovePlayerPos { x: 9.325719021552166, y: -59.92479909459768, z: 9.014274065440194, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    },
+    {
+      "tick": 80,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "402293a727938b7dc04e000000000000402273b74916116f01",
+      "what": "MovePlayerPos { x: 9.288384663353776, y: -60.0, z: 9.226007732337818, flags: MoveFlags { on_ground: true, horizontal_collision: false } }"
+    },
+    {
+      "tick": 85,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "40223413b5a8c0a7c04d957a5c4cab7240234c87fef137c902",
+      "what": "MovePlayerPos { x: 9.101712872361828, y: -59.167796647488004, z: 9.649475066133066, flags: MoveFlags { on_ground: false, horizontal_collision: true } }"
+    },
+    {
+      "tick": 86,
+      "op": "packet",
+      "entity": "p",
+      "packet": "player_input",
+      "data": "00",
+      "what": "PlayerInput(Input { forward: false, backward: false, left: false, right: false, jump: false, shift: false, sprint: false })"
+    }
+  ]
+}

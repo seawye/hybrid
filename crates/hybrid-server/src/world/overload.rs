@@ -10,6 +10,7 @@
 //! tick.
 
 use hybrid_config::OverloadRules;
+use hybrid_platform::limits::HeldMemory;
 
 /// One level of the regulator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -240,8 +241,9 @@ impl Regulator {
 
 /// The view distance under memory pressure (`performance.overload.memory-percent`): while
 /// the memory the server holds ([`crate::budget::held_memory`]: with a cgroup limit the cgroup's
-/// memory without file pages, else the process's) stays above that share
-/// of the memory limit for [`PRESSURE_SAMPLES`] seconds, the view distance goes down one chunk,
+/// memory without the file pages it can drop, else the process's) stays above that share
+/// of the memory limit for [`PRESSURE_SAMPLES`] seconds (the program's code the limit counts
+/// only as far as it does not fit into half the room between the share and the limit), the view distance goes down one chunk,
 /// at most one chunk per [`DOWN_GAP_SECS`] (per `step-seconds` while the memory is above the
 /// middle between the share and the limit), to `min-view-distance`. A chunk comes back only
 /// after the memory stayed below the share minus [`CALM_MARGIN`] (the tiny memory tier: 5) for
@@ -309,7 +311,7 @@ impl MemoryRelief {
 
     /// Takes one tick: `Some` with the view distance to use when it changes. `view_distance`
     /// is the world's own, `limit` the memory limit in bytes, `occupied` whether players are in
-    /// the world, `rss` reads the memory the server holds.
+    /// the world, `held` reads the memory the server holds.
     pub(crate) fn update(
         &mut self,
         tick: u64,
@@ -317,7 +319,7 @@ impl MemoryRelief {
         limit: Option<u64>,
         view_distance: u8,
         occupied: bool,
-        rss: impl FnOnce() -> Option<u64>,
+        held: impl FnOnce() -> Option<HeldMemory>,
     ) -> Option<u8> {
         self.since_change = self.since_change.saturating_add(1);
         let (Some(percent), Some(limit)) = (rules.memory_percent.get(), limit) else {
@@ -332,8 +334,13 @@ impl MemoryRelief {
         if !tick.is_multiple_of(20) {
             return None;
         }
-        let rss = rss()?;
+        let held = held()?;
         let high = limit / 100 * u64::from(percent);
+        // The code in use has to stay in memory next to the server's own, but the room above
+        // the share is there for it: it counts only beyond half that room (like the server's
+        // own memory, the whole of it past the middle between the share and the limit).
+        let room = limit.saturating_sub(high) / 2;
+        let rss = held.own.max((held.own + held.mapped).saturating_sub(room));
         let margin = self.calm_margin.unwrap_or(CALM_MARGIN);
         let low = limit / 100 * u64::from(percent.saturating_sub(margin));
         self.above = if rss > high { self.above + 1 } else { 0 };
@@ -466,7 +473,12 @@ mod tests {
         let rules = WorldRules::for_profile(Profile::Balanced).overload;
         let min = rules.min_view_distance;
         let limit = Some(128 << 20);
-        let free = || Some(16 << 20);
+        let free = || {
+            Some(HeldMemory {
+                own: 16 << 20,
+                mapped: 0,
+            })
+        };
         let mut normal = MemoryRelief::default();
         let mut low = MemoryRelief::default();
         low.configure(true, CALM_MARGIN);
@@ -484,6 +496,31 @@ mod tests {
             }
         }
         assert_eq!(distance, 10);
+    }
+
+    /// The program's code the cgroup counts takes the room above the share first: 11 MiB of it
+    /// next to 98 MiB of the server's own under 128 MiB still gives chunks back, 28 MiB (code
+    /// that no longer fits beside it) takes them.
+    #[test]
+    fn memory_relief_counts_program_code_beyond_its_room() {
+        let rules = WorldRules::for_profile(Profile::Balanced).overload;
+        let mib = 1u64 << 20;
+        let limit = Some(128 * mib);
+        let run = |mapped: u64| {
+            let mut relief = MemoryRelief::default();
+            relief.configure(false, 5);
+            let mut distances = Vec::new();
+            for tick in 1..20 * 60 * 12 {
+                let own = if tick < 20 * 120 { 112 * mib } else { 98 * mib };
+                let held = || Some(HeldMemory { own, mapped });
+                if let Some(d) = relief.update(tick, &rules, limit, 10, true, held) {
+                    distances.push(d);
+                }
+            }
+            distances
+        };
+        assert_eq!(run(11 * mib), [9, 10]);
+        assert_eq!(run(28 * mib).last(), Some(&rules.min_view_distance));
     }
 
     /// Memory that grows with the view and swings like a collector (a dip after each change
@@ -511,7 +548,13 @@ mod tests {
             let dip = if since_change < 30 * 20 { 20 * mib } else { 0 };
             let rss = (60 * mib + d * d * 4 * mib / 5 + saw).saturating_sub(6 * mib + dip);
             since_change += 1;
-            if let Some(d) = relief.update(tick, &rules, Some(limit), 10, true, || Some(rss)) {
+            let held = || {
+                Some(HeldMemory {
+                    own: rss,
+                    mapped: 0,
+                })
+            };
+            if let Some(d) = relief.update(tick, &rules, Some(limit), 10, true, held) {
                 changes.push((second, d));
                 distance = d;
                 since_change = 0;
@@ -538,7 +581,9 @@ mod tests {
     /// ticks, and back down with hysteresis.
     #[test]
     fn steps_up_under_overload_and_back_with_hysteresis() {
-        let rules = WorldRules::for_profile(Profile::Performance).overload;
+        let mut rules = WorldRules::for_profile(Profile::Performance).overload;
+        // No profile lowers the simulation distance; an operator may.
+        rules.min_simulation_distance = hybrid_config::DisabledOr::Value(5);
         let mut r = Regulator::default();
         let paths = Limited {
             paths: true,

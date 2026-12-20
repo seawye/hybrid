@@ -32,10 +32,13 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use hybrid_platform as platform;
+use hybrid_platform::limits::HeldMemory;
 use hybrid_platform::thread::ThreadClass;
 
 /// Below this many cores, background work runs only in the tick's spare time.
 const SCARCE_CORES: f64 = 2.0;
+/// [`Budget::auto_compression_level`] on weak hardware.
+const CHEAP_COMPRESSION_LEVEL: i32 = 2;
 /// The accounting period of the CPU quota (the kernel's default `cpu.max` period).
 const PERIOD: Duration = Duration::from_millis(100);
 /// What the allocator holds, in bytes; `None` where it does not tell (`hybrid memory`).
@@ -288,6 +291,10 @@ pub struct Budget {
     idle_wakers: Mutex<Vec<Box<dyn Fn() + Send + Sync>>>,
     /// Idle releases keep what is slow to build or read again ([`Budget::keep_rebuildable`]).
     keep_rebuildable: AtomicBool,
+    /// Idle releases keep the program's pages ([`Budget::keep_program`]).
+    keep_program: AtomicBool,
+    /// [`Budget::cheap_compression`].
+    cheap_compression: AtomicBool,
     /// `performance.memory.huge-pages`.
     huge_pages: huge_pages::HugePageState,
 }
@@ -337,6 +344,8 @@ impl Budget {
             release_round: AtomicU64::new(0),
             idle_wakers: Mutex::new(Vec::new()),
             keep_rebuildable: AtomicBool::new(false),
+            keep_program: AtomicBool::new(false),
+            cheap_compression: AtomicBool::new(false),
             huge_pages: huge_pages::HugePageState::default(),
         }
     }
@@ -357,6 +366,36 @@ impl Budget {
     /// Whether [`Budget::keep_rebuildable`] is on.
     pub fn keeps_rebuildable(&self) -> bool {
         self.keep_rebuildable.load(Ordering::Relaxed)
+    }
+
+    /// Weak hardware with `network.compression-level = "auto"`: packets get the cheaper
+    /// level 2 instead of 4; a slow link still gets its slower levels, as far as this CPU
+    /// compresses well ahead of the link.
+    pub fn use_cheap_compression(&self) {
+        self.cheap_compression.store(true, Ordering::Relaxed);
+    }
+
+    /// The level `network.compression-level = "auto"` starts from: 2 with
+    /// [`Budget::use_cheap_compression`], else `default`.
+    pub fn auto_compression_level(&self, default: i32) -> i32 {
+        if self.cheap_compression.load(Ordering::Relaxed) {
+            CHEAP_COMPRESSION_LEVEL
+        } else {
+            default
+        }
+    }
+
+    /// A small memory tier in a cgroup that counts the program's pages: the releases of an
+    /// empty server keep the program's pages. Paged out, the ticks of the empty server read
+    /// most of them back at once, and they count against the server's own small limit from
+    /// then on (where they counted elsewhere or not at all before).
+    pub fn keep_program(&self) {
+        self.keep_program.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether [`Budget::release_idle_memory`] drops the program's pages.
+    fn pages_out_program(&self) -> bool {
+        !self.keeps_rebuildable() && !self.keep_program.load(Ordering::Relaxed)
     }
 
     /// The limits.
@@ -484,10 +523,11 @@ impl Budget {
 
     /// [`Budget::release_memory`] for a server nobody plays on: the program's own code and
     /// constant tables leave memory as well. The system reads them from the program file
-    /// again when they are used, so this is not for a busy server.
+    /// again when they are used, so this is not for a busy server. Not with
+    /// [`Budget::keep_rebuildable`] or [`Budget::keep_program`].
     pub fn release_idle_memory(&self) {
         self.release_memory();
-        if !self.keeps_rebuildable() {
+        if self.pages_out_program() {
             platform::limits::page_out_program();
         }
     }
@@ -628,19 +668,20 @@ impl Budget {
     }
 }
 
-/// The memory the server holds itself in bytes as its memory limit counts it: with a cgroup
-/// memory limit what the cgroup holds besides droppable file pages, on WebAssembly the live
-/// heap (the budget there is the linear memory's maximum less the code, data and thread
-/// stacks), else the process's own resident memory without file pages. Linux reports the
-/// process's counters per CPU and approximately (on hosts with many CPUs tens of MiB too
-/// high), the cgroup's exactly.
-pub(crate) fn held_memory() -> Option<u64> {
-    platform::limits::limited_memory()
-        .or_else(hybrid_platform::embed::allocated_memory)
-        .or_else(|| {
+/// The memory the server holds itself as its memory limit counts it: with a cgroup memory
+/// limit what the cgroup holds besides droppable file pages, on WebAssembly the live heap (the
+/// budget there is the linear memory's maximum less the code, data and thread stacks), else
+/// the process's own resident memory without file pages. Linux reports the process's counters
+/// per CPU and approximately (on hosts with many CPUs tens of MiB too high), the cgroup's
+/// exactly.
+pub(crate) fn held_memory() -> Option<HeldMemory> {
+    platform::limits::limited_memory().or_else(|| {
+        let own = hybrid_platform::embed::allocated_memory().or_else(|| {
             let process = hybrid_platform::limits::process();
             process.owned.or(process.rss)
-        })
+        })?;
+        Some(HeldMemory { own, mapped: 0 })
+    })
 }
 
 /// Lowers the calling thread's scheduling priority (raising the nice value needs no rights).
@@ -784,5 +825,20 @@ mod tests {
             ..alone
         };
         assert!(!fractional.shares_cpus());
+    }
+
+    /// Without a limit and under a generous one the empty server pages out its program (about
+    /// 30 MiB of code); only a small tier in a cgroup keeps it.
+    #[test]
+    fn idle_release_pages_out_the_program_unless_kept() {
+        for memory in [None, Some(1 << 30)] {
+            assert!(Budget::new(limits(8.0, memory), 0, false).pages_out_program());
+        }
+        let small = Budget::new(limits(8.0, Some(128 << 20)), 0, false);
+        small.keep_program();
+        assert!(!small.pages_out_program());
+        let slow = Budget::new(limits(8.0, None), 0, false);
+        slow.keep_rebuildable();
+        assert!(!slow.pages_out_program());
     }
 }

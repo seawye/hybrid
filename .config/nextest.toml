@@ -14,6 +14,13 @@ retries = 0
 slow-timeout = { period = "60s", terminate-after = 5 }
 failure-output = "immediate-final"
 
+# The bundled plugins build from their own repositories against a pinned Hybrid revision: on
+# a cold cache that compiles a second copy of the engine crates (over 12 minutes on a loaded box,
+# a second when warm), so these tests get more time than the rest.
+[[profile.ci.overrides]]
+filter = 'package(hybrid-plugin-host) & binary(examples)'
+slow-timeout = { period = "60s", terminate-after = 20 }
+
 [profile.ci.junit]
 path = "junit.xml"
 

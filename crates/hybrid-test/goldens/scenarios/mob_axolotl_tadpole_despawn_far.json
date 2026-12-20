@@ -1,0 +1,17 @@
+{"format":1,
+"region":[[-8,-61,-8],[7,-55,7]],
+"palette":[
+"minecraft:grass_block[snowy=false]",
+"minecraft:air"],
+"frames":[
+{"tick":0,"blocks":[256,0,1536,1],"block_ticks":[],"fluid_ticks":[],"entities":[["minecraft:player",4602678819172646912,-4589730970243956736,4602678819172646912,0,0,0,{"name":"steve","inv":[],"food":[20,1084227584],"rot":[0,0,0],"hp":1101004800}]],"scores":[],"level_rng":25214903917},
+{"tick":1,"changes":[],"block_ticks":[],"fluid_ticks":[],"entities":[["minecraft:player",4602678819172646912,-4589730970243956736,4602678819172646912,0,0,0,{"name":"steve","inv":[],"food":[20,1084227584],"rot":[0,0,0],"hp":1101004800}]],"scores":[],"level_rng":90851057467258},
+{"tick":2,"changes":[],"block_ticks":[],"fluid_ticks":[],"entities":[["minecraft:player",4602678819172646912,-4589730970243956736,4602678819172646912,0,0,0,{"name":"steve","inv":[],"food":[20,1084227584],"rot":[0,0,0],"hp":1101004800}]],"scores":["score c axolotl 3","score c tadpole 2"],"level_rng":66984350957019},
+{"tick":3,"changes":[],"block_ticks":[],"fluid_ticks":[],"entities":[["minecraft:player",4602678819172646912,-4589730970243956736,4602678819172646912,0,0,0,{"name":"steve","inv":[],"food":[20,1084227584],"rot":[0,0,0],"hp":1101004800}]],"scores":["score c axolotl 3","score c tadpole 2"],"level_rng":239873751322464},
+{"tick":4,"changes":[],"block_ticks":[],"fluid_ticks":[],"entities":[["minecraft:player",4602678819172646912,-4589730970243956736,4602678819172646912,0,0,0,{"name":"steve","inv":[],"food":[20,1084227584],"rot":[0,0,0],"hp":1101004800}]],"scores":["score c axolotl 3","score c tadpole 2"],"level_rng":18179339307801},
+{"tick":5,"changes":[],"block_ticks":[],"fluid_ticks":[],"entities":[["minecraft:player",4602678819172646912,-4589730970243956736,4602678819172646912,0,0,0,{"name":"steve","inv":[],"food":[20,1084227584],"rot":[0,0,0],"hp":1101004800}]],"scores":["score c axolotl 3","score c tadpole 2"],"level_rng":39714890604118},
+{"tick":6,"changes":[],"block_ticks":[],"fluid_ticks":[],"entities":[["minecraft:player",4602678819172646912,-4589730970243956736,4602678819172646912,0,0,0,{"name":"steve","inv":[],"food":[20,1084227584],"rot":[0,0,0],"hp":1101004800}]],"scores":["score c axolotl 3","score c tadpole 2"],"level_rng":232491470769575},
+{"tick":7,"changes":[],"block_ticks":[],"fluid_ticks":[],"entities":[["minecraft:player",4602678819172646912,-4589730970243956736,4602678819172646912,0,0,0,{"name":"steve","inv":[],"food":[20,1084227584],"rot":[0,0,0],"hp":1101004800}]],"scores":["score c axolotl 3","score c tadpole 2"],"level_rng":271555656178140},
+{"tick":8,"changes":[],"block_ticks":[],"fluid_ticks":[],"entities":[["minecraft:player",4602678819172646912,-4589730970243956736,4602678819172646912,0,0,0,{"name":"steve","inv":[],"food":[20,1084227584],"rot":[0,0,0],"hp":1101004800}]],"scores":["score c axolotl 3","score c tadpole 2"],"level_rng":245793615796485},
+{"tick":9,"changes":[],"block_ticks":[],"fluid_ticks":[],"entities":[["minecraft:player",4602678819172646912,-4589730970243956736,4602678819172646912,0,0,0,{"name":"steve","inv":[],"food":[20,1084227584],"rot":[0,0,0],"hp":1101004800}]],"scores":["score c axolotl 3","score c tadpole 2"],"level_rng":181825195283314},
+{"tick":10,"changes":[],"block_ticks":[],"fluid_ticks":[],"entities":[["minecraft:player",4602678819172646912,-4589730970243956736,4602678819172646912,0,0,0,{"name":"steve","inv":[],"food":[20,1084227584],"rot":[0,0,0],"hp":1101004800}]],"scores":["score c axolotl 3","score c tadpole 2"],"level_rng":263036467393715}]}

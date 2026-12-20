@@ -70,15 +70,15 @@ fn use_item_on(
     if !level.settings.tnt_explodes {
         // `sendOverlayMessage(block.minecraft.tnt.disabled)`.
         if let Some(p) = level.entities.player(ctx.player) {
-            p.connection
-                .sink
-                .send(&hybrid_protocol::packets::play::clientbound::SystemChat {
+            p.connection.sink.send(
+                &hybrid_protocol::packets::play::clientbound::SystemChat {
                     content: hybrid_protocol::text::Component::translatable(
                         "block.minecraft.tnt.disabled",
                         Vec::new(),
                     ),
                     overlay: true,
-                });
+                },
+            );
         }
         return ItemInteraction::Done(Interaction::Pass);
     }
@@ -88,7 +88,8 @@ fn use_item_on(
         level.set_block(pos, BlockState::AIR, crate::update::ALL_IMMEDIATE);
         // 26.4: the item's own use sound after the block is gone.
         if id == items::FLINT_AND_STEEL {
-            let pitch = hybrid_base::random::RandomSource::next_float(level.random()) * 0.4 + 0.8;
+            let pitch =
+                hybrid_base::random::RandomSource::next_float(level.random()) * 0.4 + 0.8;
             let sound = super::sound_id("item.flintandsteel.use");
             level.play_block_sound(None, pos, sound, crate::output::SOUND_PLAYERS, 1.0, pitch);
         } else {

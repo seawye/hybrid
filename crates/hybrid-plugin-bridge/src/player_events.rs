@@ -1,6 +1,7 @@
 //! The plugins' say on player events the server decides: join and leave messages, kicks,
 //! game mode changes and logins.
 
+use hybrid_data::names;
 use hybrid_plugin_host::{NewText, PluginHost, Text};
 use hybrid_protocol::text::Component;
 
@@ -65,7 +66,7 @@ pub fn player_kick(
         kind: hybrid_abi::events::event::PLAYER_KICK,
         world,
         entity: player,
-        entity_type: "minecraft:player",
+        entity_type: names::entity_type::PLAYER,
         text: &text,
         ..hybrid_plugin_host::GameEvent::default()
     };

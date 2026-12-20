@@ -554,7 +554,8 @@ interface! {
         /// `WORLD_LOAD`); until then it is not usable.
         fn create(plugin: PluginId, spec: In<WorldCreate>) -> WorldHandle [global];
         /// `create` that opens the world before it returns: an exclusive context can use it at
-        /// once. Its `WORLD_LOAD` follows in the next global phase.
+        /// once. Its `WORLD_LOAD` follows in the next global phase. Elsewhere (a world's
+        /// callback) it is `create`.
         fn open(ctx: Ctx, spec: In<WorldCreate>) -> WorldHandle [host];
         /// Unloads an extra world in the next global phase, its chunks saved when `save` is
         /// non-zero. [`status::DENIED`] for the default world's dimensions,

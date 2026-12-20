@@ -15,6 +15,7 @@ use hybrid_base::{BlockPos, SectionPos, Vec3};
 use hybrid_data::block::BlockState;
 use hybrid_data::block::property::{AGE, OPEN};
 use hybrid_data::item::ids as items;
+use hybrid_data::names;
 use hybrid_protocol::packets::play::clientbound::SoundSource;
 use hybrid_world::entity::EntityId;
 
@@ -877,19 +878,12 @@ fn remember_door(t: &mut Tick<'_, '_>, pos: BlockPos) {
     brain(t).set(M::DoorsToClose, MemValue::GlobalPositions(doors));
 }
 
-/// The path's previous and next node (`getPreviousNode`, `getNextNode`), if it is running.
-fn path_nodes(t: &Tick<'_, '_>, id: EntityId) -> Option<(Option<BlockPos>, BlockPos)> {
-    let path = t.ents.mob(id)?.nav.path.as_ref()?;
-    if path.is_done() {
-        return None;
+fn path_nodes(t: &Tick<'_, '_>, id: EntityId) -> Option<(BlockPos, BlockPos)> {
+    let mob = t.ents.mob(id)?;
+    match mob.brain.as_deref()?.get(M::Path)? {
+        MemValue::ReplacedPath(nodes) => *nodes,
+        _ => mob.nav.path.as_ref()?.previous_and_next(),
     }
-    let next = path.nodes.get(path.next)?.pos();
-    let prev = path
-        .next
-        .checked_sub(1)
-        .and_then(|i| path.nodes.get(i))
-        .map(crate::mob::path::PathNode::pos);
-    Some((prev, next))
 }
 
 /// `InteractWithDoor.closeDoorsThatIHaveOpenedOrPassedThrough`.
@@ -928,17 +922,7 @@ fn others_coming_through(t: &Tick<'_, '_>, door: BlockPos) -> bool {
         .iter()
         .filter(|&&id| kind_of(t, id) == Some(me))
         .filter(|&&id| bh::entity_pos(t, id).is_some_and(|p| closer_to_center(door, p, 2.0)))
-        .any(|&id| {
-            let has_path = t
-                .ents
-                .mob(id)
-                .and_then(|m| m.brain.as_deref())
-                .is_some_and(|b| b.has(M::Path));
-            has_path
-                && path_nodes(t, id).is_some_and(|(prev, next)| {
-                    prev.is_some() && (prev == Some(door) || next == door)
-                })
-        })
+        .any(|&id| path_nodes(t, id).is_some_and(|(prev, next)| prev == door || next == door))
 }
 
 fn villager_brain_has(t: &Tick<'_, '_>, id: EntityId, m: M) -> bool {
@@ -998,18 +982,22 @@ fn no_blocks_above(t: &Tick<'_, '_>, pos: BlockPos) -> bool {
         ) <= t.pos().y
 }
 
-/// `BehaviorUtils.targetIsValid(brain, memory, VILLAGER)`.
-fn target_is_villager(t: &Tick<'_, '_>, memory: M) -> Option<EntityId> {
+/// `BehaviorUtils.targetIsValid(brain, memory, VILLAGER)`: a living villager the brain still
+/// sees (`entityIsVisible`).
+fn target_is_villager(t: &mut Tick<'_, '_>, memory: M) -> Option<EntityId> {
     let id = brain_ref(t).entity(memory)?;
-    (is_villager(t, id) && bh::is_alive(t, id)).then_some(id)
+    (is_villager(t, id)
+        && bh::is_alive(t, id)
+        && crate::mob::brain::sensing::entity_is_visible(t, id))
+    .then_some(id)
 }
 
 /// `CropBlock.getMaxAge` of a crop block.
 fn crop_max_age(state: BlockState) -> Option<i32> {
     match state.block().name() {
-        "minecraft:wheat" | "minecraft:carrots" | "minecraft:potatoes" => Some(7),
-        "minecraft:beetroots" => Some(3),
-        "minecraft:torchflower_crop" => Some(2),
+        names::block::WHEAT | names::block::CARROTS | names::block::POTATOES => Some(7),
+        names::block::BEETROOTS => Some(3),
+        names::block::TORCHFLOWER_CROP => Some(2),
         _ => None,
     }
 }
@@ -1023,18 +1011,18 @@ fn crop_growing(state: BlockState) -> bool {
 }
 
 fn is_farmland(state: BlockState) -> bool {
-    state.block().name() == "minecraft:farmland"
+    state.block().name() == names::block::FARMLAND
 }
 
 /// The crop block a plantable seed places.
 fn seed_block(item: u16) -> Option<&'static str> {
     Some(match item {
-        i if i == items::WHEAT_SEEDS.0 => "minecraft:wheat",
-        i if i == items::POTATO.0 => "minecraft:potatoes",
-        i if i == items::CARROT.0 => "minecraft:carrots",
-        i if i == items::BEETROOT_SEEDS.0 => "minecraft:beetroots",
-        i if i == items::TORCHFLOWER_SEEDS.0 => "minecraft:torchflower_crop",
-        i if i == items::PITCHER_POD.0 => "minecraft:pitcher_crop",
+        i if i == items::WHEAT_SEEDS.0 => names::item::WHEAT,
+        i if i == items::POTATO.0 => names::block::POTATOES,
+        i if i == items::CARROT.0 => names::block::CARROTS,
+        i if i == items::BEETROOT_SEEDS.0 => names::block::BEETROOTS,
+        i if i == items::TORCHFLOWER_SEEDS.0 => names::block::TORCHFLOWER_CROP,
+        i if i == items::PITCHER_POD.0 => names::block::PITCHER_CROP,
         _ => return None,
     })
 }
@@ -1099,6 +1087,56 @@ mod tests {
         });
         level.set_game_time(20);
         assert!(level.entities.look_candidate(creeper).is_none());
+    }
+
+    #[test]
+    fn door_uses_the_remembered_nodes_until_the_move_sink_ticks() {
+        use crate::mob::brain::tests::{level_with, with_tick};
+        use crate::mob::brain::{Brain, WalkTarget};
+        use crate::mob::nav;
+        use hybrid_world::entity::EntityFlags;
+
+        let (mut level, id) = level_with(Kind::Villager, 1);
+        level
+            .entities
+            .store
+            .get_mut(id)
+            .expect("villager")
+            .set_flags(EntityFlags::ON_GROUND, true);
+        with_tick(&mut level, id, 100, |t| {
+            let spec = BrainSpec {
+                activities: vec![ActivitySpec::new(
+                    Activity::Core,
+                    0,
+                    vec![Spec::move_to_target_sink()],
+                )],
+                ..BrainSpec::default()
+            };
+            *brain(t) = Brain::new(spec, t.env.random);
+            let goal = BlockPos::new(5, -60, 0);
+            brain(t).set(
+                M::WalkTarget,
+                MemValue::Walk(WalkTarget::block(goal, SPEED, 0)),
+            );
+            assert!(bh::try_start(t, 0, 99));
+            t.nav().path.as_mut().expect("walking").next = 2;
+            let old = path_nodes(t, id).expect("started");
+            t.nav().has_delayed_recomputation = true;
+            nav::tick(t);
+            let new = t
+                .nav_ref()
+                .path
+                .as_ref()
+                .and_then(crate::mob::path::Path::previous_and_next)
+                .expect("recomputed");
+            assert_ne!(old, new);
+            let mut last = Some(new.1);
+            let mut cooldown = 7;
+            assert!(!door(t, &mut last, &mut cooldown));
+            assert_eq!(cooldown, 6);
+            bh::tick_or_stop(t, 0, 100);
+            assert_eq!(path_nodes(t, id), Some(new));
+        });
     }
 
     #[test]

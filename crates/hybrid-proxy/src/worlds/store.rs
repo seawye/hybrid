@@ -5,8 +5,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use hybrid_protocol::types::Uuid;
 use serde_json::{Value, json};
+use hybrid_protocol::types::Uuid;
 
 /// A player invited to a world: by name, with the UUID once known.
 #[derive(Debug, Clone, PartialEq, Eq)]

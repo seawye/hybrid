@@ -1,0 +1,9 @@
+# Measurement plugin for `cargo xtask loadtest --plugin tools/input-bench`.
+id = "input-bench"
+name = "Input bench"
+version = "0.1.0"
+authors = ["Hannes Thöne"]
+website = "https://hybrid.local"
+api = "1.0"
+library = "hybrid_input_bench"
+threading = "serialized"

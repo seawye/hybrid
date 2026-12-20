@@ -1,6 +1,7 @@
 //! The kinds of container menus (`MenuType`): their slots, titles and wire ids.
 
 use crate::recipe::CookingKind;
+use hybrid_data::names;
 
 pub use crate::state::menu::container::kind::MenuKind;
 
@@ -19,33 +20,33 @@ impl MenuKind {
     pub fn name(self) -> &'static str {
         match self {
             MenuKind::Generic { rows } => match rows {
-                1 => "minecraft:generic_9x1",
-                2 => "minecraft:generic_9x2",
-                3 => "minecraft:generic_9x3",
-                4 => "minecraft:generic_9x4",
-                5 => "minecraft:generic_9x5",
-                _ => "minecraft:generic_9x6",
+                1 => names::menu::GENERIC_9X1,
+                2 => names::menu::GENERIC_9X2,
+                3 => names::menu::GENERIC_9X3,
+                4 => names::menu::GENERIC_9X4,
+                5 => names::menu::GENERIC_9X5,
+                _ => names::menu::GENERIC_9X6,
             },
-            MenuKind::Jukebox => "minecraft:jukebox",
-            MenuKind::Dispenser => "minecraft:generic_3x3",
-            MenuKind::Hopper => "minecraft:hopper",
-            MenuKind::ShulkerBox => "minecraft:shulker_box",
-            MenuKind::Crafting => "minecraft:crafting",
-            MenuKind::Furnace(CookingKind::Blasting) => "minecraft:blast_furnace",
-            MenuKind::Furnace(CookingKind::Smoking) => "minecraft:smoker",
-            MenuKind::Furnace(_) => "minecraft:furnace",
-            MenuKind::Stonecutter => "minecraft:stonecutter",
-            MenuKind::Anvil => "minecraft:anvil",
-            MenuKind::Grindstone => "minecraft:grindstone",
-            MenuKind::Smithing => "minecraft:smithing",
-            MenuKind::BrewingStand => "minecraft:brewing_stand",
-            MenuKind::Enchantment => "minecraft:enchantment",
-            MenuKind::Loom => "minecraft:loom",
-            MenuKind::CartographyTable => "minecraft:cartography_table",
-            MenuKind::Crafter => "minecraft:crafter_3x3",
-            MenuKind::Lectern => "minecraft:lectern",
-            MenuKind::Beacon => "minecraft:beacon",
-            MenuKind::Merchant => "minecraft:merchant",
+            MenuKind::Jukebox => names::menu::JUKEBOX,
+            MenuKind::Dispenser => names::menu::GENERIC_3X3,
+            MenuKind::Hopper => names::menu::HOPPER,
+            MenuKind::ShulkerBox => names::menu::SHULKER_BOX,
+            MenuKind::Crafting => names::menu::CRAFTING,
+            MenuKind::Furnace(CookingKind::Blasting) => names::menu::BLAST_FURNACE,
+            MenuKind::Furnace(CookingKind::Smoking) => names::menu::SMOKER,
+            MenuKind::Furnace(_) => names::menu::FURNACE,
+            MenuKind::Stonecutter => names::menu::STONECUTTER,
+            MenuKind::Anvil => names::menu::ANVIL,
+            MenuKind::Grindstone => names::menu::GRINDSTONE,
+            MenuKind::Smithing => names::menu::SMITHING,
+            MenuKind::BrewingStand => names::menu::BREWING_STAND,
+            MenuKind::Enchantment => names::menu::ENCHANTMENT,
+            MenuKind::Loom => names::menu::LOOM,
+            MenuKind::CartographyTable => names::menu::CARTOGRAPHY_TABLE,
+            MenuKind::Crafter => names::menu::CRAFTER_3X3,
+            MenuKind::Lectern => names::menu::LECTERN,
+            MenuKind::Beacon => names::menu::BEACON,
+            MenuKind::Merchant => names::menu::MERCHANT,
             MenuKind::Mount { .. } => "minecraft:mount",
         }
     }

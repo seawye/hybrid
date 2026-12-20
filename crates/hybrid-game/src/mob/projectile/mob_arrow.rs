@@ -1,4 +1,5 @@
 //! Moved out of the parent module to keep it within the file size limit.
+use hybrid_data::names;
 /// The arrow a skeleton type shoots (`AbstractSkeleton.getArrow`): `Arrow.addEffect` puts the
 /// effect of strays, bogged and parched into a plain arrow's potion.
 pub(crate) fn mob_arrow(
@@ -7,7 +8,7 @@ pub(crate) fn mob_arrow(
     use crate::effect::potion::PotionContents;
     let mut item = crate::item::ItemStack::new(
         hybrid_data::registry::ITEM
-            .id("minecraft:arrow")
+            .id(names::item::ARROW)
             .unwrap_or(0),
         1,
     );

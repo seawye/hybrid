@@ -100,8 +100,10 @@ still fails as soon as an even newer release appears. The final switch removes t
 |---|---|
 | `cargo xtask version check` | Fails if a newer release than the pinned one exists (a warning for the release named in `data/vanilla/port.toml`). |
 | `cargo xtask version update <id>` | Preview (any release, pre-release or snapshot): data (into the cache), pins, generated code, built-in block tags, packet test vectors, version texts, goldens and a test run in the worktree `target/version/<id>/tree/`, and the change report `target/version/<id>/change-report.md` (protocol, packet fields, registries, blocks, items, entities, data pack, goldens, failing tests, affected code areas, hand work checklist). The pinned version stays. |
-| `cargo xtask version update <id> --final` | The switch itself (releases only): the same in this checkout, and removes `data/vanilla/port.toml` if it names `<id>`. |
+| `cargo xtask version update <id> --final` | The switch itself (releases only): the same in this checkout, and removes `data/vanilla/port.toml` if it names `<id>`. Fails while a test fails; with `--no-test` it still runs the version-dependent tests. |
+| `cargo xtask version guard (--since <rev> \| --all)` | The tests that depend on the pinned version, the data fixes and the data recorded from Vanilla (storage over Vanilla chunks, data fixes, multi-version layer, packet vectors and login, data, world generation and scenario goldens), for a change that touches them; nothing for any other change. The quick check runs it, so a switch whose test data still assumes the old version fails before it lands. |
 | `cargo xtask place-tags` | Rewrite the built-in block tag lists (block ids) of `crates/hybrid-game/src/block/place/tags.rs` from the pinned version. |
+| `cargo xtask keys` | Rewrite the plugin SDK's Vanilla names (`crates/hybrid-keys/names.txt`) from the pinned version; names it no longer has stay, marked removed. |
 | `cargo xtask vectors` | Record the packet test vectors again from the pinned Vanilla server. |
 
 Golden harness sources that do not compile against the new jar are left out (with what needs
@@ -473,17 +475,17 @@ Hybrid has its own [SemVer](https://semver.org) version (`version` of `[workspac
 in `Cargo.toml`) with the Minecraft version it targets attached as build metadata; the Minecraft
 version is the `id` pinned in `data/vanilla/version.toml` (`cargo xtask version update`), never
 written by hand. `hybrid --version` and the first log line show both and the commit, e.g.
-`Hybrid 0.1.0-beta.1 (Minecraft 26.4, 3bd22ae)`.
+`Hybrid 0.1.0-beta.1 (Minecraft 26.4.1, 3bd22ae)`.
 
 | What | Scheme | Example |
 |---|---|---|
-| Git tag, GitHub release | `v<version>+mc<minecraft>` | `v0.1.0-beta.1+mc26.4` |
-| Release archive | `hybrid-<version>-mc<minecraft>-<os>-<arch>.<tar.xz\|zip>` (`.tar.gz` up to 0.1.0-beta.11) | `hybrid-0.1.0-beta.1-mc26.4-windows-x86_64.zip` |
-| Bare server binary (without archive) | `hybrid-<version>-mc<minecraft>-<os>-<arch>[.exe]` | `hybrid-0.1.0-beta.1-mc26.4-linux-x86_64`, `hybrid-0.1.0-beta.1-mc26.4-windows-x86_64.exe` |
-| Bare plugin build (Linux, `hybrid-gnu`) | `hybrid-<version>-mc<minecraft>-linux-<arch>-gnu` | `hybrid-0.1.0-beta.1-mc26.4-linux-x86_64-gnu` |
-| Web bundle (server in a browser tab) and its manifest | `hybrid-<version>-mc<minecraft>-web.tar.gz`, `.json` | `hybrid-0.1.0-beta.1-mc26.4-web.tar.gz` |
-| Docker tag, immutable | `<version>-mc<minecraft>` | `0.1.0-beta.1-mc26.4` |
-| Docker tag, newest of a channel for a Minecraft version | `mc<minecraft>-<channel>`, stable: `mc<minecraft>` | `mc26.4-beta`, `mc26.4` |
+| Git tag, GitHub release | `v<version>+mc<minecraft>` | `v0.1.0-beta.1+mc26.4.1` |
+| Release archive | `hybrid-<version>-mc<minecraft>-<os>-<arch>.<tar.xz\|zip>` (`.tar.gz` up to 0.1.0-beta.11) | `hybrid-0.1.0-beta.1-mc26.4.1-windows-x86_64.zip` |
+| Bare server binary (without archive) | `hybrid-<version>-mc<minecraft>-<os>-<arch>[.exe]` | `hybrid-0.1.0-beta.1-mc26.4.1-linux-x86_64`, `hybrid-0.1.0-beta.1-mc26.4.1-windows-x86_64.exe` |
+| Bare plugin build (Linux, `hybrid-gnu`) | `hybrid-<version>-mc<minecraft>-linux-<arch>-gnu` | `hybrid-0.1.0-beta.1-mc26.4.1-linux-x86_64-gnu` |
+| Web bundle (server in a browser tab) and its manifest | `hybrid-<version>-mc<minecraft>-web.tar.gz`, `.json` | `hybrid-0.1.0-beta.1-mc26.4.1-web.tar.gz` |
+| Docker tag, immutable | `<version>-mc<minecraft>` | `0.1.0-beta.1-mc26.4.1` |
+| Docker tag, newest of a channel for a Minecraft version | `mc<minecraft>-<channel>`, stable: `mc<minecraft>` | `mc26.4.1-beta`, `mc26.4.1` |
 | Docker tag, newest of a channel | `<channel>` | `beta` |
 | Docker tag, newest release | `latest` | `latest` |
 
@@ -500,7 +502,35 @@ release list in GitHub's format (`tag_name`, `html_url`, `assets[].name`,
 `assets[].browser_download_url`); the list and its files may then be served over plain HTTP.
 
 To release: set the workspace version (and the `version` of every internal crate in
-`[workspace.dependencies]`), land it on dev, promote dev to main and push the tag
+`[workspace.dependencies]`) and land it on dev. From Beta.35, first release the four
+plugins for the same verified dev commit. Keep dev at that commit until the server is tagged.
+Run each plugin's `release.yml` on its main branch with `server` set to the full dev commit
+and `publish` set to true. Leaving out `publish` builds an artifact only. For example, after
+checking the release commit and obtaining approval for publication:
+
+```sh
+server=$(git rev-parse origin/dev)
+for plugin in trim voice tablist distant; do
+    gh workflow run release.yml --repo "seawye/hybrid-$plugin" --ref main -f server="$server" -f publish=true
+done
+```
+
+The workflows build from `plugins.lock`. Each repository
+publishes the matching server tag, one package, signed checksums and build attestations.
+Wait for all four releases. If one fails, retry only the missing release for the same commit.
+`scripts/release/publish.sh` verifies the downloads, signatures, attestations and embedded
+server commit before promotion. The server workflow repeats this check before publishing.
+
+A release can also leave from a release branch `release/<version>` cut from dev, so dev does not
+have to wait. Its first commit sets the version as above and renames the `## Unreleased` section
+of CHANGELOG.md (new entries go there, at the top) to the version; fixes for the candidate go on
+the branch and on dev. CI runs on pushes to release branches, a manual run of the nightly workflow
+on a release branch checks its head, and the plugin release workflows accept its head as `server`.
+`BRANCH=release/<version> VERSION=<version> scripts/release/publish.sh` releases its head like
+dev. Afterwards the branch is merged into dev, with the released entries moved from
+`## Unreleased` into the version's section, so main fast-forwards to the next release again.
+
+Promote dev to main and push the tag
 `v<version>+mc<minecraft>` on that commit. The tag starts `.github/workflows/release.yml`:
 
 - It builds the release profile for Linux (static musl, x86_64 and aarch64, cargo-zigbuild on a

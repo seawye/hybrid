@@ -6,6 +6,7 @@ use crate::item::ItemStack;
 use hybrid_base::BlockPos;
 use hybrid_block::StateExt;
 use hybrid_data::block::property::{COPPER_GOLEM_POSE, HONEY_LEVEL, LEVEL, TEST_BLOCK_MODE};
+use hybrid_data::names;
 use hybrid_nbt::{Compound, Tag};
 use hybrid_protocol::components::ids as components;
 use hybrid_protocol::text::Component;
@@ -358,7 +359,7 @@ pub fn encode_name(name: Option<&Component>) -> Option<Box<[u8]>> {
 /// Prefix of stored component values that have no persistent form (yet): their wire bytes.
 const WIRE_PREFIX: &str = "hybrid:";
 /// [`WIRE_PREFIX`] in block entities saved before the project was renamed (#480), still read.
-const LEGACY_WIRE_PREFIX: &str = "hybrid:";
+const LEGACY_WIRE_PREFIX: &str = "vanillite:";
 
 /// Stores a component value under `key` in its persistent form (or its wire bytes).
 pub fn save_component(out: &mut Compound, key: &str, type_id: u16, wire: &[u8]) {
@@ -549,7 +550,7 @@ pub fn pick_stack(level: &Level, pos: BlockPos, item: u16, include_data: bool) -
         }
         _ => {}
     }
-    if name == "minecraft:test_block" {
+    if name == names::item::TEST_BLOCK {
         // `TestBlock.getCloneItemStack`: `setModeOnStack`.
         if let Some(mode) = state.get(TEST_BLOCK_MODE) {
             stack.set_component(
@@ -557,7 +558,7 @@ pub fn pick_stack(level: &Level, pos: BlockPos, item: u16, include_data: bool) -
                 block_state_property("mode", mode.name()),
             );
         }
-    } else if name == "minecraft:light" {
+    } else if name == names::block::LIGHT {
         if let Some(l) = state.get(LEVEL) {
             stack.set_component(
                 components::BLOCK_STATE,
@@ -565,7 +566,7 @@ pub fn pick_stack(level: &Level, pos: BlockPos, item: u16, include_data: bool) -
             );
         }
     } else if include_data
-        && matches!(name, "minecraft:beehive" | "minecraft:bee_nest")
+        && matches!(name, names::block::BEEHIVE | names::block::BEE_NEST)
         && let Some(h) = state.get(HONEY_LEVEL)
     {
         stack.set_component(

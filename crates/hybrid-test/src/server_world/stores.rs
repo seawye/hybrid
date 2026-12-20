@@ -14,6 +14,24 @@ use hybrid_data::block::BlockId;
 use super::{END, NETHER};
 use crate::scenario::{OVERWORLD, WorldSpec};
 
+/// Keep the decorated chunks until the first visit replaces the features tickets with forced ones.
+pub(super) struct PendingNether {
+    pub(super) id: super::WorldId,
+    pub(super) chunks: Vec<ChunkPos>,
+    pub(super) tickets: Vec<hybrid_world::chunks::TicketId>,
+}
+
+pub(super) fn fresh_nether(dir: Option<&std::path::Path>) -> Result<bool, String> {
+    let Some(dir) = dir else { return Ok(false) };
+    for entry in std::fs::read_dir(dir.join("region")).map_err(|e| e.to_string())? {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        if path.extension().is_some_and(|ext| ext == "mca") {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Dimension keys with their flat layers (block, height), bottom first.
 pub(super) type PackDimensions = Vec<(String, Vec<(String, u32)>)>;
 
@@ -21,12 +39,14 @@ pub(super) type PackDimensions = Vec<(String, Vec<(String, u32)>)>;
 /// (`ParityServer.NETHER_LAYERS`, `END_LAYERS`), the data pack's own.
 pub(super) struct ScenarioGenerators {
     pub(super) overworld: Vec<(String, u32)>,
+    /// The biome of the flat overworld (`world.biome`).
+    pub(super) overworld_biome: String,
     /// The flat layers of the scenario data pack's dimensions, by dimension key.
     pub(super) pack_dimensions: PackDimensions,
-    /// The server's own generators, for the End of `"end": "normal"` and the overworld of a
-    /// snapshot.
+    /// The server's own generators, for the End of `"end": "normal"` and recorded dimensions.
     pub(super) built_in: Option<Box<dyn ChunkGeneratorProvider>>,
     pub(super) normal_end: bool,
+    pub(super) normal_nether: bool,
     /// A snapshot world: its missing chunks come from the normal overworld generator, like the
     /// recorder's (`world.snapshot`).
     pub(super) normal_overworld: bool,
@@ -45,6 +65,7 @@ impl ChunkGeneratorProvider for ScenarioGenerators {
     fn create(&self, world: &WorldInfo) -> Result<Arc<dyn ChunkGenerator>, String> {
         if let Some(normal) = &self.built_in
             && ((self.normal_end && world.dimension == END)
+                || (self.normal_nether && world.dimension == NETHER)
                 || (self.normal_overworld && world.dimension == OVERWORLD))
         {
             return normal.create(world);
@@ -77,6 +98,7 @@ impl ChunkGeneratorProvider for ScenarioGenerators {
         let biome = match world.dimension.as_str() {
             NETHER => Some("minecraft:nether_wastes"),
             END => Some("minecraft:the_end"),
+            OVERWORLD => Some(self.overworld_biome.as_str()),
             _ => None,
         };
         let mut info = world.clone();

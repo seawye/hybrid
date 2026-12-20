@@ -138,7 +138,8 @@ pub fn run(players: usize, mode: Mode) -> Result<Vec<(String, Stream)>, String> 
         if let Some(walker) = pos.get(usize::try_from(target_lane).map_err(|e| e.to_string())? + 1)
         {
             let (now, next) = (walker.x, walker.x + step);
-            let cell = |x: f64| hybrid_base::math::floor(if forwards { x + 0.3 } else { x - 0.3 });
+            let cell =
+                |x: f64| hybrid_base::math::floor(if forwards { x + 0.3 } else { x - 0.3 });
             let entered = cell(next);
             if entered != cell(now) && (3..=8).contains(&entered) && !placed.contains(&entered) {
                 placed.push(entered);
@@ -274,6 +275,7 @@ fn normalise(packet: Vec<u8>) -> Vec<u8> {
 /// its hand.
 fn player(name: &str, pos: [f64; 3], yaw: f32, index: usize) -> EntitySpec {
     EntitySpec {
+        dig: None,
         random_state: None,
         name: name.to_owned(),
         kind: "minecraft:player".to_owned(),
@@ -287,6 +289,8 @@ fn player(name: &str, pos: [f64; 3], yaw: f32, index: usize) -> EntitySpec {
         client: true,
         inventory: vec![(0, "minecraft:stone".to_owned(), 64)],
         food: None,
+        health: None,
+        container_counter: None,
         game_mode: None,
         join: None,
         op: false,

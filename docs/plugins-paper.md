@@ -19,7 +19,9 @@ of Paper's API:
 | The main thread | Owners: a world, a region, an entity; `Exclusive` for every world |
 | `Player.sendMessage`, titles, action bar, tab list, sounds, particles | `Player::send`, `title`, `action_bar`, `tab_list`, `sound`, `particles` |
 | `Player.teleport` across worlds | `Player::move_to` |
+| `OfflinePlayer`, `getOfflinePlayers`, `isOp`, `isWhitelisted`, `BanList` of players | `OfflinePlayer` (`all`, `find`, `profile`, `name`, `play_times`, `saved_data`, `set_op`, `ban`) |
 | `Entity` and its subtypes | `ctx.entity(uuid)` with properties, attributes, effects, data |
+| `Metadatable` (`setMetadata`, `getMetadata`) | `EntityMeta<T>`, `BlockMeta<T>`: values while the server runs, cleared when an entity is gone for good or a world unloads |
 | `PersistentDataContainer` | Persistent data of entities, players and item stacks |
 | `MobGoals`, `Pathfinder` | `Goal`, `navigate`, `move_to`, `set_target` |
 | `Block`, `BlockData` | `ctx.world(w).block(pos)`, `BlockState` |
@@ -27,13 +29,15 @@ of Paper's API:
 | `World` (time, weather, game rules, border) | `World`, `WorldMut` |
 | `WorldCreator` | `World::create` |
 | `ChunkGenerator`, `BlockPopulator` | `slots::generator`, `slots::populator` |
-| `ItemStack`, `ItemMeta`, data components | `ItemStack` with components and persistent data |
+| `ItemStack`, `ItemMeta`, data components | `ItemStack` with `ItemMeta`, components and persistent data |
 | `Inventory`, custom inventories | `slot`, `set_slot`, `give`, `Menu` |
-| `Scoreboard`, `BossBar` | `raw::scoreboard`, `raw::bossbars` |
-| `getNewScoreboard`, `Bukkit.createBossBar`, `Player.setWorldBorder`, `sendHurtAnimation`, `unlistPlayer`, `storeCookie`, `sendLinks`, packet holograms and NPCs | `raw::client` ([Client views](plugins-packets.md#client-views)) |
+| `Scoreboard` (main), `Objective`, `Team`, `KeyedBossBar` | `scoreboard::Objective`, `scoreboard::Team`, `bossbar::KeyedBossBar` |
+| `getNewScoreboard`, `Bukkit.createBossBar`, a boss's bar | `scoreboard::Board`, `bossbar::BossBar`, `ctx.entity(e).boss_bar()` |
+| `Player.setWorldBorder`, `sendHurtAnimation`, `unlistPlayer`, `storeCookie`, `sendLinks`, packet holograms and NPCs | `raw::client`; `PlayerView`, `FakeEntity`, `TabEntry` ([Client views](plugins-packets.md#client-views)) |
 | `ServicesManager` | `provide_service`, `find_service` |
+| Vault `Economy`, `Chat`, `Permission` groups; PlaceholderAPI; WorldGuard queries | `services::Economy`, `services::Groups`, `services::resolve_placeholders`, `services::may` ([Standard contracts](plugins-providers.md#standard-contracts)) |
 | ProtocolLib, PacketEvents | `network::listen`, transactions |
-| Adventure components, MiniMessage | `Text`, `text!` markup |
+| Adventure components, MiniMessage, `LegacyComponentSerializer` | `Component`, `Text::mini` / `text!`, `Text::legacy` |
 
 | `StructureManager`, `Structure.place`, `fill` | `raw::structures` ([Structure templates](plugins-worlds.md#structure-templates)) |
 | `PaperServerListPingEvent` | `event::ServerListPing` |

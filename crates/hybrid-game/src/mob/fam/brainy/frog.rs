@@ -8,6 +8,7 @@
 
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Vec3};
+use hybrid_data::names;
 use hybrid_nbt::{Compound, Tag};
 use hybrid_protocol::packets::play::clientbound::SoundSource;
 use hybrid_world::entity::{EntityFlags, EntityId, Pose};
@@ -422,7 +423,7 @@ pub fn tadpole_flop(t: &mut Tick<'_, '_>) {
         t.set_velocity(Vec3::new(v.x + dx, v.y + f64::from(0.4_f32), v.z + dz));
         t.core_mut().set_flags(EntityFlags::ON_GROUND, false);
         t.core_mut().set_flags(EntityFlags::HAS_IMPULSE, true);
-        super::make_sound(t, "minecraft:entity.tadpole.flop");
+        super::make_sound(t, names::sound_event::ENTITY_TADPOLE_FLOP);
     }
 }
 
@@ -484,7 +485,7 @@ fn set_tadpole_age(t: &mut Tick<'_, '_>, age: i32) {
         }
         sound_at(
             t,
-            "minecraft:entity.tadpole.grow_up",
+            names::sound_event::ENTITY_TADPOLE_GROW_UP,
             SoundSource::Neutral,
             0.15,
             1.0,
@@ -556,7 +557,7 @@ pub fn save(m: &MobData, out: &mut Compound) {
         out.insert("FromBucket", s.from_bucket);
         return;
     }
-    let v = crate::mob::variants::entry_name("minecraft:frog_variant", s.variant, || {
+    let v = crate::mob::variants::entry_name(names::registry::FROG_VARIANT, s.variant, || {
         let v = usize::try_from(s.variant)
             .ok()
             .and_then(|i| VARIANTS.get(i))
@@ -575,7 +576,7 @@ pub fn load(m: &mut MobData, tag: &Compound) {
         return;
     }
     if let Some(Tag::String(v)) = tag.get("variant")
-        && let Some(i) = crate::mob::variants::entry_id("minecraft:frog_variant", v, |name| {
+        && let Some(i) = crate::mob::variants::entry_id(names::registry::FROG_VARIANT, v, |name| {
             VARIANTS.iter().position(|n| *n == name)
         })
     {
@@ -747,7 +748,7 @@ pub fn tick(b: &mut Behavior, t: &mut Tick<'_, '_>, _now: i64) {
                     if bh::dist_sqr(t, target).sqrt() < 1.75 {
                         super::entity_sound_at(
                             t,
-                            "minecraft:entity.frog.tongue",
+                            names::sound_event::ENTITY_FROG_TONGUE,
                             SoundSource::Neutral,
                             2.0,
                             1.0,
@@ -795,7 +796,7 @@ pub fn tick(b: &mut Behavior, t: &mut Tick<'_, '_>, _now: i64) {
 fn eat_entity(t: &mut Tick<'_, '_>) {
     super::entity_sound_at(
         t,
-        "minecraft:entity.frog.eat",
+        names::sound_event::ENTITY_FROG_EAT,
         SoundSource::Neutral,
         2.0,
         1.0,
@@ -815,9 +816,9 @@ fn eat_entity(t: &mut Tick<'_, '_>) {
         // `MagmaCube`/`Slime` killed by a frog drop a froglight by the frog's variant.
         if target_kind == Some(Kind::MagmaCube) {
             let light = match state(t.mob_ref()).variant {
-                0 => "minecraft:verdant_froglight",
-                2 => "minecraft:pearlescent_froglight",
-                _ => "minecraft:ochre_froglight",
+                0 => names::block::VERDANT_FROGLIGHT,
+                2 => names::block::PEARLESCENT_FROGLIGHT,
+                _ => names::block::OCHRE_FROGLIGHT,
             };
             if let Some(p) = bh::entity_pos(t, target) {
                 let (uuid, y_rot, velocity, item_random) =
@@ -869,14 +870,15 @@ pub fn trigger(b: &mut Behavior, t: &mut Tick<'_, '_>, now: i64) -> bool {
                 if state.collision_shape().is_empty() && supports {
                     let spawn = BlockPos::new(rel.x, rel.y + 1, rel.z);
                     if t.level.block(spawn).is_air()
-                        && let Some(id) = hybrid_data::registry::BLOCK.id("minecraft:frogspawn")
+                        && let Some(id) =
+                            hybrid_data::registry::BLOCK.id(names::block::FROGSPAWN)
                     {
                         let block = hybrid_data::block::BlockId(id).default_state();
                         t.cx.actions
                             .push(crate::mob::WorldAction::SetBlock(spawn, block, 3));
                         super::entity_sound_at(
                             t,
-                            "minecraft:entity.frog.lay_spawn",
+                            names::sound_event::ENTITY_FROG_LAY_SPAWN,
                             SoundSource::Blocks,
                             1.0,
                             1.0,

@@ -26,9 +26,14 @@ impl WorldPlayers {
             if pearls.is_empty() {
                 data.other.remove(PEARLS_TAG);
             } else {
-                let list = pearls.into_iter().map(hybrid_nbt::Tag::Compound).collect();
-                data.other
-                    .insert(PEARLS_TAG, hybrid_nbt::Tag::List(hybrid_nbt::List(list)));
+                let list = pearls
+                    .into_iter()
+                    .map(hybrid_nbt::Tag::Compound)
+                    .collect();
+                data.other.insert(
+                    PEARLS_TAG,
+                    hybrid_nbt::Tag::List(hybrid_nbt::List(list)),
+                );
             }
         });
         for (world, other, _) in global.world.dimensions.iter() {
@@ -55,8 +60,10 @@ impl WorldPlayers {
                 _ => Vec::new(),
             };
             list.extend(pearls.into_iter().map(hybrid_nbt::Tag::Compound));
-            data.other
-                .insert(PEARLS_TAG, hybrid_nbt::Tag::List(hybrid_nbt::List(list)));
+            data.other.insert(
+                PEARLS_TAG,
+                hybrid_nbt::Tag::List(hybrid_nbt::List(list)),
+            );
         });
     }
 

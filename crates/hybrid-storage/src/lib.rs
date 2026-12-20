@@ -33,6 +33,7 @@ pub mod entities;
 pub mod files;
 pub mod format;
 pub mod health;
+pub mod journal;
 pub mod layout;
 pub mod level_dat;
 pub mod old_world;

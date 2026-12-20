@@ -75,7 +75,13 @@ impl WorldsHost for HostCall<'_> {
                 .map(|index| world_handle(server.api(), index))
                 .map_err(Error::from);
         }
-        Err(Error::wrong_owner())
+        // A world callback has no exclusive access: as `create`, the world is created now and
+        // opens in the next global phase (Paper's createWorld returns the world there too).
+        <dyn crate::api::Server as WorldsGlobal>::create(
+            server.api(),
+            &crate::api::Caller::new(self.plugin),
+            spec,
+        )
     }
 }
 

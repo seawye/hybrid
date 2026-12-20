@@ -5,10 +5,10 @@ use hybrid_base::jcast;
 use hybrid_data::block::property::AGE;
 use std::sync::LazyLock;
 
+use serde_json::Value;
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Direction};
 use hybrid_data::block::{BlockState, ids};
-use serde_json::Value;
 
 use crate::Error;
 use crate::blocks::BlockSet;
@@ -47,7 +47,7 @@ pub struct ChorusPlantFeature {
 impl FeatureType for ChorusPlantFeature {
     fn parse(_json: &Value, parser: &mut FeatureParser<'_>) -> Result<Self, Error> {
         Ok(Self {
-            supports: parser.block_tag("minecraft:supports_chorus_plant"),
+            supports: parser.block_tag(hybrid_data::tags::block::SUPPORTS_CHORUS_PLANT.name()),
         })
     }
 

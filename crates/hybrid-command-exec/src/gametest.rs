@@ -13,13 +13,14 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
+use hybrid_data::names;
 use hybrid_platform::time::Instant;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use serde_json::Value;
 use hybrid_base::{Aabb, BlockPos};
 use hybrid_data::registry::qualify;
-use serde_json::Value;
 
 use hybrid_game::block::test_instance::{self, Action, BlockBox, TestShape, action};
 use hybrid_game::level::Level;
@@ -205,7 +206,7 @@ impl Registry {
         let Some(packs) = global.systems.packs.loaded() else {
             return out;
         };
-        if let Some(reg) = packs.registry("minecraft:test_environment") {
+        if let Some(reg) = packs.registry(names::registry::TEST_ENVIRONMENT) {
             for e in reg.entries() {
                 match serde_json::from_str::<Value>(e.json.get())
                     .ok()
@@ -218,7 +219,7 @@ impl Registry {
                 }
             }
         }
-        if let Some(reg) = packs.registry("minecraft:test_instance") {
+        if let Some(reg) = packs.registry(names::registry::TEST_INSTANCE) {
             for e in reg.entries() {
                 match serde_json::from_str::<Value>(e.json.get())
                     .ok()
@@ -249,31 +250,33 @@ fn parse_env(v: &Value) -> Option<EnvDef> {
             .map(|s| qualify(s).into_owned())
     };
     Some(match &*kind {
-        "minecraft:all_of" => EnvDef::AllOf(
+        names::test_environment_definition_type::ALL_OF => EnvDef::AllOf(
             v.get("definitions")?
                 .as_array()?
                 .iter()
                 .map(parse_env_ref)
                 .collect::<Option<Vec<_>>>()?,
         ),
-        "minecraft:clock_time" => EnvDef::ClockTime {
+        names::test_environment_definition_type::CLOCK_TIME => EnvDef::ClockTime {
             clock: string("clock")?,
             time: i32::try_from(v.get("time")?.as_i64()?)
                 .ok()
                 .filter(|t| *t >= 0)?,
         },
-        "minecraft:difficulty" => EnvDef::Difficulty(match v.get("difficulty")?.as_str()? {
-            "peaceful" => Difficulty::Peaceful,
-            "easy" => Difficulty::Easy,
-            "normal" => Difficulty::Normal,
-            "hard" => Difficulty::Hard,
-            _ => return None,
-        }),
-        "minecraft:function" => EnvDef::Function {
+        names::test_environment_definition_type::DIFFICULTY => {
+            EnvDef::Difficulty(match v.get("difficulty")?.as_str()? {
+                "peaceful" => Difficulty::Peaceful,
+                "easy" => Difficulty::Easy,
+                "normal" => Difficulty::Normal,
+                "hard" => Difficulty::Hard,
+                _ => return None,
+            })
+        }
+        names::test_environment_definition_type::FUNCTION => EnvDef::Function {
             setup: string("setup"),
             teardown: string("teardown"),
         },
-        "minecraft:game_rules" => EnvDef::GameRules(
+        names::test_environment_definition_type::GAME_RULES => EnvDef::GameRules(
             v.get("rules")?
                 .as_object()?
                 .iter()
@@ -287,13 +290,15 @@ fn parse_env(v: &Value) -> Option<EnvDef> {
                 })
                 .collect::<Option<Vec<_>>>()?,
         ),
-        "minecraft:timeline_attributes" => EnvDef::Timelines,
-        "minecraft:weather" => EnvDef::Weather(match v.get("weather")?.as_str()? {
-            "clear" => WeatherType::Clear,
-            "rain" => WeatherType::Rain,
-            "thunder" => WeatherType::Thunder,
-            _ => return None,
-        }),
+        names::test_environment_definition_type::TIMELINE_ATTRIBUTES => EnvDef::Timelines,
+        names::test_environment_definition_type::WEATHER => {
+            EnvDef::Weather(match v.get("weather")?.as_str()? {
+                "clear" => WeatherType::Clear,
+                "rain" => WeatherType::Rain,
+                "thunder" => WeatherType::Thunder,
+                _ => return None,
+            })
+        }
         _ => return None,
     })
 }
@@ -301,8 +306,10 @@ fn parse_env(v: &Value) -> Option<EnvDef> {
 fn parse_test(id: &str, v: &Value) -> Option<TestDef> {
     let kind = qualify(v.get("type")?.as_str()?);
     let function = match &*kind {
-        "minecraft:function" => Some(qualify(v.get("function")?.as_str()?).into_owned()),
-        "minecraft:block_based" => None,
+        names::test_environment_definition_type::FUNCTION => {
+            Some(qualify(v.get("function")?.as_str()?).into_owned())
+        }
+        names::test_instance_type::BLOCK_BASED => None,
         _ => return None,
     };
     let int = |name: &str, default: Option<i64>| -> Option<i32> {
@@ -318,7 +325,7 @@ fn parse_test(id: &str, v: &Value) -> Option<TestDef> {
         function,
         environment: parse_env_ref(v.get("environment")?)?,
         dimension: v.get("dimension").and_then(Value::as_str).map_or_else(
-            || "minecraft:overworld".to_owned(),
+            || names::dimension::OVERWORLD.to_owned(),
             |d| qualify(d).into_owned(),
         ),
         structure: qualify(v.get("structure")?.as_str()?).into_owned(),

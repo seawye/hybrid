@@ -325,21 +325,32 @@ fn one_shot_items_and_avoid(t: &mut Tick<'_, '_>, b: &mut Behavior, now: i64) ->
             max_dist,
             ..
         } => {
-            let Some(item) = brain_ref(t).entity(M::NearestVisibleWantedItem) else {
+            if brain_ref(t).has(M::ItemPickupCooldownTicks) || cond.is_some_and(|c| !c(t)) {
                 return false;
+            }
+            let (pos, look, target) = match brain_ref(t).get(M::NearestVisibleWantedItem) {
+                Some(MemValue::Entity(id)) => {
+                    let Some(pos) = entity_pos(t, *id) else {
+                        return false;
+                    };
+                    (pos, Tracker::entity(*id, true), Tracker::entity(*id, false))
+                }
+                Some(MemValue::Vec3(pos)) => (*pos, Tracker::item_eye(*pos), Tracker::at(*pos)),
+                _ => return false,
             };
-            if brain_ref(t).has(M::ItemPickupCooldownTicks)
-                || cond.is_some_and(|c| !c(t))
-                || !closer_than(t, item, f64::from(*max_dist))
-                || !t.mob_ref().can_pick_up_loot
-            {
+            let range = f64::from(*max_dist);
+            if t.pos().distance_to_sqr(pos) >= range * range || !t.mob_ref().can_pick_up_loot {
                 return false;
             }
             let b = brain(t);
-            b.set(M::LookTarget, MemValue::Look(Tracker::entity(item, true)));
+            b.set(M::LookTarget, MemValue::Look(look));
             b.set(
                 M::WalkTarget,
-                MemValue::Walk(WalkTarget::entity(item, *speed, 0)),
+                MemValue::Walk(WalkTarget {
+                    target,
+                    speed: *speed,
+                    close_enough: 0,
+                }),
             );
             true
         }

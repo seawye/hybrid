@@ -56,10 +56,10 @@ BINARIES = {
     "hybrid-embed": ("crates/hybrid-embed/Cargo.toml", [], "embedded server"),
     "hybrid-proxy": ("crates/hybrid-proxy/Cargo.toml", [], "proxy"),
     "hybrid-web": ("crates/hybrid-web/Cargo.toml", [], "browser server (WebAssembly)"),
-    "hybrid-trim": ("plugins/hybrid-trim/Cargo.toml", [], "trim plugin"),
-    "hybrid-voice": ("plugins/hybrid-voice/Cargo.toml", [], "voice chat plugin"),
-    "hybrid-tablist": ("plugins/hybrid-tablist/Cargo.toml", [], "tab-list numbers plugin"),
-    "hybrid-distant": ("plugins/hybrid-distant/Cargo.toml", [], "distant terrain plugin"),
+    "hybrid-trim": (None, [], "trim plugin"),
+    "hybrid-voice": (None, [], "voice chat plugin"),
+    "hybrid-tablist": (None, [], "tab-list numbers plugin"),
+    "hybrid-distant": (None, [], "distant terrain plugin"),
 }
 
 
@@ -121,6 +121,13 @@ def main():
     parser.add_argument("--target", action="append", dest="targets")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    manifest, features, title = BINARIES[args.binary]
+    if manifest is None:
+        source = subprocess.check_output(
+            [sys.executable, ROOT / "scripts/plugin-source.py", args.binary.removeprefix("hybrid-")],
+            text=True,
+        ).strip()
+        BINARIES[args.binary] = (Path(source) / "Cargo.toml", features, title)
     targets = args.targets or RELEASE_TARGETS
     about = cargo_about(targets, args.binary)
 

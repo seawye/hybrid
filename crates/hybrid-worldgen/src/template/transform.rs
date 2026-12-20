@@ -9,6 +9,7 @@ use hybrid_data::block::property::{
     AXIS, FACING, HINGE, ORIENTATION, RAIL_SHAPE, ROTATION, STAIRS_SHAPE,
 };
 use hybrid_data::block::values::{DoorHingeSide, FrontAndTop, RailShape, StairsShape};
+use hybrid_data::names;
 use std::sync::OnceLock;
 
 use hybrid_base::random::RandomSource;
@@ -313,8 +314,8 @@ fn kind_of(block: BlockId) -> StateKind {
     match block.name() {
         // `FireBlock` (`BaseFireBlock`) and `ChorusPlantBlock` (`PipeBlock`) have direction
         // properties but no rotate/mirror override.
-        "minecraft:fire" | "minecraft:chorus_plant" => return StateKind::Fixed,
-        "minecraft:anvil" | "minecraft:chipped_anvil" | "minecraft:damaged_anvil" => {
+        names::block::FIRE | names::block::CHORUS_PLANT => return StateKind::Fixed,
+        names::block::ANVIL | names::block::CHIPPED_ANVIL | names::block::DAMAGED_ANVIL => {
             return StateKind::FacingRotateOnly;
         }
         _ => {}

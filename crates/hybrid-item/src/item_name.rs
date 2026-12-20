@@ -3,6 +3,7 @@
 //! lodestone compasses), shared by commands, menus and death messages.
 
 use hybrid_data::item::{ItemId, Rarity, ids as items};
+use hybrid_data::names;
 use hybrid_data::registry::{BLOCK, ITEM, POTION};
 use hybrid_protocol::codec::{DecodeLimited as _, Reader};
 use hybrid_protocol::components::ids;
@@ -37,8 +38,11 @@ pub fn description_id(item: u16) -> String {
     let info = ItemId(item).info();
     let path = info.name.rsplit(':').next().unwrap_or("");
     let block_named = (info.block != u16::MAX && BLOCK.name(info.block) == Some(info.name))
-        && !matches!(info.name, "minecraft:resin_clump" | "minecraft:nether_wart")
-        || info.name == "minecraft:air";
+        && !matches!(
+            info.name,
+            names::block::RESIN_CLUMP | names::block::NETHER_WART
+        )
+        || info.name == names::block::AIR;
     if block_named {
         format!("block.minecraft.{path}")
     } else {
@@ -187,7 +191,7 @@ pub fn display_name(stack: &ItemStack, components: Option<OpaqueNbt>) -> Compone
     }
     out.color(Color::Named(rarity_color(rarity(stack))))
         .hover(HoverEvent::ShowItem {
-            id: ITEM.name(stack.item).unwrap_or("minecraft:air").to_owned(),
+            id: ITEM.name(stack.item).unwrap_or(names::item::AIR).to_owned(),
             count: stack.count,
             components: components.or_else(|| hover_components(stack)),
         })

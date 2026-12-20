@@ -39,6 +39,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
+use serde_json::{Value, json};
 use hybrid_base::jmath;
 use hybrid_base::math::java_string_hash;
 use hybrid_base::{BlockPos, ChunkPos};
@@ -54,7 +55,6 @@ use hybrid_worldgen::template::{BoundingBox, StructureTemplateManager};
 use hybrid_worldgen::{
     DimensionSpec, FlatSettings, ProtoChunk, TerrainGenerator, VanillaChunkGenerator,
 };
-use serde_json::{Value, json};
 
 /// The (sin, cos) ulp shifts the known-limit probe tries (#300).
 const TRIG_ULP_SHIFTS: [(i8, i8); 8] = [

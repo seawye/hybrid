@@ -4,10 +4,10 @@
 
 use hybrid_platform::time::{Duration, Instant};
 
+use rustc_hash::FxHashMap;
 use hybrid_protocol::codec::{Decode, Reader as JReader};
 use hybrid_protocol::packets::play::clientbound as pcb;
 use hybrid_protocol::text::Component;
-use rustc_hash::FxHashMap;
 
 use super::Session;
 use crate::packets::{self as bp, id};
@@ -287,7 +287,11 @@ impl Session {
     /// The border collision of a Bedrock move (Bedrock has no border): the position the player
     /// stops at when the move from `from` to `to` would cross it.
     pub(super) fn border_stop(&self, from: [f64; 3], to: [f64; 3]) -> Option<[f64; 3]> {
-        clamp_move(self.border.bounds(hybrid_platform::time::now()), from, to)
+        clamp_move(
+            self.border.bounds(hybrid_platform::time::now()),
+            from,
+            to,
+        )
     }
 
     /// The wall near the player, five times a second.
@@ -313,7 +317,7 @@ impl Session {
         };
         match s.sound {
             Some(sound) => {
-                if let Some(name) = crate::data::sound_name(sound.as_str()) {
+                if let Some(name) = crate::data::sound_name(sound.as_str(), self.version) {
                     self.send(id::STOP_SOUND, &bp::stop_sound(name, false));
                 }
             }

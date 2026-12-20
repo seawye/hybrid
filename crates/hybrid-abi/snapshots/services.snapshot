@@ -1,0 +1,122 @@
+abi 1.0
+type PlaceholderFn = unsafeextern"C"fn(user:*mutc_void,player:*constUuid,params:Str,out:*constByteSink,)->Status
+type EconomyHasFn = unsafeextern"C"fn(user:*mutc_void,account:Uuid,out:*mutBool)->Status
+type EconomyCreateFn = unsafeextern"C"fn(user:*mutc_void,account:Uuid)->Status
+type EconomyBalanceFn = unsafeextern"C"fn(user:*mutc_void,account:Uuid,currency:Str,out:*mutf64,)->Status
+type EconomyChangeFn = unsafeextern"C"fn(user:*mutc_void,kind:u32,account:Uuid,other:Uuid,currency:Str,amount:f64,result:*mutEconomyResult,)->Status
+type EconomyTextFn = unsafeextern"C"fn(user:*mutc_void,kind:u32,currency:Str,amount:f64,out:*constByteSink,)->Status
+type GroupsListFn = unsafeextern"C"fn(user:*mutc_void,player:*constUuid,world:Str,out:*constListSink<Str>,)->Status
+type GroupsValueFn = unsafeextern"C"fn(user:*mutc_void,player:*constUuid,group:Str,world:Str,kind:u32,key:Str,out:*constByteSink,)->Status
+type GroupsChangedFn = unsafeextern"C"fn(user:*mutc_void,player:*constUuid,group:Str)
+type ProtectionFn = unsafeextern"C"fn(user:*mutc_void,query:*constProtectionQuery,out:*mutu32,)->Status
+const service_priority::LOWEST: u32 = 0
+const service_priority::LOW: u32 = 1
+const service_priority::NORMAL: u32 = 2
+const service_priority::HIGH: u32 = 3
+const service_priority::HIGHEST: u32 = 4
+const contract::PLACEHOLDERS: u32 = 1
+const contract::ECONOMY: u32 = 2
+const contract::GROUPS: u32 = 3
+const contract::PROTECTION: u32 = 4
+const placeholder_flag::BRACKETS: u32 = 1
+const economy_change::DEPOSIT: u32 = 1
+const economy_change::WITHDRAW: u32 = 2
+const economy_change::TRANSFER: u32 = 3
+const economy_reason::SUCCESS: u32 = 0
+const economy_reason::INSUFFICIENT_FUNDS: u32 = 1
+const economy_reason::NO_ACCOUNT: u32 = 2
+const economy_reason::INVALID_AMOUNT: u32 = 3
+const economy_reason::LIMIT: u32 = 4
+const economy_reason::FAILED: u32 = 5
+const economy_text::NAME: u32 = 1
+const economy_text::CURRENCY_SINGULAR: u32 = 2
+const economy_text::CURRENCY_PLURAL: u32 = 3
+const economy_text::FORMAT: u32 = 4
+const group_value::PRIMARY_GROUP: u32 = 1
+const group_value::PREFIX: u32 = 2
+const group_value::SUFFIX: u32 = 3
+const group_value::META: u32 = 4
+const protection_action::PLACE: u32 = 1
+const protection_action::BREAK: u32 = 2
+const protection_action::INTERACT: u32 = 3
+const protection_action::DAMAGE: u32 = 4
+const protection_action::ENTER: u32 = 5
+const protection_answer::ABSTAIN: u32 = 0
+const protection_answer::ALLOW: u32 = 1
+const protection_answer::DENY: u32 = 2
+struct PlaceholderSpec size=48 align=8
+  size: u32 @0
+  priority: u32 @4
+  namespace: Str @8
+  user: *mutc_void @24
+  drop: Option<DropFn> @32
+  resolve: PlaceholderFn @40
+struct EconomySpec size=72 align=8
+  size: u32 @0
+  priority: u32 @4
+  fractional_digits: i32 @8
+  user: *mutc_void @16
+  drop: Option<DropFn> @24
+  has_account: EconomyHasFn @32
+  create_account: EconomyCreateFn @40
+  balance: EconomyBalanceFn @48
+  change: EconomyChangeFn @56
+  text: EconomyTextFn @64
+struct EconomyResult size=16 align=8
+  size: u32 @0
+  reason: u32 @4
+  balance: f64 @8
+struct GroupsSpec size=40 align=8
+  size: u32 @0
+  priority: u32 @4
+  user: *mutc_void @8
+  drop: Option<DropFn> @16
+  list: GroupsListFn @24
+  value: GroupsValueFn @32
+struct GroupsListener size=32 align=8
+  size: u32 @0
+  user: *mutc_void @8
+  drop: Option<DropFn> @16
+  changed: GroupsChangedFn @24
+struct ProtectionQuery size=64 align=8
+  size: u32 @0
+  action: u32 @4
+  player: Uuid @8
+  world: WorldHandle @24
+  pos: BlockPos @32
+  target: Uuid @48
+struct ProtectionSpec size=32 align=8
+  size: u32 @0
+  priority: u32 @4
+  user: *mutc_void @8
+  drop: Option<DropFn> @16
+  check: ProtectionFn @24
+struct ServiceProvider size=48 align=8
+  size: u32 @0
+  contract: u32 @4
+  priority: u32 @8
+  plugin: Str @16
+  name: Str @32
+struct Services size=184 align=8
+  placeholder_register(plugin:PluginId,spec:In<PlaceholderSpec>) [host] @8
+  placeholder_unregister(plugin:PluginId,namespace:Str) [host] @16
+  placeholder_resolve(plugin:PluginId,player:Opt<Uuid>,text:Str,flags:u32)->Str [host] @24
+  placeholder_value(plugin:PluginId,namespace:Str,params:Str,player:Opt<Uuid>)->Str [host] @32
+  economy_register(plugin:PluginId,spec:In<EconomySpec>) [host] @40
+  economy_unregister(plugin:PluginId) [host] @48
+  economy_has_account(plugin:PluginId,account:Uuid)->Bool [host] @56
+  economy_create_account(plugin:PluginId,account:Uuid) [host] @64
+  economy_balance(plugin:PluginId,account:Uuid,currency:Str)->f64 [host] @72
+  economy_change(plugin:PluginId,kind:u32,account:Uuid,other:Uuid,currency:Str,amount:f64)->EconomyResult [host] @80
+  economy_text(plugin:PluginId,kind:u32,currency:Str,amount:f64)->Str [host] @88
+  economy_digits(plugin:PluginId)->i32 [host] @96
+  groups_register(plugin:PluginId,spec:In<GroupsSpec>) [host] @104
+  groups_unregister(plugin:PluginId) [host] @112
+  groups_list(plugin:PluginId,player:Opt<Uuid>,world:Str)->Each<Str> [host] @120
+  groups_value(plugin:PluginId,player:Opt<Uuid>,group:Str,world:Str,kind:u32,key:Str)->Str [host] @128
+  groups_listen(plugin:PluginId,listener:In<GroupsListener>) [host] @136
+  groups_changed(plugin:PluginId,player:Opt<Uuid>,group:Str) [host] @144
+  protection_register(plugin:PluginId,spec:In<ProtectionSpec>) [host] @152
+  protection_unregister(plugin:PluginId) [host] @160
+  may(plugin:PluginId,query:In<ProtectionQuery>)->Bool [host] @168
+  providers(plugin:PluginId,contract:u32)->Each<ServiceProvider> [host] @176

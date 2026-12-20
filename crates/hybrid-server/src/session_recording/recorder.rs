@@ -7,6 +7,7 @@
 //! players while it ticks. Players are kept by UUID, so one keeps its anonymous id when it
 //! changes dimension.
 
+use hybrid_data::names;
 use std::io::{BufWriter, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,7 +23,7 @@ use super::checkpoint::{CheckpointPart, Parts};
 use super::copy::{copy_dir, copy_packs, copy_tree_all, is_own_format, to_anvil};
 use super::{
     Activity, MAX_MARK_NOTE, MAX_MARKS, Mark, RESUME_GAP, RecordingState, SessionStart, Untracked,
-    dimension_folder, mark_complete, player_fields, utc_name,
+    dig_json, dimension_folder, mark_complete, player_fields, utc_name,
 };
 use crate::world::WorldId;
 
@@ -151,7 +152,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 fn is_overworld(global: &crate::global::Global, world: WorldId) -> bool {
-    global.world.dimensions.name(world) == Some("minecraft:overworld")
+    global.world.dimensions.name(world) == Some(names::dimension::OVERWORLD)
 }
 
 impl Recorder {
@@ -311,10 +312,16 @@ impl Recorder {
 
     /// Copies the saved chunk files of the world `info` (of `dimension`) into `target`; the
     /// overworld also gives the session's metadata (`start`). A failure turns recording off.
-    pub(crate) fn snapshot(&self, info: &WorldInfo, target: &Path, start: Option<&SessionStart>) {
+    pub(crate) fn snapshot(
+        &self,
+        info: &WorldInfo,
+        target: &Path,
+        start: Option<&SessionStart>,
+        journal: Option<&hybrid_storage::journal::Journal>,
+    ) {
         let started = hybrid_platform::time::now();
         // Copied without the lock: the worlds copy their dimensions at the same time.
-        let copied = snapshot_dimension(info, target);
+        let copied = snapshot_dimension(info, target, journal);
         let mut state = self.state();
         let state = &mut *state;
         let converting = match copied {
@@ -484,24 +491,29 @@ impl State {
 /// border, the chunk tickets...) of the saved world `info` into `target`; a world in
 /// the own format goes into `<target>-own` first and is converted to Anvil into `target` by
 /// the returned thread.
-fn snapshot_dimension(info: &WorldInfo, target: &Path) -> Result<Option<JoinHandle<()>>, String> {
+fn snapshot_dimension(
+    info: &WorldInfo,
+    target: &Path,
+    journal: Option<&hybrid_storage::journal::Journal>,
+) -> Result<Option<JoinHandle<()>>, String> {
     let world_dir = &info.dir;
     // The tick waits for the copy only; a world in the own format is converted afterwards.
-    let own_format = is_own_format(world_dir);
-    let copy = if own_format {
-        let mut name = target.as_os_str().to_owned();
-        name.push("-own");
-        PathBuf::from(name)
-    } else {
-        target.to_path_buf()
+    let mut name = target.as_os_str().to_owned();
+    name.push("-own");
+    let copy = PathBuf::from(name);
+    let files = || {
+        for folder in ["region", "entities", "poi"] {
+            copy_dir(&world_dir.join(folder), &copy.join(folder))?;
+        }
+        copy_tree_all(&world_dir.join("data"), &copy.join("data"))
     };
-    for folder in ["region", "entities", "poi"] {
-        copy_dir(&world_dir.join(folder), &copy.join(folder))
-            .map_err(|e| format!("copying the world into {}: {e}", copy.display()))?;
+    match journal {
+        Some(j) => j.snapshot_dimension(world_dir, &copy, files),
+        None => files(),
     }
-    copy_tree_all(&world_dir.join("data"), &copy.join("data"))
-        .map_err(|e| format!("copying the saved data into {}: {e}", copy.display()))?;
-    if !own_format {
+    .map_err(|e| format!("copying the world into {}: {e}", copy.display()))?;
+    if !is_own_format(&copy) {
+        hybrid_platform::fs::rename(&copy, target).map_err(|e| e.to_string())?;
         return Ok(None);
     }
     let upgrades = match world_dir
@@ -528,7 +540,8 @@ impl Session {
         packs_applied: u64,
     ) -> Result<Session, String> {
         let dir = root.join(utc_name(hybrid_platform::time::wall()));
-        hybrid_platform::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        hybrid_platform::fs::create_dir_all(&dir)
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
         let file = hybrid_platform::fs::File::create(dir.join("packets.jsonl"))
             .map_err(|e| e.to_string())?;
         log::info!("Session recording started in {}", dir.display());
@@ -565,11 +578,14 @@ impl Session {
     fn started(&mut self, start: &SessionStart, server: &str) {
         let packs = copy_packs(&start.packs, &self.dir.join("level").join("datapacks"));
         self.meta_head = Some(format!(
-            "{{\"format\":{},\"minecraft\":\"{}\",\"hybrid\":\"{}\",\"seed\":{},\
-             \"day_time\":{},\"game_time\":{},\"weather\":\"{}\",\"difficulty\":\"{}\",\
+            "{{\"format\":{},\"minecraft\":\"{}\",\"protocol\":{},\"data_version\":{},\
+             \"hybrid\":\"{}\",\"seed\":{},\"day_time\":{},\"game_time\":{},\
+             \"weather\":\"{}\",\"difficulty\":\"{}\",\
              \"server\":{server},\"settings\":{},\"datapacks\":{packs}",
             super::FORMAT,
             hybrid_data::version::VERSION_ID,
+            hybrid_data::version::PROTOCOL_VERSION,
+            hybrid_data::version::DATA_VERSION,
             env!("CARGO_PKG_VERSION"),
             start.seed,
             start.day_time,
@@ -671,7 +687,7 @@ impl Session {
             };
             let name = &recorded.name;
             out.push(format!(
-                "{{\"name\":\"{name}\",\"op\":{},{}}}",
+                "{{\"name\":\"{name}\",\"op\":{},{},\"dig\":{}}}",
                 self.operators.contains(name),
                 player_fields(
                     entity.pos(),
@@ -679,7 +695,8 @@ impl Session {
                     player,
                     self.bedrock.contains(name),
                     &recorded.dimension
-                )
+                ),
+                dig_json(player.connection.play.dig_state())
             ));
         }
         out

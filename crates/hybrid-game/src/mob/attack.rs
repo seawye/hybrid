@@ -10,6 +10,7 @@
 )]
 
 use crate::actions::{ArmorStand, ExperienceOrbActions, Game, RaidActions, SpearActions};
+use hybrid_data::names;
 
 use hybrid_base::Vec3;
 use hybrid_protocol::SharedPacket;
@@ -33,7 +34,9 @@ use hybrid_gamedata::predicate::{EntityFacts, EntityTags, SourceFacts};
 
 mod teams;
 
-pub use teams::{can_harm_player, is_allied, team_of, teams_allow_damage};
+pub use teams::{
+    can_harm_player, can_harm_player_elsewhere, is_allied, team_of, teams_allow_damage,
+};
 mod wear;
 pub(crate) use wear::hurt_inventory_item;
 use wear::hurt_mob_equipment;
@@ -72,7 +75,7 @@ pub fn facts(
     let sheep = ents
         .mob(id)
         .filter(|m| m.kind == super::Kind::Sheep)
-        .map(|m| (crate::mob::fam::classic::sheep(m).color & 15, m.sheared));
+        .map(|m| (crate::mob::fam::classic::sheep(m).color & 15, *m.sheared));
     let (on_fire, baby) = if let Some(m) = ents.mob(id) {
         (m.is_on_fire(), m.baby)
     } else if let Some(p) = ents.player(id) {
@@ -90,7 +93,8 @@ pub fn facts(
         on_ground: flags.contains(EntityFlags::ON_GROUND),
         smelts_loot: ents.player(id).is_some_and(|p| {
             data.is_some_and(|d| {
-                d.enchantment_level(p.inventory.selected_item(), "minecraft:fire_aspect") > 0
+                d.enchantment_level(p.inventory.selected_item(), names::enchantment::FIRE_ASPECT)
+                    > 0
             })
         }),
         sheep_color: sheep.map(|s| s.0),
@@ -250,7 +254,14 @@ fn survival_attribute(
 
 /// `getCurrentItemAttackStrengthDelay`: ticks until a full-strength attack.
 pub fn attack_strength_delay(ents: &Entities, player: EntityId) -> f32 {
-    let speed = player_attribute(ents, player, "minecraft:attack_speed", 4.0, 0.0, 1024.0);
+    let speed = player_attribute(
+        ents,
+        player,
+        names::attribute::ATTACK_SPEED,
+        4.0,
+        0.0,
+        1024.0,
+    );
 
     (1.0 / speed * 20.0) as f32
 }
@@ -265,7 +276,7 @@ pub fn attack_strength_scale(ents: &Entities, player: EntityId, a: f32) -> f32 {
 
 /// Attack strength while a player is handling its own packets outside the entity store.
 pub fn survival_attack_strength(s: &crate::survival::Survival, a: f32) -> f32 {
-    let speed = survival_attribute(s, "minecraft:attack_speed", 4.0, 0.0, 1024.0);
+    let speed = survival_attribute(s, names::attribute::ATTACK_SPEED, 4.0, 0.0, 1024.0);
     let delay = (1.0 / speed * 20.0) as f32;
     ((s.attack_ticker as f32 + a) / delay).clamp(0.0, 1.0)
 }
@@ -397,7 +408,7 @@ pub(crate) fn deflect_projectile(
         return false;
     }
     if let Some(pos) = ents.store.get(player).map(|e| e.pos()) {
-        player_sound(env, pos, "minecraft:entity.player.attack.nodamage");
+        player_sound(env, pos, names::sound_event::ENTITY_PLAYER_ATTACK_NODAMAGE);
     }
     true
 }
@@ -467,7 +478,14 @@ fn prepare_attack(
     let combat = combat_data(env.data);
     let (enchants, tags): (&Enchantments, &dyn EntityTags) = (&combat.enchants, combat);
 
-    let base = player_attribute(ents, attacker, "minecraft:attack_damage", 1.0, 0.0, 2048.0);
+    let base = player_attribute(
+        ents,
+        attacker,
+        names::attribute::ATTACK_DAMAGE,
+        1.0,
+        0.0,
+        2048.0,
+    );
     let mut base_damage = spin.as_ref().map_or(base as f32, |s| s.0);
     // `ItemStack.getDamageSource`: the stack's `damage_type`, else `getItemDamageSource` (a
     // smash attack is `mace` damage), else `player_attack`.
@@ -478,7 +496,7 @@ fn prepare_attack(
     {
         kind
     } else if smash {
-        env.types.named("minecraft:mace")
+        env.types.named(names::item::MACE)
     } else {
         env.types.player_attack
     };
@@ -637,7 +655,11 @@ fn prepare_hit(
     let on_ground = flags.contains(EntityFlags::ON_GROUND);
     let knockback_attack = sprinting && full;
     if knockback_attack {
-        player_sound(env, ppos, "minecraft:entity.player.attack.knockback");
+        player_sound(
+            env,
+            ppos,
+            names::sound_event::ENTITY_PLAYER_ATTACK_KNOCKBACK,
+        );
     }
     base_damage += mace_bonus(ents, env, attacker, target, &weapon, &source, fall_distance);
     let passenger = ents.vehicle_of(attacker).is_some();
@@ -659,8 +681,14 @@ fn prepare_hit(
     // counts, a sprinting full strength hit is a knockback attack).
     let sweep = full && !crit && !knockback_attack && on_ground && {
         let known = Game::known_movement(ents, attacker);
-        let speed =
-            player_attribute(ents, attacker, "minecraft:movement_speed", 0.1, 0.0, 1024.0) as f32;
+        let speed = player_attribute(
+            ents,
+            attacker,
+            names::attribute::MOVEMENT_SPEED,
+            0.1,
+            0.0,
+            1024.0,
+        ) as f32;
         let max = f64::from(speed) * 2.5;
         known.x * known.x + known.z * known.z < max * max
             && level
@@ -749,11 +777,18 @@ fn finish_hit(
     let combat = combat_data(env.data);
     let (enchants, tags): (&Enchantments, &dyn EntityTags) = (&combat.enchants, combat);
     if !hurt {
-        player_sound(env, ppos, "minecraft:entity.player.attack.nodamage");
+        player_sound(env, ppos, names::sound_event::ENTITY_PLAYER_ATTACK_NODAMAGE);
         return;
     }
     // `getKnockback`: the attack knockback attribute through the enchantments, halved.
-    let kb_base = player_attribute(ents, attacker, "minecraft:attack_knockback", 0.0, 0.0, 5.0);
+    let kb_base = player_attribute(
+        ents,
+        attacker,
+        names::attribute::ATTACK_KNOCKBACK,
+        0.0,
+        0.0,
+        5.0,
+    );
     let kb = {
         let ecx = damage_context(env.data, ents, env.types, tags, target, &source);
         enchants.modify_knockback(env.data, weapon, &ecx, env.random, kb_base as f32) / 2.0
@@ -776,7 +811,7 @@ fn finish_hit(
     }
     let network_id = ents.store.get(target).map_or(0, |e| e.network_id().0);
     if crit {
-        player_sound(env, ppos, "minecraft:entity.player.attack.crit");
+        player_sound(env, ppos, names::sound_event::ENTITY_PLAYER_ATTACK_CRIT);
         animate(env, target, network_id, CRITICAL_HIT);
     }
     if !crit && !sweep {
@@ -784,9 +819,9 @@ fn finish_hit(
             env,
             ppos,
             if full {
-                "minecraft:entity.player.attack.strong"
+                names::sound_event::ENTITY_PLAYER_ATTACK_STRONG
             } else {
-                "minecraft:entity.player.attack.weak"
+                names::sound_event::ENTITY_PLAYER_ATTACK_WEAK
             },
         );
     }
@@ -846,7 +881,7 @@ pub(crate) fn damage_stats_and_hearts(
             let (pos, height) = (e.pos(), f64::from(e.dims().height));
             let count = (f64::from(damage) * 0.5) as i32;
             cx.send_particles(
-                crate::level::particles::simple("minecraft:damage_indicator"),
+                crate::level::particles::simple(names::particle_type::DAMAGE_INDICATOR),
                 Vec3::new(pos.x, pos.y + height * 0.5, pos.z),
                 count,
                 Vec3::new(0.1, 0.0, 0.1),
@@ -889,7 +924,14 @@ pub(crate) fn knockback_resistance(ents: &Entities, id: EntityId) -> f64 {
     if let Some(m) = ents.mob(id) {
         return m.attrs.knockback_resistance;
     }
-    player_attribute(ents, id, "minecraft:knockback_resistance", 0.0, 0.0, 1.0)
+    player_attribute(
+        ents,
+        id,
+        names::attribute::KNOCKBACK_RESISTANCE,
+        0.0,
+        0.0,
+        1.0,
+    )
 }
 
 /// `Entity.push(x, y, z)` of an entity that is not living (`needsSync`); wind charges keep
@@ -934,7 +976,10 @@ pub(crate) fn extra_knockback(
             combat::knock_living(ents, env, target, f64::from(amount), sin, -cos, by);
         } else if ents.mob(target).is_none() {
             // Other entities are pushed (`Entity.push`); the dragon's parts take only the hit.
-            let (s, c) = (hybrid_base::math::sin(rad), hybrid_base::math::cos(rad));
+            let (s, c) = (
+                hybrid_base::math::sin(rad),
+                hybrid_base::math::cos(rad),
+            );
             let push = Vec3::new(f64::from(-s * amount), 0.1, f64::from(c * amount));
             push_entity(ents, target, push);
         }
@@ -986,11 +1031,11 @@ fn sweep_attack(
         return;
     };
     let y_rot = ents.store.get(attacker).map_or(0.0, |e| e.rot().y_rot);
-    player_sound(env, ppos, "minecraft:entity.player.attack.sweep");
+    player_sound(env, ppos, names::sound_event::ENTITY_PLAYER_ATTACK_SWEEP);
     let ratio = player_attribute(
         ents,
         attacker,
-        "minecraft:sweeping_damage_ratio",
+        names::attribute::SWEEPING_DAMAGE_RATIO,
         0.0,
         0.0,
         1.0,
@@ -1055,7 +1100,7 @@ fn sweep_attack(
         .get(attacker)
         .map_or(0.0, |e| f64::from(e.dims().height));
     cx.send_particles(
-        crate::level::particles::simple("minecraft:sweep_attack"),
+        crate::level::particles::simple(names::particle_type::SWEEP_ATTACK),
         Vec3::new(ppos.x + dx, ppos.y + height * 0.5, ppos.z + dz),
         0,
         Vec3::new(dx, 0.0, dz),
@@ -1149,9 +1194,11 @@ pub fn post_attack(
 /// The burst sounds of the `explode` effects as static names.
 pub(crate) fn static_sound(sound: &str) -> &'static str {
     match sound {
-        "minecraft:entity.wind_charge.wind_burst" => "minecraft:entity.wind_charge.wind_burst",
-        "minecraft:entity.generic.explode" => "minecraft:entity.generic.explode",
-        _ => "minecraft:entity.wind_charge.wind_burst",
+        names::sound_event::ENTITY_WIND_CHARGE_WIND_BURST => {
+            names::sound_event::ENTITY_WIND_CHARGE_WIND_BURST
+        }
+        names::sound_event::ENTITY_GENERIC_EXPLODE => names::sound_event::ENTITY_GENERIC_EXPLODE,
+        _ => names::sound_event::ENTITY_WIND_CHARGE_WIND_BURST,
     }
 }
 
@@ -1297,7 +1344,7 @@ pub fn ignite(
             e.mark_data_dirty();
         }
     } else if ents.player(id).is_some() {
-        let burning = player_attribute(ents, id, "minecraft:burning_time", 1.0, 0.0, 1024.0);
+        let burning = player_attribute(ents, id, names::attribute::BURNING_TIME, 1.0, 0.0, 1024.0);
         let ticks = burning_ticks(ticks, burning);
         if let Some(p) = ents.player_mut(id) {
             if p.survival.fire_ticks < ticks {
@@ -1321,7 +1368,8 @@ pub fn ignite_mob(
     m: &mut crate::state::MobData,
     ticks: i32,
 ) -> bool {
-    let burning = super::equipment::attribute(data, m, "minecraft:burning_time", 1.0, 0.0, 1024.0);
+    let burning =
+        super::equipment::attribute(data, m, names::attribute::BURNING_TIME, 1.0, 0.0, 1024.0);
     let ticks = burning_ticks(ticks, burning);
     if m.fire_ticks < ticks {
         m.fire_ticks = ticks;

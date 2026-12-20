@@ -30,6 +30,8 @@ impl Server {
     /// Paper, which does not tick during a reload). Console commands and global tasks run.
     pub(super) fn held_tick(&mut self, started: u64, joins: bool) {
         self.global_pre_phase();
+        self.run_console_lines();
+        self.input_and_plugin_tasks(false);
         // Scheduled tasks run while paused too (a nightly backup of an empty server).
         crate::operator::schedule::tick(self);
         self.tick_updates();
@@ -47,6 +49,7 @@ impl Server {
     pub(super) fn leave_held_tick(&mut self, started: u64) {
         let clock = self.global.ticking.clock;
         self.step_save_rounds();
+        self.commit_transfers(false);
         if self.global.diagnostics.stats.profiler.is_active() {
             // A profile ends while paused too; the held ticks run no world.
             let spent = Duration::from_nanos(clock.now().saturating_sub(started));

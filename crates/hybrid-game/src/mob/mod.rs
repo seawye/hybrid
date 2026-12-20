@@ -16,6 +16,7 @@ pub(crate) mod brain;
 pub(crate) mod combat;
 pub(crate) mod common;
 pub(crate) mod conversion;
+mod cut_watch;
 pub(crate) mod entity_nbt;
 pub(crate) mod equipment;
 pub(crate) mod fam;
@@ -29,6 +30,7 @@ pub(crate) mod movement;
 pub(crate) mod nav;
 pub(crate) mod nbt;
 use crate::actions::{ArmorStand, Game, RidingActions};
+use hybrid_data::names;
 
 pub(crate) use crate::nearby;
 pub(crate) mod path;
@@ -57,8 +59,9 @@ use crate::survival::blocks::FluidContact;
 
 pub use fam::Family;
 pub use fam::undead::cubes::Archetypes as SulfurArchetypes;
-pub use hybrid_world::entity::Dimensions;
+pub use fam::undead::zombies::is_zombie;
 pub use kinds::Kind;
+pub use hybrid_world::entity::Dimensions;
 
 mod tick_access;
 mod world_action;
@@ -124,6 +127,7 @@ pub use fam::undead::cubes::{
 pub use fam::undead::phantom::{PhantomSpawner, phantom_spawner_tick};
 pub use fam::undead::set_baby;
 pub use fam::undead::skeletons::powder_snow_ticks;
+pub use fam::village::ai::prepare_villager_beds;
 pub use fam::village::conversions::zombify as conversions_zombify;
 pub use fam::village::merchant::{
     OpenTradeError, offers_of, open_for_plugin, open_named_trade, restock as merchant_restock,
@@ -181,7 +185,8 @@ pub use spawn::retire;
 pub use spawn::{
     BiomeSpawns, CatSpawner, Category, PreparedMob, SpawnEntry, SpawnInput, SpawnLimits,
     SpawnTable, Spawner, StructureOverride, allowed_in_peaceful, cat_spawner_tick, due_categories,
-    install_table, prepare_mob, spawn_for_chunk_generation, tick as spawn_tick, tick_tiled,
+    install_table, prepare_mob, region_random_factory, spawn_for_chunk_generation,
+    tick as spawn_tick, tick_tiled,
 };
 pub use structures::{StructureIndex, chunk_structures};
 pub use tame::{
@@ -202,25 +207,25 @@ impl Attrs {
     pub fn of(kind: EntityTypeId) -> Attrs {
         let value = |name: &str| type_attribute(kind, name);
         Attrs {
-            max_health: value("minecraft:max_health"),
-            movement_speed: value("minecraft:movement_speed"),
-            flying_speed: value("minecraft:flying_speed"),
-            follow_range: value("minecraft:follow_range"),
-            attack_damage: value("minecraft:attack_damage"),
-            attack_knockback: value("minecraft:attack_knockback"),
-            armor: value("minecraft:armor"),
-            armor_toughness: value("minecraft:armor_toughness"),
-            knockback_resistance: value("minecraft:knockback_resistance"),
-            step_height: value("minecraft:step_height"),
-            jump_strength: value("minecraft:jump_strength"),
-            gravity: value("minecraft:gravity"),
-            safe_fall_distance: value("minecraft:safe_fall_distance"),
-            fall_damage_multiplier: value("minecraft:fall_damage_multiplier"),
-            water_movement_efficiency: value("minecraft:water_movement_efficiency"),
-            movement_efficiency: value("minecraft:movement_efficiency"),
-            friction_modifier: value("minecraft:friction_modifier"),
-            air_drag_modifier: value("minecraft:air_drag_modifier"),
-            explosion_knockback_resistance: value("minecraft:explosion_knockback_resistance"),
+            max_health: value(names::attribute::MAX_HEALTH),
+            movement_speed: value(names::attribute::MOVEMENT_SPEED),
+            flying_speed: value(names::attribute::FLYING_SPEED),
+            follow_range: value(names::attribute::FOLLOW_RANGE),
+            attack_damage: value(names::attribute::ATTACK_DAMAGE),
+            attack_knockback: value(names::attribute::ATTACK_KNOCKBACK),
+            armor: value(names::attribute::ARMOR),
+            armor_toughness: value(names::attribute::ARMOR_TOUGHNESS),
+            knockback_resistance: value(names::attribute::KNOCKBACK_RESISTANCE),
+            step_height: value(names::attribute::STEP_HEIGHT),
+            jump_strength: value(names::attribute::JUMP_STRENGTH),
+            gravity: value(names::attribute::GRAVITY),
+            safe_fall_distance: value(names::attribute::SAFE_FALL_DISTANCE),
+            fall_damage_multiplier: value(names::attribute::FALL_DAMAGE_MULTIPLIER),
+            water_movement_efficiency: value(names::attribute::WATER_MOVEMENT_EFFICIENCY),
+            movement_efficiency: value(names::attribute::MOVEMENT_EFFICIENCY),
+            friction_modifier: value(names::attribute::FRICTION_MODIFIER),
+            air_drag_modifier: value(names::attribute::AIR_DRAG_MODIFIER),
+            explosion_knockback_resistance: value(names::attribute::EXPLOSION_KNOCKBACK_RESISTANCE),
         }
     }
 }
@@ -246,7 +251,7 @@ pub fn tempt_range(kind: EntityTypeId) -> f64 {
         (0..hybrid_data::entity::ENTITY_TYPES.len())
             .map(|i| {
                 let id = EntityTypeId(u16::try_from(i).unwrap_or(u16::MAX));
-                type_attribute(id, "minecraft:tempt_range")
+                type_attribute(id, names::attribute::TEMPT_RANGE)
             })
             .collect()
     });
@@ -357,6 +362,7 @@ impl MobData {
             last_damage_cause: None,
             last_hurt_by_player: None,
             last_hurt_by_player_time: 0,
+            last_hurt_by_remote: None,
             last_hurt_by_mob: None,
             last_hurt_by_mob_time: 0,
             last_hurt_mob: None,
@@ -386,7 +392,7 @@ impl MobData {
             last_known_pos: None,
             known_speed: Vec3::ZERO,
             stabbed: Vec::new(),
-            sheared: false,
+            sheared: crate::state::cut::Tracked::new(false),
             climbing: false,
             goal_path: None,
             // Chickens, cows and pigs start as the temperate variant (registry index 1).
@@ -902,7 +908,9 @@ pub fn tick(
     cx: &mut MobContext,
     id: EntityId,
 ) {
+    let watch = cut_watch::TickWatch::start(ents, env.out, &cx.actions);
     ents.with_ticking_mob(id, |ents| tick_inner(level, ents, env, cx, id));
+    watch.finish(ents, env.out, &cx.actions, id);
 }
 
 fn tick_inner(
@@ -983,7 +991,9 @@ pub fn think(
     cx: &mut MobContext,
     id: EntityId,
 ) {
+    let watch = cut_watch::TickWatch::start(ents, env.out, &cx.actions);
     ents.with_ticking_mob(id, |ents| think_inner(level, ents, env, cx, id));
+    watch.finish(ents, env.out, &cx.actions, id);
 }
 
 fn think_inner(
@@ -1044,5 +1054,6 @@ mod size_tests {
         );
     }
 
-    const LIMIT: usize = 1872;
+    /// With the journal cut's change bits of the equipment and `sheared` (every mob's).
+    const LIMIT: usize = 1888;
 }

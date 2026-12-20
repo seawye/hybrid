@@ -57,6 +57,7 @@ impl Container {
             lock: None,
             lid: None,
             plugin_open: false,
+            max_stack: None,
         }
     }
 }
@@ -1214,7 +1215,8 @@ pub fn apply_item_components(level: &mut Level, pos: BlockPos, stack: &ItemStack
     use hybrid_protocol::components::ids;
     let name = stack.component(ids::CUSTOM_NAME).and_then(|bytes| {
         let mut r = hybrid_protocol::codec::Reader::new(bytes);
-        <Component as hybrid_protocol::codec::DecodeLimited>::decode_limited(&mut r, 2_097_152).ok()
+        <Component as hybrid_protocol::codec::DecodeLimited>::decode_limited(&mut r, 2_097_152)
+            .ok()
     });
     let contents: Option<Vec<ItemStack>> = stack
         .component(ids::CONTAINER)

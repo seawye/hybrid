@@ -572,26 +572,35 @@ impl Chunk {
         Some(old)
     }
 
-    /// `Heightmap.update` for one column after a change at `y`.
+    /// `Heightmap.update` for one column after a change at `y`. The checks that leave the
+    /// column as it is (most changes) inline into [`Chunk::set_block`].
+    #[inline]
     fn update_heightmap(&mut self, kind: HeightmapKind, x: u32, y: i32, z: u32, flags: u8) {
         let min_y = self.min_y();
         let Some(map) = self.heightmaps.get(kind) else {
             return;
         };
         let first_available = map.get(x, z).cast_signed() + min_y;
-        if y <= first_available - 2 {
+        let keeps = if kind.matches(flags) {
+            y < first_available
+        } else {
+            first_available - 1 != y
+        };
+        if y <= first_available - 2 || keeps {
             return;
         }
+        self.change_heightmap(kind, x, y, z, flags);
+    }
+
+    /// The rest of [`Chunk::update_heightmap`] when the column's height changes.
+    #[inline(never)]
+    fn change_heightmap(&mut self, kind: HeightmapKind, x: u32, y: i32, z: u32, flags: u8) {
+        let min_y = self.min_y();
         let new_height = if kind.matches(flags) {
-            if y < first_available {
-                return;
-            }
             y + 1
-        } else if first_available - 1 == y {
+        } else {
             self.highest_matching(kind, x, z, y - 1)
                 .map_or(min_y, |found| found + 1)
-        } else {
-            return;
         };
         if let Some(map) = self.heightmaps.get_mut(kind) {
             map.set(x, z, (new_height - min_y).cast_unsigned());

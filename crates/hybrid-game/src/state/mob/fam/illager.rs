@@ -5,7 +5,7 @@ use hybrid_base::BlockPos;
 use hybrid_world::entity::EntityId;
 
 /// The kind state of the family's mobs (in [`Ext::Illager`]); each kind uses its part.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, hybrid_macros::CutTracked)]
 pub struct State {
     // `PatrollingMonster` and `Raider`.
     pub patrol_target: Option<BlockPos>,
@@ -28,7 +28,7 @@ pub struct State {
     // Pillager.
     pub charging_crossbow: bool,
     /// The pillager's `SimpleContainer(5)` (`Inventory`); `None` while empty.
-    pub inventory: Option<Box<[ItemStack; 5]>>,
+    pub inventory: crate::state::cut::Tracked<Option<Box<[ItemStack; 5]>>>,
     /// The loading sounds the crossbow played.
     pub crossbow_sounds: crate::state::crossbow::UseFlags,
     // Vindicator.

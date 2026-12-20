@@ -11,6 +11,7 @@
 use hybrid_base::BlockPos;
 use hybrid_base::Vec3;
 use hybrid_data::block::BlockId;
+use hybrid_data::names;
 use hybrid_data::registry::qualify;
 use hybrid_nbt::{Compound, List, Tag};
 use hybrid_protocol::codec::{Encode, write_varint};
@@ -239,12 +240,12 @@ fn vibration(options: &Options<'_>, out: &mut Vec<u8>) -> Result<(), OptionsErro
         .and_then(Tag::as_str)
         .map(qualify)
         .ok_or_else(|| invalid("No key type in MapLike".to_owned()))?;
-    if kind == "minecraft:entity" {
+    if kind == names::command_argument_type::ENTITY {
         return Err(invalid(
             "Entity position sources are not allowed".to_owned(),
         ));
     }
-    if kind != "minecraft:block" {
+    if kind != names::particle_type::BLOCK {
         return Err(invalid(format!(
             "Unknown registry key in ResourceKey[minecraft:root / minecraft:position_source_type]: {kind}"
         )));
@@ -264,12 +265,30 @@ fn vibration(options: &Options<'_>, out: &mut Vec<u8>) -> Result<(), OptionsErro
     Ok(())
 }
 
+/// The particle type `id` names; the type looked up last answers again without a search, as
+/// plugins send one particle many times in a row.
+fn particle_type(id: &str) -> Option<u16> {
+    thread_local! {
+        static LAST: std::cell::Cell<Option<(&'static str, u16)>> = const { std::cell::Cell::new(None) };
+    }
+    if let Some((name, kind)) = LAST.get()
+        && name == id
+    {
+        return Some(kind);
+    }
+    let kind = hybrid_data::registry::PARTICLE_TYPE.id(id)?;
+    if let Some(name) = hybrid_data::registry::PARTICLE_TYPE.name(kind)
+        && name == id
+    {
+        LAST.set(Some((name, kind)));
+    }
+    Some(kind)
+}
+
 /// `ParticleArgument.readParticle`: the type's map codec over the options (an empty compound
 /// when none are given), written by its stream codec.
 pub fn from_options(id: &str, given: Option<&Compound>) -> Result<Particle, OptionsError> {
-    let kind = hybrid_data::registry::PARTICLE_TYPE
-        .id(id)
-        .ok_or(OptionsError::NotFound)?;
+    let kind = particle_type(id).ok_or(OptionsError::NotFound)?;
     let empty = Compound::new();
     let o = Options {
         map: given.unwrap_or(&empty),

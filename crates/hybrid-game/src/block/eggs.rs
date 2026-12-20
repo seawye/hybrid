@@ -7,6 +7,7 @@
 )]
 
 use crate::actions::{Game, MobActions, MobMount, MobWildlife, Spawn};
+use hybrid_data::names;
 
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Vec3};
@@ -90,7 +91,9 @@ fn dried_ghast_tick(level: &mut Level, state: BlockState, pos: BlockPos) {
     // `spawnGhastling`.
     level.remove_block(pos, false);
     let ghastling = Game::new_ghastling(crate::seeds::new_entity_seed(&level.seeds));
-    let facing = state.get(FACING).unwrap_or(hybrid_base::Direction::North);
+    let facing = state
+        .get(FACING)
+        .unwrap_or(hybrid_base::Direction::North);
     let y_rot = facing_y_rot(facing);
     let at = Vec3::new(
         f64::from(pos.x) + 0.5,
@@ -110,7 +113,7 @@ fn dried_ghast_tick(level: &mut Level, state: BlockState, pos: BlockPos) {
     }
     level.play_entity_sound(
         id,
-        "minecraft:entity.ghastling.spawn",
+        names::sound_event::ENTITY_GHASTLING_SPAWN,
         hybrid_protocol::packets::play::clientbound::SoundSource::Blocks,
         1.0,
         1.0,

@@ -1,11 +1,12 @@
 //! The survival effects of a player's moves: jumps, step sounds, climbing, fall damage and movement statistics.
 
 use crate::actions::{Game, LocationEffects, MobActions, Spawn};
+use hybrid_data::names;
 
 #[allow(clippy::wildcard_imports, reason = "moved out of the parent module")]
 use super::*;
 
-/// The survival effects of one accepted client move, in Vanilla's order: the jump's exhaustion,
+/// The survival effects of one client move, in Vanilla's order: the jump's exhaustion,
 /// `doCheckFallDamage`, the fall reset after moving up and `checkMovementStatistics`.
 pub fn on_move(
     entity: &mut EntityMut<'_>,
@@ -93,26 +94,19 @@ pub fn on_move(
         let support = player.survival.supporting;
         movement_emission(entity, player, env, moving, movement, support);
     }
-    if mv.accepted {
-        check_supporting(
-            entity,
-            player,
-            env,
-            mv.on_ground,
-            mv.to,
-            Some(mv.to - mv.from),
-        );
-    }
+    // A rejected move checks the fall after teleporting back. The collision's supporting
+    // block can differ from the block under the restored position.
+    let displacement = mv.to - mv.from;
+    check_supporting(entity, player, env, mv.on_ground, mv.to, Some(displacement));
     check_fall_damage(
         entity,
         player,
         env,
-        mv.to - mv.from,
+        displacement,
         (mv.on_ground, crouching),
         mv.known_movement,
     );
     if !mv.accepted {
-        // The rejected move only checks the fall damage before the player goes back.
         return;
     }
     if mv.moved_upwards {
@@ -146,7 +140,7 @@ fn jump_from_ground(
     };
     let strength = Game::player_data_attribute(
         player,
-        "minecraft:jump_strength",
+        names::attribute::JUMP_STRENGTH,
         f64::from(0.42_f32),
         0.0,
         32.0,
@@ -171,7 +165,7 @@ fn jump_from_ground(
     entity.set_flags(EntityFlags::HAS_IMPULSE, true);
 }
 
-/// [`on_move`] of the tick's accepted client moves of a player, in order. An attack of the
+/// [`on_move`] of the tick's client moves of a player, in order. An attack of the
 /// tick learns the fall distance of the moves before its packet
 /// ([`crate::player::AttackPose::fall_distance`]: a falling hit stays critical when the
 /// client lands in the same batch).
@@ -322,7 +316,8 @@ fn block_step_sound(
     muffled: bool,
 ) {
     let st = state.block().sound();
-    let sound = hybrid_protocol::packets::play::clientbound::SoundEvent(i32::from(st.step_sound));
+    let sound =
+        hybrid_protocol::packets::play::clientbound::SoundEvent(i32::from(st.step_sound));
     if muffled {
         step_sound_event(env, id, pos, sound, st.volume * 0.05, st.pitch * 0.8);
     } else {
@@ -341,7 +336,7 @@ fn player_swim_sound(player: &mut PlayerData, env: &mut Env<'_>, id: EntityId, p
         env,
         id,
         pos,
-        crate::output::sound_event("minecraft:entity.player.swim"),
+        crate::output::sound_event(names::sound_event::ENTITY_PLAYER_SWIM),
         volume,
         pitch,
     );
@@ -406,7 +401,7 @@ fn player_walking_step_sound(
             env,
             id,
             pos,
-            crate::output::sound_event("minecraft:block.amethyst_block.chime"),
+            crate::output::sound_event(names::sound_event::BLOCK_AMETHYST_BLOCK_CHIME),
             volume,
             pitch,
         );
@@ -515,7 +510,7 @@ fn check_fall_damage(
                 }
                 Landing::Honey => {
                     let id = entity.as_ref().id();
-                    player_sound(env, id, pos, "minecraft:block.honey_block.slide");
+                    player_sound(env, id, pos, names::sound_event::BLOCK_HONEY_BLOCK_SLIDE);
                     env.out.push(Effect::Tracking {
                         entity: id,
                         with_self: true,
@@ -526,7 +521,8 @@ fn check_fall_damage(
                     });
                     if cause_fall_damage(entity, player, env, fall, 0.2, env.types.fall) {
                         // The honey block's fall sound (`soundType.getFallSound()`).
-                        let sound = crate::output::sound_event("minecraft:block.honey_block.fall");
+                        let sound =
+                            crate::output::sound_event(names::sound_event::BLOCK_HONEY_BLOCK_FALL);
                         step_sound_event(env, id, pos, sound, 0.5, 0.75);
                     }
                 }
@@ -559,9 +555,9 @@ fn check_fall_damage(
                     if fall >= 4.0 {
                         let id = entity.as_ref().id();
                         let sound = if fall < 7.0 {
-                            "minecraft:entity.player.small_fall"
+                            names::sound_event::ENTITY_PLAYER_SMALL_FALL
                         } else {
-                            "minecraft:entity.player.big_fall"
+                            names::sound_event::ENTITY_PLAYER_BIG_FALL
                         };
                         player_sound(env, id, pos, sound);
                     }
@@ -588,7 +584,7 @@ fn mace_landing_particles(
             f64::from(on_pos.z) + 0.5,
         );
         let count = (50.0 * player.survival.fall_distance).clamp(0.0, 200.0) as i32;
-        let mut particle = crate::level::particles::simple("minecraft:block");
+        let mut particle = crate::level::particles::simple(names::particle_type::BLOCK);
         hybrid_protocol::codec::write_varint(&mut particle.options, i32::from(on_state.0));
         let packet = crate::level::particles::packet(
             particle,
@@ -618,7 +614,9 @@ fn fall_damage_resetting_hack(
     env: &Env<'_>,
     movement: Vec3,
 ) {
-    use crate::survival::inside::{collided_along_vector, for_each_block_intersected_between};
+    use crate::survival::inside::{
+        clips_block, collided_along_vector, for_each_block_intersected_between,
+    };
     let e = entity.as_ref();
     let to = e.pos();
     let from = to - movement;
@@ -661,22 +659,6 @@ fn fall_damage_resetting_hack(
     }
 }
 
-/// `Shapes.block().clip(from, to, pos) != null`: the way from `from` to `to` starts in or
-/// passes through the block at `pos`.
-fn clips_block(pos: BlockPos, from: Vec3, to: Vec3) -> bool {
-    let diff = to - from;
-    if diff.length_sqr() < 1.0e-7 {
-        return false;
-    }
-    let (x, y, z) = (f64::from(pos.x), f64::from(pos.y), f64::from(pos.z));
-    let b = hybrid_base::Aabb::new(x, y, z, x + 1.0, y + 1.0, z + 1.0);
-    let test = from + diff * 0.001;
-    let inside = (x..x + 1.0).contains(&test.x)
-        && (y..y + 1.0).contains(&test.y)
-        && (z..z + 1.0).contains(&test.z);
-    inside || crate::clipping::aabb_clip(&b, from, to).is_some()
-}
-
 /// `ShelfMushroomBlock.bounceOn`: the bounce sound at the block below that affects the
 /// movement (`getBlockPosBelowThatAffectsMyMovement`) of an entity at `pos`.
 pub fn shelf_mushroom_bounce(seeds: &crate::seeds::Seeds, out: &mut Vec<Effect>, pos: Vec3) {
@@ -693,7 +675,7 @@ pub fn shelf_mushroom_bounce(seeds: &crate::seeds::Seeds, out: &mut Vec<Effect>,
             f64::from(below.y) + 0.5,
             f64::from(below.z) + 0.5,
         ),
-        "minecraft:block.shelf_mushroom.bounce",
+        names::sound_event::BLOCK_SHELF_MUSHROOM_BOUNCE,
         hybrid_protocol::packets::play::clientbound::SoundSource::Blocks,
         1.0,
         1.0,
@@ -766,9 +748,9 @@ fn cause_fall_damage(
         let id = entity.as_ref().id();
         let pos = entity.as_ref().pos();
         let sound = if damage > 4 {
-            "minecraft:entity.player.big_fall"
+            names::sound_event::ENTITY_PLAYER_BIG_FALL
         } else {
-            "minecraft:entity.player.small_fall"
+            names::sound_event::ENTITY_PLAYER_SMALL_FALL
         };
         player_sound(env, id, pos, sound);
         // `playBlockFallSound`: the block 0.2 below the feet.

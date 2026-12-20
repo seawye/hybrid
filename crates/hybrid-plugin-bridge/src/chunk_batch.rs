@@ -307,7 +307,7 @@ pub(super) fn write_chunk(w: &mut PluginWorld<'_>, write: &ChunkWrite<'_>) -> Re
                         continue;
                     };
                     // A cell of the API sets its 4³ blocks.
-                    let blocks = proto.chunk.section_mut(index).biomes_mut();
+                    let blocks = proto.chunk.biomes_mut(index);
                     for (i, &b) in biomes.iter().enumerate() {
                         if b == u32::MAX {
                             continue;

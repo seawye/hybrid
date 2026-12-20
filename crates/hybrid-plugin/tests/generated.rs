@@ -8,6 +8,11 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use hybrid_abi::events::LAYOUT;
+
+#[path = "generated/actions.rs"]
+mod actions;
+#[path = "generated/props.rs"]
+mod props;
 use hybrid_abi::layout::{FieldLayout, StructLayout};
 
 const COPY: [&str; 16] = [
@@ -295,13 +300,11 @@ fn record(out: &mut String, s: &StructLayout, kinds: &[String]) {
 
 /// The file of the records of an event area (the kind's high byte). Large areas are split so no
 /// file grows past the line limit: the later player events (from `PLAYER_CUSTOM_CLICK` on), the
-/// newest paper player events (from `PAPER_ASYNC_PLAYER_SEND_SUGGESTIONS` on), the block
-/// mechanics (from `NOTE_PLAY` on) and reactions (from `BLOCK_PHYSICS` on), the containers (from
-/// `PREPARE_RESULT` on), the gameplay events (from `ENTITY_EXHAUSTION` on), the vehicle events
-/// and the areas after the world's (server, operator tools, voice) have their own.
+/// block mechanics (from `NOTE_PLAY` on) and reactions (from `BLOCK_PHYSICS` on), the containers (from `PREPARE_RESULT` on), the
+/// gameplay events (from `ENTITY_EXHAUSTION` on), the vehicle events and the areas after the
+/// world's (server, operator tools, voice) have their own.
 fn area_file(kind: i64) -> &'static str {
     match kind >> 8 {
-        1 if kind >= 0x143 => "player_extra",
         1 if kind >= 0x122 => "player_actions",
         1 => "player",
         2 if kind >= 0x214 => "gameplay",
@@ -356,7 +359,6 @@ fn render() -> Vec<(String, String)> {
     let mut by_file: Vec<(&str, Vec<String>)> = [
         "player",
         "player_actions",
-        "player_extra",
         "entity",
         "gameplay",
         "vehicle",
@@ -430,6 +432,41 @@ fn event_views_are_current() {
         let path = dir.join(path);
         if bless {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, text).unwrap();
+            continue;
+        }
+        let current = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(
+            current == text,
+            "{} is out of date: HYBRID_BLESS=1 cargo test -p hybrid-plugin --test generated",
+            path.display()
+        );
+    }
+}
+
+#[test]
+fn action_kinds_are_current() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/event/action.rs");
+    let text = actions::render();
+    if std::env::var_os("HYBRID_BLESS").is_some() {
+        std::fs::write(&path, text).unwrap();
+        return;
+    }
+    let current = std::fs::read_to_string(&path).unwrap_or_default();
+    assert!(
+        current == text,
+        "{} is out of date: HYBRID_BLESS=1 cargo test -p hybrid-plugin --test generated",
+        path.display()
+    );
+}
+
+#[test]
+fn prop_views_are_current() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/props");
+    let bless = std::env::var_os("HYBRID_BLESS").is_some();
+    for (path, text) in props::render() {
+        let path = dir.join(path);
+        if bless {
             std::fs::write(&path, text).unwrap();
             continue;
         }

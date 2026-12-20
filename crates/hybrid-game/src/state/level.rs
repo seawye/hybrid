@@ -95,6 +95,8 @@ pub struct LevelOutput {
     pub falling_hurts: Vec<crate::state::block::falling::FallingHurt>,
     /// Magic damage block entities deal (conduits): target and amount.
     pub magic_hurts: Vec<(hybrid_world::entity::EntityId, f32)>,
+    /// The explosion damage of rockets in other worlds attached to players here.
+    pub rocket_hurts: Vec<(hybrid_world::entity::EntityId, crate::output::RocketHurt)>,
     /// Experience to award at a position (`ExperienceOrb.award`; orbs are not simulated yet).
     pub experience: Vec<(hybrid_base::Vec3, i32)>,
     /// Block entities whose client data changed (`sendBlockUpdated` of a block entity).
@@ -154,8 +156,11 @@ pub enum EventKind {
 pub struct Level {
     /// Chunks, tickets, scheduled ticks.
     pub chunks: Chunks,
-    /// Entities.
-    pub entities: Entities,
+    /// Entities; boxed, so lending them out of the level ([`Level::lend_entities`]) moves a
+    /// pointer, not the whole set.
+    pub entities: Box<Entities>,
+    /// The empty set that stands in for the entities while they are lent out.
+    pub(crate) spare_entities: Option<Box<Entities>>,
     /// Rules and budgets.
     pub settings: LevelSettings,
     pub(crate) behaviours: Arc<Behaviours>,
@@ -219,6 +224,8 @@ pub struct Level {
     /// Stored entities of kinds the game does not model, per live chunk; written back
     /// unchanged.
     pub(crate) parked_entities: FxHashMap<ChunkPos, Vec<Arc<[u8]>>>,
+    /// The journal cut's settings and running record round ([`crate::level::cut`]).
+    pub(crate) record_cut: crate::state::cut::RecordCut,
     /// Live chunks whose stored entities are not empty.
     pub(crate) entity_chunks: FxHashSet<ChunkPos>,
     /// `blockEvents`, a linked set: an event already queued is not queued again.
@@ -249,6 +256,8 @@ pub struct Level {
     pub(crate) explosion_scratch: explosion::Scratch,
     /// The navigating mobs' path checks while a [`Level::block_batch`] runs.
     pub(crate) path_batch: Option<crate::state::mob::nav::recompute::PathBatch>,
+    /// Players excluded from path targets while packet handling borrows player data.
+    pub(crate) lent_path_exclusions: Option<FxHashSet<EntityId>>,
     /// The immune blocks and look of the enchantment explosion in progress
     /// ([`Level::explode_custom`]).
     pub(crate) custom_explosion: Option<hybrid_gamedata::explosion::CustomExplosion>,
@@ -277,7 +286,8 @@ pub struct Level {
     /// The references exploration maps added to structure starts.
     pub(crate) structure_refs: Arc<structure_refs::StructureReferences>,
     /// The server's structure templates (`getStructureTemplateManager`, shared by all worlds).
-    pub(crate) templates: Option<Arc<hybrid_worldgen::template::manager::StructureTemplateManager>>,
+    pub(crate) templates:
+        Option<Arc<hybrid_worldgen::template::manager::StructureTemplateManager>>,
     /// The data packs loaded at start (template pools of jigsaw blocks).
     pub(crate) packs: Option<Arc<hybrid_datapack::LoadedPacks>>,
     pub(crate) min_y: i32,

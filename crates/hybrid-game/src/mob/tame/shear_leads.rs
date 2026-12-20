@@ -2,6 +2,7 @@
 
 #[allow(clippy::wildcard_imports, reason = "moved out of the parent module")]
 use super::*;
+use hybrid_data::names;
 
 /// `Entity.shearOffAllLeashConnections(player)` (a player's or, with `None`, a dispenser's
 /// shears): the entity's own lead and the leads tied to it drop, `SHEAR` at the entity, the
@@ -51,7 +52,7 @@ pub fn shear_off_all_leash_connections(
         env.out,
         None,
         at,
-        "minecraft:item.shears.snip",
+        names::sound_event::ITEM_SHEARS_SNIP,
         source,
         1.0,
         1.0,

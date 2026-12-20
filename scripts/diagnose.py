@@ -62,7 +62,7 @@ def diagnose(args):
         else:
             plan = [line.split('\t')[0] for line in (folder / 'done.txt').read_text().splitlines()]
         if step == 'loadtest' and step in plan:
-            commands = [['loadtest', '--steps', '1000,2000,2500']]
+            commands = [['loadtest', '--fresh-world', '--steps', '1000,2000,2500']]
         else:
             group = [s.split() for s in plan if s.startswith(('bench ' + step + ' ', 'weak ' + step + ' '))]
             require(group, 'scenario not in run')

@@ -18,6 +18,7 @@ use crate::rules::Difficulty;
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Vec3};
 use hybrid_data::item::ids as items;
+use hybrid_data::names;
 
 /// `getMaxRangedAttackDistance`.
 const MAX_RANGED_DISTANCE: f32 = 16.0;
@@ -173,11 +174,11 @@ pub fn frostbite_throw(t: &mut Tick<'_, '_>, target: EntityId) {
         uncertainty,
     );
     let mut data = MissileData::new(MissileKind::IceBall);
-    data.item = item;
+    *data.item = item;
     data.random_state = own.state();
     crate::mob::missile::spawn_shot(t, start, velocity, rot, data);
     let pitch = 0.4 / (t.mob().random.next_float() * 0.4 + 0.8);
-    sound(t, "minecraft:entity.frostbite.throw", 1.0, pitch);
+    sound(t, names::sound_event::ENTITY_FROSTBITE_THROW, 1.0, pitch);
     crate::mob::brain::behavior::swing_for_attack(t);
 }
 

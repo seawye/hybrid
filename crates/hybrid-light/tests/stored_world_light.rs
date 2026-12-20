@@ -21,7 +21,11 @@ fn stored_light_matches_blocks() {
     let area: Vec<i32> = std::env::var("HYBRID_STORED_LIGHT_AREA")
         .expect("HYBRID_STORED_LIGHT_AREA: x0,z0,x1,z1 in chunks")
         .split(',')
-        .map(|v| v.trim().parse().expect("HYBRID_STORED_LIGHT_AREA: numbers"))
+        .map(|v| {
+            v.trim()
+                .parse()
+                .expect("HYBRID_STORED_LIGHT_AREA: numbers")
+        })
         .collect();
     assert_eq!(area.len(), 4, "HYBRID_STORED_LIGHT_AREA: x0,z0,x1,z1");
     let verbose: usize = std::env::var("HYBRID_LIGHT_VERBOSE")

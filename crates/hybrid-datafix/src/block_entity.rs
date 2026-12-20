@@ -563,6 +563,20 @@ pub(super) fn chunk(root: &mut Compound, dimension: &str, cx: Ctx) {
             5116_0 => super::noise_biomes::chunk(root),
             5122_0 => blending_data_26_4(root, dimension),
             5123_0 => fluid_names(root, cx),
+            // `ClearLevelChunkHeightmapsFix` (26.4.1): 26.4 could save unprimed final
+            // heightmaps; without them they are primed from the blocks when the chunk loads.
+            5138_0 => {
+                if let Some(heightmaps) = compound_mut(root, "Heightmaps") {
+                    for kind in [
+                        "WORLD_SURFACE",
+                        "OCEAN_FLOOR",
+                        "MOTION_BLOCKING",
+                        "MOTION_BLOCKING_NO_LEAVES",
+                    ] {
+                        heightmaps.remove(kind);
+                    }
+                }
+            }
             _ => {}
         }
     }

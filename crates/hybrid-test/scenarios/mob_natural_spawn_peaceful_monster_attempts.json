@@ -1,0 +1,89 @@
+{
+  "description": "Natural spawning in peaceful: the monster category still tries every spawning chunk (spawnEnemies is the spawn_monsters game rule only) and fails on the spawn rules (SpawnPlacements.checkSpawnRules: no notInPeaceful types in peaceful), drawing the level random like Vanilla; four players on river water at noon.",
+  "tier": "fast",
+  "dimensions": true,
+  "level_rng": true,
+  "difficulty": "peaceful",
+  "time": 6000,
+  "world": {
+    "biome": "minecraft:river",
+    "layers": [
+      [
+        "minecraft:bedrock",
+        1
+      ],
+      [
+        "minecraft:stone",
+        40
+      ],
+      [
+        "minecraft:water",
+        5
+      ]
+    ]
+  },
+  "rules": {
+    "spawn_mobs": "true",
+    "spawn_phantoms": "false",
+    "spawn_patrols": "false"
+  },
+  "region": [
+    [
+      -32,
+      -24,
+      -32
+    ],
+    [
+      127,
+      -17,
+      127
+    ]
+  ],
+  "ticks": 200,
+  "entities": [
+    {
+      "name": "steve",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        8.5,
+        -18.0,
+        8.5
+      ],
+      "join": 2
+    },
+    {
+      "name": "alex",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        88.5,
+        -18.0,
+        8.5
+      ],
+      "join": 2
+    },
+    {
+      "name": "noor",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        8.5,
+        -18.0,
+        88.5
+      ],
+      "join": 2
+    },
+    {
+      "name": "kai",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        88.5,
+        -18.0,
+        88.5
+      ],
+      "join": 2
+    }
+  ]
+}

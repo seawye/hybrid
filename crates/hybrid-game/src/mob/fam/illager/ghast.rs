@@ -4,6 +4,7 @@ use hybrid_base::jcast;
 use hybrid_base::random::{LegacyRandom, RandomSource};
 use hybrid_base::{BlockPos, Vec3};
 use hybrid_chunk::HeightmapKind;
+use hybrid_data::names;
 use hybrid_world::entity::Rotation;
 
 use super::super::super::common::{self, CommonGoal};
@@ -69,7 +70,9 @@ pub fn face_movement_direction(t: &mut Tick<'_, '_>) {
     let y_rot = match t.target().and_then(|id| t.other(id)) {
         None => {
             let v = t.velocity();
-            Some(-jcast::d2f(hybrid_base::math::atan2(v.x, v.z)) * (180.0 / std::f32::consts::PI))
+            Some(
+                -jcast::d2f(hybrid_base::math::atan2(v.x, v.z)) * (180.0 / std::f32::consts::PI),
+            )
         }
         Some(o) if o.pos.distance_to_sqr(p) < 4096.0 => {
             let (xd, zd) = (o.pos.x - p.x, o.pos.z - p.z);
@@ -100,7 +103,7 @@ pub fn move_control(t: &mut Tick<'_, '_>) {
     st_mut(t.mob()).float_duration += extra;
     let travel = t.mob_ref().move_ctl.wanted - t.pos();
     if crate::mob::fam::mount::ghast::can_reach(t, travel, false) {
-        let speed = attr_default(t.mob_ref().kind, "minecraft:flying_speed");
+        let speed = attr_default(t.mob_ref().kind, names::attribute::FLYING_SPEED);
         let v = t.velocity() + travel.normalize() * (speed * 5.0 / 3.0);
         t.set_velocity(v);
     } else {
@@ -173,7 +176,7 @@ pub fn shoot_tick(t: &mut Tick<'_, '_>, charge_time: &mut i32) {
             }
             let mut d = MissileData::new(MissileKind::Fireball);
             d.explosion_power = st(t.mob_ref()).explosion_power;
-            d.item = super::super::super::equipment::stack("minecraft:fire_charge");
+            *d.item = super::super::super::equipment::stack(names::item::FIRE_CHARGE);
             // `new LargeFireball(level, ghast, direction.normalize(), power)` normalizes again.
             let dir = Vec3::new(xd, yd, zd).normalize().normalize();
             let velocity = dir * d.acceleration;
@@ -203,7 +206,8 @@ pub fn hurt_filter(h: &mut Hurt<'_, '_>, amount: f32) -> Option<f32> {
         h.ents
             .missile(d)
             .is_some_and(|m| m.kind == MissileKind::Fireball)
-    }) && h.source.cause.is_some_and(|c| h.ents.player(c).is_some());
+    }) && (h.source.remote.is_some()
+        || h.source.cause.is_some_and(|c| h.ents.player(c).is_some()));
     if reflected {
         return Some(1000.0);
     }

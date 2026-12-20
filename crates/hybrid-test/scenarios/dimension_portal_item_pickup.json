@@ -1,0 +1,22 @@
+{
+  "description": "A player returns from the Nether and picks up a crimson root beside the exit in the arrival tick. Dropping it again leaves one item whose resting movement follows its entity id.",
+  "dimensions": true,
+  "rules": {"spawn_monsters": "false", "players_nether_portal_default_delay": "1"},
+  "region": [[0, -61, 6], [4, -54, 18]],
+  "views": [{"dimension": "minecraft:the_nether", "region": [[0, 3, 0], [3, 9, 2]]}],
+  "ticks": 40,
+  "setup": [
+    {"op": "fill", "from": [0, -60, 8], "to": [3, -56, 8], "block": "minecraft:obsidian"},
+    {"op": "fill", "from": [1, -59, 8], "to": [2, -57, 8], "block": "minecraft:nether_portal[axis=x]"},
+    {"op": "fill", "dimension": "minecraft:the_nether", "from": [0, 4, 1], "to": [3, 8, 1], "block": "minecraft:obsidian"},
+    {"op": "fill", "dimension": "minecraft:the_nether", "from": [1, 5, 1], "to": [2, 7, 1], "block": "minecraft:nether_portal[axis=x]"}
+  ],
+  "entities": [
+    {"name": "steve", "type": "minecraft:player", "dimension": "minecraft:the_nether", "client": true, "pos": [1.5, 5.0, 1.5], "rot": [0, 0]}
+  ],
+  "actions": [
+    {"tick": 1, "op": "command", "command": "summon minecraft:item 1.5 -59.0 9.5 {Item:{id:\"minecraft:crimson_roots\",count:1}}"},
+    {"tick": 5, "op": "command", "command": "tp steve 1.5 -60 10.5 0 0"},
+    {"tick": 6, "op": "packet", "entity": "steve", "packet": "player_action", "data": "0500000000000000000000"}
+  ]
+}

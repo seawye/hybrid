@@ -46,6 +46,7 @@ pub mod recipes;
 pub mod scheduler;
 pub mod scoreboard;
 pub mod server;
+pub mod services;
 pub mod slots;
 pub mod structures;
 pub mod trim;
@@ -196,6 +197,12 @@ impl Caller<'_> {
     pub fn number(&self) -> u32 {
         self.plugin.map_or(0, |p| p.abi_id)
     }
+
+    /// Whether the calling thread may wait for slow work such as a request to a service: one
+    /// outside plugin callbacks (a plugin's own thread) or a background task's.
+    pub fn may_wait(&self) -> bool {
+        !crate::crash::in_plugin_call() || crate::scheduler::in_background()
+    }
 }
 
 /// The subject of an owner-bound function: what the calling context must own.
@@ -254,6 +261,11 @@ pub trait Owned {
     fn missing_write(&self) -> Error {
         Error::unsupported()
     }
+    /// Runs `visitor` with a read-only view of `subject` in another world as that world ended
+    /// its last tick, when this world can tell (a player of another world): what a callback
+    /// that holds only its own world reads of the others, as on Paper when the other world
+    /// ticked before. Nothing runs when it cannot tell.
+    fn last_tick(&self, _subject: &Subject, _visitor: &mut dyn FnMut(&mut dyn World)) {}
 }
 
 macro_rules! super_traits {
@@ -443,6 +455,21 @@ pub(crate) fn on_owner<R>(
                 result = call(other);
             }
         });
+        if !write && call.is_some() {
+            // The other world ticks: its state as it ended its last tick. What that view
+            // cannot answer belongs to its owner.
+            world.last_tick(subject, &mut |other| {
+                if let Some(call) = call.take() {
+                    result = call(other).map_err(|e| {
+                        if e.code == status::UNSUPPORTED {
+                            Error::wrong_owner()
+                        } else {
+                            e
+                        }
+                    });
+                }
+            });
+        }
         return result;
     }
     let worlds = ctx.worlds.as_deref_mut().ok_or_else(Error::wrong_owner)?;

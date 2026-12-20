@@ -1,10 +1,11 @@
 //! The data-driven trades (`minecraft:villager_trade`, `minecraft:trade_set`) and turning them
 //! into offers (`VillagerTrade.getOffer`, `AbstractVillager.addOffersFromTradeSet`).
 
+use hybrid_data::names;
 use std::collections::HashMap;
 
-use hybrid_data::registry::{HolderSetRef, qualify, qualify_entry};
 use serde_json::Value;
+use hybrid_data::registry::{HolderSetRef, qualify, qualify_entry};
 
 use super::{ItemCost, MerchantOffer, MerchantOffers};
 use crate::loot::{LootCondition, LootEval, LootFloat, LootFunction, LootInt, LootTables};
@@ -170,7 +171,7 @@ impl VillagerTrade {
             );
             let set: Vec<u32> = entries
                 .iter()
-                .flat_map(|e| holder_set("minecraft:enchantment", e))
+                .flat_map(|e| holder_set(names::registry::ENCHANTMENT, e))
                 .collect();
             if stored.iter().any(|(id, _)| set.contains(id)) {
                 additional = additional.wrapping_mul(2);
@@ -370,7 +371,8 @@ fn component_patch(v: Option<&Value>) -> Result<hybrid_protocol::item::Component
 
 /// The type id of `minecraft:additional_trade_cost`.
 fn additional_trade_cost_type() -> Option<u16> {
-    hybrid_data::registry::DATA_COMPONENT_TYPE.id("minecraft:additional_trade_cost")
+    hybrid_data::registry::DATA_COMPONENT_TYPE
+        .id(names::data_component_type::ADDITIONAL_TRADE_COST)
 }
 
 /// `ItemStack.remove(type)` of a patched component.

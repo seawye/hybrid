@@ -1,0 +1,3 @@
+tick = 0
+cause = "At snapshot load in 30100/2026-11-30_10-53-50 and 30100/2026-12-05_12-07-08 resync1, leaf litter, grass block/dirt and coal ore/stone differ in chunks missing from the checkpoint and generated independently."
+owner = "world-developer"

@@ -10,6 +10,23 @@ use hybrid_protocol::types::{GameProfile, RawBytes};
 use std::sync::Arc;
 
 impl Conn {
+    /// Whether the client is a translated one of a version before 26.4: it gets the RSA login
+    /// and compression as soon as the threshold arrives.
+    pub(super) fn before_key_exchange(&self) -> bool {
+        self.adapter
+            .as_ref()
+            .is_some_and(|a| !a.version().has_key_exchange())
+    }
+
+    /// The client's protocol number: a translated client's own, else the server's.
+    pub(super) fn client_protocol(&self) -> i32 {
+        self.adapter
+            .as_ref()
+            .map_or(hybrid_protocol::PROTOCOL_VERSION, |a| {
+                a.version().protocol
+            })
+    }
+
     /// Compression from here on, both ways.
     pub(super) fn compress(&mut self, threshold: i32) {
         self.out.control(Out::Compression(threshold));

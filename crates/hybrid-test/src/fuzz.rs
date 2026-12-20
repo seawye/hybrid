@@ -19,8 +19,8 @@
 use hybrid_base::jcast;
 use std::collections::HashMap;
 
-use hybrid_protocol::Packet;
 use serde_json::{Value, json};
+use hybrid_protocol::Packet;
 
 use hybrid_protocol::packets::play::serverbound::{
     Input, MoveFlags, MovePlayerPos, MovePlayerPosRot, MovePlayerRot, MovePlayerStatusOnly,

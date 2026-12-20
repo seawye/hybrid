@@ -107,6 +107,28 @@ pub fn teams_allow_damage(
     team.friendly_fire || team_of(ents, env, other).is_none_or(|t| t.name != team.name)
 }
 
+/// [`can_harm_player`] of `player` by the player `other` in another world, by the team of
+/// its name.
+pub fn can_harm_player_elsewhere(
+    ents: &Entities,
+    env: &Env<'_>,
+    player: EntityId,
+    other: u128,
+) -> bool {
+    if !env.rules.bool(crate::rules::Rule::PVP) {
+        return false;
+    }
+    let Some(team) = team_of(ents, env, player) else {
+        return true;
+    };
+    team.friendly_fire
+        || ents
+            .elsewhere
+            .name(other)
+            .and_then(|n| (env.entity_team)(&n))
+            .is_none_or(|t| t.name != team.name)
+}
+
 /// `ServerPlayer.canHarmPlayer(target)`: the pvp rule, then `doTeamsAllowDamage` (members of
 /// one team hurt each other only with friendly fire).
 pub fn can_harm_player(

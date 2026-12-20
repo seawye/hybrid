@@ -163,13 +163,14 @@ fn update(
             )),
         );
         let (handle, owner, path) = (server.handle(), source.clone(), shown.clone());
-        let spawned = hybrid_platform::thread::named("Update check".to_owned()).spawn(move || {
-            let checked = handover::check(&new);
-            handle.run_global(move |server| match checked {
-                Ok(checked) => schedule(server, &owner, seconds, &reason, Some(&checked)),
-                Err(e) => reply(&owner, failed(&e, &shown)),
+        let spawned =
+            hybrid_platform::thread::named("Update check".to_owned()).spawn(move || {
+                let checked = handover::check(&new);
+                handle.run_global(move |server| match checked {
+                    Ok(checked) => schedule(server, &owner, seconds, &reason, Some(&checked)),
+                    Err(e) => reply(&owner, failed(&e, &shown)),
+                });
             });
-        });
         if let Err(e) = spawned {
             reply(source, failed(&e.to_string(), &path));
         }

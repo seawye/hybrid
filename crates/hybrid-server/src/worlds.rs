@@ -14,6 +14,8 @@
 //! weather, game rules, difficulty and the player data are those of the server, as in Vanilla
 //! for all dimensions.
 
+use hybrid_data::names;
+use hybrid_data::names::dimension::OVERWORLD;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -30,7 +32,9 @@ use hybrid_storage::{
     AnvilCodec, Compression, IoPool, KeepUnreadable, OwnCodec, RegionStoreProvider, StoreSettings,
     WorldFormat,
 };
-use hybrid_world::chunks::{ChunkSettings, ChunkSlots, Chunks, Executor, SaveSettings};
+use hybrid_world::chunks::{
+    ChunkSettings, ChunkSlots, Chunks, Executor, PlayerArea, SaveSettings,
+};
 use hybrid_world::tracking::{CrowdSettings, EntityTrackerProvider, TrackerSettings};
 
 use crate::dimensions::Environment;
@@ -155,7 +159,7 @@ impl WorldSpec {
             return Ok(self.environment.kind());
         };
         packs
-            .and_then(|p| p.registry("minecraft:dimension_type"))
+            .and_then(|p| p.registry(names::registry::DIMENSION_TYPE))
             .and_then(|r| r.get(kind))
             .map(|_| kind)
             .ok_or_else(|| format!("no data pack has the dimension type {kind}"))
@@ -178,7 +182,7 @@ impl WorldSpec {
         let kind = self.environment.kind();
         let preset = |preset: &str| -> Option<serde_json::Value> {
             let entry = packs?
-                .registry("minecraft:worldgen/world_preset")?
+                .registry(names::registry::WORLDGEN_WORLD_PRESET)?
                 .get(preset)?;
             let json: serde_json::Value = serde_json::from_str(entry.json.get()).ok()?;
             json.get("dimensions")?.get(kind)?.get("generator").cloned()
@@ -195,25 +199,27 @@ impl WorldSpec {
         };
         let plugin = base != self.generator.as_str();
         let mut generator = match base {
-            "normal" | "" => preset("minecraft:normal"),
-            "amplified" => preset("minecraft:amplified"),
-            "large_biomes" => preset("minecraft:large_biomes"),
+            "normal" | "" => preset(names::worldgen::world_preset::NORMAL),
+            "amplified" => preset(names::worldgen::world_preset::AMPLIFIED),
+            "large_biomes" => preset(names::worldgen::world_preset::LARGE_BIOMES),
             "flat" => {
                 let flat = packs
-                    .and_then(|p| p.registry("minecraft:worldgen/world_preset"))
-                    .and_then(|r| r.get("minecraft:flat"))
+                    .and_then(|p| p.registry(names::registry::WORLDGEN_WORLD_PRESET))
+                    .and_then(|r| r.get(names::worldgen::world_preset::FLAT))
                     .and_then(|e| serde_json::from_str::<serde_json::Value>(e.json.get()).ok())
                     .and_then(|j| {
                         j.pointer("/dimensions/minecraft:overworld/generator")
                             .cloned()
                     });
-                Some(flat.unwrap_or_else(|| serde_json::json!({ "type": "minecraft:flat" })))
+                Some(flat.unwrap_or_else(
+                    || serde_json::json!({ "type": names::worldgen::chunk_generator::FLAT }),
+                ))
             }
             "void" => Some(serde_json::json!({
-                "type": "minecraft:flat",
+                "type": names::worldgen::chunk_generator::FLAT,
                 "settings": {
                     "layers": [],
-                    "biome": "minecraft:the_void",
+                    "biome": names::worldgen::biome::THE_VOID,
                     "lakes": false,
                     "features": false,
                     "structure_overrides": [],
@@ -296,6 +302,8 @@ pub(crate) struct WorldFactory {
     pub(crate) terrains: crate::world_setup::GeneratorsByDimension,
     pub(crate) extra_gens: crate::world_setup::ExtraWorldGens,
     pub(crate) writer: FileWriter,
+    /// Orders the chunk records of every world's joint save points.
+    pub(crate) save_fence: Arc<hybrid_world::chunks::SaveFence>,
     pub(crate) random_sequences:
         Arc<std::sync::Mutex<hybrid_game::random_sequences::RandomSequences>>,
     /// The server's fluid shapes for clips, shared by its worlds when they tick one after
@@ -309,6 +317,21 @@ pub(crate) struct WorldFactory {
 
 impl WorldFactory {
     /// Builds the world `id` of `(dimension, dimension type)` stored at `place`.
+    /// The mob state of a new world; chunk generation spawns follow its generator's random.
+    fn world_mobs(
+        &self,
+        place: &WorldPlace<'_>,
+        dimension: &str,
+        rules: &WorldRules,
+    ) -> crate::mobs::WorldMobs {
+        let world_gen = place.world_gen;
+        let legacy_random = world_gen.legacy_random_source_of(self.packs.as_deref(), dimension);
+        let table = self.spawn_table.clone();
+        let mut mobs = crate::mobs::WorldMobs::new(table, (place.seed, legacy_random), rules);
+        mobs.plugin.bonus_chest = world_gen.bonus_chest;
+        mobs
+    }
+
     #[allow(
         clippy::too_many_arguments,
         reason = "shared state and frame are separate parameters"
@@ -339,24 +362,24 @@ impl WorldFactory {
         let tracker = self.tracker.create(&tracker_settings);
         let info = crate::world_setup::world_info(packs, place.dir.clone(), dimension, kind, seed)?;
         global.world.dimensions.set_dir(id, &place.dir);
-        let index = id.0;
         let (store, codec) = if let Some((pool, settings)) = &self.built_in_storage {
             RegionStoreProvider {
                 format: place.format,
                 pool: pool.clone(),
                 settings: *settings,
             }
-            .paired(
+            .paired_with_writer(
                 &info,
                 self.compression,
                 self.own_level,
                 Arc::clone(&place.upgrades),
+                Some(global.world.level.writer()),
             )
             .map_err(|e| StartError::io(&info.dir, &e))?
         } else {
             let store = self
                 .storage
-                .create(&info, DimensionId(index))
+                .create(&info, DimensionId(id.0))
                 .map_err(|e| StartError::io(&info.dir, &e))?;
             let codec: Arc<dyn hybrid_chunk::store::ChunkCodec> = match place.format {
                 WorldFormat::Anvil => Arc::new(KeepUnreadable::new(
@@ -384,7 +407,7 @@ impl WorldFactory {
         .map_err(|e| StartError::Io(format!("chunk generator of {dimension}: {e}")))?;
         // Plugins' structure events (`STRUCTURE_GENERATE`) of this world.
         generator.set_structure_hook(Arc::new(crate::plugins::structure_hook::Hook(
-            global.plugin.plugins.structure_hook(u32::from(index)),
+            global.plugin.plugins.structure_hook(u32::from(id.0)),
         )));
         let slots = ChunkSlots {
             store,
@@ -397,7 +420,7 @@ impl WorldFactory {
             generator,
             light: self.light.create(&info),
         };
-        let settings = self.chunk_settings(config, &rules, view_distance, index);
+        let settings = self.chunk_settings(config, &rules, view_distance, id.0);
         let level_settings =
             crate::world_setup::level_settings(packs, &info, kind, &rules, &config.properties);
         let climate =
@@ -441,8 +464,7 @@ impl WorldFactory {
                 hybrid_game::level::STRUCTURE_REFS_SAVED_DATA
             ),
         }
-        let mut mobs = crate::mobs::WorldMobs::new(self.spawn_table.clone(), seed, &rules);
-        mobs.plugin.bonus_chest = place.world_gen.bonus_chest;
+        let mobs = self.world_mobs(place, dimension, &rules);
         let mut world = ServerWorld::new(
             id,
             dimension.to_owned(),
@@ -459,7 +481,7 @@ impl WorldFactory {
                 .is_some_and(|t| t.has_ender_dragon_fight),
             Arc::clone(frame),
         );
-        if dimension != "minecraft:overworld" && global.world.dimensions.folder(id).is_none() {
+        if dimension != OVERWORLD && global.world.dimensions.folder(id).is_none() {
             world.level_mut().own_spawn =
                 crate::plugins::block_spawn::own_spawn(&world.data, global.world.extra_data)
                     .as_ref()
@@ -512,7 +534,7 @@ impl WorldFactory {
                 hybrid_config::ColdChunks::Zstd => Some(hybrid_chunk::ColdCodec::Zstd),
             },
             cold_after: u64::from(rules.chunks.cold_after) * 20,
-            player_area: crate::world::player_area(&rules.chunks),
+            player_area: PlayerArea::of(&rules.chunks),
             // Sharing neighbours saves CPU, but large jobs reduce parallel throughput.
             pregen_group_side: if self.executor.parallelism() == 1 {
                 hybrid_world::chunks::PREGEN_GROUP_SIDE
@@ -533,6 +555,10 @@ impl WorldFactory {
         dimension: &str,
         seed: i64,
     ) {
+        level.set_journal_cut(
+            config.server.storage.journal_cut,
+            config.server.storage.journal_cut_verify,
+        );
         level.set_game_time(global.world.level.game_time());
         level.generation = self
             .terrains
@@ -560,8 +586,8 @@ impl WorldFactory {
         }
     }
 
-    /// Attaches the shared parts (maps, commands, loot, hooks, templates, packs) to the level;
-    /// returns the levels its block commands lend.
+    /// Attaches the shared parts (maps, commands, loot, hooks, templates, packs, save fence) to the
+    /// level; returns the levels its block commands lend.
     fn attach_level(
         &self,
         level: &mut Level,
@@ -569,6 +595,7 @@ impl WorldFactory {
         frame: &Arc<crate::frame::Frame>,
         id: WorldId,
     ) -> Arc<crate::commands::LentLevels> {
+        level.chunks.share_save_fence(Arc::clone(&self.save_fence));
         level.entities.minecart_improvements = global
             .systems
             .packs
@@ -748,7 +775,9 @@ pub(crate) fn read_level_data(
 /// What Paper 26 gives a world it creates in `level_overrides.dat` besides the spawn
 /// (`PaperLevelOverrides.createFromLiveLevelData`): the server's game time, default game mode
 /// and difficulty, not hardcore, initialized.
-pub(crate) fn level_overrides_defaults(level: &crate::level::LevelState) -> hybrid_nbt::Compound {
+pub(crate) fn level_overrides_defaults(
+    level: &crate::level::LevelState,
+) -> hybrid_nbt::Compound {
     let difficulty = hybrid_nbt::Compound::new()
         .with(
             "difficulty",

@@ -54,7 +54,8 @@ impl World {
 
     /// Two regions of chunks; every third one players stayed near; (3, 1) holds a named mob.
     fn new(name: &str) -> World {
-        let dir = std::env::temp_dir().join(format!("hybrid-trim-{name}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("hybrid-trim-{name}-{}", std::process::id()));
         let _ = hybrid_platform::fs::remove_dir_all(&dir);
         let (pool, target) = World::open(&dir, WorldFormat::Anvil);
         let golden = crate::chunk_nbt::tests::golden();

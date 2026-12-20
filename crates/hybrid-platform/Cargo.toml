@@ -14,6 +14,8 @@ categories = ["os", "game-development"]
 [dependencies]
 # The system's random bytes (`random`).
 getrandom.workspace = true
+# The system's time zone and its rules (`time::local_offset`).
+jiff.workspace = true
 log.workspace = true
 # The socket types (`net`); on WASI the ones over the host's sockets (`--cfg tokio_unstable`).
 tokio = { workspace = true, features = ["net"] }

@@ -1,10 +1,10 @@
 //! Entities per section, in Vanilla's order.
 
+use rustc_hash::{FxHashMap, FxHashSet};
 use hybrid_base::Aabb;
 use hybrid_base::SectionPos;
 use hybrid_base::math::floor;
 use hybrid_data::entity::EntityTypeId;
-use rustc_hash::FxHashMap;
 
 use super::EntityId;
 
@@ -216,6 +216,9 @@ pub struct SectionIndex {
     /// the world has none of costs nothing.
     totals: Vec<u32>,
     present: KindSet,
+    /// The chunks a non-player entity entered or left since [`SectionIndex::clean_members`]:
+    /// their entity records changed in a way a journal cut must write.
+    members_changed: FxHashSet<(i32, i32)>,
 }
 
 /// Sections per player region on X and Z, as a shift (8 sections, 128 blocks).
@@ -252,9 +255,69 @@ impl SectionIndex {
         self.sections.shrink_to_fit();
         self.columns.shrink_to_fit();
         self.player_regions.shrink_to_fit();
+        self.members_changed.shrink_to_fit();
     }
 
+    /// The chunks a non-player entity entered or left since they were cleaned, in no order.
+    pub fn members_changed(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
+        self.members_changed.iter().copied()
+    }
+
+    /// Counts the chunk's entities as changed (an entity in it got another UUID).
+    pub(super) fn mark_members(&mut self, x: i32, z: i32) {
+        self.members_changed.insert((x, z));
+    }
+
+    /// The entities of the chunk are written: they count as unchanged.
+    pub(super) fn clean_members(&mut self, x: i32, z: i32) {
+        if !self.members_changed.is_empty() {
+            self.members_changed.remove(&(x, z));
+        }
+    }
+
+    /// Adds an entity; a non-player marks its chunk's members as changed.
     pub(super) fn insert(
+        &mut self,
+        section: SectionPos,
+        class: EntityClass,
+        kind: EntityTypeId,
+        id: EntityId,
+        aabb: Aabb,
+    ) -> u32 {
+        if class == EntityClass::Other {
+            self.members_changed.insert((section.x, section.z));
+        }
+        self.insert_unmarked(section, class, kind, id, aabb)
+    }
+
+    /// Removes an entity; a non-player marks its chunk's members as changed.
+    pub(super) fn remove(&mut self, section: SectionPos, class: EntityClass, id: EntityId) {
+        if class == EntityClass::Other {
+            self.members_changed.insert((section.x, section.z));
+        }
+        self.remove_unmarked(section, class, id);
+    }
+
+    /// Moves an entity into another section: only a move into another chunk changes the
+    /// chunks' members.
+    pub(super) fn relocate(
+        &mut self,
+        old: SectionPos,
+        section: SectionPos,
+        class: EntityClass,
+        kind: EntityTypeId,
+        id: EntityId,
+        aabb: Aabb,
+    ) -> u32 {
+        if (old.x, old.z) != (section.x, section.z) {
+            self.remove(old, class, id);
+            return self.insert(section, class, kind, id, aabb);
+        }
+        self.remove_unmarked(old, class, id);
+        self.insert_unmarked(section, class, kind, id, aabb)
+    }
+
+    fn insert_unmarked(
         &mut self,
         section: SectionPos,
         class: EntityClass,
@@ -288,7 +351,7 @@ impl SectionIndex {
         slot
     }
 
-    pub(super) fn remove(&mut self, section: SectionPos, class: EntityClass, id: EntityId) {
+    fn remove_unmarked(&mut self, section: SectionPos, class: EntityClass, id: EntityId) {
         let key = section.as_long();
         let Some(entry) = self.sections.get_mut(&key) else {
             return;
@@ -458,11 +521,20 @@ impl SectionIndex {
         };
         if volume <= self.sections.len() as u64 {
             // The sections in key order without collecting them: a field of the key orders
-            // as unsigned, so 0 and up come before the negatives.
+            // as unsigned, so 0 and up come before the negatives. One lookup per chunk
+            // column; only the sections its list holds are looked up.
             let unsigned = |min: i32, max: i32| (min.max(0)..=max).chain(min..=max.min(-1));
             for x in min_x..=max_x {
                 for z in unsigned(min_z, max_z) {
-                    for y in unsigned(min_y, max_y) {
+                    let Some(ys) = self.columns.get(&(x, z)) else {
+                        continue;
+                    };
+                    let upper = ys.iter().filter(|&&y| y >= 0);
+                    let lower = ys.iter().filter(|&&y| y < 0);
+                    for &y in upper.chain(lower) {
+                        if y < min_y || y > max_y {
+                            continue;
+                        }
                         let key = SectionPos::new(x, y, z).as_long();
                         if let Some(section) = self.sections.get(&key) {
                             f(section);

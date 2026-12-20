@@ -84,7 +84,7 @@ pub struct PathMob {
 pub type MalusTable = [(PathType, f32)];
 
 /// A node of a computed path.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, hybrid_macros::CutTracked)]
 pub struct PathNode {
     pub x: i32,
     pub y: i32,
@@ -93,7 +93,7 @@ pub struct PathNode {
 }
 
 /// `Path`: the nodes, the next node to walk to and the target.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, hybrid_macros::CutTracked)]
 pub struct Path {
     pub nodes: Vec<PathNode>,
     pub next: usize,

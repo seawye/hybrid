@@ -37,7 +37,7 @@ impl WorldMobs {
         if !falling && portal::tick_portal(level, &mut *ents, id, in_end, &mut self.cx.travel) {
             return;
         }
-        std::mem::swap(&mut level.entities, ents);
+        std::mem::swap(&mut *level.entities, ents);
         if falling {
             // The entities a landing block hurts take the damage before it lands.
             if let Some(resume) = block::tick_until_hurt(level, id, in_end, &mut self.cx) {
@@ -49,7 +49,7 @@ impl WorldMobs {
         }
         self.apply_explosion_hurts(level, survival, global, frame, dimension);
         self.apply_actions(level, survival, global, frame, dimension);
-        std::mem::swap(&mut level.entities, ents);
+        std::mem::swap(&mut *level.entities, ents);
         if !falling {
             portal::enter_portals(level, &mut *ents, id, &mut self.cx.gateways);
         }

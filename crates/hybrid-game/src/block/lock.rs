@@ -217,8 +217,8 @@ mod tests {
         let plain = ItemStack::new(hook, 1);
         assert!(!unlocks_with(game_data, &lock, &plain));
         let mut keyed = plain.clone();
-        let t =
-            hybrid_protocol::components_nbt::type_by_name("minecraft:custom_data").expect("type");
+        let t = hybrid_protocol::components_nbt::type_by_name("minecraft:custom_data")
+            .expect("type");
         let data = hybrid_nbt::snbt::parse_compound("{key:1b,other:2}").expect("data");
         let wire =
             hybrid_item::item_nbt::component_from_nbt(t, &Tag::Compound(data)).expect("wire");

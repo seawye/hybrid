@@ -473,7 +473,8 @@ pub(super) fn merge_data(
     };
     fake.entity = entity;
     fake.nbt = merged;
-    if let Some(items) = entity.and_then(|e| hybrid_game::player::all_entity_data(&fakes.stage, e))
+    if let Some(items) =
+        entity.and_then(|e| hybrid_game::player::all_entity_data(&fakes.stage, e))
     {
         let packet = SharedPacket::of(&SetEntityData {
             entity_id: fake.network_id,

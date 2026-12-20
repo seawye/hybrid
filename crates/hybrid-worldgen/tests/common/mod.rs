@@ -14,10 +14,10 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
+use serde_json::Value;
 use hybrid_chunk::facts;
 use hybrid_data::block::{BlockState, STATE_COUNT};
 use hybrid_datapack::LoadedPacks;
-use serde_json::Value;
 
 fn workspace_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -67,8 +67,10 @@ fn world_packs(vanilla: &std::path::Path, folder: PathBuf, cache: &std::path::Pa
 
 /// Installs the per-state chunk facts from the generated block data and the pack's tags.
 fn install_facts(packs: &LoadedPacks) {
-    let motion =
-        hybrid_worldgen::blocks::BlockSet::from_tag(packs, "minecraft:blocks_motion_in_heightmap");
+    let motion = hybrid_worldgen::blocks::BlockSet::from_tag(
+        packs,
+        "minecraft:blocks_motion_in_heightmap",
+    );
     let motion_no_leaves = hybrid_worldgen::blocks::BlockSet::from_tag(
         packs,
         "minecraft:blocks_motion_in_heightmap_no_leaves",

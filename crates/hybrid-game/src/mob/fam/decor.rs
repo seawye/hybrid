@@ -3,6 +3,7 @@
 //! tick skips the `Mob` parts for this family (see `Family::Decor` in `living.rs`).
 
 use crate::actions::{ArmorStand, Game};
+use hybrid_data::names;
 
 use hybrid_nbt::Compound;
 use hybrid_protocol::packets::play::clientbound::SoundSource;
@@ -48,16 +49,16 @@ impl FamilyHooks for Hooks {
     }
     fn hurt_sound(_data: Option<&hybrid_gamedata::GameData>, m: &MobData) -> &'static str {
         if m.kind == Kind::ArmorStand {
-            "minecraft:entity.armor_stand.hit"
+            names::sound_event::ENTITY_ARMOR_STAND_HIT
         } else {
-            "minecraft:entity.generic.hurt"
+            names::sound_event::ENTITY_GENERIC_HURT
         }
     }
     fn death_sound(_data: Option<&hybrid_gamedata::GameData>, m: &MobData) -> &'static str {
         if m.kind == Kind::ArmorStand {
-            "minecraft:entity.armor_stand.break"
+            names::sound_event::ENTITY_ARMOR_STAND_BREAK
         } else {
-            "minecraft:entity.generic.death"
+            names::sound_event::ENTITY_GENERIC_DEATH
         }
     }
     fn experience_reward(_m: &mut MobData) -> i32 {

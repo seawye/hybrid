@@ -55,6 +55,7 @@ pub(crate) fn with_tick<R>(
             raining_at: &raining,
             border: None,
             void_damage: crate::level::VoidDamage::default(),
+            invulnerable_heal_exhaustion: true,
             display_name: &names,
             entity_team: &|_| None,
             enter_gateway: &mut |_| false,
@@ -71,7 +72,7 @@ pub(crate) fn with_tick<R>(
         };
         let mut t = Tick {
             level,
-            ents: &mut ents,
+            ents: &mut *ents,
             env: &mut env,
             cx: &mut cx,
             id,

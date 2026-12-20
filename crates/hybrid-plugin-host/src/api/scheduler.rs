@@ -27,10 +27,16 @@ use crate::scheduler::Request;
 
 impl SchedulerHost for HostCall<'_> {
     fn schedule(&self, spec: &TaskSpec) -> Result<u64> {
-        if (spec.size as usize) < size_of::<TaskSpec>() {
+        // Before 1.1 the record ends before `flags`.
+        if (spec.size as usize) < std::mem::offset_of!(TaskSpec, flags) {
             Err(Error::invalid("the task spec is too small"))
         } else {
-            Request::new(self.inner, spec).and_then(|request| {
+            let flags = if (spec.size as usize) >= size_of::<TaskSpec>() {
+                spec.flags
+            } else {
+                0
+            };
+            Request::new(self.inner, spec, flags).and_then(|request| {
                 self.inner
                     .tasks
                     .schedule(self.inner, self.plugin, &request)

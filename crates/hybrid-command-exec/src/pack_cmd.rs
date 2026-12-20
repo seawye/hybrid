@@ -204,7 +204,11 @@ fn enable(
         true,
     );
     let size = count(selected.len());
-    frame.reload_packs(&selected, source, hybrid_abi::events::reload_cause::COMMAND);
+    frame.reload_packs(
+        &selected,
+        source,
+        hybrid_abi::events::reload_cause::COMMAND,
+    );
     Ok(size)
 }
 
@@ -233,7 +237,11 @@ fn disable(
         true,
     );
     let size = count(selected.len());
-    frame.reload_packs(&selected, source, hybrid_abi::events::reload_cause::COMMAND);
+    frame.reload_packs(
+        &selected,
+        source,
+        hybrid_abi::events::reload_cause::COMMAND,
+    );
     Ok(size)
 }
 

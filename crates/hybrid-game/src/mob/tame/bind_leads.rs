@@ -3,6 +3,7 @@
 
 #[allow(clippy::wildcard_imports, reason = "moved out of the parent module")]
 use super::*;
+use hybrid_data::names;
 
 /// `LeadItem.useOn` on a fence and `FenceBlock.useWithoutItem` (`LeadItem.bindPlayerMobs`): the
 /// player's leashed mobs around the fence get tied to its knot.
@@ -120,7 +121,7 @@ pub fn bind_player_mobs(
             set_leashed_to(ents, env, m, knot);
         }
     }
-    entity_sound(ents, env, knot, "minecraft:item.lead.tied");
+    entity_sound(ents, env, knot, names::sound_event::ITEM_LEAD_TIED);
     crate::output::game_event(
         env.out,
         crate::game_events::events().block_attach,

@@ -14,13 +14,13 @@ use crate::state::Entities;
 use crate::state::Level;
 use crate::state::context::Env;
 use crate::state::damage::DamageSource;
+use names::mob_name;
 use hybrid_base::Vec3;
 use hybrid_base::random::RandomSource;
 use hybrid_gamedata::advancements::predicate::EntityView;
 use hybrid_protocol::SharedPacket;
 use hybrid_protocol::packets::play::clientbound::EntityEvent;
 use hybrid_world::entity::{EntityId, Pose};
-use names::mob_name;
 
 /// `checkTotemDeathProtection` of a dying mob: a death protection item in a hand is used up
 /// and the mob lives on with one health point.
@@ -203,16 +203,13 @@ pub(super) fn die(
     let network_id = e.network_id().0;
     let victim_uuid = e.uuid();
     let victim_kind = e.kind();
-    // `getKillCredit().awardKillScore(this, source)`: the player that hurt it last, else the
-    // last attacking mob.
-    let credit = ents.mob(target).and_then(|m| {
-        m.last_hurt_by_player
-            .filter(|_| m.last_hurt_by_player_time > 0)
-            .or(m.last_hurt_by_mob)
-    });
+    // `getKillCredit().awardKillScore(this, source)`: the player that hurt it last (here or in
+    // another world), else the last attacking mob.
+    let (credit, remote) = kill_credit(ents, target);
     // `ServerPlayer.awardKillScore`: `PLAYER_KILLED_ENTITY` of the player with the credit,
-    // before the death loot (the victim still wears its equipment).
+    // before the death loot (the victim still wears its equipment), also in another world.
     player_killed_entity(ents, env, target, &source, credit, mob_kind, pos);
+    remote_kill(ents, env, target, &source, remote);
     // `Creeper.killedEntity`: a charged creeper's kill drops `charged_creeper/root` (the
     // mob heads) once.
     charged_creeper_heads(level, ents, env, target, &source, pos);
@@ -241,7 +238,7 @@ pub(super) fn die(
     // `dropAllDeathLoot`: the loot table, then the experience.
     let mut drops = Vec::new();
     if !loot_baby && env.rules.bool(Rule::MOB_DROPS) {
-        drops = death_loot(level, ents, env, target, &source, killed_by_player);
+        drops = death_loot(level, ents, env, cx, target, &source, killed_by_player);
     }
     // `dropExperience`: the reward is drawn after the loot (item entities use their own random).
     let mut experience =
@@ -253,7 +250,9 @@ pub(super) fn die(
     let killer = credit.or(source.cause);
     let killer_uuid = killer
         .and_then(|id| ents.store.get(id))
-        .map_or(0, |e| e.uuid());
+        .map(|e| e.uuid())
+        .or(remote.or(source.remote).map(|r| r.uuid))
+        .unwrap_or(0);
     if let Some(hooks) = ents.hooks_for(crate::hooks::EventKind::EntityDrops)
         && let Some(e) = ents.store.get(target)
     {
@@ -263,7 +262,9 @@ pub(super) fn die(
             other: source
                 .cause
                 .and_then(|c| ents.store.get(c))
-                .map_or(0, |c| c.uuid()),
+                .map(|c| c.uuid())
+                .or(source.remote.map(|r| r.uuid))
+                .unwrap_or(0),
             key: env.types.get(source.kind).id.clone(),
             item: crate::hooks::items_snbt(&drops),
             value: i64::from(experience),
@@ -317,9 +318,8 @@ fn tame_death_message(ents: &Entities, env: &mut Env<'_>, target: EntityId, sour
     {
         let name = attacker_name(ents, env, target).map_or_else(|| mob_name(m), |a| a.name);
         // `getKillCredit`.
-        let credit = m
-            .last_hurt_by_player
-            .or(m.last_hurt_by_mob)
+        let credit = kill_credit(ents, target)
+            .0
             .and_then(|c| attacker_name(ents, env, c))
             .map(|a| a.name);
         if let Some(owner) =
@@ -376,7 +376,7 @@ fn charged_creeper_heads(
             env,
             target,
             source,
-            "minecraft:charged_creeper/root",
+            hybrid_data::names::loot_table::CHARGED_CREEPER_ROOT,
             0,
         )
         .unwrap_or_default();
@@ -438,6 +438,7 @@ fn death_loot(
     level: &Level,
     ents: &mut Entities,
     env: &mut Env<'_>,
+    cx: &mut MobContext,
     target: EntityId,
     source: &DamageSource,
     killed_by_player: bool,
@@ -456,10 +457,37 @@ fn death_loot(
         .filter(|m| m.kind.family() != super::super::Family::Decor)
         .map(|m| m.equipment.drop_chances)
         .map(|c| equipment_drop_chances(env.data, ents, env.types, source, c));
+    let pos = ents.store.get(target).map(|e| e.pos());
     if let Some(chances) = chances
         && let Some(m) = ents.mob_mut(target)
     {
-        super::super::equipment::death_drops(env.data, m, killed_by_player, &chances, &mut loot);
+        let mut emptied = Vec::new();
+        let before = loot.len();
+        super::super::equipment::death_drops(
+            env.data,
+            m,
+            killed_by_player,
+            &chances,
+            &mut loot,
+            &mut emptied,
+        );
+        // `setItemSlot(slot, EMPTY)` after each drop: `onEquipItem` posts the unequip game
+        // event, and a skeleton reassesses its weapon goal at once (no bow, no bow goal).
+        for (slot, old) in emptied.into_iter().zip(&loot[before..]) {
+            let empty = crate::item::ItemStack::EMPTY;
+            if let (Some(event), Some(pos)) =
+                (crate::equip::mob_on_equip(m, slot, old, &empty).event, pos)
+            {
+                cx.actions.push(super::super::WorldAction::Level(
+                    super::super::boss::warden::LevelAction::GameEvent {
+                        event,
+                        pos,
+                        context: crate::level::game_event::GameEventContext::of(Some(target)),
+                    },
+                ));
+            }
+        }
+        super::super::fam::undead::skeletons::reassess_due_now(m, env.difficulty);
         if let Some(block) =
             super::super::fam::classic::try_enderman_mut(m).and_then(|e| e.carried.take())
             && let Some(item) = hybrid_data::registry::ITEM.id(block.block().info().name)
@@ -493,6 +521,95 @@ fn death_hook(
             killer,
         );
     }
+}
+
+/// `ServerPlayer.awardKillScore` of `remote`, the kill credit of the dying `target` in another
+/// world: sent there after the tick.
+fn remote_kill(
+    ents: &mut Entities,
+    env: &Env<'_>,
+    target: EntityId,
+    source: &DamageSource,
+    remote: Option<crate::state::damage::RemoteCause>,
+) {
+    let (Some(r), Some((victim, victim_kind))) =
+        (remote, ents.store.get(target).map(|e| (e.uuid(), e.kind())))
+    else {
+        return;
+    };
+    let kill = view::RemoteKill {
+        killer: r.uuid,
+        world: r.world,
+        victim,
+        victim_name: hybrid_protocol::types::Uuid(victim).to_string(),
+        victim_kind,
+        victim_view: view::snapshot(env.data, ents, target),
+        damage: view::damage_view(env.data, ents, env.types, source),
+        victim_listens: false,
+    };
+    ents.remote_awards.push(view::RemoteAward::Kill(kill));
+}
+
+/// `getKillCredit` of a mob: [`last_hurt_by_player`], here or in another world, else the last
+/// attacking mob.
+fn kill_credit(
+    ents: &Entities,
+    target: EntityId,
+) -> (Option<EntityId>, Option<crate::state::damage::RemoteCause>) {
+    let Some(m) = ents.mob(target) else {
+        return (None, None);
+    };
+    match last_hurt_by_player(ents, m) {
+        Some(LastPlayer::Here(p)) => (Some(p), None),
+        Some(LastPlayer::Elsewhere(r)) => (None, Some(r)),
+        // A remembered player that is not found (dead and removed) gives no credit: the mob
+        // is only asked while no player is remembered.
+        None if m.last_hurt_by_player_time > 0 && m.last_hurt_by_player.is_some() => (None, None),
+        None => (m.last_hurt_by_mob, None),
+    }
+}
+
+/// Where `getLastHurtByPlayer()` of a mob is.
+pub(crate) enum LastPlayer {
+    Here(EntityId),
+    /// A player in another world (the owner of a projectile that hit it), with the world it is
+    /// in now.
+    Elsewhere(crate::state::damage::RemoteCause),
+}
+
+/// `getLastHurtByPlayer()` of a mob while remembered: a player of this world, or one in another
+/// world that hit it through a projectile, as the same player object (wherever it went since,
+/// while it is online).
+pub(crate) fn last_hurt_by_player(
+    ents: &Entities,
+    m: &crate::state::MobData,
+) -> Option<LastPlayer> {
+    if m.last_hurt_by_player_time <= 0 {
+        return None;
+    }
+    // `EntityReference.getEntity`: a dead player that `tickDeath` removed from the level is
+    // not found (until it respawns), so its kill drops no `killed_by_player` loot.
+    let removed = |id| ents.player(id).is_some_and(|p| p.survival.removed);
+    if let Some(p) = m.last_hurt_by_player {
+        return (!removed(p)).then_some(LastPlayer::Here(p));
+    }
+    let r = *m.last_hurt_by_remote.as_deref()?;
+    let here = ents.store.by_uuid(r.uuid).filter(|&id| {
+        let (Some(e), Some(p)) = (ents.store.get(id), ents.player(id)) else {
+            return false;
+        };
+        !p.survival.removed
+            && crate::state::presence::life(e.network_id().0, p.connection.presence.lives())
+                == r.life
+    });
+    if let Some(id) = here {
+        return Some(LastPlayer::Here(id));
+    }
+    let now = ents.elsewhere.find(r.uuid).filter(|p| p.life() == r.life)?;
+    Some(LastPlayer::Elsewhere(crate::state::damage::RemoteCause {
+        world: now.world,
+        ..r
+    }))
 }
 
 /// `ServerPlayer.awardKillScore`: `PLAYER_KILLED_ENTITY` of the player with the credit.
@@ -590,7 +707,8 @@ pub fn create_wither_rose(
         ));
         return;
     }
-    let Some(item) = hybrid_data::registry::ITEM.id("minecraft:wither_rose") else {
+    let Some(item) = hybrid_data::registry::ITEM.id(hybrid_data::names::item::WITHER_ROSE)
+    else {
         return;
     };
     let (uuid, y_rot, velocity, item_random) = crate::seeds::new_item_entity(env.seeds);

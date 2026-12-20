@@ -71,7 +71,7 @@ pub(crate) mod declared {
 
 interface! {
     /// Subscribing to events, and plugin events.
-    pub interface Events = "hybrid.events" (1, 35), export hybrid_events {
+    pub interface Events = "hybrid.events" (1, 36), export hybrid_events {
         /// Adds a handler; writes its handle. In `load`, and since 1.14 also while the plugin
         /// is enabled, from any thread: a dispatch that is running keeps its handlers, the
         /// next one of the kind calls the new handler too. Since 1.25

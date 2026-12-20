@@ -1,9 +1,9 @@
 //! `delta_feature`: basalt delta pools of a fluid with a rim.
 
+use serde_json::Value;
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Direction};
 use hybrid_data::block::{BlockId, BlockState, ids};
-use serde_json::Value;
 
 use crate::Error;
 use crate::blocks::parse_block_state;

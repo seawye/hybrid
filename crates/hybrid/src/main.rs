@@ -461,7 +461,7 @@ fn convert(mut args: impl Iterator<Item = String>) -> ExitCode {
     while let Some(arg) = args.next() {
         match (arg.as_str(), args.next().as_deref()) {
             ("--dir", Some(path)) => dir = PathBuf::from(path),
-            ("--to", Some("hybrid")) => {
+            ("--to", Some("hybrid" | "vanillite")) => {
                 to = Some(hybrid_storage::WorldFormat::Hybrid);
             }
             ("--to", Some("anvil")) => to = Some(hybrid_storage::WorldFormat::Anvil),
@@ -587,7 +587,7 @@ fn export(mut args: impl Iterator<Item = String>) -> ExitCode {
             }
             ("--to", _) => match args.next().as_deref() {
                 Some("anvil") => to = hybrid_storage::WorldFormat::Anvil,
-                Some("hybrid") => to = hybrid_storage::WorldFormat::Hybrid,
+                Some("hybrid" | "vanillite") => to = hybrid_storage::WorldFormat::Hybrid,
                 _ => {
                     eprintln!("--to needs anvil or hybrid\n\n{USAGE}");
                     return ExitCode::FAILURE;

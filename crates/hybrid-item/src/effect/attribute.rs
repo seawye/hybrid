@@ -7,6 +7,7 @@
 //! modifiers changed are marked dirty for `onAttributeUpdated` and the sync.
 
 use hybrid_data::entity::{ATTRIBUTES, EntityTypeId};
+use hybrid_data::names;
 
 use super::Operation;
 
@@ -51,7 +52,7 @@ impl Attribute {
     pub fn name(self) -> &'static str {
         ATTRIBUTES
             .get(usize::from(self.0))
-            .map_or("minecraft:luck", |a| a.name)
+            .map_or(names::attribute::LUCK, |a| a.name)
     }
 
     /// `Attribute.isClientSyncable`.

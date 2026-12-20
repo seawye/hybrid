@@ -1,8 +1,8 @@
 //! The platform facades against the calls they stand for: the same time per call (the
 //! facades bind to the native backend at compile time).
 
-use hybrid_platform::{fs, limits, thread, time};
 use microbench::{Bench, bench_group, bench_main, black_box};
+use hybrid_platform::{fs, limits, thread, time};
 
 fn clocks(c: &mut Bench) {
     c.bench_function("time_now", |b| b.iter(|| black_box(time::now())));

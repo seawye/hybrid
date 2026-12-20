@@ -14,6 +14,7 @@ use crate::mob::{Kind, MobData, Tick};
 use crate::state::Level;
 use hybrid_base::random::RandomSource;
 use hybrid_base::{Aabb, BlockPos, Vec3};
+use hybrid_data::names;
 use hybrid_world::entity::EntityId;
 
 /// `SulfurCube.mobInteract`: feeding babies, shearing out the block, swallowing a held
@@ -41,7 +42,7 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
                 ix.env.out,
                 None,
                 pos,
-                "minecraft:entity.small_sulfur_cube.eat",
+                names::sound_event::ENTITY_SMALL_SULFUR_CUBE_EAT,
                 hybrid_protocol::packets::play::clientbound::SoundSource::Neutral,
                 1.0,
                 1.0,
@@ -55,7 +56,12 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
     if is_primed(m) {
         return Interaction::Pass;
     }
-    if can_explode(m) && matches!(name, "minecraft:flint_and_steel" | "minecraft:fire_charge") {
+    if can_explode(m)
+        && matches!(
+            name,
+            names::item::FLINT_AND_STEEL | names::item::FIRE_CHARGE
+        )
+    {
         if !ix.level.settings.tnt_explodes {
             // The "TNT explosions are disabled" overlay message is not sent (as for TNT).
             return Interaction::Pass;
@@ -70,21 +76,25 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
             f64::from(b.y) + 0.5,
             f64::from(b.z) + 0.5,
         );
-        let (sound, source, pitch) = if name == "minecraft:flint_and_steel" {
+        let (sound, source, pitch) = if name == names::item::FLINT_AND_STEEL {
             let source = hybrid_protocol::packets::play::clientbound::SoundSource::Players;
             (
-                "minecraft:item.flintandsteel.use",
+                names::sound_event::ITEM_FLINTANDSTEEL_USE,
                 source,
                 ix.env.random.next_float() * 0.4 + 0.8,
             )
         } else {
             let (a, b) = (ix.env.random.next_float(), ix.env.random.next_float());
             let source = hybrid_protocol::packets::play::clientbound::SoundSource::Blocks;
-            ("minecraft:item.firecharge.use", source, (a - b) * 0.2 + 1.0)
+            (
+                names::sound_event::ITEM_FIRECHARGE_USE,
+                source,
+                (a - b) * 0.2 + 1.0,
+            )
         };
         let seed = crate::output::sound_seed(&ix.level.seeds);
         crate::output::play_sound(ix.env.out, None, at, sound, source, 1.0, pitch, seed);
-        if name == "minecraft:flint_and_steel" {
+        if name == names::item::FLINT_AND_STEEL {
             crate::mob::animal::hurt_held(ix.ents, ix.env, ix.player, ix.hand, 1);
         } else {
             crate::mob::animal::use_item(ix.ents, ix.player, ix.hand);
@@ -97,7 +107,7 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
         .store
         .get(ix.target)
         .map_or(0.0, |e| f64::from(e.dims().height));
-    if name == "minecraft:shears" && has_body_item(m) && crate::gameplay_actions::shear_ok(ix) {
+    if name == names::item::SHEARS && has_body_item(m) && crate::gameplay_actions::shear_ok(ix) {
         // `shear`: the block pops out at the passenger point.
         let sheared = crate::state::advancements::trigger::TriggerKind::PLAYER_SHEARED_EQUIPMENT;
         let award = crate::advancements::view::listens(ix.ents, ix.player, sheared)
@@ -139,10 +149,10 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
             m.equipment.set_guaranteed_drop(EquipmentSlot::Body);
         }
         crate::mob::animal::use_item(ix.ents, ix.player, ix.hand);
-        play(ix, pos, "minecraft:entity.sulfur_cube.absorb");
+        play(ix, pos, names::sound_event::ENTITY_SULFUR_CUBE_ABSORB);
         return Interaction::Success;
     }
-    if name == "minecraft:bucket" {
+    if name == names::item::BUCKET {
         return bucket(ix, pos);
     }
     Interaction::Pass
@@ -204,7 +214,7 @@ pub fn dispense_swallow(level: &mut Level, pos: BlockPos, stack: &mut ItemStack)
                 env.out,
                 None,
                 pos,
-                "minecraft:entity.sulfur_cube.absorb",
+                names::sound_event::ENTITY_SULFUR_CUBE_ABSORB,
                 hybrid_protocol::packets::play::clientbound::SoundSource::Neutral,
                 1.0,
                 1.0,
@@ -262,7 +272,7 @@ pub(crate) fn shear(
         env.out,
         None,
         pos,
-        "minecraft:entity.sulfur_cube.eject",
+        names::sound_event::ENTITY_SULFUR_CUBE_EJECT,
         hybrid_protocol::packets::play::clientbound::SoundSource::Neutral,
         1.0,
         1.0,
@@ -301,11 +311,11 @@ fn bucket(ix: &mut Interact<'_, '_>, pos: Vec3) -> Interaction {
         .map(|e| e.flags())
         .unwrap_or_default();
     let (mut stack, mut data) =
-        crate::mob::fam::bucket_default(m, flags, "minecraft:sulfur_cube_bucket");
+        crate::mob::fam::bucket_default(m, flags, names::item::SULFUR_CUBE_BUCKET);
     let body = m.equipment.get(EquipmentSlot::Body);
     if !body.is_empty()
-        && let Some(id) =
-            hybrid_data::registry::DATA_COMPONENT_TYPE.id("minecraft:sulfur_cube_content")
+        && let Some(id) = hybrid_data::registry::DATA_COMPONENT_TYPE
+            .id(names::data_component_type::SULFUR_CUBE_CONTENT)
     {
         let mut bytes = Vec::new();
         body.encode_template(&mut bytes);
@@ -317,9 +327,10 @@ fn bucket(ix: &mut Interact<'_, '_>, pos: Vec3) -> Interaction {
     if !ix.bucket_allowed(&stack) {
         return Interaction::Consume;
     }
-    play(ix, pos, "minecraft:item.bucket.fill_sulfur_cube");
+    play(ix, pos, names::sound_event::ITEM_BUCKET_FILL_SULFUR_CUBE);
     crate::mob::animal::filled_bucket(ix.ents, ix.player, &stack);
     crate::mob::animal::fill_held_unlimited(ix.ents, ix.env, ix.player, ix.hand, stack);
+    crate::mob::tame::drop_leash(ix.ents, ix.env, ix.target, true);
     if let Some(m) = ix.ents.mob_mut(ix.target) {
         m.removed = true;
     }
@@ -357,9 +368,8 @@ pub fn pick_up_items(t: &mut Tick<'_, '_>) {
         let m = t.mob();
         m.equipment.set(EquipmentSlot::Body, one);
         m.equipment.set_guaranteed_drop(EquipmentSlot::Body);
-        sound(t, "minecraft:entity.sulfur_cube.absorb", 1.0, 1.0);
+        sound(t, names::sound_event::ENTITY_SULFUR_CUBE_ABSORB, 1.0, 1.0);
         equipment::take(t, id, 1);
-        equipment::broadcast(t);
         break;
     }
     t.cx.ids = found;
@@ -436,7 +446,9 @@ fn apply_archetypes(
 
 /// `LivingEntity.detectEquipmentUpdates` → `SulfurCube.collectEquipmentChanges` (before
 /// `aiStep`): a newly swallowed block removes all goals and stops it, an emptied body
-/// registers them again; the archetypes of the new block replace those of the old.
+/// registers them again; the archetypes of the new block replace those of the old, and the
+/// players tracking the cube get its equipment (`handleEquipmentChanges`), whichever path
+/// changed the block (player, dispenser, pickup, shears, plugin).
 pub fn detect_equipment(t: &mut Tick<'_, '_>) {
     let level_data = t.level.game_data();
     if t.mob_ref().kind != Kind::SulfurCube {
@@ -456,4 +468,5 @@ pub fn detect_equipment(t: &mut Tick<'_, '_>) {
     let m = t.mob();
     apply_archetypes(level_data, m, &current);
     cs_mut(m).last_body = current;
+    equipment::broadcast(t);
 }

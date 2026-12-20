@@ -9,6 +9,7 @@
 mod common;
 
 use common::{f32_bits, f64_bits, golden, packs};
+use serde_json::Value;
 use hybrid_base::jcast;
 use hybrid_base::random::RandomSource;
 use hybrid_worldgen::RandomState;
@@ -16,7 +17,6 @@ use hybrid_worldgen::interval::Interval;
 use hybrid_worldgen::noise::{Noise, blended_fbm_set, blended_noise_range};
 use hybrid_worldgen::random::AnyRandom;
 use hybrid_worldgen::volume::DensityVolume;
-use serde_json::Value;
 
 /// Sample points and volumes shared by every noise of the golden.
 struct Setup {

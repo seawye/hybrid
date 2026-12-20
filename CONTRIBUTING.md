@@ -6,7 +6,7 @@ in [SECURITY.md](SECURITY.md), never in a public issue.
 
 ## What gets in
 
-The project owner ([@seawye](https://github.com/seawye)) decides what goes into Hybrid and
+The project owner ([@hthoene](https://github.com/hthoene)) decides what goes into Hybrid and
 how it changes.
 
 - **Bug fixes** are always welcome: open a pull request directly.
@@ -52,7 +52,10 @@ scripts/quick-check.sh
 It runs what CI checks first, in a minute or two: `cargo fmt`, the provenance scan (below), the
 package check, the generated-file checks (`cargo xtask codegen --check`, `egg --check`, `golden
 check`) and clippy with the clean-code rules (`cargo xtask lints`, below) over the packages your
-change can affect (`cargo xtask affected origin/dev` lists them). The tests run in the full check;
+change can affect (`cargo xtask affected origin/dev` lists them). A change to the pinned Minecraft
+version, the data fixes or data recorded from Vanilla (goldens, Vanilla chunks, packet vectors)
+also runs the tests that depend on it (`cargo xtask version guard --since origin/dev --list`
+names them). The other tests run in the full check;
 `cargo xtask parity quick` runs the quick tier of the parity scenarios by hand. `cargo deny check`
 checks the licences and advisories of dependencies.
 

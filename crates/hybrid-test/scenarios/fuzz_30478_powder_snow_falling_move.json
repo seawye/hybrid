@@ -1,0 +1,135 @@
+{
+  "description": "Random parity scenario (#132), seed 30478, shrunk: m0 (minecraft:creeper): motion.",
+  "tier": "fast",
+  "time": 6000,
+  "difficulty": "hard",
+  "region": [
+    [
+      0,
+      -62,
+      0
+    ],
+    [
+      15,
+      -36,
+      15
+    ]
+  ],
+  "ticks": 17,
+  "setup": [
+    {
+      "op": "set",
+      "pos": [
+        2,
+        -56,
+        12
+      ],
+      "block": "minecraft:glass"
+    },
+    {
+      "op": "set",
+      "pos": [
+        4,
+        -58,
+        14
+      ],
+      "block": "minecraft:powder_snow"
+    }
+  ],
+  "entities": [
+    {
+      "name": "p",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        2.5,
+        -55.0,
+        12.5
+      ],
+      "rot": [
+        135.0,
+        0.0
+      ],
+      "inventory": [
+        [
+          0,
+          "minecraft:lava_bucket",
+          1
+        ],
+        [
+          9,
+          "minecraft:oak_planks",
+          16
+        ],
+        [
+          20,
+          "minecraft:cooked_beef",
+          4
+        ],
+        [
+          13,
+          "minecraft:sand",
+          16
+        ]
+      ]
+    },
+    {
+      "name": "m0",
+      "type": "minecraft:creeper",
+      "pos": [
+        5.5,
+        -60,
+        14.5
+      ],
+      "rot": [
+        180.0,
+        0.0
+      ],
+      "seed": 353377,
+      "finalize": false
+    }
+  ],
+  "actions": [
+    {
+      "tick": 1,
+      "op": "packet",
+      "entity": "p",
+      "packet": "player_command",
+      "data": "000100",
+      "what": "PlayerCommand { entity_id: 0, action: StartSprinting, data: 0 }",
+      "target": "p"
+    },
+    {
+      "tick": 1,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos_rot",
+      "data": "400462ac6a981d31c04b8000000000004029233ae7406edb43a280000000000001",
+      "what": "MovePlayerPosRot { x: 2.548180420653488, y: -55.0, z: 12.568808771720276, y_rot: 325.0, x_rot: 0.0, flags: MoveFlags { on_ground: true, horizontal_collision: false } }"
+    },
+    {
+      "tick": 8,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "400f291b91033fedc04b1f228300ffac402cfc17d956da5c00",
+      "what": "MovePlayerPos { x: 3.8950721100918515, y: -54.243240714538246, z: 14.492369453289193, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    },
+    {
+      "tick": 15,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "401324ed1eb7d4cec04c6b8efe35422f402e5963851b939400",
+      "what": "MovePlayerPos { x: 4.786060790987177, y: -56.84030130005373, z: 15.174587401977796, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    },
+    {
+      "tick": 17,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "401397630987a588c04d1a201fed79fe402dc27b73ce788600",
+      "what": "MovePlayerPos { x: 4.897838734535419, y: -58.204105368571604, z: 14.879848116830782, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    }
+  ]
+}

@@ -4,9 +4,9 @@
 use hybrid_base::jcast;
 use std::sync::OnceLock;
 
+use serde_json::Value;
 use hybrid_base::ChunkPos;
 use hybrid_base::random::{LegacyRandom, RandomSource};
-use serde_json::Value;
 
 use super::state::StructureState;
 use super::{BiomeFilter, StructureParser, StructureSetId};

@@ -126,3 +126,34 @@ fn summoned_entities_get_their_own_rows() {
         .unwrap();
     assert_eq!(check_rows(&mut world), KINDS.len() * 2 - 2);
 }
+
+/// `@e` and `@n` select only entities that are alive (`Entity::isAlive`): a mob at zero health
+/// whose death has not run out yet is skipped.
+#[test]
+fn selectors_skip_dead_mobs() {
+    let scenario = Scenario::parse(
+        "selector_alive",
+        r#"{"region": [[0, -61, 0], [15, -55, 15]], "ticks": 1}"#,
+    )
+    .unwrap();
+    let mut world = GameWorld::new(&scenario.world).unwrap();
+    world
+        .command("summon minecraft:pig 4 -59 4 {NoAI:1b,NoGravity:1b}")
+        .unwrap();
+    let store = &world.level().entities.store;
+    let pig = store
+        .ids()
+        .find(|&id| store.loc(id).is_some_and(|l| l.kind == ids::PIG))
+        .unwrap();
+    let tags = |world: &mut GameWorld| world.level().entities.tags_of(pig).to_vec();
+    let tag_all = |world: &mut GameWorld| {
+        let _ = world.command("tag @e[type=minecraft:pig] add every");
+        let _ = world.command("tag @n[type=minecraft:pig] add nearest");
+    };
+    world.level().entities.mob_mut(pig).unwrap().health = 0.0;
+    tag_all(&mut world);
+    assert!(tags(&mut world).is_empty(), "a dead pig was selected");
+    world.level().entities.mob_mut(pig).unwrap().health = 10.0;
+    tag_all(&mut world);
+    assert_eq!(tags(&mut world), ["every", "nearest"]);
+}

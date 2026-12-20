@@ -47,8 +47,12 @@ pub(super) trait LivePort {
     fn pregen(&self) -> Option<&super::TicketLevels>;
     /// The world's tick.
     fn tick(&self) -> u64;
+    /// The tick a chunk that leaves the loaded levels now unloads at.
+    fn unload_at(&self) -> u64;
     /// The level of a chunk: the lower of its ticket and generation level.
     fn level(&self, pos: ChunkPos) -> u8;
+    /// The chunks of the players' load tickets.
+    fn player_centers(&self) -> &[ChunkPos];
     /// Gives a chunk with a ticket that is being generated its generation ticket.
     fn add_generation_ticket(&mut self, pos: ChunkPos);
     /// Places, moves or (`None`) removes the generation ticket of a chunk.
@@ -221,6 +225,20 @@ impl ProtoHolder {
     pub(super) fn unsaved(&self) -> bool {
         !self.refused && (self.saved.dirty || self.saved.entities_dirty || self.saved.poi_dirty)
     }
+
+    /// Whether this unsaved chunk holds generation alone: it is stored below full and was not
+    /// full before a relight. A full one (loaded, from a save being encoded, lit again) may
+    /// hold what players left there.
+    pub(super) fn unsaved_generation(&self) -> bool {
+        self.unsaved()
+            && self
+                .chunk
+                .as_ref()
+                .is_some_and(|chunk| chunk.status < ChunkStatus::Full)
+            && self
+                .relit_from
+                .is_none_or(|stored| stored < ChunkStatus::Full)
+    }
 }
 
 /// The place of a queued chunk in [`ChunkSystem::check`].
@@ -302,6 +320,9 @@ pub(super) struct ChunkSystem {
     /// before left. Light updates do not count against the job budget of loading and
     /// generation.
     pub(super) relighting: FxHashSet<ChunkPos>,
+    /// The most chunks the next light update takes (at most `max_relights`): halved when most
+    /// of an update was thrown away, doubled when none was ([`Self::apply_relit`]).
+    relight_cap: usize,
     /// Blocks a features job wrote into finished chunks below full that another job held
     /// when it ended: they go in when that job is done ([`Self::patch_finished`]).
     deferred_patches: FxHashMap<ChunkPos, Vec<(BlockPos, BlockStateId, BlockStateId)>>,
@@ -350,6 +371,7 @@ impl ChunkSystem {
             promote_now: FxHashSet::default(),
             unload_candidates: FxHashSet::default(),
             relighting: FxHashSet::default(),
+            relight_cap: usize::MAX,
             deferred_patches: FxHashMap::default(),
             relights: Relights::default(),
             waste: ChunkWaste::default(),
@@ -523,7 +545,7 @@ impl ChunkSystem {
             }
             holder.level = new;
             // At least one tick later, like full chunks.
-            holder.unload_at = Some(port.tick() + self.settings.unload_delay.max(1));
+            holder.unload_at = Some(port.unload_at());
             self.unload_candidates.insert(pos);
             // A queued load nobody needs any more is dropped before IO and decoding.
             if holder.chunk.is_none()
@@ -743,10 +765,8 @@ impl ChunkSystem {
             return None;
         }
         let chunk = holder.chunk.as_mut()?;
-        // Storage sees packed blocks only: a chunk saved during its generation stays packed.
-        if chunk.chunk.is_dense() {
-            Arc::make_mut(chunk).chunk.pack_blocks();
-        }
+        // A dense chunk is packed by its encode job ([`super::super::save_pipeline::packed`]),
+        // not on the tick.
         let blocks = std::mem::take(&mut holder.saved.dirty);
         let entities = std::mem::take(&mut holder.saved.entities_dirty)
             && (holder.saved.entities_stored || !chunk.entities.is_empty());

@@ -39,10 +39,10 @@ pub struct BlockFacts {
     pub(crate) causes_suffocation: Vec<bool>,
     pub(crate) climbable: Vec<bool>,
     pub(crate) trapdoor: Vec<bool>,
-    /// `minecraft:fluid` registry ids of water (still and flowing).
-    pub(crate) water: [u16; 2],
-    /// `minecraft:fluid` registry ids of lava (still and flowing).
-    pub(crate) lava: [u16; 2],
+    /// The `minecraft:fluid` registry id of water (still and flowing).
+    pub(crate) water: u16,
+    /// The `minecraft:fluid` registry id of lava (still and flowing).
+    pub(crate) lava: u16,
 }
 
 /// The effects one step of the way collected (`InsideBlockEffectApplier.StepBasedCollector`).

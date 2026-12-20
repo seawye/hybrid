@@ -4,6 +4,7 @@
 //! writes. When the second write is refused, the first slot gets its old stack back: the call
 //! changes both slots or neither, and the items in them are never copied or lost.
 
+use hybrid_data::names;
 use hybrid_game::item::ItemStack;
 use hybrid_game::level::Level;
 use hybrid_plugin_host::api::{Error, Result};
@@ -123,7 +124,7 @@ impl SlotDrop {
         if level
             .entities
             .item(drop)
-            .is_none_or(|d| d.stack != self.item)
+            .is_none_or(|d| *d.stack != self.item)
             || !replace(level, &self.source, rest)
         {
             level.entities.despawn_unspawned(drop);
@@ -150,8 +151,8 @@ pub(super) fn drop_slot(
     let slot = EntitySlot::Inventory(slot as usize);
     let source = items::slot_get(entities, id, slot);
     let drop = SlotDrop::prepare(source, expected, count, nbt)?;
-    let uuid =
-        super::entity_ops::spawn_entity(w, "minecraft:item", pos, nbt).map_err(Error::code)?;
+    let uuid = super::entity_ops::spawn_entity(w, names::entity_type::ITEM, pos, nbt, true)
+        .map_err(Error::code)?;
     let level = w.0.level_mut();
     drop.commit(level, uuid, |level, source, rest| {
         items::slot_get(&level.entities, id, slot) == *source
@@ -214,13 +215,14 @@ pub(super) fn take_into(
         .items
         .get(container_slot as usize)
         .ok_or_else(|| Error::invalid("the container has no such slot"))?;
-    let level = w.0.level_mut();
-    let source = items::slot_get(&level.entities, id, a);
+    let source = items::slot_get(entities, id, a);
     let n = movable(&source, cell, count);
     if n == 0 {
         return Ok(0);
     }
     let (rest, target) = moved(&source, cell, n);
+    w.link_inventory();
+    let level = w.0.level_mut();
     // The equip sound and game event reach plugins: emitted once the container is unlocked.
     let Some(equipped) = items::slot_write(level, id, a, rest, false) else {
         return Err(refused());

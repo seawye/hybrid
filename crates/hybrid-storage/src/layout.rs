@@ -8,6 +8,7 @@
 //! `<level>_<namespace>_<path>/dimensions/<namespace>/<path>/`. Players, `level.dat` and the
 //! world-wide saved data stay in `<level>/` in both layouts.
 
+use hybrid_data::names;
 use hybrid_platform::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -29,11 +30,11 @@ impl WorldLayout {
     /// Spigot names the world folder of a data pack dimension `<level>_<namespace>_<path>`.
     pub fn world_dir(self, server_dir: &Path, level_name: &str, dimension: &str) -> PathBuf {
         let suffix = match (self, dimension) {
-            (WorldLayout::Vanilla, _) | (WorldLayout::Spigot, "minecraft:overworld") => {
+            (WorldLayout::Vanilla, _) | (WorldLayout::Spigot, names::dimension::OVERWORLD) => {
                 String::new()
             }
-            (WorldLayout::Spigot, "minecraft:the_nether") => "_nether".to_owned(),
-            (WorldLayout::Spigot, "minecraft:the_end") => "_the_end".to_owned(),
+            (WorldLayout::Spigot, names::dimension::THE_NETHER) => "_nether".to_owned(),
+            (WorldLayout::Spigot, names::dimension::THE_END) => "_the_end".to_owned(),
             (WorldLayout::Spigot, other) if !crate::valid_dimension_key(other) => {
                 format!("_invalid_{}", crate::hex_key(other))
             }

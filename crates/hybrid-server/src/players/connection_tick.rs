@@ -1,5 +1,6 @@
 //! The connection tick of a world's players (`ServerGamePacketListenerImpl.tick`).
 
+use hybrid_data::names;
 use hybrid_game::level::Level;
 use hybrid_game::player::{self, Body};
 use hybrid_world::entity::{EntityFlags, EntityId};
@@ -29,7 +30,6 @@ impl WorldPlayers {
         for (uuid, reconfigured) in std::mem::take(&mut self.left) {
             crate::scoreboard::left(&global.parts(), uuid);
             crate::client_views::left(&**frame, uuid, reconfigured);
-            crate::plugins::remove_player_snapshot(&global.plugin, uuid);
             global.systems.game.bossbars().player_disconnected(uuid);
             if let Some(entry) = global.roster.players.remove(Uuid(uuid)) {
                 global
@@ -84,7 +84,7 @@ impl WorldPlayers {
             .tick(entities, global, compute, &global.plugin.packet_tap, tick);
         // `PlayerList.tick`: latencies for the tab list. The first world sends them for all.
         if tick.is_multiple_of(LATENCY_UPDATE_TICKS)
-            && self.level.dimension.as_str() == "minecraft:overworld"
+            && self.level.dimension.as_str() == names::dimension::OVERWORLD
         {
             let entries = global.roster.players.info_entries();
             if !entries.is_empty() {
@@ -136,7 +136,7 @@ impl WorldPlayers {
     ) {
         use hybrid_game::player::{Kick, float_tick};
         for id in floating {
-            let tick = float_tick(&level.entities, id);
+            let tick = float_tick(level, id);
             let Some(player) = level.entities.player_mut(id) else {
                 continue;
             };

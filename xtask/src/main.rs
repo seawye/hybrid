@@ -5,6 +5,7 @@
 //! cargo xtask vanilla export <dir>
 //! cargo xtask version check
 //! cargo xtask version update <version> [--final [--allow-snapshot]] [--bulk] [--no-test]
+//! cargo xtask version guard (--since <rev> | --all) [--list]
 //! cargo xtask multiversion add <version>
 //! cargo xtask multiversion real-clients [--versions a,b] [--jobs N] [--port N] [--binary FILE]
 //! cargo xtask multiversion client-parity [--versions a,b] [--jobs N] [--port N] [--shard i/n]
@@ -14,6 +15,7 @@
 //! cargo xtask golden bless <scenario>...
 //! cargo xtask vectors
 //! cargo xtask place-tags
+//! cargo xtask keys
 //! cargo xtask parity fuzz [--seed N] [--count N] [--minutes N] [--adopt]
 //! cargo xtask parity replay <recording dir | port:name | port:latest>... [--ticks N]
 //! cargo xtask parity kit <dir>
@@ -79,12 +81,14 @@ mod host_locks;
 mod ident_check;
 mod idlecpu;
 mod joinstall;
+mod keys;
 mod layer_check;
 mod lightcheck;
 mod lints;
 mod loadtest;
 mod merge;
 mod microbench;
+mod names_check;
 mod parity;
 mod parity_farms;
 mod parity_fluids;
@@ -98,6 +102,7 @@ mod size;
 mod unsafe_count;
 mod vectors;
 mod version;
+mod version_guard;
 mod weak;
 mod web;
 mod web_bundle;
@@ -136,7 +141,15 @@ pub const USAGE: &str = "usage:
       change report target/version/<version>/change-report.md (protocol, packet fields,
       registries, blocks, items, entities, data pack, goldens, failing tests, affected code
       areas, hand work checklist). --final does it in this checkout instead (only for
-      releases): the real switch. --no-test skips the tests.
+      releases): the real switch, which fails while a test fails. --no-test skips the
+      workspace tests; with --final the version-dependent ones (`version guard --all`) still
+      run.
+  cargo xtask version guard (--since <rev> | --all) [--list]
+      The tests that depend on the pinned version, the data version, the data fixes and the
+      data recorded from Vanilla (golden chunks, goldens, packet vectors, divergence lists),
+      for a change since <rev> that touches any of them; nothing for any other change. A
+      changed scenario golden or divergence list runs only its scenario. --all runs every
+      such suite, --list only prints them. The quick check runs it (#1692).
   cargo xtask multiversion add <version>...
       Extract older versions (releases or snapshots, 1.20.5 and later; obfuscated jars are
       remapped with Mojang's mappings) and keep what the multi-version layer needs to translate
@@ -148,7 +161,7 @@ pub const USAGE: &str = "usage:
                                         [--binary FILE] [--profile P] [--work DIR] [--cache DIR]
       Real Minecraft Java clients against a local server built from this checkout (offline
       mode, RCON on port + 1; default port 25570): the supported older versions 1.20.1, 1.20.2,
-      1.20.4, 1.20.6, 1.21.1, 1.21.4, 1.21.5, 1.21.8, 26.1.2, 26.2, 26.3 and the current 26.4. Each
+      1.20.4, 1.20.6, 1.21.1, 1.21.4, 1.21.5, 1.21.8, 26.1.2, 26.2, 26.3, 26.4 and the server's own. Each
       client is downloaded from Mojang into <cache> (default the data cache's clients/, never
       the repository), runs in its own Xvfb display with software OpenGL and is played with
       xdotool: join, walk, break and place a block, inventory, chest, chat, /tp, nether
@@ -336,6 +349,9 @@ pub const USAGE: &str = "usage:
   cargo xtask place-tags
       Rewrite the built-in block tag lists (block ids) of
       crates/hybrid-game/src/block/place/tags.rs from the pinned version's data pack.
+  cargo xtask keys
+      Rewrite the plugin SDK's Vanilla names (crates/hybrid-keys/names.txt) from the
+      pinned version's data; names it no longer has stay, marked removed.
   cargo xtask golden bless <scenario>...|all
       Run the scenarios in Hybrid and store their traces as the expected goldens in
       crates/hybrid-test/goldens/blessed/ (intended differences, non-vanilla profiles).
@@ -378,17 +394,19 @@ pub const USAGE: &str = "usage:
       of `docker`, and check that the server starts and answers a status ping on port 30950.
   cargo xtask loadtest [--server hybrid|paper|folia|both] [--steps 50,100@<movement>,...]
                        [--movement <movement>] [--hold <s>] [--settle <s>]
-                       [--join-rate <per s>] [--chat <s>]
+                       [--join-rate <per s>] [--chat <s>] [--chat-mix]
                        [--view-distance <n>] [--release] [--no-deploy] [--no-gate]
                        [--limits 4c8g|10c8g|3c6g|2c4g|1c1g] [--rule <key>=<value>]...
                        [--fresh-players] [--fresh-world] [--binary <file>]
                        [--plugin <dir> [--plugin-set <toml line>]...]...
+                       [--bukkit <jar>]... [--layer <dir>] [--scenario plugin-writes]
       Scaling benchmark: tools/loadbot bots against hybrid@30901 (deployed from this
       checkout) and the Paper reference paper-loadtest on 30900, both offline mode on the
       benchmark server (HYBRID_BENCH_HOST) and only running
       during the run; the bots run there too, on the CPUs the server's profile leaves free. Steps default to 50,100,250,500,1000,2000,5000,
       each held 60 s after --settle seconds (default 0); chat is off by default (--chat sets
-      seconds between messages per bot). The server runs under the fixed hardware profile
+      seconds between messages per bot; --chat-mix makes every chat turn a chat message, `/list` or
+      a plugin message on `bench:ping` at random, e.g. for tools/input-bench). The server runs under the fixed hardware profile
       --limits (default 4c8g: 4 pinned CPUs, 8 GiB; 10c8g: 10 CPUs, 8 GiB; 1c1g: 1 CPU,
       1 GiB); every result records
       the test server's hardware and the host load, and runs on an overloaded host (load per
@@ -405,14 +423,26 @@ pub const USAGE: &str = "usage:
       Writes target/loadtest/<time>/{hybrid,paper}.json, report.md and chart.svg, keeps
       results of clean checkouts under /opt/hybrid/bench/results on the test server and
       fails when p95 MSPT or RSS per player of a step is more than 10 % above the median of
-      the last 5 runs on the same hardware and limits (--no-gate skips the check). --rule sets a rule of hybrid.toml for
-      the Hybrid instance of this run (e.g. performance.region-threading.enabled=true);
+      the last 5 runs with the same start mode, hardware and limits (--no-gate skips the
+      check). --rule sets a rule of hybrid.toml for
+      the Hybrid instance of this run (e.g. performance.parallel-chunk-ticks.enabled=true);
       such runs are experiments: no regression check, not kept as a baseline.
       --binary deploys that server binary instead of building one (before/after comparisons).
       --plugin installs a plugin folder on hybrid@30901 for the run and removes it
       afterwards: plugin.toml, the library it names (from the folder, or built from the
       folder's crate, e.g. tools/packet-bench) and config.toml with each --plugin-set line set (e.g. --plugin-set 'mode = \"receiver\"').
-      Runs with --plugin or --binary are not kept in the results history. --fresh-players
+      --bukkit puts a Bukkit plugin jar into the plugins directory for the run (the server
+      sets up the released Open Bukkit Layer itself; --layer installs that layer build, the
+      files of plugins/openbukkit/, instead) and removes jars, layer and plugin data afterwards.
+      --scenario plugin-writes runs the layer's write-load plugin (--bukkit <layer
+      checkout>/build/dist/plugins/WriteLoad.jar, built by its scripts/build.sh) under
+      survival bots (default steps 50,100,200): it writes from move, interact, place, break and
+      damage events, a synchronous task, and an asynchronous task and an overworld listener
+      into the Nether; failed writes are counted, not fatal. Every step records `plugin`:
+      callbacks and writes per second, the share of failed writes (with the top messages) and
+      the callback time (mean, p50, p99, ms per second), per kind and in total; MSPT has its
+      stddev (tick jitter).
+      Runs with --plugin, --bukkit or --binary are not kept in the results history. --fresh-players
       deletes the players hybrid@30901 saved, so the bots start at the spawn and not where
       an earlier run (e.g. a bench spread scenario) left them. --fresh-world deletes the
       server's world first (a new world with the shared seed for every run).
@@ -471,8 +501,10 @@ pub const USAGE: &str = "usage:
       marked unreliable like an overloaded one. Comparisons use the median of the last 3
       reliable runs as their base.
   cargo xtask ab <A> <B> [--rounds <n>] [--until <pct> [--max-rounds <n>]] [--a-rule <k=v>]...
-                 [--b-rule <k=v>]... [--host <host>] -- loadtest <args> | bench <scenario>... <args>
-                 | pregen [--workers <n,...>] [--radius <blocks,...>] [--cpus <list>|auto]
+                 [--b-rule <k=v>]... [--a-layer <dir>] [--b-layer <dir>] [--host <host>]
+                 -- loadtest <args> | bench <scenario>... <args>
+                 | pregen [--workers <n,...>] [--radius <blocks,...>] [--cpus <list>|auto] [--chunky]
+                   [--chunky-working <n,...>] [--b-layer <dir>] [--trace]
                  | micro -p <package> --bench <name> [<filter>] [--rounds <n>]
       Before/after comparison of two server builds on the first free A/B machine
       (HYBRID_AB_HOST, HYBRID_NIGHTLY_HOST outside its reserved window,
@@ -481,7 +513,10 @@ pub const USAGE: &str = "usage:
       revisions (built with release-fast in the worktree target/ab/tree on the build box through
       buildbox-run, here when the box is not available; cached per commit in target/ab/bin) or
       server binaries. --a-rule/--b-rule add a server rule to one side only (loadtest --rule),
-      so A and B may be the same build with different rules. --until <pct> is the stopping
+      so A and B may be the same build with different rules; --a-layer/--b-layer give one side
+      an Open Bukkit Layer build (loadtest --layer, for its --bukkit plugins). A loadtest with
+      --scenario plugin-writes also compares MSPT p99, the tick jitter and the plugin's callback
+      time, writes per second and failed writes. --until <pct> is the stopping
       rule: after --rounds rounds (default 2), one more round at a time until the 95 %
       confidence interval of every compared value (B vs A) is within ±<pct> % of A, at most
       --max-rounds (default 8). Waits for every machine's benchmark lock at once and holds the
@@ -511,7 +546,14 @@ pub const USAGE: &str = "usage:
       of the first five physical cores), a warm-up area, then a square of --radius blocks
       (default 1024) per --workers count (default 1,4); compares chunks/s, CPU ms per chunk and
       peak RSS; revisions are built with release and the published allocator
-      (release-allocator), so a pregen pair compares the published build.
+      (release-allocator), so a pregen pair compares the published build. --chunky also
+      pregenerates the same areas with the Bukkit plugin Chunky (Modrinth, cached; plugin chunk
+      requests through the Open Bukkit Layer the server sets up itself, so the machine needs
+      internet; its peak RSS includes the JVM); --chunky-working <n,...> adds Chunky runs with
+      that many chunks in flight (Chunky's chunky.maxWorkingCount, default 64 here);
+      --b-layer <dir> installs that layer build (the files of plugins/openbukkit/) for side B's
+      Chunky runs instead of the released layer; --trace adds each run's memory over time
+      (a sample a second: RSS, memory parts, loaded chunks, entities, chunk work, JVM heap).
       `micro` runs one micro bench binary (tools/microbench) of both revisions (release-fast,
       all features of the package) pinned to one thread of every physical core but the first,
       500 ms per benchmark, 6 rounds unless --rounds; compares each benchmark's median time per
@@ -641,8 +683,9 @@ pub const USAGE: &str = "usage:
       target directory) every profile directory no build holds the lock of loses incremental
       caches not written for N hours (default 2), older incremental sessions, the least recently
       built incremental caches beyond N GiB per profile directory (default 6; the next build of
-      such a crate compiles it in full once), and build units none of whose files was read for
-      N hours (default 48). Each <dir> also loses tmp/ entries not written for N hours (default
+      such a crate compiles it in full once), build units none of whose files was read for
+      N hours (default 48), and split debug info (deps/*.dwo) no artifact of its unit names
+      any more. Each <dir> also loses tmp/ entries not written for N hours (default
       6) or beyond N GiB (default 2), and run outputs (parity-*, loadtest*, *-sweep) not written
       for N hours (default 72). Nothing written in the last 30 minutes goes. Safe while other
       builds run. --every repeats it every MIN minutes. --auto: this checkout's target directory
@@ -673,6 +716,7 @@ fn main() -> ExitCode {
         ["vanilla", "update", rest @ ..] => vanilla_update(rest),
         ["version", "check"] => version::check(&repo_root()),
         ["version", "update", rest @ ..] => version::update(&repo_root(), rest),
+        ["version", "guard", rest @ ..] => version_guard::run(&repo_root(), rest),
         ["vanilla", "export", rest @ ..] => data::export(&repo_root(), rest),
         ["multiversion", "add", rest @ ..] => data::multiversion_add(&repo_root(), rest),
         ["multiversion", "real-clients", rest @ ..] => realclients::run(&repo_root(), rest),
@@ -684,6 +728,7 @@ fn main() -> ExitCode {
         ["golden", "bless", names @ ..] => golden::bless(&repo_root(), names),
         ["vectors"] => vectors::capture(&repo_root()),
         ["place-tags"] => place_tags::run(&repo_root()),
+        ["keys"] => keys::run(&repo_root()),
         ["diagnose", rest @ ..] => devenv::run(
             std::process::Command::new("python3")
                 .current_dir(repo_root())
@@ -758,7 +803,8 @@ fn require_vanilla_profile(value: Option<&str>) -> Result<()> {
     match value.map(str::trim).filter(|v| !v.is_empty()) {
         None => Ok(()),
         Some(name)
-            if hybrid_config::Profile::parse(name) == Some(hybrid_config::Profile::Vanilla) =>
+            if hybrid_config::Profile::parse(name)
+                == Some(hybrid_config::Profile::Vanilla) =>
         {
             Ok(())
         }

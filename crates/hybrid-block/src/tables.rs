@@ -5,6 +5,7 @@
 use hybrid_base::session;
 #[cfg(not(feature = "embedding"))]
 use hybrid_base::session::fixed as session;
+use hybrid_data::names;
 
 use hybrid_data::block::property::WATERLOGGED;
 use std::sync::OnceLock;
@@ -150,11 +151,11 @@ pub struct FluidSet(u64);
 
 impl FluidSet {
     fn from_tag(packs: &LoadedPacks, tag: &str) -> Self {
-        let registry = hybrid_data::registry::Registry::by_name("minecraft:fluid");
+        let registry = hybrid_data::registry::Registry::by_name(names::registry::FLUID);
         let mut bits = 0;
         if let (Some(registry), Some(entries)) = (
             registry,
-            packs.tags("minecraft:fluid").and_then(|t| t.get(tag)),
+            packs.tags(names::registry::FLUID).and_then(|t| t.get(tag)),
         ) {
             for entry in entries {
                 if let Some(id) = registry.id(entry).filter(|&id| id < 64) {
@@ -188,12 +189,16 @@ impl FluidTags {
     fn load(packs: &LoadedPacks) -> Self {
         let tag = |name: &str| FluidSet::from_tag(packs, name);
         Self {
-            water: tag("minecraft:water"),
-            lava: tag("minecraft:lava"),
-            bubble_column_can_occupy: tag("minecraft:bubble_column_can_occupy"),
-            supports_frogspawn: tag("minecraft:supports_frogspawn"),
-            supports_lily_pad: tag("minecraft:supports_lily_pad"),
-            supports_sugar_cane_adjacently: tag("minecraft:supports_sugar_cane_adjacently"),
+            water: tag(names::fluid::WATER),
+            lava: tag(names::fluid::LAVA),
+            bubble_column_can_occupy: tag(
+                hybrid_data::tags::fluid::BUBBLE_COLUMN_CAN_OCCUPY.name()
+            ),
+            supports_frogspawn: tag(hybrid_data::tags::fluid::SUPPORTS_FROGSPAWN.name()),
+            supports_lily_pad: tag(hybrid_data::tags::fluid::SUPPORTS_LILY_PAD.name()),
+            supports_sugar_cane_adjacently: tag(
+                hybrid_data::tags::fluid::SUPPORTS_SUGAR_CANE_ADJACENTLY.name(),
+            ),
         }
     }
 }
@@ -206,7 +211,10 @@ impl GameEventSet {
     fn from_tag(packs: &LoadedPacks, tag: &str) -> Self {
         let registry = &hybrid_data::registry::GAME_EVENT;
         let mut bits = vec![0u64; registry.len().div_ceil(64)];
-        if let Some(entries) = packs.tags("minecraft:game_event").and_then(|t| t.get(tag)) {
+        if let Some(entries) = packs
+            .tags(names::registry::GAME_EVENT)
+            .and_then(|t| t.get(tag))
+        {
             for entry in entries {
                 if let Some(id) = registry.id(entry) {
                     bits[usize::from(id) / 64] |= 1 << (id % 64);
@@ -238,14 +246,26 @@ pub struct GameEventTags {
 impl GameEventTags {
     fn load(packs: &LoadedPacks) -> Self {
         Self {
-            vibrations: GameEventSet::from_tag(packs, "minecraft:vibrations"),
+            vibrations: GameEventSet::from_tag(
+                packs,
+                hybrid_data::tags::game_event::VIBRATIONS.name(),
+            ),
             ignore_vibrations_sneaking: GameEventSet::from_tag(
                 packs,
-                "minecraft:ignore_vibrations_sneaking",
+                hybrid_data::tags::game_event::IGNORE_VIBRATIONS_SNEAKING.name(),
             ),
-            warden_can_listen: GameEventSet::from_tag(packs, "minecraft:warden_can_listen"),
-            shrieker_can_listen: GameEventSet::from_tag(packs, "minecraft:shrieker_can_listen"),
-            allay_can_listen: GameEventSet::from_tag(packs, "minecraft:allay_can_listen"),
+            warden_can_listen: GameEventSet::from_tag(
+                packs,
+                hybrid_data::tags::game_event::WARDEN_CAN_LISTEN.name(),
+            ),
+            shrieker_can_listen: GameEventSet::from_tag(
+                packs,
+                hybrid_data::tags::game_event::SHRIEKER_CAN_LISTEN.name(),
+            ),
+            allay_can_listen: GameEventSet::from_tag(
+                packs,
+                hybrid_data::tags::game_event::ALLAY_CAN_LISTEN.name(),
+            ),
         }
     }
 }
@@ -261,14 +281,14 @@ impl OrderedBlockTags {
     fn load(packs: &LoadedPacks) -> Self {
         let list = |tag: &str| -> Vec<BlockId> {
             packs
-                .tags("minecraft:block")
+                .tags(names::registry::BLOCK)
                 .and_then(|t| t.get(tag))
                 .map(|entries| entries.iter().filter_map(|e| BlockId::by_name(e)).collect())
                 .unwrap_or_default()
         };
         Self {
-            underwater_bonemeals: list("minecraft:underwater_bonemeals"),
-            wall_corals: list("minecraft:wall_corals"),
+            underwater_bonemeals: list(hybrid_data::tags::block::UNDERWATER_BONEMEALS.name()),
+            wall_corals: list(hybrid_data::tags::block::WALL_CORALS.name()),
         }
     }
 }

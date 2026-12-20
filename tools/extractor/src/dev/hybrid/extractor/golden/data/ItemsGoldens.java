@@ -1,4 +1,4 @@
-// Copyright Hybrid Contributors. Licensed under the Apache License, Version 2.0.
+// Copyright Hannes Thöne. Licensed under the Apache License, Version 2.0.
 package dev.hybrid.extractor.golden.data;
 
 import com.google.gson.JsonArray;

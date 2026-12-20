@@ -1,0 +1,18 @@
+{
+  "description": "Session replays (world.spawn_seeds): a client player dies twice (/kill at ticks 10 and 80) and respawns around the world spawn (0, -60, 0) with respawn_radius 2. The first spawn search seeds its random with 16, whose first candidate is the column (-1, -2); the second has no seed left and takes the shuffle seed, whose first candidate is the column (-1, 0).",
+  "dimensions": true,
+  "world": {"spawn_seeds": [16]},
+  "rules": {"spawn_monsters": "false", "respawn_radius": "2"},
+  "region": [[-4, -62, -4], [4, -56, 4]],
+  "ticks": 95,
+  "entities": [
+    {"name": "steve", "type": "minecraft:player", "client": true, "pos": [-3.5, -60.0, 3.5], "rot": [0, 0]}
+  ],
+  "actions": [
+    {"tick": 1, "op": "command", "command": "setworldspawn 0 -60 0"},
+    {"tick": 10, "op": "command", "command": "kill steve"},
+    {"tick": 15, "op": "packet", "entity": "steve", "packet": "client_command", "data": "00", "what": "ClientCommand { action: PerformRespawn }"},
+    {"tick": 80, "op": "command", "command": "kill steve"},
+    {"tick": 85, "op": "packet", "entity": "steve", "packet": "client_command", "data": "00", "what": "ClientCommand { action: PerformRespawn }"}
+  ]
+}

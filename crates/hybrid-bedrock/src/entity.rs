@@ -1,9 +1,9 @@
 //! Java entities as Bedrock actors: type identifiers and the entity data (metadata) that has a
 //! Bedrock counterpart.
 
+use rustc_hash::FxHashSet;
 use hybrid_protocol::codec::Reader;
 use hybrid_protocol::item::ItemStack;
-use rustc_hash::FxHashSet;
 
 /// Java entity names whose Bedrock identifier differs (all others keep their name when the
 /// client knows it).

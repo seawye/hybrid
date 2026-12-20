@@ -13,7 +13,7 @@ use hybrid_base::{ChunkPos, Vec3};
 use hybrid_data::entity::ids;
 use hybrid_game::entities::Entities;
 use hybrid_game::player::PacketSink;
-use hybrid_game::survival::{Effect, Rule};
+use hybrid_game::survival::Effect;
 use hybrid_protocol::tap::BatchMark;
 use hybrid_world::entity::{EntityFlags, EntityId};
 use std::sync::Arc;
@@ -65,17 +65,6 @@ impl WorldSurvival {
         }
         let (entities, _, _) = world.entity_parts();
         let mut fresh = self.effects.split_off(self.settled);
-        // `ServerPlayer.die` → `tellNeutralMobsThatIDied` with `forgive_dead_players`, before
-        // the drops (`dropAllDeathLoot`): right after the tick that killed the player.
-        if global.world.level.rules().bool(Rule::FORGIVE_DEAD_PLAYERS) {
-            for effect in &fresh {
-                if let Effect::Died { victim, .. } = effect
-                    && entities.player(*victim).is_some()
-                {
-                    hybrid_game::mob::tell_neutral_mobs_player_died(entities, *victim);
-                }
-            }
-        }
         // `addEntity` pairs an entity at once: what it does before the tracker paired it
         // waits for that, so its viewers get it after the entity.
         let tracker = &*self.tracker;
@@ -94,22 +83,28 @@ impl WorldSurvival {
             }
             !waits
         });
+        // `ServerPlayer.die` → `tellNeutralMobsThatIDied` before the drops: right after the
+        // tick that killed the player ([`super::kills::award_now`]).
+        super::kills::award_now(world, global, frame, &self.dimension, &mut fresh);
         collect_game_events(&fresh, &mut self.game_events);
-        let mut random = world.lend_random();
         let seeds = world.seeds.clone();
-        world.with_spawn_world(|entities, level, ids| {
-            spawn_drops(
-                &seeds,
-                &fresh,
-                entities,
-                level,
-                ids,
-                &mut random,
-                global,
-                frame,
-            );
-        });
-        world.restore_random(random);
+        let spawn = |world: &mut hybrid_game::level::Level, part: &[Effect]| {
+            let mut random = world.lend_random();
+            world.with_spawn_world(|entities, level, ids| {
+                spawn_drops(
+                    &seeds,
+                    part,
+                    entities,
+                    level,
+                    ids,
+                    &mut random,
+                    global,
+                    frame,
+                );
+            });
+            world.restore_random(random);
+        };
+        super::kills::spawn_with_deaths(world, global, frame, &self.dimension, &mut fresh, spawn);
         self.effects.append(&mut fresh);
         self.settled = self.effects.len();
     }
@@ -476,7 +471,7 @@ impl WorldSurvival {
                 } => {
                     out.flush(entities);
                     // Its world part ran when it settled ([`Self::settle`]).
-                    crate::scoreboard::died(
+                    let killed = crate::scoreboard::died(
                         &global.parts(),
                         &|m| log::info!("System chat: {}", global.edge.english(m)),
                         entities,
@@ -485,6 +480,9 @@ impl WorldSurvival {
                         (*killer, *killer_kind),
                         message.as_ref(),
                     );
+                    if let Some(killed) = killed {
+                        crate::scoreboard::award_killed(entities, killed);
+                    }
                 }
                 Effect::To { player, packet } => {
                     if entities.player(*player).is_none() {
@@ -502,7 +500,8 @@ impl WorldSurvival {
                 | Effect::RespawnShoulder { .. }
                 | Effect::DyingPose(_)
                 | Effect::DeathStats(_)
-                | Effect::DyingVelocity { .. } => {}
+                | Effect::DyingVelocity { .. }
+                | Effect::RocketElsewhere(_) => {}
             }
         }
     }
@@ -613,13 +612,7 @@ pub(super) fn deliver_simple(
                 killer_kind,
                 message,
             } => {
-                // `ServerPlayer.die`: `tellNeutralMobsThatIDied` with `forgive_dead_players`.
-                if entities.player(*victim).is_some()
-                    && global.world.level.rules().bool(Rule::FORGIVE_DEAD_PLAYERS)
-                {
-                    hybrid_game::mob::tell_neutral_mobs_player_died(entities, *victim);
-                }
-                crate::scoreboard::died(
+                let killed = crate::scoreboard::died(
                     &global.parts(),
                     &|m| log::info!("System chat: {}", global.edge.english(m)),
                     entities,
@@ -628,6 +621,9 @@ pub(super) fn deliver_simple(
                     (*killer, *killer_kind),
                     message.as_ref(),
                 );
+                if let Some(killed) = killed {
+                    crate::scoreboard::award_killed(entities, killed);
+                }
             }
             Effect::To { player, packet } => {
                 if let Some(p) = entities.player(*player) {
@@ -644,7 +640,8 @@ pub(super) fn deliver_simple(
             | Effect::RespawnShoulder { .. }
             | Effect::DyingPose(_)
             | Effect::DeathStats(_)
-            | Effect::DyingVelocity { .. } => {}
+            | Effect::DyingVelocity { .. }
+            | Effect::RocketElsewhere(_) => {}
         }
     }
     spawn_drops(

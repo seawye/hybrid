@@ -1,6 +1,7 @@
 //! A player's connection as the world sees it, and the play packet handlers of milestone 1
 //! (Vanilla's `ServerGamePacketListenerImpl`).
 
+use hybrid_data::names;
 use std::sync::{Arc, Mutex};
 
 use hybrid_base::Vec3;
@@ -394,10 +395,12 @@ impl Connection {
         };
         let resend_block = move |pos: hybrid_base::BlockPos, sink: &dyn PacketSink| {
             if let Some(level) = level {
-                sink.send(&hybrid_protocol::packets::play::clientbound::BlockUpdate {
-                    pos,
-                    state: i32::from(level.block(pos).0),
-                });
+                sink.send(
+                    &hybrid_protocol::packets::play::clientbound::BlockUpdate {
+                        pos,
+                        state: i32::from(level.block(pos).0),
+                    },
+                );
                 if let Some(packet) = crate::level::block_entity::update_packet(level, pos) {
                     sink.send(&packet);
                 }
@@ -895,10 +898,10 @@ impl Connection {
                 });
             }
             ServerboundPlay::SetStructureBlock(p) => {
-                self.technical(play, |l, e| technical::structure_block::handle(l, p, e));
+                self.technical(play, |l, e| technical::structure_block::handle(l, *p, e));
             }
             ServerboundPlay::SetJigsawBlock(p) => {
-                self.technical(play, |l, e| technical::jigsaw::handle(l, p, e));
+                self.technical(play, |l, e| technical::jigsaw::handle(l, *p, e));
             }
             ServerboundPlay::JigsawGenerate(p) => {
                 self.technical(play, |l, e| technical::jigsaw::handle_generate(l, &p, e));
@@ -907,7 +910,7 @@ impl Connection {
                 self.technical(play, |l, e| technical::test_block::handle(l, p, e));
             }
             ServerboundPlay::TestInstanceBlockAction(p) => {
-                self.technical(play, |l, e| technical::test_instance::handle(l, p, e));
+                self.technical(play, |l, e| technical::test_instance::handle(l, *p, e));
             }
             // `handlePlayerAbilities`.
             ServerboundPlay::PlayerAbilities(p) => {
@@ -1085,7 +1088,9 @@ impl Connection {
                 })
             };
             let before = match name {
-                "minecraft:written_book" | "minecraft:lectern" => [had_book(at), had_book(placed)],
+                names::item::WRITTEN_BOOK | names::block_entity_type::LECTERN => {
+                    [had_book(at), had_book(placed)]
+                }
                 _ => [false; 2],
             };
             self.play.handle_use_item_on(
@@ -1100,7 +1105,7 @@ impl Connection {
                 }),
             );
             // `LecternBlockEntity.setBook` resolves a written book for the player.
-            if name == "minecraft:written_book"
+            if name == names::item::WRITTEN_BOOK
                 && !before[0]
                 && let Some(level) = play.level.level_mut()
                 && let Some(crate::level::BlockEntity::Lectern(l)) = level.block_entity(at)
@@ -1108,7 +1113,7 @@ impl Connection {
             {
                 self.chat.requests.push(ChatRequest::ResolveLecternBook(at));
             }
-            if name == "minecraft:lectern"
+            if name == names::block_entity_type::LECTERN
                 && let Some(level) = play.level.level_mut()
             {
                 for (pos, had) in [(at, before[0]), (placed, before[1])] {
@@ -1226,7 +1231,7 @@ fn close_container(play: &mut PlayContext<'_>) {
             let uuid = play.actor.uuid;
             let mut ev = crate::hooks::Event {
                 entity: uuid,
-                key: "minecraft:inventory".to_owned(),
+                key: names::creative_mode_tab::INVENTORY.to_owned(),
                 flags: crate::hooks::codes::menu_flag::CLIENT,
                 ..crate::hooks::Event::new(crate::hooks::EventKind::InventoryClose)
             };
@@ -1298,16 +1303,18 @@ fn clone_item(block: hybrid_data::block::BlockId) -> u16 {
     }
     let name = block.name();
     let mapped = match name {
-        "minecraft:attached_pumpkin_stem" | "minecraft:pumpkin_stem" => "minecraft:pumpkin_seeds",
-        "minecraft:attached_melon_stem" | "minecraft:melon_stem" => "minecraft:melon_seeds",
-        "minecraft:bamboo_sapling" => "minecraft:bamboo",
-        "minecraft:kelp_plant" => "minecraft:kelp",
-        "minecraft:weeping_vines_plant" => "minecraft:weeping_vines",
-        "minecraft:twisting_vines_plant" => "minecraft:twisting_vines",
-        "minecraft:cave_vines" | "minecraft:cave_vines_plant" => "minecraft:glow_berries",
-        "minecraft:tall_seagrass" => "minecraft:seagrass",
-        "minecraft:potted_azalea_bush" => "minecraft:azalea",
-        "minecraft:potted_flowering_azalea_bush" => "minecraft:flowering_azalea",
+        names::block::ATTACHED_PUMPKIN_STEM | names::block::PUMPKIN_STEM => {
+            names::item::PUMPKIN_SEEDS
+        }
+        names::block::ATTACHED_MELON_STEM | names::block::MELON_STEM => names::item::MELON_SEEDS,
+        names::block::BAMBOO_SAPLING => names::item::BAMBOO,
+        names::block::KELP_PLANT => names::item::KELP,
+        names::block::WEEPING_VINES_PLANT => names::item::WEEPING_VINES,
+        names::block::TWISTING_VINES_PLANT => names::item::TWISTING_VINES,
+        names::block::CAVE_VINES | names::block::CAVE_VINES_PLANT => names::item::GLOW_BERRIES,
+        names::block::TALL_SEAGRASS => names::item::SEAGRASS,
+        names::block::POTTED_AZALEA_BUSH => names::item::AZALEA,
+        names::block::POTTED_FLOWERING_AZALEA_BUSH => names::item::FLOWERING_AZALEA,
         _ => match name.strip_prefix("minecraft:potted_") {
             Some(plant) => {
                 return hybrid_data::block::BlockId::by_name(plant)

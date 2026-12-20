@@ -20,8 +20,8 @@
 
 use std::collections::BTreeMap;
 
-use hybrid_protocol::packets::play::serverbound::ContainerInput;
 use serde_json::{Value, json};
+use hybrid_protocol::packets::play::serverbound::ContainerInput;
 
 use super::client::{Pack, STATION, Script, max_stack, name_part, scenario};
 

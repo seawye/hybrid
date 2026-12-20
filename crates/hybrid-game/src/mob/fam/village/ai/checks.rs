@@ -212,7 +212,7 @@ fn sleep_ok(t: &Tick<'_, '_>) -> bool {
         && !state.flag(OCCUPIED)
 }
 
-fn breeding_possible(t: &Tick<'_, '_>) -> bool {
+fn breeding_possible(t: &mut Tick<'_, '_>) -> bool {
     let Some(target) = target_is_villager(t, M::BreedTarget) else {
         return false;
     };

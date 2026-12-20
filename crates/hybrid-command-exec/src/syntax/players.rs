@@ -1,6 +1,7 @@
 //! Syntax of the player commands: advancement, gamemode, help, list, msg, say, teleport.
 
 use hybrid_command::{ArgumentType, Dispatcher, StringKind, argument, literal};
+use hybrid_data::names;
 
 use super::{AdvancementMode, CommandId, level, suggest};
 
@@ -37,7 +38,7 @@ pub(super) fn register_advancement(d: &mut Dispatcher<CommandId>) {
             argument(
                 "advancement",
                 ArgumentType::Resource {
-                    registry: "minecraft:advancement",
+                    registry: names::registry::ADVANCEMENT,
                 },
             )
             .executes(id(mode))

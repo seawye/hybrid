@@ -521,6 +521,7 @@ fn main() {
     let times = run(&mut chunks, a.radius, a.group != 0, a.tick, wake);
     report("generate", &a, &chunks, &timings, times, cpu_ms() - cpu);
     if a.hash {
+        chunks.finish_updates();
         hash(&chunks, &*codec, a.radius - 1);
     }
     if a.anti_xray {
@@ -643,7 +644,9 @@ fn cold(chunks: &Chunks, radius: i32) {
             .iter()
             .zip(&packings)
             .map(|(c, p)| {
-                c.heap_bytes() + p.as_ref().map_or(0, hybrid_chunk::ColdPacking::heap_bytes)
+                c.heap_bytes()
+                    + p.as_ref()
+                        .map_or(0, hybrid_chunk::ColdPacking::heap_bytes)
             })
             .sum();
         let start = thread_cpu_ns();
@@ -676,11 +679,10 @@ fn hash(chunks: &Chunks, codec: &dyn ChunkCodec, radius: i32) {
     let mut count = 0;
     for x in -radius..=radius {
         for z in -radius..=radius {
-            let Some(chunk) = chunks.chunk(ChunkPos::new(x, z)) else {
-                continue;
-            };
-            let mut chunk = ProtoChunk::clone(chunk);
-            chunk.chunk.pack_blocks();
+            let chunk = chunks
+                .checkpoint(ChunkPos::new(x, z))
+                .expect("full chunk in hash area")
+                .into_chunk();
             let (_, bytes) = codec.encode(&chunk).expect("encode");
             hasher.write(&bytes);
             count += 1;

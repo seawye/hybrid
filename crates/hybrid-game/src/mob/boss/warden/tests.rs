@@ -73,6 +73,7 @@ fn with_tick<R>(level: &mut Level, id: EntityId, f: impl FnOnce(&mut Tick<'_, '_
             raining_at: &raining,
             border: None,
             void_damage: crate::level::VoidDamage::default(),
+            invulnerable_heal_exhaustion: true,
             enter_gateway: &mut no_gateway,
             display_name: &names,
             entity_team: &|_| None,
@@ -83,7 +84,7 @@ fn with_tick<R>(level: &mut Level, id: EntityId, f: impl FnOnce(&mut Tick<'_, '_
         };
         let mut t = Tick {
             level: level_ref,
-            ents: &mut ents,
+            ents: &mut *ents,
             env: &mut env,
             cx: &mut cx,
             id,
@@ -145,6 +146,23 @@ fn the_warden_listener_follows_the_warden_and_hears_block_events() {
     let s = level.entities.mob(warden).unwrap().boss.warden().unwrap();
     let (vibration, _) = s.vibration.candidate.expect("the warden heard it");
     assert_eq!(vibration.event, events().block_place);
+    let s = level
+        .entities
+        .mob_mut(warden)
+        .unwrap()
+        .boss
+        .warden_mut()
+        .unwrap();
+    let registered = s.listener;
+    s.vibration_uuids = Some(Box::default());
+    s.anger.increase_anger(warden, 1, false, 100);
+    s.anger.by_uuid.push((2, 50));
+    load(s, &Compound::new());
+    assert_eq!(s.listener, registered);
+    assert_eq!(s.vibration, VibrationData::default());
+    assert!(s.vibration_uuids.is_none());
+    assert_eq!(s.anger.active_anger(None), 0);
+    assert!(s.anger.save().get("suspects").is_none());
     // A digging warden hears nothing.
     level
         .entities
@@ -152,14 +170,6 @@ fn the_warden_listener_follows_the_warden_and_hears_block_events() {
         .get_mut(warden)
         .unwrap()
         .set_pose(Pose::Digging);
-    level
-        .entities
-        .mob_mut(warden)
-        .unwrap()
-        .boss
-        .warden_mut()
-        .unwrap()
-        .vibration = VibrationData::default();
     level.game_event_at(None, events().block_place, pos);
     let s = level.entities.mob(warden).unwrap().boss.warden().unwrap();
     assert!(s.vibration.candidate.is_none());

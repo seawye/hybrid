@@ -79,8 +79,6 @@ impl Default for StoreSettings {
     }
 }
 
-// --- IO threads --------------------------------------------------------------------------
-
 /// The disk IO thread group, shared by every dimension. Cheap to clone; the threads end
 /// after the queued jobs once the last handle is dropped (or at [`IoPool::shutdown`]).
 #[derive(Clone)]
@@ -354,8 +352,6 @@ fn worker_loop(pool: &PoolInner) {
     }
 }
 
-// --- Open files ---------------------------------------------------------------------------
-
 /// An open region file of either format.
 pub(crate) enum OpenFile {
     Anvil(Box<RegionFile>),
@@ -447,8 +443,6 @@ impl OpenFile {
         }
     }
 }
-
-// --- The store of one dimension ----------------------------------------------------------
 
 /// A region file of a stream: (stream, region x, region z).
 type FileKey = (Stream, i32, i32);
@@ -604,6 +598,7 @@ struct StoreInner {
 /// `entities/`, `poi/`) in one world format, on the shared IO threads.
 #[derive(Clone)]
 pub struct RegionStore {
+    staging: Option<crate::journal::Staging>,
     inner: Arc<StoreInner>,
 }
 
@@ -645,6 +640,7 @@ impl RegionStore {
             })
             .collect();
         RegionStore {
+            staging: None,
             inner: Arc::new(StoreInner {
                 blocked: Arc::default(),
                 routes,
@@ -721,6 +717,7 @@ impl StoreInner {
 
     fn submit(
         self: &Arc<Self>,
+        staging: Option<&crate::journal::Staging>,
         token: Token,
         ops: Vec<StoreOp>,
         priority: Priority,
@@ -732,10 +729,20 @@ impl StoreInner {
         for (index, op) in ops.into_iter().enumerate() {
             let key = op.key();
             let fk = file_key(&key);
-            if matches!(op, StoreOp::Get(_) | StoreOp::Meta(_))
+            if (staging.is_some() || matches!(op, StoreOp::Get(_) | StoreOp::Meta(_)))
                 && let Err(e) = self.check(key.pos)
             {
+                if let Some(stage) = staging
+                    && matches!(op, StoreOp::Put { .. } | StoreOp::Delete(_))
+                {
+                    stage.abort();
+                }
                 answers.push((index, StoreResult::Failed(e)));
+                continue;
+            }
+            if let Some(stage) = staging
+                && stage.submit(&op, self.format_for(fk), token, index, &batch.to)
+            {
                 continue;
             }
             let slot_index = region::slot(key.pos);
@@ -1441,7 +1448,8 @@ fn answer(record: Option<Record>, meta_only: bool) -> StoreResult {
 
 impl ChunkStore for RegionStore {
     fn submit(&self, token: Token, ops: Vec<StoreOp>, priority: Priority, to: CompletionTarget) {
-        self.inner.submit(token, ops, priority, to);
+        self.inner
+            .submit(self.staging.as_ref(), token, ops, priority, to);
     }
 
     fn cancel(&self, token: Token) {
@@ -1449,6 +1457,9 @@ impl ChunkStore for RegionStore {
     }
 
     fn commit(&self, round: u64, to: CompletionTarget) {
+        if let Some(stage) = &self.staging {
+            return stage.commit(round, to);
+        }
         let upto = self.inner.put_seq.load(Ordering::Relaxed);
         self.inner.pool.push(
             Priority::Background,
@@ -1462,7 +1473,10 @@ impl ChunkStore for RegionStore {
     }
 
     fn backlog(&self) -> usize {
-        self.inner.backlog.load(Ordering::Relaxed)
+        self.staging
+            .as_ref()
+            .map_or(0, crate::journal::Staging::backlog)
+            + self.inner.backlog.load(Ordering::Relaxed)
     }
 
     fn release_memory(&self) {

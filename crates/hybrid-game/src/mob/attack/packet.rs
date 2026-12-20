@@ -9,7 +9,7 @@ use crate::survival::{DamageTypes, PlayerHurt, lend_player, player};
 
 #[derive(Debug)]
 enum Target {
-    Mob(combat::MobHurt),
+    Mob(Box<combat::MobHurt>),
     Player(Box<PlayerHurt>),
 }
 
@@ -36,7 +36,7 @@ impl PacketAttack {
         let uuid = ents.store.get(attacker)?.uuid();
         let victim = ents.store.get(target)?.uuid();
         let damage = if ents.mob(target).is_some() {
-            Target::Mob(combat::MobHurt::start(
+            Target::Mob(Box::new(combat::MobHurt::start(
                 level,
                 ents,
                 env,
@@ -44,7 +44,7 @@ impl PacketAttack {
                 target,
                 hit.source,
                 hit.total(),
-            ))
+            )))
         } else {
             let Some(source) = combat::player_source(ents, env, target, hit.source) else {
                 finish_hit(level, ents, env, cx, &hit, false);

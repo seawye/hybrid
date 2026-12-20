@@ -13,6 +13,7 @@ use hybrid_base::{BlockPos, Vec3};
 use hybrid_data::block::BlockState;
 use hybrid_data::block::property::{OMINOUS, VAULT_STATE};
 pub use hybrid_data::block::values::VaultState;
+use hybrid_data::names;
 use hybrid_data::registry::qualify;
 use hybrid_nbt::{Compound, List, Tag};
 use hybrid_world::entity::EntityId;
@@ -27,7 +28,7 @@ use crate::state::level::block_entity::BlockEntity;
 use crate::update;
 
 /// The reward table of a vault without its own (`TRIAL_CHAMBERS_REWARD`).
-const DEFAULT_LOOT_TABLE: &str = "minecraft:chests/trial_chambers/reward";
+const DEFAULT_LOOT_TABLE: &str = names::loot_table::CHESTS_TRIAL_CHAMBERS_REWARD;
 /// `MAX_REWARD_PLAYERS`.
 const MAX_REWARD_PLAYERS: usize = 128;
 
@@ -40,7 +41,7 @@ pub use crate::state::block::vault::Vault;
 
 fn trial_key() -> ItemStack {
     hybrid_data::registry::ITEM
-        .id("minecraft:trial_key")
+        .id(names::item::TRIAL_KEY)
         .map_or(ItemStack::EMPTY, |id| ItemStack::new(id, 1))
 }
 

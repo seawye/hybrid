@@ -20,6 +20,7 @@ use hybrid_base::jcast;
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use serde_json::{Value, json};
 use hybrid_base::math::java_string_hash;
 use hybrid_base::{ChunkPos, Direction};
 use hybrid_chunk::HeightmapKind;
@@ -31,7 +32,6 @@ use hybrid_worldgen::{
     DimensionSpec, NeighbourBiomes, NeighbourStarts, ProtoChunk, ReferencedStarts,
     TerrainGenerator, TerrainJob,
 };
-use serde_json::{Value, json};
 
 /// The structures this test covers.
 const STRUCTURES: [&str; 4] = [

@@ -1,0 +1,100 @@
+{
+  "description": "Kill credit of a player whose attacking player died and was removed (#1770): steve hits alex, then a pig does, then steve dies and is removed 20 ticks later; alex dies within the 100 ticks it remembers steve. Vanilla's getKillCredit no longer finds the removed steve and, as a player is remembered, does not ask for the pig either: alex is killed by nothing, steve gets no player kill and no advancement triggers on a killer.",
+  "tier": "fast",
+  "dimensions": true,
+  "datapack": "progress_triggers",
+  "progress_state": true,
+  "player_state": true,
+  "time": 6000,
+  "rules": {
+    "spawn_monsters": "false",
+    "natural_health_regeneration": "false"
+  },
+  "region": [
+    [
+      -16,
+      -62,
+      -16
+    ],
+    [
+      31,
+      -55,
+      31
+    ]
+  ],
+  "ticks": 50,
+  "entities": [
+    {
+      "name": "steve",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        4.5,
+        -60.0,
+        4.5
+      ],
+      "rot": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "alex",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        11.5,
+        -60.0,
+        4.5
+      ],
+      "rot": [
+        0,
+        0
+      ],
+      "inventory": [
+        [
+          0,
+          "minecraft:oak_planks",
+          8
+        ]
+      ]
+    },
+    {
+      "name": "pig",
+      "type": "minecraft:pig",
+      "pos": [
+        11.5,
+        -60.0,
+        14.5
+      ],
+      "rot": [
+        180,
+        0
+      ],
+      "seed": 5,
+      "finalize": false
+    }
+  ],
+  "actions": [
+    {
+      "tick": 2,
+      "op": "command",
+      "command": "damage alex 1 minecraft:player_attack by steve"
+    },
+    {
+      "tick": 14,
+      "op": "command",
+      "command": "damage alex 1 minecraft:mob_attack by @e[type=minecraft:pig,limit=1]"
+    },
+    {
+      "tick": 16,
+      "op": "command",
+      "command": "damage steve 50 minecraft:generic"
+    },
+    {
+      "tick": 44,
+      "op": "command",
+      "command": "damage alex 50 minecraft:generic"
+    }
+  ]
+}

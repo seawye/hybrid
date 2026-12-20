@@ -114,8 +114,9 @@ pub fn take(level: &mut Level, player: u128) -> Option<Event> {
     .flatten()
 }
 
-/// Consume the action even on rejection. Only an untouched live view can run
-/// the normal click. No cached stack is ever written back.
+/// Consume the action even on rejection. As Paper, an allowed click runs on the live view
+/// as its handlers left it (their writes stay, the click reads the slots live); no cached
+/// stack is ever written back.
 pub fn finish(level: &mut Level, player: u128, allowed: bool) {
     let Some(id) = level.entities.player_by_uuid(player) else {
         return;
@@ -135,7 +136,7 @@ pub fn finish(level: &mut Level, player: u128, allowed: bool) {
             let Some(PendingAction::Click(click)) = view.menu.pending_action.take() else {
                 return;
             };
-            if run && click.event.is_none() && valid(view, &click) {
+            if run && click.event.is_none() {
                 let data = view.level.game_data_arc().cloned();
                 super::click(
                     data.as_deref(),

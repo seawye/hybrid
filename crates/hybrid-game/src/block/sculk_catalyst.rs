@@ -18,6 +18,7 @@ use hybrid_base::{BlockPos, Direction, Vec3};
 use hybrid_block::{StateExt, can_be_replaced, direction_property, tags};
 use hybrid_data::block::property::{BLOOM, CAN_SUMMON, WATERLOGGED};
 use hybrid_data::block::{BlockId, BlockState, ids};
+use hybrid_data::names;
 use hybrid_nbt::{Compound, List, Tag};
 
 use super::{BlockBehaviour, is_face_sturdy, sound_id};
@@ -254,7 +255,7 @@ fn bloom(level: &mut Level, pos: BlockPos) {
     level.set_block_and_update(pos, state.set(BLOOM, true));
     level.schedule_block_tick(pos, state.block(), PULSE_TICKS);
     level.send_particles(
-        crate::particles::simple("minecraft:sculk_soul"),
+        crate::particles::simple(names::particle_type::SCULK_SOUL),
         hybrid_base::Vec3::new(
             f64::from(pos.x) + 0.5,
             f64::from(pos.y) + 1.15,
@@ -342,7 +343,8 @@ pub fn update_cursors(
             && let Some(faces) = faces
         {
             let particles =
-                jcast::d2i(hybrid_base::jmath::log1p(f64::from(charge)) / f64::from(2.3_f32)) + 1;
+                jcast::d2i(hybrid_base::jmath::log1p(f64::from(charge)) / f64::from(2.3_f32))
+                    + 1;
             level.level_event(None, CHARGE_EVENT, pos, (particles << 6) + i32::from(faces));
         }
     }

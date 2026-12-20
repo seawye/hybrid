@@ -18,6 +18,7 @@ use hybrid_base::random::{LegacyRandom, RandomSource};
 use hybrid_base::{Aabb, Direction, Vec3};
 use hybrid_config::GameMode;
 use hybrid_data::entity::ids as entity_ids;
+use hybrid_data::names;
 use hybrid_nbt::{Compound, Tag};
 use hybrid_protocol::codec::Reader;
 use hybrid_protocol::packets::play::clientbound::{EntityEvent, SoundSource};
@@ -29,9 +30,11 @@ use crate::item::ItemStack;
 use crate::mob::missile::{self, MissileData, MissileKind, MissileTick};
 use crate::mob::physics::{self, Blocks};
 use crate::output::play_sound;
+pub use crate::output::{RocketElsewhere, RocketHurt};
 use crate::state::Entities;
 use crate::state::context::Env;
 use crate::state::damage::DamageSource;
+use crate::state::presence::RemotePlayer;
 use crate::state::using::Used;
 
 const LIFETIME: usize = 0;
@@ -53,7 +56,7 @@ pub fn fireworks(stack: &ItemStack) -> (i32, usize) {
             return (0, 0);
         }
     }
-    if crate::item::item_id(stack).name() == "minecraft:firework_rocket" {
+    if crate::item::item_id(stack).name() == names::item::FIREWORK_ROCKET {
         (1, 0)
     } else {
         (0, 0)
@@ -69,7 +72,7 @@ fn new_rocket(seeds: &crate::seeds::Seeds, stack: &ItemStack) -> (MissileData, V
     let z = own.triangle(0.0, 0.002_297);
     let lifetime = 10 * (1 + flight) + own.next_int_bounded(6) + own.next_int_bounded(7);
     let mut d = MissileData::new(MissileKind::FireworkRocket);
-    d.item = stack.clone();
+    *d.item = stack.clone();
     d.ints[LIFETIME] = lifetime;
     d.random_state = own.state();
     (d, Vec3::new(x, 0.05, z))
@@ -97,6 +100,11 @@ pub fn spawn_rocket(
             .store
             .get(a)
             .map_or(0, |e| e.network_id().0.saturating_add(1));
+        // A player stays the same object through dimension changes (`ServerPlayer.teleport`).
+        if let Some(p) = ents.player(a) {
+            d.target_uuid = ents.store.get(a).map(|e| e.uuid());
+            d.target_lives = p.connection.presence.lives();
+        }
     }
     let mut rot = Rotation::default();
     if let Some(v) = shot {
@@ -113,7 +121,7 @@ pub fn spawn_rocket(
 
 /// A crossbow's rocket (`CrossbowItem.createProjectile`, `shootProjectile`): the rocket is made
 /// first (its random draws the start motion and lifetime), then `shoot` draws the spread from
-/// it and sets the motion.
+/// it and sets the motion. Returns None if the shot is cancelled.
 #[allow(clippy::too_many_arguments, reason = "split borrows of world state")]
 pub fn crossbow_rocket(
     seeds: &crate::seeds::Seeds,
@@ -121,11 +129,12 @@ pub fn crossbow_rocket(
     network_ids: &NetworkIds,
     owner: EntityId,
     pos: Vec3,
+    weapon: &ItemStack,
     stack: &ItemStack,
     dir: Vec3,
     power: f32,
     uncertainty: f32,
-) -> EntityId {
+) -> Option<EntityId> {
     let (mut d, _) = new_rocket(seeds, stack);
     let mut own = LegacyRandom::from_state(d.random_state);
     let (velocity, rot) = crate::mob::projectile::shoot(&mut own, dir, power, uncertainty);
@@ -134,6 +143,16 @@ pub fn crossbow_rocket(
     d.owner = Some(owner);
     d.owner_uuid = ents.store.get(owner).map(|e| e.uuid());
     let uuid = crate::seeds::new_uuid(seeds);
+    if !crate::hook_events::shoot_bow_of(
+        ents,
+        owner,
+        weapon,
+        stack,
+        (uuid, entity_ids::FIREWORK_ROCKET.name()),
+        power,
+    ) {
+        return None;
+    }
     let id = missile::spawn(
         ents,
         network_ids,
@@ -150,7 +169,7 @@ pub fn crossbow_rocket(
     if let Some(mut e) = ents.store.get_mut(id) {
         e.set_flags(EntityFlags::HAS_IMPULSE, true);
     }
-    id
+    Some(id)
 }
 
 /// `FireworkRocketItem.useOn`: a rocket from the clicked point, 0.15 off the face (gliding
@@ -258,7 +277,7 @@ pub fn use_while_gliding(
             ents,
             None,
             player,
-            "minecraft:item.lead.break",
+            names::sound_event::ITEM_LEAD_BREAK,
             SoundSource::Neutral,
             1.0,
             1.0,
@@ -324,7 +343,7 @@ pub fn view_vector(x_rot: f32, y_rot: f32) -> Vec3 {
 }
 
 /// `getHandHoldingItemAngle(FIREWORK_ROCKET)` of a player.
-fn hand_angle(ents: &Entities, player: EntityId) -> Vec3 {
+pub(crate) fn hand_angle(ents: &Entities, player: EntityId) -> Vec3 {
     let Some(p) = ents.player(player) else {
         return Vec3::ZERO;
     };
@@ -332,7 +351,7 @@ fn hand_angle(ents: &Entities, player: EntityId) -> Vec3 {
         return Vec3::ZERO;
     };
     let is_rocket = |s: &ItemStack| {
-        !s.is_empty() && crate::item::item_id(s).name() == "minecraft:firework_rocket"
+        !s.is_empty() && crate::item::item_id(s).name() == names::item::FIREWORK_ROCKET
     };
     let only_off = is_rocket(&p.inventory.offhand) && !is_rocket(p.inventory.selected_item());
     let right = (p.client.main_hand == crate::state::player::MainHand::Right) != only_off;
@@ -361,35 +380,20 @@ pub fn tick(t: &mut MissileTick<'_, '_>) {
     let mut new_pos = pos;
     let hit;
     if d.ints[ATTACHED] != 0 {
-        if let Some(a) = d.target.filter(|a| t.ents.store.get(*a).is_some()) {
-            let hand = if is_fall_flying(t.ents, a) {
-                let (look, movement) = {
-                    let ae = t.ents.store.get(a);
-                    let r = ae
-                        .as_ref()
-                        .map_or(Rotation::default(), hybrid_world::entity::EntityRef::rot);
-                    (
-                        view_vector(r.x_rot, r.y_rot),
-                        ae.map_or(Vec3::ZERO, |e| e.velocity()),
-                    )
-                };
-                let boosted = movement
-                    + Vec3::new(
-                        look.x * 0.1 + (look.x * 1.5 - movement.x) * 0.5,
-                        look.y * 0.1 + (look.y * 1.5 - movement.y) * 0.5,
-                        look.z * 0.1 + (look.z * 1.5 - movement.z) * 0.5,
-                    );
-                if let Some(mut ae) = t.ents.store.get_mut(a) {
-                    ae.set_velocity(boosted);
+        let followed = match attached_to(t.ents, &d) {
+            Attached::Here(a) => {
+                if d.target != Some(a)
+                    && let Some(m) = t.data()
+                {
+                    m.target = Some(a);
                 }
-                hand_angle(t.ents, a)
-            } else {
-                Vec3::ZERO
-            };
-            if let Some(ae) = t.ents.store.get(a) {
-                new_pos = ae.pos() + hand;
-                v = ae.velocity();
+                follow_here(t, a)
             }
+            Attached::Away(r) => Some(follow_away(t, &d, &r)),
+            Attached::Gone => None,
+        };
+        if let Some((at, motion)) = followed {
+            (new_pos, v) = (at, motion);
             if let Some(mut e) = t.ents.store.get_mut(t.id) {
                 e.set_pos(new_pos);
                 e.set_velocity(v);
@@ -489,7 +493,7 @@ pub fn tick(t: &mut MissileTick<'_, '_>) {
             t.env.out,
             None,
             at,
-            "minecraft:entity.firework_rocket.launch",
+            names::sound_event::ENTITY_FIREWORK_ROCKET_LAUNCH,
             SoundSource::Ambient,
             3.0,
             1.0,
@@ -499,6 +503,155 @@ pub fn tick(t: &mut MissileTick<'_, '_>) {
     if !exploded && d.life > d.ints[LIFETIME] {
         explode(t, &d);
     }
+}
+
+/// The entity a rocket is attached to (`attachedToEntity`).
+enum Attached {
+    /// In this world.
+    Here(EntityId),
+    /// A player in another world: `ServerPlayer.teleport` keeps the player object the
+    /// rocket holds. As its world published it before this tick.
+    Away(RemotePlayer),
+    /// None, or one that is gone: a respawn or a new login is a new player object.
+    Gone,
+}
+
+/// Where the entity of an attached rocket is now: the entity it was attached to while it
+/// lives here, else the same player object (UUID, network id and respawns) here or in
+/// another world.
+fn attached_to(ents: &Entities, d: &MissileData) -> Attached {
+    if let Some(a) = d.target.filter(|&a| ents.store.contains(a)) {
+        return Attached::Here(a);
+    }
+    let Some(uuid) = d.target_uuid else {
+        return Attached::Gone;
+    };
+    let network_id = d.ints[ATTACHED].wrapping_sub(1);
+    if let Some(id) = ents.player_by_uuid(uuid) {
+        let same = ents
+            .store
+            .get(id)
+            .is_some_and(|e| e.network_id().0 == network_id)
+            && ents
+                .player(id)
+                .is_some_and(|p| p.connection.presence.lives() == d.target_lives);
+        return if same {
+            Attached::Here(id)
+        } else {
+            Attached::Gone
+        };
+    }
+    match ents.elsewhere.find(uuid) {
+        Some(r) if r.network_id == network_id && r.lives == d.target_lives => Attached::Away(r),
+        _ => Attached::Gone,
+    }
+}
+
+/// The boost a gliding player gets from an attached rocket: its motion `movement` pulled
+/// towards 1.5 times its look direction.
+fn boosted(movement: Vec3, look: Vec3) -> Vec3 {
+    movement
+        + Vec3::new(
+            look.x * 0.1 + (look.x * 1.5 - movement.x) * 0.5,
+            look.y * 0.1 + (look.y * 1.5 - movement.y) * 0.5,
+            look.z * 0.1 + (look.z * 1.5 - movement.z) * 0.5,
+        )
+}
+
+/// The attached branch of `FireworkRocketEntity.tick` for an entity here: a gliding one gets
+/// the boost; the rocket's new position (at its hand) and motion.
+fn follow_here(t: &mut MissileTick<'_, '_>, a: EntityId) -> Option<(Vec3, Vec3)> {
+    let hand = if is_fall_flying(t.ents, a) {
+        let (look, movement) = {
+            let ae = t.ents.store.get(a);
+            let r = ae
+                .as_ref()
+                .map_or(Rotation::default(), hybrid_world::entity::EntityRef::rot);
+            (
+                view_vector(r.x_rot, r.y_rot),
+                ae.map_or(Vec3::ZERO, |e| e.velocity()),
+            )
+        };
+        if let Some(mut ae) = t.ents.store.get_mut(a) {
+            ae.set_velocity(boosted(movement, look));
+        }
+        hand_angle(t.ents, a)
+    } else {
+        Vec3::ZERO
+    };
+    t.ents
+        .store
+        .get(a)
+        .map(|ae| (ae.pos() + hand, ae.velocity()))
+}
+
+/// The attached branch for a player in another world: the rocket stays here and takes the
+/// player's coordinates; the boost goes to the player's world.
+fn follow_away(t: &mut MissileTick<'_, '_>, d: &MissileData, r: &RemotePlayer) -> (Vec3, Vec3) {
+    let mut motion = r.velocity;
+    if r.fall_flying {
+        motion = boosted(r.velocity, view_vector(r.rot.1, r.rot.0));
+        if let Some(to) = elsewhere(d, None) {
+            t.env.out.push(crate::output::Effect::RocketElsewhere(to));
+        }
+    }
+    (r.pos + r.rocket_hand, motion)
+}
+
+/// A rocket's boost (`hurt` none) or damage for the player it is attached to in another world.
+fn elsewhere(d: &MissileData, hurt: Option<RocketHurt>) -> Option<RocketElsewhere> {
+    Some(RocketElsewhere {
+        player: d.target_uuid?,
+        network_id: d.ints[ATTACHED].wrapping_sub(1),
+        lives: d.target_lives,
+        hurt,
+    })
+}
+
+/// The player a [`RocketElsewhere`] is for, here: while it is still the same player object.
+pub fn rocket_target(ents: &Entities, r: &RocketElsewhere) -> Option<EntityId> {
+    let id = ents.player_by_uuid(r.player)?;
+    let same = ents
+        .store
+        .get(id)
+        .is_some_and(|e| e.network_id().0 == r.network_id)
+        && ents
+            .player(id)
+            .is_some_and(|p| p.connection.presence.lives() == r.lives);
+    same.then_some(id)
+}
+
+/// The boost of a rocket in another world for the player `id` here, while it glides.
+pub fn boost_from_elsewhere(ents: &mut Entities, id: EntityId) {
+    if !is_fall_flying(ents, id) {
+        return;
+    }
+    let Some(v) = ents.store.get(id).map(|e| {
+        let r = e.rot();
+        boosted(e.velocity(), view_vector(r.x_rot, r.y_rot))
+    }) else {
+        return;
+    };
+    if let Some(mut e) = ents.store.get_mut(id) {
+        e.set_velocity(v);
+    }
+}
+
+/// `damageSources().fireworks(rocket, owner)` here for a rocket in another world: its owner
+/// when it is here, at the rocket's position.
+pub fn source_from_elsewhere(
+    ents: &Entities,
+    kind: crate::state::damage::DamageKind,
+    hurt: &RocketHurt,
+) -> DamageSource {
+    let mut source = DamageSource::of(kind);
+    source.cause = hurt.owner.and_then(|u| ents.store.by_uuid(u));
+    source.position = Some(hurt.pos);
+    if let Some(m) = source.cause.and_then(|c| ents.mob(c)) {
+        source.cause_is_mob = true;
+        source.cause_name = Some(m.kind.translation_key());
+    }
+    source
 }
 
 /// What a rocket hits on its way.
@@ -634,10 +787,26 @@ fn deal_explosion_damage(t: &mut MissileTick<'_, '_>, d: &MissileData) {
         return;
     }
     let damage = 5.0 + stars as f32 * 2.0;
-    let attached = d.target.filter(|_| d.ints[ATTACHED] != 0);
-    if let Some(a) = attached {
-        let source = fireworks_source(t, d.owner);
-        crate::mob::combat::hurt(t.level, t.ents, t.env, t.cx, a, source, damage);
+    let mut attached = None;
+    if d.ints[ATTACHED] != 0 {
+        match attached_to(t.ents, d) {
+            Attached::Here(a) => {
+                attached = Some(a);
+                let source = fireworks_source(t, d.owner);
+                crate::mob::combat::hurt(t.level, t.ents, t.env, t.cx, a, source, damage);
+            }
+            Attached::Away(_) => {
+                let hurt = RocketHurt {
+                    amount: damage,
+                    pos: t.core().map_or(Vec3::ZERO, |e| e.pos()),
+                    owner: d.owner_uuid,
+                };
+                if let Some(to) = elsewhere(d, Some(hurt)) {
+                    t.env.out.push(crate::output::Effect::RocketElsewhere(to));
+                }
+            }
+            Attached::Gone => {}
+        }
     }
     let Some((pos, aabb)) = t.core().map(|e| (e.pos(), e.aabb())) else {
         return;
@@ -695,9 +864,9 @@ pub fn load(d: &mut MissileData, tag: &Compound) {
     };
     d.life = int("Life");
     d.ints[LIFETIME] = int("LifeTime");
-    d.item = match tag.get("FireworksItem") {
+    *d.item = match tag.get("FireworksItem") {
         Some(Tag::Compound(c)) => hybrid_item::item_nbt::stack_from_nbt(c),
-        _ => crate::mob::equipment::stack("minecraft:firework_rocket"),
+        _ => crate::mob::equipment::stack(names::entity_type::FIREWORK_ROCKET),
     };
     d.ints[SHOT_AT_ANGLE] = i32::from(tag.get_bool_or("ShotAtAngle", false));
 }
@@ -713,4 +882,91 @@ pub fn encode(w: &mut DataWriter<'_>, d: &MissileData) {
         |o| hybrid_protocol::codec::write_varint(o, attached),
     );
     w.boolean(10, d.ints[SHOT_AT_ANGLE] != 0, false);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::level::Level;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    /// The attached player in another world as its world published it, with the respawns.
+    struct Away {
+        uuid: u128,
+        network_id: i32,
+        lives: AtomicU32,
+    }
+
+    impl crate::presence::PlayersElsewhere for Away {
+        fn find(&self, uuid: u128) -> Option<RemotePlayer> {
+            (uuid == self.uuid).then(|| RemotePlayer {
+                eye: Vec3::new(100.0, 71.62, 100.0),
+                pos: Vec3::new(100.0, 70.0, 100.0),
+                rot: (0.0, 0.0),
+                alive: true,
+                spectator: false,
+                world: 1,
+                velocity: Vec3::new(1.0, 0.0, 0.0),
+                fall_flying: true,
+                rocket_hand: Vec3::new(0.5, 0.0, 0.0),
+                network_id: self.network_id,
+                lives: self.lives.load(Ordering::Relaxed),
+            })
+        }
+    }
+
+    /// `FireworkRocketEntity.tick` holds the attached `ServerPlayer`, which a dimension change
+    /// keeps: the rocket stays in its world at the player's coordinates and boosts the player
+    /// in the other world. A respawn is a new player object the rocket no longer follows.
+    #[test]
+    fn attached_rocket_follows_its_player_into_another_world() {
+        let mut level = crate::level::tests::flat_level();
+        let at = Vec3::new(0.5, -60.0, 0.5);
+        let player = crate::block::spawner_tests::add_player(&mut level, at, GameMode::Survival);
+        let network_ids = Arc::clone(level.network_ids_arc());
+        let stack = crate::mob::equipment::stack("minecraft:firework_rocket");
+        let rocket = spawn_rocket(
+            &level.seeds,
+            &mut level.entities,
+            &network_ids,
+            Some(player),
+            at,
+            &stack,
+            Some(player),
+            None,
+        );
+        let (uuid, network_id) = level
+            .entities
+            .store
+            .get(player)
+            .map(|e| (e.uuid(), e.network_id().0))
+            .expect("player");
+        assert!(level.entities.despawn_player(player).is_some());
+        let away = Arc::new(Away {
+            uuid,
+            network_id,
+            lives: AtomicU32::new(0),
+        });
+        level.entities.elsewhere = crate::presence::Elsewhere(Some(away.clone()));
+        let tick = |level: &mut Level| {
+            crate::level::mob_env::with_mob_env(level, |level, ents, env, cx| {
+                crate::mob::missile::tick(level, ents, env, cx, rocket);
+                env.out
+                    .iter()
+                    .filter(|e| matches!(e, crate::output::Effect::RocketElsewhere(_)))
+                    .count()
+            })
+        };
+        let rocket_at = |level: &Level| {
+            let e = level.entities.store.get(rocket).expect("rocket");
+            (e.pos(), e.velocity())
+        };
+        assert_eq!(tick(&mut level), 1, "the boost goes to the player's world");
+        let boost = boosted(Vec3::new(1.0, 0.0, 0.0), view_vector(0.0, 0.0));
+        assert_eq!(rocket_at(&level), (Vec3::new(100.5, 70.0, 100.0), boost));
+        away.lives.store(1, Ordering::Relaxed);
+        assert_eq!(tick(&mut level), 0, "a respawned player is another object");
+        assert_eq!(rocket_at(&level).0, Vec3::new(100.5, 70.0, 100.0));
+    }
 }

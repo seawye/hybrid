@@ -1240,6 +1240,10 @@ impl Serverbound {
                     out.extend_from_slice(&v.to_be_bytes());
                 }
             }
+            ops::CONTAINER_CLICK => {
+                common::hashed_click(&g::TABLES, r, out, component_to_new)?;
+                r.finish(id)?;
+            }
             ops::SET_CREATIVE_MODE_SLOT => {
                 io::bytes(r, out, 2)?;
                 items::untrusted_stack_to_new(r, out, &g::ITEM, &component_to_new)?;

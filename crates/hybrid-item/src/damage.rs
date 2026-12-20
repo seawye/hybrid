@@ -1,5 +1,6 @@
 //! Damage types: the `minecraft:damage_type` registry of the data packs and its tags.
 
+use hybrid_data::names;
 /// `DamageScaling`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scaling {
@@ -23,12 +24,12 @@ impl Effects {
     /// `DamageEffects.sound()`.
     pub fn sound(self) -> &'static str {
         match self {
-            Effects::Hurt => "minecraft:entity.player.hurt",
-            Effects::Thorns => "minecraft:enchant.thorns.hit",
-            Effects::Drowning => "minecraft:entity.player.hurt_drown",
-            Effects::Burning => "minecraft:entity.player.hurt_on_fire",
-            Effects::Poking => "minecraft:entity.player.hurt_sweet_berry_bush",
-            Effects::Freezing => "minecraft:entity.player.hurt_freeze",
+            Effects::Hurt => names::sound_event::ENTITY_PLAYER_HURT,
+            Effects::Thorns => names::sound_event::ENCHANT_THORNS_HIT,
+            Effects::Drowning => names::sound_event::ENTITY_PLAYER_HURT_DROWN,
+            Effects::Burning => names::sound_event::ENTITY_PLAYER_HURT_ON_FIRE,
+            Effects::Poking => names::sound_event::ENTITY_PLAYER_HURT_SWEET_BERRY_BUSH,
+            Effects::Freezing => names::sound_event::ENTITY_PLAYER_HURT_FREEZE,
         }
     }
 }
@@ -79,58 +80,127 @@ pub mod tag {
 
     /// Tag names and their bits.
     pub const NAMES: [(&str, u64); 33] = [
-        ("minecraft:is_fall", IS_FALL),
-        ("minecraft:is_fire", IS_FIRE),
-        ("minecraft:is_drowning", IS_DROWNING),
-        ("minecraft:is_freezing", IS_FREEZING),
-        ("minecraft:is_lightning", IS_LIGHTNING),
+        (hybrid_data::tags::damage_type::IS_FALL.name(), IS_FALL),
+        (hybrid_data::tags::damage_type::IS_FIRE.name(), IS_FIRE),
         (
-            "minecraft:bypasses_invulnerability",
+            hybrid_data::tags::damage_type::IS_DROWNING.name(),
+            IS_DROWNING,
+        ),
+        (
+            hybrid_data::tags::damage_type::IS_FREEZING.name(),
+            IS_FREEZING,
+        ),
+        (
+            hybrid_data::tags::damage_type::IS_LIGHTNING.name(),
+            IS_LIGHTNING,
+        ),
+        (
+            hybrid_data::tags::damage_type::BYPASSES_INVULNERABILITY.name(),
             BYPASSES_INVULNERABILITY,
         ),
-        ("minecraft:bypasses_armor", BYPASSES_ARMOR),
-        ("minecraft:bypasses_cooldown", BYPASSES_COOLDOWN),
-        ("minecraft:bypasses_effects", BYPASSES_EFFECTS),
-        ("minecraft:bypasses_resistance", BYPASSES_RESISTANCE),
-        ("minecraft:bypasses_enchantments", BYPASSES_ENCHANTMENTS),
-        ("minecraft:no_impact", NO_IMPACT),
-        ("minecraft:no_knockback", NO_KNOCKBACK),
         (
-            "minecraft:always_most_significant_fall",
+            hybrid_data::tags::damage_type::BYPASSES_ARMOR.name(),
+            BYPASSES_ARMOR,
+        ),
+        (
+            hybrid_data::tags::damage_type::BYPASSES_COOLDOWN.name(),
+            BYPASSES_COOLDOWN,
+        ),
+        (
+            hybrid_data::tags::damage_type::BYPASSES_EFFECTS.name(),
+            BYPASSES_EFFECTS,
+        ),
+        (
+            hybrid_data::tags::damage_type::BYPASSES_RESISTANCE.name(),
+            BYPASSES_RESISTANCE,
+        ),
+        (
+            hybrid_data::tags::damage_type::BYPASSES_ENCHANTMENTS.name(),
+            BYPASSES_ENCHANTMENTS,
+        ),
+        (
+            hybrid_data::tags::damage_type::NO_IMPACT.name(),
+            NO_IMPACT,
+        ),
+        (
+            hybrid_data::tags::damage_type::NO_KNOCKBACK.name(),
+            NO_KNOCKBACK,
+        ),
+        (
+            hybrid_data::tags::damage_type::ALWAYS_MOST_SIGNIFICANT_FALL.name(),
             ALWAYS_MOST_SIGNIFICANT_FALL,
         ),
-        ("minecraft:damages_helmet", DAMAGES_HELMET),
-        ("minecraft:panic_causes", PANIC_CAUSES),
-        ("minecraft:is_explosion", IS_EXPLOSION),
-        ("minecraft:is_projectile", IS_PROJECTILE),
-        ("minecraft:bypasses_shield", BYPASSES_SHIELD),
         (
-            "minecraft:panic_environmental_causes",
+            hybrid_data::tags::damage_type::DAMAGES_HELMET.name(),
+            DAMAGES_HELMET,
+        ),
+        (
+            hybrid_data::tags::damage_type::PANIC_CAUSES.name(),
+            PANIC_CAUSES,
+        ),
+        (
+            hybrid_data::tags::damage_type::IS_EXPLOSION.name(),
+            IS_EXPLOSION,
+        ),
+        (
+            hybrid_data::tags::damage_type::IS_PROJECTILE.name(),
+            IS_PROJECTILE,
+        ),
+        (
+            hybrid_data::tags::damage_type::BYPASSES_SHIELD.name(),
+            BYPASSES_SHIELD,
+        ),
+        (
+            hybrid_data::tags::damage_type::PANIC_ENVIRONMENTAL_CAUSES.name(),
             PANIC_ENVIRONMENTAL_CAUSES,
         ),
-        ("minecraft:ignites_armor_stands", IGNITES_ARMOR_STANDS),
-        ("minecraft:burns_armor_stands", BURNS_ARMOR_STANDS),
-        ("minecraft:can_break_armor_stand", CAN_BREAK_ARMOR_STAND),
         (
-            "minecraft:always_kills_armor_stands",
+            hybrid_data::tags::damage_type::IGNITES_ARMOR_STANDS.name(),
+            IGNITES_ARMOR_STANDS,
+        ),
+        (
+            hybrid_data::tags::damage_type::BURNS_ARMOR_STANDS.name(),
+            BURNS_ARMOR_STANDS,
+        ),
+        (
+            hybrid_data::tags::damage_type::CAN_BREAK_ARMOR_STAND.name(),
+            CAN_BREAK_ARMOR_STAND,
+        ),
+        (
+            hybrid_data::tags::damage_type::ALWAYS_KILLS_ARMOR_STANDS.name(),
             ALWAYS_KILLS_ARMOR_STANDS,
         ),
         (
-            "minecraft:sulfur_cube_with_block_immune_to",
+            hybrid_data::tags::damage_type::SULFUR_CUBE_WITH_BLOCK_IMMUNE_TO.name(),
             SULFUR_CUBE_WITH_BLOCK_IMMUNE_TO,
         ),
-        ("minecraft:bypasses_wolf_armor", BYPASSES_WOLF_ARMOR),
-        ("minecraft:witch_resistant_to", WITCH_RESISTANT_TO),
-        ("minecraft:wither_immune_to", WITHER_IMMUNE_TO),
-        ("minecraft:avoids_guardian_thorns", AVOIDS_GUARDIAN_THORNS),
         (
-            "minecraft:always_triggers_silverfish",
+            hybrid_data::tags::damage_type::BYPASSES_WOLF_ARMOR.name(),
+            BYPASSES_WOLF_ARMOR,
+        ),
+        (
+            hybrid_data::tags::damage_type::WITCH_RESISTANT_TO.name(),
+            WITCH_RESISTANT_TO,
+        ),
+        (
+            hybrid_data::tags::damage_type::WITHER_IMMUNE_TO.name(),
+            WITHER_IMMUNE_TO,
+        ),
+        (
+            hybrid_data::tags::damage_type::AVOIDS_GUARDIAN_THORNS.name(),
+            AVOIDS_GUARDIAN_THORNS,
+        ),
+        (
+            hybrid_data::tags::damage_type::ALWAYS_TRIGGERS_SILVERFISH.name(),
             ALWAYS_TRIGGERS_SILVERFISH,
         ),
-        ("minecraft:burn_from_stepping", BURN_FROM_STEPPING),
-        ("minecraft:no_anger", NO_ANGER),
         (
-            "minecraft:cannot_hurt_perching_ender_dragon",
+            hybrid_data::tags::damage_type::BURN_FROM_STEPPING.name(),
+            BURN_FROM_STEPPING,
+        ),
+        (hybrid_data::tags::damage_type::NO_ANGER.name(), NO_ANGER),
+        (
+            hybrid_data::tags::damage_type::CANNOT_HURT_PERCHING_ENDER_DRAGON.name(),
             CANNOT_HURT_PERCHING_ENDER_DRAGON,
         ),
     ];
@@ -207,7 +277,7 @@ const BUILT_IN: &[(&str, &str, Scaling, f32, Effects, DeathMessageType, u64)] = 
     use Scaling as S;
     &[
         (
-            "minecraft:fall",
+            names::damage_type::FALL,
             "fall",
             S::WhenCausedByLivingNonPlayer,
             0.0,
@@ -216,7 +286,7 @@ const BUILT_IN: &[(&str, &str, Scaling, f32, Effects, DeathMessageType, u64)] = 
             tag::IS_FALL | tag::BYPASSES_ARMOR,
         ),
         (
-            "minecraft:generic",
+            names::damage_type::GENERIC,
             "generic",
             S::WhenCausedByLivingNonPlayer,
             0.0,
@@ -225,7 +295,7 @@ const BUILT_IN: &[(&str, &str, Scaling, f32, Effects, DeathMessageType, u64)] = 
             tag::BYPASSES_ARMOR,
         ),
         (
-            "minecraft:generic_kill",
+            names::damage_type::GENERIC_KILL,
             "genericKill",
             S::WhenCausedByLivingNonPlayer,
             0.0,
@@ -239,7 +309,7 @@ const BUILT_IN: &[(&str, &str, Scaling, f32, Effects, DeathMessageType, u64)] = 
                 | tag::BYPASSES_COOLDOWN,
         ),
         (
-            "minecraft:out_of_world",
+            names::damage_type::OUT_OF_WORLD,
             "outOfWorld",
             S::WhenCausedByLivingNonPlayer,
             0.0,
@@ -267,45 +337,45 @@ impl DamageTypes {
             )
         };
         DamageTypes {
-            in_fire: find("minecraft:in_fire"),
-            lightning_bolt: find("minecraft:lightning_bolt"),
-            on_fire: find("minecraft:on_fire"),
-            lava: find("minecraft:lava"),
-            hot_floor: find("minecraft:hot_floor"),
-            in_wall: find("minecraft:in_wall"),
-            outside_border: find("minecraft:outside_border"),
-            drown: find("minecraft:drown"),
-            starve: find("minecraft:starve"),
-            fall: find("minecraft:fall"),
-            stalagmite: find("minecraft:stalagmite"),
-            out_of_world: find("minecraft:out_of_world"),
-            generic: find("minecraft:generic"),
-            generic_kill: find("minecraft:generic_kill"),
-            cramming: find("minecraft:cramming"),
-            mob_attack: find("minecraft:mob_attack"),
-            player_attack: find("minecraft:player_attack"),
-            arrow: find("minecraft:arrow"),
-            explosion: find("minecraft:explosion"),
-            player_explosion: find("minecraft:player_explosion"),
-            magic: find("minecraft:magic"),
-            indirect_magic: find("minecraft:indirect_magic"),
-            wither: find("minecraft:wither"),
-            mob_projectile: find("minecraft:mob_projectile"),
-            sting: find("minecraft:sting"),
-            thorns: find("minecraft:thorns"),
-            freeze: find("minecraft:freeze"),
-            wither_skull: find("minecraft:wither_skull"),
-            dragon_breath: find("minecraft:dragon_breath"),
-            sonic_boom: find("minecraft:sonic_boom"),
-            fireworks: find("minecraft:fireworks"),
-            fly_into_wall: find("minecraft:fly_into_wall"),
-            cactus: find("minecraft:cactus"),
-            sweet_berry_bush: find("minecraft:sweet_berry_bush"),
-            campfire: find("minecraft:campfire"),
-            falling_block: find("minecraft:falling_block"),
-            falling_anvil: find("minecraft:falling_anvil"),
-            falling_stalactite: find("minecraft:falling_stalactite"),
-            bad_respawn_point: find("minecraft:bad_respawn_point"),
+            in_fire: find(names::damage_type::IN_FIRE),
+            lightning_bolt: find(names::damage_type::LIGHTNING_BOLT),
+            on_fire: find(names::damage_type::ON_FIRE),
+            lava: find(names::damage_type::LAVA),
+            hot_floor: find(names::damage_type::HOT_FLOOR),
+            in_wall: find(names::damage_type::IN_WALL),
+            outside_border: find(names::damage_type::OUTSIDE_BORDER),
+            drown: find(names::damage_type::DROWN),
+            starve: find(names::damage_type::STARVE),
+            fall: find(names::damage_type::FALL),
+            stalagmite: find(names::damage_type::STALAGMITE),
+            out_of_world: find(names::damage_type::OUT_OF_WORLD),
+            generic: find(names::damage_type::GENERIC),
+            generic_kill: find(names::damage_type::GENERIC_KILL),
+            cramming: find(names::damage_type::CRAMMING),
+            mob_attack: find(names::damage_type::MOB_ATTACK),
+            player_attack: find(names::damage_type::PLAYER_ATTACK),
+            arrow: find(names::damage_type::ARROW),
+            explosion: find(names::damage_type::EXPLOSION),
+            player_explosion: find(names::damage_type::PLAYER_EXPLOSION),
+            magic: find(names::damage_type::MAGIC),
+            indirect_magic: find(names::damage_type::INDIRECT_MAGIC),
+            wither: find(names::damage_type::WITHER),
+            mob_projectile: find(names::damage_type::MOB_PROJECTILE),
+            sting: find(names::damage_type::STING),
+            thorns: find(names::damage_type::THORNS),
+            freeze: find(names::damage_type::FREEZE),
+            wither_skull: find(names::damage_type::WITHER_SKULL),
+            dragon_breath: find(names::damage_type::DRAGON_BREATH),
+            sonic_boom: find(names::damage_type::SONIC_BOOM),
+            fireworks: find(names::damage_type::FIREWORKS),
+            fly_into_wall: find(names::damage_type::FLY_INTO_WALL),
+            cactus: find(names::damage_type::CACTUS),
+            sweet_berry_bush: find(names::damage_type::SWEET_BERRY_BUSH),
+            campfire: find(names::damage_type::CAMPFIRE),
+            falling_block: find(names::damage_type::FALLING_BLOCK),
+            falling_anvil: find(names::damage_type::FALLING_ANVIL),
+            falling_stalactite: find(names::damage_type::FALLING_STALACTITE),
+            bad_respawn_point: find(names::damage_type::BAD_RESPAWN_POINT),
             types,
         }
     }
@@ -369,17 +439,17 @@ impl DamageTypes {
 /// The armor stand tags of Vanilla 26.3's built-in types.
 fn armor_stand_tags(id: &str) -> u64 {
     match id {
-        "minecraft:in_fire" | "minecraft:campfire" => tag::IGNITES_ARMOR_STANDS,
-        "minecraft:on_fire" => tag::BURNS_ARMOR_STANDS,
-        "minecraft:player_explosion"
-        | "minecraft:player_attack"
-        | "minecraft:spear"
-        | "minecraft:mace_smash" => tag::CAN_BREAK_ARMOR_STAND,
-        "minecraft:arrow"
-        | "minecraft:trident"
-        | "minecraft:fireball"
-        | "minecraft:wither_skull"
-        | "minecraft:wind_charge" => tag::ALWAYS_KILLS_ARMOR_STANDS,
+        names::damage_type::IN_FIRE | names::damage_type::CAMPFIRE => tag::IGNITES_ARMOR_STANDS,
+        names::damage_type::ON_FIRE => tag::BURNS_ARMOR_STANDS,
+        names::damage_type::PLAYER_EXPLOSION
+        | names::damage_type::PLAYER_ATTACK
+        | names::damage_type::SPEAR
+        | names::damage_type::MACE_SMASH => tag::CAN_BREAK_ARMOR_STAND,
+        names::damage_type::ARROW
+        | names::damage_type::TRIDENT
+        | names::damage_type::FIREBALL
+        | names::damage_type::WITHER_SKULL
+        | names::damage_type::WIND_CHARGE => tag::ALWAYS_KILLS_ARMOR_STANDS,
         _ => 0,
     }
 }
@@ -387,9 +457,10 @@ fn armor_stand_tags(id: &str) -> u64 {
 /// `#cannot_hurt_perching_ender_dragon` of Vanilla 26.4's built-in types.
 fn perching_dragon_tags(id: &str) -> u64 {
     match id {
-        "minecraft:arrow" | "minecraft:thrown" | "minecraft:trident" | "minecraft:wind_charge" => {
-            tag::CANNOT_HURT_PERCHING_ENDER_DRAGON
-        }
+        names::damage_type::ARROW
+        | names::damage_type::THROWN
+        | names::damage_type::TRIDENT
+        | names::damage_type::WIND_CHARGE => tag::CANNOT_HURT_PERCHING_ENDER_DRAGON,
         _ => 0,
     }
 }

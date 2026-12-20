@@ -25,12 +25,8 @@ const REGION_READERS: &[(&str, &str)] = &[
 const MAX_DESCRIPTION: u64 = 256 * 1024;
 
 /// Warns once per installed plugin of [`REGION_READERS`]; call only when world `level` is
-/// in the own format (`WorldFormat::Hybrid`). Worlds in Anvil (`.mca`, the default) run these
-/// plugins—including `Chunky`—natively without calling this check.
+/// in the own format.
 pub fn warn_own_format(plugins: &Path, level: &str) {
-    if !plugins.is_dir() {
-        return;
-    }
     for jar in loader::bukkit_jars(plugins) {
         let Some(name) = plugin_name(&jar) else {
             continue;

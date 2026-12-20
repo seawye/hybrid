@@ -1,3 +1,3 @@
 # Ticks whose packet stream differs from Vanilla's (hybrid-test packet_stream.rs).
 cause = "chunk loading and sending (other chunks per batch or tick; the chunks of the spawn search Vanilla saved and loaded again before the players joined, with first-occurrence palettes, Hybrid still holds them; a chunk stored before 26.4 is lit again instead of keeping its stored light; the block entities of a chunk go out in the order of a hash map of their positions, not of Vanilla's fastutil map); light updates (Vanilla lights on its own thread, nondeterministic: its updates come a tick earlier or later); sounds, particles and events (other order or ticks: those of the entity phase wait for the level broadcast, Vanilla sends them as they happen)"
-ticks = "1-2,122,182-183"
+ticks = "1-2,122"

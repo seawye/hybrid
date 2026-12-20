@@ -126,13 +126,13 @@ pub fn spawn_projectile_item(
             Game::new_charge(MissileKind::WindCharge)
         } else {
             let mut d = MissileData::new(MissileKind::SmallFireball);
-            d.item = stack.with_count(1);
+            *d.item = stack.with_count(1);
             d
         }
     } else {
         let kind = Game::thrown_kind(stack)?;
         let mut d = MissileData::new(kind);
-        d.item = stack.with_count(1);
+        *d.item = stack.with_count(1);
         d
     };
     let mut own = LegacyRandom::new(crate::seeds::new_entity_seed(&level.seeds));

@@ -38,12 +38,15 @@ pub struct State {
     /// Health before the current hit, for the sitting damage.
     pub(crate) health_before: f32,
 }
+
+/// The fight state names entities, positions and numbers, never stacks.
+impl crate::state::cut::CutState for State {}
 pub(crate) mod crystal {
     use hybrid_base::BlockPos;
     use hybrid_world::entity::EntityId;
 
     /// The kind data of an `end_crystal`.
-    #[derive(Clone, Debug, PartialEq)]
+    #[derive(Clone, Debug, PartialEq, hybrid_macros::CutTracked)]
     pub struct Crystal {
         /// `DATA_BEAM_TARGET`.
         pub beam_target: Option<BlockPos>,
@@ -58,7 +61,7 @@ pub(crate) mod crystal {
     }
 
     /// The kind data of a `dragon_fireball`.
-    #[derive(Clone, Debug, Default, PartialEq)]
+    #[derive(Clone, Debug, Default, PartialEq, hybrid_macros::CutTracked)]
     pub struct Fireball {
         pub owner: Option<EntityId>,
         pub owner_uuid: Option<u128>,

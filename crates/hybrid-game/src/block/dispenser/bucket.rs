@@ -6,6 +6,7 @@ use hybrid_block::StateExt;
 use hybrid_data::block::property::{LEVEL, WATERLOGGED};
 use hybrid_data::block::{BlockId, BlockKind, BlockState, ids};
 use hybrid_data::item::{ItemId, ids as items};
+use hybrid_data::names;
 use hybrid_world::entity::EntityId;
 
 use super::DESTROY_BLOCK;
@@ -83,7 +84,7 @@ pub(crate) fn empty_bucket_contents_by(
         );
         // `sendParticles(LARGE_SMOKE, x, y, z, 8, 1, 1, 1, 0, ALTERNATIVE)`.
         let mut smoke = crate::particles::packet(
-            crate::particles::simple("minecraft:large_smoke"),
+            crate::particles::simple(names::particle_type::LARGE_SMOKE),
             Vec3::new(f64::from(pos.x), f64::from(pos.y), f64::from(pos.z)),
             8,
             Vec3::new(1.0, 1.0, 1.0),

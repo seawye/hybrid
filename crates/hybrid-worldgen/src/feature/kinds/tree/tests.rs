@@ -1,11 +1,11 @@
 //! Smoke test: every tree-like feature of the Vanilla pack parses and places on a flat area
 //! without panicking, and the common trees actually grow.
 
+use serde_json::Value;
 use hybrid_base::jcast;
 use hybrid_base::random::DecorationRandom;
 use hybrid_base::{BlockPos, ChunkPos};
 use hybrid_data::block::{BlockState, ids};
-use serde_json::Value;
 
 use crate::anchor::WorldGenerationContext;
 use crate::biome::BiomeRegistry;

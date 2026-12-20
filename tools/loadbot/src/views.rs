@@ -2,7 +2,8 @@
 //! scoreboard, teams, world border) as the vanilla client keeps them, the one-shot effects it
 //! got (animations, level events, screens, ...) and the packets the vanilla client refuses or
 //! warns about (`violation`). The `!view` say command prints all of it (kind `view`), sorted, so
-//! that two servers' runs compare line by line; the effects and violations start anew.
+//! that two servers' runs compare line by line; the effects and violations start anew. `!skins`
+//! prints the skin the client shows for each player of its player list (kind `view`).
 
 use std::collections::BTreeMap;
 
@@ -12,8 +13,8 @@ use hybrid_protocol::ids::play::clientbound as id;
 use hybrid_protocol::packets::play::clientbound::{
     Animate, BlockDestruction, BlockEntityData, BossEvent, BossEventOperation, ClearTitles,
     CommandSuggestions, CustomChatCompletions, EntityEvent, GameEvent, HurtAnimation,
-    InitializeBorder, LevelEvent, MapItemData, PlayerInfoUpdate, PlayerLookAt, RemoveMobEffect,
-    ResetScore, ServerLinks, SetBorderCenter, SetBorderLerpSize, SetBorderSize,
+    InitializeBorder, LevelEvent, MapItemData, PlayerInfoRemove, PlayerInfoUpdate, PlayerLookAt,
+    RemoveMobEffect, ResetScore, ServerLinks, SetBorderCenter, SetBorderLerpSize, SetBorderSize,
     SetBorderWarningDelay, SetBorderWarningDistance, SetDisplayObjective, SetExperience, SetHealth,
     SetObjective, SetPlayerTeam, SetScore, StoreCookie, TakeItemEntity, TeamAction, TeamParameters,
     UpdateMobEffect, info_action,
@@ -33,6 +34,8 @@ pub(crate) struct ClientView {
     scores: BTreeMap<(String, String), String>,
     teams: BTreeMap<String, Team>,
     border: Option<Border>,
+    /// The player list's profiles: UUID -> (name, skin URL of its `textures` property).
+    players: BTreeMap<u128, (String, Option<String>)>,
     events: Vec<String>,
     violations: Vec<String>,
 }
@@ -134,9 +137,50 @@ impl ClientView {
                 }
             }
             id::SET_PLAYER_TEAM => self.team(SetPlayerTeam::decode(r)?),
+            id::PLAYER_INFO_UPDATE => self.info(&PlayerInfoUpdate::decode(r)?),
+            id::PLAYER_INFO_REMOVE => {
+                for id in PlayerInfoRemove::decode(r)?.ids {
+                    self.players.remove(&id.0);
+                }
+            }
             _ => self.border_or_event(packet_id, r)?,
         }
         Ok(())
+    }
+
+    /// The profiles of added players; a change of the listing is an effect (latency and game
+    /// mode updates are timing).
+    fn info(&mut self, u: &PlayerInfoUpdate) {
+        if u.actions & info_action::ADD_PLAYER != 0 {
+            for e in &u.entries {
+                if let Some(p) = &e.profile {
+                    let skin = p
+                        .properties
+                        .iter()
+                        .find(|p| p.name == "textures")
+                        .map(|p| skin_url(&p.value));
+                    self.players.insert(e.id.0, (p.name.clone(), skin));
+                }
+            }
+        } else if u.actions & info_action::UPDATE_LISTED != 0 {
+            let listed: Vec<bool> = u.entries.iter().map(|e| e.listed).collect();
+            self.event(format!("listed {listed:?}"));
+        }
+    }
+
+    /// Prints the skins of the player list (`!skins`): `skin <name> <url>`, `none` without
+    /// textures.
+    pub(crate) fn print_skins(&self, bot: &str) {
+        let mut lines: Vec<String> = self
+            .players
+            .values()
+            .map(|(name, skin)| format!("skin {name} {}", skin.as_deref().unwrap_or("none")))
+            .collect();
+        lines.sort();
+        for line in lines {
+            let json = serde_json::Value::String(line).to_string();
+            crate::control::log_text(bot, "view", &json, None);
+        }
     }
 
     fn boss(&mut self, b: BossEvent) {
@@ -459,17 +503,6 @@ impl ClientView {
                 let c = CustomChatCompletions::decode(r)?;
                 format!("completions {:?} {:?}", c.action, c.entries)
             }
-            id::PLAYER_INFO_UPDATE => {
-                let u = PlayerInfoUpdate::decode(r)?;
-                // Only the listing: latency and game mode updates are timing.
-                if u.actions & info_action::UPDATE_LISTED == 0
-                    || u.actions & info_action::ADD_PLAYER != 0
-                {
-                    return Ok(None);
-                }
-                let listed: Vec<bool> = u.entries.iter().map(|e| e.listed).collect();
-                format!("listed {listed:?}")
-            }
             _ => return Ok(None),
         }))
     }
@@ -514,4 +547,37 @@ impl ClientView {
             crate::control::log_text(bot, "view", &json, None);
         }
     }
+}
+
+/// The skin URL of a `textures` property value (Base64 JSON); `textures without a skin` when
+/// it has none.
+fn skin_url(value: &str) -> String {
+    let json = base64(value).and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
+    json.as_ref()
+        .and_then(|j| j.pointer("/textures/SKIN/url"))
+        .and_then(serde_json::Value::as_str)
+        .map_or_else(|| "textures without a skin".to_owned(), str::to_owned)
+}
+
+/// Standard Base64 (padding optional); `None` when it is not.
+fn base64(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for c in text.bytes().filter(|&c| c != b'=') {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        acc = (acc << 6) | u32::from(v);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(u8::try_from((acc >> bits) & 0xFF).ok()?);
+        }
+    }
+    Some(out)
 }

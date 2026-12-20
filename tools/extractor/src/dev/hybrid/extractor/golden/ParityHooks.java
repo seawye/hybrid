@@ -1,4 +1,4 @@
-// Copyright Hybrid Contributors. Licensed under the Apache License, Version 2.0.
+// Copyright Hannes Thöne. Licensed under the Apache License, Version 2.0.
 package dev.hybrid.extractor.golden;
 
 import java.lang.reflect.Field;
@@ -53,11 +53,13 @@ public final class ParityHooks {
   private static RandomSource stream;
   private static boolean seedLoads;
   private static Long next;
+  private static List<Entity> unseeded;
   private static final ThreadLocal<Long> LOAD_SEED = new ThreadLocal<>();
   private static boolean deferLoads;
   private static boolean pinLoads;
   private static boolean flushing;
   private static final List<DeferredLoad> deferred = new ArrayList<>();
+  private static final java.util.ArrayDeque<Long> spawnSeeds = new java.util.ArrayDeque<>();
 
   private record DeferredLoad(
       EntityStorage storage, ChunkPos pos, CompletableFuture<Object> future) {}
@@ -97,9 +99,22 @@ public final class ParityHooks {
     return RandomSource.create(scenario ? SHUFFLE_SEED : seed);
   }
 
-  /** PlayerSpawnFinder uses thread-local randomness outside the unique seed stream. */
+  /**
+   * PlayerSpawnFinder uses thread-local randomness outside the unique seed stream: in a
+   * scenario, the next of {@link #spawnSeeds}, then {@link #SHUFFLE_SEED}.
+   */
   public static synchronized RandomSource spawnRandom() {
-    return scenario ? RandomSource.create(SHUFFLE_SEED) : RandomSource.createThreadLocalInstance();
+    if (!scenario) {
+      return RandomSource.createThreadLocalInstance();
+    }
+    Long seed = spawnSeeds.poll();
+    return RandomSource.create(seed != null ? seed : SHUFFLE_SEED);
+  }
+
+  /** The seeds of the next spawn searches' randoms, in order ({@code world.spawn_seeds}). */
+  public static synchronized void spawnSeeds(List<Long> seeds) {
+    spawnSeeds.clear();
+    spawnSeeds.addAll(seeds);
   }
 
   /**
@@ -183,6 +198,8 @@ public final class ParityHooks {
     seedLoads = false;
     next = null;
     pinLoads = false;
+    spawnSeeds.clear();
+    unseeded = null;
   }
 
   /**
@@ -192,6 +209,22 @@ public final class ParityHooks {
    */
   public static synchronized void seedLoads() {
     seedLoads = true;
+  }
+
+  /**
+   * From now on, collects the entities created with a unique seed (not loaded, no stream seed)
+   * for {@link #takeUnseeded}: what the setup of a snapshot's world spawns (Hybrid's {@code
+   * ParitySeeds::collect_unseeded}).
+   */
+  public static synchronized void collectUnseeded() {
+    unseeded = new ArrayList<>();
+  }
+
+  /** The entities collected since {@link #collectUnseeded}; the collection stops. */
+  public static synchronized List<Entity> takeUnseeded() {
+    List<Entity> taken = unseeded != null ? unseeded : List.of();
+    unseeded = null;
+    return taken;
   }
 
   /** The seed of the next entity created (a scenario entity). */
@@ -430,6 +463,8 @@ public final class ParityHooks {
       // draw (setSynchronizedRandomSeed). Hybrid derives it from the stream seed the same
       // way.
       e.setUUID(Mth.createInsecureUUID(RandomSource.create(seed ^ UUID_SALT)));
+    } else if (unseeded != null) {
+      unseeded.add(e);
     }
   }
 

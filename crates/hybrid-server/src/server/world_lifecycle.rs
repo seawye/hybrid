@@ -426,8 +426,8 @@ impl Server {
             .map(hybrid_server_state::level::spawn_place);
         // Commit the choice only after the generator loaded. A new world saves it with spawn.
         if store {
-            let data =
-                level_data.get_or_insert_with(|| hybrid_storage::level_dat::LevelData::new(&name));
+            let data = level_data
+                .get_or_insert_with(|| hybrid_storage::level_dat::LevelData::new(&name));
             data.set_generator(key, &build.generator);
             if saved_spawn.is_some() {
                 data.write(folder).map_err(|e| StartError::io(folder, &e))?;

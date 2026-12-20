@@ -5,7 +5,7 @@
 use hybrid_base::math::floor;
 use hybrid_base::{Aabb, BlockPos, Vec3};
 
-use super::physics::{Blocks, supporting_block};
+use super::physics::{Blocks, SnowCollision, supporting_block_in_context};
 
 pub use crate::state::motion::SupportingBlock;
 
@@ -13,7 +13,9 @@ impl SupportingBlock {
     /// `checkSupportingBlock(onGround, movement)` of an entity with the box `aabb` at `at`:
     /// on the ground the block below the box, else (unless the last check found none either)
     /// the block below the box shifted back by the horizontal `movement`, so an entity that
-    /// just stepped over an edge still stands on the block it left.
+    /// just stepped over an edge still stands on the block it left. `snow` is the powder snow
+    /// shape of the entity's collision context (the falling shape after a fall of more than
+    /// 2.5 blocks), as in its move.
     pub fn check(
         &mut self,
         blocks: &dyn Blocks,
@@ -21,6 +23,7 @@ impl SupportingBlock {
         aabb: &Aabb,
         at: Vec3,
         movement: Option<Vec3>,
+        snow: SnowCollision,
     ) {
         if !on_ground {
             self.no_blocks = false;
@@ -35,11 +38,13 @@ impl SupportingBlock {
             aabb.min_y,
             aabb.max_z,
         );
-        let mut found = supporting_block(blocks, &test, at, aabb.min_y);
+        let find =
+            |area: &Aabb| supporting_block_in_context(blocks, area, at, aabb.min_y, None, snow);
+        let mut found = find(&test);
         if found.is_some() || self.no_blocks {
             self.pos = found;
         } else if let Some(m) = movement {
-            found = supporting_block(blocks, &test.offset(-m.x, 0.0, -m.z), at, aabb.min_y);
+            found = find(&test.offset(-m.x, 0.0, -m.z));
             self.pos = found;
         }
         self.no_blocks = found.is_none();

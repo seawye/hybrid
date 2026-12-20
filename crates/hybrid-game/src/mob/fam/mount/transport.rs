@@ -15,6 +15,7 @@ use hybrid_base::{Aabb, BlockPos, ChunkPos, Direction, Vec3};
 use hybrid_data::block::BlockState;
 use hybrid_data::block::property::CHEST_TYPE;
 use hybrid_data::block::values::ChestType;
+use hybrid_data::names;
 
 use super::copper_golem::{GolemState, golem_mut};
 use crate::block::container::{ContainerRef, Kind as ContainerKind, kind_of};
@@ -296,19 +297,19 @@ fn on_reached_interaction(
     let (golem_state, sound) = match reached {
         Reached::PickupItem => (
             GolemState::GettingItem,
-            "minecraft:entity.copper_golem.no_item_get",
+            names::sound_event::ENTITY_COPPER_GOLEM_NO_ITEM_GET,
         ),
         Reached::PickupNoItem => (
             GolemState::GettingNoItem,
-            "minecraft:entity.copper_golem.no_item_no_get",
+            names::sound_event::ENTITY_COPPER_GOLEM_NO_ITEM_NO_GET,
         ),
         Reached::PlaceItem => (
             GolemState::DroppingItem,
-            "minecraft:entity.copper_golem.item_drop",
+            names::sound_event::ENTITY_COPPER_GOLEM_ITEM_DROP,
         ),
         Reached::PlaceNoItem => (
             GolemState::DroppingNoItem,
-            "minecraft:entity.copper_golem.item_no_drop",
+            names::sound_event::ENTITY_COPPER_GOLEM_ITEM_NO_DROP,
         ),
     };
     if ticks == 1 {

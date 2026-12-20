@@ -144,7 +144,8 @@ fn schedule(text: &str) -> Arc<Schedule> {
 }
 
 fn temp_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("hybrid-schedule-{name}-{}", std::process::id()));
+    let dir =
+        std::env::temp_dir().join(format!("hybrid-schedule-{name}-{}", std::process::id()));
     let _ = hybrid_platform::fs::remove_dir_all(&dir);
     dir
 }

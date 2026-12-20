@@ -12,7 +12,9 @@ use hybrid_abi::{
 use hybrid_base::Direction;
 use hybrid_nbt::Tag;
 use hybrid_plugin_host::SetMode;
-use hybrid_plugin_host::api::{BlocksGlobal, BlocksRead, BlocksWrite, Caller, Error, Result, keys};
+use hybrid_plugin_host::api::{
+    BlocksGlobal, BlocksRead, BlocksWrite, Caller, Error, Result, keys,
+};
 
 use super::{
     LevelView, LevelWrite, PluginWorld, ReadWorld, Services, biomes_light, block_data, block_spawn,
@@ -46,16 +48,48 @@ fn state(state: BlockState) -> Result<hybrid_data::block::BlockState> {
 }
 
 /// The `setBlock` flags of a plugin's [`set_mode`]: a mode, optionally with
-/// [`set_mode::SKIP_BLOCK_ENTITY_DROPS`]; unknown modes and bits are invalid.
+/// [`set_mode::SKIP_BLOCK_ENTITY_DROPS`] and [`set_mode::LOAD_EDGE_CHUNKS`] (which `set`
+/// handles); unknown modes and bits are invalid.
 pub(super) fn mode_flags(mode: u32) -> Result<u32> {
     let skip = mode & set_mode::SKIP_BLOCK_ENTITY_DROPS != 0;
-    let flags = match mode & !set_mode::SKIP_BLOCK_ENTITY_DROPS {
+    let flags = match mode & !(set_mode::SKIP_BLOCK_ENTITY_DROPS | set_mode::LOAD_EDGE_CHUNKS) {
         set_mode::UPDATE => set_flags(SetMode::Update),
         set_mode::NO_PHYSICS => set_flags(SetMode::NoPhysics),
         _ => return Err(Error::invalid("unknown set mode")),
     };
     let skip_flag = hybrid_game::level::update::SKIP_BLOCK_ENTITY_SIDEEFFECTS;
     Ok(if skip { flags | skip_flag } else { flags })
+}
+
+/// [`set_mode::LOAD_EDGE_CHUNKS`]: loads the chunks beside `pos` that a block physics
+/// handler may read (as `chunks.load` would each that is not loaded); one that cannot load is
+/// left out.
+fn load_edge_chunks(level: &mut hybrid_game::level::Level, pos: hybrid_base::BlockPos) {
+    let edge = |c: i32| match c & 15 {
+        0 | 1 => -1,
+        14 | 15 => 1,
+        _ => 0,
+    };
+    let corner = |c: i32| matches!(c & 15, 0 | 15);
+    let (dx, dz) = (edge(pos.x), edge(pos.z));
+    let chunk = pos.chunk();
+    let mut load = |dx: i32, dz: i32| {
+        let at = hybrid_base::ChunkPos::new(chunk.x + dx, chunk.z + dz);
+        if level.chunks.visibility(at) == hybrid_world::chunks::Visibility::Hidden
+            && super::chunks::valid_chunk(at.x, at.z).is_ok()
+        {
+            level.load_chunk(at);
+        }
+    };
+    if dx != 0 {
+        load(dx, 0);
+    }
+    if dz != 0 {
+        load(0, dz);
+    }
+    if dx != 0 && dz != 0 && corner(pos.x) && corner(pos.z) {
+        load(dx, dz);
+    }
 }
 
 /// A box a plugin passes as the host's type, with its volume: ordered and at most
@@ -92,75 +126,19 @@ fn snbt(text: &str) -> Result<hybrid_nbt::Compound> {
     hybrid_nbt::snbt::parse_compound(text).map_err(|e| Error::invalid(format!("SNBT: {e}")))
 }
 
-/// Parses a block state text into its ABI numeric state id.
-pub(super) fn parse_state_id(text: &str) -> Result<BlockState> {
-    parse_state(text)
-        .map(|s| u32::from(s.0))
-        .ok_or_else(|| Error::invalid(format!("unknown block state {text}")))
-}
-
-/// Formats an ABI numeric block state id back into canonical text.
-pub(super) fn state_text_of(state: BlockState) -> Result<String> {
-    self::state(state).map(state_text)
-}
-
-/// Returns the interned block type key of an ABI numeric block state id.
-pub(super) fn state_type_of(state: BlockState) -> Result<Key> {
-    keys::intern(self::state(state)?.block().name())
-}
-
-/// Whether `face` of `state` offers `support`.
-pub(super) fn face_sturdy_of(state: BlockState, face: u32, support: u32) -> Result<bool> {
-    use hybrid_block::{SupportType, is_face_sturdy};
-    let support = match support {
-        support_type::FULL => SupportType::Full,
-        support_type::CENTER => SupportType::Center,
-        support_type::RIGID => SupportType::Rigid,
-        _ => return Err(Error::invalid("unknown support type")),
-    };
-    Ok(is_face_sturdy(
-        self::state(state)?,
-        self::face(face)?,
-        support,
-    ))
-}
-
-/// Emits the collision shape AABBs of `state` at `pos`.
-pub(super) fn state_shape_of(
-    state: BlockState,
-    pos: BlockPos,
-    out: &mut dyn FnMut(&Aabb),
-) -> Result<()> {
-    let state = self::state(state)?;
-    let (dx, dz) = hybrid_game::mob::collision_offset(state, pos.x, pos.z);
-    for b in state.collision_shape() {
-        out(&Aabb {
-            min: Vec3 {
-                x: b[0] + dx,
-                y: b[1],
-                z: b[2] + dz,
-            },
-            max: Vec3 {
-                x: b[3] + dx,
-                y: b[4],
-                z: b[5] + dz,
-            },
-        });
-    }
-    Ok(())
-}
-
 impl BlocksGlobal for Services {
     fn parse_state(&self, _caller: &Caller<'_>, text: &str) -> Result<BlockState> {
-        parse_state_id(text)
+        parse_state(text)
+            .map(|s| u32::from(s.0))
+            .ok_or_else(|| Error::invalid(format!("unknown block state {text}")))
     }
 
     fn state_text(&self, _caller: &Caller<'_>, state: BlockState) -> Result<String> {
-        state_text_of(state)
+        self::state(state).map(state_text)
     }
 
     fn state_type(&self, _caller: &Caller<'_>, state: BlockState) -> Result<Key> {
-        state_type_of(state)
+        keys::intern(self::state(state)?.block().name())
     }
 
     fn face_sturdy(
@@ -170,7 +148,18 @@ impl BlocksGlobal for Services {
         face: u32,
         support: u32,
     ) -> Result<bool> {
-        face_sturdy_of(state, face, support)
+        use hybrid_block::{SupportType, is_face_sturdy};
+        let support = match support {
+            support_type::FULL => SupportType::Full,
+            support_type::CENTER => SupportType::Center,
+            support_type::RIGID => SupportType::Rigid,
+            _ => return Err(Error::invalid("unknown support type")),
+        };
+        Ok(is_face_sturdy(
+            self::state(state)?,
+            self::face(face)?,
+            support,
+        ))
     }
 
     fn state_shape(
@@ -180,7 +169,23 @@ impl BlocksGlobal for Services {
         pos: BlockPos,
         out: &mut dyn FnMut(&Aabb),
     ) -> Result<()> {
-        state_shape_of(state, pos, out)
+        let state = self::state(state)?;
+        let (dx, dz) = hybrid_game::mob::collision_offset(state, pos.x, pos.z);
+        for b in state.collision_shape() {
+            out(&Aabb {
+                min: Vec3 {
+                    x: b[0] + dx,
+                    y: b[1],
+                    z: b[2] + dz,
+                },
+                max: Vec3 {
+                    x: b[3] + dx,
+                    y: b[4],
+                    z: b[5] + dz,
+                },
+            });
+        }
+        Ok(())
     }
 }
 
@@ -414,7 +419,6 @@ fn destroy_progress(w: &impl ReadWorld, pos: BlockPos, player: Uuid) -> Result<f
         &p.survival,
         &p.inventory,
         0,
-        &level.chunks,
     );
     Ok(hybrid_game::player::destroy_progress(
         &actor,
@@ -587,6 +591,9 @@ macro_rules! blocks_write {
                 let (state, flags) = (self::state(state)?, mode_flags(mode)?);
                 let pos = hybrid_base::BlockPos::new(pos.x, pos.y, pos.z);
                 let level = self.level_mut()?;
+                if mode & set_mode::LOAD_EDGE_CHUNKS != 0 && mode & set_mode::NO_PHYSICS == 0 {
+                    load_edge_chunks(level, pos);
+                }
                 if !level.is_loaded(pos) {
                     return Err(not_loaded());
                 }
@@ -1056,9 +1063,10 @@ mod tests {
         let mut level = crate::test_level::flat_level();
         let chest = BlockId::by_name("minecraft:chest").expect("block");
         let air = BlockId::by_name("minecraft:air").expect("block");
-        let nbt =
-            hybrid_nbt::snbt::parse_compound("{Items:[{Slot:0b,id:\"minecraft:stone\",count:64}]}")
-                .expect("snbt");
+        let nbt = hybrid_nbt::snbt::parse_compound(
+            "{Items:[{Slot:0b,id:\"minecraft:stone\",count:64}]}",
+        )
+        .expect("snbt");
         let mut dropped = |at: hybrid_base::BlockPos, mode: u32| {
             level.set_block(at, chest.default_state(), set_flags(SetMode::Update));
             assert_eq!(block_spawn::merge_into(&mut level, at, &nbt), Ok(()));
@@ -1082,7 +1090,29 @@ mod tests {
             0
         );
         assert!(dropped(hybrid_base::BlockPos::new(10, -59, 2), set_mode::UPDATE) > 0);
-        assert!(mode_flags(1 << 9).is_err());
+        assert!(mode_flags(1 << 10).is_err());
         assert!(mode_flags(2 | set_mode::SKIP_BLOCK_ENTITY_DROPS).is_err());
+    }
+
+    /// [`set_mode::LOAD_EDGE_CHUNKS`] loads the chunks beside a position near a chunk's edge
+    /// (the diagonal one only on both edges) and nothing inside a chunk.
+    #[test]
+    fn load_edge_chunks_loads_the_chunks_beside() {
+        use hybrid_base::{BlockPos, ChunkPos};
+        use hybrid_world::chunks::Visibility;
+        let mut level = crate::test_level::flat_level();
+        let loaded = |level: &hybrid_game::level::Level, x: i32, z: i32| {
+            level.chunks.visibility(ChunkPos::new(x, z)) != Visibility::Hidden
+        };
+        assert!(!loaded(&level, 19, 0) && !loaded(&level, 21, 0));
+        load_edge_chunks(&mut level, BlockPos::new(20 * 16 + 8, 0, 8));
+        assert!(!loaded(&level, 19, 0) && !loaded(&level, 21, 0));
+        load_edge_chunks(&mut level, BlockPos::new(20 * 16 + 14, 0, 8));
+        assert!(loaded(&level, 21, 0) && !loaded(&level, 20, 1));
+        load_edge_chunks(&mut level, BlockPos::new(30 * 16 + 1, 0, 1));
+        assert!(loaded(&level, 29, 0) && loaded(&level, 30, -1));
+        assert!(!loaded(&level, 29, -1));
+        load_edge_chunks(&mut level, BlockPos::new(40 * 16, 0, 0));
+        assert!(loaded(&level, 39, 0) && loaded(&level, 40, -1) && loaded(&level, 39, -1));
     }
 }

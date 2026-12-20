@@ -10,6 +10,7 @@ use hybrid_base::math::floor;
 use hybrid_base::random::{LegacyRandom, RandomSource};
 use hybrid_base::{Aabb, BlockPos, Vec3};
 use hybrid_data::block::{BlockState, flags as block_flags};
+use hybrid_data::names;
 
 use hybrid_world::entity::EntityId;
 
@@ -24,6 +25,13 @@ pub const UNLIMITED_LIFETIME: i16 = -32768;
 
 pub use crate::state::item_entity::ItemData;
 
+/// One successful player pickup, including the stack for the thrower's advancement.
+#[derive(Debug)]
+pub struct Pickup {
+    pub amount: i32,
+    pub thrown: Option<(u128, ItemStack)>,
+}
+
 impl ItemData {
     /// A new item entity's data.
     /// `random` is the state of its own random ([`crate::seeds::new_item_entity`],
@@ -35,7 +43,7 @@ impl ItemData {
         random: i64,
     ) -> ItemData {
         ItemData {
-            stack,
+            stack: crate::state::cut::Tracked::new(stack),
             age: 0,
             pickup_delay,
             thrower,
@@ -54,6 +62,46 @@ impl ItemData {
             ground_no_blocks: false,
             custom_name: None,
         }
+    }
+
+    /// Transfer an eligible stack after the pickup event. Vanilla only reports a pickup
+    /// when `Inventory.add` consumed the stack, even if it filled some slots on the way.
+    pub fn pick_up(
+        &mut self,
+        player: &mut crate::state::PlayerData,
+        report_partial: bool,
+        slot_hooks: Option<crate::inventory_events::PlayerHooks<'_>>,
+    ) -> Option<Pickup> {
+        use crate::stats::{Stat, StatType};
+
+        let infinite = player.game_mode == hybrid_config::GameMode::Creative;
+        let count = self.stack.count;
+        let kind = self.stack.item;
+        let before = self.thrower.map(|t| (t, self.stack.clone()));
+        let consumed = player.inventory.add(None, &mut self.stack, infinite);
+        let amount = count - self.stack.count;
+        if amount == 0 {
+            return None;
+        }
+        if slot_hooks.is_some() {
+            player
+                .advancements
+                .check_inventory(&player.inventory, slot_hooks);
+        }
+        if !consumed && !report_partial {
+            return None;
+        }
+        player
+            .stats
+            .award(Stat::of(StatType::PickedUp, kind), amount);
+        // `onItemPickup` sees the remainder, or the original stack after removal.
+        let thrown = before.map(|(thrower, mut stack)| {
+            if !self.stack.is_empty() {
+                stack.count = self.stack.count;
+            }
+            (thrower, stack)
+        });
+        Some(Pickup { amount, thrown })
     }
 
     /// Draws from the item's own random.
@@ -419,7 +467,7 @@ fn splash_effects(level: &mut crate::state::Level, id: EntityId, splash: Splash)
         pos.x,
         pos.y,
         pos.z,
-        crate::block::sound_id("minecraft:entity.generic.splash"),
+        crate::block::sound_id(names::sound_event::ENTITY_GENERIC_SPLASH),
         crate::output::SOUND_NEUTRAL,
         splash.volume,
         splash.pitch,
@@ -490,7 +538,7 @@ pub fn burn_effects(level: &mut crate::state::Level, id: EntityId, burn: &Burn) 
             pos.x,
             pos.y,
             pos.z,
-            crate::block::sound_id("minecraft:entity.generic.burn"),
+            crate::block::sound_id(names::sound_event::ENTITY_GENERIC_BURN),
             crate::output::SOUND_NEUTRAL,
             0.4,
             pitch,
@@ -502,7 +550,7 @@ pub fn burn_effects(level: &mut crate::state::Level, id: EntityId, burn: &Burn) 
             pos.x,
             pos.y,
             pos.z,
-            crate::block::sound_id("minecraft:entity.generic.extinguish_fire"),
+            crate::block::sound_id(names::sound_event::ENTITY_GENERIC_EXTINGUISH_FIRE),
             crate::output::SOUND_NEUTRAL,
             0.7,
             pitch,
@@ -830,7 +878,7 @@ pub(crate) fn block_speed_factor(
     let state = block.state(BlockPos::containing(pos.x, pos.y, pos.z));
     let here = state.block().info().speed_factor;
     let name = state.block().name();
-    if here != 1.0 || name == "minecraft:water" || name == "minecraft:bubble_column" {
+    if here != 1.0 || name == names::block::WATER || name == names::block::BUBBLE_COLUMN {
         return here;
     }
     let below = on_pos(block, pos, supporting, below_offset);
@@ -849,7 +897,12 @@ fn check_supporting_block(
         pos: data.supporting,
         no_blocks: data.ground_no_blocks,
     };
-    s.check(block, on_ground, &body_at(pos), pos, Some(movement));
+    let snow = if data.fall_distance > 2.5 {
+        crate::mob::physics::SnowCollision::Falling
+    } else {
+        crate::mob::physics::SnowCollision::None
+    };
+    s.check(block, on_ground, &body_at(pos), pos, Some(movement), snow);
     data.supporting = s.pos;
     data.ground_no_blocks = s.no_blocks;
 }

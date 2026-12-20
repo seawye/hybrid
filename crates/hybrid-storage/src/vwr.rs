@@ -167,7 +167,14 @@ fn empty_header() -> Vec<u8> {
 
 fn initialize(path: &Path) -> io::Result<()> {
     let (tmp, file) = crate::files::create_temp(path)?;
-    let result = fs::write_all_at(&file, &empty_header(), 0)
+    // Both indexes must be valid before extending the file with the first
+    // payload. A crash before its flush must still leave an unambiguous pair.
+    let mut head = empty_header();
+    let index = &mut head[INDEX_B as usize..][..INDEX_BYTES];
+    index[..8].copy_from_slice(&2u64.to_le_bytes());
+    let sum = index_checksum(2, &index[TRAILER..]);
+    index[8..12].copy_from_slice(&sum.to_le_bytes());
+    let result = fs::write_all_at(&file, &head, 0)
         .and_then(|()| file.sync_all())
         .and_then(|()| fs::hard_link(&tmp, path));
     drop(file);
@@ -439,6 +446,11 @@ impl VwrFile {
                 "chunk {pos:?}: record of {} bytes",
                 record.len()
             )));
+        }
+        // An older empty file may only have its first index.
+        if self.generation == 1 {
+            self.dirty = true;
+            self.flush(true)?;
         }
         let _gate = gate(&self.name);
         let index = slot(pos);

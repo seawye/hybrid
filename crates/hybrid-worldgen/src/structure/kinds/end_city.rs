@@ -1,13 +1,14 @@
 //! End cities (`EndCityStructure`, `EndCityPieces`): towers, bridges, houses and the ship,
 //! grown recursively from the base house by the section generators.
 
+use hybrid_data::names;
 use std::sync::Arc;
 
+use rustc_hash::FxHashMap;
+use serde_json::Value;
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, ChunkPos, Direction};
 use hybrid_data::block::ids;
-use rustc_hash::FxHashMap;
-use serde_json::Value;
 
 use crate::Error;
 use hybrid_nbt::{Compound, List, Tag};
@@ -24,7 +25,7 @@ use crate::template::structure::RANDOMIZABLE_CONTAINERS;
 use crate::template::{BoundingBox, Rotation, StructureProcessor, StructureTemplate};
 
 /// `BuiltInLootTables.END_CITY_TREASURE`.
-const LOOT_TABLE: &str = "minecraft:chests/end_city_treasure";
+const LOOT_TABLE: &str = names::loot_table::CHESTS_END_CITY_TREASURE;
 
 /// `EndCityPieces.MAX_GEN_DEPTH`.
 const MAX_GEN_DEPTH: i32 = 8;
@@ -561,7 +562,7 @@ impl EndCityPiece {
         };
         Self {
             template: TemplatePiece::new(
-                "minecraft:ecp",
+                names::worldgen::structure_piece::ECP,
                 0,
                 name.to_owned(),
                 template,
@@ -637,7 +638,7 @@ fn handle_data_marker(
                 f64::from(pos.z) + 0.5,
             );
             ctx.level
-                .add_fresh_entity(entity_tag("minecraft:shulker", x, y, z));
+                .add_fresh_entity(entity_tag(names::entity_type::SHULKER, x, y, z));
         } else if marker.starts_with("Elytra") {
             ctx.level
                 .add_fresh_entity(elytra_item_frame(pos, rotation.rotate(Direction::South)));
@@ -669,9 +670,9 @@ fn elytra_item_frame(pos: BlockPos, direction: Direction) -> Compound {
     let y = f64::from(pos.y) + 0.5;
     let z = f64::from(pos.z) + 0.5 - SHIFT_TO_BLOCK_WALL * f64::from(dz);
     let item = Compound::new()
-        .with("id", "minecraft:elytra")
+        .with("id", names::item::ELYTRA)
         .with("count", 1);
-    entity_tag("minecraft:item_frame", x, y, z)
+    entity_tag(names::entity_type::ITEM_FRAME, x, y, z)
         .with("Facing", Tag::Byte(direction as i8))
         .with("Item", item)
         .with(

@@ -91,8 +91,9 @@ impl Coefficients {
             UpscaleMode::InterpolateLinear => Self::Linear(1.0 - alpha, alpha),
             UpscaleMode::InterpolateCosine => {
                 // `Ease.inOutSine`: `-(Mth.cos((float) Math.PI * x) - 1) / 2`.
-                let eased =
-                    -(hybrid_base::math::cos(f64::from(std::f32::consts::PI * alpha)) - 1.0) / 2.0;
+                let eased = -(hybrid_base::math::cos(f64::from(std::f32::consts::PI * alpha))
+                    - 1.0)
+                    / 2.0;
                 Self::Linear(1.0 - eased, eased)
             }
             UpscaleMode::InterpolateCubic => Self::Cubic(

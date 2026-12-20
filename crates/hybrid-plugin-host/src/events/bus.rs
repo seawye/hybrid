@@ -123,6 +123,11 @@ impl Events {
             .is_some_and(|m| m.load(Ordering::Relaxed) & (1 << (kind % 64)) != 0)
     }
 
+    /// Whether any plugin listens to any event.
+    pub(crate) fn any(&self) -> bool {
+        self.mask.0.iter().any(|m| m.load(Ordering::Relaxed) != 0)
+    }
+
     /// The subscribers of a slot.
     pub(crate) fn list(&self, slot: Slot) -> Option<Arc<[Subscriber]>> {
         self.table.load().list(slot).cloned()
@@ -313,7 +318,8 @@ fn valid_flags(flags: u32) -> bool {
         & !(ev::subscribe_flag::IGNORE_CANCELLED
             | ev::subscribe_flag::NESTED
             | ev::subscribe_flag::CONCURRENT
-            | ev::subscribe_flag::BATCH)
+            | ev::subscribe_flag::BATCH
+            | ev::subscribe_flag::BATCH_ONCE)
         == 0
 }
 
@@ -412,23 +418,24 @@ impl Inner {
         let Some(list) = self.events.list(slot) else {
             return false;
         };
-        let Some(first) = list.first() else {
+        let Some(takers) = batch_takers(list.iter().map(|s| (s.plugin, s.flags))) else {
             return false;
         };
-        if !list
-            .iter()
-            .all(|s| s.plugin == first.plugin && s.flags & ev::subscribe_flag::BATCH != 0)
-        {
-            return false;
-        }
-        self.fire_list(&list, kind, Scope::Local(world), None, false, event);
+        self.fire_list(
+            &list[..takers],
+            kind,
+            Scope::Local(world),
+            None,
+            false,
+            event,
+        );
         true
     }
 
     /// [`Inner::fire`] to the subscribers in `list`.
     pub(super) fn fire_list(
         &self,
-        list: &Arc<[Subscriber]>,
+        list: &[Subscriber],
         kind: u32,
         mut scope: Scope<'_>,
         except: Option<u32>,
@@ -488,7 +495,17 @@ impl Inner {
             Scope::Local(world) => CallCtx::new(crate::context::reborrow(world), &plugin),
             Scope::Global(worlds) => {
                 let mut ctx = CallCtx::event(*worlds, &plugin);
-                ctx.allow_transfer = kind == ev::event::PLAYER_GAME_MODE_CHANGE;
+                // Every world is lent and no player is borrowed: handlers may move players
+                // between worlds at once.
+                ctx.allow_transfer = matches!(
+                    kind,
+                    ev::event::PLAYER_GAME_MODE_CHANGE
+                        | ev::event::PLAYER_CHAT
+                        | ev::event::PLAYER_COMMAND
+                        | ev::event::PLAYER_PLUGIN_MESSAGE
+                        | ev::event::PLAYER_JOIN
+                        | ev::event::PLAYER_LEAVE
+                );
                 ctx
             }
         };
@@ -531,6 +548,23 @@ enum Take {
     Open(usize),
     /// It did: the dispatch ends after it.
     Taken,
+}
+
+/// How many of the subscribers (`(plugin, flags)` in priority order) a batch goes to: all, or
+/// only the first with [`ev::subscribe_flag::BATCH_ONCE`]; `None` unless there are any, all of
+/// one plugin and with [`ev::subscribe_flag::BATCH`].
+fn batch_takers(mut subscribers: impl ExactSizeIterator<Item = (u32, u32)>) -> Option<usize> {
+    let len = subscribers.len();
+    let (plugin, flags) = subscribers.next()?;
+    let batch = |f: u32| f & ev::subscribe_flag::BATCH != 0;
+    if !batch(flags) || !subscribers.all(|(p, f)| p == plugin && batch(f)) {
+        return None;
+    }
+    Some(if flags & ev::subscribe_flag::BATCH_ONCE != 0 {
+        1
+    } else {
+        len
+    })
 }
 
 /// The first index of `list` from which every handler still to run (`except`'s run not) is of
@@ -602,6 +636,21 @@ impl crate::PluginHost {
 
 #[cfg(test)]
 mod tests {
+    /// A batch goes to every handler of its one plugin, or to the first only with `BATCH_ONCE`;
+    /// to none with a handler of another plugin or one without `BATCH`.
+    #[test]
+    fn batches_go_to_the_first_handler_with_batch_once() {
+        use hybrid_abi::events::subscribe_flag::{BATCH, BATCH_ONCE, NESTED};
+        let takers = |s: &[(u32, u32)]| super::batch_takers(s.iter().copied());
+        let once = BATCH | BATCH_ONCE | NESTED;
+        assert_eq!(takers(&[]), None);
+        assert_eq!(takers(&[(1, BATCH); 6]), Some(6));
+        assert_eq!(takers(&[(1, once); 6]), Some(1));
+        assert_eq!(takers(&[(1, once), (2, once)]), None);
+        assert_eq!(takers(&[(1, once), (1, NESTED)]), None);
+        assert_eq!(takers(&[(1, NESTED), (1, once)]), None);
+    }
+
     /// Every built-in event kind has a bit in the subscription mask.
     #[test]
     fn every_kind_is_below_the_mask() {

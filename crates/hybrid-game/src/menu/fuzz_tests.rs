@@ -81,7 +81,7 @@ fn total(s: &Scenario, inv: &PlayerInventory, level: &Level, pos: BlockPos, drop
         _ => {}
     }
     all.extend(drops.iter().map(|d| &d.stack));
-    all.extend(level.entities.all_items().map(|(_, d)| &d.stack));
+    all.extend(level.entities.all_items().map(|(_, d)| &*d.stack));
     all.into_iter()
         .filter(|st| !st.is_empty())
         .map(|st| i64::from(st.count) * weight(s, st.item))

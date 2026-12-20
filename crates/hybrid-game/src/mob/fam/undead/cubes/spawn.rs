@@ -43,8 +43,11 @@ pub fn check_spawn_rules(
             if is_spawner(reason) {
                 return mob_rules(kind, level, pos, reason);
             }
-            if biome_is(level, pos, "minecraft:allows_surface_slime_spawns")
-                && pos.y > 50
+            if biome_is(
+                level,
+                pos,
+                hybrid_data::tags::biome::ALLOWS_SURFACE_SLIME_SPAWNS,
+            ) && pos.y > 50
                 && pos.y < 70
                 && random.next_float()
                     < level.float_attribute_at(

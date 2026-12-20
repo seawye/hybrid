@@ -1154,6 +1154,12 @@ impl ServerboundStep for Serverbound {
                 );
                 out.extend_from_slice(r.take_rest());
             }
+            State::Play if id == ops::CONTAINER_CLICK => {
+                common::hashed_click(&g::TABLES, &mut r, out, |id| {
+                    g::DATA_COMPONENT_TYPE.newer(id)
+                })?;
+                r.finish(id)?;
+            }
             State::Play if id == ops::SET_CREATIVE_MODE_SLOT => {
                 io::bytes(&mut r, out, 2)?;
                 items::untrusted_stack_to_new(&mut r, out, &g::ITEM, &component_to_new)?;

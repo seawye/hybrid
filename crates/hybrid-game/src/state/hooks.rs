@@ -3,6 +3,7 @@ use crate::event::{EventKind, item_snbt};
 use crate::state::callback::{World, WorldTypes};
 use hybrid_base::BlockPos;
 use hybrid_data::block::BlockState;
+use hybrid_data::names;
 
 /// The state a damage site can release while listeners run.
 pub enum DamageWorld<'a, C: WorldTypes = World> {
@@ -297,6 +298,9 @@ pub trait GameHooks<C: WorldTypes = World>: Sync {
         self.event(lent.hook_world(), event);
     }
 
+    /// Record a transfer through shared slots under their lock. Must not invoke plugins.
+    fn shared_inventory_changed(&self) {}
+
     /// Notify the global owner of a click parked on this player's shared plugin menu.
     fn queue_menu_click(&self, _player: u128) -> bool {
         false
@@ -367,7 +371,7 @@ pub trait GameHooks<C: WorldTypes = World>: Sync {
             world,
             Event {
                 entity: shooter,
-                entity_type: "minecraft:player".to_owned(),
+                entity_type: names::entity_type::PLAYER.to_owned(),
                 key: projectile_type.to_owned(),
                 ..Event::new(EventKind::PlayerLaunchProjectile)
             },
@@ -421,7 +425,7 @@ pub trait GameHooks<C: WorldTypes = World>: Sync {
         }
         let mut ev = Event {
             entity: player,
-            entity_type: "minecraft:player".to_owned(),
+            entity_type: names::entity_type::PLAYER.to_owned(),
             cause,
             other: catch.hook,
             source: catch.caught,
@@ -448,7 +452,7 @@ pub trait GameHooks<C: WorldTypes = World>: Sync {
             world,
             Event {
                 entity: sheep,
-                entity_type: "minecraft:sheep".to_owned(),
+                entity_type: names::entity_type::SHEEP.to_owned(),
                 player,
                 key: color.to_owned(),
                 ..Event::new(EventKind::SheepDyeWool)
@@ -560,19 +564,6 @@ pub trait GameHooks<C: WorldTypes = World>: Sync {
         _world: HookWorld<'_, C>,
         _locate: &mut crate::state::locate::StructuresLocate,
     ) {
-    }
-
-    /// A player is about to insert an item into a flower pot (`placing = true`) or take one out
-    /// (`placing = false`; Paper's `PlayerFlowerPotManipulateEvent`). `false` cancels it.
-    fn flower_pot_manipulate(
-        &self,
-        _world: HookWorld<'_, C>,
-        _player: u128,
-        _pos: BlockPos,
-        _item: &crate::item::ItemStack,
-        _placing: bool,
-    ) -> bool {
-        true
     }
 }
 

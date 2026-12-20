@@ -13,6 +13,7 @@
 //! Records are read one at a time from region files opened read-only and written into new
 //! region files, so memory stays at one record per worker.
 
+use hybrid_data::names;
 use hybrid_platform::fs;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -239,9 +240,9 @@ impl Job {
         let mut structures = BTreeMap::new();
         if version < CHUNK_STRUCTURES_VERSION {
             for dimension in [
-                "minecraft:overworld",
-                "minecraft:the_nether",
-                "minecraft:the_end",
+                names::dimension::OVERWORLD,
+                names::dimension::THE_NETHER,
+                names::dimension::THE_END,
             ] {
                 let mut roots = Vec::new();
                 for (folder, id) in LegacyStructures::files(dimension) {
@@ -277,7 +278,7 @@ impl Job {
     fn generator(&self, dimension: &str) -> &str {
         self.generators
             .get(dimension)
-            .map_or("minecraft:noise", String::as_str)
+            .map_or(names::worldgen::chunk_generator::NOISE, String::as_str)
     }
 
     /// Copies `folder` into its staging copy, upgrading every record on the way.
@@ -406,9 +407,9 @@ impl Job {
             .unwrap_or("")
             .to_owned();
         let structure_file = [
-            "minecraft:overworld",
-            "minecraft:the_nether",
-            "minecraft:the_end",
+            names::dimension::OVERWORLD,
+            names::dimension::THE_NETHER,
+            names::dimension::THE_END,
         ]
         .iter()
         .flat_map(|d| LegacyStructures::files(d))
@@ -560,9 +561,9 @@ fn dimension_key(dir: &Path) -> String {
         .map(|p| p.to_string_lossy().into_owned())
         .collect();
     match parts.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        [] => "minecraft:overworld".to_owned(),
-        ["DIM-1"] => "minecraft:the_nether".to_owned(),
-        ["DIM1"] => "minecraft:the_end".to_owned(),
+        [] => names::dimension::OVERWORLD.to_owned(),
+        ["DIM-1"] => names::dimension::THE_NETHER.to_owned(),
+        ["DIM1"] => names::dimension::THE_END.to_owned(),
         ["dimensions", namespace, ref path @ ..] => format!("{namespace}:{}", path.join("/")),
         _ => parts.join("/"),
     }
@@ -592,11 +593,13 @@ fn generators(data: &Compound) -> BTreeMap<String, String> {
         return out;
     }
     let overworld = match data.get("generatorName").and_then(Tag::as_str) {
-        Some(name) if name.eq_ignore_ascii_case("flat") => "minecraft:flat",
-        Some(name) if name.eq_ignore_ascii_case("debug_all_block_states") => "minecraft:debug",
-        _ => "minecraft:noise",
+        Some(name) if name.eq_ignore_ascii_case("flat") => names::worldgen::chunk_generator::FLAT,
+        Some(name) if name.eq_ignore_ascii_case("debug_all_block_states") => {
+            names::worldgen::chunk_generator::DEBUG
+        }
+        _ => names::worldgen::chunk_generator::NOISE,
     };
-    out.insert("minecraft:overworld".to_owned(), overworld.to_owned());
+    out.insert(names::dimension::OVERWORLD.to_owned(), overworld.to_owned());
     out
 }
 

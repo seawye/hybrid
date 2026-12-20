@@ -1,8 +1,8 @@
 //! `VerticalAnchor` and `WorldGenerationContext` (`net.minecraft.world.level.levelgen`): Y
 //! positions in data that are relative to the generated height range or the sea level.
 
-use hybrid_base::jcast;
 use serde_json::Value;
+use hybrid_base::jcast;
 
 use crate::Error;
 use crate::settings::NoiseGeneratorSettings;

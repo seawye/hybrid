@@ -80,11 +80,14 @@ impl Ban {
             .is_some_and(|t| t < unix_now())
     }
 
-    /// The expiry in `PlayerList.BAN_DATE_FORMAT` (`yyyy-MM-dd 'at' HH:mm:ss z`), if any.
+    /// The expiry in `PlayerList.BAN_DATE_FORMAT` (`yyyy-MM-dd 'at' HH:mm:ss z`, local time), if
+    /// any.
     pub fn expiry_text(&self) -> Option<String> {
-        let (y, mo, d, h, mi, s) = utc(self.expires.as_deref().and_then(parse_date)?);
+        let at = self.expires.as_deref().and_then(parse_date)?;
+        let (y, mo, d, h, mi, s) = hybrid_base::date::local(at);
+        let zone = hybrid_platform::time::local_zone_name(i64::try_from(at).unwrap_or(0));
         Some(format!(
-            "{y:04}-{mo:02}-{d:02} at {h:02}:{mi:02}:{s:02} UTC"
+            "{y:04}-{mo:02}-{d:02} at {h:02}:{mi:02}:{s:02} {zone}"
         ))
     }
 
@@ -341,7 +344,8 @@ impl Access {
             .map(|t| hybrid_config::properties::parse(&t))
             .unwrap_or_default();
         map.insert(key.to_owned(), value.to_owned());
-        if let Err(e) = hybrid_config::write_private(&path, hybrid_config::properties::render(&map))
+        if let Err(e) =
+            hybrid_config::write_private(&path, hybrid_config::properties::render(&map))
         {
             log::error!("Failed to write {}: {e}", path.display());
         }
@@ -572,21 +576,26 @@ impl Access {
     }
 
     /// The names the user cache, operators, whitelist and bans know, by UUID (the cache's
-    /// entries first).
-    pub fn known_names(&self) -> std::collections::HashMap<u128, String> {
+    /// entries first), each with its last login as the user cache keeps it (`expiresOn` less
+    /// the cache's month) in milliseconds since the Unix epoch, 0 for none.
+    pub fn known_users(&self) -> std::collections::HashMap<u128, (String, i64)> {
         let lists = self.lock();
         let now = unix_now();
         let mut out = std::collections::HashMap::new();
+        let login = |expires: u64| {
+            i64::try_from(expires.saturating_sub(USERCACHE_SECS))
+                .map_or(0, |s| s.saturating_mul(1000))
+        };
         let all = lists
             .users
             .iter()
             .filter(|u| u.expires > now)
-            .map(|u| (u.uuid.0, &u.name))
-            .chain(lists.ops.iter().map(|o| (o.uuid.0, &o.name)))
-            .chain(lists.whitelist.iter().map(|w| (w.uuid.0, &w.name)))
-            .chain(lists.bans.iter().map(|b| (b.uuid.0, &b.name)));
-        for (uuid, name) in all {
-            out.entry(uuid).or_insert_with(|| name.clone());
+            .map(|u| (u.uuid.0, &u.name, login(u.expires)))
+            .chain(lists.ops.iter().map(|o| (o.uuid.0, &o.name, 0)))
+            .chain(lists.whitelist.iter().map(|w| (w.uuid.0, &w.name, 0)))
+            .chain(lists.bans.iter().map(|b| (b.uuid.0, &b.name, 0)));
+        for (uuid, name, seen) in all {
+            out.entry(uuid).or_insert_with(|| (name.clone(), seen));
         }
         out
     }

@@ -20,13 +20,13 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use hybrid_datagen::{cache, vanilla};
 use serde_json::{Value, json};
+use hybrid_datagen::{cache, vanilla};
 
 use crate::Result;
 
-/// The versions of a default run: a representative set of the older ones (#462) and the
-/// server's own as the baseline.
+/// The older versions of a default run: a representative set (#462). The run adds the server's
+/// own (the pinned `data/vanilla/version.toml`) as the baseline.
 pub(crate) const DEFAULT_VERSIONS: &[&str] = &[
     "1.20.1", "1.20.2", "1.20.4", "1.20.6", "1.21.1", "1.21.4", "1.21.5", "1.21.8", "26.1.2",
     "26.2", "26.3", "26.4",
@@ -126,7 +126,13 @@ fn parse(args: &[&str]) -> Result<Options> {
 
 /// `cargo xtask multiversion real-clients [options]`.
 pub fn run(root: &Path, args: &[&str]) -> Result<()> {
-    let o = parse(args)?;
+    let mut o = parse(args)?;
+    if !args.contains(&"--versions") {
+        let current_id = cache::current_pin(root)?.id;
+        if !o.versions.contains(&current_id) {
+            o.versions.push(current_id);
+        }
+    }
     for tool in ["Xvfb", "xdotool"] {
         if Command::new("which")
             .arg(tool)
@@ -228,7 +234,11 @@ pub(crate) fn server_lines(server_log: &str, r: &VersionResult) -> Vec<String> {
 }
 
 /// The Hybrid binary: `binary` if given, else built from this checkout with `profile`.
-pub(crate) fn hybrid_binary(root: &Path, binary: Option<&Path>, profile: &str) -> Result<PathBuf> {
+pub(crate) fn hybrid_binary(
+    root: &Path,
+    binary: Option<&Path>,
+    profile: &str,
+) -> Result<PathBuf> {
     let binary = if let Some(b) = binary {
         b.to_owned()
     } else {

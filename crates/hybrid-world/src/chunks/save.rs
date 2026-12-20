@@ -71,10 +71,8 @@ impl Chunks {
             return None;
         }
         let chunk = holder.chunk.as_mut()?;
-        // Storage sees packed blocks only.
-        if chunk.chunk.is_dense() {
-            Arc::make_mut(chunk).chunk.pack_blocks();
-        }
+        // A dense chunk is packed by its encode job ([`super::save_pipeline::packed`]), not
+        // on the tick.
         let blocks = std::mem::take(&mut holder.dirty);
         let entities = std::mem::take(&mut holder.entities_dirty)
             && (holder.entities_stored || !chunk.entities.is_empty());

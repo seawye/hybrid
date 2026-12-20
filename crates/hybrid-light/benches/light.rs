@@ -5,11 +5,11 @@
 
 use std::sync::Arc;
 
+use microbench::{Bench, bench_group, bench_main, black_box};
 use hybrid_base::{BlockPos, ChunkPos};
 use hybrid_chunk::slots::{ChunkStatus, LightEngine, Neighbours, ProtoChunk, WorldInfo};
 use hybrid_data::block::{BlockId, BlockState};
 use hybrid_light::BfsLightEngine;
-use microbench::{Bench, bench_group, bench_main, black_box};
 
 const HEIGHT: i32 = 96;
 /// The world is 7 × 7 chunks; blocks change in the 3 × 3 in its middle.

@@ -9,6 +9,9 @@ use hybrid_protocol::components::ids;
 
 use crate::io::{self, Reader, Result};
 
+mod tags;
+pub use tags::Tags;
+
 /// The entries of a little-endian NBT compound (Bedrock item user data), without the end tag.
 #[derive(Debug, Default)]
 struct Nbt(Vec<u8>);
@@ -245,78 +248,6 @@ impl Enchantments {
     }
 }
 
-/// Most tags and entries per tag kept from `update_tags`.
-const MAX_TAGS: usize = 4096;
-const MAX_TAG_ENTRIES: usize = 4096;
-
-/// The server's tags the item translation needs (`update_tags`): block tags for the
-/// can-place-on and can-break lists and the bundle items (`minecraft:bundles`, their contents
-/// are a Bedrock container). One copy is shared by all sessions with the same tags.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct Tags {
-    blocks: rustc_hash::FxHashMap<Box<str>, Box<[u16]>>,
-    /// Item tags (recipes name them).
-    items: rustc_hash::FxHashMap<Box<str>, Box<[u16]>>,
-    bundles: Box<[u16]>,
-}
-
-impl Tags {
-    /// The tags of an `update_tags` packet; `None` if it has no block or item tags.
-    pub fn from_update(
-        registries: &[hybrid_protocol::packets::common::RegistryTags],
-    ) -> Option<Self> {
-        let find = |name: &str| registries.iter().find(|r| r.registry.as_str() == name);
-        let (blocks, items) = (find("minecraft:block"), find("minecraft:item"));
-        if blocks.is_none() && items.is_none() {
-            return None;
-        }
-        let ids = |e: &[i32]| -> Box<[u16]> {
-            e.iter()
-                .take(MAX_TAG_ENTRIES)
-                .filter_map(|&i| u16::try_from(i).ok())
-                .collect()
-        };
-        Some(Self {
-            blocks: blocks
-                .map(|r| {
-                    r.tags
-                        .iter()
-                        .take(MAX_TAGS)
-                        .map(|t| (Box::from(t.name.as_str()), ids(&t.entries.0)))
-                        .collect()
-                })
-                .unwrap_or_default(),
-            items: items
-                .map(|r| {
-                    r.tags
-                        .iter()
-                        .take(MAX_TAGS)
-                        .map(|t| (Box::from(t.name.as_str()), ids(&t.entries.0)))
-                        .collect()
-                })
-                .unwrap_or_default(),
-            bundles: items
-                .and_then(|r| {
-                    r.tags
-                        .iter()
-                        .find(|t| t.name.as_str() == "minecraft:bundles")
-                })
-                .map(|t| ids(&t.entries.0))
-                .unwrap_or_default(),
-        })
-    }
-
-    /// The Java items of an item tag (none if unknown).
-    pub fn item_tag(&self, name: &str) -> &[u16] {
-        self.items.get(name).map_or(&[], |items| items)
-    }
-
-    /// Whether a Java item is a bundle.
-    pub fn is_bundle(&self, item: u16) -> bool {
-        self.bundles.contains(&item)
-    }
-}
-
 /// Bedrock goat horn metadata -> Java instrument.
 const GOAT_HORNS: [&str; 8] = [
     "minecraft:ponder_goat_horn",
@@ -512,7 +443,8 @@ fn goat_horn(stack: &ItemStack) -> Option<u16> {
     use hybrid_protocol::components_nbt::RegistryNames;
     let mut r = hybrid_protocol::codec::Reader::new(stack.component(ids::INSTRUMENT)?);
     let id = usize::try_from(r.varint().ok()?.checked_sub(1)?).ok()?;
-    let name = hybrid_protocol::item::InstalledRegistries.entry_name("minecraft:instrument", id)?;
+    let name =
+        hybrid_protocol::item::InstalledRegistries.entry_name("minecraft:instrument", id)?;
     let i = GOAT_HORNS.iter().position(|&n| n == name)?;
     u16::try_from(i).ok()
 }
@@ -1036,7 +968,8 @@ impl Items {
                     })
             })
             .collect();
-        let components = hybrid_data::registry::Registry::by_name("minecraft:data_component_type");
+        let components =
+            hybrid_data::registry::Registry::by_name("minecraft:data_component_type");
         let damage_component = components.and_then(|r| r.id("minecraft:damage"));
         let lore_component = components.and_then(|r| r.id("minecraft:lore"));
         let shield = hybrid_data::registry::ITEM
@@ -1254,7 +1187,9 @@ impl Items {
     /// block and are not eaten or worn, so the client predicts nothing the Java item would not.
     fn model_item(&self, stack: &ItemStack) -> Option<(i16, u16)> {
         let raw = stack.component(ids::ITEM_MODEL)?;
-        let name = hybrid_protocol::codec::Reader::new(raw).string(256).ok()?;
+        let name = hybrid_protocol::codec::Reader::new(raw)
+            .string(256)
+            .ok()?;
         let model = ItemId::by_name(name).filter(|m| m.0 != stack.item)?;
         let plain = |i: ItemId| {
             usize::from(i.0) < hybrid_data::item::ITEMS.len() && {

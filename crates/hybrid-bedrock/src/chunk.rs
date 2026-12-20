@@ -80,7 +80,8 @@ impl BiomeTable {
 }
 
 /// A Java paletted container read from the wire.
-struct Container {
+#[derive(Debug, Clone, Default)]
+pub struct Container {
     /// Palette (empty for the global palette).
     palette: Vec<u32>,
     bits: u32,
@@ -167,6 +168,205 @@ impl Container {
     fn single(&self) -> Option<u32> {
         (self.bits == 0).then(|| self.palette.first().copied().unwrap_or(0))
     }
+
+    /// Bytes of the words.
+    fn word_bytes(bits: u32) -> usize {
+        if bits == 0 {
+            return 0;
+        }
+        let per_word = usize::try_from(64u32.checked_div(bits).unwrap_or(64))
+            .unwrap_or(1)
+            .max(1);
+        ENTRIES.div_ceil(per_word).saturating_mul(8)
+    }
+
+    /// The block state at `x`, `y`, `z` (0-15) of a block section.
+    #[inline]
+    pub fn block(&self, x: i32, y: i32, z: i32) -> u32 {
+        self.get(block_index(x, y, z))
+    }
+
+    /// Sets the block state at `x`, `y`, `z` (0-15) of a block section, widening the palette
+    /// (up to the global ids) when the state is new.
+    pub fn set_block(&mut self, x: i32, y: i32, z: i32, state: u32) {
+        let i = block_index(x, y, z);
+        if self.get(i) == state {
+            return;
+        }
+        let index = if self.palette.is_empty() {
+            Some(state)
+        } else {
+            self.palette
+                .iter()
+                .position(|&p| p == state)
+                .and_then(|p| u32::try_from(p).ok())
+                .filter(|_| self.bits > 0)
+        };
+        let index = match index {
+            Some(index) => index,
+            None if self.bits > 0 && self.palette.len() < 1 << self.bits => {
+                self.palette.push(state);
+                u32::try_from(self.palette.len().saturating_sub(1)).unwrap_or(0)
+            }
+            None => {
+                self.widen(state);
+                return self.set_block(x, y, z, state);
+            }
+        };
+        let per_word = self.per_word.max(1);
+        let shift = u32::try_from(i.checked_rem(per_word).unwrap_or(0))
+            .unwrap_or(0)
+            .saturating_mul(self.bits);
+        let mask = 1u64.wrapping_shl(self.bits).wrapping_sub(1);
+        if let Some(word) = self.words.get_mut(i.checked_div(per_word).unwrap_or(0)) {
+            *word =
+                (*word & !mask.wrapping_shl(shift)) | (u64::from(index) & mask).wrapping_shl(shift);
+        }
+    }
+
+    /// Re-packs the block section with room for `state`: one bit more (4 at least), the global
+    /// ids past 8 bits.
+    fn widen(&mut self, state: u32) {
+        let values: Vec<u32> = (0..ENTRIES).map(|i| self.get(i)).collect();
+        let bits = self.bits.saturating_add(1).max(4);
+        let (bits, palette) = if bits > 8 {
+            (GLOBAL_BLOCK_BITS, Vec::new())
+        } else {
+            let mut palette = std::mem::take(&mut self.palette);
+            palette.push(state);
+            (bits, palette)
+        };
+        let per_word = usize::try_from(64u32.checked_div(bits).unwrap_or(64))
+            .unwrap_or(1)
+            .max(1);
+        let mut words = vec![0u64; ENTRIES.div_ceil(per_word)];
+        for (i, v) in values.into_iter().enumerate() {
+            let index = if palette.is_empty() {
+                v
+            } else {
+                palette
+                    .iter()
+                    .position(|&p| p == v)
+                    .and_then(|p| u32::try_from(p).ok())
+                    .unwrap_or(0)
+            };
+            let shift = u32::try_from(i.checked_rem(per_word).unwrap_or(0))
+                .unwrap_or(0)
+                .saturating_mul(bits);
+            if let Some(word) = words.get_mut(i.checked_div(per_word).unwrap_or(0)) {
+                *word |= u64::from(index).wrapping_shl(shift);
+            }
+        }
+        *self = Self {
+            palette,
+            bits,
+            per_word,
+            words,
+        };
+    }
+}
+
+/// The Java blocks of a section as the block views keep them: a single state, or the palette and
+/// the LZ4-packed words (most sections pack to a fraction of their 2-8 KiB). Shared between the
+/// section cache and every view that has the section.
+#[derive(Debug, Clone)]
+pub enum JavaBlocks {
+    /// Every block has this state.
+    Single(u32),
+    /// Several states.
+    Packed(Arc<PackedBlocks>),
+}
+
+/// A packed block section ([`JavaBlocks::Packed`]).
+#[derive(Debug)]
+pub struct PackedBlocks {
+    palette: Box<[u32]>,
+    bits: u8,
+    /// Whether `words` is LZ4 data (else the words as they are: noise packs badly).
+    compressed: bool,
+    /// The words, little-endian.
+    words: Box<[u8]>,
+}
+
+impl JavaBlocks {
+    /// Packs a block section; `scratch` is reused between calls.
+    pub fn pack(c: &Container, scratch: &mut Vec<u8>) -> Self {
+        if let Some(state) = c.single() {
+            return Self::Single(state);
+        }
+        scratch.clear();
+        for w in &c.words {
+            scratch.extend_from_slice(&w.to_le_bytes());
+        }
+        let raw = scratch.len();
+        scratch.resize(
+            raw.saturating_add(lz4_flex::block::get_maximum_output_size(raw)),
+            0,
+        );
+        let (input, output) = scratch.split_at_mut(raw);
+        let (compressed, words) = match lz4_flex::block::compress_into(input, output) {
+            Ok(n) if n < raw => (true, output.get(..n).unwrap_or_default()),
+            _ => (false, &*input),
+        };
+        Self::Packed(Arc::new(PackedBlocks {
+            palette: c.palette.as_slice().into(),
+            bits: u8::try_from(c.bits).unwrap_or(0),
+            compressed,
+            words: words.into(),
+        }))
+    }
+
+    /// Unpacks into `out` (its buffers are reused); `false` if the data is damaged.
+    pub fn unpack_into(&self, out: &mut Container, scratch: &mut Vec<u8>) -> bool {
+        out.palette.clear();
+        out.words.clear();
+        let p = match self {
+            Self::Single(state) => {
+                out.palette.push(*state);
+                out.bits = 0;
+                out.per_word = 64;
+                return true;
+            }
+            Self::Packed(p) => p,
+        };
+        let bits = u32::from(p.bits);
+        let len = Container::word_bytes(bits);
+        let bytes = if p.compressed {
+            scratch.clear();
+            scratch.resize(len, 0);
+            if lz4_flex::block::decompress_into(&p.words, scratch).ok() != Some(len) {
+                return false;
+            }
+            scratch.as_slice()
+        } else {
+            &p.words
+        };
+        if bytes.len() != len {
+            return false;
+        }
+        out.palette.extend_from_slice(&p.palette);
+        out.bits = bits;
+        out.per_word = usize::try_from(64u32.checked_div(bits).unwrap_or(64))
+            .unwrap_or(1)
+            .max(1);
+        out.words.extend(
+            bytes
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .map(|c| u64::from_le_bytes(*c)),
+        );
+        true
+    }
+}
+
+/// Bits of a block section with global ids (the block state registry needs 16).
+const GLOBAL_BLOCK_BITS: u32 = 16;
+
+/// The index of a block in a Java section.
+#[inline]
+fn block_index(x: i32, y: i32, z: i32) -> usize {
+    usize::try_from(((y & 15) << 8) | ((z & 15) << 4) | (x & 15)).unwrap_or(0)
 }
 
 fn java_varint(r: &mut Reader<'_>) -> Result<u32> {
@@ -242,12 +442,14 @@ fn java_index(i: usize) -> usize {
     y.wrapping_shl(8) | z.wrapping_shl(4) | x
 }
 
-/// One translated section: the sub-chunk and the biome storage.
+/// One translated section: the sub-chunk, the biome storage and the Java blocks (shared by
+/// the sessions' block views).
 #[derive(Debug)]
 struct Translated {
     sub_chunk: Vec<u8>,
     biomes: Vec<u8>,
     empty: bool,
+    java: JavaBlocks,
 }
 
 fn translate_section(
@@ -298,6 +500,7 @@ fn translate_section(
         sub_chunk,
         biomes: biome_out,
         empty,
+        java: JavaBlocks::pack(blocks, &mut Vec::new()),
     }
 }
 
@@ -399,10 +602,12 @@ pub fn translate(
     let mut translated: Vec<Option<Arc<Translated>>> =
         vec![None; usize::try_from(layout.bedrock_sections).unwrap_or(0)];
     let mut java_blocks = Vec::with_capacity(usize::try_from(layout.java_sections).unwrap_or(0));
+    let mut view: Vec<Option<JavaBlocks>> =
+        Vec::with_capacity(usize::try_from(layout.java_sections).unwrap_or(0));
     for i in 0..layout.java_sections {
         let start = sections.clone();
         sections.take(4)?;
-        let blocks = Container::read(&mut sections, ENTRIES, true, 16)?;
+        let blocks = Container::read(&mut sections, ENTRIES, true, GLOBAL_BLOCK_BITS)?;
         let biome_container = Container::read(&mut sections, ENTRIES, false, biomes.global_bits)?;
         let consumed = start.remaining().saturating_sub(sections.remaining());
         let y = layout
@@ -412,13 +617,16 @@ pub fn translate(
             .ok()
             .and_then(|s| translated.get_mut(s))
         else {
+            view.push(None);
             continue;
         };
         let bytes = start.clone().take(consumed)?;
         let key = cache.key_of(bytes, (y, biome_key, v.palette.name));
-        *slot = Some(cache.get_or_insert(key, || {
+        let section = cache.get_or_insert(key, || {
             translate_section(&blocks, &biome_container, y, biomes, map)
-        }));
+        });
+        view.push(Some(section.java.clone()));
+        *slot = Some(section);
         java_blocks.push(blocks);
     }
     let mut heads = Vec::new();
@@ -480,13 +688,29 @@ pub fn translate(
     if !v.before_26_60() {
         out.push(0); // No client biome override.
     }
-    Ok((out, actors, heads, near_pistons))
+    Ok(ChunkOut {
+        body: out,
+        actors,
+        heads,
+        near_pistons,
+        sections: view,
+    })
 }
 
-/// A translated chunk: the `level_chunk` body, its block actors and its player heads.
-/// The Bedrock chunk, its block actors, its player heads and the Java blocks in front of its
-/// pistons (the blocks they may move).
-pub type ChunkOut = (Vec<u8>, Vec<Actor>, Vec<Head>, Vec<([i32; 3], u32)>);
+/// A translated chunk.
+#[derive(Debug)]
+pub struct ChunkOut {
+    /// The `level_chunk` body.
+    pub body: Vec<u8>,
+    /// Its block actors.
+    pub actors: Vec<Actor>,
+    /// Its player heads.
+    pub heads: Vec<Head>,
+    /// The Java blocks in front of its pistons (the blocks they may move).
+    pub near_pistons: Vec<([i32; 3], u32)>,
+    /// The Java block sections, lowest first (shared with the section cache).
+    pub sections: Vec<Option<JavaBlocks>>,
+}
 
 /// A block actor of a chunk: position, Java state and the `block_actor_data` body.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -743,8 +967,19 @@ mod tests {
         let java = chunk(&sections);
         let table = BiomeTable::new(&["minecraft:plains".to_owned()]);
         let cache = ChunkCache::new(16);
-        let (out, _, _, _) =
+        let translated =
             translate(Version::latest(), 3, -2, &java, layout, &table, 0, &cache).unwrap();
+        let out = translated.body;
+        // The Java blocks for the block view: stone at y = 0 of the lowest section.
+        let mut lowest = Container::default();
+        assert!(
+            translated.sections[0]
+                .as_ref()
+                .unwrap()
+                .unpack_into(&mut lowest, &mut Vec::new())
+        );
+        assert_eq!((lowest.block(5, 0, 9), lowest.block(5, 1, 9)), (1, 0));
+        assert_eq!(translated.sections.len(), 24);
         let mut r = Reader::new(&out);
         assert_eq!(
             (
@@ -778,9 +1013,35 @@ mod tests {
         assert_eq!(
             translate(Version::latest(), 3, -2, &java, layout, &table, 0, &cache)
                 .unwrap()
-                .0,
+                .body,
             out
         );
+    }
+
+    #[test]
+    fn block_sections_take_new_states() {
+        let single = java_single(0, 0);
+        let mut c = Container::read(&mut Reader::new(&single[4..]), ENTRIES, true, 16).unwrap();
+        // A single-state section widens to a palette, a full palette to more bits and then
+        // to the global ids; every block keeps its state.
+        for (n, state) in (1..300u32).enumerate() {
+            let n = i32::try_from(n).unwrap();
+            c.set_block(n & 15, (n >> 4) & 15, n >> 8, state * 7);
+        }
+        assert_eq!(c.bits, GLOBAL_BLOCK_BITS);
+        for (n, state) in (1..300u32).enumerate() {
+            let n = i32::try_from(n).unwrap();
+            assert_eq!(c.block(n & 15, (n >> 4) & 15, n >> 8), state * 7);
+        }
+        assert_eq!(c.block(15, 15, 15), 0);
+        c.set_block(15, 15, 15, 9);
+        assert_eq!((c.block(15, 15, 15), c.block(14, 15, 15)), (9, 0));
+        // Packed and unpacked again (into a used container), every block is the same.
+        let mut scratch = Vec::new();
+        let packed = JavaBlocks::pack(&c, &mut scratch);
+        let mut back = Container::read(&mut Reader::new(&single[4..]), ENTRIES, true, 16).unwrap();
+        assert!(packed.unpack_into(&mut back, &mut scratch));
+        assert!((0..ENTRIES).all(|i| back.get(i) == c.get(i)));
     }
 
     #[test]

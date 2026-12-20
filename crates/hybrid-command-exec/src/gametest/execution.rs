@@ -11,6 +11,7 @@ use crate::Parts;
 use crate::WorldId;
 use hybrid_base::Aabb;
 use hybrid_data::block::ids;
+use hybrid_data::names;
 use hybrid_game::block::{
     self,
     test_instance::{self, Data, Status, TestInstance},
@@ -593,7 +594,7 @@ fn start_test(info: &mut Info, level: &mut Level) {
     }
     match info.test.function.clone() {
         // `BuiltinTestFunctions.ALWAYS_PASS`.
-        Some(f) if f == "minecraft:always_pass" => succeed(info, level),
+        Some(f) if f == names::permission_check_type::ALWAYS_PASS => succeed(info, level),
         Some(f) => {
             info.error = Some(TestError::Unknown(format!(
                 "Trying to access missing test function: {f}"

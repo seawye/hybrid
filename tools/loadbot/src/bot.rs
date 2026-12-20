@@ -937,7 +937,8 @@ impl Conn {
                 }
                 id::START_CONFIGURATION => Action::StartConfiguration,
                 id::TRANSFER => {
-                    let t = hybrid_protocol::packets::play::clientbound::Transfer::decode(&mut r)?;
+                    let t =
+                        hybrid_protocol::packets::play::clientbound::Transfer::decode(&mut r)?;
                     Action::Transfer(t.host, t.port)
                 }
                 id::SET_HEALTH => Action::Health(r.f32()?),
@@ -1030,7 +1031,8 @@ impl Conn {
                     Action::EntitiesRemoved(RemoveEntities::decode(&mut r)?.ids.0)
                 }
                 id::DISCONNECT => {
-                    match hybrid_protocol::packets::play::clientbound::Disconnect::decode(&mut r) {
+                    match hybrid_protocol::packets::play::clientbound::Disconnect::decode(&mut r)
+                    {
                         Ok(d) => Action::Disconnect(d.reason.plain(), d.reason.to_json_string()),
                         Err(_) => Action::Disconnect("?".to_owned(), "?".to_owned()),
                     }

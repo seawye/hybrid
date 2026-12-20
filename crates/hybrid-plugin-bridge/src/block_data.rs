@@ -158,7 +158,8 @@ pub(super) fn update_state(
     pos: BlockPos,
     spec: &hybrid_abi::blocks::BlockUpdate,
 ) -> Result<bool> {
-    if spec.size < hybrid_abi::size_of::<hybrid_abi::blocks::BlockUpdate>() || spec.force > 1 {
+    if spec.size < hybrid_abi::size_of::<hybrid_abi::blocks::BlockUpdate>() || spec.force > 1
+    {
         return Err(Error::invalid("invalid block update"));
     }
     let state =

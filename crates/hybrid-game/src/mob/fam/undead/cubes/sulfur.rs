@@ -1,6 +1,7 @@
 //! Sulfur cube priming and explosion, sounds, knockback and contact damage.
 
 use crate::actions::{Game, SpearActions};
+use hybrid_data::names;
 
 use super::{cs, cs_mut, has_body_item};
 use crate::mob::{Kind, MobData, Tick};
@@ -102,7 +103,7 @@ pub fn prime(
     if let Some(mut e) = ents.store.get_mut(id) {
         e.mark_data_dirty();
     }
-    crate::mob::combat::mob_sound(ents, env, id, "minecraft:entity.tnt.primed");
+    crate::mob::combat::mob_sound(ents, env, id, names::sound_event::ENTITY_TNT_PRIMED);
     crate::mob::animal::entity_game_event(
         ents,
         env,
@@ -149,7 +150,11 @@ fn sound_settings(game_data: Option<&hybrid_gamedata::GameData>, m: &MobData) ->
         .unwrap_or_default()
 }
 
-fn archetype_sound(data: Option<&hybrid_gamedata::GameData>, m: &MobData, which: &str) -> String {
+fn archetype_sound(
+    data: Option<&hybrid_gamedata::GameData>,
+    m: &MobData,
+    which: &str,
+) -> String {
     let s = sound_settings(data, m);
     if which == "hit" { s.hit } else { s.push }
 }
@@ -177,7 +182,9 @@ pub fn sulfur_hurt(
                 ents.store.get(d).is_some_and(|e| {
                     matches!(
                         e.kind().name(),
-                        "minecraft:arrow" | "minecraft:spectral_arrow" | "minecraft:trident"
+                        names::entity_type::ARROW
+                            | names::entity_type::SPECTRAL_ARROW
+                            | names::entity_type::TRIDENT
                     ) && e
                         .flags()
                         .contains(hybrid_world::entity::EntityFlags::ON_FIRE)
@@ -237,7 +244,10 @@ fn eye_and_look(ents: &crate::state::Entities, id: EntityId) -> Option<(Vec3, Ve
 
 /// `Vec2.rotate(angle)`.
 fn rotate((x, y): (f32, f32), angle: f64) -> (f32, f32) {
-    let (cos, sin) = (hybrid_base::math::cos(angle), hybrid_base::math::sin(angle));
+    let (cos, sin) = (
+        hybrid_base::math::cos(angle),
+        hybrid_base::math::sin(angle),
+    );
     (x * cos - y * sin, y * cos + x * sin)
 }
 

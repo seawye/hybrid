@@ -2,6 +2,7 @@
 
 #[allow(clippy::wildcard_imports, reason = "moved out of the parent module")]
 use super::*;
+use hybrid_data::names;
 
 /// The allocator's hooks of the builder ([`ServerBuilder::memory_release`],
 /// [`ServerBuilder::thread_memory_release`], [`ServerBuilder::allocator_memory`]).
@@ -41,7 +42,7 @@ pub(super) fn load_config(
         configure(&mut config);
     }
     if let VanillaOr::Value(distance) = config
-        .world_rules("minecraft:overworld")
+        .world_rules(names::dimension::OVERWORLD)
         .distances
         .simulation_distance
     {
@@ -135,4 +136,57 @@ pub(super) fn log_slot(name: &str, origin: &Origin) {
         log::Level::Info
     };
     log::log!(level, "Slot {name}: {origin}");
+}
+
+/// Fills the `player-data` slot (embedded, a plugin's or the built-in files) and opens the
+/// store of the server's players.
+pub(super) fn player_data(
+    (slot, plugins, builtin_chunks): (
+        Slot<dyn PlayerDataStoreProvider>,
+        &hybrid_plugin_host::PluginHost,
+        bool,
+    ),
+    config: &Config,
+    base: &std::path::Path,
+    events: &crate::events::Events,
+) -> Result<(FileWriter, PlayerDataStore), StartError> {
+    let level_dir = &base.join(&config.properties.level_name);
+    let mut writer = start_writer(events, level_dir)?;
+    let plugin = crate::plugins::player_data::take(plugins);
+    let (provider, origin): (Box<dyn PlayerDataStoreProvider>, Origin) = match (slot.take(), plugin)
+    {
+        (Some((_, existing)), Some((id, _))) => {
+            return Err(StartError::Slot(SlotError {
+                slot: "player-data",
+                existing,
+                rejected: Origin::Plugin(id),
+            }));
+        }
+        (Some(embedded), None) => embedded,
+        (None, Some((id, provider))) => (provider, Origin::Plugin(id)),
+        (None, None) => (Box::new(PlayerFilesProvider), Origin::BuiltIn),
+    };
+    log_slot("player-data", &origin);
+    let world = PlayerDataWorld {
+        level_name: &config.properties.level_name,
+        level_dir,
+    };
+    let records = if builtin_chunks && matches!(origin, Origin::BuiltIn) {
+        writer.enable_journal(base, level_dir);
+        let j = writer
+            .journal()
+            .cloned()
+            .ok_or_else(|| StartError::Io("missing journal".into()))?;
+        std::sync::Arc::new(hybrid_storage::player_data::PlayerFiles::journaled(
+            level_dir, j,
+        )) as std::sync::Arc<dyn hybrid_storage::player_data::PlayerRecordStore>
+    } else {
+        provider
+            .open(&world)
+            .map_err(|e| StartError::Io(format!("cannot open the player data ({origin}): {e}")))?
+    };
+    let players = PlayerDataStore::new(records)
+        .with_writer(writer.clone())
+        .with_play_time_keys(crate::world_format::play_time_keys(config));
+    Ok((writer, players))
 }

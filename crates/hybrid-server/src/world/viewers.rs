@@ -132,6 +132,8 @@ impl ServerWorld {
         };
         let tracker = &mut *self.survival.tracker;
         adopt(tracker, &input, &adopted, &mut self.entity_updates);
+        self.fan_out
+            .paired_at_entry(entities, adopted.iter().map(|(id, _)| id));
         tracker.update(&input, &mut self.entity_updates);
         self.level.entities.store.clear_changes();
         self.send_tracked(compute, global);
@@ -147,6 +149,7 @@ impl ServerWorld {
         self.players
             .update_player_attributes(&mut self.level.entities);
         self.players.sprint_attributes(&mut self.level.entities);
+        hybrid_game::survival::velocity_events(&mut self.level);
         self.entity_updates.clear();
         let entities = &self.level.entities;
         let input = TrackerInput {
@@ -169,6 +172,7 @@ impl ServerWorld {
         );
         self.send_tracked(compute, global);
         self.fan_out.attributes.clear();
+        self.level.entities.store.clear_forced_data();
         hybrid_game::minecart::steps_sent(
             &mut self.level.entities,
             self.entity_updates.steps_sent(),
@@ -234,6 +238,8 @@ impl ServerWorld {
             };
             let tracker = &mut *self.survival.tracker;
             adopt(tracker, &input, &adopted, &mut self.entity_updates);
+            self.fan_out
+                .paired_at_entry(entities, adopted.iter().map(|(id, _)| id));
             tracker.pair_changes(&input, &mut self.entity_updates);
             self.level.entities.store.clear_changes();
             self.send_tracked(compute, global);

@@ -12,15 +12,17 @@ per tick.
 
 ## Install it
 
-1. Download `hybrid-<version>-mc<minecraft>-tablist.hyb` from the release of your server's
-   version (it holds the plugin for every system) and put it into the server's `plugins/`
+1. Download `hybrid-<version>-mc<minecraft>-tablist.soul` from the
+   [plugin release](https://github.com/seawye/hybrid-tablist/releases) matching your server's
+   version (through Beta.34, use the [server release](https://github.com/seawye/hybrid/releases)).
+   Put the package for all supported systems into the server's `plugins/`
    folder. Plugins need `plugins.enabled` (on by default); on Linux the server starts
    `hybrid-gnu` for them, which the release archive holds.
 2. Restart the server. The first numbers appear 5 seconds after the start, then every
    `interval` seconds.
 
-To build it yourself: `cargo build --release -p hybrid-tablist`, then put
-`plugins/hybrid-tablist/plugin.toml` and the library (`libhybrid_tablist.so`,
+Run `cargo build --locked --release` in the [plugin repository](https://github.com/seawye/hybrid-tablist), then put
+`plugin.toml` and the library (`libhybrid_tablist.so`,
 `hybrid_tablist.dll` or `libhybrid_tablist.dylib`) into `plugins/hybrid-tablist/` of the
 server folder.
 

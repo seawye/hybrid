@@ -7,6 +7,12 @@ its dependencies. The Rust SDK [`hybrid-plugin`](../crates/hybrid-plugin) is a s
 over it; any language that can export a C function can use the ABI directly through the C header
 [`hybrid.h`](../crates/hybrid-abi/include/hybrid.h).
 
+WebAssembly (WASM) plugins use the same plugin API: the optional
+[WASM plugin layer](https://github.com/seawye/hybrid-wasm) is a native plugin that runs
+plugins built as WebAssembly components in Rust, C, Go, C# or Java, each in its own sandbox with
+memory and time limits, with dangerous permissions only when the operator grants them. Its
+repository has the SDKs, the examples and the guide for operators and authors.
+
 Paper and Spigot plugins run too: see [Paper and Spigot plugins](#paper-and-spigot-plugins).
 
 | Guide | Contents |
@@ -18,7 +24,7 @@ Paper and Spigot plugins run too: see [Paper and Spigot plugins](#paper-and-spig
 | [Worlds, blocks and entities](plugins-worlds.md) | Blocks, boxes of blocks, chunks, entities, AI, extra worlds. |
 | [Scheduler](plugins-scheduler.md) | Tasks on owners, periodic and background tasks. |
 | [Packets](plugins-packets.md) | Packet listeners, sending packets, plugin channels, services off the tick (voice, web), transactions, anti-cheat checks. |
-| [Providers and services](plugins-providers.md) | Chunk generators, populators, the permission provider, services between plugins. |
+| [Providers and services](plugins-providers.md) | Chunk generators, populators, the permission provider, the standard contracts (placeholders, economy, groups, protection), services between plugins. |
 | [C plugins](plugins-c.md) | Writing a plugin in C (or any language with a C interface). |
 | [Coming from Paper](plugins-paper.md) | Paper's API and its counterparts here. |
 | [Build a host](plugins-host.md) | Running Hybrid plugins (and the Open Bukkit Layer) on another server: the host crate and its snapshot, the contract, tiers, the events to fire first, a JVM in your process, the conformance kit. |
@@ -26,6 +32,8 @@ Paper and Spigot plugins run too: see [Paper and Spigot plugins](#paper-and-spig
 Examples, each about one topic, are in [`examples/`](../examples): `hello` (the smallest
 plugin), `commands`, `protect`, `shop-menu`, `world-edit`, `npc`, `generator`, `packets`,
 `anticheat`, `service` and `c-plugin`.
+
+To share a plugin, see [Publishing your plugin](#publishing-your-plugin).
 
 ## A first plugin
 
@@ -42,7 +50,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 # The SDK of the server version you build for (a release tag, or a path to a checkout).
-hybrid-plugin = { git = "https://github.com/seawye/hybrid", tag = "v0.1.0-beta.34+mc26.4" }
+hybrid-plugin = { git = "https://github.com/seawye/hybrid", tag = "v0.1.0-beta.35+mc26.4.1" }
 ```
 
 `src/lib.rs`:
@@ -85,7 +93,7 @@ startup (`plugins.enabled`). The API reference is the crate documentation:
 
 ## Packages and `plugin.toml`
 
-A package is a folder or a zip file with the extension `.hyb`, holding `plugin.toml` and the
+A package is a folder or a zip file with the extension `.soul`, holding `plugin.toml` and the
 library in `native/<target-triple>/` (one per platform, e.g.
 `native/x86_64-unknown-linux-gnu/libmy_plugin.so`). A folder may also hold the library next to
 `plugin.toml`, which suits development builds. Libraries for another platform are refused.
@@ -131,6 +139,28 @@ is enabled at its first start and can be turned off with `/datapack disable "plu
   skipped, the server keeps running, and `/plugins` shows it red with the reason on hover.
 - **Pinning:** `plugins.pins = "id=sha256,..."` refuses libraries with another hash.
 - Plugins are trusted code with the server's rights; install only plugins you trust.
+
+## Publishing your plugin
+
+The plugin directory at [hybrid.local/plugins](https://hybrid.local/plugins) lists native and
+WebAssembly (WASM) plugins for Hybrid. To get a plugin listed:
+
+1. Put it in its own **public** GitHub repository (one plugin per repository).
+2. Add the topic **`hybrid-plugin`** to the repository (the gear next to "About" on the
+   repository page).
+3. Give the repository a short description of what the plugin does. It is shown in the directory.
+
+Nothing else is needed: there is no form and no account to create. The directory finds the
+repository by its topic, a moderator reviews it and assigns a category, and it appears in the
+directory. This takes up to 48 hours. If it is not listed after 48 hours, ask on
+[Discord](https://discord.gg/yb9GuaCCjr).
+
+- A repository is not found while it is private or lacks the topic.
+- Moderators approve the listing, not the code: they do not review or test the plugin itself.
+  Plugins available only as Paper or Spigot jars are not listed.
+- Renaming the repository or changing its description sends the listing back to review until a
+  moderator approves it again. Removing the topic, making the repository private or deleting it
+  removes the listing.
 
 ## Paper and Spigot plugins
 

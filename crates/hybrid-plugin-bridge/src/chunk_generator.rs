@@ -18,19 +18,27 @@
 
 use std::sync::Arc;
 
-use hybrid_abi::slots::{GenBlockEntity, GenChunk, gen_step};
+use hybrid_abi::slots::{GenChunk, gen_step};
 use hybrid_abi::{self as abi, ItemsMut};
 use hybrid_base::{BlockPos, ChunkPos};
 use hybrid_chunk::chunk::Chunk;
 use hybrid_chunk::slots::{
-    ChunkGenerator, ChunkGeneratorProvider, ChunkStatus, FeatureSteps, Neighbours, ProtoChunk,
-    TerrainChunk, TerrainStep, TerrainSteps, WorldInfo,
+    BuiltInChanges, ChunkGenerator, ChunkGeneratorProvider, ChunkStatus, DensitySource,
+    FeatureFactors, FeatureRule, FeatureSteps, Neighbours, PluginDensity, ProtoChunk, TerrainChunk,
+    TerrainStep, TerrainSteps, WorldInfo,
 };
-use hybrid_chunk::{Biomes, PalettedContainer};
+use hybrid_chunk::{Biomes, PalettedContainer, SectionBlocks};
 use hybrid_data::block::BlockState;
-use hybrid_nbt::{Compound, List, Tag};
+use hybrid_nbt::Tag;
 use hybrid_plugin_host::{
     GeneratorInstance, GeneratorProvider, GeneratorWorld, MissingGeneratorGuard, PluginHost,
+};
+
+mod population;
+
+use population::{
+    TileChanges, append_entities, block_kind, block_pos, existing_tiles, population_block,
+    population_entity, prepare_tiles, prune_tiles,
 };
 
 /// The record of a world for a plugin generator.
@@ -99,7 +107,7 @@ pub fn create_named(
         ));
     };
     log::info!("Plugin {} generates {}", named.plugin(), world.dimension);
-    PluginGenerator::create(instance, world, built_in)
+    PluginGenerator::create(instance, world, &generator_world(world, name, id), built_in)
 }
 
 impl ChunkGeneratorProvider for PluginGeneratorProvider {
@@ -117,7 +125,12 @@ impl ChunkGeneratorProvider for PluginGeneratorProvider {
             self.generator.plugin(),
             world.dimension
         );
-        PluginGenerator::create(instance, world, &*self.fallback)
+        PluginGenerator::create(
+            instance,
+            world,
+            &generator_world(world, "", ""),
+            &*self.fallback,
+        )
     }
 }
 
@@ -149,6 +162,48 @@ const TERRAIN_PLUGIN: [u32; 4] = [
 /// Chunks per populate call: each brings the arrays of its 3×3 area.
 const POPULATE_BATCH: usize = 4;
 
+/// Orders `items` (chunks at `pos`) into runs of at most [`POPULATE_BATCH`] that lie at least
+/// 3 chunks apart, so their 3×3 areas do not overlap, and returns the runs' lengths. A populate
+/// call reads the areas of all its targets before it writes any back: a target in the area of
+/// another target of its call would lose its changes to that target's older copy.
+fn arrange_apart<T>(items: &mut [T], pos: impl Fn(&T) -> ChunkPos) -> Vec<usize> {
+    let apart = |a: ChunkPos, b: ChunkPos| (a.x - b.x).abs().max((a.z - b.z).abs()) >= 3;
+    let mut sizes = Vec::new();
+    let mut start = 0;
+    while start < items.len() {
+        let mut end = start + 1;
+        for i in start + 1..items.len() {
+            if end - start == POPULATE_BATCH {
+                break;
+            }
+            let (run, after) = items.split_at(i);
+            let Some(candidate) = after.first().map(&pos) else {
+                break;
+            };
+            if run
+                .get(start..end)
+                .is_some_and(|run| run.iter().all(|t| apart(pos(t), candidate)))
+            {
+                items.swap(end, i);
+                end += 1;
+            }
+        }
+        sizes.push(end - start);
+        start = end;
+    }
+    sizes
+}
+
+/// `items` cut into consecutive runs of the lengths `sizes` (shorter where `items` ends).
+fn runs_mut<'a, T>(mut items: &'a mut [T], sizes: &[usize]) -> Vec<&'a mut [T]> {
+    let mut run = |size: usize| {
+        items
+            .split_off_mut(..size.min(items.len()))
+            .unwrap_or_default()
+    };
+    sizes.iter().map(|&size| run(size)).collect()
+}
+
 /// The built-in parts of the features step for the built-in steps `built_in`, `None` without
 /// any. Structures' pieces are placed with the decorations only, as Bukkit's
 /// `addVanillaDecorations` places them: a generator with structures but no decorations (the
@@ -163,7 +218,7 @@ fn feature_steps(built_in: u32) -> Option<FeatureSteps> {
 
 /// The generator of one world, created by a plugin.
 struct PluginGenerator {
-    inner: GeneratorInstance,
+    inner: Arc<GeneratorInstance>,
     world: WorldInfo,
     /// The world's built-in generator, for the built-in parts.
     built_in: Option<Arc<dyn ChunkGenerator>>,
@@ -180,14 +235,15 @@ impl std::fmt::Debug for PluginGenerator {
 
 impl PluginGenerator {
     /// The adapter of a created instance; creates the world's built-in generator when the
-    /// instance has built-in parts.
+    /// instance has built-in parts, with the plugin's density functions.
     fn create(
         inner: GeneratorInstance,
         world: &WorldInfo,
+        generator_world: &GeneratorWorld<'_>,
         built_in: &dyn ChunkGeneratorProvider,
     ) -> Result<Arc<dyn ChunkGenerator>, String> {
         let mut generator = PluginGenerator {
-            inner,
+            inner: Arc::new(inner),
             world: world.clone(),
             built_in: None,
         };
@@ -198,7 +254,61 @@ impl PluginGenerator {
                 generator.inner.plugin(),
                 world.dimension,
             );
-            generator.built_in = Some(built_in.create(world)?);
+            let densities: Vec<PluginDensity> = generator
+                .inner
+                .densities(generator_world)?
+                .into_iter()
+                .map(|density| {
+                    log::info!(
+                        "{}: plugin density function {} replaces {}",
+                        world.dimension,
+                        density.function(),
+                        density.target()
+                    );
+                    let (min, max) = density.bounds();
+                    PluginDensity {
+                        target: density.target().to_owned(),
+                        function: density.function().to_owned(),
+                        min,
+                        max,
+                        axes: u8::try_from(density.axes()).unwrap_or(0b111),
+                        source: Arc::new(DensityFromPlugin(density)),
+                    }
+                })
+                .collect();
+            let features: Vec<FeatureRule> = generator
+                .inner
+                .feature_rules()?
+                .into_iter()
+                .map(|(feature, scale, factor)| {
+                    match factor {
+                        Some(i) => log::info!(
+                            "{}: features {feature} placed {scale}× per-chunk factor {i}",
+                            world.dimension
+                        ),
+                        None => {
+                            log::info!("{}: features {feature} placed {scale}×", world.dimension);
+                        }
+                    }
+                    FeatureRule {
+                        feature,
+                        scale,
+                        factor,
+                    }
+                })
+                .collect();
+            let feature_factors = (generator.inner.has_feature_factors()
+                && features.iter().any(|rule| rule.factor.is_some()))
+            .then(|| {
+                Arc::new(FeatureFactorsFromPlugin(Arc::clone(&generator.inner)))
+                    as Arc<dyn FeatureFactors>
+            });
+            let changes = BuiltInChanges {
+                densities,
+                features,
+                feature_factors,
+            };
+            generator.built_in = Some(built_in.create_with(world, &changes)?);
         }
         let generator = Arc::new(generator);
         generator.share_biomes();
@@ -259,13 +369,19 @@ impl PluginGenerator {
         }
     }
 
-    /// Calls the plugin's `run_step` on `records`; `false` when it fails or failed before.
-    fn run(&self, step: u32, records: &[GenChunk]) -> bool {
-        self.inner.run(step, records)
+    /// Calls the plugin's `run_step` on `records`, adding the positions it marks for
+    /// post-processing to `marks` (with the index of their record); `false` when it fails or
+    /// failed before.
+    fn run(&self, step: u32, records: &[GenChunk], marks: &mut Vec<(usize, BlockPos)>) -> bool {
+        self.inner.run(
+            step,
+            records,
+            Some(&mut |index, pos| marks.push((index, block_pos(pos)))),
+        )
     }
 
     /// The plugin's terrain without built-in terrain parts: each of `steps` in order, on blocks
-    /// pre-filled with air; blocks and biomes are written back.
+    /// pre-filled with air; blocks, biomes and marks are written back.
     fn terrain(&self, targets: &mut [ProtoChunk], steps: &[u32]) {
         let area = Area::new(0, &self.world);
         let air = u32::from(self.world.air);
@@ -282,8 +398,9 @@ impl PluginGenerator {
             .zip(blocks.iter_mut().zip(biomes.iter_mut()))
             .map(|(t, (b, q))| area.record(t.pos, Some(b), q))
             .collect();
+        let mut marks = Vec::new();
         for &step in steps {
-            if !self.run(step, &records) {
+            if !self.run(step, &records, &mut marks) {
                 return;
             }
         }
@@ -299,6 +416,11 @@ impl PluginGenerator {
                 self.world.biomes.len(),
             );
         }
+        for (index, pos) in marks {
+            if let Some(t) = targets.get_mut(index) {
+                t.post_processing.push(pos);
+            }
+        }
     }
 
     /// The plugin's parts `steps` of one chunk inside the built-in terrain step: its blocks are
@@ -310,12 +432,16 @@ impl PluginGenerator {
         chunk.read_blocks(&mut blocks);
         chunk.read_biomes(&mut biomes);
         let records = [area.record(chunk.pos(), Some(&mut blocks), &mut biomes)];
+        let mut marks = Vec::new();
         for &step in steps {
-            if !self.run(step, &records) {
+            if !self.run(step, &records, &mut marks) {
                 return;
             }
         }
         chunk.write_blocks(&blocks);
+        for (_, pos) in marks {
+            chunk.mark_post_processing(pos);
+        }
     }
 
     /// The plugin's biomes: records with the chunks' noise biomes and no blocks.
@@ -334,7 +460,7 @@ impl PluginGenerator {
             .zip(biomes.iter_mut())
             .map(|(t, q)| area.record(t.pos, None, q))
             .collect();
-        if !self.run(gen_step::BIOMES, &records) {
+        if !self.inner.run(gen_step::BIOMES, &records, None) {
             return;
         }
         drop(records);
@@ -345,11 +471,61 @@ impl PluginGenerator {
 
     /// The plugin's populators on the 3×3 area of each target, a few targets per call; the
     /// chunks of the area that changed take the changes (nothing outside the area is kept).
+    /// The targets of one call lie apart ([`arrange_apart`]), so no target's changes are written
+    /// over by the area another target of its call read before; the order of `targets` stays.
     fn populate(&self, targets: &mut [ProtoChunk], neighbours: &mut Neighbours<'_>) {
+        let order: Vec<ChunkPos> = targets.iter().map(|t| t.pos).collect();
+        let sizes = arrange_apart(targets, |t| t.pos);
+        let structures: Vec<Vec<abi::BlockBox>> = targets
+            .iter()
+            .map(|t| self.structure_boxes(t.pos, targets, neighbours))
+            .collect();
+        self.populate_groups(targets, &sizes, &structures, neighbours);
+        targets.sort_by_key(|t| order.iter().position(|&p| p == t.pos));
+    }
+
+    /// The boxes of the structure pieces that reach the populate area of `center`, when the
+    /// built-in features step places structures.
+    fn structure_boxes(
+        &self,
+        center: ChunkPos,
+        targets: &[ProtoChunk],
+        neighbours: &Neighbours<'_>,
+    ) -> Vec<abi::BlockBox> {
+        let mut pieces = Vec::new();
+        if feature_steps(self.built_in_steps()).is_some_and(|s| s.structures)
+            && let Some(built_in) = &self.built_in
+        {
+            built_in.structure_pieces(center, 1, targets, neighbours, &mut pieces);
+        }
+        let corner = |p: BlockPos| abi::BlockPos {
+            x: p.x,
+            y: p.y,
+            z: p.z,
+        };
+        pieces
+            .into_iter()
+            .map(|(min, max)| abi::BlockBox {
+                min: corner(min),
+                max: corner(max),
+            })
+            .collect()
+    }
+
+    /// [`Self::populate`] on the runs of `targets` of the lengths `sizes`, one call each;
+    /// `structures` holds the structure boxes of each target.
+    fn populate_groups(
+        &self,
+        targets: &mut [ProtoChunk],
+        sizes: &[usize],
+        structures: &[Vec<abi::BlockBox>],
+        neighbours: &mut Neighbours<'_>,
+    ) {
         let area = Area::new(1, &self.world);
         let air = u32::from(self.world.air);
         let count = self.world.biomes.len();
-        for group in targets.chunks_mut(POPULATE_BATCH) {
+        let mut structures = structures.iter();
+        for group in runs_mut(targets, sizes) {
             let mut blocks: Vec<Vec<u32>> = Vec::with_capacity(group.len());
             let mut biomes: Vec<Vec<u32>> = Vec::with_capacity(group.len());
             let mut existing = Vec::new();
@@ -375,33 +551,42 @@ impl PluginGenerator {
             let records: Vec<GenChunk> = group
                 .iter()
                 .zip(blocks.iter_mut().zip(biomes.iter_mut()))
-                .map(|(t, (b, q))| area.record(t.pos, Some(b), q))
+                .zip(structures.by_ref())
+                .map(|((t, (b, q)), boxes)| GenChunk {
+                    structures: abi::Items::new(boxes),
+                    ..area.record(t.pos, Some(b), q)
+                })
                 .collect();
             let mut entities = std::collections::BTreeMap::<ChunkPos, Vec<Tag>>::new();
             let mut tiles = std::collections::BTreeMap::<ChunkPos, TileChanges>::new();
-            if !self.inner.populate(&records, &existing, |bytes| {
-                let Some(mut data) = std::str::from_utf8(bytes)
-                    .ok()
-                    .and_then(|s| hybrid_nbt::snbt::parse_compound(s).ok())
-                else {
-                    return false;
-                };
-                if self.inner.population_blocks() && data.get("id").is_none() {
-                    let Some((at, kind, tile)) = population_block(&mut data, &records) else {
+            let mut marks = Vec::new();
+            let mut mark = |_, pos| marks.push(block_pos(pos));
+            if !self
+                .inner
+                .populate(&records, &existing, &mut mark, |bytes| {
+                    let Some(mut data) = std::str::from_utf8(bytes)
+                        .ok()
+                        .and_then(|s| hybrid_nbt::snbt::parse_compound(s).ok())
+                    else {
                         return false;
                     };
-                    tiles
-                        .entry(at.chunk())
-                        .or_default()
-                        .insert(at, (kind, tile));
-                    return true;
-                }
-                let Some((pos, entity)) = population_entity(data, &records) else {
-                    return false;
-                };
-                entities.entry(pos).or_default().push(Tag::Compound(entity));
-                true
-            }) {
+                    if self.inner.population_blocks() && data.get("id").is_none() {
+                        let Some((at, kind, tile)) = population_block(&mut data, &records) else {
+                            return false;
+                        };
+                        tiles
+                            .entry(at.chunk())
+                            .or_default()
+                            .insert(at, (kind, tile));
+                        return true;
+                    }
+                    let Some((pos, entity)) = population_entity(data, &records) else {
+                        return false;
+                    };
+                    entities.entry(pos).or_default().push(Tag::Compound(entity));
+                    true
+                })
+            {
                 return;
             }
             drop(records);
@@ -460,6 +645,17 @@ impl PluginGenerator {
                     .retain(|old| !added.contains_key(&old.pos));
                 chunk.block_entities.extend(added.into_values());
             }
+            // Finished neighbours take no marks, as Vanilla's `ImposterProtoChunk`.
+            for pos in marks {
+                if let Some(chunk) = group
+                    .iter_mut()
+                    .find(|t| t.pos == pos.chunk())
+                    .or_else(|| neighbours.get_mut(pos.chunk()))
+                    && chunk.status < ChunkStatus::Full
+                {
+                    chunk.post_processing.push(pos);
+                }
+            }
         }
     }
 
@@ -502,206 +698,6 @@ impl PluginGenerator {
             }
         });
     }
-}
-
-/// Only positions in the batch's writable area can receive generation entities.
-fn population_entity(entity: Compound, records: &[GenChunk]) -> Option<(ChunkPos, Compound)> {
-    entity.get("id")?.as_str()?;
-    let at = hybrid_game::mob::nbt_vec3(entity.get("Pos"))?;
-    if !at.x.is_finite() || !at.y.is_finite() || !at.z.is_finite() {
-        return None;
-    }
-    let pos = hybrid_base::BlockPos::containing(at.x, at.y, at.z).chunk();
-    records
-        .iter()
-        .any(|r| {
-            pos.x.abs_diff(r.x) <= r.radius
-                && pos.z.abs_diff(r.z) <= r.radius
-                && (f64::from(r.min_y)..f64::from(r.min_y) + f64::from(r.height)).contains(&at.y)
-        })
-        .then_some((pos, entity))
-}
-
-fn population_block(
-    record: &mut Compound,
-    records: &[GenChunk],
-) -> Option<(BlockPos, u16, Compound)> {
-    let int = |c: &Compound, k: &str| match c.get(k) {
-        Some(Tag::Int(n)) => Some(*n),
-        _ => None,
-    };
-    let (cx, cz) = (int(record, "cx")?, int(record, "cz")?);
-    let r = records.iter().find(|r| r.x == cx && r.z == cz)?;
-    let Tag::Compound(data) = record.remove("block_entity")? else {
-        return None;
-    };
-    let pos = BlockPos::new(int(&data, "x")?, int(&data, "y")?, int(&data, "z")?);
-    let chunk = pos.chunk();
-    if chunk.x.abs_diff(cx) > r.radius
-        || chunk.z.abs_diff(cz) > r.radius
-        || pos.y < r.min_y
-        || pos.y.abs_diff(r.min_y) >= r.height
-    {
-        return None;
-    }
-    let kind = hybrid_data::registry::BLOCK_ENTITY_TYPE.id(data.get("id")?.as_str()?)?;
-    Some((pos, kind, data))
-}
-
-fn block_kind(chunk: &Chunk, at: BlockPos) -> Option<u16> {
-    chunk
-        .block(
-            (at.x & 15).cast_unsigned(),
-            at.y,
-            (at.z & 15).cast_unsigned(),
-        )
-        .map(|state| BlockState(state).block().info().block_entity)
-        .filter(|&kind| kind != u16::MAX)
-}
-
-/// Borrow only from the same proto chunks that supplied the block array. No chunk
-/// is mutated or cloned until the synchronous callback has consumed the records.
-fn existing_tiles(chunk: &ProtoChunk, area: u32, out: &mut Vec<GenBlockEntity>) {
-    for tile in &chunk.block_entities {
-        let pos = tile.pos;
-        if pos.chunk() != chunk.pos || block_kind(&chunk.chunk, pos) != tile.kind {
-            continue;
-        }
-        let Some(kind) = tile
-            .kind
-            .and_then(|k| hybrid_data::registry::BLOCK_ENTITY_TYPE.name(k))
-        else {
-            continue;
-        };
-        out.push(GenBlockEntity {
-            size: abi::size_of::<GenBlockEntity>(),
-            area,
-            pos: abi::BlockPos {
-                x: pos.x,
-                y: pos.y,
-                z: pos.z,
-            },
-            kind: abi::Str::new(kind),
-            nbt: abi::Bytes::new(&tile.nbt),
-        });
-    }
-}
-
-fn prune_tiles(chunk: &mut ProtoChunk) {
-    chunk
-        .block_entities
-        .retain(|tile| tile.kind.is_none() || block_kind(&chunk.chunk, tile.pos) == tile.kind);
-}
-
-type TileChanges = std::collections::BTreeMap<BlockPos, (u16, Compound)>;
-type StoredTiles = std::collections::BTreeMap<BlockPos, hybrid_chunk::slots::BlockEntityData>;
-
-/// A populator sees the block array, not the contents of containers made by features.
-/// Keep unmentioned fields on the current block entity. Loot and explicit items are exclusive.
-fn prepare_tiles(
-    group: &[ProtoChunk],
-    neighbours: &Neighbours<'_>,
-    tiles: std::collections::BTreeMap<ChunkPos, TileChanges>,
-    area: &Area,
-    blocks: &[Vec<u32>],
-) -> Option<Vec<(ChunkPos, StoredTiles)>> {
-    let mut changes = Vec::new();
-    for (pos, mut added) in tiles {
-        let chunk = group
-            .iter()
-            .find(|c| c.pos == pos)
-            .or_else(|| neighbours.get(pos))?;
-        // Check the returned array before altering any chunk, including its stored entities.
-        let (ox, oz, states) = group.iter().zip(blocks).find_map(|(center, states)| {
-            area.chunks(center.pos)
-                .find(|&(_, _, p)| p == pos)
-                .map(|(x, z, _)| (x, z, states))
-        })?;
-        for (at, (kind, data)) in &added {
-            let y = at.y.abs_diff(area.min_y) as usize;
-            let index = area.block_index(
-                ox,
-                oz,
-                y / 16,
-                (at.x & 15).cast_unsigned() as usize,
-                y % 16,
-                (at.z & 15).cast_unsigned() as usize,
-            );
-            let block = BlockState(valid_state(*states.get(index)?)?).block();
-            if block.info().block_entity != *kind
-                || (data.get("Items").is_some()
-                    && data.get("LootTable").and_then(Tag::as_str).is_some())
-            {
-                return None;
-            }
-        }
-        for old in &chunk.block_entities {
-            let Some((kind, patch)) = added.get_mut(&old.pos) else {
-                continue;
-            };
-            if *kind != old.kind? || old.kind != block_kind(&chunk.chunk, old.pos) {
-                continue;
-            }
-            let mut input = &*old.nbt;
-            let mut budget = hybrid_nbt::Budget::network();
-            let Tag::Compound(mut data) =
-                hybrid_nbt::read::read_network(&mut input, &mut budget).ok()??
-            else {
-                return None;
-            };
-            if patch.get("Items").is_some() {
-                data.remove("LootTable");
-                data.remove("LootTableSeed");
-            } else if patch.get("LootTable").and_then(Tag::as_str).is_some() {
-                data.remove("Items");
-            }
-            data.merge(patch);
-            *patch = data;
-        }
-        let mut stored = StoredTiles::new();
-        for (at, (kind, data)) in added {
-            let mut bytes = Vec::new();
-            hybrid_nbt::write::write_network_compound(&data, &mut bytes).ok()?;
-            stored.insert(
-                at,
-                hybrid_chunk::slots::BlockEntityData {
-                    pos: at,
-                    kind: Some(kind),
-                    nbt: bytes.into(),
-                },
-            );
-        }
-        changes.push((pos, stored));
-    }
-    Some(changes)
-}
-
-/// Use the same stored list as terrain features. The world consumes it once on
-/// promotion to a full chunk, including when a partial chunk was saved and reloaded.
-fn append_entities(chunk: &mut ProtoChunk, added: Vec<Tag>) -> Option<()> {
-    let mut tags = match &chunk.extra {
-        Some(bytes) => {
-            let Tag::Compound(tags) = hybrid_nbt::read::read_network(
-                &mut &bytes[..],
-                &mut hybrid_nbt::read::Budget::record(bytes.len()),
-            )
-            .ok()??
-            else {
-                return None;
-            };
-            tags
-        }
-        None => Compound::new(),
-    };
-    match tags.get_mut("entities") {
-        Some(Tag::List(list)) => list.0.extend(added),
-        None => tags.insert("entities", List(added)),
-        Some(_) => return None,
-    }
-    let mut bytes = Vec::new();
-    hybrid_nbt::write::write_network_compound(&tags, &mut bytes).ok()?;
-    chunk.extra = Some(bytes.into());
-    Some(())
 }
 
 impl ChunkGenerator for PluginGenerator {
@@ -783,6 +779,12 @@ impl ChunkGenerator for PluginGenerator {
         true
     }
 
+    fn spawn_origin(&self) -> Option<BlockPos> {
+        self.inner
+            .spawn()
+            .map(|pos| BlockPos::new(pos.x, pos.y, pos.z))
+    }
+
     fn failed(&self) -> bool {
         self.inner.failed()
     }
@@ -790,6 +792,19 @@ impl ChunkGenerator for PluginGenerator {
     fn set_structure_hook(&self, hook: Arc<dyn hybrid_chunk::slots::StructureHook>) {
         if let Some(built_in) = &self.built_in {
             built_in.set_structure_hook(hook);
+        }
+    }
+
+    fn structure_pieces(
+        &self,
+        center: ChunkPos,
+        radius: u32,
+        targets: &[ProtoChunk],
+        neighbours: &Neighbours<'_>,
+        out: &mut Vec<(BlockPos, BlockPos)>,
+    ) {
+        if let Some(built_in) = &self.built_in {
+            built_in.structure_pieces(center, radius, targets, neighbours, out);
         }
     }
 }
@@ -810,6 +825,44 @@ impl hybrid_chunk::slots::CustomBiomes for PluginBiomes {
             Some(generator) => generator.cell_biomes(quarts, out),
             None => out.fill(0),
         }
+    }
+}
+
+/// A plugin density function as the built-in generator samples it.
+#[derive(Debug)]
+struct DensityFromPlugin(hybrid_plugin_host::PluginDensity);
+
+impl DensitySource for DensityFromPlugin {
+    fn sample(&self, min: [i32; 3], step: [i32; 3], count: [i32; 3], out: &mut [f32]) {
+        let count = count.map(|c| u32::try_from(c).unwrap_or(0));
+        let grid = abi::slots::DensityGrid {
+            size: abi::size_of::<abi::slots::DensityGrid>(),
+            min_x: min[0],
+            min_y: min[1],
+            min_z: min[2],
+            step_x: step[0],
+            step_y: step[1],
+            step_z: step[2],
+            count_x: count[0],
+            count_y: count[1],
+            count_z: count[2],
+        };
+        if !self.0.sample(&grid, out) {
+            // The generator failed and its step is dropped: values within the bounds keep
+            // the rest of the step well-defined until then.
+            out.fill(self.0.bounds().0);
+        }
+    }
+}
+
+/// The per-chunk factors of a plugin generator's feature rules.
+#[derive(Debug)]
+struct FeatureFactorsFromPlugin(Arc<GeneratorInstance>);
+
+impl FeatureFactors for FeatureFactorsFromPlugin {
+    fn factors(&self, chunk: ChunkPos, out: &mut [f32]) {
+        // A failed generator drops its step: the factors left in `out` are never used.
+        let _ = self.0.feature_factors(chunk.x, chunk.z, out);
     }
 }
 
@@ -904,6 +957,7 @@ impl Area {
                 ptr: biomes.as_mut_ptr(),
                 len: biomes.len(),
             },
+            structures: abi::Items::EMPTY,
         }
     }
 
@@ -953,6 +1007,32 @@ impl Area {
         chunk.noise_biomes = Some(noise.into());
     }
 
+    /// Visits the contiguous X rows of a section in the wider population buffer.
+    /// Unpack a mixed palette once, and reuse one row for a uniform section.
+    fn block_rows(
+        &self,
+        ox: usize,
+        oz: usize,
+        s: usize,
+        section: SectionBlocks<'_>,
+        mut visit: impl FnMut(usize, [u32; 16]) -> bool,
+    ) -> bool {
+        let start = self.block_index(ox, oz, s, 0, 0, 0);
+        let offset = |row: usize| start + ((row >> 4) * self.w + (row & 15)) * self.w;
+        if let Some(state) = section.single() {
+            let row = [u32::from(state); 16];
+            return (0..256).all(|i| visit(offset(i), row));
+        }
+        let mut states = [0; 4096];
+        section.copy_to(&mut states);
+        states
+            .as_chunks::<16>()
+            .0
+            .iter()
+            .enumerate()
+            .all(|(i, row)| visit(offset(i), row.map(u32::from)))
+    }
+
     /// Copies the chunk at offset `ox`, `oz` into the arrays.
     fn read(
         &self,
@@ -962,17 +1042,14 @@ impl Area {
         blocks: Option<&mut [u32]>,
         biomes: &mut [u32],
     ) {
-        let sections = &chunk.sections()[..chunk.sections().len().min(self.height / 16)];
+        // While the chunk is generated its blocks are dense: the sections hold only the biomes.
+        let sections = &chunk.biome_sections()[..chunk.section_count().min(self.height / 16)];
         if let Some(blocks) = blocks {
-            for (s, section) in sections.iter().enumerate() {
-                for y in 0..16 {
-                    for z in 0..16 {
-                        for x in 0..16 {
-                            blocks[self.block_index(ox, oz, s, x, y, z)] =
-                                u32::from(section.block(x as u32, y as u32, z as u32));
-                        }
-                    }
-                }
+            for s in 0..sections.len() {
+                self.block_rows(ox, oz, s, chunk.section_blocks(s), |start, row| {
+                    blocks[start..start + 16].copy_from_slice(&row);
+                    true
+                });
             }
         }
         for (s, section) in sections.iter().enumerate() {
@@ -1001,19 +1078,17 @@ impl Area {
         biomes: &[u32],
         biome_count: usize,
     ) -> bool {
-        let sections = &chunk.sections()[..chunk.sections().len().min(self.height / 16)];
+        let sections = &chunk.biome_sections()[..chunk.section_count().min(self.height / 16)];
         for (s, section) in sections.iter().enumerate() {
-            for y in 0..16 {
-                for z in 0..16 {
-                    for x in 0..16 {
-                        let state = blocks[self.block_index(ox, oz, s, x, y, z)];
-                        if valid_state(state)
-                            .is_some_and(|id| id != section.block(x as u32, y as u32, z as u32))
-                        {
-                            return true;
-                        }
-                    }
-                }
+            if !self.block_rows(ox, oz, s, chunk.section_blocks(s), |start, row| {
+                let new = &blocks[start..start + 16];
+                new == row
+                    || new
+                        .iter()
+                        .zip(row)
+                        .all(|(&state, old)| state == old || valid_state(state).is_none())
+            }) {
+                return true;
             }
             for y in 0..4 {
                 for z in 0..4 {
@@ -1043,7 +1118,7 @@ impl Area {
         skip: Option<u32>,
         biome_count: usize,
     ) {
-        let count = chunk.sections().len().min(self.height / 16);
+        let count = chunk.section_count().min(self.height / 16);
         for s in 0..count {
             for y in 0..4 {
                 for z in 0..4 {
@@ -1055,8 +1130,8 @@ impl Area {
                         };
                         // A cell sets its 4³ blocks.
                         let (x, y, z) = ((x as u32) << 2, (y as u32) << 2, (z as u32) << 2);
-                        if chunk.sections()[s].biome(x, y, z) != id {
-                            let blocks = chunk.section_mut(s).biomes_mut();
+                        if chunk.biome_sections()[s].biome(x, y, z) != id {
+                            let blocks = chunk.biomes_mut(s);
                             for (dx, dy, dz) in (0..64u32).map(|j| (j & 3, j >> 4, (j >> 2) & 3)) {
                                 blocks.set_at(x | dx, y | dy, z | dz, id);
                             }
@@ -1071,6 +1146,14 @@ impl Area {
         // A section at a time, the heightmaps once: as `set_block` on each block in this order.
         let mut any = false;
         for s in 0..count {
+            if let Some(skip) = skip
+                && self.radius == 0
+                && blocks[s * 4096..(s + 1) * 4096]
+                    .iter()
+                    .all(|&state| state == skip)
+            {
+                continue;
+            }
             any |= chunk.write_section_blocks(s, |entry| {
                 let (x, z, y) = (entry & 15, (entry >> 4) & 15, entry >> 8);
                 let state = blocks[self.block_index(ox, oz, s, x, y, z)];
@@ -1103,6 +1186,80 @@ fn valid_biome(biome: u32, count: usize) -> Option<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hybrid_nbt::Compound;
+
+    #[test]
+    fn populate_calls_take_targets_whose_areas_do_not_overlap() {
+        let mut targets: Vec<ChunkPos> = (0..6)
+            .flat_map(|z| (0..6).map(move |x| ChunkPos::new(x, z)))
+            .collect();
+        let sizes = arrange_apart(&mut targets, |&p| p);
+        assert_eq!(sizes.iter().sum::<usize>(), 36);
+        assert!(sizes.iter().all(|&n| (1..=POPULATE_BATCH).contains(&n)));
+        let runs = runs_mut(&mut targets, &sizes);
+        let lens: Vec<usize> = runs.iter().map(|run| run.len()).collect();
+        assert_eq!(lens, sizes);
+        for run in runs {
+            for (i, a) in run.iter().enumerate() {
+                for b in &run[i + 1..] {
+                    assert!((a.x - b.x).abs().max((a.z - b.z).abs()) >= 3, "{a:?} {b:?}");
+                }
+            }
+        }
+        targets.sort_unstable();
+        targets.dedup();
+        assert_eq!(targets.len(), 36);
+    }
+
+    #[test]
+    fn population_rows_preserve_neighbours_and_ignore_invalid_states() {
+        use hybrid_data::block::ids;
+        hybrid_chunk::facts::install_vanilla(&[], &[], 1);
+        let area = Area {
+            radius: 1,
+            w: 48,
+            min_y: -16,
+            height: 32,
+            default_biome: 0,
+        };
+        let air = ids::AIR.default_state().0;
+        let chest = ids::CHEST.default_state().0;
+        let paletted = Chunk::new(-16, 32, 0, air);
+        // A chunk being generated keeps its blocks dense until it is full.
+        let dense = hybrid_chunk::DensePool::new(1)
+            .from_columns(&vec![air; 256 * 32], 32, |_| true)
+            .expect("dense blocks");
+        let dense = Chunk::from_dense(
+            -1,
+            paletted.biome_sections().to_vec(),
+            dense,
+            hybrid_chunk::ChunkLight::new(2),
+            Default::default(),
+        );
+        for mut chunk in [paletted, dense] {
+            chunk.set_block(15, 2, 7, chest);
+            let mut blocks = vec![u32::MAX; area.blocks_len()];
+            let mut biomes = vec![u32::MAX; area.biomes_len()];
+            area.read(&chunk, 2, 1, Some(&mut blocks), &mut biomes);
+            let at = (18 * 48 + 23) * 48 + 47;
+            assert_eq!(blocks[at], u32::from(chest));
+            assert_eq!(blocks[at + 1], u32::MAX);
+            assert_eq!(blocks[16 * 48 + 32], u32::from(air));
+            assert!(!area.differs(&chunk, 2, 1, &blocks, &biomes, 2));
+            blocks[at] = u32::MAX;
+            assert!(!area.differs(&chunk, 2, 1, &blocks, &biomes, 2));
+            blocks[at - 1] = u32::from(chest);
+            assert!(area.differs(&chunk, 2, 1, &blocks, &biomes, 2));
+            area.write(&mut chunk, 2, 1, Some(&blocks), &biomes, None, 2);
+            assert_eq!(chunk.block(15, 2, 7), Some(chest));
+            assert_eq!(chunk.block(14, 2, 7), Some(chest));
+            assert!(!area.differs(&chunk, 2, 1, &blocks, &biomes, 2));
+            biomes[4 * 12 + 8] = 1;
+            assert!(area.differs(&chunk, 2, 1, &blocks, &biomes, 2));
+            area.write(&mut chunk, 2, 1, Some(&blocks), &biomes, None, 2);
+            assert!(!area.differs(&chunk, 2, 1, &blocks, &biomes, 2));
+        }
+    }
 
     #[test]
     fn population_reads_only_matching_owned_block_entities() {

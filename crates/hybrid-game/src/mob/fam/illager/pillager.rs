@@ -1,6 +1,7 @@
 //! Pillagers: crossbows (`CrossbowAttackMob`, `RangedCrossbowAttackGoal`).
 
 use crate::actions::{CrossbowActions, Game};
+use hybrid_data::names;
 
 use hybrid_base::Vec3;
 use hybrid_base::random::RandomSource;
@@ -57,7 +58,7 @@ pub fn finalize_spawn(
 ) {
     m.equipment.set(
         EquipmentSlot::MainHand,
-        equipment::stack("minecraft:crossbow"),
+        equipment::stack(names::item::CROSSBOW),
     );
     // `enchantSpawnedWeapon`, then the Piercing chance.
     equipment::enchant_spawned(
@@ -90,12 +91,12 @@ fn enchant_piercing(
         return;
     };
     let mut s = m.equipment.get(EquipmentSlot::MainHand).clone();
-    if crate::item::item_id(&s).name() != "minecraft:crossbow" {
+    if crate::item::item_id(&s).name() != names::item::CROSSBOW {
         return;
     }
     data.enchanting.enchant_from_provider(
         &mut s,
-        "minecraft:pillager_spawn_crossbow",
+        names::enchantment_provider::PILLAGER_SPAWN_CROSSBOW,
         special_multiplier,
         &mut m.random,
     );
@@ -107,7 +108,7 @@ fn holds_crossbow(m: &MobData) -> bool {
         .iter()
         .any(|&s| {
             let st = m.equipment.get(s);
-            !st.is_empty() && crate::item::item_id(st).name() == "minecraft:crossbow"
+            !st.is_empty() && crate::item::item_id(st).name() == names::item::CROSSBOW
         })
 }
 

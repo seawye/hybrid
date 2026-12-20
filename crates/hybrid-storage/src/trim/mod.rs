@@ -21,6 +21,7 @@ pub mod run;
 pub mod trash;
 pub mod watch;
 
+use hybrid_data::names;
 use std::path::Path;
 
 use hybrid_nbt::Tag;
@@ -89,7 +90,7 @@ pub fn player_places(level_dir: &Path, dimension: &str) -> Vec<[i32; 3]> {
         let player_dimension = root
             .get("Dimension")
             .and_then(Tag::as_str)
-            .unwrap_or("minecraft:overworld");
+            .unwrap_or(names::dimension::OVERWORLD);
         if player_dimension == dimension
             && let Some(Tag::List(pos)) = root.get("Pos")
             && let [x, y, z] = &pos.0[..]
@@ -113,7 +114,7 @@ pub fn player_places(level_dir: &Path, dimension: &str) -> Vec<[i32; 3]> {
             let d = root
                 .get("SpawnDimension")
                 .and_then(Tag::as_str)
-                .unwrap_or("minecraft:overworld");
+                .unwrap_or(names::dimension::OVERWORLD);
             let int = |v: i64| i32::try_from(v).unwrap_or(0);
             places.push(Some((d.to_owned(), [int(x), int(y), int(z)])));
         }

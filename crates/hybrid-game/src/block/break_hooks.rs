@@ -3,6 +3,7 @@
 //! (water stays) and the `playerWillDestroy` of unstable TNT and piston heads.
 
 use crate::actions::{Game, Spawn};
+use hybrid_data::names;
 
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Vec3};
@@ -80,7 +81,7 @@ pub fn spawn_after_break(
             && !has_enchantment_tag(
                 level.game_data(),
                 tool,
-                "minecraft:prevents_infested_spawns",
+                hybrid_data::tags::enchantment::PREVENTS_INFESTED_SPAWNS.name(),
             )
         {
             spawn_infestation(level, pos);
@@ -132,7 +133,7 @@ pub(crate) fn spawn_after_break_with(
             && !has_enchantment_tag(
                 level.game_data(),
                 tool,
-                "minecraft:prevents_infested_spawns",
+                hybrid_data::tags::enchantment::PREVENTS_INFESTED_SPAWNS.name(),
             )
         {
             spawn_infestation(level, pos);
@@ -181,7 +182,7 @@ pub fn has_enchantment_tag(
     };
     let Some(members) = data
         .registry_tags
-        .get("minecraft:enchantment")
+        .get(names::registry::ENCHANTMENT)
         .and_then(|t| t.get(tag))
     else {
         return false;
@@ -221,7 +222,11 @@ fn spawn_infestation(level: &mut Level, pos: BlockPos) {
 pub fn ice_player_destroy(level: &mut Level, state: BlockState, pos: BlockPos, tool: &ItemStack) {
     let brittle = state.is(ids::BRITTLE_ICE);
     if !(state.is(ids::ICE) || state.is(ids::FROSTED_ICE) || brittle)
-        || has_enchantment_tag(level.game_data(), tool, "minecraft:prevents_ice_melting")
+        || has_enchantment_tag(
+            level.game_data(),
+            tool,
+            hybrid_data::tags::enchantment::PREVENTS_ICE_MELTING.name(),
+        )
     {
         return;
     }

@@ -20,6 +20,13 @@ decl! {
             /// as Bukkit's `Block.setType` removes it first: container contents, a furnace's
             /// experience, a jukebox's record and a lectern's book are not dropped but lost.
             SKIP_BLOCK_ENTITY_DROPS = 1 << 8,
+            /// Since 1.13. A bit for `set` with `UPDATE` (other calls and `NO_PHYSICS` ignore
+            /// it): first loads the neighbour chunks a block physics handler may read, as one
+            /// `chunks.load` each of those not loaded: the chunk beside a position within two
+            /// blocks of a chunk's x or z edge, and the diagonal chunk when the position is on
+            /// both edges. Handlers get the world read-only and cannot load them themselves. A
+            /// chunk that cannot load does not stop the change.
+            LOAD_EDGE_CHUNKS = 1 << 9,
         }
         /// Limits of block boxes.
         pub mod block_limits: u32 {
@@ -232,7 +239,7 @@ interface! {
     /// Blocks on their owner. States are numeric ([`BlockState`]); `parse_state` and
     /// `state_text` convert them from and to text. Block arrays over a [`BlockBox`] are indexed
     /// `((y - min.y) * size_z + (z - min.z)) * size_x + (x - min.x)`.
-    pub interface Blocks = "hybrid.blocks" (1, 12), export hybrid_blocks {
+    pub interface Blocks = "hybrid.blocks" (1, 13), export hybrid_blocks {
         /// The state of a text (`minecraft:stone`, `minecraft:oak_log[axis=x]`).
         fn parse_state(plugin: PluginId, text: Str) -> BlockState [global];
         /// The text of a state, e.g. `minecraft:oak_log[axis=y]`.

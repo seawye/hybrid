@@ -97,6 +97,9 @@ pub struct Brain {
     /// Whether the behaviour being stopped timed out (`Behavior.timedOut` in `stop`).
     pub stop_timed_out: bool,
 }
+
+/// A brain's memories name entities and positions, never stacks.
+impl crate::state::cut::CutState for Brain {}
 pub(crate) mod behavior;
 pub(crate) mod memory;
 pub(crate) mod sensor;

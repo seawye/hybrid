@@ -422,8 +422,19 @@ fn set_powered_and_update(level: &mut Level, pos: BlockPos, state: BlockState, p
 
 /// `CommandBlock.neighborChanged`.
 fn neighbor_changed(level: &mut Level, state: BlockState, pos: BlockPos, _: BlockId, _: bool) {
-    if command_block(level, pos).is_some() {
-        let powered = level.has_neighbor_signal(pos);
+    if let Some(was) = command_block(level, pos).map(|c| c.powered) {
+        let mut powered = level.has_neighbor_signal(pos);
+        // Bukkit's `BlockRedstoneEvent` of a change of the power (0 or 15).
+        if powered != was {
+            let current = |on: bool| if on { 15 } else { 0 };
+            powered = crate::block::hook_events::redstone(
+                level,
+                pos,
+                state,
+                current(was),
+                current(powered),
+            ) > 0;
+        }
         set_powered_and_update(level, pos, state, powered);
     }
 }

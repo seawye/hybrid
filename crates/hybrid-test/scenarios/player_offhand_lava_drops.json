@@ -1,0 +1,27 @@
+{
+  "description": "Quick-moving a shield into the offhand seeds its equip sound from the player's random. Lethal lava damage then throws the chestplate, axe and shield in order, one of each.",
+  "tier": "fast",
+  "profile": "vanilla",
+  "player_rng": true,
+  "player_state": true,
+  "region": [[4, -62, 4], [11, -56, 11]],
+  "ticks": 5,
+  "entities": [
+    {
+      "name": "p",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [7.5, -60.0, 8.5],
+      "rot": [90.0, 0.0],
+      "inventory": [
+        [0, "minecraft:iron_chestplate", 1],
+        [1, "minecraft:wooden_axe", 1],
+        [14, "minecraft:shield", 1]
+      ]
+    }
+  ],
+  "actions": [
+    {"tick": 3, "op": "packet", "entity": "p", "packet": "container_click", "data": "0000000e00010000", "what": "Quick-move the shield from slot 14"},
+    {"tick": 5, "op": "command", "command": "damage p 50 minecraft:lava"}
+  ]
+}

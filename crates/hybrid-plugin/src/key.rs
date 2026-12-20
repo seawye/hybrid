@@ -21,6 +21,11 @@ impl Key {
         raw::data::key(name).map(Key)
     }
 
+    /// The key of a Vanilla name ([`crate::keys`]): `Key::named(keys::block::STONE)`.
+    pub fn named<R>(name: crate::keys::Name<R>) -> Result<Key> {
+        Key::of(name.as_str())
+    }
+
     /// The key of an ABI value.
     pub const fn from_raw(raw: abi::Key) -> Key {
         Key(raw)

@@ -76,7 +76,10 @@ fn offers_generate_from_the_trade_sets_and_round_trip() {
     );
     // NBT.
     let nbt = hybrid_gamedata::trading::nbt::offers_to_nbt(&offers);
-    assert_eq!(hybrid_gamedata::trading::nbt::offers_from_nbt(&nbt), offers);
+    assert_eq!(
+        hybrid_gamedata::trading::nbt::offers_from_nbt(&nbt),
+        offers
+    );
     // Wire.
     let packet = merchant::offers_packet(&mut level, id, 3).expect("packet");
     let mut bytes = Vec::new();
@@ -123,7 +126,7 @@ fn a_trade_pays_uses_the_offer_and_gives_experience() {
     );
     if let Some(m) = level.entities.mob_mut(id) {
         let s = village::state_mut(m);
-        s.merchant.offers = Some(MerchantOffers(vec![offer]));
+        *s.merchant.offers = Some(MerchantOffers(vec![offer]));
         s.merchant.trading_player = Some(id);
     }
     let mut inv = PlayerInventory::default();

@@ -1,4 +1,4 @@
-abi 1.20
+abi 1.21
 const prop::HEALTH: u32 = 1
 const prop::MAX_HEALTH: u32 = 2
 const prop::ABSORPTION: u32 = 3
@@ -359,7 +359,7 @@ struct ActionSpec size=64 align=8
   target: Uuid @16
   pos: BlockPos @32
   data: Str @48
-struct Entities size=408 align=8
+struct Entities size=424 align=8
   location(ctx:Ctx,entity:Uuid)->Location [read(entity)] @8
   kind(ctx:Ctx,entity:Uuid)->Key [read(entity)] @16
   teleport(ctx:Ctx,entity:Uuid,to:In<Location>) [write(entity)] @24
@@ -410,3 +410,5 @@ struct Entities size=408 align=8
   prepared_slot(plugin:PluginId,draft:u64,slot:u32)->ItemStack [global] @384
   set_prepared_slot(plugin:PluginId,draft:u64,slot:u32,stack:ItemStack) [global] @392
   prepared_data(plugin:PluginId,draft:u64)->Str [global] @400
+  in_box_into(ctx:Ctx,world:WorldHandle,area:Aabb,kind:Key,found:ItemsMut<EntityInfo>)->u32 [read(world)] @408
+  all_into(ctx:Ctx,world:WorldHandle,kind:Key,found:ItemsMut<EntityInfo>)->u32 [read(world)] @416

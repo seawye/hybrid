@@ -1,5 +1,6 @@
 //! The phases of [`ServerWorld::tick`], split off to keep it readable; they run in this order.
 
+use hybrid_data::names;
 use hybrid_platform::time::Instant;
 use std::sync::Arc;
 
@@ -14,12 +15,19 @@ impl ServerWorld {
     /// Returns when the tick started.
     #[inline]
     pub(super) fn tick_network_in(&mut self, ctx: &mut TickContext<'_>) -> Instant {
+        let started = self.network_in_ahead(ctx);
+        self.network_in_rest(ctx);
+        started
+    }
+
+    /// [`ServerWorld::tick_network_in`] up to the chat messages and commands of the tick's
+    /// packets, which run before the other packets. Returns when the tick started.
+    fn network_in_ahead(&mut self, ctx: &mut TickContext<'_>) -> Instant {
         debug_assert_eq!(ctx.world, self.id);
         if self.survival.compute.is_none() {
             self.survival.compute = Some(ctx.compute.clone());
         }
         self.level.entities.elsewhere.set_tick(ctx.tick);
-        self.update_warm_spawn();
         self.place_ready_spawns(ctx.global, ctx.frame);
         if self.memory_released && self.level.entities.all_players().next().is_some() {
             // Players are back: the generator is built ahead, off the tick.
@@ -40,14 +48,25 @@ impl ServerWorld {
         if self.level.settings.spawn_protection != protection {
             self.level.settings.spawn_protection = protection;
         }
+        self.moved_from = positions;
+        self.level.set_game_time(ctx.packet_time);
+        self.players
+            .begin_input(&mut self.level, ctx.global, ctx.frame, self.id);
+        started
+    }
+
+    /// The rest of [`ServerWorld::tick_network_in`]: the other packets, then the plugins'
+    /// tasks.
+    fn network_in_rest(&mut self, ctx: &mut TickContext<'_>) {
+        let positions = self.moved_from.take();
         self.handle_player_packets(ctx, false);
         self.players_moved(ctx, positions);
         lap!(self, NetworkIn);
         let frame = Arc::clone(&self.frame);
         crate::plugins::chunks::report_saved(self, &*frame);
+        let plugins = ctx.global.plugin.plugins.clone();
         plugins.run_world_tasks(&mut crate::plugins::PluginWorld(self, &*frame), ctx.tick);
         lap!(self, Plugins);
-        started
     }
 
     /// The plugins' `PLAYERS_MOVED` of the players that moved since `before`.
@@ -153,6 +172,8 @@ impl ServerWorld {
     pub(crate) fn handle_packets_between_ticks(&mut self, ctx: &mut TickContext<'_>) {
         self.handle_player_packets(ctx, false);
         self.apply_player_actions(ctx);
+        // A respawn creates a new player after the movement packets moved existing tickets.
+        self.update_player_tickets(tickets::spectators_generate_chunks(ctx.global));
     }
 
     /// `MinecraftServer.forceGameTimeSynchronization` (every 20 ticks): Vanilla handles the
@@ -172,18 +193,55 @@ impl ServerWorld {
             .time_sync
             .load(std::sync::atomic::Ordering::Relaxed);
         if sync != i64::MIN {
-            let packet = hybrid_protocol::SharedPacket::of(&crate::survival::game_time_sync(sync));
+            let packet =
+                hybrid_protocol::SharedPacket::of(&crate::survival::game_time_sync(sync));
             for (_, player) in self.level.entities.all_players() {
                 player.connection.sink.send_shared(&packet);
             }
         }
     }
 
-    pub(crate) fn shared_input(&mut self, ctx: &mut TickContext<'_>) {
+    /// The players as this tick ends, for the plugin callbacks of the other worlds until the
+    /// next tick ends (only while plugins listen to events).
+    pub(super) fn publish_player_values(&self, ctx: &TickContext<'_>) {
+        if !ctx.global.plugin.plugins.listens() {
+            return;
+        }
+        let Some(generation) = ctx.global.world.dimensions.generation(self.id) else {
+            return;
+        };
+        let entities = &self.level.entities;
+        for (id, player) in entities.all_players() {
+            if let Some(values) =
+                hybrid_plugin_bridge::player_values(entities, id, self.id.0, generation)
+            {
+                player.connection.presence.publish_values(ctx.tick, values);
+            }
+        }
+    }
+
+    /// The world's first part of the joint input phase: the joins and the tick's chat
+    /// messages and commands; what plugins listen to waits for the server
+    /// ([`WorldPlayers::take_joint`](crate::players::WorldPlayers::take_joint)).
+    pub(crate) fn shared_input_ahead(&mut self, ctx: &mut TickContext<'_>) {
         self.phase.start();
-        let started = self.tick_network_in(ctx);
+        self.players.set_joint(true);
+        self.input_started = Some(self.network_in_ahead(ctx));
+        self.players.set_joint(false);
+    }
+
+    /// The world's second part of the joint input phase: the other packets and what they
+    /// leave for the world.
+    pub(crate) fn shared_input_rest(&mut self, ctx: &mut TickContext<'_>) {
+        self.players.set_joint(true);
+        self.network_in_rest(ctx);
         self.tick_actions(ctx);
+        self.players.set_joint(false);
         lap!(self, Players);
+        let started = self
+            .input_started
+            .take()
+            .unwrap_or_else(hybrid_platform::time::now);
         self.input_time = Some(started.elapsed());
     }
 
@@ -301,15 +359,15 @@ impl ServerWorld {
         let level = &mut self.level;
         if ctx.runs_normally {
             let (spawn, _) = effective_spawn(level, self.players.level.spawn);
-            let spawn_point = (self.dimension == "minecraft:overworld")
+            let spawn_point = (self.dimension == names::dimension::OVERWORLD)
                 .then(|| hybrid_base::BlockPos::containing(spawn.x, spawn.y, spawn.z));
-            // `performance.region-threading`: spawning and random ticks run per tile on the
+            // `performance.parallel-chunk-ticks`: spawning and random ticks run per tile on the
             // compute pool; off, or with one phase thread, both keep Vanilla's serial order.
             let compute = ctx.compute;
             let fork = move |n: usize, job: &(dyn Fn(usize) + Sync)| compute.for_each(n, job);
-            let region = &self.rules.region_threading;
-            let tiles = (region.enabled && compute.phase_threads() > 1).then(|| TileRun {
-                size: i32::from(region.tile_size),
+            let parallel = &self.rules.parallel_chunk_ticks;
+            let tiles = (parallel.enabled && compute.phase_threads() > 1).then(|| TileRun {
+                size: i32::from(parallel.tile_size),
                 min_chunks: hybrid_game::level::MIN_CHUNKS,
                 fork: &fork,
                 threads: compute.phase_threads(),
@@ -339,6 +397,10 @@ impl ServerWorld {
     pub(super) fn tick_entity_phase(&mut self, ctx: &mut TickContext<'_>) {
         // `ServerChunkCache.tick` → `ChunkMap.tick`: the tracker pairs before the block events
         // and the entities tick.
+        let plugins = &ctx.global.plugin.plugins;
+        self.level
+            .entities
+            .drain_gone_network_ids(|gone| plugins.forget_viewed_entities(gone));
         self.track_entities(ctx.compute, ctx.global, ctx.frame);
         lap!(self, Tracking);
         if ctx.runs_normally {
@@ -443,11 +505,11 @@ impl ServerWorld {
         );
         // Where the players are, for the projectiles of the other worlds' next tick.
         hybrid_game::presence::publish(&self.level.entities, self.id.0, ctx.tick);
-        crate::plugins::publish_player_snapshots(
-            &ctx.global.plugin,
-            &ctx.global.roster.players,
-            &self.level.entities,
-        );
+        let dimensions = &ctx.global.world.dimensions;
+        if dimensions.players_wanted(self.id) {
+            let players = hybrid_game::presence::positions(&self.level.entities).collect();
+            dimensions.publish_players(self.id, players);
+        }
         self.mobs.tick_player_items(
             &mut self.level,
             &mut self.survival,

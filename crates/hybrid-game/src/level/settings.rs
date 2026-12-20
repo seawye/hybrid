@@ -2,6 +2,7 @@
 //! protection.
 
 use hybrid_base::BlockPos;
+use hybrid_data::names;
 use hybrid_world::entity::EntityId;
 
 pub use crate::state::level::settings::{
@@ -145,6 +146,9 @@ impl Default for LevelSettings {
             hopper_transfer_cooldown: 8,
             hopper_check_cooldown: 1,
             hopper_sleep: true,
+            report_partial_pickups: false,
+            invulnerable_heal_exhaustion: true,
+            dismount_releases_sneak: false,
             xp_merge_radius: 0.5,
             dragon_arena_in_background: false,
             peaceful: false,
@@ -163,7 +167,7 @@ impl Default for LevelSettings {
             bed_rule: crate::block::bed::BedRule::can_sleep_when_dark(),
             straw_bed_rule: crate::block::bed::BedRule::destroy_on_leave(),
             respawn_anchor_works: false,
-            dimension: "minecraft:overworld".to_owned(),
+            dimension: names::dimension::OVERWORLD.to_owned(),
         }
     }
 }

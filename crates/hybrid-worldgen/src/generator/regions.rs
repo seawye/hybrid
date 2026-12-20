@@ -13,6 +13,12 @@ use crate::structure::{PieceContext, ReferencedStarts};
 use crate::template::BoundingBox;
 
 impl TerrainGenerator {
+    /// The parsed features, to apply a plugin's feature rules
+    /// ([`FeatureSet::apply_rules`](crate::feature::FeatureSet::apply_rules)).
+    pub fn features_mut(&mut self) -> &mut crate::feature::FeatureSet {
+        &mut self.features
+    }
+
     /// The `WorldGenRegion` of the features stage over `chunks` (3×3, row-major, `dz` outer),
     /// set up for this dimension.
     pub fn feature_region<'a>(&self, chunks: Vec<&'a mut ProtoChunk>) -> WorldGenRegion<'a> {

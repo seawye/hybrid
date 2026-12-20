@@ -811,36 +811,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
 
 [[package]]
-name = "hybrid"
-version = "0.1.0-beta.34"
-dependencies = [
- "ctrlc",
- "flate2",
- "hybrid-base",
- "hybrid-config",
- "hybrid-data",
- "hybrid-net",
- "hybrid-platform",
- "hybrid-plugin-host",
- "hybrid-protocol",
- "hybrid-server",
- "hybrid-storage",
- "libc",
- "log",
- "microbench",
- "mimalloc",
- "nix 0.32.0",
- "rustyline",
- "serde_json",
- "tikv-jemalloc-sys",
- "tikv-jemallocator",
-]
-
-[[package]]
-name = "hybrid-abi"
-version = "0.1.0-beta.34"
-
-[[package]]
 name = "hybrid-array"
 version = "0.4.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -849,710 +819,6 @@ dependencies = [
  "subtle",
  "typenum",
  "zeroize",
-]
-
-[[package]]
-name = "hybrid-base"
-version = "0.1.0-beta.34"
-dependencies = [
- "arc-swap",
- "bumpalo",
- "hybrid-platform",
- "libm",
- "log",
- "md-5",
- "pxfm",
- "rustc-hash",
-]
-
-[[package]]
-name = "hybrid-bedrock"
-version = "0.1.0-beta.34"
-dependencies = [
- "aes 0.8.4",
- "base64 0.22.1",
- "ctr 0.9.2",
- "flate2",
- "hmac",
- "hybrid-base",
- "hybrid-data",
- "hybrid-nbt",
- "hybrid-net",
- "hybrid-platform",
- "hybrid-protocol",
- "hybrid-server",
- "libdeflater",
- "log",
- "p384",
- "rsa",
- "rustc-hash",
- "serde_json",
- "sha1",
- "sha2",
- "str0m",
- "tokio",
-]
-
-[[package]]
-name = "hybrid-bench-plugin"
-version = "0.1.0-beta.34"
-dependencies = [
- "hybrid-plugin",
-]
-
-[[package]]
-name = "hybrid-block"
-version = "0.1.0-beta.34"
-dependencies = [
- "hybrid-base",
- "hybrid-data",
- "hybrid-datapack",
- "hybrid-nbt",
-]
-
-[[package]]
-name = "hybrid-chunk"
-version = "0.1.0-beta.34"
-dependencies = [
- "hybrid-base",
- "hybrid-data",
- "lz4_flex",
- "microbench",
- "zstd",
-]
-
-[[package]]
-name = "hybrid-command"
-version = "0.1.0-beta.34"
-dependencies = [
- "hybrid-data",
- "hybrid-nbt",
- "hybrid-protocol",
-]
-
-[[package]]
-name = "hybrid-command-exec"
-version = "0.1.0-beta.34"
-dependencies = [
- "hybrid-abi",
- "hybrid-base",
- "hybrid-block",
- "hybrid-chunk",
- "hybrid-command",
- "hybrid-config",
- "hybrid-data",
- "hybrid-datapack",
- "hybrid-game",
- "hybrid-gamedata",
- "hybrid-item",
- "hybrid-nbt",
- "hybrid-net",
- "hybrid-platform",
- "hybrid-plugin-host",
- "hybrid-protocol",
- "hybrid-server-state",
- "hybrid-storage",
- "hybrid-world",
- "hybrid-worldgen",
- "jiff",
- "log",
- "serde_json",
-]
-
-[[package]]
-name = "hybrid-config"
-version = "0.1.0-beta.34"
-dependencies = [
- "hybrid-data",
- "hybrid-platform",
- "log",
- "toml",
- "toml_edit",
-]
-
-[[package]]
-name = "hybrid-conformance"
-version = "0.1.0-beta.34"
-dependencies = [
- "hybrid-abi",
-]
-
-[[package]]
-name = "hybrid-data"
-version = "0.1.0-beta.34"
-dependencies = [
- "hybrid-base",
- "hybrid-datagen",
-]
-
-[[package]]
-name = "hybrid-datafix"
-version = "0.1.0-beta.34"
-dependencies = [
- "hybrid-data",
- "hybrid-nbt",
- "serde_json",
-]
-
-[[package]]
-name = "hybrid-datagen"
-version = "0.1.0-beta.34"
-dependencies = [
- "serde_json",
- "sha1",
- "sha2",
- "toml",
- "zip",
-]
-
-[[package]]
-name = "hybrid-datapack"
-version = "0.1.0-beta.34"
-dependencies = [
- "flate2",
- "hybrid-data",
- "hybrid-platform",
- "log",
- "regex",
- "serde_json",
- "sha1",
- "sha2",
- "zip",
-]
-
-[[package]]
-name = "hybrid-distant"
-version = "0.1.0-beta.34"
-dependencies = [
- "hybrid-nbt",
- "hybrid-plugin",
- "hybrid-protocol",
- "microbench",
- "sha2",
- "zstd",
-]
-
-[[package]]
-name = "hybrid-embed"
-version = "0.1.0-beta.34"
-dependencies = [
- "hybrid-abi",
- "hybrid-net",
- "hybrid-platform",
- "hybrid-protocol",
- "hybrid-server",
- "log",
- "tokio",
-]
-
-[[package]]
-name = "hybrid-example-anticheat"
-version = "0.1.0-beta.34"
-dependencies = [
- "hybrid-plugin",
-]
-
-[[package]]
-name = "hybrid-example-commands"
-version = "0.1.0-beta.34"
-dependencies = [
- "hybrid-plugin",
-]
-
-[[package]]
-name = "hybrid-example-generator"
-version = "0.1.0-beta.34"
-dependencies = [
- "hybrid-plugin",
-]
-
-[[package]]
-name = "hybrid-example-hello"
-version = "0.1.0-beta.34"
-dependencies = [
- "hybrid-plugin",
-]
-
-[[package]]
-name = "hybrid-example-npc"
-version = "0.1.0-beta.34"
-dependencies = [
- "hybrid-plugin",
-]
-
-[[package]]
-name = "hybrid-example-packets"
-version = "0.1.0-beta.34"
-dependencies = [
- "hybrid-plugin",
-]
-
-[[package]]
-name = "hybrid-example-protect"
-version = "0.1.0-beta.34"
-dependencies = [
- "hybrid-plugin",
-]
-
-[[package]]
-name = "hybrid-example-service"
-version = "0.1.0-beta.34"
-dependencies = [
- "hybrid-plugin",
-]
-
-[[package]]
-name = "hybrid-example-shop-menu"
-version = "0.1.0-beta.34"
-dependencies = [
- "hybrid-plugin",
-]
-
-[[package]]
-name = "hybrid-example-world-edit"
-version = "0.1.0-beta.34"
-dependencies = [
- "hybrid-plugin",
-]
-
-[[package]]
-name = "hybrid-game"
-version = "0.1.0-beta.34"
-dependencies = [
- "hybrid-base",
- "hybrid-block",
- "hybrid-chunk",
- "hybrid-config",
- "hybrid-data",
- "hybrid-datapack",
- "hybrid-gamedata",
- "hybrid-item",
- "hybrid-nbt",
- "hybrid-platform",
- "hybrid-protocol",
- "hybrid-world",
- "hybrid-worldgen",
- "log",
- "rsa",
- "serde_json",
- "sha1",
- "sha2",
- "zip",
-]
-
-[[package]]
-name = "hybrid-gamedata"
-version = "0.1.0-beta.34"
-dependencies = [
- "hybrid-base",
- "hybrid-block",
- "hybrid-command",
- "hybrid-config",
- "hybrid-data",
- "hybrid-datapack",
- "hybrid-item",
- "hybrid-nbt",
- "hybrid-platform",
- "hybrid-protocol",
- "hybrid-world",
- "hybrid-worldgen",
- "log",
- "serde_json",
- "zip",
-]
-
-[[package]]
-name = "hybrid-item"
-version = "0.1.0-beta.34"
-dependencies = [
- "hybrid-base",
- "hybrid-data",
- "hybrid-nbt",
- "hybrid-protocol",
-]
-
-[[package]]
-name = "hybrid-light"
-version = "0.1.0-beta.34"
-dependencies = [
- "hybrid-base",
- "hybrid-chunk",
- "hybrid-data",
- "hybrid-nbt",
- "hybrid-storage",
- "hybrid-world",
- "microbench",
- "serde_json",
-]
-
-[[package]]
-name = "hybrid-macros"
-version = "0.1.0-beta.34"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "hybrid-multiversion"
-version = "0.1.0-beta.34"
-dependencies = [
- "hybrid-base",
- "hybrid-data",
- "hybrid-datagen",
- "hybrid-nbt",
- "hybrid-protocol",
- "hybrid-server",
- "log",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "hybrid-nbt"
-version = "0.1.0-beta.34"
-dependencies = [
- "hybrid-base",
- "microbench",
- "serde_json",
-]
-
-[[package]]
-name = "hybrid-net"
-version = "0.1.0-beta.34"
-dependencies = [
- "env_logger",
- "hybrid-data",
- "hybrid-datapack",
- "hybrid-multiversion",
- "hybrid-nbt",
- "hybrid-platform",
- "hybrid-protocol",
- "log",
- "ring",
- "rsa",
- "serde_json",
- "sha1",
- "sha2",
- "tokio",
- "tokio-rustls",
- "webpki-roots",
-]
-
-[[package]]
-name = "hybrid-packet-bench"
-version = "0.1.0-beta.34"
-dependencies = [
- "hybrid-plugin",
-]
-
-[[package]]
-name = "hybrid-platform"
-version = "0.1.0-beta.34"
-dependencies = [
- "getrandom 0.4.3",
- "libc",
- "libloading",
- "log",
- "microbench",
- "nix 0.32.0",
- "rustc-demangle",
- "socket2",
- "tokio",
- "ureq",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "hybrid-plugin"
-version = "1.0.1"
-dependencies = [
- "hybrid-abi",
-]
-
-[[package]]
-name = "hybrid-plugin-bridge"
-version = "0.1.0-beta.34"
-dependencies = [
- "flate2",
- "hybrid-abi",
- "hybrid-base",
- "hybrid-bedrock",
- "hybrid-block",
- "hybrid-chunk",
- "hybrid-command",
- "hybrid-command-exec",
- "hybrid-config",
- "hybrid-data",
- "hybrid-datapack",
- "hybrid-game",
- "hybrid-gamedata",
- "hybrid-item",
- "hybrid-multiversion",
- "hybrid-nbt",
- "hybrid-net",
- "hybrid-platform",
- "hybrid-plugin-host",
- "hybrid-protocol",
- "hybrid-server-state",
- "hybrid-storage",
- "hybrid-voice",
- "hybrid-world",
- "hybrid-worldgen",
- "log",
- "serde_json",
- "sha2",
- "tar",
- "zip",
-]
-
-[[package]]
-name = "hybrid-plugin-host"
-version = "0.1.0-beta.34"
-dependencies = [
- "arc-swap",
- "hybrid-abi",
- "hybrid-nbt",
- "hybrid-platform",
- "log",
- "microbench",
- "rustc-hash",
- "sha2",
- "toml",
- "zip",
-]
-
-[[package]]
-name = "hybrid-protocol"
-version = "0.1.0-beta.34"
-dependencies = [
- "aes 0.8.4",
- "hybrid-base",
- "hybrid-data",
- "hybrid-macros",
- "hybrid-nbt",
- "hybrid-platform",
- "libdeflater",
- "microbench",
- "ring",
- "serde_json",
-]
-
-[[package]]
-name = "hybrid-proxy"
-version = "0.1.0-beta.34"
-dependencies = [
- "ctrlc",
- "env_logger",
- "flate2",
- "hybrid-base",
- "hybrid-bedrock",
- "hybrid-config",
- "hybrid-multiversion",
- "hybrid-net",
- "hybrid-platform",
- "hybrid-protocol",
- "hybrid-server",
- "libc",
- "log",
- "mimalloc",
- "nix 0.32.0",
- "serde_json",
- "tikv-jemallocator",
- "tokio",
- "toml",
- "ureq",
-]
-
-[[package]]
-name = "hybrid-server"
-version = "0.1.0-beta.34"
-dependencies = [
- "flate2",
- "hybrid-abi",
- "hybrid-base",
- "hybrid-bedrock",
- "hybrid-block",
- "hybrid-chunk",
- "hybrid-command",
- "hybrid-command-exec",
- "hybrid-config",
- "hybrid-data",
- "hybrid-datapack",
- "hybrid-game",
- "hybrid-gamedata",
- "hybrid-light",
- "hybrid-multiversion",
- "hybrid-nbt",
- "hybrid-net",
- "hybrid-platform",
- "hybrid-plugin-bridge",
- "hybrid-plugin-host",
- "hybrid-protocol",
- "hybrid-server-state",
- "hybrid-storage",
- "hybrid-world",
- "hybrid-worldgen",
- "jiff",
- "log",
- "lzma-rs",
- "nix 0.32.0",
- "serde_json",
- "sha2",
- "tar",
- "tokio",
- "zip",
-]
-
-[[package]]
-name = "hybrid-server-state"
-version = "0.1.0-beta.34"
-dependencies = [
- "hybrid-base",
- "hybrid-config",
- "hybrid-data",
- "hybrid-datapack",
- "hybrid-game",
- "hybrid-gamedata",
- "hybrid-nbt",
- "hybrid-net",
- "hybrid-platform",
- "hybrid-protocol",
- "hybrid-storage",
- "hybrid-world",
- "hybrid-worldgen",
- "log",
- "serde_json",
-]
-
-[[package]]
-name = "hybrid-storage"
-version = "0.1.0-beta.34"
-dependencies = [
- "flate2",
- "hybrid-base",
- "hybrid-chunk",
- "hybrid-data",
- "hybrid-datafix",
- "hybrid-nbt",
- "hybrid-platform",
- "libdeflater",
- "log",
- "lz4_flex",
- "microbench",
- "serde_json",
- "sha2",
- "toml",
- "twox-hash",
- "zip",
- "zstd",
-]
-
-[[package]]
-name = "hybrid-tablist"
-version = "0.1.0-beta.34"
-dependencies = [
- "hybrid-plugin",
-]
-
-[[package]]
-name = "hybrid-test"
-version = "0.1.0-beta.34"
-dependencies = [
- "hybrid-base",
- "hybrid-block",
- "hybrid-chunk",
- "hybrid-config",
- "hybrid-data",
- "hybrid-datapack",
- "hybrid-game",
- "hybrid-gamedata",
- "hybrid-item",
- "hybrid-light",
- "hybrid-nbt",
- "hybrid-protocol",
- "hybrid-server",
- "hybrid-storage",
- "hybrid-world",
- "hybrid-worldgen",
- "microbench",
- "mimalloc",
- "serde",
- "serde_json",
- "sha1",
- "sha2",
- "tokio",
- "toml",
- "zstd",
-]
-
-[[package]]
-name = "hybrid-trim"
-version = "0.1.0-beta.34"
-dependencies = [
- "hybrid-plugin",
- "serde_json",
-]
-
-[[package]]
-name = "hybrid-voice"
-version = "0.1.0-beta.34"
-dependencies = [
- "hybrid-plugin",
- "ring",
-]
-
-[[package]]
-name = "hybrid-web"
-version = "0.1.0-beta.34"
-dependencies = [
- "hybrid-config",
- "hybrid-platform",
- "hybrid-server",
- "log",
- "serde_json",
-]
-
-[[package]]
-name = "hybrid-world"
-version = "0.1.0-beta.34"
-dependencies = [
- "hybrid-base",
- "hybrid-chunk",
- "hybrid-config",
- "hybrid-data",
- "hybrid-nbt",
- "hybrid-platform",
- "hybrid-storage",
- "log",
- "microbench",
- "rustc-hash",
-]
-
-[[package]]
-name = "hybrid-worldgen"
-version = "0.1.0-beta.34"
-dependencies = [
- "bytemuck",
- "hybrid-base",
- "hybrid-block",
- "hybrid-chunk",
- "hybrid-data",
- "hybrid-datafix",
- "hybrid-datapack",
- "hybrid-nbt",
- "hybrid-platform",
- "hybrid-protocol",
- "hybrid-storage",
- "hybrid-world",
- "libdeflater",
- "log",
- "microbench",
- "rustc-hash",
- "serde_json",
- "twox-hash",
- "wide",
 ]
 
 [[package]]
@@ -1722,12 +988,12 @@ dependencies = [
 
 [[package]]
 name = "loadbot"
-version = "0.1.0-beta.34"
+version = "0.1.0-beta.35"
 dependencies = [
  "flate2",
+ "serde_json",
  "hybrid-data",
  "hybrid-protocol",
- "serde_json",
  "tokio",
 ]
 
@@ -1780,7 +1046,7 @@ dependencies = [
 
 [[package]]
 name = "microbench"
-version = "0.1.0-beta.34"
+version = "0.1.0-beta.35"
 
 [[package]]
 name = "mimalloc"
@@ -2440,6 +1706,722 @@ dependencies = [
 ]
 
 [[package]]
+name = "hybrid"
+version = "0.1.0-beta.35"
+dependencies = [
+ "ctrlc",
+ "flate2",
+ "libc",
+ "log",
+ "microbench",
+ "mimalloc",
+ "nix 0.32.0",
+ "rustyline",
+ "serde_json",
+ "hybrid-base",
+ "hybrid-config",
+ "hybrid-data",
+ "hybrid-net",
+ "hybrid-platform",
+ "hybrid-plugin-host",
+ "hybrid-protocol",
+ "hybrid-server",
+ "hybrid-storage",
+ "tikv-jemalloc-sys",
+ "tikv-jemallocator",
+]
+
+[[package]]
+name = "hybrid-abi"
+version = "0.1.0-beta.35"
+
+[[package]]
+name = "hybrid-base"
+version = "0.1.0-beta.35"
+dependencies = [
+ "arc-swap",
+ "bumpalo",
+ "libm",
+ "log",
+ "md-5",
+ "pxfm",
+ "rustc-hash",
+ "hybrid-platform",
+]
+
+[[package]]
+name = "hybrid-bedrock"
+version = "0.1.0-beta.35"
+dependencies = [
+ "aes 0.8.4",
+ "base64 0.22.1",
+ "ctr 0.9.2",
+ "flate2",
+ "hmac",
+ "libdeflater",
+ "log",
+ "lz4_flex",
+ "p384",
+ "rsa",
+ "rustc-hash",
+ "serde_json",
+ "sha1",
+ "sha2",
+ "hybrid-base",
+ "hybrid-data",
+ "hybrid-item",
+ "hybrid-nbt",
+ "hybrid-net",
+ "hybrid-platform",
+ "hybrid-protocol",
+ "hybrid-server",
+ "str0m",
+ "tokio",
+]
+
+[[package]]
+name = "hybrid-bench-plugin"
+version = "0.1.0-beta.35"
+dependencies = [
+ "hybrid-plugin",
+]
+
+[[package]]
+name = "hybrid-block"
+version = "0.1.0-beta.35"
+dependencies = [
+ "hybrid-base",
+ "hybrid-data",
+ "hybrid-datapack",
+ "hybrid-nbt",
+]
+
+[[package]]
+name = "hybrid-chunk"
+version = "0.1.0-beta.35"
+dependencies = [
+ "lz4_flex",
+ "microbench",
+ "hybrid-base",
+ "hybrid-data",
+ "zstd",
+]
+
+[[package]]
+name = "hybrid-command"
+version = "0.1.0-beta.35"
+dependencies = [
+ "hybrid-data",
+ "hybrid-nbt",
+ "hybrid-protocol",
+]
+
+[[package]]
+name = "hybrid-command-exec"
+version = "0.1.0-beta.35"
+dependencies = [
+ "log",
+ "serde_json",
+ "hybrid-abi",
+ "hybrid-base",
+ "hybrid-block",
+ "hybrid-chunk",
+ "hybrid-command",
+ "hybrid-config",
+ "hybrid-data",
+ "hybrid-datapack",
+ "hybrid-game",
+ "hybrid-gamedata",
+ "hybrid-item",
+ "hybrid-nbt",
+ "hybrid-net",
+ "hybrid-platform",
+ "hybrid-plugin-host",
+ "hybrid-protocol",
+ "hybrid-server-state",
+ "hybrid-storage",
+ "hybrid-world",
+ "hybrid-worldgen",
+]
+
+[[package]]
+name = "hybrid-config"
+version = "0.1.0-beta.35"
+dependencies = [
+ "log",
+ "hybrid-data",
+ "hybrid-platform",
+ "toml",
+ "toml_edit",
+]
+
+[[package]]
+name = "hybrid-conformance"
+version = "0.1.0-beta.35"
+dependencies = [
+ "hybrid-abi",
+]
+
+[[package]]
+name = "hybrid-data"
+version = "0.1.0-beta.35"
+dependencies = [
+ "hybrid-base",
+ "hybrid-datagen",
+]
+
+[[package]]
+name = "hybrid-datafix"
+version = "0.1.0-beta.35"
+dependencies = [
+ "serde_json",
+ "hybrid-data",
+ "hybrid-nbt",
+]
+
+[[package]]
+name = "hybrid-datagen"
+version = "0.1.0-beta.35"
+dependencies = [
+ "serde_json",
+ "sha1",
+ "sha2",
+ "toml",
+ "zip",
+]
+
+[[package]]
+name = "hybrid-datapack"
+version = "0.1.0-beta.35"
+dependencies = [
+ "flate2",
+ "log",
+ "regex",
+ "serde_json",
+ "sha1",
+ "sha2",
+ "hybrid-data",
+ "hybrid-platform",
+ "zip",
+]
+
+[[package]]
+name = "hybrid-embed"
+version = "0.1.0-beta.35"
+dependencies = [
+ "log",
+ "hybrid-abi",
+ "hybrid-net",
+ "hybrid-platform",
+ "hybrid-protocol",
+ "hybrid-server",
+ "tokio",
+]
+
+[[package]]
+name = "hybrid-example-anticheat"
+version = "0.1.0-beta.35"
+dependencies = [
+ "hybrid-plugin",
+]
+
+[[package]]
+name = "hybrid-example-commands"
+version = "0.1.0-beta.35"
+dependencies = [
+ "hybrid-plugin",
+]
+
+[[package]]
+name = "hybrid-example-generator"
+version = "0.1.0-beta.35"
+dependencies = [
+ "hybrid-plugin",
+]
+
+[[package]]
+name = "hybrid-example-hello"
+version = "0.1.0-beta.35"
+dependencies = [
+ "hybrid-plugin",
+]
+
+[[package]]
+name = "hybrid-example-npc"
+version = "0.1.0-beta.35"
+dependencies = [
+ "hybrid-plugin",
+]
+
+[[package]]
+name = "hybrid-example-packets"
+version = "0.1.0-beta.35"
+dependencies = [
+ "hybrid-plugin",
+]
+
+[[package]]
+name = "hybrid-example-protect"
+version = "0.1.0-beta.35"
+dependencies = [
+ "hybrid-plugin",
+]
+
+[[package]]
+name = "hybrid-example-service"
+version = "0.1.0-beta.35"
+dependencies = [
+ "hybrid-plugin",
+]
+
+[[package]]
+name = "hybrid-example-shop-menu"
+version = "0.1.0-beta.35"
+dependencies = [
+ "hybrid-plugin",
+]
+
+[[package]]
+name = "hybrid-example-world-edit"
+version = "0.1.0-beta.35"
+dependencies = [
+ "hybrid-plugin",
+]
+
+[[package]]
+name = "hybrid-game"
+version = "0.1.0-beta.35"
+dependencies = [
+ "log",
+ "rsa",
+ "serde_json",
+ "sha1",
+ "sha2",
+ "hybrid-base",
+ "hybrid-block",
+ "hybrid-chunk",
+ "hybrid-config",
+ "hybrid-data",
+ "hybrid-datafix",
+ "hybrid-datapack",
+ "hybrid-gamedata",
+ "hybrid-item",
+ "hybrid-macros",
+ "hybrid-nbt",
+ "hybrid-platform",
+ "hybrid-protocol",
+ "hybrid-world",
+ "hybrid-worldgen",
+ "zip",
+]
+
+[[package]]
+name = "hybrid-gamedata"
+version = "0.1.0-beta.35"
+dependencies = [
+ "log",
+ "serde_json",
+ "hybrid-base",
+ "hybrid-block",
+ "hybrid-command",
+ "hybrid-config",
+ "hybrid-data",
+ "hybrid-datapack",
+ "hybrid-item",
+ "hybrid-nbt",
+ "hybrid-platform",
+ "hybrid-protocol",
+ "hybrid-world",
+ "hybrid-worldgen",
+ "zip",
+]
+
+[[package]]
+name = "hybrid-input-bench"
+version = "0.1.0-beta.35"
+dependencies = [
+ "hybrid-plugin",
+]
+
+[[package]]
+name = "hybrid-item"
+version = "0.1.0-beta.35"
+dependencies = [
+ "hybrid-base",
+ "hybrid-data",
+ "hybrid-nbt",
+ "hybrid-protocol",
+]
+
+[[package]]
+name = "hybrid-keys"
+version = "1.0.0"
+
+[[package]]
+name = "hybrid-light"
+version = "0.1.0-beta.35"
+dependencies = [
+ "microbench",
+ "serde_json",
+ "hybrid-base",
+ "hybrid-chunk",
+ "hybrid-data",
+ "hybrid-nbt",
+ "hybrid-storage",
+ "hybrid-world",
+]
+
+[[package]]
+name = "hybrid-macros"
+version = "0.1.0-beta.35"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "hybrid-multiversion"
+version = "0.1.0-beta.35"
+dependencies = [
+ "log",
+ "serde_json",
+ "hybrid-base",
+ "hybrid-data",
+ "hybrid-datagen",
+ "hybrid-game",
+ "hybrid-nbt",
+ "hybrid-protocol",
+ "hybrid-server",
+ "tokio",
+]
+
+[[package]]
+name = "hybrid-nbt"
+version = "0.1.0-beta.35"
+dependencies = [
+ "microbench",
+ "serde_json",
+ "hybrid-base",
+]
+
+[[package]]
+name = "hybrid-net"
+version = "0.1.0-beta.35"
+dependencies = [
+ "env_logger",
+ "log",
+ "ring",
+ "rsa",
+ "serde_json",
+ "sha1",
+ "sha2",
+ "hybrid-data",
+ "hybrid-datapack",
+ "hybrid-multiversion",
+ "hybrid-nbt",
+ "hybrid-platform",
+ "hybrid-protocol",
+ "tokio",
+ "tokio-rustls",
+ "webpki-roots",
+]
+
+[[package]]
+name = "hybrid-packet-bench"
+version = "0.1.0-beta.35"
+dependencies = [
+ "hybrid-plugin",
+]
+
+[[package]]
+name = "hybrid-platform"
+version = "0.1.0-beta.35"
+dependencies = [
+ "getrandom 0.4.3",
+ "jiff",
+ "libc",
+ "libloading",
+ "log",
+ "microbench",
+ "nix 0.32.0",
+ "rustc-demangle",
+ "socket2",
+ "tokio",
+ "ureq",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "hybrid-plugin"
+version = "1.0.1"
+dependencies = [
+ "hybrid-abi",
+ "hybrid-keys",
+]
+
+[[package]]
+name = "hybrid-plugin-bridge"
+version = "0.1.0-beta.35"
+dependencies = [
+ "flate2",
+ "log",
+ "serde_json",
+ "sha2",
+ "hybrid-abi",
+ "hybrid-base",
+ "hybrid-bedrock",
+ "hybrid-block",
+ "hybrid-chunk",
+ "hybrid-command",
+ "hybrid-command-exec",
+ "hybrid-config",
+ "hybrid-data",
+ "hybrid-datapack",
+ "hybrid-game",
+ "hybrid-gamedata",
+ "hybrid-item",
+ "hybrid-multiversion",
+ "hybrid-nbt",
+ "hybrid-net",
+ "hybrid-platform",
+ "hybrid-plugin-host",
+ "hybrid-protocol",
+ "hybrid-server-state",
+ "hybrid-storage",
+ "hybrid-world",
+ "hybrid-worldgen",
+ "tar",
+ "zip",
+]
+
+[[package]]
+name = "hybrid-plugin-host"
+version = "0.1.0-beta.35"
+dependencies = [
+ "arc-swap",
+ "log",
+ "microbench",
+ "rustc-hash",
+ "sha2",
+ "hybrid-abi",
+ "hybrid-nbt",
+ "hybrid-platform",
+ "toml",
+ "zip",
+]
+
+[[package]]
+name = "hybrid-protocol"
+version = "0.1.0-beta.35"
+dependencies = [
+ "aes 0.8.4",
+ "libdeflater",
+ "microbench",
+ "ring",
+ "serde_json",
+ "hybrid-base",
+ "hybrid-data",
+ "hybrid-macros",
+ "hybrid-nbt",
+ "hybrid-platform",
+]
+
+[[package]]
+name = "hybrid-proxy"
+version = "0.1.0-beta.35"
+dependencies = [
+ "ctrlc",
+ "env_logger",
+ "flate2",
+ "libc",
+ "log",
+ "mimalloc",
+ "nix 0.32.0",
+ "serde_json",
+ "hybrid-base",
+ "hybrid-bedrock",
+ "hybrid-config",
+ "hybrid-multiversion",
+ "hybrid-net",
+ "hybrid-platform",
+ "hybrid-protocol",
+ "hybrid-server",
+ "tikv-jemallocator",
+ "tokio",
+ "toml",
+ "ureq",
+]
+
+[[package]]
+name = "hybrid-server"
+version = "0.1.0-beta.35"
+dependencies = [
+ "flate2",
+ "jiff",
+ "log",
+ "lzma-rs",
+ "nix 0.32.0",
+ "serde_json",
+ "sha2",
+ "hybrid-abi",
+ "hybrid-base",
+ "hybrid-bedrock",
+ "hybrid-block",
+ "hybrid-chunk",
+ "hybrid-command",
+ "hybrid-command-exec",
+ "hybrid-config",
+ "hybrid-data",
+ "hybrid-datapack",
+ "hybrid-game",
+ "hybrid-gamedata",
+ "hybrid-light",
+ "hybrid-multiversion",
+ "hybrid-nbt",
+ "hybrid-net",
+ "hybrid-platform",
+ "hybrid-plugin-bridge",
+ "hybrid-plugin-host",
+ "hybrid-protocol",
+ "hybrid-server-state",
+ "hybrid-storage",
+ "hybrid-world",
+ "hybrid-worldgen",
+ "tar",
+ "tokio",
+ "zip",
+]
+
+[[package]]
+name = "hybrid-server-state"
+version = "0.1.0-beta.35"
+dependencies = [
+ "log",
+ "serde_json",
+ "hybrid-base",
+ "hybrid-config",
+ "hybrid-data",
+ "hybrid-datapack",
+ "hybrid-game",
+ "hybrid-gamedata",
+ "hybrid-nbt",
+ "hybrid-net",
+ "hybrid-platform",
+ "hybrid-protocol",
+ "hybrid-storage",
+ "hybrid-world",
+ "hybrid-worldgen",
+]
+
+[[package]]
+name = "hybrid-storage"
+version = "0.1.0-beta.35"
+dependencies = [
+ "flate2",
+ "libdeflater",
+ "log",
+ "lz4_flex",
+ "microbench",
+ "serde_json",
+ "sha2",
+ "hybrid-base",
+ "hybrid-chunk",
+ "hybrid-data",
+ "hybrid-datafix",
+ "hybrid-nbt",
+ "hybrid-platform",
+ "toml",
+ "twox-hash",
+ "zip",
+ "zstd",
+]
+
+[[package]]
+name = "hybrid-test"
+version = "0.1.0-beta.35"
+dependencies = [
+ "microbench",
+ "mimalloc",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2",
+ "hybrid-base",
+ "hybrid-block",
+ "hybrid-chunk",
+ "hybrid-config",
+ "hybrid-data",
+ "hybrid-datagen",
+ "hybrid-datapack",
+ "hybrid-game",
+ "hybrid-gamedata",
+ "hybrid-item",
+ "hybrid-light",
+ "hybrid-nbt",
+ "hybrid-protocol",
+ "hybrid-server",
+ "hybrid-storage",
+ "hybrid-world",
+ "hybrid-worldgen",
+ "tokio",
+ "toml",
+ "zstd",
+]
+
+[[package]]
+name = "hybrid-web"
+version = "0.1.0-beta.35"
+dependencies = [
+ "log",
+ "serde_json",
+ "hybrid-config",
+ "hybrid-platform",
+ "hybrid-server",
+]
+
+[[package]]
+name = "hybrid-world"
+version = "0.1.0-beta.35"
+dependencies = [
+ "log",
+ "microbench",
+ "rustc-hash",
+ "hybrid-base",
+ "hybrid-chunk",
+ "hybrid-config",
+ "hybrid-data",
+ "hybrid-nbt",
+ "hybrid-platform",
+ "hybrid-storage",
+]
+
+[[package]]
+name = "hybrid-worldgen"
+version = "0.1.0-beta.35"
+dependencies = [
+ "bytemuck",
+ "libdeflater",
+ "log",
+ "microbench",
+ "rustc-hash",
+ "serde_json",
+ "hybrid-base",
+ "hybrid-block",
+ "hybrid-chunk",
+ "hybrid-data",
+ "hybrid-datafix",
+ "hybrid-datapack",
+ "hybrid-nbt",
+ "hybrid-platform",
+ "hybrid-protocol",
+ "hybrid-storage",
+ "hybrid-world",
+ "twox-hash",
+ "wide",
+]
+
+[[package]]
 name = "spki"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3052,17 +3034,18 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.1.0-beta.34"
+version = "0.1.0-beta.35"
 dependencies = [
  "flate2",
- "hybrid-config",
- "hybrid-datagen",
- "hybrid-nbt",
+ "memchr",
  "proc-macro2",
  "serde",
  "serde_json",
  "sha1",
  "sha2",
+ "hybrid-config",
+ "hybrid-datagen",
+ "hybrid-nbt",
  "syn 2.0.119",
  "toml",
  "ureq",

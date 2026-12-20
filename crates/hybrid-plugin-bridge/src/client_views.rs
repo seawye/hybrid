@@ -10,6 +10,7 @@
 mod bars;
 mod boards;
 mod borders;
+pub(crate) mod entity_views;
 mod fakes;
 mod tab;
 
@@ -295,6 +296,9 @@ pub fn arrived(global: &dyn PluginFrame, sink: &dyn PacketSink, player: u128) {
 /// A player left the player list; `reconfigured`: it comes back after its configuration and
 /// keeps what it sees.
 pub fn left(global: &dyn PluginFrame, player: u128, reconfigured: bool) {
+    if !reconfigured {
+        global.plugin().plugins.forget_entity_views(player);
+    }
     let views = &global.plugin().client_views;
     if !views.used() {
         return;
@@ -326,8 +330,10 @@ pub fn tick(global: &dyn PluginFrame) {
     fakes::tick(&mut views.lock(), global);
 }
 
-/// A plugin was disabled: its bars, boards, fake entities and tab entries go from every viewer.
+/// A plugin was disabled: its bars, boards, fake entities, tab entries and entity views go from
+/// every viewer.
 pub fn plugin_disabled(global: &dyn PluginFrame, plugin: &str) {
+    entity_views::plugin_disabled(global, plugin);
     let views = &global.plugin().client_views;
     if !views.used() {
         return;

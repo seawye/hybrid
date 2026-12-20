@@ -4,6 +4,7 @@
 use hybrid_abi::entities::prop as p;
 use hybrid_abi::{ai::npc_flag, status};
 use hybrid_data::entity::EntityTypeId;
+use hybrid_data::names;
 use hybrid_data::registry::qualify;
 use hybrid_game::effect::attribute::Attribute;
 use hybrid_game::entities::Entities;
@@ -112,7 +113,7 @@ fn profile_tag(profile: &GameProfile) -> Tag {
 /// mannequin with a player's movement speed and attack damage that clients see as a player).
 pub(super) fn spawn_npc(w: &mut PluginWorld<'_>, npc: &NpcSpawn<'_>) -> Result<u128> {
     let name = qualify(npc.kind);
-    let player = name == "minecraft:player";
+    let player = name == names::entity_type::PLAYER;
     let kind = if player {
         Kind::Mannequin
     } else {
@@ -149,7 +150,7 @@ pub(super) fn spawn_npc(w: &mut PluginWorld<'_>, npc: &NpcSpawn<'_>) -> Result<u
         nbt.insert("profile", profile_tag(profile));
         nbt.insert("hide_description", Tag::Byte(1));
     }
-    let uuid = spawn_entity(w, kind.name(), npc.pos, &nbt)?;
+    let uuid = spawn_entity(w, kind.name(), npc.pos, &nbt, true)?;
     let entities = w.0.entities_mut();
     let id = any_entity(entities, uuid)?;
     entities.npcs.insert(

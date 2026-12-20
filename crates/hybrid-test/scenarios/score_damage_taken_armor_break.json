@@ -1,0 +1,71 @@
+{
+  "description": "A hit breaks the chestplate. Only the surviving boots reduce that hit in health, damage_taken and the displayed score.",
+  "tier": "fast",
+  "dimensions": true,
+  "player_state": true,
+  "progress_state": true,
+  "block_entities": true,
+  "feedback": true,
+  "rules": {
+    "spawn_monsters": "false"
+  },
+  "region": [
+    [
+      -16,
+      -61,
+      -16
+    ],
+    [
+      31,
+      -57,
+      31
+    ]
+  ],
+  "ticks": 5,
+  "entities": [
+    {
+      "name": "alex",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        2.5,
+        -60.0,
+        2.5
+      ],
+      "rot": [
+        0,
+        30
+      ],
+      "food": 4
+    }
+  ],
+  "actions": [
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "scoreboard objectives add taken minecraft.custom:minecraft.damage_taken"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "scoreboard objectives setdisplay sidebar taken"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "item replace entity alex armor.chest with minecraft:diamond_chestplate[damage=527]"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "item replace entity alex armor.feet with minecraft:iron_boots"
+    },
+    {
+      "tick": 3,
+      "op": "command",
+      "command": "damage alex 8 minecraft:mob_attack"
+    }
+  ],
+  "scores": true,
+  "client_view": true
+}

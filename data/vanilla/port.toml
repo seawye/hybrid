@@ -1,4 +1,0 @@
-# The newer Minecraft release the switch is being prepared for. `cargo xtask version check`
-# reports it as a warning instead of failing while the port is under way; any release newer than
-# this one still fails the check. `cargo xtask version update <id> --final` removes this file.
-version = "26.4"

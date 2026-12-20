@@ -52,28 +52,50 @@ impl crate::Inner {
 
 impl PluginHost {
     /// A player who authenticated is about to log in, before the server's checks
-    /// (`PLAYER_PRE_LOGIN`, Bukkit's `AsyncPlayerPreLoginEvent`). Runs on the calling login
+    /// (`PLAYER_PRE_LOGIN`, Bukkit's `AsyncPlayerPreLoginEvent`); `properties` are its
+    /// profile's properties as the session server's JSON array. Runs on the calling login
     /// thread; handlers may block. `None` when no plugin listens.
     pub fn player_pre_login(
         &self,
         player: u128,
         name: &str,
         (address, hostname): (&str, &str),
+        properties: &str,
     ) -> Option<LoginOutcome> {
-        let mut event = crate::GameEvent {
-            kind: event::PLAYER_PRE_LOGIN,
-            player,
-            key: name,
-            text: address,
-            state: hostname,
-            ..crate::GameEvent::default()
-        };
-        if !self.game_event(None, &mut event) {
+        let kind = event::PLAYER_PRE_LOGIN;
+        if !self.wants(kind) {
             return None;
         }
+        let (message, profile) = (TextSlot::new(), TextSlot::new());
+        let refused = self.inner.fire_kind(
+            kind,
+            None,
+            false,
+            &mut |c: &mut bool, _: &mut Conv, h: bus::Handlers<'_>| {
+                record!(
+                    h,
+                    c,
+                    kind,
+                    ev::LoginEvent {
+                        player: id(player),
+                        name: abi::Str::new(name),
+                        address: abi::Str::new(address),
+                        reason: ev::login_reason::ALLOWED,
+                        message: abi::Str::new(""),
+                        message_out: message.out(),
+                        hostname: abi::Str::new(hostname),
+                        properties: abi::Str::new(properties),
+                        profile_out: profile.out(),
+                    }
+                );
+            },
+        );
         Some(LoginOutcome {
-            refused: event.cancelled,
-            message: event.text_out,
+            refused,
+            message: message.take(),
+            profile: profile.take().map(|t| match t {
+                super::NewText::Plain(t) | super::NewText::Json(t) => t,
+            }),
         })
     }
 
@@ -115,6 +137,8 @@ impl PluginHost {
                         message,
                         message_out: slot.out(),
                         hostname: abi::Str::new(hostname),
+                        properties: abi::Str::new(""),
+                        profile_out: std::ptr::null(),
                     }
                 );
             },
@@ -122,6 +146,7 @@ impl PluginHost {
         Some(LoginOutcome {
             refused,
             message: slot.take(),
+            profile: None,
         })
     }
 
@@ -372,15 +397,22 @@ impl PluginHost {
     }
 
     /// A player clicked a dialog button or link with a custom action (`custom_click_action`):
-    /// `payload` is its payload as SNBT, empty without one.
-    pub fn player_custom_click(&self, player: u128, action: &str, payload: &str) {
+    /// `payload` is its payload as SNBT, empty without one; `world` is the player's world,
+    /// read-only for the handlers.
+    pub fn player_custom_click(
+        &self,
+        world: Option<&mut dyn crate::api::World>,
+        player: u128,
+        action: &str,
+        payload: &str,
+    ) {
         let kind = event::PLAYER_CUSTOM_CLICK;
         if !self.wants(kind) {
             return;
         }
         self.inner.fire_kind(
             kind,
-            None,
+            world,
             false,
             &mut |c: &mut bool, _: &mut Conv, h: bus::Handlers<'_>| {
                 record!(
@@ -395,43 +427,6 @@ impl PluginHost {
                 );
             },
         );
-    }
-
-    /// A player is about to insert an item into a flower pot (`placing = true`) or take one out
-    /// (`placing = false`; `PAPER_PLAYER_FLOWER_POT_MANIPULATE`). Returns `false` when a plugin
-    /// cancelled it.
-    pub fn player_flower_pot_manipulate(
-        &self,
-        access: Option<&mut dyn crate::api::World>,
-        world: u32,
-        pos: [i32; 3],
-        player: u128,
-        item_snbt: &str,
-        placing: bool,
-    ) -> bool {
-        let kind = event::PAPER_PLAYER_FLOWER_POT_MANIPULATE;
-        if !self.wants(kind) {
-            return true;
-        }
-        !self.inner.fire_kind(
-            kind,
-            access,
-            false,
-            &mut |c: &mut bool, conv: &mut Conv, h: bus::Handlers<'_>| {
-                record!(
-                    h,
-                    c,
-                    kind,
-                    ev::PlayerFlowerPotManipulateEvent {
-                        world: conv.world(world),
-                        pos: block_pos(pos),
-                        player: id(player),
-                        item_snbt: abi::Str::new(item_snbt),
-                        placing: u32::from(placing),
-                    }
-                );
-            },
-        )
     }
 }
 

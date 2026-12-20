@@ -1,19 +1,19 @@
 # Hybrid documentation
 
 The user guide (installation, administration, commands and features) is the documentation
-site [github.com/seawye/hybrid](https://github.com/seawye/hybrid#readme). This folder holds the reference that is
+site [docs.hybrid.local](https://docs.hybrid.local). This folder holds the reference that is
 kept with the code:
 
 | Page | What |
 |---|---|
 | [Configuration reference](configuration.md) | Every `server.properties` key and `hybrid.toml` rule with its values in each profile. Generated from `hybrid-config` by `cargo xtask config-docs` (also part of `cargo xtask egg`). |
-| [Hybrid commands](commands.md) | `/hybrid` (`/hyb`): version, status, TPS, tick times, profiler, chunks, entities, memory, config reload and player debug, with their permission nodes. |
+| [Hybrid commands](commands.md) | `/hybrid` (`/soul`): version, status, TPS, tick times, profiler, chunks, entities, memory, config reload and player debug, with their permission nodes. |
 | [Hosts that only allow a jar](server-jar.md) | The release's server jar: `java -jar` starts the program for the machine, console, stop, Java for Paper plugins, updates. |
 | [Moving from Paper or Spigot](migration.md) | What the first start in a Paper, Spigot or Bukkit server folder takes over: settings, worlds and plugins. |
 | [Play with friends without port forwarding](tunnel.md) | The tunnel through a relay: `/hybrid tunnel`, the key and several relays. |
 | [The server in a browser tab](browser.md) | `hybrid-web`: building the page, how it runs (Web Workers, OPFS, the relay's gateway) and what a tab cannot do. |
 | [Voice chat](voice.md) | The voice chat plugin `hybrid-voice` for the Simple Voice Chat mod: installing it, its settings, who hears whom, proxies and the tunnel. |
-| [Distant terrain](distant.md) | The plugin `hybrid-distant`: far-away terrain for players with the Distant Horizons mod, from the chunks the world has; its limits and what it never does. |
+| [Distant terrain](distant.md) | The plugin `hybrid-distant`: far-away terrain for players with the Distant Horizons mod, generating missing land in the background; its limits and costs. |
 | [Tab-list numbers](tablist.md) | The plugin `hybrid-tablist`: live RAM and CPU of the server (and tick time) in the footer of every player's tab list. |
 | [Proxy](proxy.md) | `hybrid-proxy` servers and starting them on demand when a player joins (command, Docker, HTTP). |
 | [Scheduled tasks](schedule.md) | Restarts, backups, announcements and commands at fixed times (`[schedule]`, `/hybrid schedule`), time zones and daylight saving, missed runs. |

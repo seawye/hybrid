@@ -1,4 +1,4 @@
-abi 1.3
+abi 1.4
 type PacketFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,event:*mutPacketEvent)->Status
 type PacketSetFn = unsafeextern"C"fn(state:*mutc_void,body:Bytes)->Status
 type PacketInsertFn = unsafeextern"C"fn(state:*mutc_void,place:u32,body:Bytes)->Status
@@ -18,6 +18,7 @@ const packet_listen::CONCURRENT: u32 = 4
 const packet_event::BROADCAST: u32 = 1
 const packet_event::REPLACED: u32 = 2
 const packet_send::SKIP_LISTENERS: u32 = 1
+const packet_value::SNBT: u32 = 1
 const packet_place::BEFORE: u32 = 0
 const packet_place::AFTER: u32 = 1
 const transaction_id::FIRST: i32 = 1073741824
@@ -65,7 +66,7 @@ struct TransactionEvent size=40 align=8
   connection: u64 @8
   player: Uuid @16
   round_trip: u64 @32
-struct Network size=152 align=8
+struct Network size=168 align=8
   subscribe(plugin:PluginId,spec:In<PacketSpec>)->u64 [host] @8
   unsubscribe(plugin:PluginId,listener:u64) [host] @16
   packet_id(plugin:PluginId,state:u32,direction:u32,name:Str)->i32 [host] @24
@@ -84,3 +85,5 @@ struct Network size=152 align=8
   release_configuration(plugin:PluginId,connection:u64) [global] @128
   reconfigure(plugin:PluginId,player:Uuid) [global] @136
   set_login_profile(plugin:PluginId,connection:u64,uuid:Uuid,name:Str,properties:Str) [global] @144
+  decode(plugin:PluginId,state:u32,direction:u32,body:Bytes,flags:u32)->Bytes [host] @152
+  encode(plugin:PluginId,state:u32,direction:u32,id:i32,value:Bytes,flags:u32)->Bytes [host] @160

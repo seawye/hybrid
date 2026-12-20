@@ -4,6 +4,7 @@
 //! built while no plugin listens.
 
 use crate::hooks::EventKind;
+use hybrid_data::names;
 use hybrid_protocol::packets::play::serverbound::Input;
 
 use super::{Connection, PlayerState};
@@ -40,7 +41,7 @@ impl Connection {
         let to = crate::hooks::Place::looking(body.pos, body.y_rot, body.x_rot);
         let mut ev = crate::hooks::Event {
             entity: play.actor.uuid,
-            entity_type: "minecraft:player".to_owned(),
+            entity_type: names::entity_type::PLAYER.to_owned(),
             from,
             to,
             ..crate::hooks::Event::new(EventKind::PlayerMove)
@@ -173,7 +174,7 @@ pub fn client_options(
 pub fn client_options_event(player: u128, client: &ClientInformation) -> crate::hooks::Event {
     crate::hooks::Event {
         entity: player,
-        entity_type: "minecraft:player".to_owned(),
+        entity_type: names::entity_type::PLAYER.to_owned(),
         key: client.language.clone(),
         value: i64::from(client.view_distance),
         cause: u32::try_from(client.chat_visibility.id()).unwrap_or(0),

@@ -8,6 +8,7 @@
 )]
 
 use crate::actions::{Game, MobActions};
+use hybrid_data::names;
 
 use crate::hook_events::Combuster;
 use hybrid_base::random::{LegacyRandom, RandomSource};
@@ -70,7 +71,8 @@ use freeze::{player_can_freeze, tick_freezing};
 mod lend;
 pub(crate) use lend::event_world_if;
 pub use lend::{
-    LendSpares, PlayerLend, event_world, forget_last_hurt_by_mob, lend_player, regain, with_player,
+    LendSpares, PlayerLend, event_world, forget_last_hurt_by_mob, left_world, lend_player, regain,
+    with_player,
 };
 use lend::{apply_item_damage, exhaust_now, fire_stats, item_damage, lend_world};
 mod body;
@@ -86,7 +88,10 @@ mod kept;
 mod totem;
 pub mod velocity;
 use hurt::{HurtStage, HurtTail, is_invulnerable_to};
-pub use hurt::{PlayerHurt, hurt, hurt_with, kill_credit, wants_attackers};
+pub use hurt::{
+    KillCredit, PlayerHurt, hurt, hurt_with, kill_credit, kill_credit_at, kill_credit_name,
+    wants_attackers,
+};
 mod death;
 use death::{DeathDrops, DeathStart, combat_packets, die_drops, die_end, die_start};
 mod tick;
@@ -371,6 +376,7 @@ impl Env<'_> {
             game_time: self.game_time,
             min_y: self.min_y,
             void_damage: self.void_damage,
+            invulnerable_heal_exhaustion: self.invulnerable_heal_exhaustion,
             logical_height: self.logical_height,
             dimension: self.dimension,
             raining_at: self.raining_at,
@@ -496,6 +502,10 @@ impl Survival {
             seed: int(data, "XpSeed").unwrap_or(0),
             resend: false,
         };
+        // `Player.readAdditionalSaveData`: a seed of 0 is drawn anew from the player's random.
+        if s.xp.seed == 0 {
+            s.xp.seed = s.random.next_int();
+        }
         s.score = int(data, "Score").unwrap_or(0);
         s.origin = crate::state::plugin_state::load_origin(data);
         if let Some(Tag::Compound(abilities)) = data.get("abilities") {
@@ -534,6 +544,8 @@ impl Survival {
         if let Some(Tag::Byte(keep)) = data.get(KEEP_INVENTORY_TAG) {
             s.keep_inventory_override = Some(*keep != 0);
         }
+        s.invulnerable = data.get_bool_or("Invulnerable", false);
+        s.silent = data.get_bool_or("Silent", false);
         s
     }
 
@@ -571,6 +583,8 @@ impl Survival {
         self.sleep_timer = l.sleep_timer;
         self.shoulders = l.shoulders;
         self.keep_inventory_override = l.keep_inventory_override;
+        self.invulnerable = l.invulnerable;
+        self.silent = l.silent;
     }
 
     /// Writes the survival fields into a player data file (Vanilla's names and types).
@@ -647,6 +661,11 @@ impl Survival {
         out.remove(KEEP_INVENTORY_TAG);
         if let Some(keep) = self.keep_inventory_override {
             out.insert(KEEP_INVENTORY_TAG, Tag::Byte(i8::from(keep)));
+        }
+        // `Entity.saveWithoutId`: `Invulnerable` always, `Silent` when set.
+        out.insert("Invulnerable", Tag::Byte(i8::from(self.invulnerable)));
+        if self.silent {
+            out.insert("Silent", Tag::Byte(1));
         }
     }
 
@@ -884,7 +903,7 @@ fn set_air(entity: &mut EntityMut<'_>, player: &mut PlayerData, env: &mut Env<'_
     let uuid = entity.as_ref().uuid();
     let kind = kind_of(action::AIR_CHANGE);
     let air = event_world_if(env, entity, player, kind, Some(air), |hooks, world| {
-        let f = Action::new(action::AIR_CHANGE, uuid, "minecraft:player")
+        let f = Action::new(action::AIR_CHANGE, uuid, names::entity_type::PLAYER)
             .value(i64::from(air))
             .fire(hooks, world);
         (!f.cancelled).then(|| i32::try_from(f.value).unwrap_or(air))

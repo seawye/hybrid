@@ -256,6 +256,7 @@ impl Session {
             }
             ClientboundPlay::SectionBlocksUpdate(s) => self.java_section_update(&s),
             ClientboundPlay::BlockDestruction(d) => self.java_block_destruction(&d),
+            ClientboundPlay::ForgetLevelChunk(f) => self.java_forget_chunk(f.pos),
             ClientboundPlay::LevelEvent(e) => self.java_level_event(&e),
             ClientboundPlay::ContainerSetContent(c) => self.java_container_content(c),
             ClientboundPlay::ContainerSetSlot(c) => self.java_container_slot(c),

@@ -1,6 +1,7 @@
 //! The saved data the mob systems of a world hand to the world save: each keeps the last
 //! state its system wrote until the next save takes it.
 
+use hybrid_data::names;
 use std::sync::atomic::{AtomicI32, Ordering};
 
 use hybrid_game::mob::DragonFight;
@@ -34,7 +35,7 @@ pub(super) struct RaidsData(
 
 impl hybrid_storage::saved_data::SavedData for RaidsData {
     fn id(&self) -> &'static str {
-        "minecraft:raids"
+        names::debug_subscription::RAIDS
     }
 
     fn save(&self) -> Option<hybrid_nbt::Compound> {
@@ -54,7 +55,7 @@ pub(super) struct TraderSavedData(pub(super) std::sync::Mutex<Option<hybrid_nbt:
 
 impl hybrid_storage::saved_data::SavedData for TraderSavedData {
     fn id(&self) -> &'static str {
-        "minecraft:wandering_trader"
+        names::entity_type::WANDERING_TRADER
     }
 
     fn save(&self) -> Option<hybrid_nbt::Compound> {

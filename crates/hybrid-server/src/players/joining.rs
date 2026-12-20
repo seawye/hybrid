@@ -52,11 +52,11 @@ impl WorldPlayers {
         if let Some(mode) = frame.operator.retired.take_game_mode(arrival.uuid) {
             arrival.game_mode = mode;
         }
+        // A new `Player` keeps `enchantmentSeed` 0 (only a load draws one), like Vanilla.
         let mut survival = arrival
             .saved
             .as_ref()
-            .map(|saved| Survival::load(&saved.other))
-            .unwrap_or_default();
+            .map_or_else(Survival::default, |saved| Survival::load(&saved.other));
         // `loadGameTypes` → `updatePlayerAbilities`: creative keeps the saved flying state.
         survival.update_abilities(arrival.game_mode);
         let (pos, rot, on_ground) = match &arrival.saved {
@@ -89,7 +89,7 @@ impl WorldPlayers {
             .as_ref()
             .map(|saved| load_post_effects(&saved.other))
             .unwrap_or_default();
-        let (stats, advancements, recipe_book) = load_progress(
+        let (stats, mut advancements, recipe_book) = load_progress(
             global,
             arrival.uuid,
             arrival.saved.as_ref(),
@@ -97,6 +97,11 @@ impl WorldPlayers {
             arrival.advancements.as_deref(),
             &name,
         );
+        advancements.done_gate = Some(crate::progress::done_gate(
+            Arc::downgrade(&frame.global),
+            name.clone(),
+            arrival.uuid,
+        ));
         self.store
             .joined(arrival.uuid, arrival.saved.as_ref(), &arrival.profile.name);
         global
@@ -263,11 +268,12 @@ impl WorldPlayers {
                 "{name} is back after the restart ({:.1}s)",
                 pause.as_secs_f64()
             );
-            info.sink
-                .send(&hybrid_protocol::packets::play::clientbound::SystemChat {
+            info.sink.send(
+                &hybrid_protocol::packets::play::clientbound::SystemChat {
                     content: crate::operator::restart::resumed_message(pause),
                     overlay: false,
-                });
+                },
+            );
         }
         if info.resumed.is_none()
             && !global
@@ -338,7 +344,8 @@ impl WorldPlayers {
             *last = player.inventory.equipment(slot).clone();
         }
         // The first `collectEquipmentChanges`: the equipment's attribute modifiers.
-        player.survival.equipment_modifiers = hybrid_game::effect::attribute::Modifiers::default();
+        player.survival.equipment_modifiers =
+            hybrid_game::effect::attribute::Modifiers::default();
         if let Some(update) = hybrid_game::effect::player_equipment_update(
             Some(&*global.world.game()),
             info.network_id,
@@ -409,26 +416,21 @@ impl WorldPlayers {
         // handlers can change the level (`setBlock` with its updates) meanwhile. Nothing in
         // between adds or removes players.
         if !resume {
-            global.diagnostics.session.begin_tick(
-                world,
-                dimension_name,
-                &mut level.entities,
-                global,
-            );
-        }
-        if !resume {
-            self.chat_ahead(level, global, frame, world);
+            self.begin_input(level, global, frame, world);
         }
         let mut players = level.entities.lend_players();
         let ahead = !resume && self.collide_ahead(&mut players, level, ctx, compute);
         // The holders of leads (`FenceBlock.useWithoutItem` ties their mobs to fences).
         let lead_holders: FxHashSet<EntityId> =
             level.entities.all_leashes().map(|(_, h)| h).collect();
-        let spectators: FxHashSet<EntityId> = players
-            .iter()
-            .filter(|(_, p)| p.unseen())
-            .map(|(id, _)| id)
-            .collect();
+        level.begin_path_target_loan();
+        let mut spectators = FxHashSet::default();
+        for (id, player) in players.iter() {
+            level.update_lent_path_target(id, player);
+            if player.unseen() {
+                spectators.insert(id);
+            }
+        }
         let mut tick = PacketTick {
             frame,
             rules,
@@ -461,6 +463,7 @@ impl WorldPlayers {
             with_packet_player(level, &mut players, index, id, peers, |player, level| {
                 if !resume || player.connection.waiting() {
                     self.handle_player(&mut tick, level, row, id, player);
+                    level.update_lent_path_target(id, player);
                     self.waiting |= player.connection.waiting();
                 }
             });
@@ -468,6 +471,7 @@ impl WorldPlayers {
         level.output().live.end();
         let swings = tick.swings;
         level.entities.restore_players(players);
+        level.end_path_target_loan();
         hybrid_game::block::push_up_deferred(level);
         // The bed and anchor clicks, then `STOP_SLEEPING`.
         {
@@ -485,20 +489,47 @@ impl WorldPlayers {
         let entities = &mut level.entities;
         send_swings(entities, blocks.tracker, swings);
         for id in std::mem::take(&mut self.chatting) {
-            crate::chat::handle_requests(level, global, frame, id, world, &mut self.leaving);
+            self.chat_requests(level, global, frame, id, world);
         }
         for (id, reason) in std::mem::take(&mut self.leaving) {
-            self.leave(level, global, frame, id, reason);
+            let how = match reason {
+                Some(reason) => super::tick::Leave::Kick(reason),
+                None => super::tick::Leave::Disconnected,
+            };
+            self.leave_now_or_joint(level, global, frame, id, how);
         }
         for id in std::mem::take(&mut self.reconfiguring) {
-            self.leave_as(level, global, frame, id, super::tick::Leave::Reconfigure);
+            self.leave_now_or_joint(level, global, frame, id, super::tick::Leave::Reconfigure);
         }
         if !resume {
+            self.began = false;
             global
                 .diagnostics
                 .session
                 .end_tick(world, &level.entities, global);
         }
+    }
+
+    /// The start of the tick's packets: the session recording's tick, then the chat messages
+    /// and commands, which run before the other packets. Once per tick.
+    pub(crate) fn begin_input(
+        &mut self,
+        level: &mut Level,
+        global: &Global,
+        frame: &std::sync::Arc<crate::frame::Frame>,
+        world: crate::world::WorldId,
+    ) {
+        if std::mem::replace(&mut self.began, true) {
+            return;
+        }
+        let dimension_name = self.level.dimension.clone();
+        global.diagnostics.session.begin_tick(
+            world,
+            dimension_name.as_str(),
+            &mut level.entities,
+            global,
+        );
+        self.chat_ahead(level, global, frame, world);
     }
 
     /// The chat messages and commands of this tick's packets, handled and run before the
@@ -527,7 +558,7 @@ impl WorldPlayers {
         }
         level.entities.restore_players(players);
         for id in std::mem::take(&mut self.chatting) {
-            crate::chat::handle_requests(level, global, frame, id, world, &mut self.leaving);
+            self.chat_requests(level, global, frame, id, world);
         }
     }
 
@@ -579,7 +610,6 @@ impl WorldPlayers {
             &player.survival,
             &player.inventory,
             t.global,
-            &level.chunks,
         );
         actor.respawn_here = player
             .survival
@@ -876,7 +906,7 @@ fn handle_drops(play: &mut PlayContext<'_>, connection: &Connection) {
         if !drop.stack.is_empty() {
             play.swings.push((
                 hybrid_protocol::packets::play::serverbound::Hand::MainHand,
-                Swing::Use,
+                Swing::Drop,
             ));
         }
         // Bukkit's `PlayerDropItemEvent` with the item entity before it joins the
@@ -975,15 +1005,7 @@ fn send_swings(
         let Some(network_id) = entities.store.get(id).map(|e| e.network_id().0) else {
             continue;
         };
-        // `LivingEntity.swing(hand, animation, false)`: only when `startIfAble` lets it.
-        let Some((kind, duration)) = entities.player_mut(id).and_then(|p| {
-            let animation = if swing == Swing::Attack {
-                hybrid_game::item::attack_animation(p.inventory.selected_item())
-            } else {
-                (1, 6)
-            };
-            hybrid_game::survival::start_swing(&mut p.survival, animation.1).then_some(animation)
-        }) else {
+        let Some((kind, duration)) = entities.player_mut(id).and_then(|p| swing.start(p)) else {
             continue;
         };
         let packet = SharedPacket::of(&SwingAnimation {
@@ -1138,7 +1160,9 @@ fn load_progress(
             .and_then(hybrid_nbt::Tag::as_compound),
         Some(&*global.world.game()),
     ) {
-        (Some(c), Some(d)) => hybrid_game::recipe::book::PlayerRecipeBook::load(c, &d.recipes.book),
+        (Some(c), Some(d)) => {
+            hybrid_game::recipe::book::PlayerRecipeBook::load(c, &d.recipes.book)
+        }
         _ => hybrid_game::recipe::book::PlayerRecipeBook::default(),
     };
     (stats, advancements, recipe_book)

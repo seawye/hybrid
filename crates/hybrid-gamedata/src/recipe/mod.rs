@@ -23,14 +23,15 @@ mod remainder;
 mod runtime;
 
 pub use remainder::{crafting_remainder, default_remainders};
+use hybrid_data::names;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
+use serde_json::Value;
 use hybrid_data::registry::{ITEM, POTION, qualify};
 use hybrid_protocol::codec::write_varint;
 use hybrid_protocol::components::ids as components;
-use serde_json::Value;
 
 use hybrid_item::item::{self, ItemStack};
 
@@ -346,7 +347,8 @@ impl PotionMatch {
                 .map(PotionMatch::One)
                 .ok_or_else(|| format!("unknown potion {p}"));
         }
-        let json = serde_json::json!({ "predicates": { "minecraft:potion_contents": v } });
+        let json =
+            serde_json::json!({ "predicates": { names::data_component_type::POTION_CONTENTS: v } });
         crate::advancements::predicate::ItemPredicate::parse(&json)
             .map(|p| PotionMatch::Predicate(Box::new(p)))
             .map_err(|e| format!("bad potion_contents: {e}"))
@@ -503,7 +505,10 @@ pub struct Recipes {
 
 /// A `ResolvableInt` / `ResolvableFloat` from the wire (`either(INT or FLOAT, ResourceKey)`)
 /// as the provider JSON it stands for: the number or the provider id.
-pub fn read_resolvable(r: &mut hybrid_protocol::codec::Reader<'_>, float: bool) -> Option<Value> {
+pub fn read_resolvable(
+    r: &mut hybrid_protocol::codec::Reader<'_>,
+    float: bool,
+) -> Option<Value> {
     if r.u8().ok()? != 0 {
         if float {
             serde_json::Number::from_f64(f64::from(r.f32().ok()?)).map(Value::Number)
@@ -566,7 +571,7 @@ impl Recipes {
                 Ok(v) => Some((id, v)),
                 Err(e) => {
                     broken.push(crate::registry_errors::ElementError::new(
-                        "minecraft:recipe",
+                        names::registry::RECIPE,
                         &id,
                         e,
                     ));
@@ -592,7 +597,7 @@ impl Recipes {
                     recipes
                         .broken
                         .push(crate::registry_errors::ElementError::new(
-                            "minecraft:recipe",
+                            names::registry::RECIPE,
                             &id,
                             e,
                         ));
@@ -658,7 +663,7 @@ impl Recipes {
                 };
                 let burn_time = ctx.int(&Value::String((*provider).to_owned()), 0);
                 let speed = ctx.float(
-                    &Value::String("minecraft:cooking/speed_default".to_owned()),
+                    &Value::String(names::context_float_provider::COOKING_SPEED_DEFAULT.to_owned()),
                     0,
                 );
                 for name in *items {

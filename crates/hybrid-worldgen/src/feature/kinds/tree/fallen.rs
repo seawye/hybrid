@@ -1,8 +1,8 @@
 //! Fallen trees (`FallenTreeFeature`): a stump and a log lying next to it.
 
+use serde_json::Value;
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Direction};
-use serde_json::Value;
 
 use super::decorator::{self, DecoratorContext, TreeDecorator};
 use super::{

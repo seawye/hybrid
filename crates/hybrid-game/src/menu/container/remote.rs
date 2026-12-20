@@ -186,6 +186,12 @@ impl Binding {
     /// Dispatch queued actions in packet order, then park the session again. Returns
     /// false when the menu closed or the viewer left.
     pub fn tick(&self, home: &mut Level, target: &mut Level) -> bool {
+        self.tick_guarded(home, target, || {})
+    }
+
+    /// Mark both owners before processing input, detaching storage or closing the menu.
+    /// A broadcast alone does not move items between owners.
+    pub fn tick_guarded(&self, home: &mut Level, target: &mut Level, link: impl FnOnce()) -> bool {
         let Some(player) = home.entities.player_by_uuid(self.viewer) else {
             return false;
         };
@@ -211,6 +217,9 @@ impl Binding {
         let replaced = super::detached::changed(menu, target);
         let mut drops = Vec::new();
         let mut keep = self.valid(menu, target);
+        if !queue.is_empty() || replaced || !keep {
+            link();
+        }
         if keep {
             let mode = p.game_mode;
             super::with_view(

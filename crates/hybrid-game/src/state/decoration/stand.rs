@@ -2,7 +2,7 @@ use hybrid_nbt::Tag;
 use hybrid_world::entity::Pose;
 
 /// The kind state of an armor stand or mannequin (in [`crate::mob::fam::Ext::Decor`]).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, hybrid_macros::CutTracked)]
 pub struct State {
     /// `DATA_CLIENT_FLAGS`.
     pub flags: u8,
@@ -20,6 +20,7 @@ pub struct State {
     pub glowing: bool,
     pub no_gravity: bool,
     /// Mannequin: `DATA_PROFILE` as NBT (`ResolvableProfile.CODEC`).
+    #[cut(state = "a player profile")]
     pub profile: Tag,
     /// Mannequin: `DATA_PLAYER_MODE_CUSTOMISATION`.
     pub layers: u8,
@@ -28,6 +29,7 @@ pub struct State {
     /// Mannequin: `DATA_IMMOVABLE`.
     pub immovable: bool,
     /// Mannequin: `description` (`None`: the default label).
+    #[cut(state = "a text component")]
     pub description: Option<Tag>,
     /// Mannequin: `hide_description`.
     pub hide_description: bool,

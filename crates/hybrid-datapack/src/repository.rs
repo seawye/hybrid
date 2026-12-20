@@ -23,11 +23,11 @@ use std::fmt::Write as _;
 use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
-use hybrid_data::registry::qualify;
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
+use hybrid_data::registry::qualify;
 
-use crate::{Error, OpenedPack, io_err};
+use crate::{COMPLETE, Error, OpenedPack, begin_extraction, io_err};
 
 /// `BuiltInPackSource.VANILLA_ID`.
 pub const VANILLA: &str = "vanilla";
@@ -51,8 +51,6 @@ const MAX_DEPTH: usize = 64;
 const MAX_EXTRACTED: u64 = 1 << 30;
 /// Most entries of a packs folder that are looked at.
 const MAX_PACKS: usize = 4096;
-/// Marks a completely extracted zip pack.
-const COMPLETE: &str = ".complete";
 /// `PackFormat.lastPreMinorVersion(SERVER_DATA)`.
 const LAST_PRE_MINOR: i64 = 81;
 /// `Integer.MAX_VALUE`: the default minor version of `max_format`, and the unknown format.
@@ -937,10 +935,9 @@ fn extract(file: &Path, cache: &Path) -> Result<PathBuf, Error> {
         });
     let prefix = format!("{name}-");
     let dir = cache.join(format!("{prefix}{key}"));
-    if dir.join(COMPLETE).exists() {
+    let Some(_lock) = begin_extraction(cache, &name, &dir)? else {
         return Ok(dir);
-    }
-    hybrid_platform::fs::create_dir_all(cache).map_err(io_err(cache))?;
+    };
     if let Ok(read) = hybrid_platform::fs::read_dir(cache) {
         for old in read.filter_map(Result::ok) {
             let old_name = old.file_name();
@@ -1035,6 +1032,33 @@ mod tests {
         let _ = hybrid_platform::fs::remove_dir_all(&dir);
         hybrid_platform::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn parallel_extractions_repair_an_incomplete_pack() {
+        let root = temp("parallel");
+        let cache = root.join("cache");
+        zip_pack(&root, "a.zip", &[("data/x/file", "valid")]);
+        let file = root.join("a.zip");
+        let dir = extract(&file, &cache).unwrap();
+        hybrid_platform::fs::remove_file(dir.join(COMPLETE)).unwrap();
+        hybrid_platform::fs::write(dir.join("data/x/file"), "stale").unwrap();
+
+        let start = std::sync::Barrier::new(4);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    start.wait();
+                    let pack = extract(&file, &cache).unwrap();
+                    assert!(pack.join(COMPLETE).is_file());
+                    assert_eq!(
+                        hybrid_platform::fs::read_to_string(pack.join("data/x/file")).unwrap(),
+                        "valid"
+                    );
+                });
+            }
+        });
+        let _ = hybrid_platform::fs::remove_dir_all(root);
     }
 
     fn mcmeta(extra: &str) -> String {

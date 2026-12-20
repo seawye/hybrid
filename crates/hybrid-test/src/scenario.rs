@@ -45,13 +45,15 @@
 //!   saturation point drops later). Default `false`; session replays set it.
 //! - `follow_moves`: the run fails when a client player's position in Vanilla's trace stays
 //!   off its recorded moves ([`crate::follow`]). Default `false`; session replays set it.
+//! - `expect`: what the build must do, checked on Vanilla's trace ([`crate::expect`]): a
+//!   scenario whose build does not work in Vanilla fails the run (`parity fuzz`).
 //!
 //! Random ticks: the level random is reseeded with the world seed after the setup, and the LCG
 //! of random tick positions (`Level.randValue`) starts at the seed's low 32 bits.
 //! - `setup`: applied without updates before frame 0 (`set`, `fill`; `place` with updates).
 //! - `dimensions`: `true` runs the scenario with all three dimensions on the server, ticked
 //!   one after another in Vanilla's order (`performance.tick.parallel-dimensions = false`): the
-//!   Nether and the End are flat too (bedrock, then netherrack or end stone up to y 3), players
+//!   Nether and the End default to flat terrain (bedrock, then netherrack or end stone up to y 3), players
 //!   load chunks like on a normal server (view and simulation distance 2), and every chunk
 //!   ticket loads its chunks at once, like Vanilla's synchronous loads of a teleport. Then
 //!   `dimension` is the dimension of the region (default the overworld), `views` are more
@@ -217,8 +219,8 @@
 //! ```
 //!
 //! - Client players may start with `"inventory": [[slot, item, count], ...]` (Vanilla
-//!   `Inventory` indices: 0–8 hotbar, 9–35 main, 36–39 armor, 40 off hand) and a `"food"`
-//!   level.
+//!   `Inventory` indices: 0–8 hotbar, 9–35 main, 36–39 armor, 40 off hand), a `"food"`
+//!   level, `"health"` and `"container_counter"` (the id of the last opened menu).
 //! - `packet`: the Vanilla packet name (play state, serverbound), `data`: its body in hex
 //!   without the packet id. With `target`, the leading VarInt of the body (the entity id of
 //!   `attack`, `interact`, `player_command`, `pick_item_from_entity`) is replaced by the
@@ -237,7 +239,9 @@
 //!   `world.entities: true` (the parity world corpus, #244) the snapshot's `entities/` load
 //!   with its chunks (their randoms from their UUIDs, see `entity_seed`) and nothing is
 //!   removed. The saved data of each recorded dimension (`data/`: the dragon fight, the
-//!   border, ...) loads on both servers.
+//!   border, ...) loads on both servers. A Nether in `world.dimensions` generates missing
+//!   chunks from the seed. If it has no saved regions, its views are forced on first visit
+//!   so that early fluid ticks and drops cannot change the recorded overworld.
 //! - `world.generated: true`: the region's chunks are not in the snapshot; both servers
 //!   generate them during the run. Vanilla post-processes such chunks in the order its worker
 //!   threads finish them, which varies from run to run (#388, #396: the same leaf ticks in up
@@ -247,6 +251,10 @@
 //!   (`PostProcessing`, or not full yet), which Vanilla runs in the order its worker threads
 //!   finish them; the ticks it schedules, and the ticks those schedule, drain in a different
 //!   order from run to run.
+//! - `world.spawn_seeds` (session replays): the seeds of the players' spawn searches' randoms
+//!   (`PlayerSpawnFinder`, around the world spawn), in order; later searches take the shuffle
+//!   seed. A session's search draws from an unseeded random: the seed makes a replay start
+//!   where the session found its spawn.
 //! - `world.level` (with `dimensions`, the command and data pack worlds of the corpus, #352):
 //!   the snapshot's world folder (with `level.dat`). Its data packs (`datapacks/`) are in the
 //!   scenario world from the start (enabled like new packs), and so is its saved data that
@@ -273,8 +281,8 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 
-use hybrid_base::{BlockPos, ChunkPos};
 use serde_json::Value;
+use hybrid_base::{BlockPos, ChunkPos};
 
 mod server;
 pub use server::ServerSpec;
@@ -306,6 +314,8 @@ pub struct WorldSpec {
     pub game_time: i64,
     /// Overworld random at a recorded session boundary.
     pub overworld_random_state: Option<i64>,
+    /// The seeds of the players' spawn searches, in order (`world.spawn_seeds`).
+    pub spawn_seeds: Vec<i64>,
     pub seed: i64,
     /// A recorded world (`world.snapshot`) instead of the flat layers.
     pub snapshot: Option<std::path::PathBuf>,
@@ -629,6 +639,8 @@ pub struct Divergence {
 /// A scenario entity.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EntitySpec {
+    /// The dig of a player at a session checkpoint.
+    pub dig: Option<hybrid_game::player::DigState>,
     /// Player random at a recorded join or checkpoint.
     pub random_state: Option<i64>,
     /// Name in the trace.
@@ -655,6 +667,11 @@ pub struct EntitySpec {
     pub inventory: Vec<(usize, String, i32)>,
     /// The player's food level at the start (`"food"`).
     pub food: Option<i32>,
+    /// The player's health at the start (`"health"`, `setHealth`).
+    pub health: Option<f32>,
+    /// The id of the player's last opened menu at the start (`"container_counter"`,
+    /// `ServerPlayer.containerCounter`); `None`: 0, no menu opened yet.
+    pub container_counter: Option<i32>,
     /// The player's game mode (`"game_mode"`, default survival).
     pub game_mode: Option<String>,
     /// The tick before whose actions the player joins (`"join"`); `None` = at the start.
@@ -667,6 +684,40 @@ pub struct EntitySpec {
 }
 
 impl EntitySpec {
+    pub(crate) fn resume_dig(&self, player: &mut hybrid_game::player::PlayerData) {
+        if let Some(dig) = &self.dig {
+            player.connection.play.resume_dig(dig);
+        }
+    }
+
+    /// Sets the player's start stacks, food, menu counter and health (`setHealth`: clamped);
+    /// whether the health changed (its entity data is then dirty).
+    pub(crate) fn set_start_state(
+        &self,
+        p: &mut hybrid_game::player::PlayerData,
+    ) -> Result<bool, String> {
+        for (slot, item, count) in &self.inventory {
+            let item = hybrid_data::item::ItemId::by_name(item)
+                .ok_or_else(|| format!("unknown item {item}"))?;
+            if let Some(s) = p.inventory.get_mut(*slot) {
+                *s = hybrid_game::item::ItemStack::new(item.0, *count);
+            }
+        }
+        if let Some(food) = self.food {
+            p.survival.food.food_level = food;
+        }
+        if let Some(counter) = self.container_counter {
+            p.inventory.container_counter = counter;
+        }
+        let Some(health) = self.health else {
+            return Ok(false);
+        };
+        let health = health.clamp(0.0, p.survival.max_health());
+        let changed = health != p.survival.health;
+        p.survival.health = health;
+        Ok(changed)
+    }
+
     /// Whether the entity is a player.
     pub fn is_player(&self) -> bool {
         self.kind == "minecraft:player"
@@ -893,6 +944,7 @@ impl Scenario {
             world: WorldSpec {
                 game_time: world_number("game_time").unwrap_or(0),
                 overworld_random_state: world_number("overworld_random_state"),
+                spawn_seeds: spawn_seeds(world),
                 seed: world_number("seed").unwrap_or(0),
                 snapshot: snapshot(world),
                 snapshot_entities: world_flag(world, "entities"),
@@ -961,6 +1013,14 @@ impl Scenario {
                 .unwrap_or(0),
         })
     }
+}
+
+/// `world.spawn_seeds`.
+fn spawn_seeds(world: Option<&Value>) -> Vec<i64> {
+    world
+        .and_then(|w| w.get("spawn_seeds"))
+        .and_then(Value::as_array)
+        .map_or_else(Vec::new, |a| a.iter().filter_map(Value::as_i64).collect())
 }
 
 /// The scenario's `"ticks"`.
@@ -1059,6 +1119,38 @@ fn vec3(v: Option<&Value>) -> Result<[f64; 3], String> {
     Ok([c(0)?, c(1)?, c(2)?])
 }
 
+/// A player's `"dig"` at a checkpoint. Inferred from the packets it is a running dig without
+/// a crack stage sent; a recorded one also says whether it runs and its delayed destroy.
+fn dig(dig: Option<&Value>) -> Result<Option<hybrid_game::player::DigState>, String> {
+    let Some(dig) = dig else {
+        return Ok(None);
+    };
+    let ticks = |v: &Value| {
+        v["elapsed"]
+            .as_i64()
+            .and_then(|n| i32::try_from(n).ok())
+            .ok_or("bad dig duration")
+    };
+    let delayed = match dig.get("delayed").filter(|d| !d.is_null()) {
+        Some(d) => Some((pos(d.get("pos"))?, ticks(d)?)),
+        None => None,
+    };
+    Ok(Some(hybrid_game::player::DigState {
+        pos: pos(dig.get("pos"))?,
+        face: dig["face"]
+            .as_u64()
+            .and_then(|n| u8::try_from(n).ok())
+            .ok_or("bad dig face")?,
+        elapsed: ticks(dig)?,
+        active: dig["active"].as_bool().unwrap_or(true),
+        crack: dig["crack"]
+            .as_i64()
+            .and_then(|n| i32::try_from(n).ok())
+            .unwrap_or(-1),
+        delayed,
+    }))
+}
+
 fn entity(v: &Value) -> Result<EntitySpec, String> {
     let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
     let kind = s("type").ok_or("an entity needs a type")?;
@@ -1072,6 +1164,7 @@ fn entity(v: &Value) -> Result<EntitySpec, String> {
         )
     };
     Ok(EntitySpec {
+        dig: dig(v.get("dig").filter(|d| !d.is_null()))?,
         random_state: v.get("random_state").and_then(Value::as_i64),
         name: s("name").ok_or("an entity needs a name")?,
         pos: vec3(v.get("pos"))?,
@@ -1112,6 +1205,12 @@ fn entity(v: &Value) -> Result<EntitySpec, String> {
             .get("food")
             .and_then(Value::as_i64)
             .and_then(|f| i32::try_from(f).ok()),
+        health: v.get("health").and_then(Value::as_f64).map(jcast::d2f),
+        container_counter: match v.get("container_counter").map(Value::as_i64) {
+            Some(Some(c @ 0..=100)) => i32::try_from(c).ok(),
+            Some(_) => return Err("container_counter needs 0..=100".to_owned()),
+            None => None,
+        },
         game_mode: s("game_mode"),
         join: match v.get("join").and_then(Value::as_u64) {
             Some(t) if t >= 1 && kind == "minecraft:player" => u32::try_from(t).ok(),

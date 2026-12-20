@@ -3,8 +3,8 @@
 
 #![no_main]
 
-use hybrid_protocol::sets::ServerboundPlay;
 use libfuzzer_sys::fuzz_target;
+use hybrid_protocol::sets::ServerboundPlay;
 
 fuzz_target!(|data: &[u8]| {
     if let Ok(packet) = ServerboundPlay::decode(data) {

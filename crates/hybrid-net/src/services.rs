@@ -25,12 +25,22 @@ pub fn fetch_profile_keys(timeout: Duration) -> Result<Vec<Vec<u8>>, String> {
 pub const PROFILE_LOOKUP_URL: &str =
     "https://api.minecraftservices.com/minecraft/profile/lookup/name/";
 
+/// Whether a name can be an account's (what the account service looks up).
+pub(crate) fn account_name(n: &str) -> bool {
+    (1..=16).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+/// The UUID and name of the account service's answer to a lookup by name.
+pub(crate) fn parse_lookup(body: &str) -> Option<(u128, String)> {
+    let json: serde_json::Value = serde_json::from_str(body).ok()?;
+    let id = hybrid_protocol::types::Uuid::parse(json.get("id")?.as_str()?)?;
+    let found = json.get("name")?.as_str()?;
+    account_name(found).then(|| (id.0, found.to_owned()))
+}
+
 /// `ProfileRepository.findProfileByName`: the UUID and the name as the account spells it;
 /// `None` when no account has the name or the service does not answer within `timeout`.
 pub fn lookup_profile(name: &str, timeout: Duration) -> Option<(u128, String)> {
-    let account_name = |n: &str| {
-        (1..=16).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-    };
     if !account_name(name) {
         return None;
     }
@@ -47,10 +57,7 @@ pub fn lookup_profile(name: &str, timeout: Duration) -> Option<(u128, String)> {
         return None;
     }
     let body = response.read_to_string(16 * 1024).ok()?;
-    let json: serde_json::Value = serde_json::from_str(&body).ok()?;
-    let id = hybrid_protocol::types::Uuid::parse(json.get("id")?.as_str()?)?;
-    let found = json.get("name")?.as_str()?;
-    account_name(found).then(|| (id.0, found.to_owned()))
+    parse_lookup(&body)
 }
 
 /// Parses the key set JSON.

@@ -2,13 +2,14 @@
 
 use hybrid_base::jcast;
 use hybrid_data::block::property::PERSISTENT;
+use hybrid_data::names;
 use std::sync::Arc;
 
+use serde_json::Value;
 use hybrid_base::random::{LegacyRandom, RandomSource};
 use hybrid_base::{BlockPos, ChunkPos, Direction};
 use hybrid_chunk::{HeightmapKind, facts};
 use hybrid_data::block::{BlockId, BlockState, ids};
-use serde_json::Value;
 
 use super::nether_fossil::ignore_structure_and_air;
 use hybrid_nbt::Compound;
@@ -29,23 +30,23 @@ use crate::template::{BoundingBox, Mirror, Rotation, StructureProcessor, Structu
 
 /// `STRUCTURE_LOCATION_PORTALS`.
 const PORTALS: [&str; 10] = [
-    "minecraft:ruined_portal/portal_1",
-    "minecraft:ruined_portal/portal_2",
-    "minecraft:ruined_portal/portal_3",
-    "minecraft:ruined_portal/portal_4",
-    "minecraft:ruined_portal/portal_5",
-    "minecraft:ruined_portal/portal_6",
-    "minecraft:ruined_portal/portal_7",
-    "minecraft:ruined_portal/portal_8",
-    "minecraft:ruined_portal/portal_9",
-    "minecraft:ruined_portal/portal_10",
+    names::structure::RUINED_PORTAL_PORTAL_1,
+    names::structure::RUINED_PORTAL_PORTAL_2,
+    names::structure::RUINED_PORTAL_PORTAL_3,
+    names::structure::RUINED_PORTAL_PORTAL_4,
+    names::structure::RUINED_PORTAL_PORTAL_5,
+    names::structure::RUINED_PORTAL_PORTAL_6,
+    names::structure::RUINED_PORTAL_PORTAL_7,
+    names::structure::RUINED_PORTAL_PORTAL_8,
+    names::structure::RUINED_PORTAL_PORTAL_9,
+    names::structure::RUINED_PORTAL_PORTAL_10,
 ];
 
 /// `STRUCTURE_LOCATION_GIANT_PORTALS`.
 const GIANT_PORTALS: [&str; 3] = [
-    "minecraft:ruined_portal/giant_portal_1",
-    "minecraft:ruined_portal/giant_portal_2",
-    "minecraft:ruined_portal/giant_portal_3",
+    names::structure::RUINED_PORTAL_GIANT_PORTAL_1,
+    names::structure::RUINED_PORTAL_GIANT_PORTAL_2,
+    names::structure::RUINED_PORTAL_GIANT_PORTAL_3,
 ];
 
 /// `RuinedPortalPiece.VerticalPlacement`.
@@ -189,10 +190,11 @@ impl StructureType for RuinedPortalStructure {
             portals: load(&PORTALS),
             giant_portals: load(&GIANT_PORTALS),
             tags: Arc::new(Tags {
-                stairs: parser.block_tag("minecraft:stairs"),
-                slabs: parser.block_tag("minecraft:slabs"),
-                walls: parser.block_tag("minecraft:walls"),
-                features_cannot_replace: parser.block_tag("minecraft:features_cannot_replace"),
+                stairs: parser.block_tag(hybrid_data::tags::block::STAIRS.name()),
+                slabs: parser.block_tag(hybrid_data::tags::block::SLABS.name()),
+                walls: parser.block_tag(hybrid_data::tags::block::WALLS.name()),
+                features_cannot_replace: parser
+                    .block_tag(hybrid_data::tags::block::FEATURES_CANNOT_REPLACE.name()),
             }),
         })
     }
@@ -418,7 +420,7 @@ impl RuinedPortalPiece {
         );
         Self {
             template: TemplatePiece::new(
-                "minecraft:rupo",
+                names::worldgen::structure_piece::RUPO,
                 0,
                 name.to_owned(),
                 template,
@@ -610,7 +612,10 @@ impl RuinedPortalPiece {
         }
         if hybrid_block::is_collision_face_full(state, direction) {
             let vine = ids::VINE.default_state();
-            let vine = vine.set(hybrid_block::direction_property(direction.opposite()), true);
+            let vine = vine.set(
+                hybrid_block::direction_property(direction.opposite()),
+                true,
+            );
             level.set_block_and_update(neighbour, vine);
         }
     }

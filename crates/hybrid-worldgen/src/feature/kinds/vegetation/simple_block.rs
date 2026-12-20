@@ -1,12 +1,12 @@
 //! `simple_block` with the special placements it delegates to: `DoublePlantBlock.placeAt` and
 //! `MossyCarpetBlock.placeAt`.
 
+use serde_json::Value;
 use hybrid_base::BlockPos;
 use hybrid_base::random::RandomSource;
 use hybrid_data::block::property::{BOTTOM, DOUBLE_BLOCK_HALF, WATERLOGGED};
 use hybrid_data::block::values::DoubleBlockHalf;
 use hybrid_data::block::{BlockId, BlockState, ids};
-use serde_json::Value;
 
 use super::multiface::can_attach_at;
 use super::util::{HORIZONTAL, is_water};

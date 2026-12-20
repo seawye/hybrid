@@ -7,7 +7,8 @@
 //! ([`crate::host_locks`]), and the core's operating-system access through the platform layer
 //! ([`crate::platform_check`]), and the crate table of the architecture guide against the
 //! workspace ([`crate::crate_map`]), that no crate adds `minecraft:` by hand
-//! ([`crate::ident_check`]), the layer order of crates and game modules
+//! ([`crate::ident_check`]) or names a Vanilla registry entry by a string literal
+//! ([`crate::names_check`]), the layer order of crates and game modules
 //! ([`crate::layer_check`]) and the facade of the game crate ([`crate::facade_check`]). A test
 //! harness binary (`crates/hybrid-test/src/bin/`) whose `main` ends in an unconditional
 //! `ExitCode::SUCCESS` fails it too: its exit status must come from what ran (#1036).
@@ -75,6 +76,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
         crate::host_locks::check(root),
         crate::crate_map::check(root),
         crate::ident_check::check(root),
+        crate::names_check::check(root),
         crate::layer_check::check(root),
         crate::facade_check::check(root),
     ]

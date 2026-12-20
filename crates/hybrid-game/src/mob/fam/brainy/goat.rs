@@ -10,6 +10,7 @@
 
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Vec3};
+use hybrid_data::names;
 use hybrid_nbt::Compound;
 use hybrid_protocol::packets::play::clientbound::SoundSource;
 use hybrid_world::entity::{EntityFlags, EntityId, Pose};
@@ -208,14 +209,14 @@ pub fn breed_offspring(
 pub fn sound(m: &MobData, what: &str) -> &'static str {
     let screaming = state(m).screaming;
     match (what, screaming) {
-        ("ambient", false) => "minecraft:entity.goat.ambient",
-        ("ambient", true) => "minecraft:entity.goat.screaming.ambient",
-        ("hurt", false) => "minecraft:entity.goat.hurt",
-        ("hurt", true) => "minecraft:entity.goat.screaming.hurt",
-        ("death", false) => "minecraft:entity.goat.death",
-        ("death", true) => "minecraft:entity.goat.screaming.death",
-        (_, false) => "minecraft:entity.goat.ambient",
-        (_, true) => "minecraft:entity.goat.screaming.ambient",
+        ("ambient", false) => names::sound_event::ENTITY_GOAT_AMBIENT,
+        ("ambient", true) => names::sound_event::ENTITY_GOAT_SCREAMING_AMBIENT,
+        ("hurt", false) => names::sound_event::ENTITY_GOAT_HURT,
+        ("hurt", true) => names::sound_event::ENTITY_GOAT_SCREAMING_HURT,
+        ("death", false) => names::sound_event::ENTITY_GOAT_DEATH,
+        ("death", true) => names::sound_event::ENTITY_GOAT_SCREAMING_DEATH,
+        (_, false) => names::sound_event::ENTITY_GOAT_AMBIENT,
+        (_, true) => names::sound_event::ENTITY_GOAT_SCREAMING_AMBIENT,
     }
 }
 
@@ -235,7 +236,8 @@ pub fn ai_step(t: &mut Tick<'_, '_>) {
     let m = t.mob();
     let expected = if m.baby { 1.0 } else { 2.0 };
     #[allow(clippy::float_cmp, reason = "Vanilla compares these floats exactly")]
-    if m.attrs.attack_damage != expected && !m.effects.has(hybrid_item::effect::MobEffect::STRENGTH)
+    if m.attrs.attack_damage != expected
+        && !m.effects.has(hybrid_item::effect::MobEffect::STRENGTH)
     {
         age_boundary(m);
     }
@@ -245,12 +247,12 @@ pub fn ai_step(t: &mut Tick<'_, '_>) {
 pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
     let name = crate::item::item_id(ix.stack).name();
     let baby = ix.ents.mob(ix.target).is_some_and(|m| m.baby);
-    if name == "minecraft:bucket" && !baby {
+    if name == names::item::BUCKET && !baby {
         let screaming = ix.ents.mob(ix.target).is_some_and(|m| state(m).screaming);
         let sound = if screaming {
-            "minecraft:entity.goat.screaming.milk"
+            names::sound_event::ENTITY_GOAT_SCREAMING_MILK
         } else {
-            "minecraft:entity.goat.milk"
+            names::sound_event::ENTITY_GOAT_MILK
         };
         if let Some(pos) = ix.ents.store.get(ix.player).map(|e| e.pos()) {
             let seed = crate::output::sound_seed(&ix.level.seeds);
@@ -265,7 +267,7 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
                 seed,
             );
         }
-        crate::mob::animal::fill_held_pub(ix, "minecraft:milk_bucket");
+        crate::mob::animal::fill_held_pub(ix, names::item::MILK_BUCKET);
         return Interaction::Success;
     }
     let food = crate::mob::animal::is_food(ix.level.game_data(), Kind::Goat, ix.stack.item);
@@ -273,9 +275,9 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
     if r.consumes() && food {
         let screaming = ix.ents.mob(ix.target).is_some_and(|m| state(m).screaming);
         let sound = if screaming {
-            "minecraft:entity.goat.screaming.eat"
+            names::sound_event::ENTITY_GOAT_SCREAMING_EAT
         } else {
-            "minecraft:entity.goat.eat"
+            names::sound_event::ENTITY_GOAT_EAT
         };
         if ix.ents.store.get(ix.target).is_some() {
             let pitch = 0.8 + ix.env.random.next_float() * 0.4;
@@ -404,7 +406,7 @@ pub fn check(b: &mut Behavior, t: &mut Tick<'_, '_>) -> bool {
     match b {
         Behavior::Ram { .. } => brain_ref(t).has(M::RamTarget),
         Behavior::LongJump { jumper, .. } => {
-            let honey = t.level.block(t.block_pos()).block().name() == "minecraft:honey_block";
+            let honey = t.level.block(t.block_pos()).block().name() == names::block::HONEY_BLOCK;
             let f = t.mob_ref().fluids;
             let ok = t.on_ground() && !f.in_water() && !f.in_lava() && !honey;
             if !ok {
@@ -564,9 +566,11 @@ pub fn tick(b: &mut Behavior, t: &mut Tick<'_, '_>, now: i64) {
                     t.core_mut().set_flags(EntityFlags::HAS_IMPULSE, true);
                     brain::brain(t).set(M::LongJumpMidJump, MemValue::Bool(true));
                     let sound = match *jumper {
-                        Jumper::Goat if screaming(t) => "minecraft:entity.goat.screaming.long_jump",
-                        Jumper::Goat => "minecraft:entity.goat.long_jump",
-                        Jumper::Frog => "minecraft:entity.frog.long_jump",
+                        Jumper::Goat if screaming(t) => {
+                            names::sound_event::ENTITY_GOAT_SCREAMING_LONG_JUMP
+                        }
+                        Jumper::Goat => names::sound_event::ENTITY_GOAT_LONG_JUMP,
+                        Jumper::Frog => names::sound_event::ENTITY_FROG_LONG_JUMP,
                     };
                     super::entity_sound_at(t, sound, SoundSource::Neutral, 1.0, 1.0);
                 }
@@ -593,8 +597,8 @@ pub fn stop(b: &mut Behavior, t: &mut Tick<'_, '_>, _now: i64) {
                 let v = t.velocity();
                 t.set_velocity(v.multiply(f64::from(0.1_f32), 1.0, f64::from(0.1_f32)));
                 let sound = match *jumper {
-                    Jumper::Goat => "minecraft:entity.goat.step",
-                    Jumper::Frog => "minecraft:entity.frog.step",
+                    Jumper::Goat => names::sound_event::ENTITY_GOAT_STEP,
+                    Jumper::Frog => names::sound_event::ENTITY_FROG_STEP,
                 };
                 super::entity_sound_at(t, sound, SoundSource::Neutral, 2.0, 1.0);
             }
@@ -702,9 +706,9 @@ fn prepare_ram_tick(
                 MemValue::Vec3(Vec3::new(c.x + sx, c.y, c.z + sz)),
             );
             let sound = if screaming(t) {
-                "minecraft:entity.goat.screaming.prepare_ram"
+                names::sound_event::ENTITY_GOAT_SCREAMING_PREPARE_RAM
             } else {
-                "minecraft:entity.goat.prepare_ram"
+                names::sound_event::ENTITY_GOAT_PREPARE_RAM
             };
             let pitch = crate::mob::combat::voice_pitch(t.mob());
             super::entity_sound_at(t, sound, SoundSource::Neutral, 1.0, pitch);
@@ -732,14 +736,14 @@ fn ram_tick(t: &mut Tick<'_, '_>, direction: Vec3) {
         }
     }
     let impact = if screaming(t) {
-        "minecraft:entity.goat.screaming.ram_impact"
+        names::sound_event::ENTITY_GOAT_SCREAMING_RAM_IMPACT
     } else {
-        "minecraft:entity.goat.ram_impact"
+        names::sound_event::ENTITY_GOAT_RAM_IMPACT
     };
     if let Some(target) = target {
         let damage = t.mob_ref().attrs.attack_damage as f32;
         // `noAggroMobAttack`.
-        let kind = t.env.types.named("minecraft:mob_attack_no_aggro");
+        let kind = t.env.types.named(names::damage_type::MOB_ATTACK_NO_AGGRO);
         let source = crate::mob::combat::entity_source(t.ents, kind, t.id, t.id);
         if crate::mob::combat::hurt(t.level, t.ents, t.env, t.cx, target, source, damage) {
             crate::mob::attack::post_attack_effects(t.level, t.ents, t.env, t.cx, target, &source);
@@ -773,7 +777,7 @@ fn ram_tick(t: &mut Tick<'_, '_>, direction: Vec3) {
         if drop_horn(t) {
             super::entity_sound_at(
                 t,
-                "minecraft:entity.goat.horn_break",
+                names::sound_event::ENTITY_GOAT_HORN_BREAK,
                 SoundSource::Neutral,
                 1.0,
                 1.0,
@@ -1028,7 +1032,10 @@ pub fn jump_vector_for_angle(
         hybrid_base::jmath::sin(angrad),
         hybrid_base::jmath::cos(angrad),
     );
-    let (sinxz, cosxz) = (hybrid_base::jmath::sin(xz), hybrid_base::jmath::cos(xz));
+    let (sinxz, cosxz) = (
+        hybrid_base::jmath::sin(xz),
+        hybrid_base::jmath::cos(xz),
+    );
     let v0sq = r2 * g / (r * sin2 - 2.0 * y * cossq);
     if v0sq < 0.0 {
         return None;
@@ -1096,13 +1103,13 @@ fn create_horn(
     uuid: u128,
     screaming: bool,
 ) -> crate::item::ItemStack {
-    let mut stack = crate::mob::equipment::stack("minecraft:goat_horn");
+    let mut stack = crate::mob::equipment::stack(names::item::GOAT_HORN);
     let tag = if screaming {
         "#minecraft:screaming_goat_horns"
     } else {
         "#minecraft:regular_goat_horns"
     };
-    let Some(ids) = data.map(|d| d.holder_set("minecraft:instrument", tag)) else {
+    let Some(ids) = data.map(|d| d.holder_set(names::registry::INSTRUMENT, tag)) else {
         return stack;
     };
     if ids.is_empty() {

@@ -13,7 +13,9 @@
 )]
 
 pub(crate) mod award;
+use hybrid_data::names;
 pub use hybrid_gamedata::advancements::predicate;
+mod listeners;
 mod progress;
 pub(crate) mod tracking;
 pub(crate) mod trigger;
@@ -23,18 +25,21 @@ pub(crate) mod view;
 
 pub use tracking::tick as tracking_tick;
 pub use trigger::{Event, Snapshot, TriggerContext, TriggerKind, WithProgress};
-pub use view::{fire, listens, looked_at, resolve_combat, snapshot};
+pub use view::{
+    RemoteAward, RemoteKill, award_remote_kill, fire, killed_by_remote, listens, looked_at,
+    resolve_combat, snapshot, snapshot_with, take_remote_kills,
+};
 
 use std::collections::BTreeMap;
 
+pub use progress::{Completed, DoneFn, DoneGate, Grant, GrantFn, GrantGate, PlayerAdvancements};
+use serde_json::Value;
 use hybrid_protocol::packets::play::clientbound::{AdvancementDisplay, AdvancementEntry};
 use hybrid_protocol::text::{Color, Component, HoverEvent, NamedColor};
 use hybrid_protocol::types::Identifier;
-pub use progress::{Grant, GrantFn, GrantGate, PlayerAdvancements};
-use serde_json::Value;
 
-use hybrid_data::registry::qualify;
 use predicate::{Res, object, string};
+use hybrid_data::registry::qualify;
 use trigger::Conditions;
 
 pub use crate::state::advancements::{
@@ -323,7 +328,7 @@ impl Advancements {
                 Err(e) => set
                     .errors
                     .push(hybrid_gamedata::registry_errors::ElementError::new(
-                        "minecraft:advancement",
+                        names::registry::ADVANCEMENT,
                         id,
                         e,
                     )),
@@ -822,7 +827,10 @@ mod tests {
             fn dimension(&self) -> &'static str {
                 "minecraft:overworld"
             }
-            fn block(&self, _: hybrid_base::BlockPos) -> Option<hybrid_data::block::BlockState> {
+            fn block(
+                &self,
+                _: hybrid_base::BlockPos,
+            ) -> Option<hybrid_data::block::BlockState> {
                 None
             }
             fn biome(&self, _: hybrid_base::BlockPos) -> Option<String> {
@@ -877,13 +885,16 @@ mod tests {
         );
         progress.check_inventory(&inventory, None);
         let view = EntityView::new("minecraft:player", hybrid_base::Vec3::ZERO);
-        progress.process(
-            game_data,
-            [],
-            &TriggerContext::new(&Nowhere, &view, &inventory),
-        );
+        let ctx = TriggerContext::new(&Nowhere, &view, &inventory);
+        progress.process(game_data, [], &ctx);
+        let mut completed = progress.take_completed();
+        // The awards stop after each completion for its rewards.
+        while progress.has_events() {
+            progress.process(game_data, [], &ctx);
+            completed.extend(progress.take_completed());
+        }
         assert!(progress.is_done(root));
-        assert!(progress.take_completed().contains(&root));
+        assert!(completed.contains(&root));
         let packet = progress.flush(true).unwrap();
         assert!(packet.reset);
         assert!(

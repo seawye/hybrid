@@ -1,0 +1,102 @@
+{
+  "description": "A sprinting player opens an elytra just above a ledge. The server glide hits the ledge and stops the downward motion. The next packet reports a landing beyond the edge. With no vertical motion the server keeps that ground flag and charges exhaustion for the following sprint jump.",
+  "tier": "fast",
+  "profile": "vanilla",
+  "player_rng": true,
+  "dimensions": true,
+  "rules": {
+    "spawn_monsters": "false"
+  },
+  "region": [
+    [
+      7,
+      -62,
+      6
+    ],
+    [
+      9,
+      -55,
+      10
+    ]
+  ],
+  "setup": [
+    {
+      "op": "fill",
+      "from": [
+        7,
+        -62,
+        8
+      ],
+      "to": [
+        9,
+        -61,
+        10
+      ],
+      "block": "minecraft:air"
+    }
+  ],
+  "ticks": 6,
+  "entities": [
+    {
+      "name": "p",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        8.5,
+        -59.0,
+        8.0
+      ],
+      "inventory": [
+        [
+          38,
+          "minecraft:elytra",
+          1
+        ]
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "tick": 3,
+      "op": "packet",
+      "entity": "p",
+      "packet": "player_command",
+      "target": "p",
+      "data": "000100",
+      "what": "StartSprinting"
+    },
+    {
+      "tick": 4,
+      "op": "packet",
+      "entity": "p",
+      "packet": "player_command",
+      "target": "p",
+      "data": "000600",
+      "what": "StartFallFlying"
+    },
+    {
+      "tick": 4,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "4021000000000000c04de8f5c28f5c29402066666666666600",
+      "what": "MovePlayerPos { x: 8.5, y: -59.82, z: 8.2, on_ground: false }"
+    },
+    {
+      "tick": 5,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "4021000000000000c04e0000000000004020cccccccccccd01",
+      "what": "MovePlayerPos { x: 8.5, y: -60.0, z: 8.4, on_ground: true }"
+    },
+    {
+      "tick": 6,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "4021000000000000c04dca3d70a3d70a402166666666666600",
+      "what": "MovePlayerPos { x: 8.5, y: -59.58, z: 8.7, on_ground: false }"
+    }
+  ]
+}

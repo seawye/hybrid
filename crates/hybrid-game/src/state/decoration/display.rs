@@ -10,7 +10,7 @@ pub struct PlayerAction {
 }
 
 /// An interaction entity.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, hybrid_macros::CutTracked)]
 pub struct Interaction {
     pub width: f32,
     pub height: f32,
@@ -29,16 +29,17 @@ pub struct Transformation {
 }
 
 /// What a display shows.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, hybrid_macros::CutTracked)]
 pub enum Shown {
     Block(BlockState),
     Item {
-        item: ItemStack,
+        item: crate::state::cut::Tracked<ItemStack>,
         /// `ItemDisplayContext` id.
         context: u8,
     },
     Text {
         /// The text component as NBT.
+        #[cut(state = "a text component; a shown item in it is no stack")]
         text: Tag,
         line_width: i32,
         background: i32,
@@ -49,7 +50,7 @@ pub enum Shown {
 }
 
 /// A display entity.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, hybrid_macros::CutTracked)]
 pub struct Display {
     pub transformation: Transformation,
     /// `interpolation_duration`.

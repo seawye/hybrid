@@ -1,7 +1,7 @@
 //! Clients of older versions join a server of the current version through the multi-version
 //! layer: configuration, chunks, walking, and seeing a current-version player (and being seen
 //! by it). One test per oldest release of each larger protocol change: 1.20.5, 1.21, 1.21.4,
-//! 26.1 and the previous releases 26.2 and 26.3.
+//! 26.1 and the previous releases 26.2, 26.3 and 26.4.
 //!
 //! The old clients are written against the older wire formats by hand (packet ids and facts
 //! from `data/multiversion/<version>/`), not with the translation code they test.
@@ -18,6 +18,7 @@
 use std::io::{self, Read, Write};
 use std::time::{Duration, Instant};
 
+use serde_json::Value;
 use hybrid_protocol::client::TestClient;
 use hybrid_protocol::codec::{Reader, write_str, write_varint};
 use hybrid_protocol::packets::handshake::Intent;
@@ -27,7 +28,6 @@ use hybrid_protocol::packets::play::serverbound::{
 use hybrid_protocol::sets::ClientboundPlay;
 use hybrid_protocol::types::{GameProfile, Uuid};
 use hybrid_server::{ServerBuilder, VanillaPack, VirtualConnection, VirtualOpener};
-use serde_json::Value;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -312,8 +312,10 @@ impl OldClient {
 
 /// Skips one network NBT tag (heightmaps before 1.21.5).
 fn skip_nbt(r: &mut Reader<'_>) {
-    let mut budget =
-        hybrid_nbt::Budget::new(hybrid_nbt::read::NETWORK_QUOTA, hybrid_nbt::read::MAX_DEPTH);
+    let mut budget = hybrid_nbt::Budget::new(
+        hybrid_nbt::read::NETWORK_QUOTA,
+        hybrid_nbt::read::MAX_DEPTH,
+    );
     let n = hybrid_nbt::read::skip_network(r.rest(), &mut budget).unwrap();
     r.take(n).unwrap();
 }
@@ -427,6 +429,11 @@ fn f64s(data: &[u8], at: usize) -> [f64; 3] {
 }
 
 #[test]
+fn client_26_4_joins_walks_and_sees_players() {
+    join_walk_see("26.4", "26.4");
+}
+
+#[test]
 fn client_26_3_joins_walks_and_sees_players() {
     join_walk_see("26.3", "26.3");
 }
@@ -470,11 +477,7 @@ fn join_walk_see(dir: &str, release: &'static str) {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("server.properties"), "view-distance=2\n").unwrap();
     std::fs::write(dir.join("eula.txt"), "eula=true\n").unwrap();
-    std::fs::write(
-        dir.join("hybrid.toml"),
-        "profile = \"vanilla\"\n[multiversion]\nversions = \"all\"\n",
-    )
-    .unwrap();
+    std::fs::write(dir.join("hybrid.toml"), "profile = \"vanilla\"\n").unwrap();
     let mut builder = ServerBuilder::new(&dir);
     builder.vanilla_pack(VanillaPack::None).network(false);
     let server = builder.start().expect("server starts");
@@ -516,6 +519,7 @@ fn join_walk_see(dir: &str, release: &'static str) {
             }
             let tail = match proto {
                 ..768 => 1,
+                778.. => 17,
                 776.. => 16,
                 _ => 0,
             };
@@ -688,6 +692,10 @@ fn join_walk_see(dir: &str, release: &'static str) {
                     match r.varint().unwrap() >> 1 {
                         0 => {}
                         1 => {
+                            if proto >= 778 {
+                                // 26.4: `startImmediately` in front of the steps.
+                                r.u8().unwrap();
+                            }
                             r.varint().unwrap();
                         }
                         steps => panic!("{release} {n}: {steps} steps"),
@@ -724,11 +732,17 @@ fn join_walk_see(dir: &str, release: &'static str) {
                             assert_eq!(r.varint().unwrap(), 1, "{release} one path step");
                             let step = r.take(24).unwrap();
                             r.varint().unwrap();
+                            if proto >= 778 {
+                                // 26.4: `startImmediately`.
+                                r.u8().unwrap();
+                            }
                             step
                         }
                         kind => panic!("{release} position path kind {kind}"),
                     };
-                    r.take(8 + 1).unwrap();
+                    // Yaw, pitch, the head rotation (26.4), on ground.
+                    r.take(if proto >= 778 { 8 + 4 + 1 } else { 8 + 1 })
+                        .unwrap();
                 } else {
                     r.take(24 + 24 + 8 + 1).unwrap();
                 }

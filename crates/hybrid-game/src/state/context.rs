@@ -9,13 +9,13 @@ use crate::state::mob::{MobSettings, boss, nav, path, world_action::WorldAction}
 use crate::state::survival::blocks::{BlockAccess, BlockFacts};
 use crate::state::survival::player::ahead::PlayerAhead;
 use crate::state::{Entities, Level, PlayerData};
+use lend::PlayerLend;
 use hybrid_base::random::LegacyRandom;
 use hybrid_base::{Aabb, BlockPos, Vec3};
 use hybrid_item::damage::DamageTypes;
 use hybrid_protocol::packets::play::serverbound::Hand;
 use hybrid_protocol::text::Component;
 use hybrid_world::entity::{EntityId, EntityMut};
-use lend::PlayerLend;
 
 /// What the survival logic reads and writes besides the player.
 pub struct Env<'a> {
@@ -33,6 +33,9 @@ pub struct Env<'a> {
     pub min_y: i32,
     /// The world's void damage (Paper's settings).
     pub void_damage: crate::state::level::settings::VoidDamage,
+    /// Invulnerable players spend exhaustion when they heal naturally
+    /// (`LevelSettings::invulnerable_heal_exhaustion`).
+    pub invulnerable_heal_exhaustion: bool,
     /// `logicalHeight` of the world's dimension type.
     pub logical_height: i32,
     /// The world's dimension, e.g. `minecraft:overworld`.
@@ -189,10 +192,10 @@ pub struct PlayerHost<'a, 'b, 'c> {
     pub entity: &'a mut EntityMut<'b>,
     pub player: &'a mut PlayerData,
     pub env: &'a mut Env<'c>,
-    /// The players among the entities that may cause the damage, with their UUIDs, for the
-    /// pvp rule of player-caused damage; empty where effects hurt without a causing entity
-    /// (ticking effects).
-    pub players: &'a [(EntityId, u128)],
+    /// The players among the entities that may cause the damage, with their UUIDs and whether
+    /// they are in creative mode, for the pvp rule of player-caused damage and
+    /// `isCreativePlayer`; empty where effects hurt without a causing entity (ticking effects).
+    pub players: &'a [(EntityId, u128, bool)],
     /// Names and positions for death messages and knockback, resolved before borrowing the player.
     pub names: &'a [(EntityId, AttackerName, Vec3)],
 }

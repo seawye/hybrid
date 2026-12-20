@@ -10,10 +10,11 @@ authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
 
-# By default no dependencies besides the ABI: plugins build fast and do not share crates with
-# the server.
+# By default no dependencies besides the ABI and the names (`hybrid-keys`, no dependencies
+# of its own): plugins build fast and do not share crates with the server.
 [dependencies]
 hybrid-abi.workspace = true
+hybrid-keys.workspace = true
 
 [lints]
 workspace = true

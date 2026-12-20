@@ -28,6 +28,15 @@ fn missing(name: &str) -> CommandError {
     )
 }
 
+/// The error of a loot evaluation: a bundle weight overflow fails as Vanilla's unexpected
+/// `ArithmeticException`, anything else is an invalid definition.
+fn loot_error(e: String) -> CommandError {
+    if e == hybrid_game::loot::CONTENTS_OVERFLOW {
+        return CommandError::new("command.failed", vec![]);
+    }
+    CommandError::new("command.exception", vec![ErrArg::Str(e)])
+}
+
 /// A `ResourceOrIdArgument` value of `name`: the id or the inline definition as JSON.
 pub fn resource_or_inline(
     args: &Args,
@@ -179,7 +188,7 @@ pub fn apply_modifier(
             rng,
         )
     })
-    .map_err(|e| CommandError::new("command.exception", vec![ErrArg::Str(e)]))?;
+    .map_err(loot_error)?;
     let max = hybrid_game::item::max_stack_size(&out);
     if out.count > max {
         out.count = max;
@@ -195,16 +204,56 @@ pub fn score_of(
     id: EntityId,
     objective: &str,
 ) -> Option<i32> {
-    let holder = match entities.player(id) {
-        Some(p) => p.profile.name.clone(),
-        None => hybrid_protocol::types::Uuid(entities.store.get(id)?.uuid()).to_string(),
+    let board = global.systems.game.scoreboard();
+    if let Some(p) = entities.player(id) {
+        return board.score(&p.profile.name, objective).map(|s| s.value);
+    }
+    let uuid = hybrid_protocol::types::Uuid(entities.store.get(id)?.uuid()).text();
+    board.score(uuid.as_str(), objective).map(|s| s.value)
+}
+
+/// A named predicate as [`hybrid_gamedata::loot::ScoreChecks`] ([`test_predicate`] with
+/// its bounds evaluated once), when it is one.
+pub fn score_checks(
+    game_data: Option<&hybrid_gamedata::GameData>,
+    global: &crate::Parts<'_>,
+    id: &str,
+) -> Option<hybrid_gamedata::loot::ScoreChecks> {
+    let data = &*global.world.game();
+    let named_score = |holder: &str, objective: &str| named_score(global, holder, objective);
+    let ctx = LootContext {
+        named_score: Some(&named_score),
+        ..LootContext::empty()
     };
-    global
-        .systems
-        .game
-        .scoreboard()
-        .score(&holder, objective)
-        .map(|s| s.value)
+    // The bounds read no random; a test of them in [`test_predicate`] draws none either.
+    let mut rng = hybrid_base::random::LegacyRandom::new(0);
+    data.loot.score_checks(game_data, id, &ctx, &mut rng)
+}
+
+/// [`hybrid_gamedata::loot::ScoreChecks::test`] with `this` as the entity: the scores of
+/// [`score_of`], its holder name made once.
+pub fn test_score_checks(
+    checks: &hybrid_gamedata::loot::ScoreChecks,
+    global: &crate::Parts<'_>,
+    entities: &hybrid_game::entities::Entities,
+    this: Option<EntityId>,
+) -> bool {
+    let Some(id) = this else {
+        return false;
+    };
+    let board = global.systems.game.scoreboard();
+    if let Some(p) = entities.player(id) {
+        return checks.test(|objective| board.score(&p.profile.name, objective).map(|s| s.value));
+    }
+    let uuid = entities
+        .store
+        .get(id)
+        .map(|e| hybrid_protocol::types::Uuid(e.uuid()).text());
+    checks.test(|objective| {
+        uuid.as_ref()
+            .and_then(|u| board.score(u.as_str(), objective))
+            .map(|s| s.value)
+    })
 }
 
 /// The score of a holder name in an objective (`score` providers with a `fixed` name).
@@ -238,10 +287,30 @@ pub fn test_predicate(
     this: Option<EntityId>,
     origin: Vec3,
     weather: (bool, bool),
-    predicate: &(Option<String>, Option<serde_json::Value>),
+    predicate: (Option<&str>, Option<&serde_json::Value>),
     rng: &mut dyn LootRandom,
 ) -> Result<bool, String> {
     let data = &*global.world.game();
+    let score = |id: EntityId, objective: &str| score_of(global, entities, id, objective);
+    let named_score = |holder: &str, objective: &str| named_score(global, holder, objective);
+    if predicate.1.is_none()
+        && predicate
+            .0
+            .is_some_and(|id| data.loot.reads_only_scores(id))
+    {
+        // Only scores: no entity facts and no level to build.
+        let ctx = LootContext {
+            origin: Some(origin),
+            this_entity: this,
+            weather: Some(weather),
+            score: Some(&score),
+            named_score: Some(&named_score),
+            ..LootContext::empty()
+        };
+        return data
+            .loot
+            .test_predicate(game_data, predicate.0, None, &ctx, rng);
+    }
     let no_level = |_: &str| 0;
     let entity = this
         .and_then(|id| hybrid_game::mob::attack_facts(game_data, entities, id))
@@ -258,8 +327,6 @@ pub fn test_predicate(
         });
     let item_in_tag = |item: u16, tag: &str| data.item_in_tag(item, tag);
     let holder_set = |registry: &str, entry: &str| data.holder_set(registry, entry);
-    let score = |id: EntityId, objective: &str| score_of(global, entities, id, objective);
-    let named_score = |holder: &str, objective: &str| named_score(global, holder, objective);
     let storage = |id: &str, path: &NbtPath| stored_number(global, id, path);
     // `LocationCheck`: the block at the origin moved by the offset, if loaded.
     let at = BlockPos::containing(origin.x, origin.y, origin.z);
@@ -290,21 +357,12 @@ pub fn test_predicate(
                 world: Some(world),
                 ..ctx
             };
-            data.loot.test_predicate(
-                game_data,
-                predicate.0.as_deref(),
-                predicate.1.as_ref(),
-                &ctx,
-                rng,
-            )
+            data.loot
+                .test_predicate(game_data, predicate.0, predicate.1, &ctx, rng)
         }),
-        None => data.loot.test_predicate(
-            game_data,
-            predicate.0.as_deref(),
-            predicate.1.as_ref(),
-            &ctx,
-            rng,
-        ),
+        None => data
+            .loot
+            .test_predicate(game_data, predicate.0, predicate.1, &ctx, rng),
     }
 }
 
@@ -375,15 +433,13 @@ fn roll_arg(
     };
     let mut out = Vec::new();
     let result = with_context(env, params, |data, ctx, rng| match (&id, &inline) {
-        (Some(id), _) => {
-            data.loot
-                .roll_keeping_empty(Some(data), id, ctx, rng, &mut out);
-            Ok(())
-        }
+        (Some(id), _) => data
+            .loot
+            .roll_keeping_empty(Some(data), id, ctx, rng, &mut out),
         (None, Some(json)) => data.loot.roll_inline(Some(data), json, ctx, rng, &mut out),
         (None, None) => Ok(()),
     });
-    result.map_err(|e| CommandError::new("command.exception", vec![ErrArg::Str(e)]))?;
+    result.map_err(loot_error)?;
     Ok(out)
 }
 
@@ -514,13 +570,15 @@ fn kill_drops(
         ));
     };
     let ents = &env.level.entities;
-    let Some(this_facts) = hybrid_game::mob::attack_facts(env.level.game_data(), ents, id) else {
+    let Some(this_facts) = hybrid_game::mob::attack_facts(env.level.game_data(), ents, id)
+    else {
         return Err(CommandError::new(
             "commands.drop.no_loot_table.entity",
             vec![ErrArg::Component(Box::new(target.display(env.global)))],
         ));
     };
-    let killer = this.and_then(|k| hybrid_game::mob::attack_facts(env.level.game_data(), ents, k));
+    let killer =
+        this.and_then(|k| hybrid_game::mob::attack_facts(env.level.game_data(), ents, k));
     let player = this
         .filter(|&k| ents.player(k).is_some())
         .and_then(|k| hybrid_game::mob::attack_facts(env.level.game_data(), ents, k));
@@ -561,8 +619,9 @@ fn kill_drops(
     let mut out = Vec::new();
     with_context(env, params, |data, ctx, rng| {
         data.loot
-            .roll_keeping_empty(Some(data), &table, ctx, rng, &mut out);
-    });
+            .roll_keeping_empty(Some(data), &table, ctx, rng, &mut out)
+    })
+    .map_err(loot_error)?;
     Ok((out, Some(table)))
 }
 
@@ -659,7 +718,14 @@ fn output(
                 }
                 // `new ItemEntity(level, x, y, z, stack)`: the motion comes from the item's own
                 // random, not the level's.
-                hybrid_game::block::spawn_item_moving(env.level, pos, drop.clone(), None, 10, None);
+                hybrid_game::block::spawn_item_moving(
+                    env.level,
+                    pos,
+                    drop.clone(),
+                    None,
+                    10,
+                    None,
+                );
                 used.track(drop, 1);
             }
         }

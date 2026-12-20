@@ -8,6 +8,7 @@
 
 mod common;
 
+use serde_json::Value;
 use hybrid_base::jcast;
 use hybrid_base::random::{RandomSource, XoroshiroRandom};
 use hybrid_chunk::BiomeId;
@@ -15,7 +16,6 @@ use hybrid_worldgen::biome::{
     BiomeManager, BiomeRegistry, ParameterList, Preset, SearchCache, TargetPoint, obfuscate_seed,
     quantize_coord, target, unquantize_coord,
 };
-use serde_json::Value;
 
 fn int(v: &Value) -> i64 {
     v.as_i64().expect("integer")

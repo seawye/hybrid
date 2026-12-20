@@ -1,5 +1,6 @@
 //! Worlds as the server sees them, their tick context and cross-world hand-offs.
 
+use hybrid_data::names;
 use hybrid_platform::time::{Duration, Instant};
 use std::fmt;
 use std::sync::Arc;
@@ -9,7 +10,7 @@ use hybrid_base::hash::FxHashMap;
 use hybrid_config::WorldRules;
 use hybrid_game::entities::Entities;
 use hybrid_game::level::Level;
-use hybrid_world::chunks::{Chunks, FULL_LEVEL, MAX_FOCUS, MAX_TICKET_LEVEL, PlayerArea, TicketId};
+use hybrid_world::chunks::{Chunks, FULL_LEVEL, MAX_FOCUS, PlayerArea, TicketId};
 use hybrid_world::entity::EntityId;
 use hybrid_world::tracking::{TrackerOutput, Viewer};
 
@@ -18,16 +19,12 @@ use crate::compute::Compute;
 use crate::global::Global;
 use crate::players::{FanOut, WorldBlocks, WorldPlayers};
 use crate::world_updates::WorldUpdates;
-pub(crate) use tickets::player_area;
+use hybrid_game::level::Fork;
 use tickets::{place_player_tickets, release_center};
 
 /// `PrepareSpawnTask.PREPARE_CHUNK_RADIUS`: chunks around the spawn that are full before a
 /// joining player is placed.
 const PREPARE_CHUNK_RADIUS: u8 = 3;
-
-/// Radius of the chunks [`ServerWorld::warm_spawn`] keeps loaded around the world spawn: the
-/// prepared spawn area and the ring around it its light reads.
-const WARM_SPAWN_RADIUS: i32 = PREPARE_CHUNK_RADIUS as i32 + 1;
 
 /// `TicketType.PLAYER_SPAWN`'s timeout: a prepared spawn ticket goes this many ticks after
 /// its connection ended.
@@ -58,6 +55,8 @@ mod entity_phase;
 mod entry;
 mod initial_spawn;
 mod joining;
+mod joint_input;
+pub(crate) use joint_input::{clear_shared_input, decide_shared_input, shared_input};
 mod lead;
 mod night_skip;
 mod portal_command;
@@ -65,6 +64,8 @@ mod profile;
 mod raids;
 mod recording;
 mod refresh;
+pub(crate) mod remote_kill;
+mod save;
 mod tickets;
 mod tracker_overload;
 mod travel;
@@ -165,9 +166,6 @@ pub struct ServerWorld {
     spawn_waiting: Vec<(TicketId, ChunkPos, crate::players::Arrival)>,
     /// Spawn tickets of logins still configuring.
     spawn_prepared: Vec<PreparedSpawn>,
-    /// `performance.chunks.warm-spawn`: whether the server asked to keep the spawn area warm
-    /// ([`ServerWorld::warm_spawn`]), and the centre and tickets that hold it.
-    warm_spawn: (bool, Option<(ChunkPos, Vec<TicketId>)>),
     /// The players' chunk ticket and simulation ticket at each centre chunk with the number
     /// of players there: equal tickets at one chunk give the same levels as one, so dense
     /// players crossing chunks do not recompute the levels of their whole view.
@@ -179,7 +177,7 @@ pub struct ServerWorld {
     /// The load tickets ahead of fast players in the circle shape.
     leads: lead::Leads,
     scratch: Vec<ChunkPos>,
-    /// `performance.region-threading`: the busy tiles' measured costs (empty while it is off).
+    /// `performance.parallel-chunk-ticks`: the busy tiles' measured costs (empty while it is off).
     tile_costs: hybrid_game::level::TileCosts,
     /// Weather, lightning and the players' survival.
     pub(crate) survival: crate::survival::WorldSurvival,
@@ -222,6 +220,10 @@ pub struct ServerWorld {
     pub(crate) phase: Arc<crate::watchdog::WorldPhase>,
     /// Time spent on input already handled while all worlds were idle.
     input_time: Option<Duration>,
+    /// When the joint input phase started the world's input, between its two parts.
+    input_started: Option<hybrid_platform::time::Instant>,
+    /// The players' positions before this tick's packets, for `PLAYERS_MOVED`.
+    moved_from: Option<Vec<(u128, [f64; 3])>>,
     /// A `/hybrid profile` runs this tick.
     profiling: bool,
     /// What this world measured for the running or last profile, until the server takes it.
@@ -242,27 +244,6 @@ macro_rules! lap {
 }
 
 mod tick_phases;
-
-pub(crate) fn shared_input(global: &Global) -> bool {
-    use hybrid_abi::events::event;
-    [
-        event::PLAYER_JOIN,
-        event::PLAYER_LEAVE,
-        event::PLAYER_INTERACT,
-        event::PLAYER_INTERACT_ENTITY,
-        event::PLAYER_ATTACK_ENTITY,
-        event::BLOCK_BREAK,
-        event::PLAYER_TOGGLE_SNEAK,
-        event::PLAYER_TOGGLE_SPRINT,
-        event::PLAYER_TOGGLE_FLIGHT,
-        event::PLAYER_ITEM_HELD,
-        event::PLAYER_SWAP_HANDS,
-        event::PLAYER_DROP_ITEM,
-        event::ENTITY_DAMAGE,
-    ]
-    .into_iter()
-    .any(|kind| global.plugin.plugins.wants(kind))
-}
 
 impl fmt::Debug for ServerWorld {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -339,7 +320,7 @@ impl ServerWorld {
         rules: Arc<WorldRules>,
         players: WorldPlayers,
         mut level: Level,
-        survival: crate::survival::WorldSurvival,
+        mut survival: crate::survival::WorldSurvival,
         mut mobs: crate::mobs::WorldMobs,
         data: hybrid_storage::saved_data::SavedDataStore,
         dragon_fight: bool,
@@ -351,12 +332,13 @@ impl ServerWorld {
         }
         mobs.init_raids(&data, &mut level);
         // `MinecraftServer.customSpawners`: the wandering trader spawner of the overworld.
-        if dimension == "minecraft:overworld" {
+        if dimension == names::dimension_type::OVERWORLD {
             mobs.init_trader_spawner(&data, &level.seeds);
         }
         if let Some(climate) = survival.climate() {
             level.set_climate(Arc::clone(climate));
         }
+        survival.invulnerable_heal_exhaustion = level.settings.invulnerable_heal_exhaustion;
         level
             .entities
             .set_entity_callbacks(entry::PairAtOnce::of(&*survival.tracker));
@@ -396,7 +378,6 @@ impl ServerWorld {
             player_tickets: FxHashMap::default(),
             spawn_waiting: Vec::new(),
             spawn_prepared: Vec::new(),
-            warm_spawn: (false, None),
             focus: tickets::Focus::default(),
             load_rates,
             leads: lead::Leads::default(),
@@ -423,6 +404,8 @@ impl ServerWorld {
             pregen: None,
             phase: Arc::default(),
             input_time: None,
+            input_started: None,
+            moved_from: None,
             profiling: false,
             profile: None,
         }
@@ -680,7 +663,8 @@ impl ServerWorld {
     /// to go live then go live and are sent at once instead of with the next tick, while the
     /// time before the next tick allows.
     pub(crate) fn pump_chunks(&mut self) {
-        let started = (self.profiling && self.profile.is_some()).then(hybrid_platform::time::now);
+        let started =
+            (self.profiling && self.profile.is_some()).then(hybrid_platform::time::now);
         self.pump_and_send();
         if let Some(started) = started
             && let Some(profile) = self.profile.as_deref_mut()
@@ -696,7 +680,9 @@ impl ServerWorld {
     fn pump_and_send(&mut self) {
         self.level.chunks.pump();
         self.level.chunks.take_due(&mut self.due_between);
-        if self.due_between.is_empty() {
+        let pregen = self.pregen.is_some();
+        let requests = !self.plugin_tickets.requests.is_empty();
+        if self.due_between.is_empty() && !pregen && !requests {
             return;
         }
         if self
@@ -709,8 +695,12 @@ impl ServerWorld {
         }
         let entities = &self.level.entities;
         let waiting = &mut self.waiting_players;
+        let run = self.pregen.as_deref();
+        let plugin_requests = &self.plugin_tickets.requests;
         self.due_between.retain(|&pos| {
-            let mut wanted = false;
+            // A pregeneration's or plugin request's chunk goes live now, so its ticket goes to
+            // the next chunk.
+            let mut wanted = run.is_some_and(|run| run.wants(pos)) || plugin_requests.wants(pos);
             for (id, player) in entities.all_players() {
                 if player.connection.chunks.is_pending(pos) {
                     wanted = true;
@@ -744,6 +734,20 @@ impl ServerWorld {
             }
             self.packets.mark_sent(&mut self.level.chunks);
         }
+        if pregen || requests {
+            let promoted = std::mem::take(&mut self.due_between);
+            let mut changed = pregen && crate::operator::pregen::between_ticks(self, &promoted);
+            if requests {
+                let frame = Arc::clone(&self.frame);
+                changed |= crate::plugins::between_ticks(self, &*frame, &promoted);
+            }
+            if changed {
+                // The moved tickets take effect and their first steps start now.
+                self.level.apply_tickets_between_ticks();
+                self.level.chunks.pump();
+            }
+            self.due_between = promoted;
+        }
         self.due_between.clear();
         self.waiting_players.clear();
     }
@@ -767,6 +771,7 @@ impl ServerWorld {
     pub(crate) fn set_rules(&mut self, rules: Arc<WorldRules>, max_chained_property: i32) {
         let mut settings = self.level.settings.clone();
         crate::world_setup::apply_simulation_rules(&mut settings, &rules, max_chained_property);
+        self.survival.invulnerable_heal_exhaustion = settings.invulnerable_heal_exhaustion;
         self.level.set_settings(settings);
         self.level.chunks.set_max_relights(
             usize::try_from(rules.simulation.max_relights_per_tick).unwrap_or(usize::MAX),
@@ -776,7 +781,7 @@ impl ServerWorld {
             .set_anti_xray(&rules.anti_xray, &self.dimension);
         self.packets.set_rules(&rules.chunks);
         self.load_rates.set_rules(&rules);
-        let area = tickets::player_area(&rules.chunks);
+        let area = PlayerArea::of(&rules.chunks);
         if self.level.chunks.settings().player_area != area {
             self.level.chunks.set_player_area(area);
             self.replace_load_tickets();
@@ -878,6 +883,7 @@ impl ServerWorld {
         {
             self.place_ready_spawns(ctx.global, ctx.frame);
         }
+        self.publish_player_values(ctx);
         // One write per connection and tick.
         for (_, player) in self.level.entities.all_players() {
             player.connection.sink.flush();
@@ -901,9 +907,7 @@ impl ServerWorld {
         self.report_rules();
         // Save rounds take only the time left in the tick (#47).
         let left = ctx.deadline.saturating_sub(ctx.global.ticking.clock.now());
-        self.level
-            .chunks
-            .autosave_step(std::time::Duration::from_nanos(left));
+        self.step_save_round(Duration::from_nanos(left));
         lap!(self, Saving);
         self.phase.end();
         let left = ctx.deadline.saturating_sub(ctx.global.ticking.clock.now());
@@ -1110,6 +1114,11 @@ impl ServerWorld {
             return;
         }
         chunks.set_simulation_distance(i32::from(distance));
+        if matches!(chunks.settings().player_area, PlayerArea::Circle { .. }) {
+            // The circle's load ticket keeps the new simulation distance's square full.
+            self.replace_load_tickets();
+        }
+        let chunks = &mut self.level.chunks;
         let level = chunks.player_simulation_level();
         for (center, entry) in &mut self.center_tickets {
             // The new ticket first: chunks in both distances keep ticking.
@@ -1160,62 +1169,61 @@ impl ServerWorld {
         self.level.chunks.pending_full()
     }
 
-    /// Takes the running save round's chunks for at most `budget` in a tick that runs no
-    /// world (paused, plugin reload), as the world tick does after its work.
+    /// Takes the journal cut's record round, then the running save round's chunks, for at
+    /// most `budget`: after the world tick's work, or alone in a tick that runs no world.
     pub(crate) fn step_save_round(&mut self, budget: Duration) {
-        self.level.chunks.autosave_step(budget);
+        let started = hybrid_platform::time::now();
+        self.level.step_record_round(budget);
+        self.level
+            .chunks
+            .autosave_step(budget.saturating_sub(started.elapsed()));
     }
 
-    /// Saves the world like Vanilla (`saveEverything`): the players always, the chunks and the
-    /// dimension's saved data unless `skip_chunks` (`/save-off`). `flush` waits until the
-    /// chunks are written and committed (shutdown, `/save-all flush`); otherwise a save round
-    /// starts that captures them from the remaining time of the next ticks.
-    pub(crate) fn save(&mut self, flush: bool, skip_chunks: bool) {
-        log::debug!("Saving {} (flush: {flush})", self.dimension);
-        self.players.save_all(&self.level);
-        if !skip_chunks {
-            self.fire_save();
-            self.save_world(flush);
-        }
+    pub(crate) fn in_transit(&self) -> bool {
+        !self.arrivals.is_empty() || !self.entity_arrivals.is_empty()
     }
 
-    pub(crate) fn fire_save(&self) {
-        if let Some(hooks) = self
-            .level
-            .hooks_for(hybrid_game::hooks::EventKind::WorldSave)
-        {
-            hooks.event(
-                hybrid_game::hooks::HookWorld::NONE,
-                &mut hybrid_game::hooks::Event::new(hybrid_game::hooks::EventKind::WorldSave),
-            );
-        }
+    /// All world-save callbacks ran before the cut. Only refresh persistence state here.
+    pub(crate) fn capture_group(&mut self, global: &Global) -> bool {
+        self.prepare_group(global, &hybrid_game::level::inline_fork)
+            && self.level.chunks.capture_group()
     }
 
-    pub(crate) fn save_world(&mut self, flush: bool) {
-        if let Some(border) = self.level.border.take_dirty() {
-            self.data.write(crate::border::SAVED_DATA, border.to_nbt());
+    /// [`ServerWorld::capture_group`] whose chunk records are encoded in the background
+    /// ([`hybrid_world::chunks::Chunks::begin_group`]): `None` if nothing was captured,
+    /// else whether the point may be published as far as this world knows now.
+    /// The block entities and entities are serialized on `compute`'s threads.
+    pub(crate) fn begin_group(&mut self, global: &Global, compute: &Compute) -> Option<bool> {
+        let fork = |n: usize, job: &(dyn Fn(usize) + Sync)| compute.for_each(n, job);
+        self.prepare_group(global, &fork)
+            .then(|| self.level.chunks.begin_group(&fork))
+    }
+
+    /// The players' checkpoints and the live state written into the chunks of a joint cut.
+    fn prepare_group(&mut self, global: &Global, fork: &Fork<'_>) -> bool {
+        for (id, _) in self.level.entities.all_players() {
+            if !self.players.checkpoint(&self.level, global, id) {
+                return false;
+            }
         }
-        if self.level.structure_refs().take_dirty() {
-            self.data.write(
-                hybrid_game::level::STRUCTURE_REFS_SAVED_DATA,
-                self.level.structure_refs().to_nbt(),
-            );
+        self.level.save_cut(fork);
+        // Pending chunks keep their disk entities. Wait for the normal load before
+        // committing, or a stack moved into such a chunk would be missing.
+        let store = &self.level.entities.store;
+        let sections = store.sections();
+        if sections.chunks().any(|(x, z)| {
+            !self
+                .level
+                .entities_loaded(hybrid_base::ChunkPos::new(x, z))
+                && sections.in_chunk(x, z).any(|id| {
+                    store
+                        .get(id)
+                        .is_some_and(|e| e.kind() != hybrid_data::entity::ids::PLAYER)
+                })
+        }) {
+            return false;
         }
-        if self.level.forced.take_dirty() | std::mem::take(&mut self.tickets_dirty) {
-            crate::chunk_tickets::save(&self.data, &self.level, &self.saved_tickets());
-        }
-        if let (Some(extra), Some(spawn)) = (&mut self.extra_spawn, self.level.own_spawn)
-            && extra.submitted != spawn
-        {
-            extra.save(
-                spawn,
-                &self.dimension,
-                &self.data,
-                &self.frame.global.world.level,
-            );
-        }
-        self.data.save();
-        self.level.save(flush);
+        true
     }
 
     pub(crate) fn occupied(&self) -> bool {

@@ -5,6 +5,7 @@
 use hybrid_base::{BlockPos, Vec3};
 use hybrid_data::block::property::CREAKING_HEART_STATE;
 use hybrid_data::block::values::CreakingHeartState;
+use hybrid_data::names;
 use hybrid_nbt::{Compound, Tag};
 use hybrid_world::entity::EntityId;
 
@@ -103,14 +104,14 @@ pub const HEART_BOUND_MALUS: &crate::mob::path::MalusTable = &[
 ];
 
 pub fn ambient_sound(m: &MobData) -> Option<&'static str> {
-    (!creaking(m).active).then_some("minecraft:entity.creaking.ambient")
+    (!creaking(m).active).then_some(names::sound_event::ENTITY_CREAKING_AMBIENT)
 }
 
 pub fn hurt_sound(m: &MobData) -> &'static str {
     if creaking(m).home.is_some() {
-        "minecraft:entity.creaking.sway"
+        names::sound_event::ENTITY_CREAKING_SWAY
     } else {
-        "minecraft:entity.hostile.hurt"
+        names::sound_event::ENTITY_HOSTILE_HURT
     }
 }
 
@@ -167,7 +168,7 @@ fn death_effects(t: &mut Tick<'_, '_>, death: HeartDeath) {
     };
     let id = t.id;
     crate::mob::combat::blame_and_die(t.level, t.ents, t.env, t.cx, id, source);
-    super::make_sound(t, "minecraft:entity.creaking.twitch");
+    super::make_sound(t, names::sound_event::ENTITY_CREAKING_TWITCH);
 }
 
 /// `Creaking.tickDeath`: a heart-bound creaking torn down with its heart twitches 45 ticks,
@@ -203,10 +204,13 @@ fn tear_down(t: &mut Tick<'_, '_>) {
         .with(CREAKING_HEART_STATE, CreakingHeartState::Awake)
         .unwrap_or(heart);
     for (state, count) in [
-        (hybrid_data::block::ids::PALE_OAK_WOOD.default_state(), 100),
+        (
+            hybrid_data::block::ids::PALE_OAK_WOOD.default_state(),
+            100,
+        ),
         (heart, 10),
     ] {
-        let mut particle = crate::level::particles::simple("minecraft:block_crumble");
+        let mut particle = crate::level::particles::simple(names::particle_type::BLOCK_CRUMBLE);
         hybrid_protocol::codec::write_varint(&mut particle.options, i32::from(state.0));
         t.cx.send_particles(particle, centre, count, spread, 0.0);
     }
@@ -237,7 +241,7 @@ pub fn ai_step(t: &mut Tick<'_, '_>) {
             Some(id),
         );
         if can {
-            super::make_sound(t, "minecraft:entity.creaking.unfreeze");
+            super::make_sound(t, names::sound_event::ENTITY_CREAKING_UNFREEZE);
         } else {
             // `stopInPlace`.
             t.nav().stop();
@@ -247,7 +251,7 @@ pub fn ai_step(t: &mut Tick<'_, '_>) {
             m.speed = 0.0;
             let v = t.velocity();
             t.set_velocity(Vec3::new(0.0, v.y.min(0.0), 0.0));
-            super::make_sound(t, "minecraft:entity.creaking.freeze");
+            super::make_sound(t, names::sound_event::ENTITY_CREAKING_FREEZE);
         }
         creaking_mut(t.mob()).can_move = can;
         t.core_mut().mark_data_dirty();
@@ -296,7 +300,7 @@ fn check_can_move(t: &mut Tick<'_, '_>) -> bool {
 fn wears_disguise(t: &Tick<'_, '_>, player: EntityId) -> bool {
     t.ents.player(player).is_some_and(|p| {
         let head = p.inventory.equipment(crate::item::EquipmentSlot::Head);
-        crate::item::item_id(head).name() == "minecraft:carved_pumpkin"
+        crate::item::item_id(head).name() == names::item::CARVED_PUMPKIN
     })
 }
 
@@ -336,7 +340,7 @@ pub fn activate(t: &mut Tick<'_, '_>, player: EntityId) {
     t.mob().target = Some(player);
     super::ai::set_attack_target(t.mob(), Some(player));
     action_event(t);
-    super::make_sound(t, "minecraft:entity.creaking.activate");
+    super::make_sound(t, names::sound_event::ENTITY_CREAKING_ACTIVATE);
     t.core_mut().mark_data_dirty();
 }
 
@@ -348,7 +352,7 @@ pub fn deactivate(t: &mut Tick<'_, '_>) {
     t.mob().target = None;
     super::ai::set_attack_target(t.mob(), None);
     action_event(t);
-    super::make_sound(t, "minecraft:entity.creaking.deactivate");
+    super::make_sound(t, names::sound_event::ENTITY_CREAKING_DEACTIVATE);
     t.core_mut().mark_data_dirty();
 }
 

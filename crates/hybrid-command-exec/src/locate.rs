@@ -11,6 +11,7 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
+use hybrid_data::names;
 use hybrid_platform::time::Instant;
 
 use crate::syntax::{LocateOp, PlaceOp};
@@ -88,7 +89,7 @@ pub fn locate(
                 ResourceOrTag::Resource(id)
                     if !hybrid_command::Source::resource_exists(
                         source,
-                        "minecraft:worldgen/structure",
+                        names::registry::WORLDGEN_STRUCTURE,
                         id,
                     ) =>
                 {
@@ -100,7 +101,7 @@ pub fn locate(
                 ResourceOrTag::Resource(id) => vec![id.clone()],
                 ResourceOrTag::Tag(tag) => {
                     let tags = env.global.systems.game.tags();
-                    tags.get("minecraft:worldgen/structure")
+                    tags.get(names::registry::WORLDGEN_STRUCTURE)
                         .and_then(|t| t.get(tag))
                         .cloned()
                         .ok_or_else(|| {
@@ -161,12 +162,11 @@ pub fn locate(
                     let name = &terrain.biomes().get(id).name;
                     match arg {
                         ResourceOrTag::Resource(r) => r == name,
-                        ResourceOrTag::Tag(tag) => {
-                            env.global
-                                .systems
-                                .game
-                                .in_tag("minecraft:worldgen/biome", tag, name)
-                        }
+                        ResourceOrTag::Tag(tag) => env.global.systems.game.in_tag(
+                            names::registry::WORLDGEN_BIOME,
+                            tag,
+                            name,
+                        ),
                     }
                 };
                 let (min_y, max_y) = (env.level.min_y(), env.level.max_y());
@@ -484,7 +484,7 @@ fn place_in(
             let max_depth = args.int("max_depth").copied().unwrap_or(1);
             let failed = || CommandError::new("commands.place.jigsaw.failed", vec![]);
             let (packs, generator) = generation(env).ok_or_else(failed)?;
-            if !wgp::has_entry(&packs, "minecraft:worldgen/template_pool", pool) {
+            if !wgp::has_entry(&packs, names::registry::WORLDGEN_TEMPLATE_POOL, pool) {
                 return Err(CommandError::new(
                     "commands.place.jigsaw.invalid",
                     vec![ErrArg::Str(pool.clone())],
@@ -568,7 +568,7 @@ pub fn plugin_locate_biome(
 ) -> Option<(BlockPos, String)> {
     let g = level.generation.as_ref()?;
     let terrain = g.terrain();
-    let biome_tags = tags.get("minecraft:worldgen/biome");
+    let biome_tags = tags.get(names::registry::WORLDGEN_BIOME);
     let accepted = |id: u16| {
         let name = &terrain.biomes().get(id).name;
         biomes.iter().any(|b| match HolderSetRef::parse(b) {
@@ -622,7 +622,7 @@ pub fn plugin_locate(
     for entry in structure.split_ascii_whitespace() {
         match HolderSetRef::parse(entry) {
             HolderSetRef::Tag(tag) => wanted.extend(
-                tags.get("minecraft:worldgen/structure")
+                tags.get(names::registry::WORLDGEN_STRUCTURE)
                     .and_then(|t| t.get(&*tag))
                     .into_iter()
                     .flatten()
@@ -664,7 +664,7 @@ pub fn plugin_locate(
 impl hybrid_game::map::Explorer for MapExplorer {
     fn structures(&self, terrain: &TerrainGenerator, destination: &[String]) -> Vec<StructureId> {
         // The holder set: structure ids and `#tag`s.
-        let tags = self.tags.get("minecraft:worldgen/structure");
+        let tags = self.tags.get(names::registry::WORLDGEN_STRUCTURE);
         let mut wanted: Vec<StructureId> = Vec::new();
         for entry in destination {
             match HolderSetRef::parse(entry) {
@@ -686,8 +686,8 @@ impl hybrid_game::map::Explorer for MapExplorer {
     ) -> Box<dyn FnMut(BlockPos) -> bool + 'a> {
         let watery = self
             .tags
-            .get("minecraft:worldgen/biome")
-            .and_then(|t| t.get("minecraft:water_on_map_outlines"));
+            .get(names::registry::WORLDGEN_BIOME)
+            .and_then(|t| t.get(hybrid_data::tags::biome::WATER_ON_MAP_OUTLINES.name()));
         let mut resolver = terrain
             .biome_source()
             .create_caching_resolver(terrain.program(), terrain.climate());
@@ -730,7 +730,9 @@ fn place_template(
     strict: bool,
 ) -> Result<i32, CommandError> {
     use hybrid_game::level::PlaceArea;
-    use hybrid_worldgen::template::{Mirror, Rotation, StructurePlaceSettings, StructureProcessor};
+    use hybrid_worldgen::template::{
+        Mirror, Rotation, StructurePlaceSettings, StructureProcessor,
+    };
     let id = args
         .identifier("template")
         .ok_or_else(|| missing("template"))?;

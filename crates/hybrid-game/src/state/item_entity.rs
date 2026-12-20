@@ -2,14 +2,14 @@ use crate::item::ItemStack;
 use hybrid_base::{BlockPos, Vec3};
 
 /// The kind data of an item entity.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, hybrid_macros::CutTracked)]
 #[allow(
     clippy::struct_excessive_bools,
     reason = "independent flags of Vanilla's ItemEntity and Entity fields"
 )]
 pub struct ItemData {
     /// The stack (`DATA_ITEM`).
-    pub stack: ItemStack,
+    pub stack: crate::state::cut::Tracked<ItemStack>,
     /// Ticks lived.
     pub age: i16,
     /// Ticks until it can be picked up.

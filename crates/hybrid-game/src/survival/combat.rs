@@ -1,6 +1,7 @@
 //! `CombatTracker` (the damage a living entity took recently, for its death message) and
 //! `CombatRules` (armour).
 
+use hybrid_data::names;
 use hybrid_protocol::text::{ClickEvent, Component, HoverEvent};
 
 use super::damage::{DamageTypes, DeathMessageType, tag};
@@ -27,16 +28,16 @@ impl FallLocation {
     /// `blockToFallLocation` by block name.
     pub fn of_block(name: &str, is_trapdoor: bool) -> FallLocation {
         match name {
-            "minecraft:ladder" => FallLocation::Ladder,
+            names::block::LADDER => FallLocation::Ladder,
             _ if is_trapdoor => FallLocation::Ladder,
-            "minecraft:vine" => FallLocation::Vines,
-            "minecraft:weeping_vines" | "minecraft:weeping_vines_plant" => {
+            names::block::VINE => FallLocation::Vines,
+            names::block::WEEPING_VINES | names::block::WEEPING_VINES_PLANT => {
                 FallLocation::WeepingVines
             }
-            "minecraft:twisting_vines" | "minecraft:twisting_vines_plant" => {
+            names::block::TWISTING_VINES | names::block::TWISTING_VINES_PLANT => {
                 FallLocation::TwistingVines
             }
-            "minecraft:scaffolding" => FallLocation::Scaffolding,
+            names::block::SCAFFOLDING => FallLocation::Scaffolding,
             _ => FallLocation::OtherClimbable,
         }
     }
@@ -223,7 +224,7 @@ impl CombatTracker {
 /// The display name of a source's causing entity, else the type name it was recorded with.
 fn cause_name(entry: &CombatEntry) -> Option<AttackerName> {
     entry.source.cause?;
-    entry.names.cause.clone().or_else(|| {
+    entry.names.cause.as_deref().cloned().or_else(|| {
         entry.source.cause_name.map(|key| AttackerName {
             name: Component::translatable(key, vec![]),
             item: None,
@@ -281,7 +282,8 @@ fn localized_death_message(
             killing
                 .names
                 .direct
-                .clone()
+                .as_deref()
+                .cloned()
                 .unwrap_or_else(Component::empty),
             None,
         ),
@@ -412,11 +414,11 @@ mod tests {
         clippy::unnecessary_wraps,
         reason = "same signature as its siblings; Vanilla's counterpart may return null"
     )]
-    fn named(name: &str) -> Option<AttackerName> {
-        Some(AttackerName {
+    fn named(name: &str) -> Option<Box<AttackerName>> {
+        Some(Box::new(AttackerName {
             name: Component::text(name),
             item: None,
-        })
+        }))
     }
 
     /// Dragon breath (#231): `indirectMagic(cloud, dragon)` names the dragon, never a raw
@@ -432,7 +434,7 @@ mod tests {
         };
         let names = SourceNames {
             cause: named("Ender Dragon"),
-            direct: Some(Component::text("Area Effect Cloud")),
+            direct: Some(Box::new(Component::text("Area Effect Cloud"))),
             responsible: None,
             ..SourceNames::default()
         };
@@ -452,10 +454,10 @@ mod tests {
             ..DamageSource::of(types.player_attack)
         };
         let names = SourceNames {
-            cause: Some(AttackerName {
+            cause: Some(Box::new(AttackerName {
                 name: Component::text("Bob"),
                 item: Some(Component::text("[Sting]")),
-            }),
+            })),
             ..SourceNames::default()
         };
         tracker.record_damage(hit(source, names, 0.0), 1, true, true);
@@ -477,7 +479,7 @@ mod tests {
             ..DamageSource::of(types.arrow)
         };
         let names = SourceNames {
-            direct: Some(Component::text("Arrow")),
+            direct: Some(Box::new(Component::text("Arrow"))),
             ..SourceNames::default()
         };
         tracker.record_damage(hit(source, names, 0.0), 1, true, false);

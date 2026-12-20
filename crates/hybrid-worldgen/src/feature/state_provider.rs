@@ -12,11 +12,11 @@
 use hybrid_base::jcast;
 use std::sync::Arc;
 
+use serde_json::Value;
 use hybrid_base::math::{clamp_f, clamped_map};
 use hybrid_base::random::{LegacyRandom, RandomSource};
 use hybrid_base::{BlockPos, Direction};
 use hybrid_data::block::{BlockState, PROPERTIES, PropertyInfo};
-use serde_json::Value;
 
 use super::FeatureParser;
 use super::predicate::{BlockPredicate, ordered_blocks, parse_direction};
@@ -630,8 +630,8 @@ fn parse_int_range(json: &Value) -> Result<(i32, i32), Error> {
 
 #[cfg(test)]
 mod tests {
-    use hybrid_data::block::BlockId;
     use serde_json::json;
+    use hybrid_data::block::BlockId;
 
     use super::*;
 

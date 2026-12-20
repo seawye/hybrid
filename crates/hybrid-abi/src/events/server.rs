@@ -122,24 +122,5 @@ decl! {
             /// One of [`reload_cause`].
             pub cause: u32,
         }
-        /// `PAPER_COMMAND_REGISTERED`. Since 1.35.
-        pub struct CommandRegisteredEvent {
-            /// Header; cancellable: the command is omitted from the player's command tree.
-            pub header: EventHeader,
-            /// The command name.
-            pub command: Str,
-            /// The registered command label.
-            pub label: Str,
-            /// The command's aliases.
-            pub aliases: Items<Str>,
-            /// The Brigadier root literal name or node payload.
-            pub literal: Str,
-            /// Replaces the Brigadier root literal or node JSON payload.
-            pub literal_out: *const TextOut,
-            /// Serialized Brigadier node and argument descriptor JSON.
-            pub brigadier_json: Str,
-            /// Non-zero when raw arguments are used.
-            pub raw_args: Bool,
-        }
     }
 }

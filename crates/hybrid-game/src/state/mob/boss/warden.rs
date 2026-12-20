@@ -20,6 +20,9 @@ pub struct State {
     pub client_anger: i32,
 }
 
+/// Anger names entities and numbers, never stacks.
+impl crate::state::cut::CutState for State {}
+
 /// Level changes of the warden and sculk machinery, applied right after the mob tick that
 /// queued them (the tick only reads the level).
 #[derive(Clone, Copy, Debug, PartialEq)]

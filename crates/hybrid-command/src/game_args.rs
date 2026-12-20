@@ -3,6 +3,7 @@
 //! `ResourceOrIdArgument`, `SlotsArgument`, `ParticleArgument`, ...). Block and item arguments
 //! live in [`crate::block_arg`] and [`crate::item_arg`].
 
+use hybrid_data::names;
 use hybrid_data::registry::{MINECRAFT, qualify};
 use hybrid_nbt::Tag;
 use hybrid_protocol::text::{Component, Style};
@@ -71,27 +72,27 @@ const CUSTOM_CRITERIA: [&str; 11] = [
 
 /// Stat types and the registries of their values (`StatType.getRegistry`).
 const STAT_TYPES: [(&str, &str); 9] = [
-    ("minecraft:mined", "minecraft:block"),
-    ("minecraft:crafted", "minecraft:item"),
-    ("minecraft:used", "minecraft:item"),
-    ("minecraft:broken", "minecraft:item"),
-    ("minecraft:picked_up", "minecraft:item"),
-    ("minecraft:dropped", "minecraft:item"),
-    ("minecraft:killed", "minecraft:entity_type"),
-    ("minecraft:killed_by", "minecraft:entity_type"),
-    ("minecraft:custom", "minecraft:custom_stat"),
+    (names::stat_type::MINED, names::registry::BLOCK),
+    (names::stat_type::CRAFTED, names::registry::ITEM),
+    (names::stat_type::USED, names::registry::ITEM),
+    (names::stat_type::BROKEN, names::registry::ITEM),
+    (names::stat_type::PICKED_UP, names::registry::ITEM),
+    (names::stat_type::DROPPED, names::registry::ITEM),
+    (names::stat_type::KILLED, names::registry::ENTITY_TYPE),
+    (names::stat_type::KILLED_BY, names::registry::ENTITY_TYPE),
+    (names::stat_type::CUSTOM, names::registry::CUSTOM_STAT),
 ];
 
 /// The registry a `ResourceOrIdArgument` type refers to.
 fn inline_registry(ty: &ArgumentType) -> Option<&'static str> {
     Some(match ty {
-        ArgumentType::LootTable { .. } => "minecraft:loot_table",
-        ArgumentType::LootPredicate => "minecraft:predicate",
-        ArgumentType::LootModifier => "minecraft:item_modifier",
-        ArgumentType::ContextFloatProvider { .. } => "minecraft:context_float_provider",
-        ArgumentType::ContextIntProvider { .. } => "minecraft:context_int_provider",
-        ArgumentType::Dialog => "minecraft:dialog",
-        ArgumentType::Feature => "minecraft:worldgen/feature",
+        ArgumentType::LootTable { .. } => names::registry::LOOT_TABLE,
+        ArgumentType::LootPredicate => names::registry::PREDICATE,
+        ArgumentType::LootModifier => names::registry::ITEM_MODIFIER,
+        ArgumentType::ContextFloatProvider { .. } => names::registry::CONTEXT_FLOAT_PROVIDER,
+        ArgumentType::ContextIntProvider { .. } => names::registry::CONTEXT_INT_PROVIDER,
+        ArgumentType::Dialog => names::registry::DIALOG,
+        ArgumentType::Feature => names::registry::WORLDGEN_FEATURE,
         _ => return None,
     })
 }
@@ -198,7 +199,7 @@ pub(crate) fn parse(
                 )))
             } else {
                 r.set_cursor(start);
-                let value = parse_inline_or_id(r, ctx, "minecraft:slot_source")?;
+                let value = parse_inline_or_id(r, ctx, names::command_argument_type::SLOT_SOURCE)?;
                 game(GameValue::SlotSource(SlotSourceArg::Source(value)))
             }
         }
@@ -230,7 +231,7 @@ pub(crate) fn parse(
         | ArgumentType::ContextIntProvider { .. }
         | ArgumentType::Dialog
         | ArgumentType::Feature => {
-            let registry = inline_registry(ty).unwrap_or("minecraft:empty");
+            let registry = inline_registry(ty).unwrap_or(names::context_key_set::EMPTY);
             let value = parse_inline_or_id(r, ctx, registry)?;
             if let Some(context) = loot_context(ty)
                 && !ctx.source.validates(registry, &value, context)
@@ -359,7 +360,10 @@ fn parse_resource_selector(
 /// `ParticleArgument`: a particle type and its options.
 fn parse_particle(r: &mut StringReader<'_>, ctx: ParseCtx<'_>) -> Result<ArgValue, CommandError> {
     let id = parse_identifier(r)?;
-    if !ctx.source.resource_exists("minecraft:particle_type", &id) {
+    if !ctx
+        .source
+        .resource_exists(names::registry::PARTICLE_TYPE, &id)
+    {
         return Err(CommandError::new("particle.notFound", vec![Arg::from(id)]).at(r));
     }
     let options = if r.peek_is('{') {
@@ -505,8 +509,8 @@ fn loot_context(ty: &ArgumentType) -> Option<&'static str> {
         ArgumentType::LootTable { context }
         | ArgumentType::ContextFloatProvider { context }
         | ArgumentType::ContextIntProvider { context } => Some(context),
-        ArgumentType::LootPredicate => Some("minecraft:command_predicate"),
-        ArgumentType::LootModifier => Some("minecraft:command_modifier"),
+        ArgumentType::LootPredicate => Some(names::context_key_set::COMMAND_PREDICATE),
+        ArgumentType::LootModifier => Some(names::context_key_set::COMMAND_MODIFIER),
         _ => None,
     }
 }
@@ -793,7 +797,7 @@ pub(crate) fn suggestions(
         ArgumentType::SlotSource => {
             let names: Vec<String> = slot_ranges().into_iter().map(|(n, _)| n).collect();
             b.suggest_matching(names.iter().map(String::as_str));
-            suggest_registry(&mut b, ctx, "minecraft:slot_source", false, true);
+            suggest_registry(&mut b, ctx, names::registry::SLOT_SOURCE, false, true);
         }
         ArgumentType::Dimension => {
             let names = ctx.source.dimension_names();
@@ -818,7 +822,7 @@ pub(crate) fn suggestions(
             b.suggest_matching(SWING_ANIMATIONS);
         }
         ArgumentType::Particle => {
-            suggest_registry(&mut b, ctx, "minecraft:particle_type", false, true);
+            suggest_registry(&mut b, ctx, names::registry::PARTICLE_TYPE, false, true);
         }
         other => {
             if let Some(registry) = inline_registry(other) {

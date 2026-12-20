@@ -13,6 +13,7 @@
 use crate::actions::{
     BlockActions, BlockNbt, DecorationActions, Game, MobMissile, MobNbt, MobProjectile,
 };
+use hybrid_data::names;
 use hybrid_item::effect::attribute::Attribute;
 
 use hybrid_base::Vec3;
@@ -27,15 +28,8 @@ use hybrid_item::effect::MobEffect;
 
 /// `NumericTag.doubleValue()`; `None` for other tags.
 pub fn number(tag: &Tag) -> Option<f64> {
-    match *tag {
-        Tag::Byte(v) => Some(f64::from(v)),
-        Tag::Short(v) => Some(f64::from(v)),
-        Tag::Int(v) => Some(f64::from(v)),
-        Tag::Long(v) => Some(v as f64),
-        Tag::Float(v) => Some(f64::from(v)),
-        Tag::Double(v) => Some(v),
-        _ => None,
-    }
+    // FloatTag.valueOf and DoubleTag.valueOf reuse positive zero for either sign.
+    tag.as_f64().map(|v| if v == 0.0 { 0.0 } else { v })
 }
 
 /// `NumericTag.longValue()`: floating point values are floored.
@@ -283,6 +277,7 @@ pub fn is_invulnerable(ents: &Entities, id: EntityId) -> bool {
         .get(id)
         .is_some_and(|e| e.flags().contains(EntityFlags::INVULNERABLE))
         || ents.mob(id).is_some_and(|m| m.invulnerable_time > 0)
+        || ents.player(id).is_some_and(|p| p.survival.invulnerable)
 }
 
 fn vec3_list(v: Vec3) -> Tag {
@@ -340,10 +335,10 @@ pub fn save_full(
 /// the player's own list lacks them.
 fn add_player_attributes(out: &mut Compound, kind: EntityTypeId) {
     const CREATED: [&str; 4] = [
-        "minecraft:entity_interaction_range",
-        "minecraft:movement_speed",
-        "minecraft:waypoint_transmit_range",
-        "minecraft:block_interaction_range",
+        names::attribute::ENTITY_INTERACTION_RANGE,
+        names::attribute::MOVEMENT_SPEED,
+        names::attribute::WAYPOINT_TRANSMIT_RANGE,
+        names::attribute::BLOCK_INTERACTION_RANGE,
     ];
     let mut list = match out.remove("attributes") {
         Some(Tag::List(List(l))) => l,
@@ -577,12 +572,12 @@ pub fn abilities_nbt(
 pub fn last_hurt_by_mob_uuid(
     p: &crate::state::PlayerData,
     entities: &Entities,
-    attacker: EntityId,
+    attacker: Option<EntityId>,
 ) -> Option<u128> {
     if p.survival.last_hurt_by_mob_uuid != 0 {
         return Some(p.survival.last_hurt_by_mob_uuid);
     }
-    entities.store.get(attacker).map(|a| a.uuid())
+    entities.store.get(attacker?).map(|a| a.uuid())
 }
 /// A text component of a `custom_name` component value (network NBT) as an NBT tag.
 pub fn component_tag(encoded: &[u8]) -> Option<Tag> {

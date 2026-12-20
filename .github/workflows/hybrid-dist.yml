@@ -149,7 +149,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p bukkit-layer
-          gh release download bukkit-layer-v0.1.43 --repo "${{ github.repository }}" --dir bukkit-layer
+          gh release download bukkit-layer-v0.1.46 --repo "${{ github.repository }}" --dir bukkit-layer
           (cd bukkit-layer && sha256sum -c SHA256SUMS)
       - name: Pack Linux x86_64 and Windows x86_64 archives
         run: |
@@ -159,11 +159,11 @@ jobs:
               bins/bin-linux-x86_64-hybrid/hybrid linux x86_64 dist \
               bins/bin-linux-x86_64-hybrid-x86-64-v3/hybrid-x86-64-v3 \
               bins/bin-linux-x86_64-hybrid-gnu/hybrid-gnu \
-              bukkit-layer/openbukkit-0.1.43-x86_64-unknown-linux-gnu.tar.gz
+              bukkit-layer/openbukkit-0.1.46-x86_64-unknown-linux-gnu.tar.gz
           HYBRID_THIRD_PARTY_LICENSES=bins/bin-windows-x86_64-hybrid.exe/THIRD-PARTY-LICENSES \
             scripts/release/package.sh \
               bins/bin-windows-x86_64-hybrid.exe/hybrid.exe windows x86_64 dist \
-              bukkit-layer/openbukkit-0.1.43-x86_64-pc-windows-msvc.tar.gz
+              bukkit-layer/openbukkit-0.1.46-x86_64-pc-windows-msvc.tar.gz
       - name: Build self-contained server JARs (universal, linux-x86_64, windows-x86_64)
         run: |
           scripts/release/server-jar.sh --platforms "linux-x86_64 windows-x86_64" dist

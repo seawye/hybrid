@@ -9,6 +9,7 @@
 
 use hybrid_base::Vec3;
 use hybrid_data::block::property::DRAG;
+use hybrid_data::names;
 use hybrid_protocol::codec::write_varint;
 pub use hybrid_protocol::packets::play::clientbound::{LevelParticles, Particle};
 
@@ -23,7 +24,11 @@ pub const ALTERNATIVE: i32 = 1;
 
 /// The registry id of a particle type, 0 for an unknown name.
 fn kind(name: &str) -> i32 {
-    i32::from(hybrid_data::registry::PARTICLE_TYPE.id(name).unwrap_or(0))
+    i32::from(
+        hybrid_data::registry::PARTICLE_TYPE
+            .id(name)
+            .unwrap_or(0),
+    )
 }
 
 /// A particle without options (`SimpleParticleType`).
@@ -43,7 +48,7 @@ pub fn item(item: u16) -> Particle {
     write_varint(&mut options, 0);
     write_varint(&mut options, 0);
     Particle {
-        kind: kind("minecraft:item"),
+        kind: kind(names::particle_type::ITEM),
         options,
     }
 }
@@ -68,21 +73,24 @@ pub fn trail(target: Vec3, color: i32, duration: i32) -> Particle {
     options.extend_from_slice(&color.to_be_bytes());
     write_varint(&mut options, duration);
     Particle {
-        kind: kind("minecraft:trail"),
+        kind: kind(names::particle_type::TRAIL),
         options,
     }
 }
 
 /// `VibrationParticleOption(BlockPositionSource(destination), arrivalInTicks)`: a vibration
 /// travelling to the listener block at `destination`.
-pub fn vibration_to_block(destination: hybrid_base::BlockPos, arrival_in_ticks: i32) -> Particle {
+pub fn vibration_to_block(
+    destination: hybrid_base::BlockPos,
+    arrival_in_ticks: i32,
+) -> Particle {
     let mut options = Vec::with_capacity(10);
     // `PositionSourceType.BLOCK` (the first registered type), then `BlockPos.STREAM_CODEC`.
     write_varint(&mut options, 0);
     options.extend_from_slice(&destination.as_long().to_be_bytes());
     write_varint(&mut options, arrival_in_ticks);
     Particle {
-        kind: kind("minecraft:vibration"),
+        kind: kind(names::particle_type::VIBRATION),
         options,
     }
 }
@@ -97,7 +105,7 @@ pub fn vibration_to_entity(network_id: i32, y_offset: f32, arrival_in_ticks: i32
     options.extend_from_slice(&y_offset.to_be_bytes());
     write_varint(&mut options, arrival_in_ticks);
     Particle {
-        kind: kind("minecraft:vibration"),
+        kind: kind(names::particle_type::VIBRATION),
         options,
     }
 }
@@ -120,7 +128,7 @@ pub fn reaches_a_player(entities: &crate::state::Entities, pos: Vec3) -> bool {
 /// (`RandomizationType.ALTERNATIVE`: one particle, these speeds).
 pub fn snowflake(pos: Vec3, x_speed: f32, z_speed: f32) -> LevelParticles {
     LevelParticles {
-        particle: simple("minecraft:snowflake"),
+        particle: simple(names::particle_type::SNOWFLAKE),
         override_limiter: false,
         always_show: false,
         x: pos.x,
@@ -208,7 +216,11 @@ impl Level {
 /// experience orbs, falling blocks), at a column it is precisely in: the new velocity and
 /// whether the fall distance resets (`onInsideBubbleColumn`). At the top of the column
 /// (`onAboveBubbleColumn`) the level random draws the splash and bubble particles.
-pub fn bubble_column_drag(level: &mut Level, pos: hybrid_base::BlockPos, v: Vec3) -> (Vec3, bool) {
+pub fn bubble_column_drag(
+    level: &mut Level,
+    pos: hybrid_base::BlockPos,
+    v: Vec3,
+) -> (Vec3, bool) {
     let state = level.block(pos);
     let drag_down = state.get(DRAG) == Some(true);
     let above = level.block(hybrid_base::BlockPos::new(pos.x, pos.y + 1, pos.z));
@@ -236,14 +248,14 @@ pub fn bubble_column_particles(level: &mut Level, pos: hybrid_base::BlockPos) {
             y,
             z + level.random().next_double(),
         );
-        level.send_particles(simple("minecraft:splash"), at, 1, Vec3::ZERO, 1.0);
+        level.send_particles(simple(names::particle_type::SPLASH), at, 1, Vec3::ZERO, 1.0);
         let at = Vec3::new(
             x + level.random().next_double(),
             y,
             z + level.random().next_double(),
         );
         level.send_particles(
-            simple("minecraft:bubble"),
+            simple(names::particle_type::BUBBLE),
             at,
             1,
             Vec3::new(0.0, 0.01, 0.0),

@@ -108,11 +108,26 @@ pub const HANDLE_SITES: &[HandleSite] = &[
         "container_version",
         "container",
     ),
-    site("container", "hybrid.inventories", "MenuSpec", "container"),
-    site("container", "hybrid.inventories", "take_into", "container"),
+    site(
+        "container",
+        "hybrid.inventories",
+        "MenuSpec",
+        "container",
+    ),
+    site(
+        "container",
+        "hybrid.inventories",
+        "take_into",
+        "container",
+    ),
     site("container", "hybrid.inventories", "Holder", "container"),
     site("container", "hybrid.menu_storage", "track", "container"),
-    site("container", "hybrid.menu_storage", "deposits", "container"),
+    site(
+        "container",
+        "hybrid.menu_storage",
+        "deposits",
+        "container",
+    ),
     site("container", "hybrid.menu_storage", "attach", "first"),
     site("container", "hybrid.menu_storage", "attach", "second"),
     site("chunk-capture", "hybrid.chunks", "capture", RESULT),
@@ -131,7 +146,12 @@ pub const HANDLE_SITES: &[HandleSite] = &[
     )),
     site("structure-template", "hybrid.structures", "load", RESULT),
     site("structure-template", "hybrid.structures", "find", RESULT),
-    site("structure-template", "hybrid.structures", "capture", RESULT),
+    site(
+        "structure-template",
+        "hybrid.structures",
+        "capture",
+        RESULT,
+    ),
     site(
         "structure-template",
         "hybrid.structures",
@@ -452,15 +472,6 @@ pub const EVENT_RECORDS: &[EventRecord] = &[
     record(event::PLUGIN_ENABLE, "PluginStateEvent"),
     record(event::PLUGIN_DISABLE, "PluginStateEvent"),
     record(event::RESOURCES_RELOADED, "ReloadEvent"),
-    record(event::PAPER_COMMAND_REGISTERED, "CommandRegisteredEvent"),
-    record(
-        event::PAPER_ASYNC_PLAYER_SEND_SUGGESTIONS,
-        "AsyncPlayerSendSuggestionsEvent",
-    ),
-    record(
-        event::PAPER_PLAYER_FLOWER_POT_MANIPULATE,
-        "PlayerFlowerPotManipulateEvent",
-    ),
 ];
 
 const fn record(kind: u32, record: &'static str) -> EventRecord {

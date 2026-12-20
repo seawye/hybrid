@@ -8,6 +8,7 @@
 )]
 
 use crate::actions::{Game, ItemEntityActions};
+use hybrid_data::names;
 
 use std::cell::RefCell;
 
@@ -153,11 +154,16 @@ fn try_merge_to_existing<R: RandomSource>(
             found = Some(other);
         }
     });
-    let Some(orb) = found.and_then(|id| entities.experience_orb_mut(id)) else {
+    let Some(found) = found else {
+        return false;
+    };
+    let Some(orb) = entities.experience_orb_mut(found) else {
         return false;
     };
     orb.count = orb.count.saturating_add(1);
     orb.age = 0;
+    // The experience joins this orb's record: it goes into the next cut.
+    entities.cut_mark(found);
     true
 }
 
@@ -657,7 +663,15 @@ fn move_and_collide(
     let below = hit_y && delta.y < 0.0;
     if check {
         let moved_box = aabb.offset(new_pos.x - pos.x, new_pos.y - pos.y, new_pos.z - pos.z);
-        support.check(&level.view(), below, &moved_box, new_pos, Some(movement));
+        let snow = crate::physics::SnowCollision::None;
+        support.check(
+            &level.view(),
+            below,
+            &moved_box,
+            new_pos,
+            Some(movement),
+            snow,
+        );
     }
     // `restituteMovementAfterCollisions` without bounciness: `-v * 0.0` keeps the sign bit.
     if hit_x {
@@ -917,7 +931,7 @@ fn burn_effects(
             pos.x,
             pos.y,
             pos.z,
-            crate::block::sound_id("minecraft:entity.generic.burn"),
+            crate::block::sound_id(names::sound_event::ENTITY_GENERIC_BURN),
             SOUND_AMBIENT,
             0.4,
             pitch,
@@ -945,7 +959,7 @@ fn burn_effects(
             pos.x,
             pos.y,
             pos.z,
-            crate::block::sound_id("minecraft:entity.generic.extinguish_fire"),
+            crate::block::sound_id(names::sound_event::ENTITY_GENERIC_EXTINGUISH_FIRE),
             SOUND_AMBIENT,
             0.7,
             pitch,
@@ -1020,6 +1034,8 @@ fn scan_for_merges(entities: &mut Entities, id: EntityId, aabb: Aabb, radius: f6
             d.count = d.count.saturating_add(that.count);
             d.age = d.age.min(that.age);
         }
+        // The other orb's experience moves into this one's record (maybe of another chunk).
+        entities.cut_mark(id);
         entities.despawn(other);
     }
 }
@@ -1037,7 +1053,9 @@ fn follow_nearby_player(
     let keep = following.and_then(|p| {
         let player = entities.player(p)?;
         let at = entities.store.get(p)?.pos();
-        (!player.unseen() && distance_sqr(at, pos) <= 64.0).then_some(at)
+        // `isRemoved`: a dead player leaves the level after its death animation.
+        (!player.survival.removed && !player.unseen() && distance_sqr(at, pos) <= 64.0)
+            .then_some(at)
     });
     let mut cancelled = false;
     if keep.is_none() {
@@ -1070,7 +1088,7 @@ fn follow_nearby_player(
     Some(player)
 }
 
-/// `level.getNearestPlayer(orb, 8.0)` of a player that is no spectator and alive.
+/// `level.getNearestPlayer(orb, 8.0)` of a player in the level that is no spectator and alive.
 fn nearest_player(entities: &Entities, pos: Vec3) -> Option<EntityId> {
     let d = MAX_FOLLOW_DIST;
     let area = Aabb::new(
@@ -1086,7 +1104,8 @@ fn nearest_player(entities: &Entities, pos: Vec3) -> Option<EntityId> {
         let Some(player) = entities.player(id) else {
             return;
         };
-        if player.unseen() {
+        // `level.players()` holds no removed (dead after the animation) player.
+        if player.unseen() || player.survival.removed {
             return;
         }
         let Some(at) = entities.store.get(id).map(|e| e.pos()) else {

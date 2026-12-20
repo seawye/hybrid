@@ -33,8 +33,10 @@ sha2.workspace = true
 serde_json.workspace = true
 hybrid-datapack.workspace = true
 hybrid-platform.workspace = true
+hybrid-macros.workspace = true
 
 [dev-dependencies]
+hybrid-datafix.workspace = true
 hybrid-gamedata = { workspace = true, features = ["test-support"] }
 zip.workspace = true
 

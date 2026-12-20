@@ -133,10 +133,38 @@ pub fn run(
         &crate::keep::compact_entity_data(&read_json(&extracted.join("entity_data.json"))?)?,
     )?;
     datafix(&read_json(&extracted.join("datafix.json"))?, out)?;
-    write(
-        &out.join("dynamic_registries.json"),
-        &pretty(&read_json(&extracted.join("registries.json"))?),
-    )?;
+    let dynamic = read_json(&extracted.join("registries.json"))?;
+    write(&out.join("dynamic_registries.json"), &pretty(&dynamic))?;
+    // The names of the built-in entries of every data-driven registry, for the generated name
+    // constants (`hybrid_data::names`).
+    let mut data_driven: Vec<&str> = ["world", "dimension", "reloadable"]
+        .iter()
+        .filter_map(|group| dynamic[group].as_array())
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    data_driven.sort_unstable();
+    data_driven.dedup();
+    let mut entries: Value = serde_json::from_str(&crate::keep::entries(inner_jar, &data_driven)?)
+        .map_err(|e| format!("dynamic_entries.json: {e}"))?;
+    // `minecraft:dimension` has no files: its built-in entries are the dimensions of the world
+    // presets.
+    let mut dimensions: Vec<Value> = world_preset_dimensions(inner_jar)?
+        .into_iter()
+        .map(Value::from)
+        .collect();
+    dimensions.sort_unstable_by(|a, b| a.as_str().cmp(&b.as_str()));
+    dimensions.dedup();
+    entries["minecraft:dimension"] = Value::Array(dimensions);
+    // Not a registry: the structure templates (`data/minecraft/structure/<name>.nbt`), which
+    // code names like registry entries (`StructureTemplateManager`).
+    entries[STRUCTURE_TEMPLATES] = Value::Array(
+        structure_templates(inner_jar)?
+            .into_iter()
+            .map(Value::from)
+            .collect(),
+    );
+    write(&out.join("dynamic_entries.json"), &pretty(&entries))?;
     write(
         &out.join("commands.json"),
         &pretty(&read_json(&reports.join("commands.json"))?),
@@ -164,6 +192,56 @@ const WORLDGEN_REGISTRIES: &[&str] = &[
     "noise_settings",
     "material_rule",
 ];
+
+/// The key of the structure templates' names in `dynamic_entries.json`.
+pub const STRUCTURE_TEMPLATES: &str = "minecraft:structure";
+
+/// The names of the built-in structure templates, sorted.
+fn structure_templates(inner_jar: &Path) -> Result<Vec<String>> {
+    let file =
+        std::fs::File::open(inner_jar).map_err(|e| format!("{}: {e}", inner_jar.display()))?;
+    let zip = zip::ZipArchive::new(file).map_err(|e| format!("{}: {e}", inner_jar.display()))?;
+    let mut out: Vec<String> = zip
+        .file_names()
+        .filter_map(std::result::Result::ok)
+        .filter_map(|n| {
+            n.strip_prefix("data/minecraft/structure/")?
+                .strip_suffix(".nbt")
+                .map(|t| format!("minecraft:{t}"))
+        })
+        .collect();
+    out.sort_unstable();
+    Ok(out)
+}
+
+/// The dimensions (`minecraft:dimension` entries) of the built-in world presets.
+fn world_preset_dimensions(inner_jar: &Path) -> Result<Vec<String>> {
+    use std::io::Read as _;
+    let file =
+        std::fs::File::open(inner_jar).map_err(|e| format!("{}: {e}", inner_jar.display()))?;
+    let mut zip =
+        zip::ZipArchive::new(file).map_err(|e| format!("{}: {e}", inner_jar.display()))?;
+    let presets: Vec<String> = zip
+        .file_names()
+        .filter_map(std::result::Result::ok)
+        .filter(|n| n.starts_with("data/minecraft/worldgen/world_preset/") && n.ends_with(".json"))
+        .map(|n| n.to_string())
+        .collect();
+    let mut out = Vec::new();
+    for name in presets {
+        let fail = |e: &dyn std::fmt::Display| format!("{}!{name}: {e}", inner_jar.display());
+        let mut text = String::new();
+        zip.by_name(&name)
+            .map_err(|e| fail(&e))?
+            .read_to_string(&mut text)
+            .map_err(|e| fail(&e))?;
+        let preset: Value = serde_json::from_str(&text).map_err(|e| fail(&e))?;
+        if let Some(dims) = preset["dimensions"].as_object() {
+            out.extend(dims.keys().cloned());
+        }
+    }
+    Ok(out)
+}
 
 /// Copies the files of [`WORLDGEN_REGISTRIES`] from the inner jar's data pack to `out`.
 fn worldgen_pack(inner_jar: &Path, out: &Path) -> Result<()> {

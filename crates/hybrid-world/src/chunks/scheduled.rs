@@ -35,6 +35,10 @@ impl Chunks {
         }
     }
 
+    /// Marks a chunk unsaved because its ticks changed. Vanilla does not (`LevelChunkTicks`
+    /// never calls `markUnsaved`): a chunk saved before a neighbour schedules ticks into it
+    /// keeps them only in memory, and its next save is skipped unless a block changes. Here
+    /// they are saved, so no scheduled tick is lost on unload.
     pub(super) fn mark_dirty(&mut self, chunk: ChunkPos) {
         self.holders.touch(chunk, &mut self.changed);
     }

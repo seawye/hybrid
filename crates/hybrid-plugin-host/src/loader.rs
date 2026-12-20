@@ -1,7 +1,7 @@
 //! Discovery, `plugin.toml`, package layout, load validation (architecture 6.6) and the load
 //! order.
 //!
-//! A package is a directory or a zip file (`.hyb`) with `plugin.toml` and the library at
+//! A package is a directory or a zip file (`.soul`) with `plugin.toml` and the library at
 //! `native/<target-triple>/<file>` (a directory may also hold the library next to
 //! `plugin.toml`, which suits development builds).
 
@@ -11,15 +11,15 @@ use std::fmt::Write as _;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
-use hybrid_abi as abi;
 use sha2::{Digest, Sha256};
+use hybrid_abi as abi;
 
 /// The target triple of this server; libraries for other targets are refused.
 pub const TARGET: &str = abi::TARGET;
 
 /// Largest `plugin.toml` accepted.
 const MAX_MANIFEST: u64 = 64 * 1024;
-/// Largest library accepted from a `.hyb`.
+/// Largest library accepted from a `.soul`.
 const MAX_LIBRARY: u64 = 512 * 1024 * 1024;
 
 /// How a plugin is called from several threads.
@@ -170,7 +170,7 @@ pub fn library_file(name: &str) -> String {
 /// A discovered package, before loading.
 #[derive(Debug)]
 pub struct Package {
-    /// The directory or `.hyb` file.
+    /// The directory or `.soul` file.
     pub path: PathBuf,
     /// Its manifest.
     pub manifest: Manifest,
@@ -229,7 +229,7 @@ fn is_soul(path: &Path) -> bool {
     path.extension().is_some_and(|e| e == "soul")
 }
 
-/// Whether [`discover`] tries to load `path`: a `.hyb` file or a directory with a
+/// Whether [`discover`] tries to load `path`: a `.soul` file or a directory with a
 /// `plugin.toml`, not hidden.
 fn is_package(path: &Path) -> bool {
     let hidden = path

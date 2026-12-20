@@ -6,6 +6,7 @@ use super::{
 use crate::scenario::{EntitySpec, Hurt};
 use crate::trace::{EntityObs, TickObs};
 use crate::world::{ScenarioWorld, SectionRead};
+use light::{storing_sections, visible_light};
 use hybrid_base::random::LegacyRandom;
 use hybrid_base::{BlockPos, ChunkPos, Vec3};
 use hybrid_data::block::{BlockId, BlockState};
@@ -16,7 +17,6 @@ use hybrid_game::mob::{self, MobContext};
 use hybrid_game::survival::{DamageSource, Rule};
 use hybrid_world::entity::EntityId;
 use hybrid_world::ticks::LevelTicks;
-use light::{storing_sections, visible_light};
 use std::sync::Arc;
 
 impl ScenarioWorld for GameWorld {
@@ -53,8 +53,10 @@ impl ScenarioWorld for GameWorld {
         // Through the saved file's bytes, like the saved data store.
         let mut bytes = Vec::new();
         hybrid_nbt::write::write_named("", &tickets, &mut bytes).map_err(|e| e.to_string())?;
-        let budget =
-            &mut hybrid_nbt::Budget::new(hybrid_nbt::read::FILE_QUOTA, hybrid_nbt::read::MAX_DEPTH);
+        let budget = &mut hybrid_nbt::Budget::new(
+            hybrid_nbt::read::FILE_QUOTA,
+            hybrid_nbt::read::MAX_DEPTH,
+        );
         let tickets = hybrid_nbt::read::read_named(&mut bytes.as_slice(), budget)
             .map_err(|e| e.to_string())?;
         // The server's random sequences (`random_sequences.dat`) the same way.
@@ -66,9 +68,12 @@ impl ScenarioWorld for GameWorld {
             .map_err(|e| e.to_string())?
             .to_nbt();
         let mut bytes = Vec::new();
-        hybrid_nbt::write::write_named(sequences, &saved, &mut bytes).map_err(|e| e.to_string())?;
-        let budget =
-            &mut hybrid_nbt::Budget::new(hybrid_nbt::read::FILE_QUOTA, hybrid_nbt::read::MAX_DEPTH);
+        hybrid_nbt::write::write_named(sequences, &saved, &mut bytes)
+            .map_err(|e| e.to_string())?;
+        let budget = &mut hybrid_nbt::Budget::new(
+            hybrid_nbt::read::FILE_QUOTA,
+            hybrid_nbt::read::MAX_DEPTH,
+        );
         let saved = hybrid_nbt::read::read_named(&mut bytes.as_slice(), budget)
             .map_err(|e| e.to_string())?;
         let game_time = self.level.game_time();
@@ -98,8 +103,8 @@ impl ScenarioWorld for GameWorld {
     }
 
     fn bonemeal(&mut self, pos: BlockPos) -> Result<(), String> {
-        let bone_meal =
-            hybrid_data::item::ItemId::by_name("minecraft:bone_meal").ok_or("no bone meal item")?;
+        let bone_meal = hybrid_data::item::ItemId::by_name("minecraft:bone_meal")
+            .ok_or("no bone meal item")?;
         let mut stack = hybrid_game::item::ItemStack::new(bone_meal.0, 1);
         hybrid_game::block::grow_crop(&mut self.level, pos, &mut stack);
         Ok(())
@@ -602,7 +607,7 @@ impl ScenarioWorld for GameWorld {
             hybrid_game::mob::SpecialData::ThrownPotion(Box::new(ThrownPotion {
                 owner: by,
                 owner_uuid,
-                stack,
+                stack: stack.into(),
                 left_owner: false,
                 tick_count: 0,
                 has_been_shot: false,

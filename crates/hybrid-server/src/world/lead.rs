@@ -2,7 +2,7 @@
 //! "circle"`): Vanilla's square keeps two rings and the corners beyond the client view full,
 //! so a player flying diagonally finds the chunks it comes to already loaded. The circle has
 //! no such margin; instead a player that moved at least [`MIN_LEAD`] chunks within the last
-//! two seconds along a steady direction gets a second load ticket of the player's shape,
+//! two seconds along a steady direction gets a second load ticket of the client view's shape,
 //! moved ahead along that way by about the same distance (at most [`MAX_LEAD`]). Chunks behind and beside the
 //! player load no earlier than in the plain circle; only those it heads for do. The lead
 //! ticket is an ordinary load ticket: chunks enter and leave it through the same paths as
@@ -102,7 +102,7 @@ impl Leads {
                     chunks.move_ticket(ticket, to);
                     lead.ticket = Some((to, ticket));
                 }
-                (None, Some(to)) => lead.ticket = Some((to, chunks.add_player_ticket(to))),
+                (None, Some(to)) => lead.ticket = Some((to, chunks.add_lead_ticket(to))),
                 (Some((_, ticket)), None) => {
                     chunks.remove_ticket(ticket);
                     lead.ticket = None;

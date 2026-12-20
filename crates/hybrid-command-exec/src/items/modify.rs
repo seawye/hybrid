@@ -6,18 +6,19 @@ use super::super::select;
 use super::super::source::CommandSource;
 use super::super::tracker::Tracker;
 use super::{
-    EntitySlot, Provider, SlotsArg, block_container, count_int, entity_slot, error, hover_name,
-    is_block, item_block, item_entities, item_with_source, missing, slot_get, slot_range, slot_set,
-    slots_arg, source_items, sync_inventory,
+    EntitySlot, Known, Provider, SlotsArg, block_container, count_int, entity_slot, error,
+    hover_name, is_block, item_block, item_entities, item_with_source, missing, slot_get,
+    slot_range, slot_set, slots_arg, source_items, sync_inventory,
 };
 use crate::syntax::ItemOp;
+use select::Target;
 use hybrid_command::error::CommandError;
 use hybrid_command::{Arg as ErrArg, Args};
+use hybrid_data::names;
 use hybrid_data::registry::{DATA_COMPONENT_TYPE, ITEM};
 use hybrid_protocol::codec::{Reader, write_varint};
 use hybrid_protocol::components::ids as component_ids;
 use hybrid_protocol::text::{Arg, Color, Component, NamedColor};
-use select::Target;
 
 /// `/item (replace|fill|override|modify) ...`.
 pub fn item(
@@ -92,7 +93,7 @@ pub fn item(
 /// The feedback of `/item replace|fill|override` on entities.
 pub fn replace_feedback(
     tracker: &Tracker<Component>,
-    known: Option<Component>,
+    known: Option<Known>,
     source: &CommandSource,
     env: &Env<'_>,
 ) -> Result<i32, CommandError> {
@@ -104,7 +105,7 @@ pub fn replace_feedback(
             false,
             Some(error(
                 "commands.item.target.failed.known_item",
-                vec![ErrArg::Component(Box::new(item.clone()))],
+                vec![ErrArg::Str(item.text.clone())],
             )),
             |one, n, total| match one {
                 Some(entity) => Component::translatable_args(
@@ -112,12 +113,12 @@ pub fn replace_feedback(
                     vec![
                         Arg::Int(total),
                         Arg::from(entity.clone()),
-                        Arg::from(item.clone()),
+                        Arg::from(item.display.clone()),
                     ],
                 ),
                 None => Component::translatable_args(
                     "commands.item.entity.replace.success.multiple.known_item",
-                    vec![Arg::Int(n), Arg::from(item.clone())],
+                    vec![Arg::Int(n), Arg::from(item.display.clone())],
                 ),
             },
         ),
@@ -231,11 +232,11 @@ fn full_name(
     max_level: i32,
     level: i32,
 ) -> Component {
-    let curse = env
-        .global
-        .systems
-        .game
-        .in_tag("minecraft:enchantment", "minecraft:curse", name);
+    let curse = env.global.systems.game.in_tag(
+        names::registry::ENCHANTMENT,
+        hybrid_data::tags::enchantment::CURSE.name(),
+        name,
+    );
     let mut out = description.clone();
     if out.style.color.is_none() {
         out.style.color = Some(Color::Named(if curse {
@@ -276,7 +277,7 @@ pub fn enchant(
             "argument.resource.not_found",
             vec![
                 ErrArg::Str(name),
-                ErrArg::Str("minecraft:enchantment".to_owned()),
+                ErrArg::Str(names::menu::ENCHANTMENT.to_owned()),
             ],
         ));
     };
@@ -288,8 +289,8 @@ pub fn enchant(
         ));
     }
     let single = targets.len() == 1;
-    let book = ITEM.id("minecraft:enchanted_book");
-    let stored = DATA_COMPONENT_TYPE.id("minecraft:stored_enchantments");
+    let book = ITEM.id(names::item::ENCHANTED_BOOK);
+    let stored = DATA_COMPONENT_TYPE.id(names::data_component_type::STORED_ENCHANTMENTS);
     let mut tracker = Tracker::<Component>::default();
     for target in &targets {
         let display = target.display(env.global);

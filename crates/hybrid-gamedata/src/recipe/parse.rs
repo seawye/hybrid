@@ -1,11 +1,12 @@
 //! Parsing of recipe JSON: ingredients, results, components and shaped patterns.
 
 use super::{Crafting, Ingredient, PatchEntry};
+use serde_json::Value;
+use hybrid_data::names;
 use hybrid_data::registry::{HolderSetRef, ITEM, MOB_EFFECT};
 use hybrid_item::item::ItemStack;
 use hybrid_protocol::codec::write_varint;
 use hybrid_protocol::components::ids as components;
-use serde_json::Value;
 use std::collections::HashMap;
 
 pub(super) fn item_id(name: &str) -> Result<u16, String> {
@@ -36,8 +37,8 @@ fn exact_ingredient(list: &Value) -> Result<Ingredient, String> {
     let mut stacks = Vec::with_capacity(list.len());
     for e in list {
         let snbt = e.as_str().ok_or("bad exact stack")?;
-        let c =
-            hybrid_nbt::snbt::parse_compound(snbt).map_err(|e| format!("exact stack SNBT: {e}"))?;
+        let c = hybrid_nbt::snbt::parse_compound(snbt)
+            .map_err(|e| format!("exact stack SNBT: {e}"))?;
         let stack = hybrid_item::item_nbt::stack_from_nbt(&c);
         if stack.is_empty() {
             return Err("empty or unknown exact stack".to_owned());
@@ -119,7 +120,7 @@ pub(super) fn result(v: &Value) -> Result<ItemStack, String> {
     if let Some(Value::Object(comps)) = v.get("components") {
         for (key, value) in comps {
             match key.as_str() {
-                "minecraft:suspicious_stew_effects" => {
+                names::data_component_type::SUSPICIOUS_STEW_EFFECTS => {
                     let list = value.as_array().ok_or("bad stew effects")?;
                     let mut bytes = Vec::new();
                     write_varint(&mut bytes, i32::try_from(list.len()).unwrap_or(0));
@@ -261,7 +262,7 @@ pub(super) struct ProviderContext<'a> {
 impl ProviderContext<'_> {
     fn condition(&self, v: &Value) -> bool {
         match v.as_str() {
-            Some("minecraft:block/fast_cooking") => self.fast,
+            Some(names::predicate::BLOCK_FAST_COOKING) => self.fast,
             _ => false,
         }
     }
@@ -277,12 +278,12 @@ impl ProviderContext<'_> {
                 .get(id)
                 .map_or(0, |v| self.int(v, depth.saturating_add(1))),
             Value::Object(_) => match v.get("type").and_then(Value::as_str) {
-                Some("minecraft:div") => {
+                Some(names::context_int_provider_type::DIV) => {
                     let left = v.get("left").map_or(0, |l| self.int(l, depth + 1));
                     let right = v.get("right").map_or(1, |r| self.int(r, depth + 1));
                     if right == 0 { 0 } else { left / right }
                 }
-                Some("minecraft:conditional") => {
+                Some(names::context_int_provider_type::CONDITIONAL) => {
                     let branch = if v.get("condition").is_some_and(|c| self.condition(c)) {
                         "on_true"
                     } else {
@@ -290,7 +291,9 @@ impl ProviderContext<'_> {
                     };
                     v.get(branch).map_or(0, |b| self.int(b, depth + 1))
                 }
-                Some("minecraft:constant") => v.get("value").map_or(0, |b| self.int(b, depth + 1)),
+                Some(names::context_int_provider_type::CONSTANT) => {
+                    v.get("value").map_or(0, |b| self.int(b, depth + 1))
+                }
                 _ => 0,
             },
             _ => 0,
@@ -309,7 +312,7 @@ impl ProviderContext<'_> {
                 .get(id)
                 .map_or(1.0, |v| self.float(v, depth.saturating_add(1))),
             Value::Object(_) => match v.get("type").and_then(Value::as_str) {
-                Some("minecraft:conditional") => {
+                Some(names::context_int_provider_type::CONDITIONAL) => {
                     let branch = if v.get("condition").is_some_and(|c| self.condition(c)) {
                         "on_true"
                     } else {
@@ -317,7 +320,7 @@ impl ProviderContext<'_> {
                     };
                     v.get(branch).map_or(1.0, |b| self.float(b, depth + 1))
                 }
-                Some("minecraft:constant") => {
+                Some(names::context_int_provider_type::CONSTANT) => {
                     v.get("value").map_or(1.0, |b| self.float(b, depth + 1))
                 }
                 _ => 1.0,

@@ -9,6 +9,7 @@
 )]
 
 use crate::actions::{Game, RidingActions};
+use hybrid_data::names;
 
 use hybrid_base::random::{LegacyRandom, RandomSource};
 use hybrid_base::{BlockPos, Vec3};
@@ -275,18 +276,18 @@ impl Kind {
     /// `getFallSounds().small()`.
     pub fn fall_sound_small(self) -> &'static str {
         if self.is_monster() {
-            "minecraft:entity.hostile.small_fall"
+            names::sound_event::ENTITY_HOSTILE_SMALL_FALL
         } else {
-            "minecraft:entity.generic.small_fall"
+            names::sound_event::ENTITY_GENERIC_SMALL_FALL
         }
     }
 
     /// `getFallSounds().big()`.
     pub fn fall_sound_big(self) -> &'static str {
         if self.is_monster() {
-            "minecraft:entity.hostile.big_fall"
+            names::sound_event::ENTITY_HOSTILE_BIG_FALL
         } else {
-            "minecraft:entity.generic.big_fall"
+            names::sound_event::ENTITY_GENERIC_BIG_FALL
         }
     }
 
@@ -361,12 +362,18 @@ pub fn sound_variant_names(kind: Kind) -> &'static [&'static str] {
 /// The variant and sound variant registries of pigs, cows and chickens.
 pub fn farm_registries(kind: Kind) -> (&'static str, &'static str) {
     match kind {
-        Kind::Cow => ("minecraft:cow_variant", "minecraft:cow_sound_variant"),
-        Kind::Chicken => (
-            "minecraft:chicken_variant",
-            "minecraft:chicken_sound_variant",
+        Kind::Cow => (
+            names::registry::COW_VARIANT,
+            names::registry::COW_SOUND_VARIANT,
         ),
-        _ => ("minecraft:pig_variant", "minecraft:pig_sound_variant"),
+        Kind::Chicken => (
+            names::registry::CHICKEN_VARIANT,
+            names::registry::CHICKEN_SOUND_VARIANT,
+        ),
+        _ => (
+            names::registry::PIG_VARIANT,
+            names::registry::PIG_SOUND_VARIANT,
+        ),
     }
 }
 
@@ -414,7 +421,7 @@ pub fn ambient_sound(
         return Some(farm_sound(data, m, DefaultSound::Ambient));
     }
     if m.kind == Kind::Enderman && classic::enderman(m).creepy {
-        return Some("minecraft:entity.enderman.scream");
+        return Some(names::sound_event::ENTITY_ENDERMAN_SCREAM);
     }
     m.kind.ambient_sound()
 }
@@ -595,11 +602,11 @@ pub fn play_ambient_sound(t: &mut Tick<'_, '_>) {
         // `Fox.playAmbientSound`: a screech louder, else `super.playAmbientSound()`, which asks
         // `getAmbientSound` again.
         let fox = super::fam::companion::fox::ambient_sound_at;
-        if fox(t) == "minecraft:entity.fox.screech" {
+        if fox(t) == names::sound_event::ENTITY_FOX_SCREECH {
             let m = t.mob();
             let pitch = (m.random.next_float() - m.random.next_float()) * 0.2
                 + if m.baby { 1.5 } else { 1.0 };
-            play_sound(t, "minecraft:entity.fox.screech", 2.0, pitch);
+            play_sound(t, names::sound_event::ENTITY_FOX_SCREECH, 2.0, pitch);
         } else {
             let sound = fox(t);
             let id = t.id;
@@ -634,7 +641,7 @@ pub fn before_tick(t: &mut Tick<'_, '_>) {
             }
             let (dir, swell) = (c.swell_dir, c.swell);
             if dir > 0 && swell == 0 {
-                play_sound(t, "minecraft:entity.creeper.primed", 1.0, 0.5);
+                play_sound(t, names::sound_event::ENTITY_CREEPER_PRIMED, 1.0, 0.5);
                 // `gameEvent(GameEvent.PRIME_FUSE)`.
                 let (event, pos) = (crate::game_events::events().prime_fuse, t.pos());
                 super::living::post_game_event(t, event, pos, None);
@@ -744,14 +751,14 @@ fn lay_egg(t: &mut Tick<'_, '_>) {
     if c.egg_time > 0 {
         return;
     }
-    let items = fam::brainy::gift_loot(t, "minecraft:gameplay/chicken_lay");
+    let items = fam::brainy::gift_loot(t, names::loot_table::GAMEPLAY_CHICKEN_LAY);
     if !items.is_empty() {
         for stack in items {
             super::equipment::spawn_at_location(t, stack, 0.0);
         }
         let r = &mut t.mob().random;
         let pitch = (r.next_float() - r.next_float()) * 0.2 + 1.0;
-        play_sound(t, "minecraft:entity.chicken.egg", 1.0, pitch);
+        play_sound(t, names::sound_event::ENTITY_CHICKEN_EGG, 1.0, pitch);
         let event = crate::game_events::events().entity_place;
         let pos = t.pos();
         crate::output::game_event(t.env.out, event, pos, Some(t.id));
@@ -784,7 +791,7 @@ pub fn ai_step(t: &mut Tick<'_, '_>) {
                 pos.y + height * r.next_double() + 0.5,
                 pos.z + width * (2.0 * r.next_double() - 1.0),
             );
-            let particle = crate::level::particles::simple("minecraft:happy_villager");
+            let particle = crate::level::particles::simple(names::particle_type::HAPPY_VILLAGER);
             t.cx.send_particles(particle, at, 1, Vec3::ZERO, 0.0);
         }
         t.mob().forced_age_timer -= 1;
@@ -954,7 +961,7 @@ pub fn eat_block(t: &mut Tick<'_, '_>) {
     let at = t.pos();
     super::living::post_game_event(t, crate::game_events::events().eat, at, None);
     // Bukkit's `SheepRegrowWoolEvent`: cancelled, the wool stays off.
-    let regrow = !t.mob_ref().sheared
+    let regrow = !*t.mob_ref().sheared
         || crate::gameplay_actions::allowed_split(
             t.level,
             t.ents,
@@ -964,7 +971,7 @@ pub fn eat_block(t: &mut Tick<'_, '_>) {
         );
     let m = t.mob();
     if regrow {
-        m.sheared = false;
+        *m.sheared = false;
     }
     if m.baby && !m.age_locked {
         m.age = (m.age + 60 * 20).min(0);
@@ -1076,22 +1083,22 @@ pub fn living_flags(m: &MobData) -> u8 {
 
 /// The wool of each sheep colour (`DyeColor` order).
 pub const SHEEP_WOOL: [&str; 16] = [
-    "minecraft:white_wool",
-    "minecraft:orange_wool",
-    "minecraft:magenta_wool",
-    "minecraft:light_blue_wool",
-    "minecraft:yellow_wool",
-    "minecraft:lime_wool",
-    "minecraft:pink_wool",
-    "minecraft:gray_wool",
-    "minecraft:light_gray_wool",
-    "minecraft:cyan_wool",
-    "minecraft:purple_wool",
-    "minecraft:blue_wool",
-    "minecraft:brown_wool",
-    "minecraft:green_wool",
-    "minecraft:red_wool",
-    "minecraft:black_wool",
+    names::item::WHITE_WOOL,
+    names::item::ORANGE_WOOL,
+    names::item::MAGENTA_WOOL,
+    names::item::LIGHT_BLUE_WOOL,
+    names::item::YELLOW_WOOL,
+    names::item::LIME_WOOL,
+    names::item::PINK_WOOL,
+    names::item::GRAY_WOOL,
+    names::item::LIGHT_GRAY_WOOL,
+    names::item::CYAN_WOOL,
+    names::item::PURPLE_WOOL,
+    names::item::BLUE_WOOL,
+    names::item::BROWN_WOOL,
+    names::item::GREEN_WOOL,
+    names::item::RED_WOOL,
+    names::item::BLACK_WOOL,
 ];
 
 /// One loot entry: an item with a uniform count, smelted when the mob burns.
@@ -1130,35 +1137,38 @@ pub fn death_loot(m: &mut MobData, killed_by_player: bool) -> Vec<crate::item::I
         return super::boss::death_loot(m, killed_by_player);
     }
     let pools: &[Drop] = match m.kind {
-        Kind::Zombie => &[drop("minecraft:rotten_flesh", 0, 2)],
-        Kind::Skeleton => &[drop("minecraft:arrow", 0, 2), drop("minecraft:bone", 0, 2)],
-        Kind::Creeper => &[drop("minecraft:gunpowder", 0, 2)],
+        Kind::Zombie => &[drop(names::item::ROTTEN_FLESH, 0, 2)],
+        Kind::Skeleton => &[
+            drop(names::entity_type::ARROW, 0, 2),
+            drop(names::item::BONE, 0, 2),
+        ],
+        Kind::Creeper => &[drop(names::item::GUNPOWDER, 0, 2)],
         Kind::Spider => &[
-            drop("minecraft:string", 0, 2),
+            drop(names::item::STRING, 0, 2),
             Drop {
-                item: "minecraft:spider_eye",
+                item: names::item::SPIDER_EYE,
                 min: -1,
                 max: 1,
                 smelted: None,
                 player_kill: true,
             },
         ],
-        Kind::Enderman => &[drop("minecraft:ender_pearl", 0, 1)],
+        Kind::Enderman => &[drop(names::entity_type::ENDER_PEARL, 0, 1)],
         Kind::Cow => &[
-            drop("minecraft:leather", 0, 2),
-            meat("minecraft:beef", 1, 3, "minecraft:cooked_beef"),
+            drop(names::item::LEATHER, 0, 2),
+            meat(names::item::BEEF, 1, 3, names::item::COOKED_BEEF),
         ],
         Kind::Pig => &[meat(
-            "minecraft:porkchop",
+            names::item::PORKCHOP,
             1,
             3,
-            "minecraft:cooked_porkchop",
+            names::item::COOKED_PORKCHOP,
         )],
         Kind::Chicken => &[
-            drop("minecraft:feather", 0, 2),
-            meat("minecraft:chicken", 1, 1, "minecraft:cooked_chicken"),
+            drop(names::item::FEATHER, 0, 2),
+            meat(names::item::CHICKEN, 1, 1, names::item::COOKED_CHICKEN),
         ],
-        Kind::Sheep => &[meat("minecraft:mutton", 1, 2, "minecraft:cooked_mutton")],
+        Kind::Sheep => &[meat(names::item::MUTTON, 1, 2, names::item::COOKED_MUTTON)],
         _ => &[],
     };
     let on_fire = m.is_on_fire();
@@ -1186,15 +1196,15 @@ pub fn death_loot(m: &mut MobData, killed_by_player: bool) -> Vec<crate::item::I
             // The rare drop: `killed_by_player` and a 2.5 % chance.
             if killed_by_player && m.random.next_float() < 0.025 {
                 let rare = [
-                    "minecraft:iron_ingot",
-                    "minecraft:carrot",
-                    "minecraft:potato",
+                    names::item::IRON_INGOT,
+                    names::item::CARROT,
+                    names::item::POTATO,
                 ];
                 let i = usize::try_from(m.random.next_int_bounded(3)).unwrap_or(0);
                 push(rare[i], 1, &mut out);
             }
         }
-        Kind::Sheep if !m.sheared => {
+        Kind::Sheep if !*m.sheared => {
             push(
                 SHEEP_WOOL[usize::from(classic::sheep(m).color & 15)],
                 1,

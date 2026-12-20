@@ -10,6 +10,7 @@ pub use hybrid_base::block_pos_of;
 use hybrid_base::math::{cos, sin};
 use hybrid_base::{BlockPos, Vec3};
 use hybrid_data::block::BlockState;
+use hybrid_data::names;
 
 /// The world's random source as the enchantment effects draw from it.
 impl hybrid_gamedata::enchant::FloatRandom for LevelRandom<'_> {
@@ -193,7 +194,7 @@ pub fn throw_item_event(
         entity: actor.uuid,
         player: actor.uuid,
         other: uuid,
-        other_type: "minecraft:item".to_owned(),
+        other_type: names::entity_type::ITEM.to_owned(),
         item: crate::hooks::item_snbt(&stack),
         ..crate::hooks::Event::new(crate::hooks::EventKind::PlayerDropItem)
     };
@@ -241,9 +242,11 @@ pub fn throw_motion(
         (dir, pow2, spread)
     };
     let velocity = Vec3::new(
-        f64::from(-sin_y * cos_x * 0.3) + hybrid_base::jmath::cos(f64::from(dir)) * f64::from(pow2),
+        f64::from(-sin_y * cos_x * 0.3)
+            + hybrid_base::jmath::cos(f64::from(dir)) * f64::from(pow2),
         f64::from(-sin_x * 0.3 + 0.1 + spread * 0.1),
-        f64::from(cos_y * cos_x * 0.3) + hybrid_base::jmath::sin(f64::from(dir)) * f64::from(pow2),
+        f64::from(cos_y * cos_x * 0.3)
+            + hybrid_base::jmath::sin(f64::from(dir)) * f64::from(pow2),
     );
     (Vec3::new(pos.x, y, pos.z), velocity)
 }

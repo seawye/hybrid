@@ -8,6 +8,7 @@ use super::{FarmClimate, Kind, farm_variants, sound_variant_names};
 use crate::rules::Difficulty;
 use hybrid_base::Vec3;
 use hybrid_base::random::{LegacyRandom, RandomSource};
+use hybrid_data::names;
 
 /// `registerGoals` of each kind.
 pub fn register_goals(m: &mut MobData) {
@@ -309,7 +310,7 @@ fn finalize_spawn_inner(
             equipment::populate_default_armor(m, difficulty, ctx.special_multiplier);
             m.equipment.set(
                 crate::item::EquipmentSlot::MainHand,
-                equipment::stack("minecraft:bow"),
+                equipment::stack(names::item::BOW),
             );
             equipment::populate_default_enchantments(data, m, ctx.special_multiplier);
             fam::undead::skeletons::reassess_weapon_goal(m, difficulty);
@@ -436,9 +437,9 @@ pub fn halloween_head(m: &mut MobData) {
         && m.random.next_float() < 0.25
     {
         let head = if m.random.next_float() < 0.1 {
-            "minecraft:jack_o_lantern"
+            names::item::JACK_O_LANTERN
         } else {
-            "minecraft:carved_pumpkin"
+            names::item::CARVED_PUMPKIN
         };
         m.equipment.set(EquipmentSlot::Head, equipment::stack(head));
         m.equipment.set_drop_chance(EquipmentSlot::Head, 0.0);

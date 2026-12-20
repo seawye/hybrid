@@ -1,9 +1,10 @@
 //! Travel and collision movement of living mobs.
 
 use crate::actions::{Game, MinecartActions, VehicleActions};
+use hybrid_data::names;
 
-use super::super::Tick;
 use super::super::physics;
+use super::super::{Tick, WorldAction};
 use super::{
     block_speed_factor, check_supporting_block, fluid_jump_threshold, java_equal, move_self,
     movement_emission, on_pos, pos_below_affecting_movement, post_game_event,
@@ -261,7 +262,7 @@ fn travel_in_fluid(t: &mut Tick<'_, '_>, input: Vec3) {
         let mut walker = super::super::equipment::attribute(
             t.level.game_data(),
             m,
-            "minecraft:water_movement_efficiency",
+            names::attribute::WATER_MOVEMENT_EFFICIENCY,
             m.attrs.water_movement_efficiency,
             0.0,
             1.0,
@@ -323,7 +324,9 @@ fn travel_in_fluid(t: &mut Tick<'_, '_>, input: Vec3) {
         let probe = t
             .aabb()
             .offset(v.x, v.y + f64::from(0.6_f32) - t.pos().y + old_y, v.z);
-        if physics::no_collision_in_context(&t.level.view(), &probe, t.pos().y, &mut t.cx.boxes)
+        let snow = snow_collision(t.level.game_data(), t.mob_ref(), t.aabb());
+        let view = t.level.view();
+        if physics::no_collision_in_context(&view, &probe, t.pos().y, snow, &mut t.cx.boxes)
             && !physics::contains_any_liquid(t.level, &probe)
         {
             t.set_velocity(Vec3::new(v.x, f64::from(0.3_f32), v.z));
@@ -397,6 +400,55 @@ fn vehicle_block_collision(t: &mut Tick<'_, '_>, delta: Vec3, movement: Vec3) {
     Game::block_collision(&*hooks, t.level, t.ents, t.id, pos, delta, movement);
 }
 
+/// A mob opens or closes doors before travelling. The level applies those actions
+/// after the mob tick, but both halves already have their new shape for this move.
+struct PendingDoors<'a> {
+    blocks: &'a dyn physics::Blocks,
+    actions: &'a [WorldAction],
+}
+
+impl physics::Blocks for PendingDoors<'_> {
+    fn state(&self, pos: BlockPos) -> BlockState {
+        use hybrid_block::PosExt;
+        use hybrid_data::block::{
+            BlockKind, property::DOUBLE_BLOCK_HALF, values::DoubleBlockHalf,
+        };
+
+        let state = self.blocks.state(pos);
+        if !matches!(
+            state.block().info().kind,
+            BlockKind::DoorBlock | BlockKind::WeatheringCopperDoorBlock
+        ) {
+            return state;
+        }
+        let other = if state.get(DOUBLE_BLOCK_HALF) == Some(DoubleBlockHalf::Lower) {
+            pos.above()
+        } else {
+            pos.below()
+        };
+        for action in self.actions.iter().rev() {
+            if let WorldAction::SetDoorOpen(at, open, _) = *action
+                && (at == pos || (at == other && self.blocks.state(other).block() == state.block()))
+            {
+                return state.set(OPEN, open);
+            }
+        }
+        state
+    }
+
+    fn border(&self) -> Option<&crate::state::level::border::WorldBorder> {
+        self.blocks.border()
+    }
+
+    fn moving_piston_boxes(
+        &self,
+        pos: BlockPos,
+        out: &mut Vec<[f64; 6]>,
+    ) -> Option<&'static hybrid_data::block::CollisionGrid> {
+        self.blocks.moving_piston_boxes(pos, out)
+    }
+}
+
 /// The part of `Entity.move` after the mover's own adjustments: collide, move, the collision
 /// flags, fall damage, restitution, step effects and the block speed factor.
 pub(super) fn move_and_collide(t: &mut Tick<'_, '_>, delta: Vec3) {
@@ -418,8 +470,22 @@ pub(super) fn move_and_collide(t: &mut Tick<'_, '_>, delta: Vec3) {
             .expand_towards(0.0, f64::from(step), 0.0),
         &mut solid,
     );
+    let view = t.level.view();
+    let doors = PendingDoors {
+        blocks: &view,
+        actions: &t.cx.actions,
+    };
+    let blocks: &dyn physics::Blocks = if doors
+        .actions
+        .iter()
+        .any(|a| matches!(a, WorldAction::SetDoorOpen(..)))
+    {
+        &doors
+    } else {
+        &view
+    };
     let movement = physics::collide_with_entities(
-        &t.level.view(),
+        blocks,
         aabb,
         delta,
         step,
@@ -557,7 +623,7 @@ fn restitute_after_collisions(
                     f64::from(pos.y) + 0.5,
                     f64::from(pos.z) + 0.5,
                 ),
-                "minecraft:block.shelf_mushroom.bounce",
+                names::sound_event::BLOCK_SHELF_MUSHROOM_BOUNCE,
                 hybrid_protocol::packets::play::clientbound::SoundSource::Blocks,
                 1.0,
                 1.0,
@@ -603,7 +669,7 @@ pub(crate) fn entity_bounciness(kind: super::super::Kind) -> f64 {
     let info = kind.type_id().info();
     let Some(id) = ATTRIBUTES
         .iter()
-        .position(|a| a.name == "minecraft:bounciness")
+        .position(|a| a.name == names::attribute::BOUNCINESS)
     else {
         return 0.0;
     };

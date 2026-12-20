@@ -28,8 +28,10 @@ impl Process for Native {
     #[cfg(target_os = "linux")]
     fn memory_file(data: &[u8]) -> io::Result<OwnedFd> {
         use std::io::{Seek, Write};
-        let fd =
-            nix::sys::memfd::memfd_create(c"hybrid-handover", nix::sys::memfd::MFdFlags::empty())?;
+        let fd = nix::sys::memfd::memfd_create(
+            c"hybrid-handover",
+            nix::sys::memfd::MFdFlags::empty(),
+        )?;
         let mut file = std::fs::File::from(fd);
         file.write_all(data)?;
         file.rewind()?;

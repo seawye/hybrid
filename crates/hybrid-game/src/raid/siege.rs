@@ -89,7 +89,7 @@ fn try_to_setup(level: &mut Level, siege: &mut VillageSiege, input: &SiegeInput<
         let no_sieges = input
             .table
             .and_then(|t| t.biome(level.biome(center)))
-            .is_some_and(|b| b.is("minecraft:without_zombie_sieges"));
+            .is_some_and(|b| b.is(hybrid_data::tags::biome::WITHOUT_ZOMBIE_SIEGES));
         if !level.entities.poi.is_village(center) || no_sieges {
             continue;
         }

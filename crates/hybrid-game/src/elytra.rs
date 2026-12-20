@@ -9,6 +9,7 @@
 )]
 
 use crate::actions::{FireworkActions, Game};
+use hybrid_data::names;
 
 use hybrid_base::Vec3;
 use hybrid_base::random::RandomSource;
@@ -103,9 +104,10 @@ pub fn start_fall_flying(
     let f = data.survival.fluids;
     let flying = entity.as_ref().flags().contains(EntityFlags::FALL_FLYING);
     let start = !flying && can_glide(&entity.as_ref(), data) && !f.in_water() && !f.in_lava();
-    // `stopFallFlying` sets the flag and clears it: the client hears it is off.
+    // `stopFallFlying` sets the flag and clears it: the client hears it is off also when it
+    // was off already (the client set it itself before it asked).
     entity.set_flags(EntityFlags::FALL_FLYING, start);
-    entity.mark_data_dirty();
+    entity.force_data_item(hybrid_world::entity::SHARED_FLAGS_ITEM);
 }
 
 /// Bukkit's `EntityToggleGlideEvent` of a gliding player about to stop (the world lent with
@@ -119,7 +121,7 @@ pub fn may_stop_gliding(
     let kind = crate::hooks::EventKind::EntityToggle;
     crate::survival::player::event_world_if(env, entity, player, kind, true, |hooks, world| {
         let glide = crate::gameplay_events::toggle_kind::GLIDE;
-        crate::gameplay_events::toggle(hooks, world, uuid, "minecraft:player", glide, false)
+        crate::gameplay_events::toggle(hooks, world, uuid, names::entity_type::PLAYER, glide, false)
     })
 }
 

@@ -410,6 +410,46 @@ pub(crate) fn known_packs(r: &mut Reader<'_>, out: &mut Vec<u8>, from: i32, to: 
     Ok(())
 }
 
+/// Serverbound `container_click` since 1.21.5. Hashes describe persistent values, so
+/// only the item and component type ids change, even across a wire codec change.
+pub(crate) fn hashed_click(
+    t: &Tables,
+    r: &mut Reader<'_>,
+    out: &mut Vec<u8>,
+    component: impl Fn(i32) -> Option<i32>,
+) -> Result<()> {
+    io::varint(r, out)?;
+    io::varint(r, out)?;
+    io::bytes(r, out, 3)?;
+    io::varint(r, out)?;
+    let changed = io::len(r, 128, 3)?;
+    io::write_len(out, changed);
+    // Changed slots each have an index. The final stack is the cursor.
+    for i in 0..=changed {
+        if i < changed {
+            io::bytes(r, out, 2)?;
+        }
+        if !io::boolean(r, out)? {
+            continue;
+        }
+        // An unmappable prediction must fail comparison with any real stack.
+        write_varint(out, t.newer("minecraft:item", r.varint()?).unwrap_or(-1));
+        io::varint(r, out)?;
+        let added = io::len(r, 256, 5)?;
+        io::write_len(out, added);
+        for _ in 0..added {
+            write_varint(out, component(r.varint()?).unwrap_or(-1));
+            io::bytes(r, out, 4)?;
+        }
+        let removed = io::len(r, 256, 1)?;
+        io::write_len(out, removed);
+        for _ in 0..removed {
+            write_varint(out, component(r.varint()?).unwrap_or(-1));
+        }
+    }
+    Ok(())
+}
+
 /// `SoundEvent` holder: newer registry ids become older ids, or the event by name.
 pub(crate) fn sound(t: &Tables, r: &mut Reader<'_>, out: &mut Vec<u8>) -> Result<()> {
     let id = r.varint()?;

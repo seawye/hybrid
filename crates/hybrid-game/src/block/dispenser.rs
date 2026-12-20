@@ -25,6 +25,7 @@ use crate::actions::{
     ArmorStand, BlockNbt, DecorationActions, Game, LevelActions, MinecartActions, MobActions,
     MobShear, MobUndead, PlayerUse, VehicleActions,
 };
+use hybrid_data::names;
 
 use hybrid_base::random::RandomSource;
 use hybrid_base::{Aabb, BlockPos, Direction, Vec3};
@@ -146,8 +147,16 @@ fn tick(level: &mut Level, state: BlockState, pos: BlockPos) {
             item: crate::hooks::item_snbt(&stack),
             ..crate::hooks::Event::new(crate::hooks::EventKind::BlockDispense)
         };
-        hooks.event(crate::hooks::HookWorld::of(level), &mut ev);
+        let writes = level.plugin_writes();
+        hooks.event_level(&mut crate::hooks::LentLevel::with_entities(level), &mut ev);
         if ev.cancelled {
+            return;
+        }
+        // Handlers that wrote the world: the dispenser must still hold the stack it read,
+        // else nothing goes out this time (no stale copy is dispensed).
+        if writes != level.plugin_writes()
+            && (level.block(pos) != state || container.get(level, slot) != stack)
+        {
             return;
         }
         // Bukkit: a plugin's replacement is dispensed by its own behaviour instead and the
@@ -904,7 +913,7 @@ fn glass_bottle(
 /// `PotionContents.createItemStack(Items.POTION, Potions.WATER)`.
 pub(crate) fn water_potion() -> ItemStack {
     let mut stack = ItemStack::new(items::POTION.0, 1);
-    if let Some(water) = hybrid_data::registry::POTION.id("minecraft:water") {
+    if let Some(water) = hybrid_data::registry::POTION.id(names::potion::WATER) {
         stack.set_component(
             hybrid_protocol::components::ids::POTION_CONTENTS,
             crate::recipe::potion_contents(water),
@@ -1082,11 +1091,17 @@ pub fn container_signal(
                     .iter()
                     .cloned(),
             );
-            return crate::slots::redstone_signal(&all, crate::state::menu::CONTAINER_MAX);
+            let max = super::ContainerRef::Double(a, b).max_stack_override(level);
+            return crate::slots::redstone_signal(
+                &all,
+                max.unwrap_or(crate::state::menu::CONTAINER_MAX),
+            );
         }
     }
+    // `getMaxStackSize`: what a plugin set (Paper's `maxStack`), else 99.
+    let max = super::ContainerRef::Block(pos).max_stack_override(level);
     super::container::items(level, pos).map_or(0, |items| {
-        crate::slots::redstone_signal(items, crate::state::menu::CONTAINER_MAX)
+        crate::slots::redstone_signal(items, max.unwrap_or(crate::state::menu::CONTAINER_MAX))
     })
 }
 

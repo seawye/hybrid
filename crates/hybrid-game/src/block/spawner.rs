@@ -155,10 +155,10 @@ pub fn center(pos: BlockPos) -> Vec3 {
     )
 }
 
-/// `Level.noCollision(type.getSpawnAABB(x, y, z))` against blocks.
-pub fn no_collision_at(level: &Level, type_id: EntityTypeId, pos: Vec3) -> bool {
+/// `EntityType.getSpawnAABB(x, y, z)`: the type's box scaled by its `spawnDimensionsScale`
+/// (slimes and magma cubes 4, sulfur cubes 2: room for the largest cube), in float.
+pub fn spawn_aabb(type_id: EntityTypeId, pos: Vec3) -> Aabb {
     use hybrid_data::entity::ids as types;
-    // `EntityType.getSpawnAABB`: the box scaled by `spawnDimensionsScale` (in float).
     let scale: f32 = if type_id == types::SLIME || type_id == types::MAGMA_CUBE {
         4.0
     } else if type_id == types::SULFUR_CUBE {
@@ -169,14 +169,19 @@ pub fn no_collision_at(level: &Level, type_id: EntityTypeId, pos: Vec3) -> bool 
     let d = Dimensions::of(type_id);
     let half = f64::from(scale * d.width / 2.0);
     let height = f64::from(scale * d.height);
-    let aabb = hybrid_base::Aabb::new(
+    Aabb::new(
         pos.x - half,
         pos.y,
         pos.z - half,
         pos.x + half,
         pos.y + height,
         pos.z + half,
-    );
+    )
+}
+
+/// `Level.noCollision(type.getSpawnAABB(x, y, z))`: blocks, boats and shulkers.
+pub fn no_collision_at(level: &Level, type_id: EntityTypeId, pos: Vec3) -> bool {
+    let aabb = spawn_aabb(type_id, pos);
     let mut scratch = Vec::new();
     if !physics::no_collision(&level.view(), &aabb, &mut scratch) {
         return false;

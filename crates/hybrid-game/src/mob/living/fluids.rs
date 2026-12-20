@@ -1,6 +1,7 @@
 //! Fluid state, currents and flying travel of living mobs.
 
 use crate::actions::{Game, VehicleActions};
+use hybrid_data::names;
 
 use super::super::physics::Blocks;
 use super::super::{Tick, kinds};
@@ -92,10 +93,10 @@ fn water_splash_effect(t: &mut Tick<'_, '_>) {
     let (speed, pitch) = water_splash_draws(&mut t.mob().random, v, width, 0.2);
     let kind = t.mob_ref().kind;
     let sound = match kind {
-        super::super::Kind::Axolotl if speed < 0.25 => "minecraft:entity.axolotl.splash",
-        super::super::Kind::Dolphin if speed < 0.25 => "minecraft:entity.dolphin.splash",
-        _ if speed < 0.25 && hostile_swimmer(kind) => "minecraft:entity.hostile.splash",
-        _ => "minecraft:entity.generic.splash",
+        super::super::Kind::Axolotl if speed < 0.25 => names::sound_event::ENTITY_AXOLOTL_SPLASH,
+        super::super::Kind::Dolphin if speed < 0.25 => names::sound_event::ENTITY_DOLPHIN_SPLASH,
+        _ if speed < 0.25 && hostile_swimmer(kind) => names::sound_event::ENTITY_HOSTILE_SPLASH,
+        _ => names::sound_event::ENTITY_GENERIC_SPLASH,
     };
     kinds::play_sound(t, sound, speed, pitch);
     let pos = t.pos();
@@ -323,10 +324,10 @@ pub fn fluid_flow(
             if same(f) {
                 return false;
             }
-            // `IceBlock` (ice, frosted ice) never counts.
+            // `IceBlock` (ice, frosted ice, brittle ice) never counts.
             if matches!(
                 state.block().name(),
-                "minecraft:ice" | "minecraft:frosted_ice"
+                names::block::ICE | names::block::FROSTED_ICE | names::block::BRITTLE_ICE
             ) {
                 return false;
             }
@@ -352,7 +353,7 @@ fn blocks_fluid_flow(state: BlockState) -> bool {
     if name.ends_with("_sign") {
         return true;
     }
-    if block == hybrid_data::block::ids::COBWEB || name == "minecraft:bamboo_sapling" {
+    if block == hybrid_data::block::ids::COBWEB || name == names::block::BAMBOO_SAPLING {
         return false;
     }
     state.has(hybrid_data::block::flags::SOLID)

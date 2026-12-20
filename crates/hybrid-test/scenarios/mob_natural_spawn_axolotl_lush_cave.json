@@ -1,0 +1,97 @@
+{
+  "description": "Natural spawning of axolotls in lush caves: a clay floor under two blocks of water below a stone roof, four players on the roof at noon whose spawning chunks (100) allow one axolotl group (cap 5 * 100 / 289). Axolotls (category axolotls, IN_WATER placement, checkAxolotlSpawnRules: clay below) spawn in the water above the clay, with the level random drawn call by call like Vanilla's spawnForChunk; tropical fish and glow squids find no place here.",
+  "tier": "fast",
+  "dimensions": true,
+  "level_rng": true,
+  "difficulty": "normal",
+  "time": 6000,
+  "world": {
+    "biome": "minecraft:lush_caves",
+    "layers": [
+      [
+        "minecraft:bedrock",
+        1
+      ],
+      [
+        "minecraft:stone",
+        12
+      ],
+      [
+        "minecraft:clay",
+        1
+      ],
+      [
+        "minecraft:water",
+        2
+      ],
+      [
+        "minecraft:stone",
+        18
+      ]
+    ]
+  },
+  "rules": {
+    "spawn_mobs": "true",
+    "spawn_phantoms": "false",
+    "spawn_patrols": "false"
+  },
+  "region": [
+    [
+      -32,
+      -51,
+      -32
+    ],
+    [
+      127,
+      -29,
+      127
+    ]
+  ],
+  "ticks": 200,
+  "entities": [
+    {
+      "name": "steve",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        8.5,
+        -30.0,
+        8.5
+      ],
+      "join": 2
+    },
+    {
+      "name": "alex",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        88.5,
+        -30.0,
+        8.5
+      ],
+      "join": 2
+    },
+    {
+      "name": "noor",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        8.5,
+        -30.0,
+        88.5
+      ],
+      "join": 2
+    },
+    {
+      "name": "kai",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        88.5,
+        -30.0,
+        88.5
+      ],
+      "join": 2
+    }
+  ]
+}

@@ -9,9 +9,9 @@
 //! animated; blocks glued on sideways by slime or honey, and blocks the memory does not know,
 //! jump to their place when the server sends the end of the move.
 
+use rustc_hash::FxHashMap;
 use hybrid_data::block::property::EXTENDED;
 use hybrid_data::block::{BlockState, PushReaction, flags};
-use rustc_hash::FxHashMap;
 
 use super::Session;
 use crate::nbt::Compound;

@@ -9,14 +9,17 @@
 //! Not ported: `StartPiece.getLocatorPosition` (the portal room's position, for `/locate`
 //! and eyes of ender); it does not affect generation.
 
+use serde_json::Value;
 use hybrid_base::jcast;
 use hybrid_base::random::{DecorationRandom, LegacyRandom, RandomSource};
 use hybrid_base::{BlockPos, ChunkPos, Direction};
-use hybrid_data::block::property::{DOUBLE_BLOCK_HALF, EAST, EYE, NORTH, SLAB_TYPE, SOUTH, WEST};
+use hybrid_data::block::property::{
+    DOUBLE_BLOCK_HALF, EAST, EYE, NORTH, SLAB_TYPE, SOUTH, WEST,
+};
 use hybrid_data::block::values::{DoubleBlockHalf, SlabType};
 use hybrid_data::block::{BlockState, ids};
+use hybrid_data::names;
 use hybrid_nbt::{Compound, Tag};
-use serde_json::Value;
 
 use super::legacy::{PieceWeight, place_spawner};
 use crate::Error;
@@ -33,11 +36,11 @@ use crate::template::BoundingBox;
 /// `MAX_DEPTH`.
 const MAX_DEPTH: i32 = 50;
 /// `BuiltInLootTables.STRONGHOLD_CORRIDOR`.
-const LOOT_CORRIDOR: &str = "minecraft:chests/stronghold_corridor";
+const LOOT_CORRIDOR: &str = names::loot_table::CHESTS_STRONGHOLD_CORRIDOR;
 /// `BuiltInLootTables.STRONGHOLD_CROSSING`.
-const LOOT_CROSSING: &str = "minecraft:chests/stronghold_crossing";
+const LOOT_CROSSING: &str = names::loot_table::CHESTS_STRONGHOLD_CROSSING;
 /// `BuiltInLootTables.STRONGHOLD_LIBRARY`.
-const LOOT_LIBRARY: &str = "minecraft:chests/stronghold_library";
+const LOOT_LIBRARY: &str = names::loot_table::CHESTS_STRONGHOLD_LIBRARY;
 
 /// `StrongholdStructure`.
 #[derive(Debug)]
@@ -561,19 +564,19 @@ impl StrongholdKind {
     /// The `StructurePieceType` id.
     fn piece_type(self) -> &'static str {
         match self {
-            Self::ChestCorridor { .. } => "minecraft:shcc",
-            Self::FillerCorridor { .. } => "minecraft:shfc",
-            Self::FiveCrossing { .. } => "minecraft:sh5c",
-            Self::LeftTurn => "minecraft:shlt",
-            Self::Library { .. } => "minecraft:shli",
-            Self::PortalRoom { .. } => "minecraft:shpr",
-            Self::PrisonHall => "minecraft:shph",
-            Self::RightTurn => "minecraft:shrt",
-            Self::RoomCrossing { .. } => "minecraft:shrc",
-            Self::StairsDown { is_source: true } => "minecraft:shstart",
-            Self::StairsDown { is_source: false } => "minecraft:shsd",
-            Self::Straight { .. } => "minecraft:shs",
-            Self::StraightStairsDown => "minecraft:shssd",
+            Self::ChestCorridor { .. } => names::worldgen::structure_piece::SHCC,
+            Self::FillerCorridor { .. } => names::worldgen::structure_piece::SHFC,
+            Self::FiveCrossing { .. } => names::worldgen::structure_piece::SH5C,
+            Self::LeftTurn => names::worldgen::structure_piece::SHLT,
+            Self::Library { .. } => names::worldgen::structure_piece::SHLI,
+            Self::PortalRoom { .. } => names::worldgen::structure_piece::SHPR,
+            Self::PrisonHall => names::worldgen::structure_piece::SHPH,
+            Self::RightTurn => names::worldgen::structure_piece::SHRT,
+            Self::RoomCrossing { .. } => names::worldgen::structure_piece::SHRC,
+            Self::StairsDown { is_source: true } => names::worldgen::structure_piece::SHSTART,
+            Self::StairsDown { is_source: false } => names::worldgen::structure_piece::SHSD,
+            Self::Straight { .. } => names::worldgen::structure_piece::SHS,
+            Self::StraightStairsDown => names::worldgen::structure_piece::SHSSD,
         }
     }
 }
@@ -1028,7 +1031,7 @@ impl StrongholdPiece {
                 self.kind = StrongholdKind::PortalRoom {
                     has_placed_spawner: true,
                 };
-                place_spawner(level, pos, "minecraft:silverfish");
+                place_spawner(level, pos, names::entity_type::SILVERFISH);
             }
         }
     }

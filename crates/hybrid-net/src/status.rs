@@ -20,7 +20,7 @@ pub struct StatusInfo {
 impl Default for StatusInfo {
     fn default() -> Self {
         Self {
-            description: Component::text("A Hybrid Server"),
+            description: Component::text("A Minecraft Server"),
             max_players: 20,
             online_players: 0,
             sample: Vec::new(),

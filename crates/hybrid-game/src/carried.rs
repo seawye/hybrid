@@ -42,9 +42,10 @@ pub(crate) fn map_invisible(
     ARMOR.iter().any(|&slot| {
         let s = inventory.equipment(slot);
         !s.is_empty()
-            && data
-                .tags
-                .item(s.item, hybrid_data::tags::item::MAP_INVISIBILITY_EQUIPMENT)
+            && data.tags.item(
+                s.item,
+                hybrid_data::tags::item::MAP_INVISIBILITY_EQUIPMENT,
+            )
     })
 }
 
@@ -102,7 +103,7 @@ pub fn tick_mob_compasses(
     dimension: &str,
     m: &mut crate::state::MobData,
 ) {
-    for stack in &mut m.equipment.items {
+    for stack in m.equipment.items.iter_mut() {
         if stack.item == hybrid_data::item::ids::COMPASS.0
             && !stack.is_empty()
             && stack.component(ids::LODESTONE_TRACKER).is_some()

@@ -14,6 +14,7 @@ use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Vec3};
 use hybrid_data::block::property::OPEN;
 use hybrid_data::block::{BlockId, BlockState, ids};
+use hybrid_data::names;
 use hybrid_protocol::SharedPacket;
 use hybrid_protocol::packets::play::clientbound::{BlockDestruction, SoundSource};
 
@@ -680,7 +681,7 @@ pub fn tick(t: &mut Tick<'_, '_>, g: &mut MoveGoal) {
                     block_sound(
                         t,
                         mtb.block_pos,
-                        "minecraft:entity.zombie.destroy_egg",
+                        names::sound_event::ENTITY_ZOMBIE_DESTROY_EGG,
                         SoundSource::Hostile,
                         0.5,
                         pitch,
@@ -702,7 +703,7 @@ pub fn tick(t: &mut Tick<'_, '_>, g: &mut MoveGoal) {
                         r.next_gaussian() * 0.02,
                         r.next_gaussian() * 0.02,
                     );
-                    let poof = crate::level::particles::simple("minecraft:poof");
+                    let poof = crate::level::particles::simple(names::particle_type::POOF);
                     t.cx.send_particles(poof, at, 1, dist, f64::from(0.15_f32));
                 }
                 if *sounds == RemoveSounds::ZombieEgg {
@@ -710,7 +711,7 @@ pub fn tick(t: &mut Tick<'_, '_>, g: &mut MoveGoal) {
                     block_sound(
                         t,
                         eat,
-                        "minecraft:entity.turtle.egg_break",
+                        names::sound_event::ENTITY_TURTLE_EGG_BREAK,
                         SoundSource::Blocks,
                         0.7,
                         pitch,

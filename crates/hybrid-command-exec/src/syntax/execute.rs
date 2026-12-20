@@ -1,6 +1,7 @@
 //! Syntax of `execute`, `function`, `return` and `scoreboard`.
 
 use hybrid_command::{ArgumentType, Builder, Dispatcher, NodeId, StringKind, argument, literal};
+use hybrid_data::names;
 
 use super::{
     CommandId, CompareOp, DataKind, ExecuteCondition, ExecuteOp, NumType, Relation, ScoreboardOp,
@@ -81,7 +82,7 @@ fn add_conditionals(
                 argument(
                     "biome",
                     ArgumentType::ResourceOrTag {
-                        registry: "minecraft:worldgen/biome",
+                        registry: names::registry::WORLDGEN_BIOME,
                     },
                 ),
                 execute,
@@ -389,7 +390,7 @@ pub(super) fn register_execute(d: &mut Dispatcher<CommandId>) {
                     argument(
                         "entity",
                         ArgumentType::Resource {
-                            registry: "minecraft:entity_type",
+                            registry: names::registry::ENTITY_TYPE,
                         },
                     )
                     .suggests(suggest::SUMMONABLE_ENTITIES)

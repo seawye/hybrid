@@ -149,7 +149,10 @@ impl VoxelShape {
 }
 
 /// `LeavesBlock.getOptionalDistanceAt(state)`.
-fn optional_distance(blocks: &TreeBlocks, state: hybrid_data::block::BlockState) -> Option<usize> {
+fn optional_distance(
+    blocks: &TreeBlocks,
+    state: hybrid_data::block::BlockState,
+) -> Option<usize> {
     if blocks.prevents_nearby_leaf_decay.contains(state) {
         return Some(0);
     }

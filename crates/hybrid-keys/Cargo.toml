@@ -1,0 +1,19 @@
+[package]
+name = "hybrid-keys"
+description = "Vanilla's registry entry and tag names as typed constants, for plugins (native and WebAssembly)."
+# Follows the plugin SDK's version: a name a new Minecraft version removes stays, deprecated,
+# until the next major version of the plugin ABI.
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+build = "build.rs"
+
+# No dependencies: plugins of any kind (native, WebAssembly) use it without the SDK's FFI.
+[dependencies]
+
+[lints]
+workspace = true

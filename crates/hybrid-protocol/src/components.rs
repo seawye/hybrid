@@ -19,6 +19,7 @@
 use crate::codec::{DecodeLimited, Error, Reader, Result};
 use crate::text::Component;
 use crate::types::MAX_STRING;
+use hybrid_data::names;
 use hybrid_data::registry::{DATA_COMPONENT_TYPE, Registry};
 use hybrid_nbt::{Budget, Compound, Tag};
 
@@ -78,6 +79,7 @@ impl Registries for StaticRegistries {
 
 /// Component type ids the server reads.
 pub mod ids {
+    use hybrid_data::names;
     use hybrid_data::registry::DATA_COMPONENT_TYPE;
 
     #[allow(
@@ -110,84 +112,89 @@ pub mod ids {
         panic!("unknown data component type");
     }
 
-    pub const MAX_STACK_SIZE: u16 = find("minecraft:max_stack_size");
-    pub const MAX_DAMAGE: u16 = find("minecraft:max_damage");
-    pub const DAMAGE: u16 = find("minecraft:damage");
-    pub const UNBREAKABLE: u16 = find("minecraft:unbreakable");
-    pub const DAMAGE_RESISTANT: u16 = find("minecraft:damage_resistant");
-    pub const ENCHANTMENTS: u16 = find("minecraft:enchantments");
-    pub const TOOL: u16 = find("minecraft:tool");
-    pub const CAN_BREAK: u16 = find("minecraft:can_break");
-    pub const CAN_PLACE_ON: u16 = find("minecraft:can_place_on");
-    pub const BLOCKS_ATTACKS: u16 = find("minecraft:blocks_attacks");
-    pub const CONSUMABLE: u16 = find("minecraft:consumable");
-    pub const DEBUG_STICK_STATE: u16 = find("minecraft:debug_stick_state");
-    pub const BLOCK_STATE: u16 = find("minecraft:block_state");
-    pub const BLOCK_ENTITY_DATA: u16 = find("minecraft:block_entity_data");
-    pub const CUSTOM_NAME: u16 = find("minecraft:custom_name");
-    pub const ATTRIBUTE_MODIFIERS: u16 = find("minecraft:attribute_modifiers");
-    pub const ENTITY_DATA: u16 = find("minecraft:entity_data");
-    pub const CONTAINER: u16 = find("minecraft:container");
-    pub const REPAIR_COST: u16 = find("minecraft:repair_cost");
-    pub const STORED_ENCHANTMENTS: u16 = find("minecraft:stored_enchantments");
-    pub const DYED_COLOR: u16 = find("minecraft:dyed_color");
-    pub const POTION_CONTENTS: u16 = find("minecraft:potion_contents");
-    pub const SUSPICIOUS_STEW_EFFECTS: u16 = find("minecraft:suspicious_stew_effects");
-    pub const POTION_DURATION_SCALE: u16 = find("minecraft:potion_duration_scale");
-    pub const BANNER_PATTERNS: u16 = find("minecraft:banner_patterns");
-    pub const BASE_COLOR: u16 = find("minecraft:base_color");
-    pub const POT_DECORATIONS: u16 = find("minecraft:pot_decorations");
-    pub const WRITTEN_BOOK_CONTENT: u16 = find("minecraft:written_book_content");
-    pub const TRIM: u16 = find("minecraft:trim");
-    pub const CONTAINER_LOOT: u16 = find("minecraft:container_loot");
-    pub const LOCK: u16 = find("minecraft:lock");
-    pub const PROFILE: u16 = find("minecraft:profile");
-    pub const NOTE_BLOCK_SOUND: u16 = find("minecraft:note_block_sound");
-    pub const MAP_ID: u16 = find("minecraft:map_id");
-    pub const MAP_POST_PROCESSING: u16 = find("minecraft:map_post_processing");
-    pub const MAP_DECORATIONS: u16 = find("minecraft:map_decorations");
-    pub const FIREWORKS: u16 = find("minecraft:fireworks");
-    pub const FIREWORK_EXPLOSION: u16 = find("minecraft:firework_explosion");
-    pub const WRITABLE_BOOK_CONTENT: u16 = find("minecraft:writable_book_content");
-    pub const PROVIDES_BANNER_PATTERNS: u16 = find("minecraft:provides_banner_patterns");
-    pub const JUKEBOX_PLAYABLE: u16 = find("minecraft:jukebox_playable");
-    pub const ITEM_NAME: u16 = find("minecraft:item_name");
-    pub const ITEM_MODEL: u16 = find("minecraft:item_model");
-    pub const RARITY: u16 = find("minecraft:rarity");
-    pub const BUNDLE_CONTENTS: u16 = find("minecraft:bundle_contents");
-    pub const DYE: u16 = find("minecraft:dye");
-    pub const INSTRUMENT: u16 = find("minecraft:instrument");
-    pub const OMINOUS_BOTTLE_AMPLIFIER: u16 = find("minecraft:ominous_bottle_amplifier");
-    pub const USE_EFFECTS: u16 = find("minecraft:use_effects");
-    pub const FOOD: u16 = find("minecraft:food");
-    pub const USE_REMAINDER: u16 = find("minecraft:use_remainder");
-    pub const USE_COOLDOWN: u16 = find("minecraft:use_cooldown");
-    pub const RECIPES: u16 = find("minecraft:recipes");
-    pub const LODESTONE_TRACKER: u16 = find("minecraft:lodestone_tracker");
-    pub const EQUIPPABLE: u16 = find("minecraft:equippable");
-    pub const BEES: u16 = find("minecraft:bees");
-    pub const SIGN_TEXT_FRONT: u16 = find("minecraft:sign_text_front");
-    pub const SIGN_TEXT_BACK: u16 = find("minecraft:sign_text_back");
-    pub const WAXED: u16 = find("minecraft:waxed");
-    pub const CHARGED_PROJECTILES: u16 = find("minecraft:charged_projectiles");
-    pub const INTANGIBLE_PROJECTILE: u16 = find("minecraft:intangible_projectile");
-    pub const ENCHANTMENT_GLINT_OVERRIDE: u16 = find("minecraft:enchantment_glint_override");
-    pub const CUSTOM_DATA: u16 = find("minecraft:custom_data");
-    pub const BUCKET_ENTITY_DATA: u16 = find("minecraft:bucket_entity_data");
-    pub const WEAPON: u16 = find("minecraft:weapon");
-    pub const DAMAGE_TYPE: u16 = find("minecraft:damage_type");
-    pub const ATTACK_ANIMATION: u16 = find("minecraft:attack_animation");
-    pub const ENCHANTABLE: u16 = find("minecraft:enchantable");
-    pub const REPAIRABLE: u16 = find("minecraft:repairable");
-    pub const GLIDER: u16 = find("minecraft:glider");
-    pub const PROVIDES_TRIM_MATERIAL: u16 = find("minecraft:provides_trim_material");
-    pub const BLOCK_TRANSFORMER: u16 = find("minecraft:block_transformer");
-    pub const COMPOSTABLE: u16 = find("minecraft:compostable");
-    pub const COOKING_FUEL: u16 = find("minecraft:cooking_fuel");
-    pub const BREWING_FUEL: u16 = find("minecraft:brewing_fuel");
-    pub const MOB_VISIBILITY: u16 = find("minecraft:mob_visibility");
-    pub const CUSHION_COLOR: u16 = find("minecraft:cushion/color");
-    pub const VILLAGER_FOOD: u16 = find("minecraft:villager_food");
+    pub const MAX_STACK_SIZE: u16 = find(names::data_component_type::MAX_STACK_SIZE);
+    pub const MAX_DAMAGE: u16 = find(names::data_component_type::MAX_DAMAGE);
+    pub const DAMAGE: u16 = find(names::data_component_type::DAMAGE);
+    pub const UNBREAKABLE: u16 = find(names::data_component_type::UNBREAKABLE);
+    pub const DAMAGE_RESISTANT: u16 = find(names::data_component_type::DAMAGE_RESISTANT);
+    pub const ENCHANTMENTS: u16 = find(names::data_component_type::ENCHANTMENTS);
+    pub const TOOL: u16 = find(names::data_component_type::TOOL);
+    pub const CAN_BREAK: u16 = find(names::data_component_type::CAN_BREAK);
+    pub const CAN_PLACE_ON: u16 = find(names::data_component_type::CAN_PLACE_ON);
+    pub const BLOCKS_ATTACKS: u16 = find(names::data_component_type::BLOCKS_ATTACKS);
+    pub const CONSUMABLE: u16 = find(names::data_component_type::CONSUMABLE);
+    pub const DEBUG_STICK_STATE: u16 = find(names::data_component_type::DEBUG_STICK_STATE);
+    pub const BLOCK_STATE: u16 = find(names::data_component_type::BLOCK_STATE);
+    pub const BLOCK_ENTITY_DATA: u16 = find(names::data_component_type::BLOCK_ENTITY_DATA);
+    pub const CUSTOM_NAME: u16 = find(names::data_component_type::CUSTOM_NAME);
+    pub const ATTRIBUTE_MODIFIERS: u16 = find(names::data_component_type::ATTRIBUTE_MODIFIERS);
+    pub const ENTITY_DATA: u16 = find(names::data_component_type::ENTITY_DATA);
+    pub const CONTAINER: u16 = find(names::data_component_type::CONTAINER);
+    pub const REPAIR_COST: u16 = find(names::data_component_type::REPAIR_COST);
+    pub const STORED_ENCHANTMENTS: u16 = find(names::data_component_type::STORED_ENCHANTMENTS);
+    pub const DYED_COLOR: u16 = find(names::data_component_type::DYED_COLOR);
+    pub const POTION_CONTENTS: u16 = find(names::data_component_type::POTION_CONTENTS);
+    pub const SUSPICIOUS_STEW_EFFECTS: u16 =
+        find(names::data_component_type::SUSPICIOUS_STEW_EFFECTS);
+    pub const POTION_DURATION_SCALE: u16 = find(names::data_component_type::POTION_DURATION_SCALE);
+    pub const BANNER_PATTERNS: u16 = find(names::data_component_type::BANNER_PATTERNS);
+    pub const BASE_COLOR: u16 = find(names::data_component_type::BASE_COLOR);
+    pub const POT_DECORATIONS: u16 = find(names::data_component_type::POT_DECORATIONS);
+    pub const WRITTEN_BOOK_CONTENT: u16 = find(names::data_component_type::WRITTEN_BOOK_CONTENT);
+    pub const TRIM: u16 = find(names::data_component_type::TRIM);
+    pub const CONTAINER_LOOT: u16 = find(names::data_component_type::CONTAINER_LOOT);
+    pub const LOCK: u16 = find(names::data_component_type::LOCK);
+    pub const PROFILE: u16 = find(names::data_component_type::PROFILE);
+    pub const NOTE_BLOCK_SOUND: u16 = find(names::data_component_type::NOTE_BLOCK_SOUND);
+    pub const MAP_ID: u16 = find(names::data_component_type::MAP_ID);
+    pub const MAP_POST_PROCESSING: u16 = find(names::data_component_type::MAP_POST_PROCESSING);
+    pub const MAP_DECORATIONS: u16 = find(names::data_component_type::MAP_DECORATIONS);
+    pub const FIREWORKS: u16 = find(names::data_component_type::FIREWORKS);
+    pub const FIREWORK_EXPLOSION: u16 = find(names::data_component_type::FIREWORK_EXPLOSION);
+    pub const WRITABLE_BOOK_CONTENT: u16 = find(names::data_component_type::WRITABLE_BOOK_CONTENT);
+    pub const PROVIDES_BANNER_PATTERNS: u16 =
+        find(names::data_component_type::PROVIDES_BANNER_PATTERNS);
+    pub const JUKEBOX_PLAYABLE: u16 = find(names::data_component_type::JUKEBOX_PLAYABLE);
+    pub const ITEM_NAME: u16 = find(names::data_component_type::ITEM_NAME);
+    pub const ITEM_MODEL: u16 = find(names::data_component_type::ITEM_MODEL);
+    pub const RARITY: u16 = find(names::data_component_type::RARITY);
+    pub const BUNDLE_CONTENTS: u16 = find(names::data_component_type::BUNDLE_CONTENTS);
+    pub const DYE: u16 = find(names::data_component_type::DYE);
+    pub const INSTRUMENT: u16 = find(names::data_component_type::INSTRUMENT);
+    pub const OMINOUS_BOTTLE_AMPLIFIER: u16 =
+        find(names::data_component_type::OMINOUS_BOTTLE_AMPLIFIER);
+    pub const USE_EFFECTS: u16 = find(names::data_component_type::USE_EFFECTS);
+    pub const FOOD: u16 = find(names::data_component_type::FOOD);
+    pub const USE_REMAINDER: u16 = find(names::data_component_type::USE_REMAINDER);
+    pub const USE_COOLDOWN: u16 = find(names::data_component_type::USE_COOLDOWN);
+    pub const RECIPES: u16 = find(names::data_component_type::RECIPES);
+    pub const LODESTONE_TRACKER: u16 = find(names::data_component_type::LODESTONE_TRACKER);
+    pub const EQUIPPABLE: u16 = find(names::data_component_type::EQUIPPABLE);
+    pub const BEES: u16 = find(names::data_component_type::BEES);
+    pub const SIGN_TEXT_FRONT: u16 = find(names::data_component_type::SIGN_TEXT_FRONT);
+    pub const SIGN_TEXT_BACK: u16 = find(names::data_component_type::SIGN_TEXT_BACK);
+    pub const WAXED: u16 = find(names::data_component_type::WAXED);
+    pub const CHARGED_PROJECTILES: u16 = find(names::data_component_type::CHARGED_PROJECTILES);
+    pub const INTANGIBLE_PROJECTILE: u16 = find(names::data_component_type::INTANGIBLE_PROJECTILE);
+    pub const ENCHANTMENT_GLINT_OVERRIDE: u16 =
+        find(names::data_component_type::ENCHANTMENT_GLINT_OVERRIDE);
+    pub const CUSTOM_DATA: u16 = find(names::data_component_type::CUSTOM_DATA);
+    pub const BUCKET_ENTITY_DATA: u16 = find(names::data_component_type::BUCKET_ENTITY_DATA);
+    pub const WEAPON: u16 = find(names::data_component_type::WEAPON);
+    pub const DAMAGE_TYPE: u16 = find(names::data_component_type::DAMAGE_TYPE);
+    pub const ATTACK_ANIMATION: u16 = find(names::data_component_type::ATTACK_ANIMATION);
+    pub const ENCHANTABLE: u16 = find(names::data_component_type::ENCHANTABLE);
+    pub const REPAIRABLE: u16 = find(names::data_component_type::REPAIRABLE);
+    pub const GLIDER: u16 = find(names::data_component_type::GLIDER);
+    pub const PROVIDES_TRIM_MATERIAL: u16 =
+        find(names::data_component_type::PROVIDES_TRIM_MATERIAL);
+    pub const BLOCK_TRANSFORMER: u16 = find(names::data_component_type::BLOCK_TRANSFORMER);
+    pub const COMPOSTABLE: u16 = find(names::data_component_type::COMPOSTABLE);
+    pub const COOKING_FUEL: u16 = find(names::data_component_type::COOKING_FUEL);
+    pub const BREWING_FUEL: u16 = find(names::data_component_type::BREWING_FUEL);
+    pub const MOB_VISIBILITY: u16 = find(names::data_component_type::MOB_VISIBILITY);
+    pub const CUSHION_COLOR: u16 = find(names::data_component_type::CUSHION_COLOR);
+    pub const VILLAGER_FOOD: u16 = find(names::data_component_type::VILLAGER_FOOD);
 }
 
 /// Validates one component value: `data` must be exactly one value of the stream codec of
@@ -575,7 +582,7 @@ impl<'a> Validator<'a, '_> {
     /// `SoundEvent.STREAM_CODEC`: a holder of `minecraft:sound_event` with a direct form of an
     /// identifier and an optional fixed range.
     fn sound(&mut self) -> Result<()> {
-        self.holder("minecraft:sound_event", |v| {
+        self.holder(names::registry::SOUND_EVENT, |v| {
             v.identifier()?;
             v.optional(Self::float)
         })
@@ -635,7 +642,7 @@ impl<'a> Validator<'a, '_> {
     /// `ItemStackTemplate.STREAM_CODEC`: item, count and a component patch in the trusted
     /// (undelimited) form.
     fn item_template(&mut self) -> Result<()> {
-        let item = self.registry_id("minecraft:item")?;
+        let item = self.registry_id(names::registry::ITEM)?;
         if item == 0 {
             return Err(Error::Invalid("air in item stack template"));
         }
@@ -707,7 +714,12 @@ impl<'a> Validator<'a, '_> {
     fn component_type(&mut self) -> Result<u16> {
         let start = self.pos();
         let t = self.raw_component_type()?;
-        self.record("minecraft:data_component_type", start, i32::from(t), false);
+        self.record(
+            names::registry::DATA_COMPONENT_TYPE,
+            start,
+            i32::from(t),
+            false,
+        );
         Ok(t)
     }
 
@@ -722,9 +734,9 @@ impl<'a> Validator<'a, '_> {
 
     /// `ItemEnchantments.STREAM_CODEC`: a map of enchantment ids to levels (0 to 255).
     fn enchantments(&mut self) -> Result<()> {
-        let size = self.registry_size("minecraft:enchantment")?;
+        let size = self.registry_size(names::registry::ENCHANTMENT)?;
         self.list("enchantments", size, 2, |v| {
-            v.registry_id("minecraft:enchantment")?;
+            v.registry_id(names::registry::ENCHANTMENT)?;
             let level = v.varint()?;
             if (0..=255).contains(&level) {
                 Ok(())
@@ -737,7 +749,7 @@ impl<'a> Validator<'a, '_> {
     /// `MobEffectInstance.STREAM_CODEC`: an effect and its details with their chain of hidden
     /// effects (decoded recursively by Vanilla, iteratively here).
     fn mob_effect_instance(&mut self) -> Result<()> {
-        self.registry_id("minecraft:mob_effect")?;
+        self.registry_id(names::registry::MOB_EFFECT)?;
         for _ in 0..=MAX_HIDDEN_EFFECTS {
             self.varint()?; // amplifier
             self.varint()?; // duration
@@ -757,17 +769,19 @@ impl<'a> Validator<'a, '_> {
         let id = self.registry_id(types.name)?;
         let name = u16::try_from(id).ok().and_then(|id| types.name(id));
         match name {
-            Some("minecraft:apply_effects") => {
+            Some(names::consume_effect_type::APPLY_EFFECTS) => {
                 self.list("effects", MAX_LIST, 1, Self::mob_effect_instance)?;
                 self.float()
             }
-            Some("minecraft:remove_effects") => self.holder_set("minecraft:mob_effect"),
-            Some("minecraft:clear_all_effects") => Ok(()),
-            Some("minecraft:teleport_randomly") => {
+            Some(names::consume_effect_type::REMOVE_EFFECTS) => {
+                self.holder_set(names::registry::MOB_EFFECT)
+            }
+            Some(names::consume_effect_type::CLEAR_ALL_EFFECTS) => Ok(()),
+            Some(names::consume_effect_type::TELEPORT_RANDOMLY) => {
                 self.float()?;
                 self.bool().map(drop)
             }
-            Some("minecraft:play_sound") => self.sound(),
+            Some(names::consume_effect_type::PLAY_SOUND) => self.sound(),
             _ => Err(Error::Invalid("consume effect type")),
         }
     }
@@ -783,7 +797,7 @@ impl<'a> Validator<'a, '_> {
 
     /// `advancements.predicates.BlockPredicate.STREAM_CODEC`.
     fn block_predicate(&mut self) -> Result<()> {
-        self.optional(|v| v.holder_set("minecraft:block"))?;
+        self.optional(|v| v.holder_set(names::registry::BLOCK))?;
         self.optional(|v| {
             // StatePropertiesPredicate: (name, exact value | range of optional bounds).
             v.list("state properties", MAX_LIST, 2, |v| {
@@ -805,7 +819,7 @@ impl<'a> Validator<'a, '_> {
         self.list("component predicates", 64, 2, |v| {
             if v.bool()? {
                 // A predicate type with its value in the type's persistent codec, as NBT.
-                const TYPES: &str = "minecraft:data_component_predicate_type";
+                const TYPES: &str = names::registry::DATA_COMPONENT_PREDICATE_TYPE;
                 let id = v.registry_id(TYPES)?;
                 let tag = v.tag()?;
                 let name = Registry::by_name(TYPES)
@@ -826,7 +840,7 @@ impl<'a> Validator<'a, '_> {
 
     /// `ItemAttributeModifiers.Entry.STREAM_CODEC`.
     fn attribute_modifier(&mut self) -> Result<()> {
-        self.registry_id("minecraft:attribute")?;
+        self.registry_id(names::registry::ATTRIBUTE)?;
         // AttributeModifier: id, amount, operation.
         self.identifier()?;
         self.double()?;
@@ -969,7 +983,7 @@ impl<'a> Validator<'a, '_> {
                 self.bool()?;
                 self.float()
             }
-            "damage_type" => self.registry_id("minecraft:damage_type").map(drop),
+            "damage_type" => self.registry_id(names::registry::DAMAGE_TYPE).map(drop),
             "food" => {
                 self.varint()?;
                 self.float()?;
@@ -988,10 +1002,10 @@ impl<'a> Validator<'a, '_> {
                 self.float()?;
                 self.optional(|v| v.identifier().map(drop))
             }
-            "damage_resistant" => self.holder_set("minecraft:damage_type"),
+            "damage_resistant" => self.holder_set(names::registry::DAMAGE_TYPE),
             "tool" => {
                 self.list("tool rules", MAX_LIST, 3, |v| {
-                    v.holder_set("minecraft:block")?;
+                    v.holder_set(names::registry::BLOCK)?;
                     v.optional(Self::float)?;
                     v.optional(|v| v.bool().map(drop))
                 })?;
@@ -1014,13 +1028,13 @@ impl<'a> Validator<'a, '_> {
                 self.optional(Self::sound)?; // equip sound
                 self.optional(|v| v.identifier().map(drop))?; // asset id
                 self.optional(|v| v.identifier().map(drop))?; // camera overlay
-                self.optional(|v| v.holder_set("minecraft:entity_type"))?;
+                self.optional(|v| v.holder_set(names::registry::ENTITY_TYPE))?;
                 for _ in 0..5 {
                     self.bool()?;
                 }
                 self.optional(Self::sound) // shearing sound
             }
-            "repairable" => self.holder_set("minecraft:item"),
+            "repairable" => self.holder_set(names::registry::ITEM),
             _ => self.value_more(name),
         }
     }
@@ -1035,14 +1049,14 @@ impl<'a> Validator<'a, '_> {
                 self.float()?;
                 self.list("damage reductions", MAX_LIST, 13, |v| {
                     v.float()?;
-                    v.optional(|v| v.holder_set("minecraft:damage_type"))?;
+                    v.optional(|v| v.holder_set(names::registry::DAMAGE_TYPE))?;
                     v.float()?;
                     v.float()
                 })?;
                 for _ in 0..3 {
                     self.float()?;
                 }
-                self.optional(|v| v.holder_set("minecraft:damage_type"))?;
+                self.optional(|v| v.holder_set(names::registry::DAMAGE_TYPE))?;
                 self.optional_sound()?;
                 self.optional_sound()
             }
@@ -1071,7 +1085,9 @@ impl<'a> Validator<'a, '_> {
                 self.enum_id(SWING_ANIMATION_TYPE, "swing animation")?;
                 self.varint().map(drop)
             }
-            "block_transformer" => self.registry_id("minecraft:block_transformer").map(drop),
+            "block_transformer" => self
+                .registry_id(names::registry::BLOCK_TRANSFORMER)
+                .map(drop),
             "dye"
             | "base_color"
             | "wolf/collar"
@@ -1087,13 +1103,13 @@ impl<'a> Validator<'a, '_> {
             "charged_projectiles" => self.list("charged projectiles", 1024, 3, Self::item_template),
             "bundle_contents" => self.list("bundle contents", MAX_LIST, 3, Self::item_template),
             "potion_contents" => {
-                self.optional(|v| v.registry_id("minecraft:potion").map(drop))?;
+                self.optional(|v| v.registry_id(names::registry::POTION).map(drop))?;
                 self.optional(Self::int)?;
                 self.list("custom effects", MAX_LIST, 7, Self::mob_effect_instance)?;
                 self.optional(|v| v.string(MAX_STRING).map(drop))
             }
             "suspicious_stew_effects" => self.list("stew effects", MAX_LIST, 2, |v| {
-                v.registry_id("minecraft:mob_effect")?;
+                v.registry_id(names::registry::MOB_EFFECT)?;
                 v.varint().map(drop)
             }),
             "writable_book_content" => self.list("pages", 100, 2, |v| {
@@ -1110,37 +1126,37 @@ impl<'a> Validator<'a, '_> {
                 self.bool().map(drop)
             }
             "trim" => {
-                self.holder("minecraft:trim_material", |v| {
+                self.holder(names::registry::TRIM_MATERIAL, |v| {
                     v.identifier()?;
                     v.text()
                 })?;
-                self.holder("minecraft:trim_pattern", |v| {
+                self.holder(names::registry::TRIM_PATTERN, |v| {
                     v.identifier()?;
                     v.text()?;
                     v.bool().map(drop)
                 })
             }
-            "provides_trim_material" => self.holder("minecraft:trim_material", |v| {
+            "provides_trim_material" => self.holder(names::registry::TRIM_MATERIAL, |v| {
                 v.identifier()?;
                 v.text()
             }),
-            "entity_data" => self.typed_entity_data("minecraft:entity_type"),
-            "block_entity_data" => self.typed_entity_data("minecraft:block_entity_type"),
+            "entity_data" => self.typed_entity_data(names::registry::ENTITY_TYPE),
+            "block_entity_data" => self.typed_entity_data(names::registry::BLOCK_ENTITY_TYPE),
             "bucket_entity_data" => self.compound(),
-            "instrument" => self.holder("minecraft:instrument", |v| {
+            "instrument" => self.holder(names::registry::INSTRUMENT, |v| {
                 v.sound()?;
                 v.float()?; // use duration
                 v.float()?; // range
                 v.varint()?; // durability damage
                 v.text()
             }),
-            "jukebox_playable" => self.holder("minecraft:jukebox_song", |v| {
+            "jukebox_playable" => self.holder(names::registry::JUKEBOX_SONG, |v| {
                 v.sound()?;
                 v.text()?;
                 v.float()?; // length in seconds
                 v.varint().map(drop) // comparator output
             }),
-            "provides_banner_patterns" => self.holder_set("minecraft:banner_pattern"),
+            "provides_banner_patterns" => self.holder_set(names::registry::BANNER_PATTERN),
             "lodestone_tracker" => {
                 self.optional(|v| {
                     v.identifier()?; // dimension
@@ -1164,7 +1180,7 @@ impl<'a> Validator<'a, '_> {
             }
             "profile" => self.resolvable_profile(),
             "banner_patterns" => self.list("banner layers", MAX_LIST, 2, |v| {
-                v.holder("minecraft:banner_pattern", |v| {
+                v.holder(names::registry::BANNER_PATTERN, |v| {
                     v.identifier()?;
                     v.string(MAX_STRING).map(drop)
                 })?;
@@ -1184,7 +1200,7 @@ impl<'a> Validator<'a, '_> {
                 v.string(MAX_STRING).map(drop)
             }),
             "bees" => self.list("bees", MAX_LIST, 4, |v| {
-                v.typed_entity_data("minecraft:entity_type")?;
+                v.typed_entity_data(names::entity_sub_predicate_type::ENTITY_TYPE)?;
                 v.varint()?; // ticks in hive
                 v.varint().map(drop) // minimum ticks in hive
             }),
@@ -1195,28 +1211,36 @@ impl<'a> Validator<'a, '_> {
                 self.resolvable_float()
             }
             "mob_visibility" => {
-                self.holder_set("minecraft:entity_type")?;
+                self.holder_set(names::registry::ENTITY_TYPE)?;
                 self.float()
             }
-            "villager/variant" => self.registry_id("minecraft:villager_type").map(drop),
-            "wolf/variant" => self.registry_id("minecraft:wolf_variant").map(drop),
-            "wolf/sound_variant" => self.registry_id("minecraft:wolf_sound_variant").map(drop),
-            "pig/variant" => self.registry_id("minecraft:pig_variant").map(drop),
-            "pig/sound_variant" => self.registry_id("minecraft:pig_sound_variant").map(drop),
-            "cow/variant" => self.registry_id("minecraft:cow_variant").map(drop),
-            "cow/sound_variant" => self.registry_id("minecraft:cow_sound_variant").map(drop),
-            "chicken/variant" => self.registry_id("minecraft:chicken_variant").map(drop),
+            "villager/variant" => self.registry_id(names::registry::VILLAGER_TYPE).map(drop),
+            "wolf/variant" => self.registry_id(names::registry::WOLF_VARIANT).map(drop),
+            "wolf/sound_variant" => self
+                .registry_id(names::registry::WOLF_SOUND_VARIANT)
+                .map(drop),
+            "pig/variant" => self.registry_id(names::registry::PIG_VARIANT).map(drop),
+            "pig/sound_variant" => self
+                .registry_id(names::registry::PIG_SOUND_VARIANT)
+                .map(drop),
+            "cow/variant" => self.registry_id(names::registry::COW_VARIANT).map(drop),
+            "cow/sound_variant" => self
+                .registry_id(names::registry::COW_SOUND_VARIANT)
+                .map(drop),
+            "chicken/variant" => self.registry_id(names::registry::CHICKEN_VARIANT).map(drop),
             "chicken/sound_variant" => self
-                .registry_id("minecraft:chicken_sound_variant")
+                .registry_id(names::registry::CHICKEN_SOUND_VARIANT)
                 .map(drop),
             "zombie_nautilus/variant" => self
-                .registry_id("minecraft:zombie_nautilus_variant")
+                .registry_id(names::registry::ZOMBIE_NAUTILUS_VARIANT)
                 .map(drop),
-            "frog/variant" => self.registry_id("minecraft:frog_variant").map(drop),
-            "cat/variant" => self.registry_id("minecraft:cat_variant").map(drop),
-            "cat/sound_variant" => self.registry_id("minecraft:cat_sound_variant").map(drop),
+            "frog/variant" => self.registry_id(names::registry::FROG_VARIANT).map(drop),
+            "cat/variant" => self.registry_id(names::registry::CAT_VARIANT).map(drop),
+            "cat/sound_variant" => self
+                .registry_id(names::registry::CAT_SOUND_VARIANT)
+                .map(drop),
             "provides_pottery_pattern" => self
-                .registry_id("minecraft:decorated_pot_pattern")
+                .registry_id(names::registry::DECORATED_POT_PATTERN)
                 .map(drop),
             "fox/variant" => self.enum_id(FOX_VARIANT, "fox variant").map(drop),
             "salmon/size" => self.enum_id(SALMON_VARIANT, "salmon size").map(drop),
@@ -1231,7 +1255,7 @@ impl<'a> Validator<'a, '_> {
             "horse/variant" => self.enum_id(HORSE_VARIANT, "horse variant").map(drop),
             "llama/variant" => self.enum_id(LLAMA_VARIANT, "llama variant").map(drop),
             "axolotl/variant" => self.enum_id(AXOLOTL_VARIANT, "axolotl variant").map(drop),
-            "painting/variant" => self.holder("minecraft:painting_variant", |v| {
+            "painting/variant" => self.holder(names::registry::PAINTING_VARIANT, |v| {
                 v.varint()?; // width
                 v.varint()?; // height
                 v.identifier()?;

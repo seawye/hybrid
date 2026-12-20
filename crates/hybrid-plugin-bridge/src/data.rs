@@ -85,162 +85,6 @@ fn collides(info: &hybrid_data::block::BlockInfo) -> bool {
     })
 }
 
-/// Static metadata of a block type.
-pub(super) fn block_type_of(block: Key) -> Result<BlockTypeInfo> {
-    let name = keys::require(block)?;
-    let block =
-        BlockId::by_name(name).ok_or_else(|| Error::not_found(format!("no block {name}")))?;
-    let info = block.info();
-    Ok(BlockTypeInfo {
-        size: size_of_record::<BlockTypeInfo>(),
-        default_state: u32::from(block.default_state().0),
-        state_count: u32::from(info.state_count),
-        flags: block_flags(block),
-        hardness: info.hardness,
-        blast_resistance: info.blast_resistance,
-        friction: info.friction,
-        speed_factor: info.speed_factor,
-        jump_factor: info.jump_factor,
-        first_state: u32::from(info.first_state),
-    })
-}
-
-/// Static metadata of an item type.
-pub(super) fn item_type_of(item: Key) -> Result<ItemTypeInfo> {
-    let name = keys::require(item)?;
-    let item = ItemId::by_name(name).ok_or_else(|| Error::not_found(format!("no item {name}")))?;
-    let info = item.info();
-    let flags = [
-        (info.food.is_some(), item_type_flag::EDIBLE),
-        (!info.jukebox_song.is_empty(), item_type_flag::RECORD),
-        (!info.compostable.is_empty(), item_type_flag::COMPOSTABLE),
-    ]
-    .into_iter()
-    .filter(|&(on, _)| on)
-    .fold(0, |f, (_, flag)| f | flag);
-    Ok(ItemTypeInfo {
-        size: size_of_record::<ItemTypeInfo>(),
-        max_stack_size: u32::from(info.max_stack_size),
-        max_damage: u32::from(info.max_damage),
-        block_state: item
-            .block()
-            .map_or(u32::MAX, |b| u32::from(b.default_state().0)),
-        flags,
-        rarity: match info.rarity {
-            Rarity::Common => 0,
-            Rarity::Uncommon => 1,
-            Rarity::Rare => 2,
-            Rarity::Epic => 3,
-        },
-        equip_slot: if info.equip_slot == 255 {
-            u32::MAX
-        } else {
-            u32::from(info.equip_slot)
-        },
-    })
-}
-
-/// Static metadata of a block state.
-pub(super) fn block_state_info_of(state: BlockState) -> Result<BlockStateInfo> {
-    let state = super::blocks::plugin_state(state)
-        .ok_or_else(|| Error::invalid("unknown block state id"))?;
-    let misc = state.misc();
-    let sound = state.block().sound();
-    let sound_key = |id: u16| {
-        hybrid_data::registry::SOUND_EVENT
-            .name(id)
-            .map_or(Ok(hybrid_abi::key::NONE), keys::intern)
-    };
-    let flags = [
-        (flags::RANDOM_TICKS, block_state_flag::RANDOM_TICKS),
-        (
-            flags::REQUIRES_CORRECT_TOOL,
-            block_state_flag::REQUIRES_TOOL,
-        ),
-        (flags::CAN_OCCLUDE, block_state_flag::OCCLUDING),
-        (flags::SIGNAL_SOURCE, block_state_flag::SIGNAL_SOURCE),
-        (flags::ANALOG_OUTPUT, block_state_flag::ANALOG_OUTPUT),
-        (
-            flags::REDSTONE_CONDUCTOR,
-            block_state_flag::REDSTONE_CONDUCTOR,
-        ),
-    ]
-    .into_iter()
-    .filter(|&(own, _)| state.has(own))
-    .fold(0, |f, (_, flag)| f | flag);
-    Ok(BlockStateInfo {
-        size: size_of_record::<BlockStateInfo>(),
-        flags,
-        light_emission: u32::from(state.light_emission()),
-        map_color: u32::from(misc.map_color),
-        push_reaction: match misc.push_reaction {
-            PushReaction::PushPull => push_reaction::NORMAL,
-            PushReaction::Popped => push_reaction::DESTROY,
-            PushReaction::Immoveable => push_reaction::BLOCK,
-            PushReaction::Push => push_reaction::PUSH_ONLY,
-        },
-        destroy_speed: misc.destroy_speed,
-        sound_volume: sound.volume,
-        sound_pitch: sound.pitch,
-        break_sound: sound_key(sound.break_sound)?,
-        step_sound: sound_key(sound.step_sound)?,
-        place_sound: sound_key(sound.place_sound)?,
-        hit_sound: sound_key(sound.hit_sound)?,
-        fall_sound: sound_key(sound.fall_sound)?,
-    })
-}
-
-/// Static metadata of an entity type.
-pub(super) fn entity_type_of(kind: Key) -> Result<EntityTypeInfo> {
-    let name = keys::require(kind)?;
-    let kind = hybrid_data::entity::EntityTypeId::by_name(name)
-        .ok_or_else(|| Error::not_found(format!("no entity type {name}")))?;
-    let info = kind.info();
-    let category = match info.category {
-        "monster" => mob_category::MONSTER,
-        "creature" => mob_category::CREATURE,
-        "ambient" => mob_category::AMBIENT,
-        "axolotls" => mob_category::AXOLOTLS,
-        "underground_water_creature" => mob_category::UNDERGROUND_WATER_CREATURE,
-        "water_creature" => mob_category::WATER_CREATURE,
-        "water_ambient" => mob_category::WATER_AMBIENT,
-        _ => mob_category::MISC,
-    };
-    let flags = [
-        (info.fire_immune, entity_type_flag::FIRE_IMMUNE),
-        (info.summonable, entity_type_flag::SUMMONABLE),
-        (info.fixed_size, entity_type_flag::FIXED_SIZE),
-        (info.can_spawn_far_from_player, entity_type_flag::SPAWNS_FAR),
-    ]
-    .into_iter()
-    .filter(|&(on, _)| on)
-    .fold(0, |f, (_, flag)| f | flag);
-    Ok(EntityTypeInfo {
-        size: size_of_record::<EntityTypeInfo>(),
-        category,
-        flags,
-        width: info.width,
-        height: info.height,
-        eye_height: info.eye_height,
-    })
-}
-
-/// Static metadata of an attribute.
-pub(super) fn attribute_of(attribute: Key) -> Result<AttributeInfo> {
-    use hybrid_game::effect::attribute::Attribute;
-    let name = keys::require(attribute)?;
-    let attribute =
-        Attribute::by_name(name).ok_or_else(|| Error::not_found(format!("no attribute {name}")))?;
-    let (min, max) = attribute.range();
-    Ok(AttributeInfo {
-        size: size_of_record::<AttributeInfo>(),
-        syncable: u32::from(attribute.syncable()),
-        default_value: attribute.default_value(),
-        min,
-        max,
-    })
-}
-
 impl DataGlobal for Services {
     fn server_rule(&self, _caller: &Caller<'_>, name: &str) -> Result<String> {
         self.rules
@@ -339,23 +183,155 @@ impl DataGlobal for Services {
     }
 
     fn block_type(&self, _caller: &Caller<'_>, block: Key) -> Result<BlockTypeInfo> {
-        block_type_of(block)
+        let name = keys::require(block)?;
+        let block =
+            BlockId::by_name(name).ok_or_else(|| Error::not_found(format!("no block {name}")))?;
+        let info = block.info();
+        Ok(BlockTypeInfo {
+            size: size_of_record::<BlockTypeInfo>(),
+            default_state: u32::from(block.default_state().0),
+            state_count: u32::from(info.state_count),
+            flags: block_flags(block),
+            hardness: info.hardness,
+            blast_resistance: info.blast_resistance,
+            friction: info.friction,
+            speed_factor: info.speed_factor,
+            jump_factor: info.jump_factor,
+            first_state: u32::from(info.first_state),
+        })
     }
 
     fn item_type(&self, _caller: &Caller<'_>, item: Key) -> Result<ItemTypeInfo> {
-        item_type_of(item)
+        let name = keys::require(item)?;
+        let item =
+            ItemId::by_name(name).ok_or_else(|| Error::not_found(format!("no item {name}")))?;
+        let info = item.info();
+        let flags = [
+            (info.food.is_some(), item_type_flag::EDIBLE),
+            (!info.jukebox_song.is_empty(), item_type_flag::RECORD),
+            (!info.compostable.is_empty(), item_type_flag::COMPOSTABLE),
+        ]
+        .into_iter()
+        .filter(|&(on, _)| on)
+        .fold(0, |f, (_, flag)| f | flag);
+        Ok(ItemTypeInfo {
+            size: size_of_record::<ItemTypeInfo>(),
+            max_stack_size: u32::from(info.max_stack_size),
+            max_damage: u32::from(info.max_damage),
+            block_state: item
+                .block()
+                .map_or(u32::MAX, |b| u32::from(b.default_state().0)),
+            flags,
+            rarity: match info.rarity {
+                Rarity::Common => 0,
+                Rarity::Uncommon => 1,
+                Rarity::Rare => 2,
+                Rarity::Epic => 3,
+            },
+            equip_slot: if info.equip_slot == 255 {
+                u32::MAX
+            } else {
+                u32::from(info.equip_slot)
+            },
+        })
     }
 
     fn block_state_info(&self, _caller: &Caller<'_>, state: BlockState) -> Result<BlockStateInfo> {
-        block_state_info_of(state)
+        let state = super::blocks::plugin_state(state)
+            .ok_or_else(|| Error::invalid("unknown block state id"))?;
+        let misc = state.misc();
+        let sound = state.block().sound();
+        let sound_key = |id: u16| {
+            hybrid_data::registry::SOUND_EVENT
+                .name(id)
+                .map_or(Ok(hybrid_abi::key::NONE), keys::intern)
+        };
+        let flags = [
+            (flags::RANDOM_TICKS, block_state_flag::RANDOM_TICKS),
+            (
+                flags::REQUIRES_CORRECT_TOOL,
+                block_state_flag::REQUIRES_TOOL,
+            ),
+            (flags::CAN_OCCLUDE, block_state_flag::OCCLUDING),
+            (flags::SIGNAL_SOURCE, block_state_flag::SIGNAL_SOURCE),
+            (flags::ANALOG_OUTPUT, block_state_flag::ANALOG_OUTPUT),
+            (
+                flags::REDSTONE_CONDUCTOR,
+                block_state_flag::REDSTONE_CONDUCTOR,
+            ),
+        ]
+        .into_iter()
+        .filter(|&(own, _)| state.has(own))
+        .fold(0, |f, (_, flag)| f | flag);
+        Ok(BlockStateInfo {
+            size: size_of_record::<BlockStateInfo>(),
+            flags,
+            light_emission: u32::from(state.light_emission()),
+            map_color: u32::from(misc.map_color),
+            push_reaction: match misc.push_reaction {
+                PushReaction::PushPull => push_reaction::NORMAL,
+                PushReaction::Popped => push_reaction::DESTROY,
+                PushReaction::Immoveable => push_reaction::BLOCK,
+                PushReaction::Push => push_reaction::PUSH_ONLY,
+            },
+            destroy_speed: misc.destroy_speed,
+            sound_volume: sound.volume,
+            sound_pitch: sound.pitch,
+            break_sound: sound_key(sound.break_sound)?,
+            step_sound: sound_key(sound.step_sound)?,
+            place_sound: sound_key(sound.place_sound)?,
+            hit_sound: sound_key(sound.hit_sound)?,
+            fall_sound: sound_key(sound.fall_sound)?,
+        })
     }
 
     fn entity_type(&self, _caller: &Caller<'_>, kind: Key) -> Result<EntityTypeInfo> {
-        entity_type_of(kind)
+        let name = keys::require(kind)?;
+        let kind = hybrid_data::entity::EntityTypeId::by_name(name)
+            .ok_or_else(|| Error::not_found(format!("no entity type {name}")))?;
+        let info = kind.info();
+        let category = match info.category {
+            "monster" => mob_category::MONSTER,
+            "creature" => mob_category::CREATURE,
+            "ambient" => mob_category::AMBIENT,
+            "axolotls" => mob_category::AXOLOTLS,
+            "underground_water_creature" => mob_category::UNDERGROUND_WATER_CREATURE,
+            "water_creature" => mob_category::WATER_CREATURE,
+            "water_ambient" => mob_category::WATER_AMBIENT,
+            _ => mob_category::MISC,
+        };
+        let flags = [
+            (info.fire_immune, entity_type_flag::FIRE_IMMUNE),
+            (info.summonable, entity_type_flag::SUMMONABLE),
+            (info.fixed_size, entity_type_flag::FIXED_SIZE),
+            (info.can_spawn_far_from_player, entity_type_flag::SPAWNS_FAR),
+        ]
+        .into_iter()
+        .filter(|&(on, _)| on)
+        .fold(0, |f, (_, flag)| f | flag);
+        Ok(EntityTypeInfo {
+            size: size_of_record::<EntityTypeInfo>(),
+            category,
+            flags,
+            width: info.width,
+            height: info.height,
+            eye_height: info.eye_height,
+        })
     }
 
     fn attribute(&self, _caller: &Caller<'_>, attribute: Key) -> Result<AttributeInfo> {
-        attribute_of(attribute)
+        use hybrid_game::effect::attribute::Attribute;
+        let name = keys::require(attribute)?;
+        let attribute = Attribute::by_name(name)
+            .ok_or_else(|| Error::not_found(format!("no attribute {name}")))?;
+        let (min, max) = attribute.range();
+        Ok(AttributeInfo {
+            size: size_of_record::<AttributeInfo>(),
+            syncable: u32::from(attribute.syncable()),
+            default_value: attribute.default_value(),
+            min,
+            max,
+        })
     }
 }
 

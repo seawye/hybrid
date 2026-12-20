@@ -6,24 +6,28 @@
 //! Covered are the block entity types of the templates of the ported structures; other types
 //! keep the template's data as it is.
 
+use hybrid_data::names;
 use hybrid_nbt::{Compound, List, Tag};
 
 /// Normalises `nbt` (a block entity of type `kind` after the template's data was loaded into
 /// it) to what `saveWithoutMetadata` would write.
 pub fn normalize_loaded(kind: &str, nbt: &mut Compound) {
     match kind {
-        "minecraft:sign" | "minecraft:hanging_sign" => sign(nbt),
-        "minecraft:brewing_stand" => brewing_stand(nbt),
-        "minecraft:furnace" | "minecraft:smoker" | "minecraft:blast_furnace" => furnace(nbt),
-        "minecraft:sculk_sensor" | "minecraft:calibrated_sculk_sensor" => {
+        names::block_entity_type::SIGN | names::block_entity_type::HANGING_SIGN => sign(nbt),
+        names::block_entity_type::BREWING_STAND => brewing_stand(nbt),
+        names::block_entity_type::FURNACE
+        | names::block_entity_type::SMOKER
+        | names::block_entity_type::BLAST_FURNACE => furnace(nbt),
+        names::block_entity_type::SCULK_SENSOR
+        | names::block_entity_type::CALIBRATED_SCULK_SENSOR => {
             default(nbt, "last_vibration_frequency", 0_i32);
             vibration_listener(nbt);
         }
-        "minecraft:sculk_shrieker" => {
+        names::block_entity_type::SCULK_SHRIEKER => {
             default(nbt, "warning_level", 0_i32);
             vibration_listener(nbt);
         }
-        "minecraft:vault" => vault(nbt),
+        names::block_entity_type::VAULT => vault(nbt),
         _ => {}
     }
 }
@@ -34,7 +38,7 @@ fn vault(nbt: &mut Compound) {
         return;
     };
     if config.get("loot_table").and_then(Tag::as_str)
-        == Some("minecraft:chests/trial_chambers/reward")
+        == Some(names::loot_table::CHESTS_TRIAL_CHAMBERS_REWARD)
     {
         config.remove("loot_table");
     }

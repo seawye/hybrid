@@ -2,6 +2,7 @@
 
 #[allow(clippy::wildcard_imports, reason = "moved out of the parent module")]
 use super::*;
+use hybrid_data::names;
 
 /// `ExperienceOrb.playerTouch` of the orb `Util.getRandom` picks among those `reach`
 /// touches: with `takeXpDelay` over, one orb of its stack repairs with Mending and gives the
@@ -87,11 +88,13 @@ pub(super) fn touch_orb(
         {
             let mut ev = hybrid_game::hooks::Event {
                 entity: player.uuid(),
-                entity_type: "minecraft:player".to_owned(),
+                entity_type: names::entity_type::PLAYER.to_owned(),
                 other: orb.uuid(),
-                other_type: "minecraft:experience_orb".to_owned(),
+                other_type: names::entity_type::EXPERIENCE_ORB.to_owned(),
                 value: i64::from(points),
-                ..hybrid_game::hooks::Event::new(hybrid_game::hooks::EventKind::PlayerExpChange)
+                ..hybrid_game::hooks::Event::new(
+                    hybrid_game::hooks::EventKind::PlayerExpChange,
+                )
             };
             hooks.event(hybrid_game::hooks::HookWorld::of(level), &mut ev);
             points = i32::try_from(ev.value.clamp(0, i64::from(i32::MAX))).unwrap_or(0);

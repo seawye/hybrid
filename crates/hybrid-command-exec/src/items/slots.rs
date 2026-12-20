@@ -7,9 +7,11 @@ use super::super::{exec, loot_cmd, slot_source};
 use super::super::{execute, select};
 use super::{ItemInput, error, missing, replace_feedback, targets, unsupported};
 use crate::syntax::ItemOp;
+use select::Target;
 use hybrid_command::error::CommandError;
 use hybrid_command::{Arg as ErrArg, ArgValue, Args, GameValue, SlotSourceArg};
 use hybrid_data::entity::ids as entity_ids;
+use hybrid_data::item::ItemId;
 use hybrid_game::block::ContainerRef;
 use hybrid_game::entities::Entities;
 use hybrid_game::equip::MobEquipped;
@@ -18,7 +20,6 @@ use hybrid_game::item::{self, EquipmentSlot, ItemStack};
 use hybrid_game::level::Level;
 use hybrid_protocol::text::{Arg, Component};
 use hybrid_world::entity::EntityId;
-use select::Target;
 
 /// A slot of an entity (`SlotProvider.getSlot`): player inventory indices 0–42, the ender
 /// chest, the cursor, the crafting grid, or the stack of an item entity.
@@ -90,7 +91,7 @@ pub fn player_slot(inventory: &PlayerInventory, index: i32) -> Option<EntitySlot
 /// The stack in a slot of an entity (`SlotAccess.get`).
 pub fn slot_get(entities: &Entities, id: EntityId, slot: EntitySlot) -> ItemStack {
     let stack = match slot {
-        EntitySlot::ItemEntity => entities.item(id).map(|i| &i.stack),
+        EntitySlot::ItemEntity => entities.item(id).map(|i| &*i.stack),
         EntitySlot::Inventory(_)
         | EntitySlot::EnderChest(_)
         | EntitySlot::Cursor
@@ -112,10 +113,31 @@ pub fn slot_get(entities: &Entities, id: EntityId, slot: EntitySlot) -> ItemStac
 /// `SlotAccess.set`: armour slots below the head take only their own armour; a player's
 /// equipment slot set through `setItemSlot` runs `onEquipItem` ([`hybrid_game::equip`]).
 pub fn slot_set(level: &mut Level, id: EntityId, slot: EntitySlot, stack: ItemStack) -> bool {
+    slot_set_with(level, id, slot, stack, true)
+}
+
+/// [`slot_set`] of the slot's own stack edited in place (Vanilla's `contents` slot sources
+/// change the live stack), so the armour restriction does not apply.
+pub fn slot_set_in_place(
+    level: &mut Level,
+    id: EntityId,
+    slot: EntitySlot,
+    stack: ItemStack,
+) -> bool {
+    slot_set_with(level, id, slot, stack, false)
+}
+
+fn slot_set_with(
+    level: &mut Level,
+    id: EntityId,
+    slot: EntitySlot,
+    stack: ItemStack,
+    armour_only: bool,
+) -> bool {
     let equipment = equipment_slot(slot).filter(|_| level.entities.player(id).is_some());
     let old = equipment.map(|_| slot_get(&level.entities, id, slot));
     let new = equipment.map(|_| stack.clone());
-    if !slot_put(level, id, slot, stack, true) {
+    if !slot_put(level, id, slot, stack, armour_only) {
         return false;
     }
     if let (Some(e), Some(old), Some(new)) = (equipment, old, new) {
@@ -165,7 +187,7 @@ pub fn slot_write(
     let entities = &mut level.entities;
     if let EntitySlot::ItemEntity = slot {
         return written(entities.item_mut(id).is_some_and(|i| {
-            i.stack = stack;
+            *i.stack = stack;
             true
         }));
     }
@@ -372,6 +394,10 @@ impl slot_source::Supply for Provider {
         Provider::next(self)
     }
 
+    fn peek(&self) -> ItemStack {
+        Provider::peek(self)
+    }
+
     fn find_next_non_empty(&mut self) -> bool {
         if self.op == ItemOp::Fill {
             if !self.items.iter().any(|s| !s.is_empty()) {
@@ -467,7 +493,7 @@ pub fn item_with_source(
         let mut ctx = Ctx::new(h, this);
         let count = slot_source::replace(env, &mut ctx, src, &mut provider, &sel);
         ctx.finish(env);
-        let count = i32::try_from(count).unwrap_or(i32::MAX);
+        let count = i32::try_from(count?).unwrap_or(i32::MAX);
         match (h, target) {
             (Holder::Entity(_), Some(t)) => tracker.track(&t.display(env.global), count),
             _ => block_changed = count,
@@ -482,18 +508,29 @@ pub fn item_with_source(
     replace_feedback(&tracker, known, source, env)
 }
 
+/// The `item` argument of `/item replace|fill|override`: its name for the success messages and
+/// `ItemStack.toString()` ("<count> <id>") for the failure, which Vanilla formats as a string.
+#[derive(Clone, Debug)]
+pub struct Known {
+    pub display: Component,
+    pub text: String,
+}
+
 /// The stacks `/item replace|fill|override` puts: the `item` argument or the copies of the
 /// source slots (through the modifier, if any).
 pub fn source_items(
     args: &Args,
     source: &CommandSource,
     env: &mut Env<'_>,
-) -> Result<(Vec<ItemStack>, Option<Component>), CommandError> {
+) -> Result<(Vec<ItemStack>, Option<Known>), CommandError> {
     if args.has("item") {
         let input = ItemInput::of(args, "item", env)?;
         let stack = input.create(args.int("count").copied().unwrap_or(1))?;
-        let display = input.display(&stack);
-        return Ok((vec![stack], Some(display)));
+        let known = Known {
+            display: input.display(&stack),
+            text: format!("{} {}", stack.count, ItemId(stack.item).name()),
+        };
+        return Ok((vec![stack], Some(known)));
     }
     let items = match slots_arg(args, "sourceSlots", env)? {
         SlotsArg::Range => {
@@ -534,7 +571,7 @@ pub fn source_items(
 /// The feedback of `/item` on a block (`BlockItemAccessor`'s messages; no change fails).
 fn block_feedback(
     op: ItemOp,
-    known: Option<Component>,
+    known: Option<Known>,
     changed: i32,
     args: &Args,
     source: &CommandSource,
@@ -545,7 +582,7 @@ fn block_feedback(
         return Err(match known {
             Some(item) => error(
                 "commands.item.target.failed.known_item",
-                vec![ErrArg::Component(Box::new(item))],
+                vec![ErrArg::Str(item.text)],
             ),
             None => error("commands.item.target.failed", vec![]),
         });
@@ -560,7 +597,7 @@ fn block_feedback(
             "commands.item.block.replace.success.known_item",
             std::iter::once(Arg::Int(changed))
                 .chain(xyz())
-                .chain(std::iter::once(Arg::from(item)))
+                .chain(std::iter::once(Arg::from(item.display)))
                 .collect(),
         ),
         (_, None) => Component::translatable_args(
@@ -698,7 +735,7 @@ pub fn item_entities(
 pub fn item_block(
     op: ItemOp,
     provider: Option<Provider>,
-    known: Option<Component>,
+    known: Option<Known>,
     args: &Args,
     source: &CommandSource,
     env: &mut Env<'_>,
@@ -756,7 +793,7 @@ pub fn item_block(
             "commands.item.block.replace.success.known_item",
             std::iter::once(Arg::Int(changed))
                 .chain(xyz())
-                .chain(std::iter::once(Arg::from(item)))
+                .chain(std::iter::once(Arg::from(item.display)))
                 .collect(),
         ),
         (_, None) => Component::translatable_args(
@@ -831,6 +868,15 @@ impl Provider {
             _ => self.index,
         };
         self.index = self.index.saturating_add(1);
+        self.items.get(i).cloned().unwrap_or_default()
+    }
+
+    /// `peek`: the stack [`Self::next`] gives next.
+    pub(crate) fn peek(&self) -> ItemStack {
+        let i = match self.op {
+            ItemOp::Fill => self.index.checked_rem(self.items.len()).unwrap_or(0),
+            _ => self.index,
+        };
         self.items.get(i).cloned().unwrap_or_default()
     }
 }

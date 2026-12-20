@@ -1,0 +1,177 @@
+{
+  "description": "Random parity scenario (#132), seed 30893, shrunk: m1 (minecraft:zombie): motion.",
+  "tier": "fast",
+  "time": 13000,
+  "difficulty": "easy",
+  "region": [
+    [
+      0,
+      -62,
+      0
+    ],
+    [
+      15,
+      -36,
+      15
+    ]
+  ],
+  "ticks": 89,
+  "setup": [],
+  "entities": [
+    {
+      "name": "p",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        3.5,
+        -60.0,
+        4.5
+      ],
+      "rot": [
+        315.0,
+        0.0
+      ],
+      "inventory": [
+        [
+          0,
+          "minecraft:lava_bucket",
+          1
+        ],
+        [
+          22,
+          "minecraft:wheat",
+          8
+        ],
+        [
+          31,
+          "minecraft:ender_pearl",
+          4
+        ],
+        [
+          20,
+          "minecraft:iron_sword",
+          1
+        ]
+      ]
+    },
+    {
+      "name": "m0",
+      "type": "minecraft:creeper",
+      "pos": [
+        2.5,
+        -60,
+        0.5
+      ],
+      "rot": [
+        180.0,
+        0.0
+      ],
+      "seed": 85101,
+      "finalize": false
+    },
+    {
+      "name": "m1",
+      "type": "minecraft:zombie",
+      "pos": [
+        3.5,
+        -60,
+        3.5
+      ],
+      "rot": [
+        0.0,
+        0.0
+      ],
+      "seed": 561139,
+      "finalize": false
+    },
+    {
+      "name": "m2",
+      "type": "minecraft:chicken",
+      "pos": [
+        0.5,
+        -60,
+        7.5
+      ],
+      "rot": [
+        270.0,
+        0.0
+      ],
+      "seed": 38187,
+      "finalize": false
+    }
+  ],
+  "actions": [
+    {
+      "tick": 27,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "3fd999999999999ac04d957a5c4cab72401e3fe04d6d4fcb00",
+      "what": "MovePlayerPos { x: 0.4, y: -59.167796647488004, z: 7.56237908343969, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    },
+    {
+      "tick": 28,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "3fd999999999999ac04d9f228300ffac401e5e321775d54e00",
+      "what": "MovePlayerPos { x: 0.4, y: -59.243240714538246, z: 7.591987959448785, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    },
+    {
+      "tick": 61,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "3ff756b49b856580c04e000000000000401f531b68f82c1601",
+      "what": "MovePlayerPos { x: 1.4586683344881237, y: -60.0, z: 7.83115924849246, flags: MoveFlags { on_ground: true, horizontal_collision: false } }"
+    },
+    {
+      "tick": 65,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "400271dffc9be598c04e000000000000401fec07526fd70601",
+      "what": "MovePlayerPos { x: 2.305603002078623, y: -60.0, z: 7.980496681286018, flags: MoveFlags { on_ground: true, horizontal_collision: false } }"
+    },
+    {
+      "tick": 66,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "400423816852324ec04e000000000000402009212666e0e101",
+      "what": "MovePlayerPos { x: 2.517336668976248, y: -60.0, z: 8.017831039484408, flags: MoveFlags { on_ground: true, horizontal_collision: false } }"
+    },
+    {
+      "tick": 73,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "400ffeeb5a4e4b48c04e00000000000040208eef92af967301",
+      "what": "MovePlayerPos { x: 3.999472337259622, y: -60.0, z: 8.279171546873135, flags: MoveFlags { on_ground: true, horizontal_collision: false } }"
+    },
+    {
+      "tick": 74,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "4010d84663024bffc04e0000000000004020a20d0fde8bd101",
+      "what": "MovePlayerPos { x: 4.211206004157247, y: -60.0, z: 8.316505905071525, flags: MoveFlags { on_ground: true, horizontal_collision: false } }"
+    },
+    {
+      "tick": 75,
+      "op": "packet",
+      "entity": "p",
+      "packet": "player_input",
+      "data": "21",
+      "what": "PlayerInput(Input { forward: true, backward: false, left: false, right: false, jump: false, shift: true, sprint: false })"
+    },
+    {
+      "tick": 88,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "4010d84663024bffc04e000000000000402273f894fd441f01",
+      "what": "MovePlayerPos { x: 4.211206004157247, y: -60.0, z: 9.226505905071518, flags: MoveFlags { on_ground: true, horizontal_collision: false } }"
+    }
+  ]
+}

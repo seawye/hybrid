@@ -130,7 +130,10 @@ fn own_command_is_not_compared(session: &Path, packets: &Path) {
     assert_eq!(not_comparable(session, tick + 1, None), None);
     // Entries of recordings from before `kind`.
     assert_eq!(Untracked::of_entry(None, "plugin"), Untracked::Plugin);
-    assert_eq!(Untracked::of_entry(None, "console hybrid"), Untracked::Own);
+    assert_eq!(
+        Untracked::of_entry(None, "console hybrid"),
+        Untracked::Own
+    );
     assert_eq!(
         Untracked::of_entry(None, "console fill"),
         Untracked::Command
@@ -356,4 +359,180 @@ fn spigot_layout_session_replays() {
     .expect("the session replays");
     assert!(trace.frames.len() > 1, "{} frames", trace.frames.len());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn checkpoint_preserves_a_dig_until_the_matching_stop() {
+    use hybrid_test::session::{Start, scenario_from};
+    let dir = std::env::temp_dir().join(format!("hybrid-dig-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    std::fs::write(dir.join("meta.json"), r#"{"seed":1}"#).unwrap();
+    std::fs::write(dir.join("state.json"), r#"{"players":[{"name":"p0","pos":[8.5,-59,8.5],"rot":[0,0],"game_mode":"survival","food":20,"inventory":[[0,"minecraft:wooden_pickaxe",1]]}]}"#).unwrap();
+    std::fs::write(
+        dir.join("packets.jsonl"),
+        r#"{"tick":1,"player":"p0","packet":"player_action","data":"000000020000008fc40101"}
+{"tick":20,"player":"p0","packet":"move_player_status_only","data":"01"}
+{"tick":24,"player":"p0","packet":"player_action","data":"030000020000008fc40102"}
+"#,
+    )
+    .unwrap();
+    let start = Start::checkpoint(24, &dir).unwrap();
+    let mut json = scenario_from(&dir, &start, Some(25), None, None).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(json["entities"][0]["dig"]["elapsed"], 23);
+    json["world"] = serde_json::json!({"seed":1});
+    json["setup"] = serde_json::json!([{"op":"set","pos":[8,-60,8],"block":"minecraft:stone"}]);
+    let scenario = Scenario::parse("checkpoint_dig", &json.to_string()).unwrap();
+    let trace = hybrid_test::runner::record(
+        &scenario,
+        hybrid_test::server_world::factory,
+        Execution::Serial,
+    )
+    .unwrap();
+    let index = trace
+        .index_of(hybrid_base::BlockPos::new(8, -60, 8))
+        .unwrap();
+    let block = |tick: usize| {
+        &trace.palette[usize::try_from(trace.frames[tick].blocks.get(index).unwrap()).unwrap()]
+    };
+    assert_eq!(block(0), "minecraft:stone");
+    assert_eq!(block(1), "minecraft:air");
+}
+
+#[test]
+fn checkpoint_dig_state_resumes_a_delayed_destroy() {
+    use hybrid_test::session::{Start, scenario_from};
+    let dir = std::env::temp_dir().join(format!("hybrid-delayed-{}", std::process::id()));
+    let checkpoint = dir.join("checkpoints/12");
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    std::fs::create_dir_all(checkpoint.join("world")).unwrap();
+    std::fs::write(dir.join("meta.json"), r#"{"seed":1}"#).unwrap();
+    let player = r#""pos":[8.5,-59,8.5],"rot":[0,0],"game_mode":"survival","food":20,"inventory":[[0,"minecraft:wooden_pickaxe",1]]"#;
+    // The stop after 4 of the 23 ticks a wooden pickaxe needs for stone leaves the destroy
+    // delayed past the checkpoint, as the recorder keeps it there.
+    std::fs::write(
+        checkpoint.join("state.json"),
+        format!(
+            r#"{{"players":[{{"name":"p0",{player},"dig":{{"pos":[8,-60,8],"face":1,"elapsed":10,"active":false,"crack":4,"delayed":{{"pos":[8,-60,8],"elapsed":10}}}}}}]}}"#
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("packets.jsonl"),
+        format!(
+            r#"{{"tick":0,"join":"p0",{player}}}
+{{"tick":1,"player":"p0","packet":"move_player_status_only","data":"01"}}
+{{"tick":2,"player":"p0","packet":"player_action","data":"000000020000008fc40101"}}
+{{"tick":6,"player":"p0","packet":"player_action","data":"030000020000008fc40102"}}
+"#
+        ),
+    )
+    .unwrap();
+    let stone = |start: &Start| {
+        let mut json = scenario_from(&dir, start, Some(40), None, None).unwrap();
+        json["world"] = serde_json::json!({"seed":1});
+        json["setup"] = serde_json::json!([{"op":"set","pos":[8,-60,8],"block":"minecraft:stone"}]);
+        let scenario = Scenario::parse("delayed_dig", &json.to_string()).unwrap();
+        let trace = hybrid_test::runner::record(
+            &scenario,
+            hybrid_test::server_world::factory,
+            Execution::Serial,
+        )
+        .unwrap();
+        let index = trace
+            .index_of(hybrid_base::BlockPos::new(8, -60, 8))
+            .unwrap();
+        trace
+            .frames
+            .iter()
+            .map(|f| {
+                trace.palette[usize::try_from(f.blocks.get(index).unwrap()).unwrap()]
+                    == "minecraft:stone"
+            })
+            .collect::<Vec<_>>()
+    };
+    let whole = stone(&Start::session(&dir));
+    let resumed = stone(&Start::checkpoint(12, &checkpoint).unwrap());
+    std::fs::remove_dir_all(dir).unwrap();
+    // Frame k of the segment is frame 12 + k of the whole session.
+    let broken = whole.iter().position(|s| !s).unwrap();
+    let n = resumed.len().min(whole.len() - 12);
+    assert!(broken > 13 && broken < 12 + n, "broken at frame {broken}");
+    assert_eq!(whole[12..12 + n], resumed[..n]);
+}
+
+#[test]
+fn checkpoint_health_reaches_the_scenario_and_old_states_keep_full_health() {
+    use hybrid_test::session::{Start, scenario_from};
+    let player = |health: &str| {
+        let dir = std::env::temp_dir().join(format!(
+            "hybrid-health-{}-{}",
+            std::process::id(),
+            health.len()
+        ));
+        std::fs::create_dir_all(dir.join("world")).unwrap();
+        std::fs::write(dir.join("meta.json"), r#"{"seed":1}"#).unwrap();
+        std::fs::write(
+            dir.join("state.json"),
+            format!(
+                r#"{{"players":[{{"name":"p0","pos":[8.5,-59,8.5],"rot":[0,0],"game_mode":"survival","food":20{health},"inventory":[]}}]}}"#
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("packets.jsonl"),
+            "{\"tick\":2,\"player\":\"p0\",\"packet\":\"move_player_status_only\",\"data\":\"01\"}\n",
+        )
+        .unwrap();
+        let start = Start::checkpoint(1, &dir).unwrap();
+        let json = scenario_from(&dir, &start, Some(3), None, None).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        let entity = json["entities"][0].clone();
+        let scenario = Scenario::parse("checkpoint_health", &json.to_string()).unwrap();
+        (entity, scenario.entities[0].health)
+    };
+    let (entity, health) = player(r#","health":6.25338316"#);
+    assert_eq!(entity["health"], 6.25338316);
+    assert_eq!(health, Some(6.253_383_f32));
+    let (entity, health) = player("");
+    assert!(entity.get("health").is_none(), "{entity}");
+    assert_eq!(health, None);
+}
+
+#[test]
+fn checkpoint_container_counter_reaches_the_scenario_and_old_states_start_at_zero() {
+    use hybrid_test::session::{Start, scenario_from};
+    let player = |counter: &str| {
+        let dir = std::env::temp_dir().join(format!(
+            "hybrid-counter-{}-{}",
+            std::process::id(),
+            counter.len()
+        ));
+        std::fs::create_dir_all(dir.join("world")).unwrap();
+        std::fs::write(dir.join("meta.json"), r#"{"seed":1}"#).unwrap();
+        std::fs::write(
+            dir.join("state.json"),
+            format!(
+                r#"{{"players":[{{"name":"p0","pos":[8.5,-59,8.5],"rot":[0,0],"game_mode":"survival","food":20{counter},"inventory":[]}}]}}"#
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("packets.jsonl"),
+            "{\"tick\":2,\"player\":\"p0\",\"packet\":\"move_player_status_only\",\"data\":\"01\"}\n",
+        )
+        .unwrap();
+        let start = Start::checkpoint(1, &dir).unwrap();
+        let json = scenario_from(&dir, &start, Some(3), None, None).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        let entity = json["entities"][0].clone();
+        let scenario = Scenario::parse("checkpoint_counter", &json.to_string()).unwrap();
+        (entity, scenario.entities[0].container_counter)
+    };
+    let (entity, counter) = player(r#","container_counter":4"#);
+    assert_eq!(entity["container_counter"], 4);
+    assert_eq!(counter, Some(4));
+    let (entity, counter) = player("");
+    assert!(entity.get("container_counter").is_none(), "{entity}");
+    assert_eq!(counter, None);
 }

@@ -13,7 +13,6 @@ use crate::tracking::{EntityUpdate, PathStep, TrackerOutput, ViewerSpan};
 #[inline]
 pub(super) fn position_sync(
     entry: &mut Tracked,
-    spans: &mut Spans,
     core: &CoreColumns,
     row: usize,
     flags: EntityFlags,
@@ -23,7 +22,7 @@ pub(super) fn position_sync(
     // tracking players, whether or not the update interval sends this tick.
     let pos = core.pos[row];
     let rot = core.rot[row];
-    let span = spans.seen(out, &entry.seen_by);
+    let span = TrackerOutput::seen_by_span(&entry.seen_by);
     let update = EntityUpdate::Sync {
         pos,
         velocity: core.velocity[row],
@@ -224,7 +223,7 @@ pub(super) fn send_changes(
     let sends = sends(entry, core, row, update_scale);
     let mut spans = Spans::default();
     if flags.contains(EntityFlags::POSITION_SYNC) {
-        position_sync(entry, &mut spans, core, row, flags, out);
+        position_sync(entry, core, row, flags, out);
     }
     let id = entry.id;
     let network_id = entry.network_id;

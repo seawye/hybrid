@@ -7,7 +7,7 @@ without any router setup: the server connects **outward** to a relay, and friend
 address the relay gives it.
 
 ```
-friend ──▶ relay (<name>.localhost) ◀── your server at home
+friend ──▶ relay (<name>.tunnel.hybrid.local) ◀── your server at home
 ```
 
 ## Turn it on
@@ -19,7 +19,7 @@ In game (operator, level 4) or in the console:
 ```
 
 After a moment `/hybrid tunnel` shows the address, for example
-`brave-otter-2741.localhost`. Click it to copy it, and give it to your friends: they add
+`brave-otter-2741.tunnel.hybrid.local`. Click it to copy it, and give it to your friends: they add
 it as a server address in Minecraft, like any other server. The address stays the same across
 restarts.
 
@@ -27,8 +27,9 @@ restarts.
 |---|---|
 | `/hybrid tunnel` (`status`) | Whether the tunnel is on, the address (a click copies it), the relay, and why it waits or was refused. |
 | `/hybrid tunnel on` | Connects to the relay; also after every restart until it is turned off. |
+| `/hybrid tunnel on confirm` | The same for a server with `online-mode=false`, where `on` refuses: through the tunnel anyone on the internet can join under any name, also as an operator, and the connections are not encrypted. |
 | `/hybrid tunnel off` | Disconnects. Players who joined through the tunnel are disconnected. |
-| `/hybrid tunnel name <name>` | An own name: friends join `<name>.localhost`. 3 to 32 characters, `a-z`, `0-9` and `-`. The name belongs to your server as long as it comes online now and then; if another server has it, or the relay does not allow it (offensive or impersonating names, or a relay that gives generated names only), the status says so. `/hybrid tunnel name` alone goes back to the name the relay generated. |
+| `/hybrid tunnel name <name>` | An own name: friends join `<name>.tunnel.hybrid.local`. 3 to 32 characters, `a-z`, `0-9` and `-`. The name belongs to your server as long as it comes online now and then; if another server has it, or the relay does not allow it (offensive or impersonating names, or a relay that gives generated names only), the status says so. `/hybrid tunnel name` alone goes back to the name the relay generated. |
 
 The commands change `tunnel.enabled` and `tunnel.name` in `hybrid.toml`; `/hybrid config`
 shows them as well.

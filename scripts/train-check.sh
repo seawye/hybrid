@@ -169,6 +169,14 @@ else
     start[guards]=$SECONDS
 fi
 wait "${pid[tests]}"
+# What the next trains no longer use leaves the four target directories afterwards, in the
+# background (`cargo xtask clean-stale`: old units, incremental caches and split debug info);
+# the tests lane runs no xtask command, so nothing else sweeps its directory. It removes only
+# under cargo's locks: a next train waits at most while files are deleted.
+if [ -x "$base-size/debug/xtask" ]; then
+    setsid flock -n "$base-size/.clean-stale-lock" nice -n 19 "$base-size/debug/xtask" clean-stale \
+        "$base" "$base-lint" "$base-port" "$base-size" </dev/null >/dev/null 2>&1 &
+fi
 
 status=0 infra=0
 for name in lint port size guards tests; do

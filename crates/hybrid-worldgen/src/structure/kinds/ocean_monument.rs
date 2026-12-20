@@ -6,14 +6,15 @@
 //! their `finalizeSpawn` makes its draws from the level's random.
 
 use hybrid_base::jcast;
+use hybrid_data::names;
 use std::sync::Arc;
 
+use serde_json::Value;
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, ChunkPos, Direction};
 use hybrid_chunk::HeightmapKind;
 use hybrid_data::block::{BlockState, ids};
 use hybrid_nbt::Compound;
-use serde_json::Value;
 
 use crate::Error;
 use crate::feature::WorldGenRegion;
@@ -70,7 +71,10 @@ pub struct OceanMonumentStructure {
 
 impl StructureType for OceanMonumentStructure {
     fn parse(_json: &Value, parser: &mut StructureParser<'_>) -> Result<Self, Error> {
-        let tag = Value::String("#minecraft:required_ocean_monument_surrounding".to_owned());
+        let tag = Value::String(format!(
+            "#{}",
+            hybrid_data::tags::biome::REQUIRED_OCEAN_MONUMENT_SURROUNDING.name()
+        ));
         Ok(Self {
             surrounding: parser.biome_filter(&tag)?,
         })
@@ -517,17 +521,17 @@ impl RoomKind {
     /// The `StructurePieceType` id.
     fn id(self) -> &'static str {
         match self {
-            Self::Entry => "minecraft:omentry",
-            Self::Core => "minecraft:omcr",
-            Self::DoubleX => "minecraft:omdxr",
-            Self::DoubleXY => "minecraft:omdxyr",
-            Self::DoubleY => "minecraft:omdyr",
-            Self::DoubleYZ => "minecraft:omdyzr",
-            Self::DoubleZ => "minecraft:omdzr",
-            Self::Simple { .. } => "minecraft:omsimple",
-            Self::SimpleTop => "minecraft:omsimplet",
-            Self::Wing { .. } => "minecraft:omwr",
-            Self::Penthouse => "minecraft:ompenthouse",
+            Self::Entry => names::worldgen::structure_piece::OMENTRY,
+            Self::Core => names::worldgen::structure_piece::OMCR,
+            Self::DoubleX => names::worldgen::structure_piece::OMDXR,
+            Self::DoubleXY => names::worldgen::structure_piece::OMDXYR,
+            Self::DoubleY => names::worldgen::structure_piece::OMDYR,
+            Self::DoubleYZ => names::worldgen::structure_piece::OMDYZR,
+            Self::DoubleZ => names::worldgen::structure_piece::OMDZR,
+            Self::Simple { .. } => names::worldgen::structure_piece::OMSIMPLE,
+            Self::SimpleTop => names::worldgen::structure_piece::OMSIMPLET,
+            Self::Wing { .. } => names::worldgen::structure_piece::OMWR,
+            Self::Penthouse => names::worldgen::structure_piece::OMPENTHOUSE,
         }
     }
 
@@ -753,7 +757,7 @@ impl MonumentRoom {
         if chunk_bb.is_inside(pos) {
             mob_finalize_spawn(level.random());
             level.add_fresh_entity(entity_tag(
-                "minecraft:elder_guardian",
+                names::entity_type::ELDER_GUARDIAN,
                 f64::from(pos.x) + 0.5,
                 f64::from(pos.y),
                 f64::from(pos.z) + 0.5,

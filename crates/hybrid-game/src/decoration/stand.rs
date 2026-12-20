@@ -10,6 +10,7 @@
 )]
 
 use crate::actions::{Game, MinecartActions, RidingActions};
+use hybrid_data::names;
 
 use hybrid_base::random::RandomSource;
 use hybrid_base::{Vec3, math::floor};
@@ -194,7 +195,9 @@ pub fn use_on(
     if face == hybrid_base::Direction::Down {
         return false;
     }
-    let replace = level.block(pos).has(hybrid_data::block::flags::REPLACEABLE);
+    let replace = level
+        .block(pos)
+        .has(hybrid_data::block::flags::REPLACEABLE);
     let at = if replace { pos } else { pos.relative(face) };
     let bottom = Vec3::new(
         f64::from(at.x) + 0.5,
@@ -252,7 +255,7 @@ pub fn use_on(
             at.x,
             at.y,
             at.z,
-            super::hanging::sound_id("minecraft:entity.armor_stand.place"),
+            super::hanging::sound_id(names::sound_event::ENTITY_ARMOR_STAND_PLACE),
             crate::output::SOUND_BLOCKS,
             0.75,
             0.8,
@@ -519,7 +522,7 @@ pub fn interact(
         return Interaction::Pass;
     }
     let stack = crate::mob::animal::held(ents, player, hand);
-    if is_marker(m) || crate::item::item_id(&stack).name() == "minecraft:name_tag" {
+    if is_marker(m) || crate::item::item_id(&stack).name() == names::item::NAME_TAG {
         return Interaction::Pass;
     }
     if ents
@@ -883,7 +886,7 @@ fn play_broken_sound(ents: &Entities, env: &mut Env<'_>, id: EntityId) {
             env.out,
             None,
             pos,
-            "minecraft:entity.armor_stand.break",
+            names::sound_event::ENTITY_ARMOR_STAND_BREAK,
             SoundSource::Neutral,
             1.0,
             1.0,
@@ -898,7 +901,7 @@ fn breaking_particles(ents: &Entities, env: &mut Env<'_>, id: EntityId) {
     };
     let (pos, dims) = (e.pos(), e.dims());
     let kind = hybrid_data::registry::PARTICLE_TYPE
-        .id("minecraft:block")
+        .id(names::registry::BLOCK)
         .map_or(0, i32::from);
     let mut options = Vec::new();
     hybrid_protocol::codec::write_varint(
@@ -911,7 +914,10 @@ fn breaking_particles(ents: &Entities, env: &mut Env<'_>, id: EntityId) {
         except: None,
         packet: SharedPacket::of(
             &hybrid_protocol::packets::play::clientbound::LevelParticles {
-                particle: hybrid_protocol::packets::play::clientbound::Particle { kind, options },
+                particle: hybrid_protocol::packets::play::clientbound::Particle {
+                    kind,
+                    options,
+                },
                 override_limiter: false,
                 always_show: false,
                 x: pos.x,
@@ -951,7 +957,7 @@ fn broken_by_player(ents: &mut Entities, env: &mut Env<'_>, id: EntityId) {
     let p = e.pos();
     let block = hybrid_base::BlockPos::containing(p.x, p.y, p.z);
     let name = ents.mob(id).and_then(|m| m.custom_name.clone());
-    if let Some(item) = super::stack_of("minecraft:armor_stand") {
+    if let Some(item) = super::stack_of(names::item::ARMOR_STAND) {
         pop_resource(env, block, super::with_name(item, name.as_deref()));
     }
     broken_by_anything(ents, env, id);

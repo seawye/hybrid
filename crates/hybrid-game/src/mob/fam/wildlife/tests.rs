@@ -199,8 +199,8 @@ fn nbt_round_trips() {
     assert!(st(&round_trip(data, &golem)).player_created);
 
     let mut snow = MobData::new(Kind::SnowGolem, 1);
-    st_mut(&mut snow).pumpkin = false;
-    assert!(!st(&round_trip(data, &snow)).pumpkin);
+    *st_mut(&mut snow).pumpkin = false;
+    assert!(!*st(&round_trip(data, &snow)).pumpkin);
 
     let mut bat = MobData::new(Kind::Bat, 1);
     st_mut(&mut bat).resting = false;

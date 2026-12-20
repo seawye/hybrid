@@ -2,6 +2,7 @@
 //! item, recipe.
 
 use hybrid_command::{ArgumentType, Builder, Dispatcher, argument, literal};
+use hybrid_data::names;
 
 use super::{
     AttributeOp, CommandId, ExperienceOp, ItemOp, LootSource, LootTarget, LootTool,
@@ -51,7 +52,7 @@ pub(super) fn register_attribute(d: &mut Dispatcher<CommandId>) {
                 argument(
                     "attribute",
                     ArgumentType::Resource {
-                        registry: "minecraft:attribute",
+                        registry: names::registry::ATTRIBUTE,
                     },
                 )
                 .then(
@@ -151,7 +152,7 @@ pub(super) fn register_enchant(d: &mut Dispatcher<CommandId>) {
                 argument(
                     "enchantment",
                     ArgumentType::Resource {
-                        registry: "minecraft:enchantment",
+                        registry: names::registry::ENCHANTMENT,
                     },
                 )
                 .executes(CommandId::Enchant)
@@ -304,7 +305,7 @@ pub(super) fn register_recipe(d: &mut Dispatcher<CommandId>) {
                     argument(
                         "recipe",
                         ArgumentType::ResourceKey {
-                            registry: "minecraft:recipe",
+                            registry: names::registry::RECIPE,
                         },
                     )
                     .suggests(suggest::LEARNABLE_RECIPES)
@@ -335,7 +336,7 @@ fn loot_tail(node: Builder<CommandId>, target: LootTarget) -> Builder<CommandId>
             argument(
                 "loot_table",
                 ArgumentType::LootTable {
-                    context: "minecraft:fishing",
+                    context: names::particle_type::FISHING,
                 },
             )
             .then(tools(
@@ -349,7 +350,7 @@ fn loot_tail(node: Builder<CommandId>, target: LootTarget) -> Builder<CommandId>
             argument(
                 "loot_table",
                 ArgumentType::LootTable {
-                    context: "minecraft:chest",
+                    context: names::block::CHEST,
                 },
             )
             .executes(id(LootSource::Loot)),

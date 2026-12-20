@@ -2,10 +2,12 @@
 //! recipe files of the plugin's namespace, through the same recipe manager) and the recipes
 //! players have discovered.
 
+use serde_json::{Map, Value};
 use hybrid_abi::recipes::{
     PatternKey, Recipe, RecipeChoice, RecipeIngredient, choice_kind, recipe_category, recipe_type,
 };
 use hybrid_abi::{ItemStack as Handle, Items, Str, Uuid as AbiUuid, WorldHandle, status};
+use hybrid_data::names;
 use hybrid_data::registry::ITEM;
 use hybrid_game::item::ItemStack;
 use hybrid_game::recipe::{
@@ -15,7 +17,6 @@ use hybrid_nbt::Tag;
 use hybrid_plugin_host::api::{
     Caller, Error, RecipesGlobal, RecipesRead, RecipesWrite, Result, generate,
 };
-use serde_json::{Map, Value};
 
 use super::{LevelView, PluginWorld, ReadWorld, Services};
 use crate::PluginFrame;
@@ -272,8 +273,10 @@ pub(super) fn add(global: &dyn PluginFrame, id: String, json: Value) -> Result<b
     if plugin.contains(&id) || game.recipes.contains(&id) && !plugin.is_removed(&id) {
         return Ok(false);
     }
-    Recipes::check(&id, &json, &|tag| game.tag_entries("minecraft:item", tag))
-        .map_err(|e| Error::invalid(format!("the recipe manager rejects the recipe: {e}")))?;
+    Recipes::check(&id, &json, &|tag| {
+        game.tag_entries(names::registry::ITEM, tag)
+    })
+    .map_err(|e| Error::invalid(format!("the recipe manager rejects the recipe: {e}")))?;
     if !global.parts().systems.packs.plugin_recipes.insert(id, json) {
         return Ok(false);
     }
@@ -726,14 +729,15 @@ impl RecipesWrite for PluginWorld<'_> {
         // `awardRecipes` with Bukkit's `PlayerRecipeDiscoverEvent`, as Paper's `discoverRecipe`.
         let kinds = [hybrid_game::hooks::EventKind::RecipeDiscover];
         let entities = self.0.entities_mut();
-        let changed = hybrid_game::player::with_player_hooks(entities, id, &kinds, |p, events| {
-            if discovered {
-                p.unlock_recipes(data, events, &[&key])
-            } else {
-                p.lock_recipes(data, &[&key])
-            }
-        })
-        .ok_or_else(|| Error::not_found("no such player"))?;
+        let changed =
+            hybrid_game::player::with_player_hooks(entities, id, &kinds, |p, events| {
+                if discovered {
+                    p.unlock_recipes(data, events, &[&key])
+                } else {
+                    p.lock_recipes(data, &[&key])
+                }
+            })
+            .ok_or_else(|| Error::not_found("no such player"))?;
         // `CriterionTrigger.trigger` runs at once: the `recipe_unlocked` advancements (and
         // their Bukkit events) are granted within the call, as on Paper.
         if changed > 0 {

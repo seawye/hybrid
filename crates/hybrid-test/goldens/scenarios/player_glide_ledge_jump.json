@@ -1,0 +1,14 @@
+{"format":1,
+"region":[[7,-62,6],[9,-55,10]],
+"palette":[
+"minecraft:dirt",
+"minecraft:air",
+"minecraft:grass_block[snowy=false]"],
+"frames":[
+{"tick":0,"blocks":[6,0,9,1,6,2,99,1],"block_ticks":[],"fluid_ticks":[],"entities":[["minecraft:player",4620974692658839552,-4589871707732312064,4620693217682128896,0,0,0,{"name":"p","inv":[[38,"minecraft:elytra",1]],"food":[20,1084227584],"prng":205749139540596,"exh":0,"rot":[0,0,0],"hp":1101004800}]],"level_rng":25214903917},
+{"tick":1,"changes":[],"block_ticks":[],"fluid_ticks":[],"entities":[["minecraft:player",4620974692658839552,-4589871707732312064,4620693217682128896,0,0,0,{"name":"p","inv":[[38,"minecraft:elytra",1]],"food":[20,1084227584],"prng":205749139540596,"exh":0,"rot":[0,0,0],"hp":1101004800}]],"level_rng":160450391059165},
+{"tick":2,"changes":[],"block_ticks":[],"fluid_ticks":[],"entities":[["minecraft:player",4620974692658839552,-4589871707732312064,4620693217682128896,0,0,0,{"name":"p","inv":[[38,"minecraft:elytra",1]],"food":[20,1084227584],"prng":205749139540596,"exh":0,"rot":[0,0,0],"hp":1101004800}]],"level_rng":70862860870477},
+{"tick":3,"changes":[],"block_ticks":[],"fluid_ticks":[],"entities":[["minecraft:player",4620974692658839552,-4589871707732312064,4620693217682128896,0,0,0,{"name":"p","inv":[[38,"minecraft:elytra",1]],"food":[20,1084227584],"prng":205749139540596,"exh":0,"rot":[0,0,0],"hp":1101004800}]],"level_rng":221724832337853},
+{"tick":4,"changes":[],"block_ticks":[],"fluid_ticks":[],"entities":[["minecraft:player",4620974692658839552,-4589756302991860695,4620805807672813158,0,0,0,{"name":"p","inv":[[38,"minecraft:elytra",1]],"food":[20,1084227584],"prng":205749139540596,"exh":0,"rot":[0,0,0],"hp":1101004800}]],"level_rng":275107455414317},
+{"tick":5,"changes":[],"block_ticks":[],"fluid_ticks":[],"entities":[["minecraft:player",4620974692658839552,-4589730970243956736,4620918397663497421,0,0,0,{"name":"p","inv":[[38,"minecraft:elytra",1]],"food":[20,1084227584],"prng":179417057233592,"exh":1017370378,"rot":[0,0,0],"hp":1101004800}]],"level_rng":47849369814173},
+{"tick":6,"changes":[],"block_ticks":[],"fluid_ticks":[],"entities":[["minecraft:player",4620974692658839552,-4589790079989065974,4621087282649523814,0,0,0,{"name":"p","inv":[[38,"minecraft:elytra",1]],"food":[20,1084227584],"prng":179417057233592,"exh":1046562734,"rot":[0,0,0],"hp":1101004800}]],"level_rng":151341207440653}]}

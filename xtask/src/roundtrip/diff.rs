@@ -629,7 +629,7 @@ fn world_files(w: &Path) -> BTreeMap<String, PathBuf> {
 fn skipped(rel: &str) -> bool {
     let name = rel.rsplit('/').next().unwrap_or(rel);
     rel.contains("hybrid")
-        || rel.contains("hybrid")
+        || rel.contains("vanillite")
         || rel.contains("world-format")
         || name == "session.lock"
         || name == "uid.dat"

@@ -44,11 +44,30 @@ fn send(
     to: &Broadcast,
     packet: &impl hybrid_protocol::Packet,
 ) {
-    let sinks = global
-        .parts()
-        .roster
-        .players
-        .near(world, vec(at), range, except(to.except));
+    let parts = global.parts();
+    let sinks = match parts.world.dimensions.players(world) {
+        // the world's players in one list: no lock per player, the roster only for hits
+        Some(players) => {
+            let (at, range2, skip) = (vec(at), range * range, except(to.except));
+            let mut hits: Vec<u128> = players
+                .iter()
+                .filter(|&&(uuid, l)| {
+                    let (dx, dy, dz) = (l.x - at.x, l.y - at.y, l.z - at.z);
+                    Some(PlayerUuid(uuid)) != skip && dx * dx + dy * dy + dz * dz < range2
+                })
+                .map(|&(uuid, _)| uuid)
+                .collect();
+            if hits.is_empty() {
+                return;
+            }
+            hits.sort_unstable();
+            parts.roster.players.sinks_of(world, &hits)
+        }
+        None => parts
+            .roster
+            .players
+            .near(world, vec(at), range, except(to.except)),
+    };
     if sinks.is_empty() {
         return;
     }

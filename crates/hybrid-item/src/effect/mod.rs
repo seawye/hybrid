@@ -14,6 +14,7 @@ pub mod instance;
 pub mod potion;
 
 pub use instance::EffectInstance;
+use hybrid_data::names;
 
 /// A `minecraft:mob_effect` registry id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -317,41 +318,41 @@ static EFFECTS: [EffectInfo; 41] = [
     e("conduit_power", B, 1_950_417),
     e("dolphins_grace", B, 8_954_814),
     EffectInfo {
-        sound_on_added: Some("minecraft:event.mob_effect.bad_omen"),
+        sound_on_added: Some(names::sound_event::EVENT_MOB_EFFECT_BAD_OMEN),
         ..e("bad_omen", N, 745_784)
     },
     e("hero_of_the_village", B, 4_521_796),
     e("darkness", H, 2_696_993),
     EffectInfo {
-        particle: Particle::Simple("minecraft:trial_omen"),
-        sound_on_added: Some("minecraft:event.mob_effect.trial_omen"),
+        particle: Particle::Simple(names::particle_type::TRIAL_OMEN),
+        sound_on_added: Some(names::sound_event::EVENT_MOB_EFFECT_TRIAL_OMEN),
         ..e("trial_omen", N, 1_484_454)
     },
     EffectInfo {
-        particle: Particle::Simple("minecraft:raid_omen"),
-        sound_on_added: Some("minecraft:event.mob_effect.raid_omen"),
+        particle: Particle::Simple(names::particle_type::RAID_OMEN),
+        sound_on_added: Some(names::sound_event::EVENT_MOB_EFFECT_RAID_OMEN),
         ..e("raid_omen", N, 14_565_464)
     },
     EffectInfo {
-        particle: Particle::Simple("minecraft:small_gust"),
+        particle: Particle::Simple(names::particle_type::SMALL_GUST),
         ..e("wind_charged", H, 12_438_015)
     },
     EffectInfo {
-        particle: Particle::Simple("minecraft:item_cobweb"),
+        particle: Particle::Simple(names::particle_type::ITEM_COBWEB),
         ..e("weaving", H, 7_891_290)
     },
     EffectInfo {
-        particle: Particle::Simple("minecraft:item_slime"),
+        particle: Particle::Simple(names::particle_type::ITEM_SLIME),
         ..e("oozing", H, 10_092_451)
     },
     EffectInfo {
-        particle: Particle::Simple("minecraft:infested"),
+        particle: Particle::Simple(names::particle_type::INFESTED),
         ..e("infested", H, 9_214_860)
     },
     e("breath_of_the_nautilus", B, 65_518),
     EffectInfo {
-        particle: Particle::Simple("minecraft:freezing"),
-        sound_on_added: Some("minecraft:event.mob_effect.freezing"),
+        particle: Particle::Simple(names::particle_type::FREEZING),
+        sound_on_added: Some(names::sound_event::EVENT_MOB_EFFECT_FREEZING),
         ..e("freezing", H, 10_415_854)
     },
 ];

@@ -2,6 +2,7 @@
 //! errs on the side of keeping: a chunk is trimmed only when its records show nothing a
 //! player made, used or left there.
 
+use hybrid_data::names;
 use std::sync::Arc;
 
 use hybrid_chunk::ProtoChunk;
@@ -12,26 +13,26 @@ use super::Keep;
 /// Block entities that only players make, or that change the world when used (gateways
 /// appear when the dragon dies).
 const PLAYER_BLOCK_ENTITIES: [&str; 13] = [
-    "minecraft:sign",
-    "minecraft:hanging_sign",
-    "minecraft:banner",
-    "minecraft:end_gateway",
-    "minecraft:beacon",
-    "minecraft:conduit",
-    "minecraft:jukebox",
-    "minecraft:command_block",
-    "minecraft:structure_block",
-    "minecraft:jigsaw",
-    "minecraft:shulker_box",
-    "minecraft:ender_chest",
-    "minecraft:crafter",
+    names::block_entity_type::SIGN,
+    names::block_entity_type::HANGING_SIGN,
+    names::block_entity_type::BANNER,
+    names::block_entity_type::END_GATEWAY,
+    names::block_entity_type::BEACON,
+    names::block_entity_type::CONDUIT,
+    names::block_entity_type::JUKEBOX,
+    names::block_entity_type::COMMAND_BLOCK,
+    names::block_entity_type::STRUCTURE_BLOCK,
+    names::block_entity_type::JIGSAW,
+    names::block_entity_type::SHULKER_BOX,
+    names::block_entity_type::ENDER_CHEST,
+    names::block_entity_type::CRAFTER,
 ];
 
 /// Living entities that only players make.
 const PLAYER_MOBS: [&str; 3] = [
-    "minecraft:armor_stand",
-    "minecraft:snow_golem",
-    "minecraft:wither",
+    names::entity_type::ARMOR_STAND,
+    names::entity_type::SNOW_GOLEM,
+    names::entity_type::WITHER,
 ];
 
 /// Tags of a chunk record that Vanilla writes besides the decoded ones; anything else (plugin
@@ -158,7 +159,7 @@ pub fn player_block_entity(nbt: &Compound) -> bool {
     {
         return true;
     }
-    if id == "minecraft:skull" && filled(nbt.get("profile")) {
+    if id == names::block_entity_type::SKULL && filled(nbt.get("profile")) {
         return true;
     }
     has_player_list(nbt, 2)
@@ -174,7 +175,7 @@ pub fn player_entity(nbt: &Compound) -> bool {
     let living = nbt.get("Health").is_some();
     if !living {
         // Mineshafts' chest minecarts, while their loot was not taken.
-        let natural_cart = id == "minecraft:chest_minecart"
+        let natural_cart = id == names::entity_type::CHEST_MINECART
             && nbt.get("LootTable").is_some()
             && !filled(nbt.get("Items"))
             && !filled(nbt.get("CustomName"));
@@ -230,7 +231,7 @@ pub fn player_entity(nbt: &Compound) -> bool {
 }
 
 /// POI types that mark places of players: lit nether portals and lodestones.
-const PLAYER_POI: [&str; 2] = ["minecraft:nether_portal", "minecraft:lodestone"];
+const PLAYER_POI: [&str; 2] = [names::block::NETHER_PORTAL, names::item::LODESTONE];
 
 /// The blocks of a POI record (the root without `DataVersion`, as binary network NBT) that
 /// mark places of players ([`PLAYER_POI`]).

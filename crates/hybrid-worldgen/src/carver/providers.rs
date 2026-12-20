@@ -8,11 +8,11 @@
 //! `FloatProviders.CODEC`), a bare vertical anchor is a constant height (`HeightProvider.CODEC`),
 //! everything else dispatches on `type`.
 
+use serde_json::Value;
 use hybrid_base::jcast;
 use hybrid_base::math::{clamp_f, clamp_i};
 use hybrid_base::random::RandomSource;
 use hybrid_base::random::mth_next_int as next_int;
-use serde_json::Value;
 
 use crate::Error;
 pub use crate::anchor::{VerticalAnchor, WorldGenerationContext};

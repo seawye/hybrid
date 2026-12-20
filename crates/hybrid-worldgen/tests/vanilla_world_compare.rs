@@ -677,7 +677,8 @@ fn compare_chunk_blocks(
                         .pairs
                         .entry((block_name(sa), block_name(sb)))
                         .or_default() += 1;
-                    if env("HYBRID_COMPARE_VERBOSE").is_some_and(|n| diff <= n.parse().unwrap_or(3))
+                    if env("HYBRID_COMPARE_VERBOSE")
+                        .is_some_and(|n| diff <= n.parse().unwrap_or(3))
                     {
                         println!(
                             "{pos:?} {} {} {}: ours {} vanilla {}",
@@ -723,10 +724,9 @@ fn print_totals(totals: Totals) {
     println!("most different chunks: {:?}", &worst[..worst.len().min(15)]);
     let mut pairs: Vec<_> = pairs.into_iter().collect();
     pairs.sort_by_key(|a| std::cmp::Reverse(a.1));
-    for ((ours, vanilla), n) in pairs
-        .iter()
-        .take(env("HYBRID_COMPARE_PAIRS").map_or(40, |n| n.parse().expect("HYBRID_COMPARE_PAIRS")))
-    {
+    for ((ours, vanilla), n) in pairs.iter().take(
+        env("HYBRID_COMPARE_PAIRS").map_or(40, |n| n.parse().expect("HYBRID_COMPARE_PAIRS")),
+    ) {
         println!("{n:8}  ours {ours}  vanilla {vanilla}");
     }
 }
@@ -785,8 +785,8 @@ fn compare_with_vanilla_world() {
     let feature_area: Vec<ChunkPos> = (gz0 + MARGIN - 2..=gz1 - MARGIN + 2)
         .flat_map(|z| (gx0 + MARGIN - 2..=gx1 - MARGIN + 2).map(move |x| ChunkPos::new(x, z)))
         .collect();
-    let orders: usize =
-        env("HYBRID_COMPARE_ORDERS").map_or(64, |n| n.parse().expect("HYBRID_COMPARE_ORDERS"));
+    let orders: usize = env("HYBRID_COMPARE_ORDERS")
+        .map_or(64, |n| n.parse().expect("HYBRID_COMPARE_ORDERS"));
     // Per block of the compared area and one ring: whether some other order decorates it
     // differently.
     let (mx0, mz0, mx1, mz1) = (x0 - 1, z0 - 1, x1 + 1, z1 + 1);

@@ -71,8 +71,8 @@ pub(super) fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Copies the folder `from` with its subfolders to `to` (links are left out); a missing
-/// `from` copies nothing.
+/// Copies `from` recursively to `to`, omitting links and temporary files that may be
+/// renamed during the copy. A missing `from` copies nothing.
 pub(super) fn copy_tree_all(from: &Path, to: &Path) -> std::io::Result<()> {
     let entries = match hybrid_platform::fs::read_dir(from) {
         Ok(e) => e,
@@ -83,10 +83,11 @@ pub(super) fn copy_tree_all(from: &Path, to: &Path) -> std::io::Result<()> {
     for entry in entries {
         let entry = entry?;
         let kind = entry.file_type()?;
+        let path = entry.path();
         if kind.is_dir() {
-            copy_tree_all(&entry.path(), &to.join(entry.file_name()))?;
-        } else if kind.is_file() {
-            hybrid_platform::fs::copy(entry.path(), to.join(entry.file_name()))?;
+            copy_tree_all(&path, &to.join(entry.file_name()))?;
+        } else if kind.is_file() && path.extension().is_none_or(|ext| ext != "tmp") {
+            hybrid_platform::fs::copy(path, to.join(entry.file_name()))?;
         }
     }
     Ok(())

@@ -1,0 +1,14 @@
+{
+  "description": "A villager keeps looking at the wheat it picked up until its item sensor refreshes.",
+  "tier": "fast",
+  "time": 6000,
+  "region": [[0, -61, 0], [15, -56, 15]],
+  "ticks": 42,
+  "setup": [],
+  "entities": [
+    {"name": "villager", "type": "minecraft:villager", "pos": [8.5, -60, 8.5], "seed": 910314, "finalize": false}
+  ],
+  "actions": [
+    {"tick": 1, "op": "command", "command": "summon minecraft:item 8.8 -60 8.5 {PickupDelay:25s,Item:{id:\"minecraft:wheat\",count:1}}"}
+  ]
+}

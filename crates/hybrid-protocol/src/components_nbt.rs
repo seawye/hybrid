@@ -28,6 +28,7 @@
 )]
 
 use hybrid_base::jcast;
+use hybrid_data::names;
 use hybrid_data::registry::{DATA_COMPONENT_TYPE, Registry, qualify};
 use hybrid_nbt::{Budget, Compound, List, Tag};
 
@@ -75,9 +76,9 @@ pub fn is_transient(type_id: u16) -> bool {
     matches!(
         DATA_COMPONENT_TYPE.name(type_id),
         Some(
-            "minecraft:creative_slot_lock"
-                | "minecraft:additional_trade_cost"
-                | "minecraft:map_post_processing"
+            names::data_component_type::CREATIVE_SLOT_LOCK
+                | names::data_component_type::ADDITIONAL_TRADE_COST
+                | names::data_component_type::MAP_POST_PROCESSING
         )
     )
 }
@@ -396,40 +397,43 @@ const TROPICAL_FISH: [(i32, &str); 12] = [
 
 const DYE: S = S::Enum(&DYES);
 const SOUND: S = S::Holder(
-    "minecraft:sound_event",
+    names::registry::SOUND_EVENT,
     Some(&S::Record(&[
         req("sound_id", S::Id),
         opt("range", S::Float),
     ])),
 );
 const CONSUME_EFFECT: S = S::Dispatch(
-    Some("minecraft:consume_effect_type"),
+    Some(names::registry::CONSUME_EFFECT_TYPE),
     &[
         (
-            "minecraft:apply_effects",
+            names::consume_effect_type::APPLY_EFFECTS,
             &[
                 req("effects", S::List(&S::Effect)),
                 def("probability", S::Float, D::Float(1.0)),
             ],
         ),
         (
-            "minecraft:remove_effects",
-            &[req("effects", S::HolderSet("minecraft:mob_effect"))],
+            names::consume_effect_type::REMOVE_EFFECTS,
+            &[req("effects", S::HolderSet(names::registry::MOB_EFFECT))],
         ),
-        ("minecraft:clear_all_effects", &[]),
+        (names::consume_effect_type::CLEAR_ALL_EFFECTS, &[]),
         (
-            "minecraft:teleport_randomly",
+            names::consume_effect_type::TELEPORT_RANDOMLY,
             &[
                 def("diameter", S::Float, D::Float(16.0)),
                 def("directional_particles", S::Bool, D::Bool(true)),
             ],
         ),
-        ("minecraft:play_sound", &[req("sound", SOUND)]),
+        (
+            names::consume_effect_type::PLAY_SOUND,
+            &[req("sound", SOUND)],
+        ),
     ],
 );
 const CONSUME_EFFECTS: S = S::List(&CONSUME_EFFECT);
 const BLOCK_PREDICATE: S = S::Record(&[
-    opt("blocks", S::HolderSet("minecraft:block")),
+    opt("blocks", S::HolderSet(names::registry::BLOCK)),
     opt(
         "state",
         S::Map(
@@ -446,7 +450,10 @@ const BLOCK_PREDICATE: S = S::Record(&[
 ]);
 const ADVENTURE: S = S::Compact(&BLOCK_PREDICATE);
 const ATTRIBUTE_MODIFIER: S = S::Record(&[
-    req("type", S::Reg("minecraft:attribute")),
+    req(
+        "type",
+        S::Reg(names::enchantment_location_based_effect_type::ATTRIBUTE),
+    ),
     inline(&[
         req("id", S::Id),
         req("amount", S::Double),
@@ -468,7 +475,7 @@ const ATTRIBUTE_MODIFIER: S = S::Record(&[
 ]);
 const DAMAGE_REDUCTION: S = S::Record(&[
     def("horizontal_blocking_angle", S::Float, D::Float(90.0)),
-    opt("type", S::HolderSet("minecraft:damage_type")),
+    opt("type", S::HolderSet(names::registry::DAMAGE_TYPE)),
     req("base", S::Float),
     req("factor", S::Float),
 ]);
@@ -485,7 +492,7 @@ const FIREWORK_EXPLOSION: S = S::Record(&[
     def("has_twinkle", S::Bool, D::Bool(false)),
 ]);
 const TRIM_MATERIAL: S = S::Holder(
-    "minecraft:trim_material",
+    names::registry::TRIM_MATERIAL,
     Some(&S::Record(&[
         req("palette_id", S::Id),
         req("description", S::Text),
@@ -501,7 +508,7 @@ const SIGN_TEXT: S = S::Record(&[
 ]);
 
 const TOOL_RULE: S = S::Record(&[
-    req("blocks", S::HolderSet("minecraft:block")),
+    req("blocks", S::HolderSet(names::registry::BLOCK)),
     opt("speed", S::Float),
     opt("correct_for_drops", S::Bool),
 ]);
@@ -511,7 +518,7 @@ const ITEM_DAMAGE: S = S::Record(&[
     req("factor", S::Float),
 ]);
 const TRIM_PATTERN: S = S::Holder(
-    "minecraft:trim_pattern",
+    names::registry::TRIM_PATTERN,
     Some(&S::Record(&[
         req("asset_id", S::Id),
         req("description", S::Text),
@@ -520,7 +527,7 @@ const TRIM_PATTERN: S = S::Holder(
 );
 const GLOBAL_POS: S = S::Record(&[req("dimension", S::Id), req("pos", S::BlockPos)]);
 const BANNER_PATTERN: S = S::Holder(
-    "minecraft:banner_pattern",
+    names::registry::BANNER_PATTERN,
     Some(&S::Record(&[
         req("asset_id", S::Id),
         req("translation_key", S::Str),
@@ -568,7 +575,7 @@ fn schema(name: &str) -> Option<S> {
         "lore" => const { S::List(&S::Text) },
         "rarity" => const { S::Enum(&RARITY) },
         "enchantments" | "stored_enchantments" => {
-            const { S::Map(&S::Reg("minecraft:enchantment"), &S::VarInt) }
+            const { S::Map(&S::Reg(names::menu::ENCHANTMENT), &S::VarInt) }
         }
         "can_place_on" | "can_break" => const { ADVENTURE },
         "attribute_modifiers" => const { S::List(&ATTRIBUTE_MODIFIER) },
@@ -589,7 +596,7 @@ fn schema(name: &str) -> Option<S> {
                     def("hide_tooltip", S::Bool, D::Bool(false)),
                     def(
                         "hidden_components",
-                        S::List(&S::Reg("minecraft:data_component_type")),
+                        S::List(&S::Reg(names::registry::DATA_COMPONENT_TYPE)),
                         D::EmptyList,
                     ),
                 ])
@@ -604,7 +611,7 @@ fn schema(name: &str) -> Option<S> {
                 ])
             }
         }
-        "damage_type" => const { S::Reg("minecraft:damage_type") },
+        "damage_type" => const { S::Reg(names::data_component_type::DAMAGE_TYPE) },
         "food" => {
             const {
                 S::Record(&[
@@ -630,7 +637,7 @@ fn schema(name: &str) -> Option<S> {
             const { S::Record(&[req("seconds", S::Float), opt("cooldown_group", S::Id)]) }
         }
         "damage_resistant" => {
-            const { S::Record(&[req("types", S::HolderSet("minecraft:damage_type"))]) }
+            const { S::Record(&[req("types", S::HolderSet(names::registry::DAMAGE_TYPE))]) }
         }
         "tool" => {
             const {
@@ -677,7 +684,10 @@ fn schema_more(name: &str) -> Option<S> {
                     opt("equip_sound", SOUND),
                     opt("asset_id", S::Id),
                     opt("camera_overlay", S::Id),
-                    opt("allowed_entities", S::HolderSet("minecraft:entity_type")),
+                    opt(
+                        "allowed_entities",
+                        S::HolderSet(names::registry::ENTITY_TYPE),
+                    ),
                     def("dispensable", S::Bool, D::Bool(true)),
                     def("swappable", S::Bool, D::Bool(true)),
                     def("damage_on_hurt", S::Bool, D::Bool(true)),
@@ -687,7 +697,7 @@ fn schema_more(name: &str) -> Option<S> {
                 ])
             }
         }
-        "repairable" => const { S::Record(&[req("items", S::HolderSet("minecraft:item"))]) },
+        "repairable" => const { S::Record(&[req("items", S::HolderSet(names::registry::ITEM))]) },
         "death_protection" => {
             const { S::Record(&[def("death_effects", CONSUME_EFFECTS, D::EmptyList)]) }
         }
@@ -702,7 +712,7 @@ fn schema_more(name: &str) -> Option<S> {
                         D::Fn(damage_reductions_default),
                     ),
                     def("item_damage", ITEM_DAMAGE, D::Fn(item_damage_default)),
-                    opt("bypassed_by", S::HolderSet("minecraft:damage_type")),
+                    opt("bypassed_by", S::HolderSet(names::registry::DAMAGE_TYPE)),
                     opt("block_sound", SOUND),
                     opt("disabled_sound", SOUND),
                 ])
@@ -741,7 +751,7 @@ fn schema_more(name: &str) -> Option<S> {
                 ])
             }
         }
-        "block_transformer" => const { S::Reg("minecraft:block_transformer") },
+        "block_transformer" => const { S::Reg(names::data_component_type::BLOCK_TRANSFORMER) },
         "dye"
         | "base_color"
         | "wolf/collar"
@@ -757,7 +767,7 @@ fn schema_more(name: &str) -> Option<S> {
                 S::OrBare(
                     "potion",
                     &[
-                        opt("potion", S::Reg("minecraft:potion")),
+                        opt("potion", S::Reg(names::item::POTION)),
                         opt("custom_color", S::Int),
                         def("custom_effects", S::List(&S::Effect), D::EmptyList),
                         opt("custom_name", S::Str),
@@ -768,7 +778,7 @@ fn schema_more(name: &str) -> Option<S> {
         "suspicious_stew_effects" => {
             const {
                 S::List(&S::Record(&[
-                    req("id", S::Reg("minecraft:mob_effect")),
+                    req("id", S::Reg(names::registry::MOB_EFFECT)),
                     def("duration", S::VarInt, D::Int(160)),
                 ]))
             }
@@ -799,12 +809,12 @@ fn schema_more(name: &str) -> Option<S> {
 #[inline]
 fn schema_rest(name: &str) -> Option<S> {
     Some(match name {
-        "entity_data" => const { S::Typed("minecraft:entity_type") },
-        "block_entity_data" => const { S::Typed("minecraft:block_entity_type") },
+        "entity_data" => const { S::Typed(names::entity_sub_predicate_type::ENTITY_TYPE) },
+        "block_entity_data" => const { S::Typed(names::registry::BLOCK_ENTITY_TYPE) },
         "instrument" => {
             const {
                 S::Holder(
-                    "minecraft:instrument",
+                    names::registry::INSTRUMENT,
                     Some(&S::Record(&[
                         req("sound_event", SOUND),
                         req("use_duration", S::Float),
@@ -815,8 +825,8 @@ fn schema_rest(name: &str) -> Option<S> {
                 )
             }
         }
-        "jukebox_playable" => const { S::Holder("minecraft:jukebox_song", None) },
-        "provides_banner_patterns" => const { S::HolderSet("minecraft:banner_pattern") },
+        "jukebox_playable" => const { S::Holder(names::registry::JUKEBOX_SONG, None) },
+        "provides_banner_patterns" => const { S::HolderSet(names::registry::BANNER_PATTERN) },
         "lodestone_tracker" => {
             const {
                 S::Record(&[
@@ -858,7 +868,10 @@ fn schema_rest(name: &str) -> Option<S> {
         "bees" => {
             const {
                 S::List(&S::Record(&[
-                    req("entity_data", S::Typed("minecraft:entity_type")),
+                    req(
+                        "entity_data",
+                        S::Typed(names::entity_sub_predicate_type::ENTITY_TYPE),
+                    ),
                     req("ticks_in_hive", S::VarInt),
                     req("min_ticks_in_hive", S::VarInt),
                 ]))
@@ -887,27 +900,27 @@ fn schema_rest(name: &str) -> Option<S> {
                 S::Record(&[
                     req(
                         "targeting_entity_types",
-                        S::HolderSet("minecraft:entity_type"),
+                        S::HolderSet(names::registry::ENTITY_TYPE),
                     ),
                     req("visibility", S::Float),
                 ])
             }
         }
-        "villager/variant" => const { S::Reg("minecraft:villager_type") },
-        "wolf/variant" => const { S::Reg("minecraft:wolf_variant") },
-        "wolf/sound_variant" => const { S::Reg("minecraft:wolf_sound_variant") },
-        "pig/variant" => const { S::Reg("minecraft:pig_variant") },
-        "pig/sound_variant" => const { S::Reg("minecraft:pig_sound_variant") },
-        "cow/variant" => const { S::Reg("minecraft:cow_variant") },
-        "cow/sound_variant" => const { S::Reg("minecraft:cow_sound_variant") },
-        "chicken/variant" => const { S::Reg("minecraft:chicken_variant") },
-        "chicken/sound_variant" => const { S::Reg("minecraft:chicken_sound_variant") },
-        "zombie_nautilus/variant" => const { S::Reg("minecraft:zombie_nautilus_variant") },
-        "frog/variant" => const { S::Reg("minecraft:frog_variant") },
-        "cat/variant" => const { S::Reg("minecraft:cat_variant") },
-        "cat/sound_variant" => const { S::Reg("minecraft:cat_sound_variant") },
-        "provides_pottery_pattern" => const { S::Reg("minecraft:decorated_pot_pattern") },
-        "painting/variant" => const { S::Holder("minecraft:painting_variant", None) },
+        "villager/variant" => const { S::Reg(names::registry::VILLAGER_TYPE) },
+        "wolf/variant" => const { S::Reg(names::registry::WOLF_VARIANT) },
+        "wolf/sound_variant" => const { S::Reg(names::registry::WOLF_SOUND_VARIANT) },
+        "pig/variant" => const { S::Reg(names::registry::PIG_VARIANT) },
+        "pig/sound_variant" => const { S::Reg(names::registry::PIG_SOUND_VARIANT) },
+        "cow/variant" => const { S::Reg(names::registry::COW_VARIANT) },
+        "cow/sound_variant" => const { S::Reg(names::registry::COW_SOUND_VARIANT) },
+        "chicken/variant" => const { S::Reg(names::registry::CHICKEN_VARIANT) },
+        "chicken/sound_variant" => const { S::Reg(names::registry::CHICKEN_SOUND_VARIANT) },
+        "zombie_nautilus/variant" => const { S::Reg(names::registry::ZOMBIE_NAUTILUS_VARIANT) },
+        "frog/variant" => const { S::Reg(names::registry::FROG_VARIANT) },
+        "cat/variant" => const { S::Reg(names::registry::CAT_VARIANT) },
+        "cat/sound_variant" => const { S::Reg(names::registry::CAT_SOUND_VARIANT) },
+        "provides_pottery_pattern" => const { S::Reg(names::registry::DECORATED_POT_PATTERN) },
+        "painting/variant" => const { S::Holder(names::registry::PAINTING_VARIANT, None) },
         "fox/variant" => const { S::Enum(&FOX) },
         "salmon/size" => const { S::Enum(&SALMON) },
         "parrot/variant" => const { S::Enum(&PARROT) },

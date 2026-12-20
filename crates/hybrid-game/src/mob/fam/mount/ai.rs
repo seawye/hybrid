@@ -12,6 +12,7 @@
 
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Vec3};
+use hybrid_data::names;
 use hybrid_nbt::Compound;
 use hybrid_world::entity::{EntityId, Pose};
 
@@ -690,7 +691,7 @@ fn breeze_slide_pose(t: &mut Tick<'_, '_>) {
     let pose = t.core().pose();
     let walking = brain_ref(t).has(M::WalkTarget) && !t.nav_ref().is_done();
     if walking && pose == Pose::Standing && brain_ref(t).is_active(Activity::Idle) {
-        crate::mob::kinds::play_sound(t, "minecraft:entity.breeze.slide", 1.0, 1.0);
+        crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_BREEZE_SLIDE, 1.0, 1.0);
         set_pose(t, Pose::Sliding);
     } else if !walking && pose == Pose::Sliding {
         set_pose(t, Pose::Standing);
@@ -865,6 +866,7 @@ mod tests {
                 raining_at: &raining,
                 border: None,
                 void_damage: crate::level::VoidDamage::default(),
+                invulnerable_heal_exhaustion: true,
                 display_name: &names,
                 entity_team: &|_| None,
                 enter_gateway: &mut |_| false,

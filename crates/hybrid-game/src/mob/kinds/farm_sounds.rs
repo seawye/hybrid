@@ -2,6 +2,7 @@
 
 #[allow(clippy::wildcard_imports, reason = "moved out of the parent module")]
 use super::*;
+use hybrid_data::names;
 
 /// `getSoundSet` of pigs, cows and chickens: the ambient, hurt, death and eat sound events of
 /// the mob's sound variant (`entity.<kind>[_<variant>]`; babies of pigs and chickens use
@@ -20,10 +21,10 @@ pub(super) fn farm_sound_set(
                     concat!("minecraft:entity.", $p, ".eat"),
                 ],)*
                 _ => [
-                    "minecraft:entity.pig.ambient",
-                    "minecraft:entity.pig.hurt",
-                    "minecraft:entity.pig.death",
-                    "minecraft:entity.pig.eat",
+                    names::sound_event::ENTITY_PIG_AMBIENT,
+                    names::sound_event::ENTITY_PIG_HURT,
+                    names::sound_event::ENTITY_PIG_DEATH,
+                    names::sound_event::ENTITY_PIG_EAT,
                 ],
             }
         };
@@ -35,7 +36,7 @@ pub(super) fn farm_sound_set(
             .filter(|s| !s.is_empty())
     });
     if let [Some(a), Some(h), Some(d), e] = data {
-        return [a, h, d, e.unwrap_or("minecraft:entity.pig.eat")];
+        return [a, h, d, e.unwrap_or(names::sound_event::ENTITY_PIG_EAT)];
     }
     let v = sound_variant_names(m.kind)
         .get(usize::from(m.sound_variant))

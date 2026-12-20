@@ -4,7 +4,7 @@ use hybrid_world::entity::EntityId;
 
 /// The kind state of the family's mobs (in [`super::Ext::Wildlife`]). One flat record: each
 /// kind uses its own fields.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, hybrid_macros::CutTracked)]
 pub struct State {
     /// The air supply before `baseTick` (`WaterAnimal.handleAirSupply`).
     pub pre_air: i32,
@@ -69,7 +69,7 @@ pub struct State {
     // Striders.
     pub suffocating: bool,
     // Golems.
-    pub pumpkin: bool,
+    pub pumpkin: crate::state::cut::Tracked<bool>,
     pub player_created: bool,
     pub attack_animation: i32,
     pub offer_flower: i32,

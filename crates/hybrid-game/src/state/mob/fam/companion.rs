@@ -4,7 +4,7 @@ use hybrid_base::Vec3;
 use hybrid_world::entity::EntityId;
 
 /// The kind state of the companion mobs (in [`super::Ext::Companion`]).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, hybrid_macros::CutTracked)]
 pub struct State {
     // --- `AbstractHorse` / `AbstractChestedHorse` / `Llama` ---
     /// `DATA_ID_FLAGS` (2 tamed, 8 bred, 16 eating, 32 standing, 64 mouth open).
@@ -27,7 +27,7 @@ pub struct State {
     /// `AbstractChestedHorse.hasChest`.
     pub chest: bool,
     /// The mount inventory (`inventory`, without the equipment slots).
-    pub inventory: Vec<ItemStack>,
+    pub inventory: crate::state::cut::Tracked<Vec<ItemStack>>,
     /// `Llama.strength` (1–5).
     pub strength: i32,
     pub did_spit: bool,

@@ -9,7 +9,7 @@
 //! traffic, and how fast chunks reach the bots and the disk is read. Every step can move the
 //! bots differently (random walk or straight flight, see `tools/loadbot`). Output: one JSON file per server, a Markdown table and an SVG chart. Results are
 //! kept on the test server; the regression gate compares with the median of the last 5 runs
-//! on the same hardware and limits.
+//! with the same start mode, hardware and limits.
 //!
 //! Every server under test runs under a fixed hardware profile (`hybrid-bench limit`: pinned
 //! CPUs, CPU quota and memory limit), and every result records the test server's hardware
@@ -36,12 +36,14 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::Result;
+pub(crate) use bukkit::Bukkit;
 pub(crate) use load::{load_sample, load_window};
 pub(crate) use lock::{LOCK_HELD, Lock, overview as lock_overview};
 use target_run::{prepare_and_ramp, run_settings, stop_target};
 pub(crate) use validity::{BOTS_SATURATED_PERCENT, max_players_under, step_invalid};
 
 mod bots;
+mod bukkit;
 mod charts;
 mod chunk_work;
 mod load;
@@ -135,6 +137,8 @@ pub(crate) struct Options {
     pub(crate) settle: Duration,
     pub(crate) join_rate: f64,
     pub(crate) chat_interval: f64,
+    /// The bots' chat turns also send `/list` and plugin messages on `bench:ping`.
+    pub(crate) chat_mix: bool,
     pub(crate) view_distance: u8,
     pub(crate) profile: &'static str,
     /// Hardware profile of the server under test (`hybrid-bench limit`).
@@ -148,6 +152,8 @@ pub(crate) struct Options {
     pub(crate) binary: Option<PathBuf>,
     /// Plugins installed on `hybrid@30901` for the run.
     pub(crate) plugins: Vec<PluginSpec>,
+    /// Bukkit plugins (and a layer build) installed on `hybrid@30901` for the run.
+    pub(crate) bukkit: bukkit::Bukkit,
     /// Delete the saved players of `hybrid@30901` first, so the bots start at the spawn.
     pub(crate) fresh_players: bool,
     /// Delete the server's world first (`hybrid-bench reset`): a new world, the shared seed.
@@ -182,6 +188,7 @@ fn parse(args: &[&str]) -> Result<Options> {
         settle: Duration::ZERO,
         join_rate: 20.0,
         chat_interval: 0.0,
+        chat_mix: false,
         view_distance: 10,
         profile: "release-fast",
         limits: LIMITS.to_owned(),
@@ -189,11 +196,14 @@ fn parse(args: &[&str]) -> Result<Options> {
         gate: true,
         binary: None,
         plugins: Vec::new(),
+        bukkit: bukkit::Bukkit::default(),
         fresh_players: false,
         fresh_world: false,
         rules: Vec::new(),
     };
-    let mut movement = "random";
+    let mut movement = None;
+    let mut steps_given = false;
+    let mut scenario = None;
     let mut step_movements = vec![None; o.steps.len()];
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -223,12 +233,17 @@ fn parse(args: &[&str]) -> Result<Options> {
                     .collect::<Result<Vec<(u64, Option<String>)>>>()?
                     .into_iter()
                     .unzip();
+                steps_given = true;
             }
-            "--movement" => movement = value()?,
+            "--movement" => movement = Some(value()?),
+            "--scenario" => scenario = Some(value()?),
+            "--bukkit" => o.bukkit.jars.push(PathBuf::from(value()?)),
+            "--layer" => o.bukkit.layer = Some(PathBuf::from(value()?)),
             "--hold" => o.hold = Duration::from_secs_f64(num(value()?)?),
             "--settle" => o.settle = Duration::from_secs_f64(num(value()?)?),
             "--join-rate" => o.join_rate = num(value()?)?,
             "--chat" => o.chat_interval = num(value()?)?,
+            "--chat-mix" => o.chat_mix = true,
             "--view-distance" => {
                 o.view_distance = value()?.parse().map_err(|e| format!("{arg}: {e}"))?;
             }
@@ -268,9 +283,15 @@ fn parse(args: &[&str]) -> Result<Options> {
             _ => return Err(crate::USAGE.to_owned()),
         }
     }
+    if let Some(name) = scenario {
+        movement = bukkit::scenario(name, &mut o, steps_given, &mut step_movements, movement)?;
+    }
+    let rules = o.bukkit.check()?;
+    o.rules.splice(0..0, rules);
     if o.steps.is_empty() || o.steps.windows(2).any(|w| w[0] > w[1]) {
         return Err("--steps must not decrease".into());
     }
+    let movement = movement.unwrap_or("random");
     o.movements = step_movements
         .into_iter()
         .map(|m| m.unwrap_or_else(|| movement.to_owned()))
@@ -286,7 +307,6 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
     }
     let o = parse(args)?;
     let host = bench_host()?;
-    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
     let mut build = vec!["build", "--locked", "--profile", o.profile, "-p", "loadbot"];
     if o.deploy && o.binary.is_none() && o.targets.contains(&Target::Hybrid) {
         build.extend(["-p", "hybrid"]);
@@ -297,7 +317,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
         .map(|p| package_name(&p.dir))
         .collect::<Result<Vec<_>>>()?;
     build.extend(packages.iter().flatten().flat_map(|p| ["-p", p.as_str()]));
-    crate::devenv::run(Command::new(&cargo).current_dir(root).args(&build))?;
+    crate::devenv::run(crate::devenv::cargo(root).args(&build))?;
     let bin_dir = crate::target_dir(root).join(o.profile);
     let mut specs = o.movements.clone();
     specs.dedup();
@@ -334,7 +354,8 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
             target.name(),
             target.port()
         );
-        let with_plugins = target == Target::Hybrid && !plugins.is_empty();
+        let with_plugins =
+            target == Target::Hybrid && !(plugins.is_empty() && o.bukkit.is_empty());
         let before = load_sample(&host);
         let reset = if o.fresh_world {
             bench_cmd(&host, &["reset", target.name()]).map(drop)
@@ -343,7 +364,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
         };
         let limits = reset.and_then(|()| bench_json(&host, &["limit", target.name(), &o.limits]));
         let result = prepare_and_ramp(&host, target, &o, &limits, &plugins, with_plugins, &bin_dir);
-        stop_target(&host, target, &plugins, with_plugins);
+        stop_target(&host, target, &o, &plugins, with_plugins);
         let steps = match result {
             Ok(steps) => steps,
             Err(e) => {
@@ -367,6 +388,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
                 "hold_s": o.hold.as_secs_f64(),
                 "join_rate": o.join_rate,
                 "chat_interval_s": o.chat_interval,
+                "chat_mix": o.chat_mix,
                 "view_distance": o.view_distance,
             },
             "hardware": hw,
@@ -655,7 +677,10 @@ fn deploy_or_restart(target: Target, o: &Options, host: &str, bin_dir: &Path) ->
     }
     match target {
         Target::Hybrid if o.deploy => {
-            let binary = o.binary.clone().unwrap_or_else(|| bin_dir.join("hybrid"));
+            let binary = o
+                .binary
+                .clone()
+                .unwrap_or_else(|| bin_dir.join("hybrid"));
             let file =
                 std::fs::File::open(&binary).map_err(|e| format!("{}: {e}", binary.display()))?;
             crate::devenv::run(
@@ -718,6 +743,7 @@ impl Session {
                 "--view-distance",
                 &o.view_distance.to_string(),
             ])
+            .args(o.chat_mix.then_some("--chat-mix"))
             .args(extra)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -801,10 +827,12 @@ pub(crate) fn ramp(o: &Options, session: &mut Session) -> Result<Vec<Value>> {
         let ramp_complete = session.wait_online(n)?;
         let ramp_end = session.now();
         std::thread::sleep(o.settle);
-        let hold_start = session.now();
         let work_start = chunk_work::now(&session.host, session.target);
+        let plugin_start = bukkit::session_stats(o, session);
+        let hold_start = session.now();
         std::thread::sleep(o.hold);
         let hold_end = session.now();
+        let plugin_end = bukkit::session_stats(o, session);
         let work_end = chunk_work::now(&session.host, session.target);
         let mut step = {
             let d = session.data.lock().map_err(|_| "poisoned")?;
@@ -818,6 +846,9 @@ pub(crate) fn ramp(o: &Options, session: &mut Session) -> Result<Vec<Value>> {
         };
         if let (Some(a), Some(b)) = (work_start, work_end) {
             step["server"]["chunk_work"] = chunk_work::step(&a, &b);
+        }
+        if let (Some(a), Some(b)) = (&plugin_start, &plugin_end) {
+            step["plugin"] = bukkit::step(a, b);
         }
         step["command"] = command_latency(&session.host, session.target);
         step["movement"] = json!(spec);
@@ -1342,14 +1373,17 @@ fn finish(child: &mut Child, grace: Duration) {
 /// `hybrid-bench <args>` on the test server; its output.
 pub(crate) fn bench_cmd(host: &str, args: &[&str]) -> Result<String> {
     let quoted: Vec<String> = args.iter().map(|a| sh_quote(a)).collect();
-    command_output(Command::new("ssh").args([host, &format!("hybrid-bench {}", quoted.join(" "))]))
+    command_output(
+        Command::new("ssh").args([host, &format!("hybrid-bench {}", quoted.join(" "))]),
+    )
 }
 
 /// `hybrid-bench <args>` on the test server; the last line of its output as JSON.
 pub(crate) fn bench_json(host: &str, args: &[&str]) -> Result<Value> {
     let out = bench_cmd(host, args)?;
     let line = out.lines().last().unwrap_or_default();
-    serde_json::from_str(line).map_err(|e| format!("hybrid-bench {}: {e}: {out}", args.join(" ")))
+    serde_json::from_str(line)
+        .map_err(|e| format!("hybrid-bench {}: {e}: {out}", args.join(" ")))
 }
 
 fn sh_quote(s: &str) -> String {
@@ -1405,6 +1439,32 @@ mod tests {
 
     fn step(target: u64, players: u64) -> Value {
         json!({"target": target, "players": players, "peak_players": players, "movement": "random"})
+    }
+
+    #[test]
+    fn gate_settings_distinguish_world_and_player_resets() {
+        let settings = |target, args: &[&str]| {
+            let mut run = json!({"settings": {}});
+            let options = parse(args).unwrap();
+            run_settings(&mut run, &options, target, &Ok(Value::Null), &[], false);
+            run["settings"].take()
+        };
+        let reuse = settings(Target::Hybrid, &[]);
+        let players = settings(Target::Hybrid, &["--fresh-players"]);
+        let world = settings(Target::Hybrid, &["--fresh-world"]);
+        assert_eq!(reuse["start_state"], "reuse");
+        assert_ne!(
+            world,
+            settings(Target::Hybrid, &["--fresh-world", "--settle", "20"])
+        );
+        assert_ne!(reuse, players);
+        assert_ne!(reuse, world);
+        assert_ne!(players, world);
+        assert_eq!(settings(Target::Paper, &["--fresh-players"]), reuse);
+        assert_eq!(
+            settings(Target::Hybrid, &["--fresh-world", "--fresh-players"]),
+            world
+        );
     }
 
     #[test]

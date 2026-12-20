@@ -7,8 +7,9 @@ impl ServerWorld {
     /// generator's origin chunk, then the first chunk with a respawn column in a spiral of
     /// 11 × 11 chunks around it. `flat_height` is the flat layers' height. The chunks it
     /// generates are decorated in Vanilla's order in every profile, so the spawn and the
-    /// terrain around it are Vanilla's (#554). A world of a plugin generator searches from
-    /// chunk 0, 0, as Bukkit's `CustomChunkGenerator` keeps `ChunkGenerator.getOrigin`.
+    /// terrain around it are Vanilla's (#554). A world of a plugin generator searches from the
+    /// column the plugin chooses, else from chunk 0, 0, as Bukkit's `CustomChunkGenerator`
+    /// keeps `ChunkGenerator.getOrigin`.
     pub(crate) fn search_initial_spawn(
         &mut self,
         flat_height: Option<i32>,
@@ -34,14 +35,20 @@ impl ServerWorld {
         plugin_generator: bool,
     ) -> hybrid_base::BlockPos {
         let level = &mut self.level;
-        let origin = match level.generation.as_ref() {
-            Some(g) if !plugin_generator => g.terrain().origin(),
-            _ => hybrid_base::ChunkPos::new(0, 0),
+        let plugin_origin = plugin_generator
+            .then(|| level.chunks.generator_spawn_origin())
+            .flatten();
+        let (origin, (x, z)) = match (plugin_origin, level.generation.as_ref()) {
+            (Some(pos), _) => (pos.chunk(), (pos.x, pos.z)),
+            (None, Some(g)) if !plugin_generator => {
+                let origin = g.terrain().origin();
+                (origin, (origin.min_block_x() + 8, origin.min_block_z() + 8))
+            }
+            _ => (hybrid_base::ChunkPos::new(0, 0), (8, 8)),
         };
         let min_y = level.min_y();
         let mut height =
             flat_height.map_or(64, |layers| min_y + layers.min(level.max_y() - min_y + 1));
-        let (x, z) = (origin.min_block_x() + 8, origin.min_block_z() + 8);
         if height < min_y {
             level.load_chunk(origin);
             height = hybrid_game::portal::height_at(
@@ -56,7 +63,9 @@ impl ServerWorld {
         for _ in 0..121 {
             if (-5..=5).contains(&dx) && (-5..=5).contains(&dz) {
                 let chunk = hybrid_base::ChunkPos::new(origin.x + dx, origin.z + dz);
-                if let Some(pos) = hybrid_game::survival::spawn_pos_in_chunk(level, chunk, height) {
+                if let Some(pos) =
+                    hybrid_game::survival::spawn_pos_in_chunk(level, chunk, height)
+                {
                     spawn = pos;
                     break;
                 }

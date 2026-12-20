@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 use std::sync::Mutex;
 
+use serde_json::{Value, json};
 use hybrid_base::ChunkPos;
 use hybrid_base::math::java_string_hash;
 use hybrid_chunk::HeightmapKind;
@@ -30,7 +31,6 @@ use hybrid_worldgen::{
     DimensionSpec, NeighbourBiomes, NeighbourStarts, ProtoChunk, ReferencedStarts,
     TerrainGenerator, TerrainJob,
 };
-use serde_json::{Value, json};
 
 fn generator(dimension: &str, seed: i64) -> TerrainGenerator {
     let (biome_source, min_y, height) = match dimension {

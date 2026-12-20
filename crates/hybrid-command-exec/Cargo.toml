@@ -33,7 +33,6 @@ hybrid-world.workspace = true
 hybrid-worldgen.workspace = true
 log.workspace = true
 serde_json.workspace = true
-jiff.workspace = true
 
 [features]
 # The console entry point at a position the parity harness of hybrid-test drives.

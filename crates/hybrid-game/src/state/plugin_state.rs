@@ -1,4 +1,5 @@
 use hybrid_base::Vec3;
+use hybrid_data::names;
 use hybrid_nbt::{Compound, List, Tag};
 
 pub(crate) mod entity {
@@ -173,22 +174,22 @@ pub(crate) fn save_origin(origin: Option<Vec3>, out: &mut Compound) {
 /// `getDefaultGravity` of a type without a gravity attribute (living entities have one).
 pub fn default_gravity(kind: hybrid_data::entity::EntityTypeId) -> f64 {
     match kind.name() {
-        "minecraft:experience_orb"
-        | "minecraft:fishing_bobber"
-        | "minecraft:snowball"
-        | "minecraft:ice_ball"
-        | "minecraft:egg"
-        | "minecraft:ender_pearl" => 0.03,
-        "minecraft:arrow"
-        | "minecraft:spectral_arrow"
-        | "minecraft:trident"
-        | "minecraft:splash_potion"
-        | "minecraft:lingering_potion" => 0.05,
-        "minecraft:experience_bottle" => 0.07,
-        "minecraft:llama_spit" => 0.06,
+        names::entity_type::EXPERIENCE_ORB
+        | names::entity_type::FISHING_BOBBER
+        | names::entity_type::SNOWBALL
+        | names::entity_type::ICE_BALL
+        | names::entity_type::EGG
+        | names::entity_type::ENDER_PEARL => 0.03,
+        names::entity_type::ARROW
+        | names::entity_type::SPECTRAL_ARROW
+        | names::entity_type::TRIDENT
+        | names::entity_type::SPLASH_POTION
+        | names::entity_type::LINGERING_POTION => 0.05,
+        names::entity_type::EXPERIENCE_BOTTLE => 0.07,
+        names::entity_type::LLAMA_SPIT => 0.06,
         name if matches!(
             name,
-            "minecraft:item" | "minecraft:tnt" | "minecraft:falling_block"
+            names::entity_type::ITEM | names::entity_type::TNT | names::entity_type::FALLING_BLOCK
         ) || name.ends_with("minecart")
             || name.ends_with("boat")
             || name.ends_with("raft") =>

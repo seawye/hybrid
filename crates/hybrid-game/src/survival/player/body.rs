@@ -2,6 +2,7 @@
 
 #[allow(clippy::wildcard_imports, reason = "moved out of the parent module")]
 use super::*;
+use hybrid_data::names;
 
 /// `hurtArmor` → `doHurtEquipment`: each armour piece takes `hurtAndBreak(max(1, damage / 4))`
 /// (Unbreaking through the `item_damage` effects, the break event of its slot).
@@ -37,14 +38,13 @@ pub(super) fn hurt_armor(
         };
         if n != 0 {
             let d = crate::item::damage(player.inventory.get(index)) + n;
-            let broke = apply_item_damage(entity, player, env, index, d);
             let slot = match index {
                 36 => EquipmentSlot::Feet,
                 37 => EquipmentSlot::Legs,
                 38 => EquipmentSlot::Chest,
                 _ => EquipmentSlot::Head,
             };
-            if broke {
+            if apply_item_damage(entity, player, env, index, slot, d) {
                 let e = entity.as_ref();
                 env.out.push(Effect::Tracking {
                     entity: e.id(),
@@ -75,7 +75,9 @@ pub(super) fn exhaustion_events(
     }
 }
 
-/// `updateSwimming`: sprinting under water swims.
+/// `Player.updateSwimming`: sprinting under water swims, never while flying. Starting needs
+/// the fluid at the feet block (`blockPosition`) to be water too: eyes in water above air (a
+/// source block on top of a falling column) do not start it.
 pub(super) fn update_swimming(
     entity: &mut EntityMut<'_>,
     player: &mut PlayerData,
@@ -83,13 +85,19 @@ pub(super) fn update_swimming(
 ) {
     let flags = entity.as_ref().flags();
     let fluids = player.survival.fluids;
-    let sprinting = flags.contains(EntityFlags::SPRINTING);
+    let sprinting =
+        flags.contains(EntityFlags::SPRINTING) && !flags.contains(EntityFlags::PASSENGER);
     let swimming = if flags.contains(EntityFlags::SWIMMING) {
         sprinting && fluids.in_water()
     } else {
-        sprinting && fluids.eye_in_water && fluids.in_water()
+        sprinting
+            && fluids.eye_in_water
+            && env
+                .blocks
+                .block_state(super::block_pos(entity.as_ref().pos()))
+                .is_some_and(|s| env.facts.is_water(s.fluid_state()))
     };
-    let swimming = swimming && player.game_mode != GameMode::Spectator;
+    let swimming = swimming && !player.survival.flying && player.game_mode != GameMode::Spectator;
     if swimming == flags.contains(EntityFlags::SWIMMING) {
         return;
     }
@@ -99,7 +107,14 @@ pub(super) fn update_swimming(
     let kind = crate::hooks::EventKind::EntityToggle;
     if event_world_if(env, entity, player, kind, true, |hooks, world| {
         let swim = crate::gameplay_events::toggle_kind::SWIM;
-        crate::gameplay_events::toggle(hooks, world, uuid, "minecraft:player", swim, swimming)
+        crate::gameplay_events::toggle(
+            hooks,
+            world,
+            uuid,
+            names::entity_type::PLAYER,
+            swim,
+            swimming,
+        )
     }) {
         entity.set_flags(EntityFlags::SWIMMING, swimming);
     }

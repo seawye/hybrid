@@ -123,24 +123,25 @@ impl JavaMath {
     /// Starts the helper and the watcher that stops it when idle.
     fn start(&self) -> std::io::Result<Helper> {
         let class_dir = private_dir()?;
-        let spawned = hybrid_platform::fs::write(class_dir.join("HybridMath.class"), HELPER_CLASS)
-            .and_then(|()| {
-                Command::new(&self.java)
-                    .args([
-                        "-Xint",
-                        "-XX:+UseSerialGC",
-                        "-Xmx4m",
-                        "-Xss256k",
-                        "-XX:-UsePerfData",
-                        "-cp",
-                    ])
-                    .arg(&class_dir)
-                    .arg("HybridMath")
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::null())
-                    .spawn()
-            });
+        let spawned =
+            hybrid_platform::fs::write(class_dir.join("HybridMath.class"), HELPER_CLASS)
+                .and_then(|()| {
+                    Command::new(&self.java)
+                        .args([
+                            "-Xint",
+                            "-XX:+UseSerialGC",
+                            "-Xmx4m",
+                            "-Xss256k",
+                            "-XX:-UsePerfData",
+                            "-cp",
+                        ])
+                        .arg(&class_dir)
+                        .arg("HybridMath")
+                        .stdin(Stdio::piped())
+                        .stdout(Stdio::piped())
+                        .stderr(Stdio::null())
+                        .spawn()
+                });
         let mut child = match spawned {
             Ok(child) => child,
             Err(e) => {

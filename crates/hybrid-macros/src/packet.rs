@@ -22,6 +22,9 @@ struct FieldAttr {
     max_len: Option<syn::Expr>,
     finite: bool,
     range: Option<syn::ExprRange>,
+    registry: Option<syn::Expr>,
+    form: Option<syn::Path>,
+    alias: Option<LitStr>,
 }
 
 /// Types that carry an unbounded amount of data and therefore need `max_len`.
@@ -108,6 +111,13 @@ fn parse_field_attr(field: &syn::Field) -> syn::Result<FieldAttr> {
                 fa.finite = true;
             } else if meta.path.is_ident("max_len") {
                 fa.max_len = Some(meta.value()?.parse()?);
+            } else if meta.path.is_ident("alias") {
+                fa.alias = Some(meta.value()?.parse()?);
+            } else if meta.path.is_ident("form") {
+                let lit: LitStr = meta.value()?.parse()?;
+                fa.form = Some(lit.parse()?);
+            } else if meta.path.is_ident("registry") {
+                fa.registry = Some(meta.value()?.parse()?);
             } else if meta.path.is_ident("range") {
                 let lit: LitStr = meta.value()?.parse()?;
                 fa.range = Some(lit.parse()?);
@@ -131,6 +141,133 @@ fn to_camel(s: &str) -> String {
         .collect()
 }
 
+/// The value form of one field ([`hybrid_protocol::value`]): how it is written, read and
+/// whether it is kept as wire bytes.
+fn field_value(
+    krate: &TokenStream,
+    ty: &Type,
+    name: &syn::Ident,
+    access: &TokenStream,
+    fa: &FieldAttr,
+    enc: &TokenStream,
+    dec: &TokenStream,
+) -> (TokenStream, TokenStream, Option<TokenStream>) {
+    let key = name.to_string().trim_start_matches("r#").to_owned();
+    let missing = format!("missing field {key}");
+    // A renamed field is still read under its old name.
+    let read_key = fa.alias.as_ref().map_or_else(
+        || quote!(#key),
+        |alias| {
+            quote! {
+                if c.get(#key).is_none() && c.get(#alias).is_some() { #alias } else { #key }
+            }
+        },
+    );
+    if let Some(form) = &fa.form {
+        return (
+            quote! {
+                c.insert(#key, #form::to_tag(&#access, names));
+            },
+            quote! {
+                let #name: #ty = #form::from_tag(
+                    c.get(#read_key).ok_or(#krate::codec::Error::Invalid(#missing))?,
+                    names,
+                )?;
+            },
+            None,
+        );
+    }
+    if let Some(registry) = &fa.registry {
+        return (
+            quote! {
+                #krate::value::put_registry(&mut c, #key, #registry, #access, names);
+            },
+            quote! {
+                let #name: #ty = #krate::value::get_registry(c, #read_key, #registry, #missing, names)?;
+            },
+            None,
+        );
+    }
+    (
+        quote! {
+            (&&#krate::value::Field::<#ty>::new()).put_field(
+                &mut c, #key, &#access, names,
+                |out: &mut ::std::vec::Vec<u8>| { #enc },
+            );
+        },
+        quote! {
+            let #name: #ty = (&&#krate::value::Field::<#ty>::new()).get_field(
+                c, #read_key, #missing, names,
+                |r: &mut #krate::codec::Reader<'_>| -> #krate::codec::Result<#ty> { Ok(#dec) },
+            )?;
+        },
+        Some(quote! {
+            if !(&&#krate::value::Field::<#ty>::new()).structured() {
+                v.push(#key);
+            }
+        }),
+    )
+}
+
+/// The `PacketFields` impl of a packet from its fields' parts ([`field_value`]).
+fn fields_impl(
+    krate: &TokenStream,
+    input: &DeriveInput,
+    value_puts: &[TokenStream],
+    value_gets: &[TokenStream],
+    value_wire: &[TokenStream],
+    construct: &TokenStream,
+) -> TokenStream {
+    let ident = &input.ident;
+    let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
+    // A newtype packet's value is its one field's compound itself.
+    let newtype = matches!(&input.data, Data::Struct(d) if matches!(&d.fields, Fields::Unnamed(f) if f.unnamed.len() == 1));
+    let (flatten, wrap) = if newtype {
+        (
+            quote!(let c = #krate::value::flatten_newtype(c);),
+            quote!(let c = &*#krate::value::wrap_newtype(c);),
+        )
+    } else {
+        (TokenStream::new(), TokenStream::new())
+    };
+    quote! {
+        #[allow(
+            unused_imports,
+            unused_variables,
+            clippy::needless_question_mark,
+            reason = "a packet without fields does not use its arguments; the wire closure \
+                      reuses the decoder's expression"
+        )]
+        impl #impl_generics #krate::value::PacketFields for #ident #ty_generics #where_clause {
+            fn to_value(&self, names: #krate::value::Names<'_>) -> #krate::value::Compound {
+                use #krate::value::{Structured as _, Wire as _};
+                let mut c = #krate::value::Compound::new();
+                #(#value_puts)*
+                #flatten
+                c
+            }
+
+            fn from_value(
+                c: &#krate::value::Compound,
+                names: #krate::value::Names<'_>,
+            ) -> #krate::codec::Result<Self> {
+                use #krate::value::{Structured as _, Wire as _};
+                #wrap
+                #(#value_gets)*
+                Ok(#construct)
+            }
+
+            fn wire_fields() -> ::std::vec::Vec<&'static str> {
+                use #krate::value::{Structured as _, Wire as _};
+                #[allow(unused_mut, reason = "a packet without wire fields adds none")]
+                let mut v = ::std::vec::Vec::new();
+                #(#value_wire)*
+                v
+            }
+        }
+    }
+}
+
 pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     let attr = parse_packet_attr(input)?;
     let ident = &input.ident;
@@ -146,6 +283,9 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     let mut encodes = Vec::new();
     let mut decodes = Vec::new();
     let mut names = Vec::new();
+    let mut value_puts = Vec::new();
+    let mut value_gets = Vec::new();
+    let mut value_wire = Vec::new();
     for (i, field) in data.fields.iter().enumerate() {
         let fa = parse_field_attr(field)?;
         let ty = &field.ty;
@@ -206,6 +346,10 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
                 }
             });
         }
+        let (put, get, wire) = field_value(&krate, ty, &name, &access, &fa, &enc, &dec);
+        value_puts.push(put);
+        value_gets.push(get);
+        value_wire.extend(wire);
         encodes.push(enc);
         decodes.push(quote! {
             let #name: #ty = #dec;
@@ -231,6 +375,15 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     let name_lit = &attr.name;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
 
+    let fields_impl = fields_impl(
+        &krate,
+        input,
+        &value_puts,
+        &value_gets,
+        &value_wire,
+        &construct,
+    );
+
     Ok(quote! {
         impl #impl_generics #krate::codec::Encode for #ident #ty_generics #where_clause {
             #[allow(unused_variables, reason = "a packet without fields does not use its arguments")]
@@ -246,6 +399,8 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
                 Ok(#construct)
             }
         }
+
+        #fields_impl
 
         impl #impl_generics #krate::Packet for #ident #ty_generics #where_clause {
             const ID: i32 = #krate::ids::#state_mod::#dir_mod::#const_name;

@@ -3,8 +3,8 @@
 //! profile).
 //!
 //! The server runs without network, its compute jobs inline, its chunks in memory and its
-//! chunk tickets blocking ([`hybrid_server::ServerBuilder::harness`]); every dimension is
-//! flat like the recorder's (`ParityServer` with `flatOthers`). A step is one iteration of the
+//! chunk tickets blocking ([`hybrid_server::ServerBuilder::harness`]); the generators
+//! match the recorder (`ParityServer`). A step is one iteration of the
 //! server's tick loop without its clock; players join through the server's join code on a
 //! connection nobody reads, and a `use_item` action is their `use_item` packet. Everything
 //! between the worlds (portals, ender pearls, `execute in`, `/tp`) is the server's own code.
@@ -17,6 +17,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use serde_json::json;
 use hybrid_base::random::LegacyRandom;
 use hybrid_base::{BlockPos, ChunkPos, Vec3};
 use hybrid_data::block::{BlockId, BlockState};
@@ -27,7 +28,6 @@ use hybrid_game::survival::Difficulty;
 use hybrid_server::{Server, ServerBuilder, WorldId};
 use hybrid_world::chunks::Visibility;
 use hybrid_world::entity::EntityId;
-use serde_json::json;
 
 use crate::game_world::{
     FLAT_SEA_LEVEL, entity_detail, inside, install, observe_ticks, parity_seeds, spawn_mob,
@@ -36,13 +36,14 @@ use crate::scenario::{EntitySpec, OVERWORLD, WorldSpec};
 use crate::trace::{EntityObs, TickObs};
 use crate::world::{Execution, ScenarioWorld, SectionRead};
 
+mod drops;
 mod folder;
 mod stores;
 #[cfg(test)]
 mod tests;
 
 use folder::{install_datapack, install_level, install_snapshot_data, server_dir};
-use stores::{MemoryStores, PackDimensions, ScenarioGenerators};
+use stores::{MemoryStores, PackDimensions, PendingNether, ScenarioGenerators};
 
 const NETHER: &str = "minecraft:the_nether";
 const END: &str = "minecraft:the_end";
@@ -100,6 +101,8 @@ pub struct ServerWorld {
     dir: PathBuf,
     /// The world block ops and observations work in.
     selected: WorldId,
+    /// A new Nether starts ticking its views on the first visit.
+    pending_nether: Option<PendingNether>,
     /// Scenario names by UUID: an entity that changes worlds is a new entity there.
     names: Vec<(u128, String)>,
     /// The packet queues of the scenario players.
@@ -212,21 +215,29 @@ impl ServerWorld {
             .vanilla_pack(hybrid_server::VanillaPack::Download)
             .network(false)
             .harness()
-            .parity_seeds(parity_seeds());
+            .parity_seeds(drops::collecting(spec, parity_seeds(&spec.spawn_seeds)));
         builder
             .scheduler(scheduler)
             .and_then(|b| b.chunk_storage(Box::new(MemoryStores::of(spec))))
             .map_err(|e| e.to_string())?;
         let overworld = spec.layers.clone();
+        let overworld_biome = spec.biome.clone();
         let (normal_end, normal_overworld) = (spec.normal_end, spec.snapshot.is_some());
+        let nether = spec
+            .snapshot_dimensions
+            .iter()
+            .find(|(key, _)| key == NETHER);
+        let normal_nether = nether.is_some();
         if normal_end || normal_overworld {
             // The built-in generators fill the slot; the scenario's serve the other dimensions.
             builder.wrap_chunk_generator(move |built_in| {
                 Box::new(ScenarioGenerators {
                     overworld,
+                    overworld_biome,
                     pack_dimensions,
                     built_in: Some(built_in),
                     normal_end,
+                    normal_nether,
                     normal_overworld,
                 })
             });
@@ -234,18 +245,21 @@ impl ServerWorld {
             builder
                 .chunk_generator(Box::new(ScenarioGenerators {
                     overworld,
+                    overworld_biome,
                     pack_dimensions,
                     built_in: None,
                     normal_end: false,
+                    normal_nether: false,
                     normal_overworld: false,
                 }))
                 .map_err(|e| e.to_string())?;
         }
         let mut server = builder.start().map_err(|e| e.to_string())?;
         // The recorder's flat world (`isFlatWorld`) and the sea levels of its generators: flat
-        // ones -63, the normal overworld of a snapshot 63, the normal End 0.
+        // ones -63, the normal overworld 63, the normal Nether 32, the normal End 0.
         server.set_generator_info(!normal_overworld, |dimension| match dimension {
             OVERWORLD if normal_overworld => 63,
+            NETHER if normal_nether => 32,
             END if normal_end => 0,
             _ => -63,
         });
@@ -264,6 +278,7 @@ impl ServerWorld {
             spec: spec.clone(),
             dir,
             selected,
+            pending_nether: None,
             names: Vec::new(),
             players: Vec::new(),
             selected_player: WorldId(0),
@@ -295,24 +310,7 @@ impl ServerWorld {
             Vec::new()
         };
         // The regions' chunks, forced like `/forceload`, until they tick with their entities.
-        let mut areas = vec![(world.selected, spec.forced.clone())];
-        for view in &spec.views {
-            areas.push((
-                world_id(&world.server, &view.dimension)?,
-                view.forced.clone(),
-            ));
-        }
-        for (id, chunks) in &areas {
-            let level = world.server.world(*id).level_mut();
-            for &pos in chunks {
-                let Level {
-                    chunks: runtime,
-                    forced,
-                    ..
-                } = level;
-                forced.set(runtime, pos, true);
-            }
-        }
+        let areas = world.force_regions(spec, nether.map(|(_, dir)| dir.as_path()))?;
         // Vanilla's tickets of the decoration expire with the settle's first purge.
         let level = world.server.world(overworld).level_mut();
         for ticket in predecorated {
@@ -347,6 +345,42 @@ impl ServerWorld {
         Ok(world)
     }
 
+    fn force_regions(
+        &mut self,
+        spec: &WorldSpec,
+        nether: Option<&std::path::Path>,
+    ) -> Result<Vec<(WorldId, Vec<ChunkPos>)>, String> {
+        let fresh_nether = stores::fresh_nether(nether)?;
+        let mut areas = vec![(self.selected, spec.forced.clone())];
+        for view in &spec.views {
+            let id = world_id(&self.server, &view.dimension)?;
+            if fresh_nether && view.dimension == NETHER {
+                let pending = self.pending_nether.get_or_insert_with(|| PendingNether {
+                    id,
+                    chunks: Vec::new(),
+                    tickets: Vec::new(),
+                });
+                pending.tickets.extend(crate::snapshot::predecorate(
+                    self.server.world(id).level_mut(),
+                    &view.forced,
+                )?);
+                pending.chunks.extend(&view.forced);
+            } else {
+                areas.push((id, view.forced.clone()));
+            }
+        }
+        for (id, chunks) in &areas {
+            Self::force_chunks(self.server.world(*id).level_mut(), chunks);
+        }
+        Ok(areas)
+    }
+
+    fn force_chunks(level: &mut Level, chunks: &[ChunkPos]) {
+        for &pos in chunks {
+            level.forced.set(&mut level.chunks, pos, true);
+        }
+    }
+
     /// Like the recorder after its settle: a snapshot's world without its entities drops what
     /// chunk generation spawned in it (a mineshaft's chest minecart), and the scenario's
     /// entities take the ids after the highest one left (`ScenarioEntities`, `continueIds`).
@@ -362,6 +396,7 @@ impl ServerWorld {
             level.tick_entity_manager();
         }
         let worlds: Vec<WorldId> = self.server.global().world.dimensions.worlds().collect();
+        drops::discard(&mut self.server, &worlds);
         let highest = worlds
             .iter()
             .filter_map(|&id| {
@@ -488,6 +523,16 @@ impl ServerWorld {
         let worlds: Vec<WorldId> = self.server.global().world.dimensions.worlds().collect();
         for id in worlds {
             let level = self.server.world(id).level_mut();
+            if let Some(pending) = &mut self.pending_nether
+                && pending.id == id
+                && !level.entities.no_players()
+            {
+                Self::force_chunks(level, &pending.chunks);
+                for ticket in pending.tickets.drain(..) {
+                    level.chunks.remove_ticket(ticket);
+                }
+                self.pending_nether = None;
+            }
             level.set_defer_ticking(ordered);
             for _ in 0..SETTLE_LIMIT {
                 level.tick_chunk_runtime();
@@ -627,7 +672,9 @@ impl ServerWorld {
                     fall_flying: false,
                 })
         });
+        let mut health_changed = false;
         if let Some(p) = overworld.entities.player_mut(id) {
+            spec.resume_dig(p);
             // A client player moves by its packets.
             p.survival.simulate_movement = !spec.client;
             // The recorder's player joins in the world's game mode (creative) and is then set
@@ -637,16 +684,7 @@ impl ServerWorld {
             hybrid_game::player::set_game_mode(p, mode, false, || {});
             p.previous_game_mode = (mode != hybrid_config::GameMode::Creative)
                 .then_some(hybrid_config::GameMode::Creative);
-            for (slot, item, count) in &spec.inventory {
-                let item = hybrid_data::item::ItemId::by_name(item)
-                    .ok_or_else(|| format!("unknown item {item}"))?;
-                if let Some(s) = p.inventory.get_mut(*slot) {
-                    *s = hybrid_game::item::ItemStack::new(item.0, *count);
-                }
-            }
-            if let Some(food) = spec.food {
-                p.survival.food.food_level = food;
-            }
+            health_changed = spec.set_start_state(p)?;
             if let Some(Some(mut body)) = body {
                 let (pos, y_rot, x_rot) = (body.pos, body.y_rot, body.x_rot);
                 p.connection
@@ -661,6 +699,9 @@ impl ServerWorld {
             if let Some(state) = spec.random_state {
                 p.survival.random = LegacyRandom::from_state(state);
             }
+        }
+        if health_changed && let Some(mut e) = overworld.entities.store.get_mut(id) {
+            e.mark_data_dirty();
         }
         // `getChunkSource().move(player)` after the recorder's `snapTo`: the view and the
         // tickets follow the player before the settle of the first tick.
@@ -1076,6 +1117,11 @@ impl ScenarioWorld for ServerWorld {
                 self.push(name, ServerboundPlay::ClientTickEnd(ClientTickEnd))?;
             }
         }
+        // The recorder settles the chunks of the new player positions before scheduled
+        // ticks. A snapshot can have overdue ticks in the strip that just started ticking.
+        if self.spec.snapshot.is_some() {
+            self.handle_pending_packets()?;
+        }
         Ok(())
     }
 
@@ -1237,29 +1283,28 @@ impl ScenarioWorld for ServerWorld {
                 sequence: 0,
             })
         };
-        let packet = match (&op.mode, target) {
-            (UseMode::Release, _) => action(DigAction::ReleaseUseItem),
-            (UseMode::Stab, _) => action(DigAction::Stab),
-            (UseMode::Attack(_), Some(entity_id)) => {
-                ServerboundPlay::Attack(hybrid_protocol::packets::play::serverbound::Attack {
-                    entity_id,
-                })
-            }
-            (UseMode::Use, Some(entity_id)) => {
-                ServerboundPlay::Interact(hybrid_protocol::packets::play::serverbound::Interact {
-                    entity_id,
+        let packet =
+            match (&op.mode, target) {
+                (UseMode::Release, _) => action(DigAction::ReleaseUseItem),
+                (UseMode::Stab, _) => action(DigAction::Stab),
+                (UseMode::Attack(_), Some(entity_id)) => ServerboundPlay::Attack(
+                    hybrid_protocol::packets::play::serverbound::Attack { entity_id },
+                ),
+                (UseMode::Use, Some(entity_id)) => ServerboundPlay::Interact(
+                    hybrid_protocol::packets::play::serverbound::Interact {
+                        entity_id,
+                        hand: Hand::MainHand,
+                        location: hybrid_protocol::types::LpVec3::default(),
+                        using_secondary_action: false,
+                    },
+                ),
+                _ => ServerboundPlay::UseItem(UseItem {
                     hand: Hand::MainHand,
-                    location: hybrid_protocol::types::LpVec3::default(),
-                    using_secondary_action: false,
-                })
-            }
-            _ => ServerboundPlay::UseItem(UseItem {
-                hand: Hand::MainHand,
-                sequence: 0,
-                y_rot: rot.y_rot,
-                x_rot: rot.x_rot,
-            }),
-        };
+                    sequence: 0,
+                    y_rot: rot.y_rot,
+                    x_rot: rot.x_rot,
+                }),
+            };
         self.send(&op.entity, packet)
     }
 

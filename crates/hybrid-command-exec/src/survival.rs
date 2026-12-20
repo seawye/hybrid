@@ -1,6 +1,7 @@
 //! The survival commands: `time` on the world clocks, `weather`, `gamerule` and `kill`.
 
 use hybrid_command::error::{Arg as ErrArg, CommandError};
+use hybrid_data::names;
 use hybrid_data::registry::qualify;
 use hybrid_game::survival::{
     MoveResult, RAIN_DELAY, RAIN_DURATION, Rule, RuleType, THUNDER_DURATION,
@@ -42,7 +43,7 @@ pub fn clock(
                     "argument.resource.not_found",
                     vec![
                         ErrArg::Str(id),
-                        ErrArg::Str("minecraft:world_clock".to_owned()),
+                        ErrArg::Str(names::registry::WORLD_CLOCK.to_owned()),
                     ],
                 )
             })
@@ -307,7 +308,7 @@ pub fn time_timeline(
                 "argument.resource.not_found",
                 vec![
                     ErrArg::Str(timeline),
-                    ErrArg::Str("minecraft:timeline".to_owned()),
+                    ErrArg::Str(names::registry::TIMELINE.to_owned()),
                 ],
             ));
         };
@@ -577,16 +578,18 @@ pub fn kill(source: &CommandSource, env: &mut Env<'_>, victims: &[Target]) -> i3
             }
         }
     }
-    let message = match victims {
-        [one] => Component::translatable_args(
-            "commands.kill.success.single",
-            vec![Arg::Component(Box::new(one.display(global)))],
-        ),
-        _ => Component::translatable_args(
-            "commands.kill.success.multiple",
-            vec![Arg::Int(i32::try_from(victims.len()).unwrap_or(i32::MAX))],
-        ),
-    };
-    source.send_success(global, message, true);
+    if !source.silent {
+        let message = match victims {
+            [one] => Component::translatable_args(
+                "commands.kill.success.single",
+                vec![Arg::Component(Box::new(one.display(global)))],
+            ),
+            _ => Component::translatable_args(
+                "commands.kill.success.multiple",
+                vec![Arg::Int(i32::try_from(victims.len()).unwrap_or(i32::MAX))],
+            ),
+        };
+        source.send_success(global, message, true);
+    }
     i32::try_from(victims.len()).unwrap_or(i32::MAX)
 }

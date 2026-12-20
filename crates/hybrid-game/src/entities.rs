@@ -16,7 +16,9 @@ use crate::state::MobData;
 use crate::state::PlayerData;
 
 mod access;
+#[macro_use]
 mod kinds;
+pub(crate) mod cut;
 mod membership;
 
 pub use access::{Riding, SplitWorld};
@@ -55,7 +57,7 @@ impl FallingBlockData {
             water_touched: false,
             stuck: hybrid_base::Vec3::ZERO,
             seed,
-            block_data: None,
+            block_data: crate::state::cut::Tracked::new(None),
         }
     }
 }
@@ -82,6 +84,27 @@ impl Entities {
     /// The UUIDs of the entities destroyed since the last call.
     pub fn take_destroyed(&mut self) -> Vec<u128> {
         std::mem::take(&mut self.destroyed)
+    }
+
+    /// Hands the network ids of the entities gone since the last call to `gone` (also when
+    /// there are none) and forgets them.
+    pub fn drain_gone_network_ids(&mut self, gone: impl FnOnce(&[i32])) {
+        gone(&self.gone_network_ids);
+        self.gone_network_ids.clear();
+    }
+
+    /// Notes the network ids of `id` (and an ender dragon's parts) for
+    /// [`Entities::drain_gone_network_ids`].
+    fn note_gone(&mut self, id: EntityId) {
+        let Some(e) = self.store.get(id) else {
+            return;
+        };
+        let (network_id, kind) = (e.network_id().0, e.kind());
+        self.gone_network_ids.push(network_id);
+        if kind == ids::ENDER_DRAGON {
+            self.gone_network_ids
+                .extend((1..=8).map(|i| network_id.wrapping_add(i)));
+        }
     }
 
     /// Installs the plugin hooks of the world ([`crate::state::Level::set_hooks`]).
@@ -135,6 +158,7 @@ impl Entities {
         placer: u128,
     ) -> bool {
         if self.has_hooks() {
+            self.record_spawn(id, reason);
             let mut data = self.take_spawn_data(id);
             let world = crate::hooks::HookWorld {
                 level,
@@ -679,7 +703,11 @@ impl Entities {
     /// The plugins' persistent data of a live entity, for changing (created empty).
     #[inline]
     pub fn persistent_data_mut(&mut self, id: EntityId) -> Option<&mut hybrid_nbt::Compound> {
-        Some(self.kinds_of_mut(id)?.persistent.entry(id).or_default())
+        Some(
+            self.kinds_of_mut(id)?
+                .persistent
+                .get_or_insert_with(id, Default::default),
+        )
     }
 
     /// `Entity.customData` of an entity (NBT `data`), if it has any.
@@ -764,7 +792,7 @@ impl Entities {
         let Some(kinds) = self.kinds_of_mut(id) else {
             return false;
         };
-        let tags = kinds.tags.entry(id).or_default();
+        let tags = kinds.tags.get_or_insert_with(id, Vec::new);
         if tags.len() >= 1024 || tags.iter().any(|t| t == tag) {
             return false;
         }
@@ -900,6 +928,7 @@ impl Entities {
     }
 
     fn record_removal(&mut self, id: EntityId, cause: u32) {
+        self.note_gone(id);
         if let Some(e) = self.store.get(id)
             && e.kind() != ids::PLAYER
         {
@@ -978,6 +1007,7 @@ impl Entities {
     /// [`Entities::despawn`] of an entity that lives on elsewhere (unloaded into its chunk,
     /// moved to another world): it keeps its scores.
     pub fn despawn_kept(&mut self, id: EntityId) -> Option<Removed> {
+        self.note_gone(id);
         crate::gameplay_actions::removed_from_world(
             self,
             id,
@@ -1035,6 +1065,8 @@ impl Entities {
             return None;
         }
         let uuid = entity.uuid();
+        // A quick return can resolve the old hook's owner by UUID before its next tick.
+        crate::fishing::drop_player_bobber(self, id);
         self.unlink(id);
         let removed = self.store.despawn(id)?;
         self.leaving(id, true);
@@ -1049,10 +1081,11 @@ impl Entities {
         self.departed
             .retain(|_, &mut (_, left)| now.wrapping_sub(left) < DEPARTED_TICKS);
         self.departed.insert(id, (uuid, now));
-        let (data, moved) = self.kinds.players.swap_remove(removed.kind_row)?;
+        let (mut data, moved) = self.kinds.players.swap_remove(removed.kind_row)?;
         if let Some(moved) = moved {
             self.store.set_kind_row(moved, removed.kind_row);
         }
+        crate::survival::player::left_world(&mut data.survival, &self.store);
         Some((removed, data))
     }
 
@@ -1072,6 +1105,7 @@ impl Entities {
         let passengers: Vec<EntityId> = self.passengers_of(id).to_vec();
         for p in passengers {
             self.remove_passenger(p);
+            crate::riding::passenger_removed(self, p);
         }
         self.remove_leash(id);
     }
@@ -1164,6 +1198,178 @@ pub use crate::state::entities::{
 mod tests {
     use super::*;
     use hybrid_world::entity::NetworkId;
+
+    #[test]
+    fn player_transfer_discards_only_own_hook() {
+        use crate::mob::{MissileData, MissileKind};
+
+        let mut ents = Entities::new();
+        let mut player = |n| {
+            ents.spawn_player_as(
+                NetworkId(n),
+                u128::try_from(n).expect("positive id"),
+                Vec3::ZERO,
+                Rotation::default(),
+                PlayerData::placeholder(),
+            )
+        };
+        let owner = player(1);
+        let traveller = player(2);
+        let mut data = MissileData::new(MissileKind::FishingBobber);
+        data.owner = Some(owner);
+        data.owner_uuid = Some(1);
+        data.bobber = Some(Box::default());
+        let hook = ents.spawn_missile(
+            NewEntity::new(data.kind.type_id(), NetworkId(3), 3, Vec3::ZERO),
+            data,
+        );
+        for id in [owner, traveller] {
+            ents.player_mut(id).expect("player").survival.fishing = Some(hook);
+        }
+        let (_, moved) = ents.despawn_player(traveller).expect("traveller");
+        assert!(moved.survival.fishing.is_none());
+        assert!(!ents.missile(hook).expect("foreign hook").removed);
+        let (_, moved) = ents.despawn_player(owner).expect("owner");
+        assert!(moved.survival.fishing.is_none());
+        assert!(ents.missile(hook).expect("own hook").removed);
+    }
+
+    /// Entities that leave for good hand their network ids on (plugins' views of them go); a
+    /// player moving to another world keeps its id and its views.
+    #[test]
+    fn gone_entities_name_their_network_ids() {
+        use crate::mob::{MissileData, MissileKind};
+
+        let mut ents = Entities::new();
+        let mut player = |n| {
+            ents.spawn_player_as(
+                NetworkId(n),
+                u128::try_from(n).expect("positive id"),
+                Vec3::ZERO,
+                Rotation::default(),
+                PlayerData::placeholder(),
+            )
+        };
+        let (traveller, quitter) = (player(1), player(2));
+        let mut missile = |n| {
+            let data = MissileData::new(MissileKind::Snowball);
+            let new = NewEntity::new(
+                data.kind.type_id(),
+                NetworkId(n),
+                u128::try_from(n).expect("positive id"),
+                Vec3::ZERO,
+            );
+            ents.spawn_missile(new, data)
+        };
+        let (killed, unloaded) = (missile(3), missile(4));
+        assert!(ents.despawn_player(traveller).is_some());
+        assert!(ents.despawn(killed).is_some());
+        assert!(ents.despawn_kept(unloaded).is_some());
+        assert!(ents.despawn(quitter).is_some());
+        let mut seen = Vec::new();
+        ents.drain_gone_network_ids(|gone| seen.extend_from_slice(gone));
+        assert_eq!(seen, vec![3, 4, 2]);
+        ents.drain_gone_network_ids(|gone| assert_eq!(gone, &[] as &[i32]));
+    }
+
+    #[test]
+    fn kill_credit_follows_the_attacker_not_its_id_into_another_world() {
+        use crate::survival::player::{forget_last_hurt_by_mob, kill_credit};
+
+        let spawn = |ents: &mut Entities, uuid: u128| {
+            let n = i32::try_from(uuid).expect("small uuid");
+            ents.spawn_player_as(
+                NetworkId(n),
+                uuid,
+                Vec3::ZERO,
+                Rotation::default(),
+                PlayerData::placeholder(),
+            )
+        };
+        let (mut from, mut to) = (Entities::new(), Entities::new());
+        let attacker = spawn(&mut from, 1);
+        let traveller = spawn(&mut from, 2);
+        let uninvolved = spawn(&mut to, 3);
+        assert_eq!(attacker, uninvolved, "worlds hand out the same ids");
+        let s = &mut from.player_mut(traveller).expect("traveller").survival;
+        s.last_hurt_by_mob = Some((Some(attacker), 0));
+        s.last_hurt_by_player = Some((Some(attacker), 100));
+        s.last_hurt_by_player_uuid = 0;
+        let (_, data) = from.despawn_player(traveller).expect("traveller");
+        let arrived = to.spawn_player_as(NetworkId(2), 2, Vec3::ZERO, Rotation::default(), data);
+        forget_last_hurt_by_mob(&mut to, arrived, true);
+        let s = &to.player(arrived).expect("arrived").survival;
+        assert_eq!(kill_credit(s), None);
+        assert_eq!(
+            (s.last_hurt_by_player_uuid, s.last_hurt_by_mob_uuid),
+            (1, 1)
+        );
+        let followed = spawn(&mut to, 1);
+        forget_last_hurt_by_mob(&mut to, arrived, true);
+        let s = &to.player(arrived).expect("arrived").survival;
+        assert_eq!(kill_credit(s), Some(followed));
+    }
+
+    /// An attacker that stays in the world the player left keeps the kill credit there, as
+    /// long as it is the same player (not after it respawned or left the server).
+    #[test]
+    fn kill_credit_stays_with_the_attacker_left_behind() {
+        use crate::state::presence::{Elsewhere, PlayersElsewhere, RemotePlayer, life};
+        use crate::survival::player::{KillCredit, forget_last_hurt_by_mob, kill_credit_at};
+        use std::sync::{Arc, Mutex};
+
+        struct Away(Mutex<Option<RemotePlayer>>);
+        impl PlayersElsewhere for Away {
+            fn find(&self, uuid: u128) -> Option<RemotePlayer> {
+                (uuid == 1).then(|| *self.0.lock().expect("away")).flatten()
+            }
+        }
+        let away = |lives| RemotePlayer {
+            eye: Vec3::ZERO,
+            pos: Vec3::ZERO,
+            rot: (0.0, 0.0),
+            alive: true,
+            spectator: false,
+            world: 0,
+            velocity: Vec3::ZERO,
+            fall_flying: false,
+            rocket_hand: Vec3::ZERO,
+            network_id: 1,
+            lives,
+        };
+        let (mut from, mut to) = (Entities::new(), Entities::new());
+        let new = |ents: &mut Entities, n: i32, uuid| {
+            let data = PlayerData::placeholder();
+            ents.spawn_player_as(NetworkId(n), uuid, Vec3::ZERO, Rotation::default(), data)
+        };
+        let attacker = new(&mut from, 1, 1);
+        let traveller = new(&mut from, 2, 2);
+        let s = &mut from.player_mut(traveller).expect("traveller").survival;
+        s.last_hurt_by_mob = Some((Some(attacker), 0));
+        s.last_hurt_by_player = Some((Some(attacker), 100));
+        (s.last_hurt_by_mob_uuid, s.last_hurt_by_player_uuid) = (1, 1);
+        s.last_hurt_by_lives = (life(1, 0), life(1, 0));
+        s.last_hurt_by_names.1 = Some(hybrid_protocol::text::Component::text("Attacker"));
+        let (_, data) = from.despawn_player(traveller).expect("traveller");
+        let remote = Arc::new(Away(Mutex::new(Some(away(0)))));
+        to.elsewhere = Elsewhere(Some(remote.clone()));
+        let arrived = to.spawn_player_as(NetworkId(2), 2, Vec3::ZERO, Rotation::default(), data);
+        let credit = |to: &mut Entities| {
+            forget_last_hurt_by_mob(to, arrived, true);
+            let s = &to.player(arrived).expect("arrived").survival;
+            (
+                kill_credit_at(s),
+                crate::survival::kill_credit_name(s).is_some(),
+            )
+        };
+        assert_eq!(credit(&mut to), (Some(KillCredit::Elsewhere(1, 0)), true));
+        // Respawned: another player object with the same UUID.
+        *remote.0.lock().expect("away") = Some(away(1));
+        assert_eq!(credit(&mut to), (None, false));
+        // Left the server.
+        *remote.0.lock().expect("away") = None;
+        assert_eq!(credit(&mut to), (None, false));
+    }
 
     #[test]
     fn players_ride_in_front() {

@@ -4,6 +4,7 @@
 //! (`removeEntitiesOnShoulder`, `respawnEntityOnShoulder`).
 
 use crate::actions::{Game, MobCompanion};
+use hybrid_data::names;
 
 use hybrid_base::Vec3;
 use hybrid_base::random::RandomSource;
@@ -76,7 +77,7 @@ impl Shoulders {
 /// `extractParrotVariant`: the variant of a parrot's NBT (`Variant`, clamped to 0–4).
 fn parrot_variant(tag: &Compound) -> Option<i32> {
     match tag.get("id") {
-        Some(Tag::String(id)) if id == "minecraft:parrot" || id == "parrot" => {}
+        Some(Tag::String(id)) if id == names::entity_type::PARROT || id == "parrot" => {}
         _ => return None,
     }
     let v = tag.get("Variant").and_then(Tag::as_i64).unwrap_or(0);

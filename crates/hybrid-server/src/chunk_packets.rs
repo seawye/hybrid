@@ -166,7 +166,11 @@ impl ChunkPackets {
     }
 
     /// Applies the world's `anticheat.anti-xray` rules; changed rules drop every packet.
-    pub(crate) fn set_anti_xray(&mut self, rules: &hybrid_config::AntiXrayRules, dimension: &str) {
+    pub(crate) fn set_anti_xray(
+        &mut self,
+        rules: &hybrid_config::AntiXrayRules,
+        dimension: &str,
+    ) {
         let same = match &self.anti_xray {
             Some(current) => current.built_from(rules),
             None => rules.engine_mode == hybrid_config::AntiXrayMode::Disabled,

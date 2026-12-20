@@ -589,6 +589,19 @@ pub(super) fn distance_sqr(t: &Tick<'_, '_>, other: Vec3) -> f64 {
 
 /// `LivingEntity.canAttack(target)` and the combat part of `TargetingConditions.test`.
 pub(crate) fn can_attack(t: &Tick<'_, '_>, target: EntityId) -> bool {
+    can_attack_with_players(t, target, None)
+}
+
+pub(super) fn player_targetable(p: &crate::state::PlayerData) -> bool {
+    !p.survival.is_dead_or_dying() && !p.unseen_or_creative()
+}
+
+/// Only path recomputation can fall back to the packet phase's player state.
+pub(super) fn can_attack_with_players(
+    t: &Tick<'_, '_>,
+    target: EntityId,
+    lent_exclusions: Option<&hybrid_base::hash::FxHashSet<EntityId>>,
+) -> bool {
     // `canBeSeenAsEnemy`: invulnerable entities are no targets.
     if target == t.id || crate::mob::entity_nbt::is_invulnerable(t.ents, target) {
         return false;
@@ -608,13 +621,8 @@ pub(crate) fn can_attack(t: &Tick<'_, '_>, target: EntityId) -> bool {
         return false;
     }
     // `IronGolem.canAttack`: no creepers, no players when it was built by one.
-    if me.kind == Kind::IronGolem {
-        if t.ents.mob(target).is_some_and(|o| o.kind == Kind::Creeper) {
-            return false;
-        }
-        if t.ents.player(target).is_some() && crate::mob::fam::wildlife::st(me).player_created {
-            return false;
-        }
+    if me.kind == Kind::IronGolem && t.ents.mob(target).is_some_and(|o| o.kind == Kind::Creeper) {
+        return false;
     }
     // `AbstractIllager.canAttack`: never a baby villager.
     if matches!(
@@ -631,11 +639,15 @@ pub(crate) fn can_attack(t: &Tick<'_, '_>, target: EntityId) -> bool {
     if t.ents.mob(target).is_some_and(|o| o.kind == Kind::Ghast) {
         return false;
     }
-    if let Some(p) = t.ents.player(target) {
-        if t.env.difficulty == Difficulty::Peaceful {
-            return false;
-        }
-        return !p.survival.is_dead_or_dying() && !p.unseen_or_creative();
+    let player = t.ents.player(target).map(player_targetable).or_else(|| {
+        let excluded = lent_exclusions?;
+        t.ents.player_row(target)?;
+        Some(!excluded.contains(&target))
+    });
+    if let Some(targetable) = player {
+        return targetable
+            && t.env.difficulty != Difficulty::Peaceful
+            && !(me.kind == Kind::IronGolem && crate::mob::fam::wildlife::st(me).player_created);
     }
     t.ents
         .mob(target)

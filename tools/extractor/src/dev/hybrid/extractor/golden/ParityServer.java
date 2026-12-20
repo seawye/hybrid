@@ -1,4 +1,4 @@
-// Copyright Hybrid Contributors. Licensed under the Apache License, Version 2.0.
+// Copyright Hannes Thöne. Licensed under the Apache License, Version 2.0.
 package dev.hybrid.extractor.golden;
 
 import java.io.IOException;
@@ -240,19 +240,18 @@ public final class ParityServer extends MinecraftServer {
       boolean normalEnd,
       List<String> features)
       throws Exception {
-    return start(dir, seed, layers, biome, flatOthers, datapack, normalEnd, features, false);
+    return start(dir, seed, layers, biome, flatOthers, datapack, !flatOthers || normalEnd, features, false);
   }
 
   /**
-   * Like {@link #start(Path, long, List, String, boolean, Path, boolean, List)}; with {@code
-   * hardcore} the new world is a hardcore world.
+   * Select the Nether and End generators independently for recorded dimensions.
    */
   public static ParityServer start(
       Path dir,
       long seed,
       List<Layer> layers,
       String biome,
-      boolean flatOthers,
+      boolean flatNether,
       Path datapack,
       boolean normalEnd,
       List<String> features,
@@ -280,7 +279,7 @@ public final class ParityServer extends MinecraftServer {
     PackRepository packs = ServerPacksSource.createPackRepository(access);
     packs.reload();
     WorldStem stem =
-        loadStem(packs, seed, layers, biome, flatOthers, normalEnd, features, hardcore);
+        loadStem(packs, seed, layers, biome, flatNether, normalEnd, features, hardcore);
     // Vanilla's shared default stacks belong to this server's item components now.
     StaticGuard.bind();
     // Lazily filled JVM wide caches start empty, as in a fresh Vanilla JVM.
@@ -311,7 +310,7 @@ public final class ParityServer extends MinecraftServer {
       long seed,
       List<Layer> layers,
       String biome,
-      boolean flatOthers,
+      boolean flatNether,
       boolean normalEnd,
       List<String> features,
       boolean hardcore)
@@ -367,15 +366,17 @@ public final class ParityServer extends MinecraftServer {
                               ? normal
                               : normal.replaceOverworldGenerator(
                                   lookup, new FlatLevelSource(flat(lookup, layers, biome)));
-                      if (flatOthers) {
+                      if (flatNether || !normalEnd) {
                         java.util.Map<ResourceKey<LevelStem>, LevelStem> stems =
                             new java.util.LinkedHashMap<>(dimensions.dimensions());
-                        stems.put(
-                            LevelStem.NETHER,
-                            new LevelStem(
-                                stems.get(LevelStem.NETHER).type(),
-                                new FlatLevelSource(
-                                    flat(lookup, NETHER_LAYERS, "minecraft:nether_wastes"))));
+                        if (flatNether) {
+                          stems.put(
+                              LevelStem.NETHER,
+                              new LevelStem(
+                                  stems.get(LevelStem.NETHER).type(),
+                                  new FlatLevelSource(
+                                      flat(lookup, NETHER_LAYERS, "minecraft:nether_wastes"))));
+                        }
                         if (!normalEnd) {
                           stems.put(
                               LevelStem.END,

@@ -149,8 +149,9 @@ impl DecorationActions for Game {
     fn decoration_load(
         seeds: &Seeds,
         tag: &Compound,
+        seed: Option<i64>,
     ) -> Option<(EntityTypeId, LoadedEntity, Decor, EntityFlags)> {
-        crate::decoration::load(seeds, tag)
+        crate::decoration::load(seeds, tag, seed)
     }
     #[inline(always)]
     fn decoration_save(ents: &Entities, id: EntityId) -> Option<Compound> {

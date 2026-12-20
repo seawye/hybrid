@@ -9,6 +9,7 @@
 
 use hybrid_base::{Aabb, BlockPos, Direction, Vec3};
 use hybrid_data::block::property::{CHARGES, LIT, OPEN};
+use hybrid_data::names;
 
 use hybrid_data::block::{BlockId, BlockKind, BlockState, ids};
 
@@ -59,9 +60,12 @@ fn in_tag(
 }
 
 /// `DismountHelper.nonClimbableShape`'s top: none for climbable blocks and open trapdoors.
-fn non_climbable_top(data: Option<&hybrid_gamedata::GameData>, state: BlockState) -> Option<f64> {
+fn non_climbable_top(
+    data: Option<&hybrid_gamedata::GameData>,
+    state: BlockState,
+) -> Option<f64> {
     let climbable = in_tag(data, state, hybrid_data::tags::block::CLIMBABLE, |n| {
-        n.ends_with("ladder") || n.ends_with("vines") || n == "minecraft:scaffolding"
+        n.ends_with("ladder") || n.ends_with("vines") || n == names::block::SCAFFOLDING
     });
     let open_trapdoor = state.block().info().kind == BlockKind::TrapDoorBlock && state.flag(OPEN);
     if climbable || open_trapdoor {
@@ -126,7 +130,7 @@ pub fn safe_dismount(
                 level.game_data(),
                 s,
                 hybrid_data::tags::block::INVALID_SPAWN_INSIDE,
-                |n| n == "minecraft:end_portal" || n == "minecraft:end_gateway",
+                |n| n == names::block::END_PORTAL || n == names::block::END_GATEWAY,
             )
         };
         if invalid(state) || invalid(level.block(pos.offset(0, 1, 0))) {

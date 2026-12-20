@@ -1,7 +1,8 @@
-abi 1.12
+abi 1.13
 const set_mode::UPDATE: u32 = 0
 const set_mode::NO_PHYSICS: u32 = 1
 const set_mode::SKIP_BLOCK_ENTITY_DROPS: u32 = 256
+const set_mode::LOAD_EDGE_CHUNKS: u32 = 512
 const block_limits::MAX_BOX_VOLUME: u32 = 16777216
 const block_prop::TEMPERATURE: u32 = 1
 const block_prop::SIGN_EDITOR: u32 = 2

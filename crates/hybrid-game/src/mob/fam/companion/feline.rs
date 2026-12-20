@@ -5,6 +5,7 @@ use hybrid_base::random::{LegacyRandom, RandomSource};
 use hybrid_base::{BlockPos, Direction, Vec3};
 use hybrid_data::block::property::{FACING, LIT, PART};
 use hybrid_data::block::values::BedPart;
+use hybrid_data::names;
 use hybrid_nbt::Compound;
 use hybrid_world::entity::{EntityFlags, EntityId, Pose};
 
@@ -304,7 +305,7 @@ pub fn cat_sound(
     let k = KEYS.iter().position(|x| *x == which).unwrap_or(0);
     table
         .get(set * KEYS.len() + k)
-        .map_or("minecraft:entity.cat.ambient", String::as_str)
+        .map_or(names::sound_event::ENTITY_CAT_AMBIENT, String::as_str)
 }
 
 /// `Cat.getAmbientSound`.
@@ -520,7 +521,7 @@ pub fn cat_encode(w: &mut DataWriter<'_>, m: &MobData) {
 
 /// `Cat.addAdditionalSaveData`.
 pub fn cat_save(m: &MobData, out: &mut Compound) {
-    let v = variants::entry_name("minecraft:cat_variant", m.variant, || {
+    let v = variants::entry_name(names::registry::CAT_VARIANT, m.variant, || {
         let v = CAT_VARIANTS
             .get(usize::try_from(m.variant).unwrap_or(1))
             .copied()
@@ -529,7 +530,7 @@ pub fn cat_save(m: &MobData, out: &mut Compound) {
     });
     out.insert("variant", v);
     let sound = st(m).sound_variant;
-    let sv = variants::entry_name("minecraft:cat_sound_variant", i32::from(sound), || {
+    let sv = variants::entry_name(names::registry::CAT_SOUND_VARIANT, i32::from(sound), || {
         let sv = CAT_SOUNDS
             .get(usize::from(sound))
             .copied()
@@ -543,14 +544,14 @@ pub fn cat_save(m: &MobData, out: &mut Compound) {
 /// `Cat.readAdditionalSaveData`.
 pub fn cat_load(m: &mut MobData, tag: &Compound) {
     if let Some(v) = super::string(tag, "variant")
-        && let Some(i) = variants::entry_id("minecraft:cat_variant", v, |v| {
+        && let Some(i) = variants::entry_id(names::registry::CAT_VARIANT, v, |v| {
             CAT_VARIANTS.iter().position(|n| *n == v)
         })
     {
         m.variant = i32::try_from(i).unwrap_or(CAT_DEFAULT);
     }
     if let Some(v) = super::string(tag, "sound_variant")
-        && let Some(i) = variants::entry_id("minecraft:cat_sound_variant", v, |v| {
+        && let Some(i) = variants::entry_id(names::registry::CAT_SOUND_VARIANT, v, |v| {
             CAT_SOUNDS.iter().position(|n| *n == v)
         })
     {
@@ -588,11 +589,11 @@ fn sit_target(t: &Tick<'_, '_>, pos: BlockPos) -> bool {
     }
     match state.block().name() {
         // `ChestBlockEntity.getOpenCount(level, pos) < 1`.
-        "minecraft:chest" => !matches!(
+        names::block_entity_type::CHEST => !matches!(
             t.level.block_entity(pos),
             Some(crate::level::block_entity::BlockEntity::Container(c)) if c.openers >= 1
         ),
-        "minecraft:furnace" => state.get(LIT) == Some(true),
+        names::block::FURNACE => state.get(LIT) == Some(true),
         _ if tags::BEDS.has(t.level.game_data(), state) => state.get(PART) != Some(BedPart::Head),
         _ => true,
     }
@@ -803,7 +804,8 @@ fn give_morning_gift(t: &mut Tick<'_, '_>) {
         f64::from(at.z) + f64::from(hybrid_base::math::cos(f64::from(body))),
     );
     let dropper = Some((t.core().uuid(), t.core().kind()));
-    for stack in crate::mob::fam::brainy::gift_loot(t, "minecraft:gameplay/cat_morning_gift") {
+    for stack in crate::mob::fam::brainy::gift_loot(t, names::loot_table::GAMEPLAY_CAT_MORNING_GIFT)
+    {
         let (uuid, y_rot, velocity, random) = crate::seeds::new_item_entity(&t.level.seeds);
         t.env.out.push(crate::output::Effect::DropItem {
             dropper,

@@ -97,6 +97,7 @@ mod contact_inside;
 mod edge;
 mod entity_data;
 mod entity_nbt;
+pub mod entity_view;
 mod integration;
 mod level_view;
 mod nearby;

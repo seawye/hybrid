@@ -7,6 +7,7 @@ mod common;
 use hybrid_base::jcast;
 use std::collections::HashMap;
 
+use serde_json::json;
 use hybrid_base::ChunkPos;
 use hybrid_chunk::slots::{
     FeatureSteps, StructureDecision, StructureHook, StructurePart, StructureTransform,
@@ -15,7 +16,6 @@ use hybrid_worldgen::{
     DimensionSpec, NeighbourBiomes, NeighbourStarts, ProtoChunk, ReferencedStarts,
     TerrainGenerator, TerrainJob,
 };
-use serde_json::json;
 
 fn generator(dimension: &str, seed: i64) -> TerrainGenerator {
     let (biome_source, min_y, height) = match dimension {

@@ -1,12 +1,13 @@
 //! Evaluation of tables, pools, entries and conditions.
 
 use super::{
-    Candidate, Cond, EntityTarget, Entry, EntryKind, Eval, FloatRange, Func, IntRange,
-    ItemPredicate, ItemSet, Leaf, MAX_DEPTH, Pool, Table, TableRef, all_component_types,
+    CONTENTS_OVERFLOW, Candidate, Cond, EntityTarget, Entry, EntryKind, Eval, FloatRange, Func,
+    IntRange, ItemPredicate, ItemSet, Leaf, MAX_DEPTH, Pool, Table, TableRef, all_component_types,
     any_enchantment, block_matches, entry_weight,
 };
 use hybrid_base::Vec3;
 use hybrid_data::item::ITEMS;
+use hybrid_data::names;
 use hybrid_protocol::item::ItemStack;
 
 impl<'t> Eval<'t, '_> {
@@ -197,6 +198,17 @@ impl<'t> Eval<'t, '_> {
         }
     }
 
+    /// After a failed evaluation: drops what it put out since `mark` and gives the error
+    /// ([`CONTENTS_OVERFLOW`]), where Vanilla's evaluation throws.
+    pub(super) fn drop_failed(&mut self, mark: usize) -> Result<(), String> {
+        if !self.failed {
+            return Ok(());
+        }
+        log::warn!("loot: {CONTENTS_OVERFLOW}; the evaluation drops nothing");
+        self.out.truncate(mark);
+        Err(CONTENTS_OVERFLOW.to_owned())
+    }
+
     /// `LootPoolEntry.createItemStack`.
     pub(super) fn create(
         &mut self,
@@ -261,6 +273,9 @@ impl<'t> Eval<'t, '_> {
             if let Some(&f) = self.post.get(i) {
                 self.apply(game_data, f, &mut stack);
             }
+        }
+        if self.failed {
+            return;
         }
         if stack.is_empty() {
             if self.keep_empty {
@@ -603,7 +618,7 @@ impl<'t> Eval<'t, '_> {
                 let stored = hybrid_item::item::stored_enchantments(stack);
                 p.stored_enchantments.iter().all(|e| match &e.enchantments {
                     Some(ids) => ids.iter().any(|id| {
-                        let ids = (self.ctx.holder_set)("minecraft:enchantment", id);
+                        let ids = (self.ctx.holder_set)(names::registry::ENCHANTMENT, id);
                         stored
                             .iter()
                             .any(|(s, level)| ids.contains(s) && e.levels.matches(*level))
@@ -615,7 +630,7 @@ impl<'t> Eval<'t, '_> {
 
     /// The level of the enchantment `name` in the stack's `enchantments`.
     pub(super) fn stack_enchantment_level(&self, stack: &ItemStack, name: &str) -> i32 {
-        let ids = (self.ctx.holder_set)("minecraft:enchantment", name);
+        let ids = (self.ctx.holder_set)(names::registry::ENCHANTMENT, name);
         hybrid_item::item::enchantments(stack)
             .into_iter()
             .find(|(e, _)| ids.contains(e))
@@ -627,7 +642,7 @@ impl<'t> Eval<'t, '_> {
         match options {
             Some(entries) => entries
                 .iter()
-                .flat_map(|e| (self.ctx.holder_set)("minecraft:enchantment", e))
+                .flat_map(|e| (self.ctx.holder_set)(names::registry::ENCHANTMENT, e))
                 .collect(),
             None => self.ctx.enchanting.map_or_else(Vec::new, |e| {
                 (0..e.list.len())

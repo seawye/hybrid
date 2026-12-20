@@ -1,0 +1,102 @@
+{
+  "description": "A skeleton arrow bounces off the player and then the nearby skeleton in the same step (seed 28252).",
+  "tier": "fast",
+  "time": 6000,
+  "difficulty": "normal",
+  "region": [
+    [
+      0,
+      -62,
+      0
+    ],
+    [
+      15,
+      -36,
+      15
+    ]
+  ],
+  "ticks": 27,
+  "setup": [
+    {
+      "op": "place",
+      "pos": [
+        4,
+        -61,
+        11
+      ],
+      "block": "minecraft:water"
+    }
+  ],
+  "entities": [
+    {
+      "name": "p",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        1.5,
+        -60.0,
+        8.5
+      ],
+      "rot": [
+        225.0,
+        0.0
+      ],
+      "inventory": [
+        [
+          0,
+          "minecraft:bone_meal",
+          8
+        ],
+        [
+          20,
+          "minecraft:bucket",
+          1
+        ],
+        [
+          33,
+          "minecraft:torch",
+          16
+        ]
+      ],
+      "food": 8
+    },
+    {
+      "name": "m0",
+      "type": "minecraft:skeleton",
+      "pos": [
+        2.5,
+        -60,
+        7.5
+      ],
+      "rot": [
+        180.0,
+        0.0
+      ],
+      "seed": 962915
+    },
+    {
+      "name": "m1",
+      "type": "minecraft:skeleton",
+      "pos": [
+        5.5,
+        -60,
+        12.5
+      ],
+      "rot": [
+        0.0,
+        0.0
+      ],
+      "seed": 399067
+    }
+  ],
+  "actions": [
+    {
+      "tick": 23,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos_rot",
+      "data": "40015cf5fbede17bc04e000000000000401f0ef5a5e0198042b400000000000001",
+      "what": "MovePlayerPosRot { x: 2.170391052434011, y: -60.0, z: 7.764608947565989, y_rot: 90.0, x_rot: 0.0, flags: MoveFlags { on_ground: true, horizontal_collision: false } }"
+    }
+  ]
+}

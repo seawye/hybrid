@@ -1,0 +1,88 @@
+{
+  "description": "Random parity scenario (#132), seed 31091, shrunk: m0 (minecraft:skeleton): pos.",
+  "tier": "fast",
+  "time": 1000,
+  "difficulty": "normal",
+  "region": [
+    [
+      0,
+      -62,
+      0
+    ],
+    [
+      15,
+      -36,
+      15
+    ]
+  ],
+  "ticks": 31,
+  "setup": [
+    {
+      "op": "set",
+      "pos": [
+        8,
+        -59,
+        12
+      ],
+      "block": "minecraft:blue_ice"
+    }
+  ],
+  "entities": [
+    {
+      "name": "p",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        9.5,
+        -57.0,
+        12.5
+      ],
+      "rot": [
+        225.0,
+        0.0
+      ],
+      "inventory": [
+        [
+          0,
+          "minecraft:water_bucket",
+          1
+        ],
+        [
+          1,
+          "minecraft:oak_log",
+          8
+        ],
+        [
+          32,
+          "minecraft:wooden_pickaxe",
+          1
+        ]
+      ]
+    },
+    {
+      "name": "m0",
+      "type": "minecraft:skeleton",
+      "pos": [
+        7.5,
+        -60,
+        8.5
+      ],
+      "rot": [
+        0.0,
+        0.0
+      ],
+      "seed": 123312,
+      "finalize": false
+    }
+  ],
+  "actions": [
+    {
+      "tick": 2,
+      "op": "packet",
+      "entity": "p",
+      "packet": "use_item",
+      "data": "00014298000042740000",
+      "what": "UseItem { hand: MainHand, sequence: 1, y_rot: 76.0, x_rot: 61.0 }"
+    }
+  ]
+}

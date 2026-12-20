@@ -2,9 +2,9 @@
  * function of every interface the host offers and checks the rules no type expresses.
  *
  * Build it next to hybrid.h and cases.h (generated from the ABI definition):
- *     cc -std=c11 -shared -fPIC -pthread -I<include> -DHYBRID_TARGET='"<target triple>"' \
+ *     cc -std=c11 -shared -fPIC -pthread -I<include> -DSOUL_TARGET='"<target triple>"' \
  *         -o libhybrid_host_conformance.so conformance.c
- * and load it as a plugin. HYBRID_TARGET is the host's target triple (hosts that check it).
+ * and load it as a plugin. SOUL_TARGET is the host's target triple (hosts that check it).
  *
  * Every function runs in several modes: valid-looking arguments (`plain`; a real world, block,
  * item and key where the host has them), edge values (`edge`: empty, zero, maxima, NaN,
@@ -63,8 +63,8 @@
 #define CONF_MAYBE_UNUSED
 #endif
 
-#ifndef HYBRID_TARGET
-#define HYBRID_TARGET "native"
+#ifndef SOUL_TARGET
+#define SOUL_TARGET "native"
 #endif
 
 /* ---- Declarations the generated cases use ---- */
@@ -107,7 +107,7 @@ static const char *const conf_mode_names[CONF_MODES] = {
 static const char *const conf_tier_names[] = {"core", "common", "extension"};
 
 typedef struct ConfCall ConfCall;
-typedef HybridStatus (*ConfCaseFn)(ConfCall *c, const void *table);
+typedef SoulStatus (*ConfCaseFn)(ConfCall *c, const void *table);
 
 typedef struct {
     const char *name;
@@ -133,37 +133,37 @@ struct ConfCall {
     int mode;
     int depth;
     const char *phase;
-    HybridContext *ctx;
-    HybridPluginId plugin;
+    SoulContext *ctx;
+    SoulPluginId plugin;
     void *arena[CONF_ARENA];
     int arena_len;
     int tokens[8];
     int token_len;
-    HybridItemStack stacks[8];
+    SoulItemStack stacks[8];
     int stack_len;
     int out_kind;
     void *out;
     size_t out_size;
     const uint8_t *canary;
-    HybridStrBuf *buf;
+    SoulStrBuf *buf;
     size_t buf_cap;
-    HybridByteSink sink;
+    SoulByteSink sink;
     long pushes;
     int null_push;
     int nested;
 };
 
 /* The host and what the plugin found out about it. */
-static const HybridHostRoot *root;
-static HybridPluginId self;
+static const SoulHostRoot *root;
+static SoulPluginId self;
 static const void *conf_tables[64];
 static uint16_t conf_minors[64];
-static HybridWorldHandle conf_world_handle;
+static SoulWorldHandle conf_world_handle;
 static int conf_have_world;
-static HybridKey conf_stone;
-static HybridBlockState conf_stone_state;
-static HybridContext *conf_stale_ctx;
-static const HybridItems *conf_items_table;
+static SoulKey conf_stone;
+static SoulBlockState conf_stone_state;
+static SoulContext *conf_stale_ctx;
+static const SoulItems *conf_items_table;
 static const uint8_t conf_empty[1];
 static const uint8_t conf_bad_utf8[] = {0xff, 0xfe, 0xc3, 0x28};
 static struct {
@@ -201,14 +201,14 @@ static void conf_line(const char *fmt, ...) {
     conf_locked(0);
 }
 
-static HybridStr conf_s(const char *s) {
-    HybridStr out = {(const uint8_t *)s, strlen(s)};
+static SoulStr conf_s(const char *s) {
+    SoulStr out = {(const uint8_t *)s, strlen(s)};
     return out;
 }
 
 static void conf_log(const char *message) {
     if (root != NULL) {
-        root->log(self, HYBRID_LOG_LEVEL_INFO, conf_s(message));
+        root->log(self, SOUL_LOG_LEVEL_INFO, conf_s(message));
     }
 }
 
@@ -231,29 +231,29 @@ static void conf_pushed(void *state, const void *item);
 static void conf_drop(void *user);
 static void *conf_user(ConfCall *c);
 static void *conf_alloc(ConfCall *c, size_t size);
-static HybridPluginId conf_plugin(ConfCall *c);
-static HybridContext *conf_ctx(ConfCall *c);
+static SoulPluginId conf_plugin(ConfCall *c);
+static SoulContext *conf_ctx(ConfCall *c);
 static const void *conf_pointer(ConfCall *c);
 static size_t conf_count(ConfCall *c, size_t n);
 CONF_MAYBE_UNUSED static void *conf_opt(ConfCall *c, void *p);
 static uint64_t conf_uint(ConfCall *c, size_t size);
 static int64_t conf_int(ConfCall *c, size_t size);
 static double conf_float(ConfCall *c);
-static HybridBool conf_bool(ConfCall *c);
-static HybridUuid conf_uuid(ConfCall *c);
-static HybridWorldHandle conf_world(ConfCall *c);
-static HybridKey conf_key(ConfCall *c);
-static HybridBlockState conf_state(ConfCall *c);
-static HybridItemStack conf_stack(ConfCall *c);
-static HybridStr conf_str(ConfCall *c);
-static HybridText conf_text(ConfCall *c);
-static HybridBytes conf_bytes(ConfCall *c);
-static HybridBlockPos conf_pos(ConfCall *c);
-static HybridVec3 conf_vec3(ConfCall *c);
-static HybridStrBuf *conf_strbuf(ConfCall *c);
-static const HybridByteSink *conf_bytesink(ConfCall *c);
+static SoulBool conf_bool(ConfCall *c);
+static SoulUuid conf_uuid(ConfCall *c);
+static SoulWorldHandle conf_world(ConfCall *c);
+static SoulKey conf_key(ConfCall *c);
+static SoulBlockState conf_state(ConfCall *c);
+static SoulItemStack conf_stack(ConfCall *c);
+static SoulStr conf_str(ConfCall *c);
+static SoulText conf_text(ConfCall *c);
+static SoulBytes conf_bytes(ConfCall *c);
+static SoulBlockPos conf_pos(ConfCall *c);
+static SoulVec3 conf_vec3(ConfCall *c);
+static SoulStrBuf *conf_strbuf(ConfCall *c);
+static const SoulByteSink *conf_bytesink(ConfCall *c);
 static void conf_out(ConfCall *c, void *out, size_t size, uint8_t *canary, int kind);
-static HybridStatus conf_done(ConfCall *c, HybridStatus status);
+static SoulStatus conf_done(ConfCall *c, SoulStatus status);
 
 #include "cases.h"
 
@@ -452,8 +452,8 @@ static void *conf_alloc(ConfCall *c, size_t size) {
 
 static int conf_mode(const ConfCall *c) { return c->mode == CONF_NESTED || c->mode == CONF_THREAD ? CONF_PLAIN : c->mode; }
 
-static HybridPluginId conf_plugin(ConfCall *c) { return c->plugin; }
-static HybridContext *conf_ctx(ConfCall *c) { return c->ctx; }
+static SoulPluginId conf_plugin(ConfCall *c) { return c->plugin; }
+static SoulContext *conf_ctx(ConfCall *c) { return c->ctx; }
 static const void *conf_pointer(ConfCall *c) {
     (void)c;
     return &conf_service_table;
@@ -476,10 +476,10 @@ static int64_t conf_int(ConfCall *c, size_t size) {
 }
 
 static double conf_float(ConfCall *c) { return conf_mode(c) == CONF_EDGE ? NAN : 1.0; }
-static HybridBool conf_bool(ConfCall *c) { return conf_mode(c) == CONF_EDGE ? 2 : 1; }
+static SoulBool conf_bool(ConfCall *c) { return conf_mode(c) == CONF_EDGE ? 2 : 1; }
 
-static HybridUuid conf_uuid(ConfCall *c) {
-    HybridUuid u = {0, 0};
+static SoulUuid conf_uuid(ConfCall *c) {
+    SoulUuid u = {0, 0};
     if (conf_mode(c) != CONF_EDGE) {
         u.hi = UINT64_C(0x5eed5eed5eed4eed);
         u.lo = UINT64_C(0xa5eed5eed5eed5ee);
@@ -487,8 +487,8 @@ static HybridUuid conf_uuid(ConfCall *c) {
     return u;
 }
 
-static HybridWorldHandle conf_world(ConfCall *c) {
-    HybridWorldHandle stale = {0x7ffffff0u, 0xdeadbeefu};
+static SoulWorldHandle conf_world(ConfCall *c) {
+    SoulWorldHandle stale = {0x7ffffff0u, 0xdeadbeefu};
     int m = conf_mode(c);
     if (m == CONF_STALE_WORLD || m == CONF_EDGE || !conf_have_world) {
         return stale;
@@ -496,35 +496,35 @@ static HybridWorldHandle conf_world(ConfCall *c) {
     return conf_world_handle;
 }
 
-static HybridKey conf_key(ConfCall *c) { return conf_mode(c) == CONF_EDGE ? HYBRID_KEY_NONE : (conf_stone ? conf_stone : 1); }
-static HybridBlockState conf_state(ConfCall *c) {
-    return conf_mode(c) == CONF_EDGE ? HYBRID_BLOCK_STATE_NONE : (conf_stone_state != HYBRID_BLOCK_STATE_NONE ? conf_stone_state : 1);
+static SoulKey conf_key(ConfCall *c) { return conf_mode(c) == CONF_EDGE ? SOUL_KEY_NONE : (conf_stone ? conf_stone : 1); }
+static SoulBlockState conf_state(ConfCall *c) {
+    return conf_mode(c) == CONF_EDGE ? SOUL_BLOCK_STATE_NONE : (conf_stone_state != SOUL_BLOCK_STATE_NONE ? conf_stone_state : 1);
 }
 
-static HybridItemStack conf_stack(ConfCall *c) {
+static SoulItemStack conf_stack(ConfCall *c) {
     int m = conf_mode(c);
     if (m == CONF_STALE_STACK) {
         return UINT64_C(0x5eed5eed5eed5eed);
     }
     if (m == CONF_EDGE || conf_items_table == NULL || conf_stone == 0 || c->stack_len >= 8) {
-        return HYBRID_ITEM_STACK_EMPTY;
+        return SOUL_ITEM_STACK_EMPTY;
     }
-    HybridItemStack s = HYBRID_ITEM_STACK_EMPTY;
-    if (conf_items_table->create(self, conf_stone, 1, &s) != HYBRID_STATUS_OK) {
-        return HYBRID_ITEM_STACK_EMPTY;
+    SoulItemStack s = SOUL_ITEM_STACK_EMPTY;
+    if (conf_items_table->create(self, conf_stone, 1, &s) != SOUL_STATUS_OK) {
+        return SOUL_ITEM_STACK_EMPTY;
     }
     c->stacks[c->stack_len++] = s;
     return s;
 }
 
-static HybridStr conf_str(ConfCall *c) {
+static SoulStr conf_str(ConfCall *c) {
     switch (conf_mode(c)) {
     case CONF_EDGE: {
-        HybridStr s = {conf_empty, 0};
+        SoulStr s = {conf_empty, 0};
         return s;
     }
     case CONF_BAD_UTF8: {
-        HybridStr s = {conf_bad_utf8, sizeof conf_bad_utf8};
+        SoulStr s = {conf_bad_utf8, sizeof conf_bad_utf8};
         return s;
     }
     default:
@@ -532,13 +532,13 @@ static HybridStr conf_str(ConfCall *c) {
     }
 }
 
-static HybridText conf_text(ConfCall *c) {
-    HybridText t = {conf_str(c), conf_mode(c) == CONF_EDGE ? HYBRID_TEXT_FORMAT_JSON : HYBRID_TEXT_FORMAT_PLAIN};
+static SoulText conf_text(ConfCall *c) {
+    SoulText t = {conf_str(c), conf_mode(c) == CONF_EDGE ? SOUL_TEXT_FORMAT_JSON : SOUL_TEXT_FORMAT_PLAIN};
     return t;
 }
 
-static HybridBytes conf_bytes(ConfCall *c) {
-    HybridBytes b = {conf_empty, 0};
+static SoulBytes conf_bytes(ConfCall *c) {
+    SoulBytes b = {conf_empty, 0};
     if (conf_mode(c) != CONF_EDGE) {
         b.ptr = (const uint8_t *)"conformance";
         b.len = 11;
@@ -546,8 +546,8 @@ static HybridBytes conf_bytes(ConfCall *c) {
     return b;
 }
 
-static HybridBlockPos conf_pos(ConfCall *c) {
-    HybridBlockPos p = {0, 64, 0};
+static SoulBlockPos conf_pos(ConfCall *c) {
+    SoulBlockPos p = {0, 64, 0};
     if (conf_mode(c) == CONF_EDGE) {
         p.x = INT32_MAX;
         p.y = INT32_MIN;
@@ -556,8 +556,8 @@ static HybridBlockPos conf_pos(ConfCall *c) {
     return p;
 }
 
-static HybridVec3 conf_vec3(ConfCall *c) {
-    HybridVec3 v = {0.5, 64.0, 0.5};
+static SoulVec3 conf_vec3(ConfCall *c) {
+    SoulVec3 v = {0.5, 64.0, 0.5};
     if (conf_mode(c) == CONF_EDGE) {
         v.x = NAN;
         v.y = INFINITY;
@@ -568,8 +568,8 @@ static HybridVec3 conf_vec3(ConfCall *c) {
 
 /* ---- Outputs ---- */
 
-static HybridStrBuf *conf_strbuf(ConfCall *c) {
-    HybridStrBuf *b = (HybridStrBuf *)conf_alloc(c, sizeof *b);
+static SoulStrBuf *conf_strbuf(ConfCall *c) {
+    SoulStrBuf *b = (SoulStrBuf *)conf_alloc(c, sizeof *b);
     size_t cap = conf_mode(c) == CONF_SMALL_BUF ? 0 : c->buf_cap;
     uint8_t *mem = (uint8_t *)conf_alloc(c, cap);
     memset(mem, 0xa5, cap + CONF_CANARY);
@@ -582,7 +582,7 @@ static HybridStrBuf *conf_strbuf(ConfCall *c) {
 
 static void conf_nested_call(ConfCall *c);
 
-static void conf_sink_write(void *state, HybridBytes data) {
+static void conf_sink_write(void *state, SoulBytes data) {
     ConfCall *c = (ConfCall *)state;
     c->pushes++;
     if (data.len > 0 && data.ptr == NULL) {
@@ -591,7 +591,7 @@ static void conf_sink_write(void *state, HybridBytes data) {
     conf_nested_call(c);
 }
 
-static const HybridByteSink *conf_bytesink(ConfCall *c) {
+static const SoulByteSink *conf_bytesink(ConfCall *c) {
     c->sink.size = (uint32_t)sizeof c->sink;
     c->sink.state = c;
     c->sink.write = conf_sink_write;
@@ -629,18 +629,18 @@ static int conf_canary_ok(const uint8_t *p) {
     return 1;
 }
 
-static void conf_release(HybridItemStack s) {
-    if (conf_items_table != NULL && s != HYBRID_ITEM_STACK_EMPTY) {
+static void conf_release(SoulItemStack s) {
+    if (conf_items_table != NULL && s != SOUL_ITEM_STACK_EMPTY) {
         conf_items_table->release(self, s);
     }
 }
 
 /* Checks a finished call: status, outputs, `last_error`, user data; then frees its arguments. */
-static HybridStatus conf_done(ConfCall *c, HybridStatus status) {
+static SoulStatus conf_done(ConfCall *c, SoulStatus status) {
     int fn = c->fn;
-    if (status < HYBRID_STATUS_OK || status > HYBRID_STATUS_DENIED) {
+    if (status < SOUL_STATUS_OK || status > SOUL_STATUS_DENIED) {
         conf_violation(fn, c->phase, c->mode, "answered %d, not a status of the ABI", (int)status);
-    } else if (status == HYBRID_STATUS_PANICKED) {
+    } else if (status == SOUL_STATUS_PANICKED) {
         conf_violation(fn, c->phase, c->mode, "the host panicked (PANICKED)");
     }
     if (c->canary != NULL && !conf_canary_ok(c->canary)) {
@@ -650,33 +650,33 @@ static HybridStatus conf_done(ConfCall *c, HybridStatus status) {
         if (!conf_canary_ok(c->buf->ptr + c->buf->cap)) {
             conf_violation(fn, c->phase, c->mode, "wrote past the capacity %zu of the string buffer", c->buf->cap);
         }
-        if (status == HYBRID_STATUS_OK && c->buf->len > c->buf->cap) {
+        if (status == SOUL_STATUS_OK && c->buf->len > c->buf->cap) {
             conf_violation(fn, c->phase, c->mode, "answered OK with len %zu above the capacity %zu", c->buf->len, c->buf->cap);
         }
-        if (status == HYBRID_STATUS_BUFFER_TOO_SMALL && c->buf->len <= c->buf->cap) {
+        if (status == SOUL_STATUS_BUFFER_TOO_SMALL && c->buf->len <= c->buf->cap) {
             conf_violation(fn, c->phase, c->mode, "answered BUFFER_TOO_SMALL with len %zu, not above the capacity %zu",
                            c->buf->len, c->buf->cap);
         }
-    } else if (status == HYBRID_STATUS_BUFFER_TOO_SMALL) {
+    } else if (status == SOUL_STATUS_BUFFER_TOO_SMALL) {
         conf_violation(fn, c->phase, c->mode, "answered BUFFER_TOO_SMALL without a string buffer");
     }
     if (c->null_push) {
         conf_violation(fn, c->phase, c->mode, "handed a null element or null bytes to a sink");
     }
-    if (status >= HYBRID_STATUS_OK && status <= HYBRID_STATUS_DENIED) {
+    if (status >= SOUL_STATUS_OK && status <= SOUL_STATUS_DENIED) {
         char message[512];
-        HybridStrBuf e = {(uint8_t *)message, sizeof message, 0};
-        HybridStatus s = root->last_error(&e);
-        if (status == HYBRID_STATUS_OK && s != HYBRID_STATUS_NOT_FOUND) {
+        SoulStrBuf e = {(uint8_t *)message, sizeof message, 0};
+        SoulStatus s = root->last_error(&e);
+        if (status == SOUL_STATUS_OK && s != SOUL_STATUS_NOT_FOUND) {
             conf_violation(fn, c->phase, c->mode, "last_error answers %d after a successful call (NOT_FOUND expected)", (int)s);
-        } else if (status != HYBRID_STATUS_OK && !((s == HYBRID_STATUS_OK && e.len > 0) || s == HYBRID_STATUS_BUFFER_TOO_SMALL)) {
+        } else if (status != SOUL_STATUS_OK && !((s == SOUL_STATUS_OK && e.len > 0) || s == SOUL_STATUS_BUFFER_TOO_SMALL)) {
             conf_violation(fn, c->phase, c->mode, "answered %d but last_error has no message (it answers %d, len %zu)", (int)status,
                            (int)s, e.len);
         }
     }
     for (int i = 0; i < c->token_len; i++) {
         ConfToken *k = &conf_tokens[c->tokens[i]];
-        if (status == HYBRID_STATUS_OK) {
+        if (status == SOUL_STATUS_OK) {
             atomic_store(&k->state, CONF_TOKEN_ACCEPTED);
         } else {
             atomic_store(&k->state, CONF_TOKEN_REFUSED);
@@ -685,8 +685,8 @@ static HybridStatus conf_done(ConfCall *c, HybridStatus status) {
             }
         }
     }
-    if (c->out_kind == CONF_OUT_STACK && status == HYBRID_STATUS_OK) {
-        HybridItemStack s;
+    if (c->out_kind == CONF_OUT_STACK && status == SOUL_STATUS_OK) {
+        SoulItemStack s;
         memcpy(&s, c->out, sizeof s);
         conf_release(s);
     }
@@ -715,7 +715,7 @@ static int conf_slot_filled(int fn) {
     return slot != NULL;
 }
 
-static void conf_init_call(ConfCall *c, int fn, int mode, const char *phase, HybridContext *ctx) {
+static void conf_init_call(ConfCall *c, int fn, int mode, const char *phase, SoulContext *ctx) {
     memset(c, 0, sizeof *c);
     c->fn = fn;
     c->table = conf_tables[conf_functions[fn].iface];
@@ -768,7 +768,7 @@ static void conf_watchdog(int unused) {
     }
 }
 
-static HybridStatus conf_run(int fn, int mode, const char *phase, HybridContext *ctx) {
+static SoulStatus conf_run(int fn, int mode, const char *phase, SoulContext *ctx) {
     ConfResult *r = &conf_results[fn];
     if (!conf_present(fn) || r->null_slot) {
         return -1;
@@ -778,21 +778,21 @@ static HybridStatus conf_run(int fn, int mode, const char *phase, HybridContext 
     if (mode != CONF_THREAD) {
         conf_watch(fn, mode, phase);
     }
-    HybridStatus s = conf_functions[fn].call(&c, c.table);
+    SoulStatus s = conf_functions[fn].call(&c, c.table);
     size_t len = c.buf != NULL ? c.buf->len : 0;
-    if (mode == CONF_PLAIN && s == HYBRID_STATUS_BUFFER_TOO_SMALL && c.buf != NULL) {
+    if (mode == CONF_PLAIN && s == SOUL_STATUS_BUFFER_TOO_SMALL && c.buf != NULL) {
         /* The needed length must fit. */
         ConfCall again;
         conf_init_call(&again, fn, mode, phase, ctx);
         again.buf_cap = len;
         s = conf_functions[fn].call(&again, again.table);
-        if (s == HYBRID_STATUS_BUFFER_TOO_SMALL && again.buf != NULL && again.buf->len <= len) {
+        if (s == SOUL_STATUS_BUFFER_TOO_SMALL && again.buf != NULL && again.buf->len <= len) {
             conf_violation(fn, phase, mode, "answered BUFFER_TOO_SMALL again for a buffer of the needed length %zu", len);
         }
         len = again.buf != NULL ? again.buf->len : 0;
     }
     atomic_fetch_add(&r->calls, 1);
-    if (s == HYBRID_STATUS_UNSUPPORTED) {
+    if (s == SOUL_STATUS_UNSUPPORTED) {
         atomic_fetch_add(&r->unsupported, 1);
     } else {
         atomic_fetch_add(&r->answered, 1);
@@ -800,35 +800,35 @@ static HybridStatus conf_run(int fn, int mode, const char *phase, HybridContext 
     switch (mode) {
     case CONF_PLAIN:
         r->plain_status = s;
-        r->plain_len = s == HYBRID_STATUS_OK ? len : 0;
+        r->plain_len = s == SOUL_STATUS_OK ? len : 0;
         break;
     case CONF_STALE_WORLD:
-        if (s == HYBRID_STATUS_OK) {
+        if (s == SOUL_STATUS_OK) {
             conf_violation(fn, phase, mode, "accepted a world handle it never handed out");
         }
         break;
     case CONF_STALE_STACK:
-        if (s == HYBRID_STATUS_OK) {
+        if (s == SOUL_STATUS_OK) {
             conf_violation(fn, phase, mode, "accepted an item stack handle it never handed out");
         }
         break;
     case CONF_SMALL_BUF:
-        if (r->plain_status == HYBRID_STATUS_OK && r->plain_len > 0 && s != HYBRID_STATUS_BUFFER_TOO_SMALL) {
+        if (r->plain_status == SOUL_STATUS_OK && r->plain_len > 0 && s != SOUL_STATUS_BUFFER_TOO_SMALL) {
             conf_violation(fn, phase, mode, "answered %d for a buffer of capacity 0 (BUFFER_TOO_SMALL expected)", (int)s);
         }
         break;
     case CONF_STALE_CTX:
-        if (s != HYBRID_STATUS_WRONG_PHASE && s != HYBRID_STATUS_UNSUPPORTED) {
+        if (s != SOUL_STATUS_WRONG_PHASE && s != SOUL_STATUS_UNSUPPORTED) {
             conf_violation(fn, phase, mode, "answered %d for the context of an earlier callback (WRONG_PHASE expected)", (int)s);
         }
         break;
     case CONF_WRONG_OWNER:
-        if (s != HYBRID_STATUS_WRONG_OWNER && s != HYBRID_STATUS_UNSUPPORTED) {
+        if (s != SOUL_STATUS_WRONG_OWNER && s != SOUL_STATUS_UNSUPPORTED) {
             conf_violation(fn, phase, mode, "answered %d in a task of the global owner (WRONG_OWNER expected)", (int)s);
         }
         break;
     case CONF_THREAD:
-        if ((s == HYBRID_STATUS_WRONG_OWNER || s == HYBRID_STATUS_WRONG_PHASE) && s != r->plain_status) {
+        if ((s == SOUL_STATUS_WRONG_OWNER || s == SOUL_STATUS_WRONG_PHASE) && s != r->plain_status) {
             conf_violation(fn, phase, mode, "refused a call from another thread with %d ([global] functions take any thread)",
                            (int)s);
         }
@@ -870,7 +870,7 @@ static void conf_run_plugin_functions(const char *phase) {
 }
 
 /* Every context function with the context `ctx` that owns what it may own. */
-static void conf_run_ctx_functions(const char *phase, HybridContext *ctx) {
+static void conf_run_ctx_functions(const char *phase, SoulContext *ctx) {
     for (int fn = 0; fn < CONF_FUNCTIONS; fn++) {
         if (!conf_first_is_ctx(fn)) {
             continue;
@@ -942,8 +942,8 @@ static int conf_usable(const char *iface, const char *name) {
 }
 
 static void conf_check_root(void) {
-    if (root->size < sizeof(HybridHostRoot)) {
-        conf_violation(-1, "load", -1, "the root table has size %u, below %zu", root->size, sizeof(HybridHostRoot));
+    if (root->size < sizeof(SoulHostRoot)) {
+        conf_violation(-1, "load", -1, "the root table has size %u, below %zu", root->size, sizeof(SoulHostRoot));
     }
     if (root->abi_major != 1) {
         conf_violation(-1, "load", -1, "the root table has abi_major %u, not 1", root->abi_major);
@@ -952,7 +952,7 @@ static void conf_check_root(void) {
     if (root->interface(self, conf_s("hybrid.conformance.none"), 1, 0, &minor) != NULL) {
         conf_violation(-1, "load", -1, "interface hands out a table for an unknown name");
     }
-    HybridStr bad = {conf_bad_utf8, sizeof conf_bad_utf8};
+    SoulStr bad = {conf_bad_utf8, sizeof conf_bad_utf8};
     if (root->interface(self, bad, 1, 0, NULL) != NULL) {
         conf_violation(-1, "load", -1, "interface hands out a table for a name of invalid UTF-8");
     }
@@ -993,8 +993,8 @@ static void conf_check_root(void) {
             conf_violation(fn, "load", -1, "the table's slot is null (a host fills every slot; UNSUPPORTED for what it lacks)");
         }
     }
-    root->log(self, HYBRID_LOG_LEVEL_DEBUG, conf_s(""));
-    root->log(self, HYBRID_LOG_LEVEL_TRACE, bad);
+    root->log(self, SOUL_LOG_LEVEL_DEBUG, conf_s(""));
+    root->log(self, SOUL_LOG_LEVEL_TRACE, bad);
     root->log(self, 99, conf_s("conformance: a message of an unknown log level"));
 }
 
@@ -1005,22 +1005,22 @@ static void conf_check_last_error(void) {
         conf_line("note: last_error with a small buffer not checked (no lifecycle.find_service)");
         return;
     }
-    const HybridLifecycle *life = (const HybridLifecycle *)conf_table("hybrid.lifecycle");
-    HybridServiceInfo info;
+    const SoulLifecycle *life = (const SoulLifecycle *)conf_table("hybrid.lifecycle");
+    SoulServiceInfo info;
     memset(&info, 0, sizeof info);
     info.size = sizeof info;
-    HybridStatus s = life->find_service(self, conf_s("hybrid.conformance.none"), &info);
-    if (s == HYBRID_STATUS_OK || s == HYBRID_STATUS_UNSUPPORTED) {
+    SoulStatus s = life->find_service(self, conf_s("hybrid.conformance.none"), &info);
+    if (s == SOUL_STATUS_OK || s == SOUL_STATUS_UNSUPPORTED) {
         return;
     }
     uint8_t small[2 + CONF_CANARY];
     memset(small, 0xa5, sizeof small);
-    HybridStrBuf e = {small, 2, 0};
-    HybridStatus r = root->last_error(&e);
-    if (r == HYBRID_STATUS_OK && e.len <= 2) {
+    SoulStrBuf e = {small, 2, 0};
+    SoulStatus r = root->last_error(&e);
+    if (r == SOUL_STATUS_OK && e.len <= 2) {
         return; /* a message of up to two bytes fits */
     }
-    if (r != HYBRID_STATUS_BUFFER_TOO_SMALL || e.len <= 2 || !conf_canary_ok(small + 2)) {
+    if (r != SOUL_STATUS_BUFFER_TOO_SMALL || e.len <= 2 || !conf_canary_ok(small + 2)) {
         conf_violation(-1, "load", -1, "last_error with a 2-byte buffer answers %d, len %zu (BUFFER_TOO_SMALL with the needed length expected)",
                        (int)r, e.len);
     }
@@ -1028,23 +1028,23 @@ static void conf_check_last_error(void) {
 
 /* What the plugin needs from the host for valid arguments: a world, a block, an item. */
 static void conf_discover(void) {
-    conf_items_table = conf_usable("hybrid.items", "create") ? (const HybridItems *)conf_table("hybrid.items") : NULL;
+    conf_items_table = conf_usable("hybrid.items", "create") ? (const SoulItems *)conf_table("hybrid.items") : NULL;
     if (conf_usable("hybrid.data", "key")) {
-        const HybridData *data = (const HybridData *)conf_table("hybrid.data");
-        if (data->key(self, conf_s("minecraft:stone"), &conf_stone) != HYBRID_STATUS_OK) {
+        const SoulData *data = (const SoulData *)conf_table("hybrid.data");
+        if (data->key(self, conf_s("minecraft:stone"), &conf_stone) != SOUL_STATUS_OK) {
             conf_stone = 0;
         }
     }
-    conf_stone_state = HYBRID_BLOCK_STATE_NONE;
+    conf_stone_state = SOUL_BLOCK_STATE_NONE;
     if (conf_usable("hybrid.blocks", "parse_state")) {
-        const HybridBlocks *blocks = (const HybridBlocks *)conf_table("hybrid.blocks");
-        if (blocks->parse_state(self, conf_s("minecraft:stone"), &conf_stone_state) != HYBRID_STATUS_OK) {
-            conf_stone_state = HYBRID_BLOCK_STATE_NONE;
+        const SoulBlocks *blocks = (const SoulBlocks *)conf_table("hybrid.blocks");
+        if (blocks->parse_state(self, conf_s("minecraft:stone"), &conf_stone_state) != SOUL_STATUS_OK) {
+            conf_stone_state = SOUL_BLOCK_STATE_NONE;
         }
     }
 }
 
-static void conf_first_world(void *state, const HybridWorldHandle *world) {
+static void conf_first_world(void *state, const SoulWorldHandle *world) {
     (void)state;
     if (!conf_have_world && world != NULL) {
         conf_world_handle = *world;
@@ -1056,8 +1056,8 @@ static void conf_discover_world(void) {
     if (!conf_usable("hybrid.worlds", "list")) {
         return;
     }
-    const HybridWorlds *worlds = (const HybridWorlds *)conf_table("hybrid.worlds");
-    HybridListSink_WorldHandle sink = {(uint32_t)sizeof sink, NULL, conf_first_world};
+    const SoulWorlds *worlds = (const SoulWorlds *)conf_table("hybrid.worlds");
+    SoulListSink_WorldHandle sink = {(uint32_t)sizeof sink, NULL, conf_first_world};
     worlds->list(self, &sink);
 }
 
@@ -1073,11 +1073,11 @@ static void conf_removed_token(int token) {
     }
 }
 
-static HybridStatus conf_event_never(void *user, HybridContext *ctx, HybridEventHeader *event) {
+static SoulStatus conf_event_never(void *user, SoulContext *ctx, SoulEventHeader *event) {
     (void)ctx;
     (void)event;
     conf_callback(user, "EventFn");
-    return HYBRID_STATUS_OK;
+    return SOUL_STATUS_OK;
 }
 
 /* A handler added and removed again from a callback of the plugin. */
@@ -1085,26 +1085,26 @@ static void conf_unsubscribe_scenario(void) {
     if (!conf_usable("hybrid.events", "subscribe") || !conf_usable("hybrid.events", "unsubscribe")) {
         return;
     }
-    const HybridEvents *events = (const HybridEvents *)conf_table("hybrid.events");
+    const SoulEvents *events = (const SoulEvents *)conf_table("hybrid.events");
     ConfCall c;
     conf_init_call(&c, conf_fn("hybrid.events", "unsubscribe"), CONF_PLAIN, "enable", NULL);
-    HybridSubscribeSpec spec;
+    SoulSubscribeSpec spec;
     memset(&spec, 0, sizeof spec);
     spec.size = sizeof spec;
-    spec.kind = HYBRID_EVENT_PLAYER_CHAT;
+    spec.kind = SOUL_EVENT_PLAYER_CHAT;
     spec.run = conf_event_never;
     spec.drop = conf_drop;
     spec.user = conf_user(&c);
     uint64_t handler = 0;
-    HybridStatus s = events->subscribe(self, &spec, &handler);
-    if (s != HYBRID_STATUS_OK) {
+    SoulStatus s = events->subscribe(self, &spec, &handler);
+    if (s != SOUL_STATUS_OK) {
         atomic_store(&conf_tokens[c.tokens[0]].state, CONF_TOKEN_REFUSED);
         conf_line("scenario unsubscribe: subscribe while enabled answered %d", (int)s);
         return;
     }
     atomic_store(&conf_tokens[c.tokens[0]].state, CONF_TOKEN_ACCEPTED);
     s = events->unsubscribe(self, handler);
-    if (s != HYBRID_STATUS_OK) {
+    if (s != SOUL_STATUS_OK) {
         conf_violation(c.fn, "enable", -1, "removing a handler the plugin added answered %d", (int)s);
         return;
     }
@@ -1116,13 +1116,13 @@ static void conf_unsubscribe_scenario(void) {
  * is no kind of its own, and a batch that arrives is well formed. */
 static atomic_int conf_physics_singles, conf_physics_batches, conf_physics_bad;
 
-static HybridStatus conf_physics_event(void *user, HybridContext *ctx, HybridEventHeader *event) {
+static SoulStatus conf_physics_event(void *user, SoulContext *ctx, SoulEventHeader *event) {
     (void)ctx;
     conf_callback(user, "EventFn");
-    if (event->kind == HYBRID_EVENT_BLOCK_PHYSICS) {
+    if (event->kind == SOUL_EVENT_BLOCK_PHYSICS) {
         atomic_fetch_add(&conf_physics_singles, 1);
-    } else if (event->kind == HYBRID_EVENT_BLOCK_PHYSICS_BATCH && event->size >= sizeof(HybridPhysicsBatchEvent)) {
-        const HybridPhysicsBatchEvent *b = (const HybridPhysicsBatchEvent *)event;
+    } else if (event->kind == SOUL_EVENT_BLOCK_PHYSICS_BATCH && event->size >= sizeof(SoulPhysicsBatchEvent)) {
+        const SoulPhysicsBatchEvent *b = (const SoulPhysicsBatchEvent *)event;
         atomic_fetch_add(&conf_physics_batches, 1);
         if (event->cancelled != 0 || b->entries.len < 2 || b->entries.len > 6 || b->entries.ptr == NULL) {
             atomic_fetch_add(&conf_physics_bad, 1);
@@ -1136,7 +1136,7 @@ static HybridStatus conf_physics_event(void *user, HybridContext *ctx, HybridEve
     } else {
         atomic_fetch_add(&conf_physics_bad, 1);
     }
-    return HYBRID_STATUS_OK;
+    return SOUL_STATUS_OK;
 }
 
 static void conf_physics_batch_scenario(void) {
@@ -1144,27 +1144,27 @@ static void conf_physics_batch_scenario(void) {
     if (events_index < 0 || conf_minors[events_index] < 29 || !conf_usable("hybrid.events", "subscribe")) {
         return;
     }
-    const HybridEvents *events = (const HybridEvents *)conf_table("hybrid.events");
+    const SoulEvents *events = (const SoulEvents *)conf_table("hybrid.events");
     ConfCall c;
     conf_init_call(&c, conf_fn("hybrid.events", "subscribe"), CONF_PLAIN, "enable", NULL);
-    HybridSubscribeSpec spec;
+    SoulSubscribeSpec spec;
     memset(&spec, 0, sizeof spec);
     spec.size = sizeof spec;
-    spec.kind = HYBRID_EVENT_BLOCK_PHYSICS_BATCH;
+    spec.kind = SOUL_EVENT_BLOCK_PHYSICS_BATCH;
     spec.run = conf_event_never;
     uint64_t handler = 0;
-    HybridStatus s = events->subscribe(self, &spec, &handler);
-    if (s == HYBRID_STATUS_OK) {
+    SoulStatus s = events->subscribe(self, &spec, &handler);
+    if (s == SOUL_STATUS_OK) {
         conf_violation(c.fn, "enable", -1, "subscribing to the batch record kind BLOCK_PHYSICS_BATCH was accepted");
     }
-    spec.kind = HYBRID_EVENT_BLOCK_PHYSICS;
-    spec.flags = HYBRID_SUBSCRIBE_FLAG_BATCH;
+    spec.kind = SOUL_EVENT_BLOCK_PHYSICS;
+    spec.flags = SOUL_SUBSCRIBE_FLAG_BATCH;
     spec.run = conf_physics_event;
     spec.drop = conf_drop;
     spec.user = conf_user(&c);
     s = events->subscribe(self, &spec, &handler);
-    atomic_store(&conf_tokens[c.tokens[0]].state, s == HYBRID_STATUS_OK ? CONF_TOKEN_ACCEPTED : CONF_TOKEN_REFUSED);
-    if (s != HYBRID_STATUS_OK && s != HYBRID_STATUS_UNSUPPORTED) {
+    atomic_store(&conf_tokens[c.tokens[0]].state, s == SOUL_STATUS_OK ? CONF_TOKEN_ACCEPTED : CONF_TOKEN_REFUSED);
+    if (s != SOUL_STATUS_OK && s != SOUL_STATUS_UNSUPPORTED) {
         conf_violation(c.fn, "enable", -1, "subscribing to BLOCK_PHYSICS with the BATCH flag answered %d", (int)s);
     }
     conf_line("scenario physics batch: subscribe %d", (int)s);
@@ -1217,8 +1217,8 @@ static void conf_transformer_drop(void *user) {
     atomic_fetch_add(&conf_transformers_dropped, 1);
 }
 
-static HybridStatus conf_transform_block(void *user, HybridBlockPos pos, HybridBlockState current, HybridBlockState world,
-                                       HybridBlockState *out) {
+static SoulStatus conf_transform_block(void *user, SoulBlockPos pos, SoulBlockState current, SoulBlockState world,
+                                       SoulBlockState *out) {
     (void)user;
     (void)pos;
     (void)world;
@@ -1226,59 +1226,59 @@ static HybridStatus conf_transform_block(void *user, HybridBlockPos pos, HybridB
         conf_reenter("structure-transform");
     }
     *out = current;
-    return HYBRID_STATUS_OK;
+    return SOUL_STATUS_OK;
 }
 
-static HybridStatus conf_transform_entity(void *user, HybridStr data, const HybridTextOut *data_out, HybridBool *keep) {
+static SoulStatus conf_transform_entity(void *user, SoulStr data, const SoulTextOut *data_out, SoulBool *keep) {
     (void)user;
     (void)data;
     (void)data_out;
     *keep = 1;
-    return HYBRID_STATUS_OK;
+    return SOUL_STATUS_OK;
 }
 
-static HybridStatus conf_structure_event(void *user, HybridContext *ctx, HybridEventHeader *event) {
+static SoulStatus conf_structure_event(void *user, SoulContext *ctx, SoulEventHeader *event) {
     (void)ctx;
     (void)event;
     conf_callback(user, "EventFn");
     if (atomic_fetch_add(&conf_structure_events, 1) == 0) {
         conf_reenter("structure-generate");
     }
-    const HybridWorldgen *worldgen = (const HybridWorldgen *)conf_table("hybrid.worldgen");
-    HybridStructureTransformer spec;
+    const SoulWorldgen *worldgen = (const SoulWorldgen *)conf_table("hybrid.worldgen");
+    SoulStructureTransformer spec;
     memset(&spec, 0, sizeof spec);
     spec.size = sizeof spec;
     spec.user = &conf_transformer_user;
     spec.block = conf_transform_block;
     spec.entity = conf_transform_entity;
     spec.drop = conf_transformer_drop;
-    HybridStatus s = worldgen->transform(self, &spec);
-    if (s == HYBRID_STATUS_OK) {
+    SoulStatus s = worldgen->transform(self, &spec);
+    if (s == SOUL_STATUS_OK) {
         atomic_fetch_add(&conf_transformers_added, 1);
     } else {
         conf_violation(conf_fn("hybrid.worldgen", "transform"), "structure", -1,
                        "adding a transformer from a STRUCTURE_GENERATE handler answered %d", (int)s);
     }
-    return HYBRID_STATUS_OK;
+    return SOUL_STATUS_OK;
 }
 
 static void conf_structure_scenario(void) {
     if (!conf_usable("hybrid.events", "subscribe") || !conf_usable("hybrid.worldgen", "transform")) {
         return;
     }
-    const HybridEvents *events = (const HybridEvents *)conf_table("hybrid.events");
+    const SoulEvents *events = (const SoulEvents *)conf_table("hybrid.events");
     ConfCall c;
     conf_init_call(&c, conf_fn("hybrid.events", "subscribe"), CONF_PLAIN, "enable", NULL);
-    HybridSubscribeSpec spec;
+    SoulSubscribeSpec spec;
     memset(&spec, 0, sizeof spec);
     spec.size = sizeof spec;
-    spec.kind = HYBRID_EVENT_STRUCTURE_GENERATE;
+    spec.kind = SOUL_EVENT_STRUCTURE_GENERATE;
     spec.run = conf_structure_event;
     spec.drop = conf_drop;
     spec.user = conf_user(&c);
     uint64_t handler = 0;
-    HybridStatus s = events->subscribe(self, &spec, &handler);
-    atomic_store(&conf_tokens[c.tokens[0]].state, s == HYBRID_STATUS_OK ? CONF_TOKEN_ACCEPTED : CONF_TOKEN_REFUSED);
+    SoulStatus s = events->subscribe(self, &spec, &handler);
+    atomic_store(&conf_tokens[c.tokens[0]].state, s == SOUL_STATUS_OK ? CONF_TOKEN_ACCEPTED : CONF_TOKEN_REFUSED);
     conf_line("scenario structures: subscribe %d", (int)s);
 }
 
@@ -1295,20 +1295,20 @@ static void conf_structure_summary(void) {
 
 static void conf_scenarios(void) {
     if (conf_items_table != NULL && conf_stone != 0) {
-        HybridItemStack s = HYBRID_ITEM_STACK_EMPTY;
-        if (conf_items_table->create(self, conf_stone, 1, &s) == HYBRID_STATUS_OK) {
-            HybridStatus first = conf_items_table->release(self, s);
-            HybridStatus second = conf_items_table->release(self, s);
-            HybridKey kind = 0;
-            HybridStatus after = conf_items_table->kind(self, s, &kind);
+        SoulItemStack s = SOUL_ITEM_STACK_EMPTY;
+        if (conf_items_table->create(self, conf_stone, 1, &s) == SOUL_STATUS_OK) {
+            SoulStatus first = conf_items_table->release(self, s);
+            SoulStatus second = conf_items_table->release(self, s);
+            SoulKey kind = 0;
+            SoulStatus after = conf_items_table->kind(self, s, &kind);
             int fn = conf_fn("hybrid.items", "release");
-            if (first != HYBRID_STATUS_OK) {
+            if (first != SOUL_STATUS_OK) {
                 conf_violation(fn, "enable", -1, "releasing a stack the plugin created answered %d", (int)first);
             }
-            if (second == HYBRID_STATUS_OK) {
+            if (second == SOUL_STATUS_OK) {
                 conf_violation(fn, "enable", -1, "released the same stack twice (a released handle is stale)");
             }
-            if (after == HYBRID_STATUS_OK) {
+            if (after == SOUL_STATUS_OK) {
                 conf_violation(conf_fn("hybrid.items", "kind"), "enable", -1, "answered for a released stack");
             }
             conf_line("scenario items: release %d, second release %d, kind after release %d", (int)first, (int)second, (int)after);
@@ -1316,24 +1316,24 @@ static void conf_scenarios(void) {
     }
     if (conf_usable("hybrid.lifecycle", "provide_service") && conf_usable("hybrid.lifecycle", "find_service") &&
         conf_usable("hybrid.lifecycle", "withdraw_service")) {
-        const HybridLifecycle *life = (const HybridLifecycle *)conf_table("hybrid.lifecycle");
-        HybridStr name = conf_s("hybrid.conformance.service");
-        HybridStatus provided = life->provide_service(self, name, 7, &conf_service_table);
-        HybridServiceInfo info;
+        const SoulLifecycle *life = (const SoulLifecycle *)conf_table("hybrid.lifecycle");
+        SoulStr name = conf_s("hybrid.conformance.service");
+        SoulStatus provided = life->provide_service(self, name, 7, &conf_service_table);
+        SoulServiceInfo info;
         memset(&info, 0, sizeof info);
         info.size = sizeof info;
-        HybridStatus found = life->find_service(self, name, &info);
-        HybridStatus withdrawn = life->withdraw_service(self, name);
-        HybridServiceInfo gone;
+        SoulStatus found = life->find_service(self, name, &info);
+        SoulStatus withdrawn = life->withdraw_service(self, name);
+        SoulServiceInfo gone;
         memset(&gone, 0, sizeof gone);
         gone.size = sizeof gone;
-        HybridStatus after = life->find_service(self, name, &gone);
-        if (provided == HYBRID_STATUS_OK &&
-            (found != HYBRID_STATUS_OK || info.table != (const void *)&conf_service_table || info.version != 7)) {
+        SoulStatus after = life->find_service(self, name, &gone);
+        if (provided == SOUL_STATUS_OK &&
+            (found != SOUL_STATUS_OK || info.table != (const void *)&conf_service_table || info.version != 7)) {
             conf_violation(conf_fn("hybrid.lifecycle", "find_service"), "enable", -1,
                            "does not find the service the plugin offered (%d, version %u)", (int)found, info.version);
         }
-        if (provided == HYBRID_STATUS_OK && withdrawn == HYBRID_STATUS_OK && after != HYBRID_STATUS_NOT_FOUND) {
+        if (provided == SOUL_STATUS_OK && withdrawn == SOUL_STATUS_OK && after != SOUL_STATUS_NOT_FOUND) {
             conf_violation(conf_fn("hybrid.lifecycle", "find_service"), "enable", -1,
                            "answers %d for a withdrawn service (NOT_FOUND expected)", (int)after);
         }
@@ -1354,10 +1354,10 @@ static void conf_tasks_finished(void) {
     }
 }
 
-static HybridStatus conf_task_global(void *user, HybridContext *ctx) {
+static SoulStatus conf_task_global(void *user, SoulContext *ctx) {
     (void)user;
     if (conf_task_global_ran++) {
-        return HYBRID_STATUS_OK;
+        return SOUL_STATUS_OK;
     }
     if (conf_have_world) {
         for (int fn = 0; fn < CONF_FUNCTIONS; fn++) {
@@ -1372,24 +1372,24 @@ static HybridStatus conf_task_global(void *user, HybridContext *ctx) {
         conf_run_stale_ctx("task-global");
     }
     conf_tasks_finished();
-    return HYBRID_STATUS_OK;
+    return SOUL_STATUS_OK;
 }
 
-static HybridStatus conf_task_world(void *user, HybridContext *ctx) {
+static SoulStatus conf_task_world(void *user, SoulContext *ctx) {
     (void)user;
     if (conf_task_world_ran++) {
-        return HYBRID_STATUS_OK;
+        return SOUL_STATUS_OK;
     }
     conf_run_ctx_functions("task-world", ctx);
     conf_tasks_finished();
-    return HYBRID_STATUS_OK;
+    return SOUL_STATUS_OK;
 }
 
-static HybridStatus conf_task_never(void *user, HybridContext *ctx) {
+static SoulStatus conf_task_never(void *user, SoulContext *ctx) {
     (void)ctx;
     conf_callback(user, "TaskFn");
     conf_violation(conf_fn("hybrid.scheduler", "cancel"), "task", -1, "a cancelled task ran");
-    return HYBRID_STATUS_OK;
+    return SOUL_STATUS_OK;
 }
 
 static void conf_noop_drop(void *user) { (void)user; }
@@ -1399,26 +1399,26 @@ static void conf_schedule(void) {
         conf_line("note: owner and stale-context cases not run: the host offers no scheduler");
         return;
     }
-    const HybridScheduler *sched = (const HybridScheduler *)conf_table("hybrid.scheduler");
-    HybridTaskSpec spec;
+    const SoulScheduler *sched = (const SoulScheduler *)conf_table("hybrid.scheduler");
+    SoulTaskSpec spec;
     memset(&spec, 0, sizeof spec);
     spec.size = sizeof spec;
-    spec.owner.kind = HYBRID_OWNER_GLOBAL;
+    spec.owner.kind = SOUL_OWNER_GLOBAL;
     spec.delay_ticks = 1;
     spec.run = conf_task_global;
     spec.drop = conf_noop_drop;
     uint64_t id = 0;
     atomic_store(&conf_tasks_pending, 1);
-    if (sched->schedule(self, &spec, &id) != HYBRID_STATUS_OK) {
+    if (sched->schedule(self, &spec, &id) != SOUL_STATUS_OK) {
         conf_violation(conf_fn("hybrid.scheduler", "schedule"), "enable", -1, "refuses a task of the global owner");
         atomic_store(&conf_tasks_pending, 0);
     }
     if (conf_have_world) {
-        spec.owner.kind = HYBRID_OWNER_WORLD;
+        spec.owner.kind = SOUL_OWNER_WORLD;
         spec.owner.world = conf_world_handle;
         spec.run = conf_task_world;
         atomic_fetch_add(&conf_tasks_pending, 1);
-        if (sched->schedule(self, &spec, &id) != HYBRID_STATUS_OK) {
+        if (sched->schedule(self, &spec, &id) != SOUL_STATUS_OK) {
             conf_violation(conf_fn("hybrid.scheduler", "schedule"), "enable", -1, "refuses a task on the owner of a listed world");
             conf_tasks_finished();
         }
@@ -1429,15 +1429,15 @@ static void conf_schedule(void) {
     if (conf_usable("hybrid.scheduler", "cancel")) {
         ConfCall c;
         conf_init_call(&c, conf_fn("hybrid.scheduler", "cancel"), CONF_PLAIN, "enable", NULL);
-        spec.owner.kind = HYBRID_OWNER_GLOBAL;
+        spec.owner.kind = SOUL_OWNER_GLOBAL;
         spec.delay_ticks = 1000000;
         spec.run = conf_task_never;
         spec.drop = conf_drop;
         spec.user = conf_user(&c);
-        if (sched->schedule(self, &spec, &id) == HYBRID_STATUS_OK) {
+        if (sched->schedule(self, &spec, &id) == SOUL_STATUS_OK) {
             atomic_store(&conf_tokens[c.tokens[0]].state, CONF_TOKEN_ACCEPTED);
-            HybridStatus s = sched->cancel(self, id);
-            if (s != HYBRID_STATUS_OK) {
+            SoulStatus s = sched->cancel(self, id);
+            if (s != SOUL_STATUS_OK) {
                 conf_violation(c.fn, "enable", -1, "cancelling a scheduled task answered %d", (int)s);
             } else {
                 conf_removed_token(c.tokens[0]);
@@ -1612,9 +1612,9 @@ static void conf_open_report(void) {
     char dir[1024];
     char joined[1100];
     if ((path == NULL || *path == 0) && conf_usable("hybrid.lifecycle", "data_dir")) {
-        const HybridLifecycle *life = (const HybridLifecycle *)conf_table("hybrid.lifecycle");
-        HybridStrBuf out = {(uint8_t *)dir, sizeof dir - 1, 0};
-        if (life->data_dir(self, &out) == HYBRID_STATUS_OK && out.len < sizeof dir) {
+        const SoulLifecycle *life = (const SoulLifecycle *)conf_table("hybrid.lifecycle");
+        SoulStrBuf out = {(uint8_t *)dir, sizeof dir - 1, 0};
+        if (life->data_dir(self, &out) == SOUL_STATUS_OK && out.len < sizeof dir) {
             dir[out.len] = 0;
             snprintf(joined, sizeof joined, "%s%sconformance-report.txt", dir,
                      out.len > 0 && (dir[out.len - 1] == '/' || dir[out.len - 1] == '\\') ? "" : "/");
@@ -1632,13 +1632,13 @@ static void conf_open_report(void) {
 /* Loads and enables of the plugin: a host may restart it (disable, load and enable again). */
 static int conf_lifecycles;
 
-static HybridStatus conf_load(const HybridHostRoot *host, HybridPluginId plugin) {
+static SoulStatus conf_load(const SoulHostRoot *host, SoulPluginId plugin) {
     root = host;
     self = plugin;
     if (conf_lifecycles++ > 0) {
         conf_line("load again: the host restarted the plugin");
         conf_reenter("restart-load");
-        return HYBRID_STATUS_OK;
+        return SOUL_STATUS_OK;
     }
     atexit(conf_at_exit);
     conf_start_thread(conf_watchdog, 0);
@@ -1654,14 +1654,14 @@ static HybridStatus conf_load(const HybridHostRoot *host, HybridPluginId plugin)
     conf_discover();
     conf_run_plugin_functions("load");
     conf_check_last_error();
-    return HYBRID_STATUS_OK;
+    return SOUL_STATUS_OK;
 }
 
-static HybridStatus conf_enable(HybridContext *ctx) {
+static SoulStatus conf_enable(SoulContext *ctx) {
     if (conf_lifecycles > 1) {
         conf_line("enable again after the restart");
         conf_reenter("restart-enable");
-        return HYBRID_STATUS_OK;
+        return SOUL_STATUS_OK;
     }
     conf_discover();
     conf_discover_world();
@@ -1692,10 +1692,10 @@ static HybridStatus conf_enable(HybridContext *ctx) {
     conf_stale_ctx = ctx;
     conf_schedule();
     conf_log("conformance: enabled");
-    return HYBRID_STATUS_OK;
+    return SOUL_STATUS_OK;
 }
 
-static HybridStatus conf_disable(HybridContext *ctx) {
+static SoulStatus conf_disable(SoulContext *ctx) {
     (void)ctx;
     if (atomic_load(&conf_tasks_pending) > 0) {
         conf_line("note: the tasks did not run before disable");
@@ -1716,19 +1716,19 @@ static HybridStatus conf_disable(HybridContext *ctx) {
     conf_physics_batch_summary();
     conf_summary("disable");
     conf_verdict();
-    return HYBRID_STATUS_OK;
+    return SOUL_STATUS_OK;
 }
 
-static HybridPluginInfo conf_info;
+static SoulPluginInfo conf_info;
 
-CONF_EXPORT const HybridPluginInfo *hybrid_plugin_abi(void) {
+CONF_EXPORT const SoulPluginInfo *hybrid_plugin_abi(void) {
     conf_info.size = sizeof conf_info;
     conf_info.abi_major = 1;
     conf_info.abi_minor = 0;
-    conf_info.panic_strategy = HYBRID_PANIC_STRATEGY_UNWIND;
+    conf_info.panic_strategy = SOUL_PANIC_STRATEGY_UNWIND;
     conf_info.sdk_version = conf_s("conformance-c");
-    conf_info.target = conf_s(HYBRID_TARGET);
-    conf_info.flags = HYBRID_PLUGIN_FLAG_CONCURRENT;
+    conf_info.target = conf_s(SOUL_TARGET);
+    conf_info.flags = SOUL_PLUGIN_FLAG_CONCURRENT;
     conf_info.load = conf_load;
     conf_info.enable = conf_enable;
     conf_info.disable = conf_disable;

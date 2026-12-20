@@ -5,9 +5,10 @@ use super::{
     ItemPredicate, MobEffectsPredicate, ModifierTest, Res, SubPredicate, World, compounds, object,
     pages_of, string, text_nbt,
 };
+use serde_json::{Map, Value};
+use hybrid_data::names;
 use hybrid_data::registry;
 use hybrid_item::item::ItemStack;
-use serde_json::{Map, Value};
 
 /// `NbtPredicate.CODEC` (`TagParser.LENIENT_CODEC`): SNBT or the compound itself.
 pub(super) fn lenient_nbt(v: &Value) -> Res<hybrid_nbt::Tag> {
@@ -30,14 +31,15 @@ impl SubPredicate {
         let o = || object(v);
         let set = |o: &Map<String, Value>, k: &str| o.get(k).map(IdSet::parse).transpose();
         Ok(match name {
-            "minecraft:damage" => {
+            names::data_component_type::DAMAGE => {
                 let o = o()?;
                 SubPredicate::Damage {
                     durability: Bounds::field(o, "durability")?,
                     damage: Bounds::field(o, "damage")?,
                 }
             }
-            "minecraft:enchantments" | "minecraft:stored_enchantments" => {
+            names::data_component_type::ENCHANTMENTS
+            | names::data_component_type::STORED_ENCHANTMENTS => {
                 let Value::Array(entries) = v else {
                     return Err(format!("{name} is not a list"));
                 };
@@ -50,11 +52,11 @@ impl SubPredicate {
                     });
                 }
                 SubPredicate::Enchantments {
-                    stored: name == "minecraft:stored_enchantments",
+                    stored: name == names::data_component_type::STORED_ENCHANTMENTS,
                     list,
                 }
             }
-            "minecraft:potion_contents" => {
+            names::data_component_type::POTION_CONTENTS => {
                 let o = o()?;
                 match o.get("effects") {
                     Some(e) => SubPredicate::PotionEffects(
@@ -64,27 +66,33 @@ impl SubPredicate {
                     None => SubPredicate::Potions(set(o, "potions")?),
                 }
             }
-            "minecraft:container" | "minecraft:bundle_contents" => SubPredicate::Items {
-                bundle: name == "minecraft:bundle_contents",
-                items: o()?
-                    .get("items")
-                    .map(|v| CollectionPredicate::parse(v, ItemPredicate::parse))
-                    .transpose()?,
-            },
-            "minecraft:custom_data" => SubPredicate::CustomData(lenient_nbt(v)?),
-            "minecraft:jukebox_playable" => SubPredicate::JukeboxPlayable(set(o()?, "song")?),
-            "minecraft:trim" => {
+            names::data_component_type::CONTAINER | names::data_component_type::BUNDLE_CONTENTS => {
+                SubPredicate::Items {
+                    bundle: name == names::data_component_type::BUNDLE_CONTENTS,
+                    items: o()?
+                        .get("items")
+                        .map(|v| CollectionPredicate::parse(v, ItemPredicate::parse))
+                        .transpose()?,
+                }
+            }
+            names::data_component_type::CUSTOM_DATA => SubPredicate::CustomData(lenient_nbt(v)?),
+            names::data_component_type::JUKEBOX_PLAYABLE => {
+                SubPredicate::JukeboxPlayable(set(o()?, "song")?)
+            }
+            names::data_component_type::TRIM => {
                 let o = o()?;
                 SubPredicate::Trim {
                     material: set(o, "material")?,
                     pattern: set(o, "pattern")?,
                 }
             }
-            "minecraft:villager/variant" => SubPredicate::VillagerVariant(IdSet::parse(v)?),
-            "minecraft:firework_explosion" => {
+            names::data_component_type::VILLAGER_VARIANT => {
+                SubPredicate::VillagerVariant(IdSet::parse(v)?)
+            }
+            names::data_component_type::FIREWORK_EXPLOSION => {
                 SubPredicate::FireworkExplosion(ExplosionTest::parse(v)?)
             }
-            "minecraft:fireworks" => {
+            names::data_component_type::FIREWORKS => {
                 let o = o()?;
                 SubPredicate::Fireworks(
                     o.get("explosions")
@@ -93,7 +101,7 @@ impl SubPredicate {
                     Bounds::field(o, "flight_duration")?,
                 )
             }
-            "minecraft:writable_book_content" => {
+            names::data_component_type::WRITABLE_BOOK_CONTENT => {
                 SubPredicate::WritableBook(
                     o()?.get("pages")
                         .map(|p| {
@@ -105,7 +113,7 @@ impl SubPredicate {
                         .transpose()?,
                 )
             }
-            "minecraft:written_book_content" => {
+            names::data_component_type::WRITTEN_BOOK_CONTENT => {
                 let o = o()?;
                 SubPredicate::WrittenBook {
                     pages: o
@@ -124,7 +132,7 @@ impl SubPredicate {
                     resolved: o.get("resolved").and_then(Value::as_bool),
                 }
             }
-            "minecraft:attribute_modifiers" => SubPredicate::AttributeModifiers(
+            names::data_component_type::ATTRIBUTE_MODIFIERS => SubPredicate::AttributeModifiers(
                 o()?.get("modifiers")
                     .map(|m| CollectionPredicate::parse(m, ModifierTest::parse))
                     .transpose()?,
@@ -141,12 +149,13 @@ impl SubPredicate {
     pub(super) fn matches_entity(&self, e: &EntityView<'_>, world: &dyn World) -> bool {
         match self {
             SubPredicate::CustomData(expected) => e
-                .component("minecraft:custom_data")
+                .component(names::data_component_type::CUSTOM_DATA)
                 .is_some_and(|actual| hybrid_item::item_nbt::compare_nbt(expected, &actual)),
-            SubPredicate::VillagerVariant(types) => {
-                holder_name(e.component("minecraft:villager/variant").as_ref())
-                    .is_some_and(|n| types.contains("minecraft:villager_type", n, world))
-            }
+            SubPredicate::VillagerVariant(types) => holder_name(
+                e.component(names::data_component_type::VILLAGER_VARIANT)
+                    .as_ref(),
+            )
+            .is_some_and(|n| types.contains(names::registry::VILLAGER_TYPE, n, world)),
             SubPredicate::Present(t) => hybrid_data::registry::DATA_COMPONENT_TYPE
                 .name(*t)
                 .is_some_and(|n| e.component(n).is_some()),
@@ -201,15 +210,17 @@ impl SubPredicate {
                     contents
                         .potion
                         .and_then(|p| registry::POTION.name(p))
-                        .is_some_and(|n| set.contains("minecraft:potion", n, world))
+                        .is_some_and(|n| set.contains(names::registry::POTION, n, world))
                 })
             }
             SubPredicate::CustomData(expected) => {
                 // `CustomData.EMPTY` without the component.
                 let actual = registry::DATA_COMPONENT_TYPE
-                    .id("minecraft:custom_data")
+                    .id(names::data_component_type::CUSTOM_DATA)
                     .and_then(nbt)
-                    .unwrap_or_else(|| hybrid_nbt::Tag::Compound(hybrid_nbt::Compound::new()));
+                    .unwrap_or_else(
+                        || hybrid_nbt::Tag::Compound(hybrid_nbt::Compound::new()),
+                    );
                 hybrid_item::item_nbt::compare_nbt(expected, &actual)
             }
             SubPredicate::JukeboxPlayable(songs) => {
@@ -223,7 +234,7 @@ impl SubPredicate {
                             let d = data.as_ref()?;
                             Some(d.jukebox_songs.get(usize::try_from(id).ok()?)?.name.clone())
                         })
-                        .is_some_and(|n| set.contains("minecraft:jukebox_song", &n, world))
+                        .is_some_and(|n| set.contains(names::registry::JUKEBOX_SONG, &n, world))
                 })
             }
             SubPredicate::Trim { material, pattern } => {
@@ -235,15 +246,17 @@ impl SubPredicate {
                         holder_name(trim.get(key)).is_some_and(|n| set.contains(registry, n, world))
                     })
                 };
-                holder_in(material, "material", "minecraft:trim_material")
-                    && holder_in(pattern, "pattern", "minecraft:trim_pattern")
+                holder_in(material, "material", names::registry::TRIM_MATERIAL)
+                    && holder_in(pattern, "pattern", names::registry::TRIM_PATTERN)
             }
             SubPredicate::VillagerVariant(types) => {
-                let Some(t) = registry::DATA_COMPONENT_TYPE.id("minecraft:villager/variant") else {
+                let Some(t) =
+                    registry::DATA_COMPONENT_TYPE.id(names::data_component_type::VILLAGER_VARIANT)
+                else {
                     return false;
                 };
                 holder_name(nbt(t).as_ref())
-                    .is_some_and(|n| types.contains("minecraft:villager_type", n, world))
+                    .is_some_and(|n| types.contains(names::registry::VILLAGER_TYPE, n, world))
             }
             SubPredicate::Present(t) => effective_component(stack, *t).is_some(),
             SubPredicate::Unsupported => false,
@@ -274,7 +287,7 @@ impl SubPredicate {
                     contents
                         .potion
                         .and_then(|p| registry::POTION.name(p))
-                        .is_some_and(|n| set.contains("minecraft:potion", n, world))
+                        .is_some_and(|n| set.contains(names::registry::POTION, n, world))
                 });
                 let all: Vec<EffectView> = contents
                     .all_effects()

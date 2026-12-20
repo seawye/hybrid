@@ -2,12 +2,13 @@
 //! (`ScoreboardSaveData.Packed.CODEC`). Fields at their default are left out, like Vanilla's
 //! `optionalFieldOf` with a default.
 
+use hybrid_data::names;
 use hybrid_nbt::{Compound, List, Tag};
 use hybrid_protocol::text::{Component, Style};
 
 use super::{
-    COLOR_NAMES, CollisionRule, CriteriaKind, DISPLAY_SLOTS, NumberFormat, Objective, RenderType,
-    Score, Scoreboard, Visibility, color_id,
+    COLOR_NAMES, CollisionRule, CriteriaKind, DISPLAY_SLOTS, HolderScores, NumberFormat, Objective,
+    RenderType, Score, Scoreboard, Visibility, color_id,
 };
 
 /// `DisplaySlot.getSerializedName` of a slot id.
@@ -35,14 +36,14 @@ pub fn slot_by_name(name: &str) -> Option<u8> {
 /// `NumberFormatTypes.CODEC`: the type and its fields.
 fn format_to_nbt(format: &NumberFormat) -> Tag {
     let (mut c, kind) = match format {
-        NumberFormat::Blank => (Compound::new(), "minecraft:blank"),
+        NumberFormat::Blank => (Compound::new(), names::number_format_type::BLANK),
         NumberFormat::Styled(style) => match style.to_nbt() {
-            Tag::Compound(c) => (c, "minecraft:styled"),
-            _ => (Compound::new(), "minecraft:styled"),
+            Tag::Compound(c) => (c, names::number_format_type::STYLED),
+            _ => (Compound::new(), names::number_format_type::STYLED),
         },
         NumberFormat::Fixed(value) => (
             Compound::new().with("value", value.to_nbt()),
-            "minecraft:fixed",
+            names::number_format_type::FIXED,
         ),
     };
     c.insert("type", kind);
@@ -154,7 +155,7 @@ impl Scoreboard {
         }
         let mut scores = Vec::new();
         for holder in self.holder_order.iter_ascending() {
-            for (objective, score) in self.scores.get(holder).into_iter().flatten() {
+            for (objective, score) in self.holder(holder).into_iter().flat_map(HolderScores::iter) {
                 let mut c = Compound::new()
                     .with("Name", holder)
                     .with("Objective", objective.as_str());

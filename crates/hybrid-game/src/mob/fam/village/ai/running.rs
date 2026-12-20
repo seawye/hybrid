@@ -1,6 +1,7 @@
 //! Start and tick of the villager behaviours: farming, trading, gifts and breeding.
 
 use crate::actions::{FireworkActions, Game};
+use hybrid_data::names;
 
 use super::super::villager::{self as v, profession, vs, vs_mut};
 use super::super::{state, state_mut};
@@ -77,8 +78,13 @@ pub fn behavior_start(t: &mut Tick<'_, '_>, b: &mut Behavior, now: i64) {
         } => {
             target_crop(t, *crop);
             let meal = ItemStack::new(items::BONE_MEAL.0, 1);
+            let changed =
+                !crate::item::matches(t.mob_ref().equipment.get(EquipmentSlot::MainHand), &meal);
             t.mob().equipment.set(EquipmentSlot::MainHand, meal);
             t.core_mut().mark_data_dirty();
+            if changed {
+                crate::mob::equipment::broadcast(t);
+            }
             *next_cycle = now;
             *worked = 0;
         }
@@ -191,18 +197,24 @@ fn look_at_interaction_target(t: &mut Tick<'_, '_>) -> Option<EntityId> {
     Some(target)
 }
 
+/// The villager's main hand item; the players tracking it see a change
+/// (`detectEquipmentUpdates`).
 pub(super) fn set_held(t: &mut Tick<'_, '_>, stack: ItemStack, drop_chance: f32) {
     let m = t.mob();
+    let changed = !crate::item::matches(m.equipment.get(EquipmentSlot::MainHand), &stack);
     m.equipment.set(EquipmentSlot::MainHand, stack);
     m.equipment.drop_chances[usize::from(EquipmentSlot::MainHand.ordinal())] = drop_chance;
     t.core_mut().mark_data_dirty();
+    if changed {
+        crate::mob::equipment::broadcast(t);
+    }
 }
 
 /// `WorkAtComposter.useWorkstation`: bread from wheat, then seeds into the composter.
 fn use_composter(t: &mut Tick<'_, '_>, pos: BlockPos) {
     const COMPOSTABLE: [u16; 2] = [items::WHEAT_SEEDS.0, items::BEETROOT_SEEDS.0];
     let mut state = t.level.block(pos);
-    if state.block().name() != "minecraft:composter" {
+    if state.block().name() != names::block::COMPOSTER {
         return;
     }
     // `makeBread`.
@@ -248,7 +260,7 @@ fn use_composter(t: &mut Tick<'_, '_>, pos: BlockPos) {
         t.cx.actions
             .push(WorldAction::SetBlock(pos, state, crate::level::update::ALL));
         crate::mob::living::post_game_event(t, events.block_change, center, Some(state));
-        play_block_sound(t, pos, "minecraft:block.composter.empty", false);
+        play_block_sound(t, pos, names::sound_event::BLOCK_COMPOSTER_EMPTY, false);
     }
     let mut total = 20;
     let mut seen = [0i32; 2];
@@ -447,7 +459,7 @@ pub fn behavior_tick(t: &mut Tick<'_, '_>, b: &mut Behavior, now: i64) {
 /// `CelebrateVillagersSurvivedRaid.tick`: sounds and fireworks.
 fn celebrate_tick(t: &mut Tick<'_, '_>) {
     if t.mob().random.next_int_bounded(100) == 0 {
-        v::make_sound(t, "minecraft:entity.villager.celebrate");
+        v::make_sound(t, names::sound_event::ENTITY_VILLAGER_CELEBRATE);
     }
     if t.mob().random.next_int_bounded(200) == 0 && no_blocks_above(t, t.block_pos()) {
         // A rocket of a random dye colour and flight duration from the eyes.
@@ -522,7 +534,7 @@ fn harvest_tick(
                 );
                 let event = crate::game_events::events().block_place;
                 crate::mob::living::post_game_event(t, event, center, Some(place));
-                play_block_sound(t, p, "minecraft:item.crop.plant", true);
+                play_block_sound(t, p, names::sound_event::ITEM_CROP_PLANT, true);
                 let inv = &mut state_mut(t.mob()).merchant.inventory;
                 inv[i].shrink(1);
                 if inv[i].is_empty() {
@@ -591,11 +603,11 @@ fn find_items_to_display(t: &mut Tick<'_, '_>, player: EntityId, look_time: &mut
 /// `GiveGiftToHero.throwGift`.
 fn throw_gift(t: &mut Tick<'_, '_>, hero: EntityId) {
     let table = if t.mob_ref().baby {
-        "minecraft:gameplay/hero_of_the_village/baby_gift".to_owned()
+        names::loot_table::GAMEPLAY_HERO_OF_THE_VILLAGE_BABY_GIFT.to_owned()
     } else {
         match prof(t) {
             profession::NONE | profession::NITWIT => {
-                "minecraft:gameplay/hero_of_the_village/unemployed_gift".to_owned()
+                names::loot_table::GAMEPLAY_HERO_OF_THE_VILLAGE_UNEMPLOYED_GIFT.to_owned()
             }
             p => format!(
                 "minecraft:gameplay/hero_of_the_village/{}_gift",

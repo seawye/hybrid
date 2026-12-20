@@ -102,23 +102,41 @@ impl Digging {
         }
         buildable = buildable && ctx.level.is_unobstructed(state, target);
         let allowed = dig_events::can_build(ctx, target, state, hand_index(hand), buildable);
-        if !allowed.unwrap_or(buildable)
-            || (allowed.is_some() && !ctx.placement_unchanged(hand, target, existing, stack))
-        {
+        if !allowed.unwrap_or(buildable) {
             // Bukkit's `BlockCanBuildEvent` turned a placement the client predicted down.
             self.plugin_denied |= buildable;
             return false;
         }
+        // As on Paper, the block goes over whatever the `BlockCanBuildEvent`'s handlers left
+        // at the target: that is the block it replaces.
+        let existing = ctx.level.block(target);
         let placed = crate::hooks::BlockPlaced {
             against: target.relative(place_ctx.face.opposite()),
             hand: hand_index(hand),
             item: stack,
         };
-        if !ctx.allow_place(hand, target, state, &placed) {
+        if !ctx.allow_place(target, state, &placed) {
+            // Paper reverts the placed block to the replaced one (`CraftBlockState.update(true,
+            // false)`), over what the handlers wrote there.
+            if ctx.level.block(target) != existing {
+                ctx.level.set_block(target, existing, update::CLIENTS);
+            }
             self.plugin_denied = true;
             return false;
         }
-        if !ctx.level.set_block(target, state, update::ALL_IMMEDIATE) {
+        // Paper fires `BlockPlaceEvent` with the block placed already: what the handlers wrote at
+        // the target (the placed block again, turned or replaced) stays, and the item is used.
+        let written = ctx.level.block(target);
+        if written != existing {
+            if written.block() != state.block() {
+                consume(ctx, hand, stack, false);
+                return true;
+            }
+            state = written;
+            if let Some(level) = ctx.level.level_mut() {
+                level.update_neighbors_at(target, existing.block());
+            }
+        } else if !ctx.level.set_block(target, state, update::ALL_IMMEDIATE) {
             return false;
         }
         // `placedState.is(block)`: the block components, `setPlacedBy` and `PLACED_BLOCK` only
@@ -163,18 +181,7 @@ impl Digging {
             ctx.actor.entity,
             Some(placed),
         );
-        if !ctx.actor.creative() {
-            let slot = match hand {
-                Hand::MainHand => ctx.inventory.selected_item_mut(),
-                Hand::OffHand => Some(&mut ctx.inventory.offhand),
-            };
-            if let Some(slot) = slot {
-                slot.shrink(1);
-                if solid_bucket {
-                    *slot = ItemStack::new(hybrid_data::item::ids::BUCKET.0, 1);
-                }
-            }
-        }
+        consume(ctx, hand, stack, solid_bucket);
         true
     }
 
@@ -211,13 +218,15 @@ impl Digging {
             return Some(false);
         }
         if !level.spawner_env.spawner_blocks_work {
-            sink.send(&hybrid_protocol::packets::play::clientbound::SystemChat {
-                content: hybrid_protocol::text::Component::translatable_args(
-                    "advMode.notEnabled.spawner",
-                    Vec::new(),
-                ),
-                overlay: false,
-            });
+            sink.send(
+                &hybrid_protocol::packets::play::clientbound::SystemChat {
+                    content: hybrid_protocol::text::Component::translatable_args(
+                        "advMode.notEnabled.spawner",
+                        Vec::new(),
+                    ),
+                    overlay: false,
+                },
+            );
             return Some(false);
         }
         // An operator's egg with `entity_data` sets the whole entity data.
@@ -447,6 +456,25 @@ fn place_still_there(
         }
     }
     state
+}
+
+/// Uses one of the placed item (a solid bucket leaves the empty bucket), outside creative. As
+/// on Paper, only while the hand still holds `stack`, the stack the placement started with:
+/// a stack the event handlers put in the hand stays as they left it.
+fn consume(ctx: &mut PlayContext<'_>, hand: Hand, stack: &ItemStack, solid_bucket: bool) {
+    if ctx.actor.creative() {
+        return;
+    }
+    let slot = match hand {
+        Hand::MainHand => ctx.inventory.selected_item_mut(),
+        Hand::OffHand => Some(&mut ctx.inventory.offhand),
+    };
+    if let Some(slot) = slot.filter(|slot| **slot == *stack) {
+        slot.shrink(1);
+        if solid_bucket {
+            *slot = ItemStack::new(hybrid_data::item::ids::BUCKET.0, 1);
+        }
+    }
 }
 
 /// The block entity data, the block components and `Block.setPlacedBy` of the placed block.

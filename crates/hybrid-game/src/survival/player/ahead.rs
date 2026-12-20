@@ -17,7 +17,7 @@ use hybrid_base::{Aabb, Vec3};
 use hybrid_world::entity::{Dimensions, EntityFlags, EntityRef};
 
 use super::blocks::{self, BlockAccess, BlockFacts, FluidContact};
-use super::client_travel::{StepQuestion, edge_fall, server_collide, server_step_delta, step_way};
+use super::client_travel::{StepQuestion, client_motion, edge_fall, server_collide, step_way};
 use crate::state::PlayerData;
 
 /// The bits of a box: answers are kept for exactly the same box.
@@ -79,7 +79,8 @@ impl PlayerAhead {
         let (pos, aabb, flags) = (entity.pos(), entity.aabb(), entity.flags());
         let stuck = player.connection.movement.stuck;
         let stuck = (stuck.length_sqr() > 1.0e-7).then_some(stuck);
-        let asked = server_step_delta(entity.velocity(), stuck);
+        let velocity = super::travel::travel_velocity(entity, player, blocks);
+        let asked = client_motion(entity, player, false, stuck, velocity).delta;
         let on_ground = flags.contains(EntityFlags::ON_GROUND);
         let edge_fall = edge_fall(flags, player);
         let fast_fall = player.survival.fall_distance > 2.5;
@@ -132,9 +133,10 @@ impl PlayerAhead {
             &super::MoveBlocks(blocks, border),
             &pose_box,
             stepped.y,
+            super::travel::snow_collision(player.survival.fall_distance),
             &mut Vec::new(),
         );
-        self.fits = Some((box_bits(&pose_box), fits));
+        self.fits = Some((box_bits(&pose_box), fast_fall, fits));
     }
 
     /// Whether the answers hold for `blocks`.
@@ -169,8 +171,9 @@ impl PlayerAhead {
     }
 
     /// `noCollision` of the pose box `aabb` ([`pose_box`]), if worked out for it.
-    pub fn fits(&self, blocks: &dyn BlockAccess, aabb: &Aabb) -> Option<bool> {
-        let (b, fits) = self.fits.as_ref()?;
-        (*b == box_bits(aabb) && self.holds(blocks)).then_some(*fits)
+    /// `fast_fall`: after a fall of more than 2.5 (powder snow collides).
+    pub fn fits(&self, blocks: &dyn BlockAccess, aabb: &Aabb, fast_fall: bool) -> Option<bool> {
+        let (b, fast, fits) = self.fits.as_ref()?;
+        (*b == box_bits(aabb) && *fast == fast_fall && self.holds(blocks)).then_some(*fits)
     }
 }

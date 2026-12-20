@@ -3,6 +3,7 @@
 
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Vec3};
+use hybrid_data::names;
 use hybrid_world::entity::EntityId;
 
 use super::{spec, state, state_mut};
@@ -147,20 +148,32 @@ fn sniffer_state(m: &MobData) -> u8 {
 pub fn transition_to(t: &mut Tick<'_, '_>, s: u8) {
     match s {
         FEELING_HAPPY => {
-            crate::mob::kinds::play_sound(t, "minecraft:entity.sniffer.happy", 1.0, 1.0);
+            crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_SNIFFER_HAPPY, 1.0, 1.0);
         }
         SCENTING => {
             let pitch = if t.mob_ref().baby { 1.3 } else { 1.0 };
-            crate::mob::kinds::play_sound(t, "minecraft:entity.sniffer.scenting", 1.0, pitch);
+            crate::mob::kinds::play_sound(
+                t,
+                names::sound_event::ENTITY_SNIFFER_SCENTING,
+                1.0,
+                pitch,
+            );
         }
-        SNIFFING => crate::mob::kinds::play_sound(t, "minecraft:entity.sniffer.sniffing", 1.0, 1.0),
+        SNIFFING => {
+            crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_SNIFFER_SNIFFING, 1.0, 1.0);
+        }
         DIGGING => {
             let at = t.mob_ref().tick_count + 120;
             state_mut(t.mob()).drop_seed_at_tick = at;
             super::entity_event(t, 63);
         }
         RISING => {
-            crate::mob::kinds::play_sound(t, "minecraft:entity.sniffer.digging_stop", 1.0, 1.0);
+            crate::mob::kinds::play_sound(
+                t,
+                names::sound_event::ENTITY_SNIFFER_DIGGING_STOP,
+                1.0,
+                1.0,
+            );
         }
         _ => {}
     }
@@ -351,7 +364,7 @@ pub fn before_tick(t: &mut Tick<'_, '_>) {
         && state(t.mob_ref()).drop_seed_at_tick == t.mob_ref().tick_count
     {
         let head = head_block(t);
-        let items = super::gift_loot(t, "minecraft:gameplay/sniffer_digging");
+        let items = super::gift_loot(t, names::loot_table::GAMEPLAY_SNIFFER_DIGGING);
         let dropper = Some((t.core().uuid(), t.core().kind()));
         for stack in items {
             let (uuid, y_rot, velocity, item_random) =
@@ -367,7 +380,7 @@ pub fn before_tick(t: &mut Tick<'_, '_>) {
                 stack,
             });
         }
-        crate::mob::kinds::play_sound(t, "minecraft:entity.sniffer.drop_seed", 1.0, 1.0);
+        crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_SNIFFER_DROP_SEED, 1.0, 1.0);
     }
 }
 
@@ -381,7 +394,8 @@ pub fn update_activity(t: &mut Tick<'_, '_>) {
 }
 
 pub fn ambient_sound(m: &MobData) -> Option<&'static str> {
-    (!matches!(sniffer_state(m), DIGGING | SEARCHING)).then_some("minecraft:entity.sniffer.idle")
+    (!matches!(sniffer_state(m), DIGGING | SEARCHING))
+        .then_some(names::sound_event::ENTITY_SNIFFER_IDLE)
 }
 
 /// `Sniffer.spawnChildFromBreeding`: a sniffer egg instead of a baby.
@@ -389,7 +403,7 @@ pub fn spawn_child_from_breeding(t: &mut Tick<'_, '_>, partner: EntityId) {
     super::finalize_child_from_breeding(t, partner);
     let r = &mut t.mob().random;
     let pitch = (r.next_float() - r.next_float()) * 0.2 + 0.5;
-    crate::mob::kinds::play_sound(t, "minecraft:entity.sniffer.egg_plop", 1.0, pitch);
+    crate::mob::kinds::play_sound(t, names::sound_event::BLOCK_SNIFFER_EGG_PLOP, 1.0, pitch);
     let (uuid, y_rot, velocity, item_random) = crate::seeds::new_item_entity(&t.level.seeds);
     let pos = t.pos();
     t.env.out.push(crate::output::Effect::DropItem {
@@ -400,7 +414,7 @@ pub fn spawn_child_from_breeding(t: &mut Tick<'_, '_>, partner: EntityId) {
         velocity,
         y_rot,
         pickup_delay: 10,
-        stack: crate::mob::equipment::stack("minecraft:sniffer_egg"),
+        stack: crate::mob::equipment::stack(names::item::SNIFFER_EGG),
     });
 }
 
@@ -425,7 +439,7 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
             ix.ents,
             None,
             ix.target,
-            "minecraft:entity.sniffer.eat",
+            names::sound_event::ENTITY_SNIFFER_EAT,
             hybrid_protocol::packets::play::clientbound::SoundSource::Neutral,
             1.0,
             pitch,

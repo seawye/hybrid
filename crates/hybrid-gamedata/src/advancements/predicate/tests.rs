@@ -316,3 +316,40 @@ fn firework_book_and_modifier_sub_predicates() {
     assert!(!m(json!({"operation": "add_multiplied_base"})).test(data, &sword, &Flat));
     assert!(!m(json!({"id": "other"})).test(data, &sword, &Flat));
 }
+
+#[test]
+fn uuid_only_nbt_matches_like_the_full_compare() {
+    // A predicate that `nbt_uuid_only` takes holds for exactly the saved data whose `UUID` is
+    // that array; the others are left to the full compare.
+    use hybrid_nbt::{Compound, Tag};
+    let data: Option<&crate::GameData> = None;
+    let parse = |nbt: &str| EntityPredicate::parse(&json!({ "nbt": nbt })).unwrap();
+    for other in [
+        "{UUID:[I;0,0,0,10],Tags:[\"a\"]}",
+        "{UUID:[I;0,0,10]}",
+        "{UUID:[0,0,0,10]}",
+        "{UUIDs:[I;0,0,0,10]}",
+    ] {
+        assert_eq!(parse(other).nbt_uuid_only(), None, "{other}");
+    }
+    assert_eq!(
+        EntityPredicate::parse(&json!({"nbt": "{UUID:[I;0,0,0,10]}", "type": "minecraft:marker"}))
+            .unwrap()
+            .nbt_uuid_only(),
+        None
+    );
+    let p = parse("{UUID:[I;-1320175556,-1270790790,-1995486549,-810104026]}");
+    let wanted = p.nbt_uuid_only().expect("a UUID check");
+    for uuid in [wanted, 10, wanted ^ 1, wanted ^ (1 << 127)] {
+        let mut nbt = Compound::new();
+        nbt.insert("Pos", Tag::List(hybrid_nbt::List(Vec::new())));
+        nbt.insert("UUID", Tag::uuid(uuid));
+        nbt.insert(
+            "Tags",
+            Tag::List(hybrid_nbt::List(vec![Tag::String("a".into())])),
+        );
+        let mut v = EntityView::new("minecraft:marker", Vec3::new(0.5, 0.0, 0.5));
+        v.nbt = Some(Box::new(nbt));
+        assert_eq!(p.matches(data, &v, &Flat, None), uuid == wanted, "{uuid:x}");
+    }
+}

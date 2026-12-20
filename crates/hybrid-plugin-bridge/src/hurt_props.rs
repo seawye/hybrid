@@ -156,7 +156,8 @@ fn set_hurt(entities: &mut Entities, id: EntityId, p: u32, value: f64) -> Result
         let s = &mut player.survival;
         match p {
             prop::NO_DAMAGE_TICKS => s.damage_cooldown = whole(value, 0..=i32::MAX)?,
-            prop::LAST_DAMAGE => s.last_hurt = float(value, 0.0..=f32::MAX)?,
+            // Paper casts any value, Infinity and NaN included.
+            prop::LAST_DAMAGE => s.last_hurt = value as f32,
             _ => s.max_damage_cooldown = whole(value, 0..=i32::MAX)?,
         }
         return Ok(());
@@ -177,7 +178,7 @@ fn set_hurt(entities: &mut Entities, id: EntityId, p: u32, value: f64) -> Result
     let m = entities.mob_mut(id).ok_or(status::INVALID_ARGUMENT)?;
     match p {
         prop::NO_DAMAGE_TICKS => m.damage_cooldown = whole(value, 0..=i32::MAX)?,
-        _ => m.last_hurt = float(value, 0.0..=f32::MAX)?,
+        _ => m.last_hurt = value as f32,
     }
     Ok(())
 }

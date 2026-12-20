@@ -73,7 +73,10 @@ impl<T: Clone> Tracker<T> {
         {
             return Err(error);
         }
-        source.send_success(env.global, message(single, count, self.total), broadcast);
+        // Like Vanilla's message suppliers: nothing is made for a silent source.
+        if !source.silent {
+            source.send_success(env.global, message(single, count, self.total), broadcast);
+        }
         Ok(self.total)
     }
 
@@ -89,6 +92,7 @@ impl<T: Clone> Tracker<T> {
     ) -> Result<i32, CommandError> {
         let message = match self.pick(false) {
             (_, 0) => return Err(zero()),
+            _ if source.silent => return Ok(self.total),
             (Some(element), 1) => single(element),
             (_, count) => multiple(count),
         };

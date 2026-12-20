@@ -1369,14 +1369,3 @@ impl EventKind for ResourcesReloaded {
     const KIND: u32 = abi::events::event::RESOURCES_RELOADED;
     type Event<'a> = ReloadEvent<'a>;
 }
-
-///  Since 1.35. A command was registered and its Brigadier node is exposed
-///  (`CommandRegisteredEvent`); cancellable.
-///  Runs on the global owner.
-#[derive(Debug)]
-pub enum PaperCommandRegistered {}
-
-impl EventKind for PaperCommandRegistered {
-    const KIND: u32 = abi::events::event::PAPER_COMMAND_REGISTERED;
-    type Event<'a> = CommandRegisteredEvent<'a>;
-}

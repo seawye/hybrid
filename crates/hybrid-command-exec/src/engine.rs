@@ -15,6 +15,7 @@ use hybrid_command::{Arg as ErrArg, Parsed};
 use hybrid_protocol::text::Component;
 
 use super::functions::Instantiated;
+use super::prepared::Prepared;
 use super::source::CommandSource;
 use super::{Env, SignedArguments, dispatch, execute, functions};
 
@@ -28,6 +29,20 @@ pub struct Line {
     pub parsed: Arc<Parsed<CommandId>>,
     /// Signed arguments of a player's command.
     pub signed: Option<Arc<SignedArguments>>,
+    /// The steps prepared on load ([`Line::prepared`]).
+    pub prepared: Option<Arc<Prepared>>,
+}
+
+impl Line {
+    /// A function line: with its prepared steps.
+    pub fn prepared(parsed: Arc<Parsed<CommandId>>) -> Line {
+        let prepared = Prepared::of(&parsed).map(Arc::new);
+        Line {
+            parsed,
+            signed: None,
+            prepared,
+        }
+    }
 }
 
 /// Where a result goes (`CommandResultCallback`).
@@ -76,6 +91,15 @@ impl Callback {
     pub fn fire(&self, env: &mut Env<'_>, success: bool, value: i32) {
         if !self.is_nested() {
             self.fire_one(env, success, value);
+            return;
+        }
+        // A chain of two plain callbacks (the usual depth) needs no walk.
+        if let Callback::Chain(pair) = self
+            && !pair.0.is_nested()
+            && !pair.1.is_nested()
+        {
+            pair.0.fire_one(env, success, value);
+            pair.1.fire_one(env, success, value);
             return;
         }
         let mut pending = vec![self];
@@ -172,6 +196,15 @@ impl Drop for Callback {
                 _ => {}
             }
         }
+        // Only a nested callback this one alone holds has links to undo.
+        let alone = match self {
+            Callback::Chain(pair) => Arc::strong_count(pair) == 1,
+            Callback::Announce(inner) => Arc::strong_count(inner) == 1,
+            _ => false,
+        };
+        if !alone {
+            return;
+        }
         let mut pending = Vec::new();
         unlink(self, &mut pending);
         while let Some(mut callback) = pending.pop() {
@@ -227,10 +260,12 @@ struct Frame {
 }
 
 /// `BuildContexts`: runs the redirect modifiers from `stage` on, then queues the command.
+/// The sources of queue entries are boxed: entries move several times on their way through
+/// the queue.
 struct Build {
     line: Line,
     stage: usize,
-    original: CommandSource,
+    original: Box<CommandSource>,
     sources: Vec<CommandSource>,
     /// Sources known only when the entry runs (`execute if function`).
     later: Option<Arc<Mutex<Vec<CommandSource>>>>,
@@ -250,13 +285,13 @@ enum Action {
         function: Arc<Instantiated>,
         callback: Callback,
         return_parent: bool,
-        source: CommandSource,
+        source: Box<CommandSource>,
     },
     /// The lines of a function from `index` on.
     Lines {
         function: Arc<Instantiated>,
         index: usize,
-        source: CommandSource,
+        source: Box<CommandSource>,
     },
     /// `FallthroughTask`.
     Fallthrough,
@@ -268,13 +303,13 @@ enum Action {
     /// `IsolatedCall` of `execute if function`.
     Isolated {
         functions: Arc<[Arc<Instantiated>]>,
-        source: CommandSource,
+        source: Box<CommandSource>,
         output: Callback,
     },
     /// Feedback once the entries before it ran (`debug function`).
     Message {
-        source: CommandSource,
-        message: Component,
+        source: Box<CommandSource>,
+        message: Box<Component>,
     },
 }
 
@@ -333,7 +368,7 @@ impl Engine {
             action: Action::Build(Build {
                 line,
                 stage: 0,
-                original: source.clone(),
+                original: Box::new(source.clone()),
                 sources: vec![source],
                 later: None,
                 mods: Mods::default(),
@@ -356,7 +391,7 @@ impl Engine {
                 function,
                 callback,
                 return_parent: false,
-                source,
+                source: Box::new(source),
             },
         });
     }
@@ -435,17 +470,7 @@ impl Engine {
                 line,
                 sources,
                 mods,
-            } => {
-                // Ordinary commands have no access to this queue. Their continuations
-                // would always run immediately, in source order, up to the quota.
-                for source in sources {
-                    self.cost();
-                    run_command(&line, &source, mods, env);
-                    if self.quota <= 0 {
-                        break;
-                    }
-                }
-            }
+            } => self.execute_all(&line, sources, mods, env),
             Action::Call {
                 function,
                 callback,
@@ -480,22 +505,52 @@ impl Engine {
                 mut index,
                 source,
             } => {
-                // A plain local line's Build and Execute have no intervening work.
-                // Keep both queue entries at the overflow boundary for the same limit.
+                // A local line whose only queue work is function calls runs here: its Build
+                // and Execute entries would run next, with no other work in between, and the
+                // quota ends both the same way. Calls it queues run before the rest of the
+                // function. Near the overflow limit the entries are queued.
                 while let Some(line) = function.lines.get(index) {
-                    if !line.parsed.stages.is_empty()
-                        || is_custom_command(line.parsed.command)
+                    if !runs_inline(line)
                         || !env.has(source.world)
-                        || self.queue.len() >= MAX_QUEUE
+                        || self.queue.len() >= MAX_QUEUE.saturating_sub(2)
                     {
                         break;
                     }
-                    self.cost();
-                    run_command(line, &source, Mods::default(), env);
-                    if self.quota <= 0 {
+                    if line.parsed.stages.is_empty() && !is_custom_command(line.parsed.command) {
+                        self.cost();
+                        run_command(line, &source, Mods::default(), env);
+                    } else if !self.tests_inline(line, &source, &frame, env)
+                        && let Some((sources, mods)) = self.contexts(
+                            line,
+                            0,
+                            &source,
+                            vec![CommandSource::clone(&source)],
+                            Mods::default(),
+                            &frame,
+                            env,
+                        )
+                        && self.quota > 0
+                    {
+                        self.execute_all(line, sources, mods, env);
+                    }
+                    if self.quota <= 0 || self.overflow {
                         return;
                     }
                     index = index.saturating_add(1);
+                    if !self.new_top.is_empty() {
+                        // The line queued function calls: the rest of the function follows them.
+                        if index < function.lines.len() {
+                            self.queue(
+                                &frame,
+                                Action::Lines {
+                                    function,
+                                    index,
+                                    source,
+                                },
+                            );
+                        }
+                        return;
+                    }
                 }
                 let Some(line) = function.lines.get(index).cloned() else {
                     return;
@@ -506,7 +561,7 @@ impl Engine {
                         line,
                         stage: 0,
                         original: source.clone(),
-                        sources: vec![source.clone()],
+                        sources: vec![CommandSource::clone(&source)],
                         later: None,
                         mods: Mods::default(),
                     }),
@@ -533,7 +588,7 @@ impl Engine {
                 }
             }
             Action::Message { source, message } => {
-                source.send_success(env.global, message, true);
+                source.send_success(env.global, *message, true);
             }
             Action::Isolated {
                 functions,
@@ -566,18 +621,45 @@ impl Engine {
     fn build(&mut self, build: Build, frame: &Frame, env: &mut Env<'_>) {
         let Build {
             line,
-            mut stage,
+            stage,
             original,
             mut sources,
             later,
-            mut mods,
+            mods,
         } = build;
         if let Some(later) = later {
             sources = std::mem::take(&mut *later.lock().unwrap_or_else(PoisonError::into_inner));
         }
+        if let Some((sources, mods)) =
+            self.contexts(&line, stage, &original, sources, mods, frame, env)
+        {
+            self.queue(
+                frame,
+                Action::Execute {
+                    line,
+                    sources,
+                    mods,
+                },
+            );
+        }
+    }
+
+    /// The redirect modifiers of `BuildContexts.execute` from `stage` on: the sources the
+    /// command then runs for, unless the modifiers queued work of their own.
+    #[allow(clippy::too_many_arguments, reason = "the parts of a `Build`")]
+    fn contexts(
+        &mut self,
+        line: &Line,
+        mut stage: usize,
+        original: &CommandSource,
+        mut sources: Vec<CommandSource>,
+        mut mods: Mods,
+        frame: &Frame,
+        env: &mut Env<'_>,
+    ) -> Option<(Vec<CommandSource>, Mods)> {
         let parsed = &line.parsed;
         loop {
-            sources = forward_remote(sources, &line, stage, mods, env);
+            sources = forward_remote(sources, line, stage, mods, env);
             let Some(st) = parsed.stages.get(stage) else {
                 break;
             };
@@ -587,37 +669,79 @@ impl Engine {
             if let Some(modifier) = st.modifier {
                 if is_custom_modifier(modifier) {
                     self.custom_modifier(
-                        modifier, &line, stage, original, sources, mods, frame, env,
+                        modifier,
+                        line,
+                        stage,
+                        original.clone(),
+                        sources,
+                        mods,
+                        frame,
+                        env,
                     );
-                    return;
+                    return None;
                 }
                 self.cost();
                 // Tests only drop sources. Below the fork limit no prefix can
-                // overflow, and a forked test error drops just that source.
+                // overflow; a forked test error drops just that source, an unforked one
+                // ends the command after its message.
                 if let CommandId::Execute(ExecuteOp::Test { condition, unless }) = modifier
-                    && mods.forked
                     && sources.len() < self.fork_limit
                 {
+                    let mut failed = false;
                     sources.retain(|source| {
-                        env.at(source.world, |env| {
-                            execute::test(condition, &st.args, source, env)
-                                .is_ok_and(|count| (count > 0) != unless)
-                        })
+                        if failed {
+                            return false;
+                        }
+                        let tested = env.at(source.world, |env| {
+                            line.prepared
+                                .as_deref()
+                                .and_then(|p| p.test(stage, source, env))
+                                .unwrap_or_else(|| execute::test(condition, &st.args, source, env))
+                        });
+                        match tested {
+                            Ok(count) => (count > 0) != unless,
+                            Err(e) => {
+                                handle_error(source, env, &e, mods.forked);
+                                failed = !mods.forked;
+                                false
+                            }
+                        }
                     });
+                    if failed {
+                        return None;
+                    }
+                    stage = stage.saturating_add(1);
+                    continue;
+                }
+                // One source with a prepared store: it is replaced in place (one new source,
+                // below any fork limit above one).
+                if self.fork_limit > 1
+                    && let Some(prepared) = line.prepared.as_deref()
+                    && let [only] = sources.as_mut_slice()
+                    && let Some(stored) = env.at(only.world, |env| prepared.store(stage, only, env))
+                {
+                    *only = stored;
                     stage = stage.saturating_add(1);
                     continue;
                 }
                 let mut next = Vec::new();
                 for source in &sources {
                     let modified = env.at(source.world, |env| {
-                        execute::modify(modifier, &st.args, source, env)
+                        match line
+                            .prepared
+                            .as_deref()
+                            .and_then(|p| p.store(stage, source, env))
+                        {
+                            Some(stored) => Ok(vec![stored]),
+                            None => execute::modify(modifier, &st.args, source, env),
+                        }
                     });
                     match modified {
                         Ok(new) => {
                             if next.len().saturating_add(new.len()) >= self.fork_limit {
                                 let limit = i32::try_from(self.fork_limit).unwrap_or(i32::MAX);
                                 handle_error(
-                                    &original,
+                                    original,
                                     env,
                                     &CommandError::new(
                                         "command.forkLimit",
@@ -625,7 +749,7 @@ impl Engine {
                                     ),
                                     mods.forked,
                                 );
-                                return;
+                                return None;
                             }
                             if next.is_empty() {
                                 next = new;
@@ -636,7 +760,7 @@ impl Engine {
                         Err(e) => {
                             handle_error(source, env, &e, mods.forked);
                             if !mods.forked {
-                                return;
+                                return None;
                             }
                         }
                     }
@@ -649,14 +773,14 @@ impl Engine {
             if mods.is_return {
                 self.queue(frame, Action::Fallthrough);
             }
-            return;
+            return None;
         }
         let command = parsed.command;
         if is_custom_command(command) {
             for source in sources {
-                self.custom_command(command, &line, &source, mods, frame, env);
+                self.custom_command(command, line, &source, mods, frame, env);
             }
-            return;
+            return None;
         }
         if mods.is_return
             && let Some(first) = sources.first()
@@ -664,14 +788,89 @@ impl Engine {
             let returning = first.with_callback(Callback::chain(&first.callback, &frame.ret));
             sources = vec![returning];
         }
-        self.queue(
-            frame,
-            Action::Execute {
-                line,
-                sources,
-                mods,
-            },
-        );
+        Some((sources, mods))
+    }
+
+    /// A line whose modifiers are all `execute if|unless` tests, for the one source of a
+    /// function: [`Engine::contexts`] then [`Engine::execute_all`] (or the function call)
+    /// without a source list. A dropped source still costs the remaining tests, as it does
+    /// there. `false`: not such a line, nothing done.
+    fn tests_inline(
+        &mut self,
+        line: &Line,
+        source: &CommandSource,
+        frame: &Frame,
+        env: &mut Env<'_>,
+    ) -> bool {
+        let parsed = &line.parsed;
+        if self.fork_limit <= 1
+            || !parsed.stages.iter().all(|st| {
+                st.modifier
+                    .is_none_or(|m| matches!(m, CommandId::Execute(ExecuteOp::Test { .. })))
+            })
+        {
+            return false;
+        }
+        let mut mods = Mods::default();
+        let mut kept = true;
+        for (stage, st) in parsed.stages.iter().enumerate() {
+            if st.forks {
+                mods.forked = true;
+            }
+            let Some(CommandId::Execute(ExecuteOp::Test { condition, unless })) = st.modifier
+            else {
+                continue;
+            };
+            self.cost();
+            if !kept {
+                continue;
+            }
+            let tested = env.at(source.world, |env| {
+                line.prepared
+                    .as_deref()
+                    .and_then(|p| p.test(stage, source, env))
+                    .unwrap_or_else(|| execute::test(condition, &st.args, source, env))
+            });
+            match tested {
+                Ok(count) => kept = (count > 0) != unless,
+                Err(e) => {
+                    handle_error(source, env, &e, mods.forked);
+                    if !mods.forked {
+                        return true;
+                    }
+                    kept = false;
+                }
+            }
+        }
+        if !kept {
+            return true;
+        }
+        if is_custom_command(parsed.command) {
+            self.custom_command(parsed.command, line, source, mods, frame, env);
+        } else if self.quota > 0 {
+            self.cost();
+            run_command(line, source, mods, env);
+        }
+        true
+    }
+
+    /// `ExecuteCommand` for each source in order, up to the quota.
+    fn execute_all(
+        &mut self,
+        line: &Line,
+        sources: Vec<CommandSource>,
+        mods: Mods,
+        env: &mut Env<'_>,
+    ) {
+        // Ordinary commands have no access to this queue. Their continuations
+        // would always run immediately, in source order, up to the quota.
+        for source in sources {
+            self.cost();
+            run_command(line, &source, mods, env);
+            if self.quota <= 0 {
+                break;
+            }
+        }
     }
 
     /// `return run` and `execute if|unless function`.
@@ -701,7 +900,7 @@ impl Engine {
                 Action::Build(Build {
                     line: line.clone(),
                     stage: next_stage,
-                    original,
+                    original: Box::new(original),
                     sources,
                     later: None,
                     mods: Mods {
@@ -759,7 +958,7 @@ impl Engine {
                     frame,
                     Action::Isolated {
                         functions: Arc::clone(&instantiated),
-                        source: context,
+                        source: Box::new(context),
                         output,
                     },
                 );
@@ -771,7 +970,7 @@ impl Engine {
                 Action::Build(Build {
                     line: line.clone(),
                     stage: next_stage,
-                    original,
+                    original: Box::new(original),
                     sources: Vec::new(),
                     later: Some(passed),
                     mods,
@@ -839,7 +1038,7 @@ impl Engine {
                 vec![ErrArg::Str(name)],
             ));
         }
-        let arguments = functions::arguments(command, args, source, env)?;
+        let arguments = functions::arguments(command, args, source, env, &found)?;
         // A silent source (every function line) gets no message: it is not built.
         if !source.silent {
             let message = if let [only] = found.as_slice() {
@@ -885,7 +1084,7 @@ impl Engine {
         let secs = hybrid_platform::time::wall()
             .duration_since(hybrid_platform::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        let (y, mo, d, h, mi, s) = crate::access::utc(secs);
+        let (y, mo, d, h, mi, s) = hybrid_base::date::local(secs);
         let output = format!("debug-trace-{y:04}-{mo:02}-{d:02}_{h:02}.{mi:02}.{s:02}.txt");
         let dir = env
             .global
@@ -917,7 +1116,7 @@ impl Engine {
                             function: instantiated,
                             callback: Callback::Empty,
                             return_parent: false,
-                            source: function_source.clone(),
+                            source: Box::new(function_source.clone()),
                         },
                     );
                     tracker.track(
@@ -956,8 +1155,8 @@ impl Engine {
         self.queue(
             frame,
             Action::Message {
-                source: source.clone(),
-                message,
+                source: Box::new(source.clone()),
+                message: Box::new(message),
             },
         );
         Ok(())
@@ -1005,7 +1204,7 @@ impl Engine {
                     function,
                     callback: decorate(&only.id, original.callback.clone()),
                     return_parent: false,
-                    source: no_callback,
+                    source: Box::new(no_callback),
                 },
             );
             return Ok(());
@@ -1024,7 +1223,7 @@ impl Engine {
                         function,
                         callback: decorate(id, output.clone()),
                         return_parent: true,
-                        source: no_callback.clone(),
+                        source: Box::new(no_callback.clone()),
                     },
                 );
             }
@@ -1040,7 +1239,7 @@ impl Engine {
                         function,
                         callback: decorate(id, original_callback.clone()),
                         return_parent: false,
-                        source: no_callback.clone(),
+                        source: Box::new(no_callback.clone()),
                     },
                 );
             }
@@ -1054,7 +1253,7 @@ impl Engine {
                     function,
                     callback: decorate(id, Callback::Accumulate(Arc::clone(&acc))),
                     return_parent: false,
-                    source: no_callback.clone(),
+                    source: Box::new(no_callback.clone()),
                 },
             );
         }
@@ -1098,7 +1297,7 @@ fn forward_remote(
                 action: Action::Build(Build {
                     line,
                     stage,
-                    original: source.clone(),
+                    original: Box::new(source.clone()),
                     sources: vec![source],
                     later: None,
                     mods,
@@ -1115,6 +1314,20 @@ fn forward_remote(
         });
     }
     local
+}
+
+/// Whether neither a modifier of the line nor its command works on the queue other than by
+/// queueing function calls: then its Build only queues the Execute entry or those calls,
+/// and nothing it does depends on the entries after it (`return` discards them).
+fn runs_inline(line: &Line) -> bool {
+    !matches!(
+        line.parsed.command,
+        CommandId::ReturnValue | CommandId::ReturnFail | CommandId::DebugFunction
+    ) && line
+        .parsed
+        .stages
+        .iter()
+        .all(|st| st.modifier.is_none_or(|m| !is_custom_modifier(m)))
 }
 
 /// Commands that work on the queue themselves (`CustomCommandExecutor`).
@@ -1144,7 +1357,10 @@ fn run_command(line: &Line, source: &CommandSource, mods: Mods, env: &mut Env<'_
     let empty = SignedArguments::new();
     let signed = line.signed.as_deref().unwrap_or(&empty);
     let result = env.at(source.world, |env| {
-        let result = dispatch::execute(source, env, &line.parsed, signed);
+        let result = match line.prepared.as_deref().and_then(|p| p.run(source, env)) {
+            Some(result) => result,
+            None => dispatch::execute(source, env, &line.parsed, signed),
+        };
         // The scores of what the command destroyed go at once, like `onDestroyed`.
         crate::scoreboard::entities_destroyed(env.global, &mut env.level.entities);
         result

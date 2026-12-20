@@ -39,36 +39,67 @@ impl std::fmt::Debug for ReadStamp {
     }
 }
 
-/// The section a thread read a block from last.
+/// A section a thread read a block from.
 #[derive(Clone, Copy)]
-struct LastSection {
-    /// The table ([`Holders::id`], [`Holders::tracked`] in [`LAST_TRACKED`]) and its state
-    /// ([`Holders::epoch`]) the entry was taken from.
-    id: u64,
-    epoch: u64,
+struct Slot {
     chunk: ChunkPos,
     /// Section y (block y >> 4).
     section_y: i32,
     /// The chunk's level is at most full (`load_now` needs no load).
     loaded_now: bool,
+    /// Null in an empty slot.
     section: *const Section,
 }
 
-const EMPTY: LastSection = LastSection {
-    id: 0,
-    epoch: 0,
+const NO_SLOT: Slot = Slot {
     chunk: ChunkPos { x: 0, z: 0 },
     section_y: 0,
     loaded_now: false,
     section: ptr::null(),
 };
 
+/// Slots of [`SectionCache::recent`].
+const RECENT_LEN: usize = 8;
+
+/// One thread's cache of one kind of reads.
+struct SectionCache {
+    /// The table ([`Holders::id`], [`Holders::tracked`] in [`LAST_TRACKED`]) and its state
+    /// ([`Holders::epoch`]) all entries were taken from.
+    key: Cell<(u64, u64)>,
+    /// The section the last block was read from (also in `recent`); filled whenever `key`
+    /// matches a table.
+    last: Cell<Slot>,
+    /// The sections looked up last, by [`slot`], for reads that go back and forth between a
+    /// few sections when `last` misses (block updates at a chunk's edge or corner read the
+    /// chunks beside it in turn).
+    recent: [Cell<Slot>; RECENT_LEN],
+}
+
 thread_local! {
-    /// The last section of untracked reads ([`Holders::full_block`] without `TRACK`).
-    static LAST: Cell<LastSection> = const { Cell::new(EMPTY) };
-    /// The last section of tracked reads: its entries count only in the purge they were filled
-    /// in, so a hit needs no stamp (#432), and both kinds of reads keep exact id checks.
-    static LAST_TRACKED: Cell<LastSection> = const { Cell::new(EMPTY) };
+    /// The cache of untracked reads ([`Holders::full_block`] without `TRACK`).
+    static LAST: SectionCache = const { SectionCache::EMPTY };
+    /// The cache of tracked reads: its entries count only in the purge they were filled in, so
+    /// a hit needs no stamp (#432), and both kinds of reads keep exact id checks.
+    static LAST_TRACKED: SectionCache = const { SectionCache::EMPTY };
+}
+
+impl SectionCache {
+    #[allow(
+        clippy::declare_interior_mutable_const,
+        reason = "only the initial value of the thread locals"
+    )]
+    const EMPTY: SectionCache = SectionCache {
+        key: Cell::new((0, 0)),
+        last: Cell::new(NO_SLOT),
+        recent: [const { Cell::new(NO_SLOT) }; RECENT_LEN],
+    };
+}
+
+/// The slot of a section in [`SectionCache::recent`]: the four chunks around a chunk corner
+/// and two sections above each other never share one.
+#[inline]
+fn slot(chunk: ChunkPos, section_y: i32) -> usize {
+    ((chunk.x & 1) | ((chunk.z & 1) << 1) | ((section_y & 1) << 2)).cast_unsigned() as usize
 }
 
 /// Entries of [`STAMPED`].
@@ -87,7 +118,7 @@ thread_local! {
     reason = "part of the per-block read path; must fold into the const-generic caller"
 )]
 #[inline(always)]
-fn cache<const TRACK: bool>() -> &'static std::thread::LocalKey<Cell<LastSection>> {
+fn cache<const TRACK: bool>() -> &'static std::thread::LocalKey<SectionCache> {
     if TRACK { &LAST_TRACKED } else { &LAST }
 }
 
@@ -139,6 +170,19 @@ impl Holders {
     pub(super) fn map_mut(&mut self) -> &mut FxHashMap<ChunkPos, Holder> {
         self.epoch += 1;
         &mut self.map
+    }
+
+    /// [`Holders::map_mut`] for a block write into one chunk, with what keeps this thread's
+    /// cache over it ([`CacheCarry::keep`]).
+    #[inline]
+    pub(super) fn map_mut_for_write(&mut self) -> (&mut FxHashMap<ChunkPos, Holder>, CacheCarry) {
+        let carry = CacheCarry {
+            id: self.id,
+            tracked: self.tracked,
+            from: self.epoch,
+            to: self.epoch + 1,
+        };
+        (self.map_mut(), carry)
     }
 
     /// Adds the holder of `pos` (a new epoch) and keeps the neighbour counts
@@ -249,27 +293,26 @@ impl Holders {
     ) -> Option<(BlockStateId, bool)> {
         let chunk = pos.chunk();
         let section_y = pos.y >> 4;
-        let last = cache::<TRACK>().get();
-        let (section, loaded_now) = if last.id == self.key::<TRACK>()
-            && last.epoch == self.epoch
+        let (key, last) = cache::<TRACK>().with(|c| (c.key.get(), c.last.get()));
+        let (section, loaded_now) = if key == (self.key::<TRACK>(), self.epoch)
             && last.chunk == chunk
             && last.section_y == section_y
         {
-            // SAFETY: the pointer was taken from a section of a chunk in this table (same id)
-            // in the same epoch. Every mutable access to the table, and so to its chunks and
-            // sections, starts a new epoch ([`Holders::map_mut`]), and the table owns the
-            // chunk (`Arc`) the section is in for as long as the epoch lasts. `&self` keeps
-            // the table from changing while the reference lives.
-            (unsafe { &*last.section }, last.loaded_now)
+            (last.section, last.loaded_now)
         } else {
-            self.lookup::<TRACK>(chunk, section_y)?
+            let found = self.lookup::<TRACK>(chunk, section_y)?;
+            (found.section, found.loaded_now)
         };
+        // SAFETY: the pointer was taken from a section of a chunk in this table (same id) in
+        // the same epoch (the cache entry's or the lookup's). Every mutable access to the
+        // table, and so to its chunks and sections, starts a new epoch ([`Holders::map_mut`]),
+        // and the table owns the chunk (`Arc`) the section is in for as long as the epoch
+        // lasts; an entry goes on into the next epoch only with a section the table holds
+        // ([`CacheCarry::keep`]). `&self` keeps the table from changing while the reference
+        // lives.
+        let section = unsafe { &*section };
         Some((
-            section.block(
-                (pos.x & 15).cast_unsigned(),
-                (pos.y & 15).cast_unsigned(),
-                (pos.z & 15).cast_unsigned(),
-            ),
+            level_block(hybrid_chunk::SectionBlocks::Paletted(section), pos),
             loaded_now,
         ))
     }
@@ -278,17 +321,15 @@ impl Holders {
     /// height. Shares the per-thread cache of untracked [`Holders::full_block`] reads.
     #[inline]
     pub(super) fn full_section(&self, chunk: ChunkPos, section_y: i32) -> Option<&Section> {
-        let last = LAST.get();
-        if last.id == self.id
-            && last.epoch == self.epoch
-            && last.chunk == chunk
-            && last.section_y == section_y
-        {
-            // SAFETY: as in [`Holders::full_block`].
-            return Some(unsafe { &*last.section });
-        }
-        self.lookup::<false>(chunk, section_y)
-            .map(|(section, _)| section)
+        let (key, last) = LAST.with(|c| (c.key.get(), c.last.get()));
+        let section =
+            if key == (self.id, self.epoch) && last.chunk == chunk && last.section_y == section_y {
+                last.section
+            } else {
+                self.lookup::<false>(chunk, section_y)?.section
+            };
+        // SAFETY: as in [`Holders::full_block`].
+        Some(unsafe { &*section })
     }
 
     /// The id of this table's entries in the cache of `TRACK` reads.
@@ -325,13 +366,39 @@ impl Holders {
         }
     }
 
-    /// [`Holders::full_block`] through the map; caches the section for the next read.
+    /// [`Holders::full_block`] through the recent sections ([`SectionCache::recent`]), then
+    /// the map; caches the section for the next read. The section is one of this table in
+    /// this epoch.
     #[inline(never)]
-    fn lookup<const TRACK: bool>(
-        &self,
-        chunk: ChunkPos,
-        section_y: i32,
-    ) -> Option<(&Section, bool)> {
+    fn lookup<const TRACK: bool>(&self, chunk: ChunkPos, section_y: i32) -> Option<Slot> {
+        let key = (self.key::<TRACK>(), self.epoch);
+        let at = slot(chunk, section_y);
+        let cache = cache::<TRACK>();
+        let (cached, s) = cache.with(|c| (c.key.get(), c.recent[at].get()));
+        let found = if cached == key
+            && s.chunk == chunk
+            && s.section_y == section_y
+            && !s.section.is_null()
+        {
+            s
+        } else {
+            let found = self.lookup_map::<TRACK>(chunk, section_y)?;
+            cache.with(|c| {
+                if c.key.get() != key {
+                    c.recent.iter().for_each(|s| s.set(NO_SLOT));
+                    c.key.set(key);
+                }
+                c.recent[at].set(found);
+            });
+            found
+        };
+        cache.with(|c| c.last.set(found));
+        Some(found)
+    }
+
+    /// [`Holders::lookup`] through the map.
+    #[inline(never)]
+    fn lookup_map<const TRACK: bool>(&self, chunk: ChunkPos, section_y: i32) -> Option<Slot> {
         let holder = self.map.get(&chunk)?;
         let proto = holder.chunk.as_ref()?;
         let index = usize::try_from(section_y - proto.chunk.min_section()).ok()?;
@@ -340,15 +407,60 @@ impl Holders {
         if TRACK && loaded_now {
             self.stamp(holder);
         }
-        cache::<TRACK>().set(LastSection {
-            id: self.key::<TRACK>(),
-            epoch: self.epoch,
+        Some(Slot {
             chunk,
             section_y,
             loaded_now,
             section,
+        })
+    }
+}
+
+/// The cache keys of a table around one [`Holders::map_mut_for_write`].
+pub(super) struct CacheCarry {
+    id: u64,
+    tracked: u64,
+    from: u64,
+    to: u64,
+}
+
+impl CacheCarry {
+    /// After a write that changed blocks of section `section_y` of `chunk` only (no other
+    /// chunk or section, no holder added or removed): this thread's cache entries of the epoch
+    /// before point to sections the table still holds, except the written one, which a
+    /// snapshot may have made the chunk copy (`section` is the one there now). They go on in
+    /// the new epoch with that section, so the reads after a block write need no lookups.
+    #[inline]
+    pub(super) fn keep(&self, chunk: ChunkPos, section_y: i32, section: &Section) {
+        let section: *const Section = section;
+        self.keep_in(&LAST, self.id, chunk, section_y, section);
+        self.keep_in(&LAST_TRACKED, self.tracked, chunk, section_y, section);
+    }
+
+    /// [`CacheCarry::keep`] in one cache, with the table's key `key` there.
+    #[inline]
+    fn keep_in(
+        &self,
+        cache: &'static std::thread::LocalKey<SectionCache>,
+        key: u64,
+        chunk: ChunkPos,
+        section_y: i32,
+        section: *const Section,
+    ) {
+        if cache.with(|c| c.key.get()) != (key, self.from) {
+            return;
+        }
+        let at = slot(chunk, section_y);
+        cache.with(|c| {
+            c.key.set((key, self.to));
+            for entry in [&c.last, &c.recent[at]] {
+                let mut slot = entry.get();
+                if slot.chunk == chunk && slot.section_y == section_y && !slot.section.is_null() {
+                    slot.section = section;
+                    entry.set(slot);
+                }
+            }
         });
-        Some((section, loaded_now))
     }
 }
 
@@ -395,4 +507,26 @@ impl super::Chunks {
             f(pos);
         }
     }
+}
+
+/// LevelChunk.getBlockState hides stored air variants until the section has a non-air block.
+#[inline]
+pub(super) fn level_block(
+    section: hybrid_chunk::SectionBlocks<'_>,
+    pos: BlockPos,
+) -> BlockStateId {
+    if section.is_empty() {
+        return hybrid_data::block::BlockState::AIR.0;
+    }
+    section.block(
+        (pos.x & 15).cast_unsigned(),
+        (pos.y & 15).cast_unsigned(),
+        (pos.z & 15).cast_unsigned(),
+    )
+}
+
+#[inline]
+pub(super) fn chunk_block(chunk: &hybrid_chunk::Chunk, pos: BlockPos) -> Option<BlockStateId> {
+    let index = usize::try_from((pos.y >> 4) - chunk.min_section()).ok()?;
+    (index < chunk.section_count()).then(|| level_block(chunk.section_blocks(index), pos))
 }

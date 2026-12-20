@@ -271,6 +271,7 @@ impl Session {
             return;
         };
         let on_ground = i.has(input::VERTICAL_COLLISION) && i.delta[1] <= 0.0;
+        self.mining.on_ground = on_ground;
         let mut commands: Vec<psb::PlayerAction> = Vec::new();
         if i.has(input::START_SNEAKING) {
             w.sneaking = true;

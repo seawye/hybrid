@@ -15,6 +15,7 @@
 use hybrid_base::session;
 #[cfg(not(feature = "embedding"))]
 use hybrid_base::session::fixed as session;
+use hybrid_data::names;
 
 use hybrid_base::jcast;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -84,9 +85,9 @@ fn player_types() -> [u16; 3] {
     static IDS: std::sync::OnceLock<[u16; 3]> = std::sync::OnceLock::new();
     *IDS.get_or_init(|| {
         [
-            decoration_type("minecraft:player"),
-            decoration_type("minecraft:player_off_map"),
-            decoration_type("minecraft:player_off_limits"),
+            decoration_type(names::map_decoration_type::PLAYER),
+            decoration_type(names::map_decoration_type::PLAYER_OFF_MAP),
+            decoration_type(names::map_decoration_type::PLAYER_OFF_LIMITS),
         ]
     })
 }
@@ -366,7 +367,7 @@ pub fn is_map_item(item: u16) -> bool {
             .entries
             .iter()
             .enumerate()
-            .filter(|(_, name)| name.ends_with("_map") && **name != "minecraft:map")
+            .filter(|(_, name)| name.ends_with("_map") && **name != names::item::MAP)
             .filter_map(|(id, _)| u16::try_from(id).ok())
             .collect()
     })

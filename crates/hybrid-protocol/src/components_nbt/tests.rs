@@ -345,8 +345,8 @@ fn samples_round_trip_and_every_type_is_covered() {
     let mut covered = BTreeSet::new();
     let mut failures = Vec::new();
     for (name, snbt) in SAMPLES {
-        let tag =
-            hybrid_nbt::snbt::parse(snbt).unwrap_or_else(|e| panic!("{name}: bad sample: {e:?}"));
+        let tag = hybrid_nbt::snbt::parse(snbt)
+            .unwrap_or_else(|e| panic!("{name}: bad sample: {e:?}"));
         if let Err(e) = round_trip(&names, &format!("minecraft:{name}"), &tag) {
             failures.push(e);
         }

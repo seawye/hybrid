@@ -31,7 +31,7 @@ pub(crate) fn permission_answer(
 }
 
 /// What the permission provider answers, if it decides the node. A `hybrid.command.<sub>`
-/// node it does not decide falls back to the node of the old name, `hybrid.command.<sub>`
+/// node it does not decide falls back to the node of the old name, `vanillite.command.<sub>`
 /// (#480), so existing permission setups keep working.
 pub(crate) fn provider_answer(
     inner: &Inner,
@@ -44,7 +44,7 @@ pub(crate) fn provider_answer(
     }
     provider_answer_exact(inner, player, node, at).or_else(|| {
         let sub = node.strip_prefix("hybrid.command.")?;
-        provider_answer_exact(inner, player, &format!("hybrid.command.{sub}"), at)
+        provider_answer_exact(inner, player, &format!("vanillite.command.{sub}"), at)
     })
 }
 

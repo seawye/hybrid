@@ -9,6 +9,7 @@
 
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Vec3};
+use hybrid_data::names;
 use hybrid_world::entity::{EntityId, Rotation};
 
 use super::super::super::common::{self, CommonGoal};
@@ -178,20 +179,35 @@ pub fn can_continue(t: &mut Tick<'_, '_>, s: &mut UseSpell) -> bool {
 /// (warmup, casting time, interval, prepare sound) of a spell.
 fn spell_timing(spell: u8) -> (i32, i32, i32, Option<&'static str>) {
     match spell {
-        spell::SUMMON_VEX => (20, 100, 340, Some("minecraft:entity.evoker.prepare_summon")),
-        spell::FANGS => (20, 40, 100, Some("minecraft:entity.evoker.prepare_attack")),
-        spell::WOLOLO => (40, 60, 140, Some("minecraft:entity.evoker.prepare_wololo")),
+        spell::SUMMON_VEX => (
+            20,
+            100,
+            340,
+            Some(names::sound_event::ENTITY_EVOKER_PREPARE_SUMMON),
+        ),
+        spell::FANGS => (
+            20,
+            40,
+            100,
+            Some(names::sound_event::ENTITY_EVOKER_PREPARE_ATTACK),
+        ),
+        spell::WOLOLO => (
+            40,
+            60,
+            140,
+            Some(names::sound_event::ENTITY_EVOKER_PREPARE_WOLOLO),
+        ),
         spell::DISAPPEAR => (
             20,
             20,
             340,
-            Some("minecraft:entity.illusioner.prepare_mirror"),
+            Some(names::sound_event::ENTITY_ILLUSIONER_PREPARE_MIRROR),
         ),
         _ => (
             20,
             20,
             180,
-            Some("minecraft:entity.illusioner.prepare_blindness"),
+            Some(names::sound_event::ENTITY_ILLUSIONER_PREPARE_BLINDNESS),
         ),
     }
 }
@@ -252,9 +268,9 @@ pub fn tick(t: &mut Tick<'_, '_>, s: &mut UseSpell) {
             }
         }
         let cast = if t.mob_ref().kind == Kind::Evoker {
-            "minecraft:entity.evoker.cast_spell"
+            names::sound_event::ENTITY_EVOKER_CAST_SPELL
         } else {
-            "minecraft:entity.illusioner.cast_spell"
+            names::sound_event::ENTITY_ILLUSIONER_CAST_SPELL
         };
         sound(t, cast, 1.0, 1.0);
     }

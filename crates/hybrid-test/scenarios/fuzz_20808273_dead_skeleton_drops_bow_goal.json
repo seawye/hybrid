@@ -1,0 +1,94 @@
+{
+  "description": "Random parity scenario (#132), seed 20808273: a skeleton killed after a player hit it drops its bow, and setItemSlot's onEquipItem removes its bow goal at once (AbstractSkeleton.reassessWeaponGoal).",
+  "tier": "fast",
+  "time": 1000,
+  "difficulty": "hard",
+  "region": [
+    [
+      0,
+      -62,
+      0
+    ],
+    [
+      15,
+      -36,
+      15
+    ]
+  ],
+  "ticks": 41,
+  "setup": [],
+  "entities": [
+    {
+      "name": "p",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        12.5,
+        -55.0,
+        2.5
+      ],
+      "rot": [
+        225.0,
+        0.0
+      ],
+      "inventory": [
+        [
+          0,
+          "minecraft:minecart",
+          1
+        ],
+        [
+          24,
+          "minecraft:lava_bucket",
+          1
+        ],
+        [
+          19,
+          "minecraft:shield",
+          1
+        ]
+      ],
+      "food": 9
+    },
+    {
+      "name": "m0",
+      "type": "minecraft:skeleton",
+      "pos": [
+        10.5,
+        -60,
+        5.5
+      ],
+      "rot": [
+        180.0,
+        0.0
+      ],
+      "seed": 132646
+    },
+    {
+      "name": "m1",
+      "type": "minecraft:iron_golem",
+      "pos": [
+        12.5,
+        -60,
+        4.5
+      ],
+      "rot": [
+        180.0,
+        0.0
+      ],
+      "seed": 885244,
+      "finalize": false
+    }
+  ],
+  "actions": [
+    {
+      "tick": 2,
+      "op": "packet",
+      "entity": "p",
+      "packet": "attack",
+      "data": "00",
+      "what": "Attack { entity_id: 0 }",
+      "target": "m0"
+    }
+  ]
+}

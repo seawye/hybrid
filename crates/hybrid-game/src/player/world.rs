@@ -5,6 +5,7 @@
 
 use hybrid_base::{BlockPos, Vec3};
 use hybrid_data::block::BlockState;
+use hybrid_data::names;
 
 use crate::item::ItemStack;
 
@@ -106,7 +107,7 @@ pub trait PlayLevel {
         reason = "implementors return their world's own dimension name"
     )]
     fn dimension(&self) -> &str {
-        "minecraft:overworld"
+        names::dimension::OVERWORLD
     }
     fn level_mut(&mut self) -> Option<&mut crate::state::Level> {
         None

@@ -6,14 +6,15 @@ mod delta;
 mod spike;
 
 use hybrid_data::block::property::FACING;
+use hybrid_data::names;
 use std::sync::LazyLock;
 
+use serde_json::Value;
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, ChunkPos, Direction, jcast};
 use hybrid_chunk::HeightmapKind;
 use hybrid_data::block::{BlockId, BlockState, ids};
 use hybrid_nbt::Tag;
-use serde_json::Value;
 
 pub use chorus::ChorusPlantFeature;
 pub use column::SteppedColumnClusterFeature;
@@ -27,7 +28,7 @@ use crate::feature::{FeatureContext, FeatureParser, FeatureType, bool_or, field}
 use hybrid_block::can_survive;
 
 /// `BuiltInLootTables.SPAWN_BONUS_CHEST`.
-const SPAWN_BONUS_CHEST: &str = "minecraft:chests/spawn_bonus_chest";
+const SPAWN_BONUS_CHEST: &str = names::loot_table::CHESTS_SPAWN_BONUS_CHEST;
 
 /// `bonus_chest`: a chest with the spawn bonus loot table and torches on a random free
 /// surface position of the chunk.

@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! loadbot --host <host> --port <port> [--address <host>] [--join-rate <per s>] [--join-concurrency <n>]
-//!         [--source-ips <n>] [--radius <blocks>] [--chat-interval <s>] [--view-distance <chunks>]
+//!         [--source-ips <n>] [--radius <blocks>] [--chat-interval <s>] [--chat-mix] [--view-distance <chunks>]
 //!         [--prefix <name>] [--seed <n>] [--movement <spec>] [--check]
 //! ```
 //!
@@ -133,6 +133,9 @@ pub struct Config {
     pub radius: f64,
     /// Seconds between chat messages of one bot; 0 turns chat off.
     pub chat_interval: f64,
+    /// Every chat turn sends a chat message, `/list` or a plugin message on `bench:ping`
+    /// (`--chat-mix`), in random turns.
+    pub chat_mix: bool,
     /// View distance the bots send in their client information.
     pub view_distance: i8,
     pub prefix: String,
@@ -543,6 +546,7 @@ fn parse_args() -> Result<(Config, bool), String> {
         source_ips: 64,
         radius: 48.0,
         chat_interval: 0.0,
+        chat_mix: false,
         view_distance: 10,
         prefix: "bot".into(),
         seed: 1,
@@ -571,6 +575,7 @@ fn parse_args() -> Result<(Config, bool), String> {
             "--seed" => config.seed = value()?.parse().map_err(|e| bad(&e))?,
             "--movement" => config.movement = Movement::parse(value()?)?,
             "--log-chat" => config.log_chat = true,
+            "--chat-mix" => config.chat_mix = true,
             "--check" => check = true,
             other => return Err(format!("unknown argument {other:?}")),
         }

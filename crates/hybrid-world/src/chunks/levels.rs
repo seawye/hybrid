@@ -106,8 +106,9 @@ impl TicketShape {
 
 /// The levels of a ticket shaped like a player's view (`performance.chunks.full-ring-shape =
 /// "circle"`): the chunks a client with the view distance sees (`ChunkTrackingView`, a circle
-/// instead of the square), grown by some rings, are exactly the full chunks of a ticket at
-/// [`TicketArea::full_level`]. Outside, the level rises by one per Chebyshev step from that
+/// instead of the square), grown by some rings, together with Vanilla's square of the chunks
+/// that tick (the simulation distance plus the two rings of full chunks entity ticking needs),
+/// are exactly the full chunks of a ticket at [`TicketArea::full_level`]. Outside, the level rises by one per Chebyshev step from that
 /// core like around a square ticket; inside, it falls by one per step away from the core's
 /// edge. So from any chunk to a neighbour the level changes by at most one.
 #[derive(Debug, PartialEq, Eq)]
@@ -124,14 +125,17 @@ pub struct TicketArea {
 
 impl TicketArea {
     /// The area of a client view of `distance` chunks (`ChunkTrackingView.isWithinDistance`
-    /// with the outer chunks next to the view border) grown by `rings` chunks.
-    pub fn view(distance: i32, rings: i32) -> TicketArea {
+    /// with the outer chunks next to the view border) grown by `rings` chunks, joined with the
+    /// square of Vanilla's full chunks around the entity ticking chunks within Chebyshev
+    /// distance `ticking`, so that every chunk Vanilla ticks has the same ticking level here.
+    pub fn view(distance: i32, rings: i32, ticking: i32) -> TicketArea {
         let distance = i64::from(distance.clamp(1, 32));
         let buffer = 2 + rings.clamp(0, 8);
+        let square = ticking.clamp(0, 32) + 2;
         let in_core = |x: i32, z: i32| {
             let dx = i64::from((x.abs() - buffer).max(0));
             let dz = i64::from((z.abs() - buffer).max(0));
-            dx * dx + dz * dz < distance * distance
+            dx * dx + dz * dz < distance * distance || x.abs().max(z.abs()) <= square
         };
         let full_radius = (0..=64).find(|&r| !in_core(r + 1, 0)).unwrap_or(64);
         let radius = full_radius + i32::from(MAX_LEVEL - FULL_LEVEL);
@@ -533,7 +537,7 @@ mod tests {
             seed ^= seed << 17;
             jcast::l2i((seed % u64::from(bound)).cast_signed())
         };
-        let area = TicketShape::Area(Arc::new(TicketArea::view(3, 0)));
+        let area = TicketShape::Area(Arc::new(TicketArea::view(3, 0, 0)));
         for max in [MAX_LEVEL, MAX_TICKET_LEVEL, BLOCK_TICKING_LEVEL] {
             let mut levels = TicketLevels::with_max(max);
             let mut tickets: Vec<(ChunkPos, u8, TicketShape)> = Vec::new();
@@ -641,8 +645,8 @@ mod tests {
     fn view_area_is_the_client_view() {
         for distance in 2..=32 {
             for rings in 0..=1 {
-                let area = TicketArea::view(distance, rings);
-                let shape = TicketShape::Area(Arc::new(TicketArea::view(distance, rings)));
+                let area = TicketArea::view(distance, rings, 0);
+                let shape = TicketShape::Area(Arc::new(TicketArea::view(distance, rings, 0)));
                 let reach = distance + 20;
                 let grown = |dx: i32, dz: i32| {
                     (-rings..=rings)
@@ -676,7 +680,7 @@ mod tests {
             }
         }
         // View distance 10: 473 of Vanilla's 625 full chunks.
-        let area = TicketArea::view(10, 0);
+        let area = TicketArea::view(10, 0, 0);
         let full = (-12..=12)
             .flat_map(|z| (-12..=12).map(move |x| (x, z)))
             .filter(|&(x, z)| {
@@ -693,32 +697,32 @@ mod tests {
     /// change at the edge of the ticking chunks never reaches a chunk that is not loaded.
     #[test]
     fn view_area_levels_step_by_one() {
-        for distance in 2..=32 {
-            for rings in 0..=1 {
-                let area = TicketArea::view(distance, rings);
-                let shape = TicketShape::Area(Arc::new(TicketArea::view(distance, rings)));
-                let level = area.full_level();
-                let reach = area.radius + 2;
-                for dz in -reach..=reach {
-                    for dx in -reach..=reach {
-                        let here = shape.given(level, dx, dz);
-                        for (a, b) in [(1, 0), (0, 1), (1, 1), (1, -1)] {
-                            let there = shape.given(level, dx + a, dz + b);
-                            if here.min(there) < MAX_LEVEL {
-                                assert!(here.abs_diff(there) <= 1, "{distance} {dx} {dz}");
-                            }
+        let cases =
+            (2..=32).flat_map(|d| (0..=1).flat_map(move |r| [0, d / 2, d].map(move |t| (d, r, t))));
+        for (distance, rings, ticking) in cases {
+            let area = TicketArea::view(distance, rings, ticking);
+            let shape = TicketShape::Area(Arc::new(TicketArea::view(distance, rings, ticking)));
+            let level = area.full_level();
+            let reach = area.radius + 2;
+            for dz in -reach..=reach {
+                for dx in -reach..=reach {
+                    let here = shape.given(level, dx, dz);
+                    for (a, b) in [(1, 0), (0, 1), (1, 1), (1, -1)] {
+                        let there = shape.given(level, dx + a, dz + b);
+                        if here.min(there) < MAX_LEVEL {
+                            assert!(here.abs_diff(there) <= 1, "{distance} {dx} {dz}");
                         }
-                        if here <= ENTITY_TICKING_LEVEL {
-                            for (a, b) in (-2..=2).flat_map(|a| (-2..=2).map(move |b| (a, b))) {
-                                assert!(shape.given(level, dx + a, dz + b) <= FULL_LEVEL);
-                            }
+                    }
+                    if here <= ENTITY_TICKING_LEVEL {
+                        for (a, b) in (-2..=2).flat_map(|a| (-2..=2).map(move |b| (a, b))) {
+                            assert!(shape.given(level, dx + a, dz + b) <= FULL_LEVEL);
                         }
                     }
                 }
-                // Nearer chunks never get a higher level than farther ones on the axes, so
-                // they load first.
-                assert!(shape.given(level, 0, 0) < shape.given(level, distance, 0));
             }
+            // Nearer chunks never get a higher level than farther ones on the axes, so
+            // they load first.
+            assert!(shape.given(level, 0, 0) < shape.given(level, distance, 0));
         }
     }
 }

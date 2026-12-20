@@ -6,6 +6,7 @@ use super::{
 };
 use crate::codec::{Error, Result, write_len, write_str, write_varint};
 use hybrid_base::BlockPos;
+use hybrid_data::names;
 use hybrid_data::registry::{HolderSetRef, qualify};
 use hybrid_nbt::{Compound, List, Tag};
 use uuid::uuid_from_tag;
@@ -299,7 +300,7 @@ impl Conv<'_> {
         write_len(out, c.len());
         for (key, value) in c.iter() {
             let key = qualify(key);
-            if let Ok(id) = self.entry_id("minecraft:data_component_predicate_type", &key) {
+            if let Ok(id) = self.entry_id(names::registry::DATA_COMPONENT_PREDICATE_TYPE, &key) {
                 write_bool(out, true);
                 write_len(out, id);
                 write_tag(value, out)?;
@@ -384,7 +385,7 @@ impl Conv<'_> {
             ),
             _ => return Err(Error::Invalid("item stack template")),
         };
-        self.write_entry_id("minecraft:item", item, out)?;
+        self.write_entry_id(names::registry::ITEM, item, out)?;
         write_varint(out, count);
         self.patch_to_wire(components, out)
     }
@@ -478,7 +479,7 @@ impl Conv<'_> {
     fn effect_to_wire(&mut self, tag: &Tag, out: &mut Vec<u8>) -> Result<()> {
         let c = compound(tag)?;
         let id = string(c.get("id").ok_or(Error::Invalid("missing effect id"))?)?;
-        self.write_entry_id("minecraft:mob_effect", id, out)?;
+        self.write_entry_id(names::registry::MOB_EFFECT, id, out)?;
         let mut details = c;
         for _ in 0..=crate::components::MAX_HIDDEN_EFFECTS {
             let amplifier = details.get("amplifier").map(long).transpose()?.unwrap_or(0);

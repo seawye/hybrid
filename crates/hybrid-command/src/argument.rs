@@ -1,6 +1,7 @@
 //! Argument types: how each parses, what it suggests and how it goes on the wire
 //! (Brigadier's and Vanilla's `ArgumentType`s with `ArgumentTypeInfos`).
 
+use hybrid_data::names;
 use hybrid_nbt::{Compound, Tag};
 use hybrid_protocol::commands::{Parser, ParserProps, StringKind};
 use hybrid_protocol::types::Identifier;
@@ -609,30 +610,30 @@ impl ArgumentType {
     pub fn wire(&self) -> Parser {
         let p = |name: &'static str, props: ParserProps| Parser { name, props };
         match self {
-            Self::Bool => Parser::plain("minecraft:bool"),
+            Self::Bool => Parser::plain(names::command_argument_type::BOOL),
             Self::Float { min, max } => p(
-                "minecraft:float",
+                names::command_argument_type::FLOAT,
                 ParserProps::Float {
                     min: *min,
                     max: *max,
                 },
             ),
             Self::Double { min, max } => p(
-                "minecraft:double",
+                names::command_argument_type::DOUBLE,
                 ParserProps::Double {
                     min: *min,
                     max: *max,
                 },
             ),
             Self::Integer { min, max } => p(
-                "minecraft:integer",
+                names::command_argument_type::INTEGER,
                 ParserProps::Integer {
                     min: *min,
                     max: *max,
                 },
             ),
             Self::Long { min, max } => p(
-                "minecraft:long",
+                names::command_argument_type::LONG,
                 ParserProps::Long {
                     min: *min,
                     max: *max,
@@ -643,92 +644,110 @@ impl ArgumentType {
                 single,
                 players_only,
             } => p(
-                "minecraft:entity",
+                names::command_argument_type::ENTITY,
                 ParserProps::Entity {
                     single: *single,
                     players_only: *players_only,
                 },
             ),
-            Self::GameProfile => Parser::plain("minecraft:game_profile"),
-            Self::BlockPos => Parser::plain("minecraft:block_pos"),
-            Self::ColumnPos => Parser::plain("minecraft:column_pos"),
-            Self::Vec3 { center } => p("minecraft:vec3", ParserProps::Vec { center: *center }),
-            Self::Vec2 { center } => p("minecraft:vec2", ParserProps::Vec { center: *center }),
-            Self::Rotation => Parser::plain("minecraft:rotation"),
-            Self::Message => Parser::plain("minecraft:message"),
-            Self::NbtCompound => Parser::plain("minecraft:nbt_compound_tag"),
-            Self::NbtTag => Parser::plain("minecraft:nbt_tag"),
-            Self::NbtPath => Parser::plain("minecraft:nbt_path"),
-            Self::GameMode => Parser::plain("minecraft:gamemode"),
-            Self::Time { min } => p("minecraft:time", ParserProps::Time { min: *min }),
-            Self::Uuid => Parser::plain("minecraft:uuid"),
-            Self::Identifier => Parser::plain("minecraft:resource_location"),
+            Self::GameProfile => Parser::plain(names::command_argument_type::GAME_PROFILE),
+            Self::BlockPos => Parser::plain(names::command_argument_type::BLOCK_POS),
+            Self::ColumnPos => Parser::plain(names::command_argument_type::COLUMN_POS),
+            Self::Vec3 { center } => p(
+                names::command_argument_type::VEC3,
+                ParserProps::Vec { center: *center },
+            ),
+            Self::Vec2 { center } => p(
+                names::command_argument_type::VEC2,
+                ParserProps::Vec { center: *center },
+            ),
+            Self::Rotation => Parser::plain(names::command_argument_type::ROTATION),
+            Self::Message => Parser::plain(names::command_argument_type::MESSAGE),
+            Self::NbtCompound => Parser::plain(names::command_argument_type::NBT_COMPOUND_TAG),
+            Self::NbtTag => Parser::plain(names::command_argument_type::NBT_TAG),
+            Self::NbtPath => Parser::plain(names::command_argument_type::NBT_PATH),
+            Self::GameMode => Parser::plain(names::command_argument_type::GAMEMODE),
+            Self::Time { min } => p(
+                names::command_argument_type::TIME,
+                ParserProps::Time { min: *min },
+            ),
+            Self::Uuid => Parser::plain(names::command_argument_type::UUID),
+            Self::Identifier => Parser::plain(names::command_argument_type::RESOURCE_LOCATION),
             // 26.4 dropped the key-only variants; the client checks the same registry.
-            Self::Resource { registry } | Self::ResourceKey { registry } => {
-                p("minecraft:resource", registry_props(registry))
+            Self::Resource { registry } | Self::ResourceKey { registry } => p(
+                names::command_argument_type::RESOURCE,
+                registry_props(registry),
+            ),
+            Self::EntityAnchor => Parser::plain(names::command_argument_type::ENTITY_ANCHOR),
+            Self::IntRange => Parser::plain(names::command_argument_type::INT_RANGE),
+            Self::FloatRange => Parser::plain(names::command_argument_type::FLOAT_RANGE),
+            Self::BlockState => Parser::plain(names::command_argument_type::BLOCK_STATE),
+            Self::BlockPredicate => Parser::plain(names::command_argument_type::BLOCK_PREDICATE),
+            Self::ItemStack => Parser::plain(names::command_argument_type::ITEM_STACK),
+            Self::ItemPredicate => Parser::plain(names::command_argument_type::ITEM_PREDICATE),
+            Self::TeamColor => Parser::plain(names::command_argument_type::TEAM_COLOR),
+            Self::HexColor => Parser::plain(names::command_argument_type::HEX_COLOR),
+            Self::Component => Parser::plain(names::command_argument_type::COMPONENT),
+            Self::Style => Parser::plain(names::command_argument_type::STYLE),
+            Self::Objective => Parser::plain(names::command_argument_type::OBJECTIVE),
+            Self::ObjectiveCriteria => {
+                Parser::plain(names::command_argument_type::OBJECTIVE_CRITERIA)
             }
-            Self::EntityAnchor => Parser::plain("minecraft:entity_anchor"),
-            Self::IntRange => Parser::plain("minecraft:int_range"),
-            Self::FloatRange => Parser::plain("minecraft:float_range"),
-            Self::BlockState => Parser::plain("minecraft:block_state"),
-            Self::BlockPredicate => Parser::plain("minecraft:block_predicate"),
-            Self::ItemStack => Parser::plain("minecraft:item_stack"),
-            Self::ItemPredicate => Parser::plain("minecraft:item_predicate"),
-            Self::TeamColor => Parser::plain("minecraft:team_color"),
-            Self::HexColor => Parser::plain("minecraft:hex_color"),
-            Self::Component => Parser::plain("minecraft:component"),
-            Self::Style => Parser::plain("minecraft:style"),
-            Self::Objective => Parser::plain("minecraft:objective"),
-            Self::ObjectiveCriteria => Parser::plain("minecraft:objective_criteria"),
-            Self::Operation => Parser::plain("minecraft:operation"),
-            Self::Particle => Parser::plain("minecraft:particle"),
-            Self::Angle => Parser::plain("minecraft:angle"),
-            Self::ScoreboardSlot => Parser::plain("minecraft:scoreboard_slot"),
+            Self::Operation => Parser::plain(names::command_argument_type::OPERATION),
+            Self::Particle => Parser::plain(names::command_argument_type::PARTICLE),
+            Self::Angle => Parser::plain(names::command_argument_type::ANGLE),
+            Self::ScoreboardSlot => Parser::plain(names::command_argument_type::SCOREBOARD_SLOT),
             Self::ScoreHolder { multiple } => p(
-                "minecraft:score_holder",
+                names::command_argument_type::SCORE_HOLDER,
                 ParserProps::ScoreHolder {
                     multiple: *multiple,
                 },
             ),
-            Self::Swizzle => Parser::plain("minecraft:swizzle"),
-            Self::Team => Parser::plain("minecraft:team"),
-            Self::ItemSlot => Parser::plain("minecraft:item_slot"),
-            Self::ItemSlots => Parser::plain("minecraft:item_slots"),
-            Self::Function => Parser::plain("minecraft:function"),
-            Self::Dimension => Parser::plain("minecraft:dimension"),
-            Self::ResourceOrTag { registry } | Self::ResourceOrTagKey { registry } => {
-                p("minecraft:resource_or_tag", registry_props(registry))
+            Self::Swizzle => Parser::plain(names::command_argument_type::SWIZZLE),
+            Self::Team => Parser::plain(names::command_argument_type::TEAM),
+            Self::ItemSlot => Parser::plain(names::command_argument_type::ITEM_SLOT),
+            Self::ItemSlots => Parser::plain(names::command_argument_type::ITEM_SLOTS),
+            Self::Function => Parser::plain(names::command_argument_type::FUNCTION),
+            Self::Dimension => Parser::plain(names::command_argument_type::DIMENSION),
+            Self::ResourceOrTag { registry } | Self::ResourceOrTagKey { registry } => p(
+                names::command_argument_type::RESOURCE_OR_TAG,
+                registry_props(registry),
+            ),
+            Self::ResourceSelector { registry } => p(
+                names::command_argument_type::RESOURCE_SELECTOR,
+                registry_props(registry),
+            ),
+            Self::TemplateMirror => Parser::plain(names::command_argument_type::TEMPLATE_MIRROR),
+            Self::TemplateRotation => {
+                Parser::plain(names::command_argument_type::TEMPLATE_ROTATION)
             }
-            Self::ResourceSelector { registry } => {
-                p("minecraft:resource_selector", registry_props(registry))
+            Self::Heightmap => Parser::plain(names::command_argument_type::HEIGHTMAP),
+            Self::LootTable { context } => {
+                p(names::registry::LOOT_TABLE, ParserProps::Context(context))
             }
-            Self::TemplateMirror => Parser::plain("minecraft:template_mirror"),
-            Self::TemplateRotation => Parser::plain("minecraft:template_rotation"),
-            Self::Heightmap => Parser::plain("minecraft:heightmap"),
-            Self::LootTable { context } => p("minecraft:loot_table", ParserProps::Context(context)),
             Self::LootPredicate => p(
-                "minecraft:loot_predicate",
-                ParserProps::Context("minecraft:command_predicate"),
+                names::command_argument_type::LOOT_PREDICATE,
+                ParserProps::Context(names::context_key_set::COMMAND_PREDICATE),
             ),
             Self::LootModifier => p(
-                "minecraft:loot_modifier",
-                ParserProps::Context("minecraft:command_modifier"),
+                names::command_argument_type::LOOT_MODIFIER,
+                ParserProps::Context(names::context_key_set::COMMAND_MODIFIER),
             ),
             Self::ContextFloatProvider { context } => p(
-                "minecraft:context_float_provider",
+                names::command_argument_type::CONTEXT_FLOAT_PROVIDER,
                 ParserProps::Context(context),
             ),
             Self::ContextIntProvider { context } => p(
-                "minecraft:context_int_provider",
+                names::command_argument_type::CONTEXT_INT_PROVIDER,
                 ParserProps::Context(context),
             ),
             Self::SlotSource => p(
-                "minecraft:slot_source",
-                ParserProps::Context("minecraft:command_slot_source"),
+                names::command_argument_type::SLOT_SOURCE,
+                ParserProps::Context(names::context_key_set::COMMAND_SLOT_SOURCE),
             ),
-            Self::Dialog => Parser::plain("minecraft:dialog"),
-            Self::Feature => Parser::plain("minecraft:feature"),
-            Self::SwingAnimation => Parser::plain("minecraft:swing_animation"),
+            Self::Dialog => Parser::plain(names::command_argument_type::DIALOG),
+            Self::Feature => Parser::plain(names::command_argument_type::FEATURE),
+            Self::SwingAnimation => Parser::plain(names::command_argument_type::SWING_ANIMATION),
         }
     }
 }
@@ -762,7 +781,7 @@ pub(crate) fn selector_suggestions(
     let _ = parser.parse();
     // The server has no selected entities; both kinds offer the online player names.
     let names = ctx.source.online_player_names();
-    let tags = ctx.source.registry_tags("minecraft:entity_type");
+    let tags = ctx.source.registry_tags(names::registry::ENTITY_TYPE);
     parser.suggestions(b, &names, &tags)
 }
 

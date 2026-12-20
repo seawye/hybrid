@@ -119,11 +119,7 @@ impl Chunks {
             self.holders.stamp(holder);
             self.note_read(chunk_pos);
         }
-        chunk.chunk.block(
-            (pos.x & 15).cast_unsigned(),
-            pos.y,
-            (pos.z & 15).cast_unsigned(),
-        )
+        holders::chunk_block(&chunk.chunk, pos)
     }
 
     /// [`Chunks::accessible_block`] of all 4096 blocks of a section, in section index order
@@ -154,7 +150,12 @@ impl Chunks {
             self.holders.stamp(holder);
             self.note_read(chunk_pos);
         }
-        chunk.chunk.section_blocks(index).copy_to(out);
+        let section = chunk.chunk.section_blocks(index);
+        if section.is_empty() {
+            out.fill(hybrid_data::block::BlockState::AIR.0);
+        } else {
+            section.copy_to(out);
+        }
         true
     }
 
@@ -188,14 +189,24 @@ impl Chunks {
     /// changed or the chunk is not loaded. No neighbour or shape updates: those are gameplay.
     pub fn set_block(&mut self, pos: BlockPos, state: BlockStateId) -> Option<BlockStateId> {
         let chunk_pos = pos.chunk();
-        let holder = self.holders.map_mut().get_mut(&chunk_pos)?;
+        let (map, carry) = self.holders.map_mut_for_write();
+        let holder = map.get_mut(&chunk_pos)?;
         let chunk = holder.chunk.as_mut()?;
-        let old = Arc::make_mut(chunk).chunk.set_block(
+        let chunk = &mut Arc::make_mut(chunk).chunk;
+        let old = chunk.set_block(
             (pos.x & 15).cast_unsigned(),
             pos.y,
             (pos.z & 15).cast_unsigned(),
             state,
-        )?;
+        );
+        if !chunk.is_dense()
+            && let Some(section) = usize::try_from((pos.y >> 4) - chunk.min_section())
+                .ok()
+                .and_then(|i| chunk.sections().get(i))
+        {
+            carry.keep(chunk_pos, pos.y >> 4, section);
+        }
+        let old = old?;
         holder.touch(chunk_pos, &mut self.changed);
         self.block_changes.push(pos);
         if self.slots.light.changes_light(old, state) {

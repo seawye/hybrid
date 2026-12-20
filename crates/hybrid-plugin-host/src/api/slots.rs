@@ -153,6 +153,43 @@ impl Inner {
         Ok(())
     }
 
+    /// Adds the density function type `<plugin>:<name>`.
+    pub(crate) fn add_density_function(
+        &self,
+        plugin: &Plugin,
+        name: &str,
+        spec: &DensityFunctionSpec,
+    ) -> Result<()> {
+        if !self.may_provide(plugin, &format!("density function {name}"))? {
+            return Ok(());
+        }
+        if !crate::density::valid_density_name(name) {
+            return Err(Error::invalid(format!(
+                "{name:?} is no density function name"
+            )));
+        }
+        let key = format!("{}:{name}", plugin.id());
+        let mut types = self
+            .density_functions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(kept) = types.iter_mut().find(|t| t.key == key) {
+            // A restarted plugin registers its type again: worlds that use it keep it.
+            if kept.plugin == plugin.local && self.is_restarting(plugin) {
+                kept.spec = Shared(*spec);
+                return Ok(());
+            }
+            log::error!("Density function {key} is already registered");
+            return Err(Error::new(status::ERROR, "the name is taken"));
+        }
+        types.push(crate::density::DensityType {
+            key,
+            plugin: plugin.local,
+            spec: Shared(*spec),
+        });
+        Ok(())
+    }
+
     /// Adds a chunk populator.
     pub(crate) fn add_populator(&self, plugin: &Plugin, spec: &PopulatorSpec) -> Result<()> {
         if !self.may_provide(plugin, "chunk populator")? {
@@ -234,8 +271,28 @@ impl SlotsHost for HostCall<'_> {
             } else {
                 None
             },
-            populate_with_data: if size >= size_of::<GeneratorSpec>() {
+            populate_with_data: if size >= std::mem::offset_of!(GeneratorSpec, densities) {
                 spec.populate_with_data
+            } else {
+                None
+            },
+            densities: if size >= std::mem::offset_of!(GeneratorSpec, features) {
+                spec.densities
+            } else {
+                None
+            },
+            features: if size >= std::mem::offset_of!(GeneratorSpec, spawn) {
+                spec.features
+            } else {
+                None
+            },
+            spawn: if size >= std::mem::offset_of!(GeneratorSpec, feature_factors) {
+                spec.spawn
+            } else {
+                None
+            },
+            feature_factors: if size >= size_of::<GeneratorSpec>() {
+                spec.feature_factors
             } else {
                 None
             },
@@ -276,10 +333,23 @@ impl SlotsHost for HostCall<'_> {
         )
     }
 
+    fn density_function(&self, spec: &DensityFunctionSpec) -> Result<()> {
+        if (spec.size as usize) < size_of::<DensityFunctionSpec>() {
+            return Err(Error::invalid("the density function spec is too small"));
+        }
+        // SAFETY: the plugin's string is valid for the call.
+        let name = unsafe { crate::api::generate::str_arg(spec.name) }?;
+        self.inner.add_density_function(self.plugin, name, spec)
+    }
+
     fn player_data(&self, spec: &PlayerDataSpec) -> Result<()> {
         if (spec.size as usize) < size_of::<PlayerDataSpec>() {
             return Err(Error::invalid("the player data spec is too small"));
         }
         self.inner.provide_player_data(self.plugin, spec)
+    }
+
+    fn mark_post_processing(&self, chunk: &GenChunk, positions: &[BlockPos]) -> Result<()> {
+        crate::generator::mark_post_processing(chunk, positions)
     }
 }

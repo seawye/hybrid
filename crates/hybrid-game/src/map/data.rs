@@ -7,6 +7,7 @@ use super::{
 use crate::state::Level;
 use hybrid_base::BlockPos;
 use hybrid_base::jcast;
+use hybrid_data::names;
 use hybrid_nbt::{Compound, List, Tag};
 use hybrid_protocol::packets::play::clientbound::{
     MapDecoration as WireDecoration, MapItemData, MapPatch,
@@ -99,7 +100,7 @@ impl MapData {
             data.frames.retain(|f| f.pos != frame.pos);
             data.frames.push(frame);
             data.add_decoration(
-                decoration_type("minecraft:frame"),
+                decoration_type(names::map_decoration_type::FRAME),
                 None,
                 &key,
                 x,
@@ -224,7 +225,7 @@ impl MapData {
 
     /// `calculateRotation`: spinning in the Nether (with a level), else the yaw.
     fn rotation(&self, game_time: Option<i64>, y_rot: f64) -> i8 {
-        if self.dimension == "minecraft:the_nether"
+        if self.dimension == names::dimension::THE_NETHER
             && let Some(time) = game_time
         {
             let s = jcast::l2i(time / 10);
@@ -417,7 +418,7 @@ impl MapData {
                 self.remove_decoration(&key);
             }
             self.add_decoration(
-                decoration_type("minecraft:frame"),
+                decoration_type(names::map_decoration_type::FRAME),
                 Some(game_time),
                 &frame_key(frame.entity_id),
                 f64::from(frame.pos.x),

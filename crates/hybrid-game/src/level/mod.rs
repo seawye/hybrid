@@ -14,6 +14,7 @@
 pub(crate) mod attributes;
 pub(crate) mod block_entity;
 pub(crate) mod border;
+pub(crate) mod cut;
 pub(crate) mod difficulty;
 mod entity_storage;
 pub use entity_storage::load_detached;
@@ -30,9 +31,9 @@ mod neighbors;
 pub(crate) use crate::particles;
 pub(crate) use crate::place_area as place;
 pub(crate) use crate::state::level::redstone_memo;
-pub use hybrid_gamedata::particle_options;
 #[cfg(test)]
 pub(crate) use neighbors::STEPS as NEIGHBOR_STEPS;
+pub use hybrid_gamedata::particle_options;
 pub(crate) mod signal;
 pub(crate) use crate::state::level::structure_refs;
 pub(super) mod tick;
@@ -51,6 +52,10 @@ mod block_level;
 /// The loot random sequences the levels of a server share.
 pub type SharedRandomSequences = Arc<std::sync::Mutex<RandomSequences>>;
 
+#[cfg(test)]
+mod block_entity_runtime_tests;
+#[cfg(test)]
+mod cut_tests;
 #[cfg(test)]
 mod physics_batch_tests;
 #[cfg(test)]
@@ -99,7 +104,7 @@ pub use locate::{
 pub use particles::LevelParticles;
 pub use place::PlaceArea;
 pub use structure_refs::{SAVED_DATA as STRUCTURE_REFS_SAVED_DATA, StructureReferences};
-pub use tiles::{MIN_CHUNKS, Phases, TileCosts, TileRun};
+pub use tiles::{Fork, MIN_CHUNKS, Phases, TileCosts, TileRun, inline_fork};
 pub use timings::{BlockCost, BlockTimings};
 
 pub use generation::Generation;
@@ -166,7 +171,11 @@ impl LevelOutput {
     /// Adds a packet for the players near a position (position, range, packet).
     pub fn push_nearby(
         &mut self,
-        entry: (hybrid_base::Vec3, f64, Arc<hybrid_protocol::SharedPacket>),
+        entry: (
+            hybrid_base::Vec3,
+            f64,
+            Arc<hybrid_protocol::SharedPacket>,
+        ),
     ) {
         let (pos, range, packet) = entry;
         self.nearby_packets.push((pos, range, packet, None));
@@ -177,7 +186,7 @@ impl LevelOutput {
 /// Range of `destroyBlockProgress` in blocks (squared distance below 1024).
 const DESTROY_PROGRESS_RANGE: f64 = 32.0;
 
-// Read-only phases share the level between threads (tile region mode, `tiles`).
+// Read-only phases share the level between threads (parallel chunk ticks, `tiles`).
 const _: () = {
     const fn shareable<T: Sync>() {}
     shareable::<Level>();
@@ -261,7 +270,8 @@ impl Level {
         entities.item_obfuscation = settings.item_obfuscation;
         let mut level = Level {
             chunks,
-            entities,
+            entities: Box::new(entities),
+            spare_entities: None,
             tracking_effects: Vec::new(),
             updater: NeighborUpdater::new(settings.max_chained_neighbor_updates),
             settings,
@@ -290,6 +300,7 @@ impl Level {
             entity_loads_next_tick: Vec::new(),
             entity_nbt: FxHashMap::default(),
             parked_entities: FxHashMap::default(),
+            record_cut: crate::state::cut::RecordCut::default(),
             entity_chunks: FxHashSet::default(),
             block_events: Vec::new(),
             block_event_set: FxHashSet::default(),
@@ -307,6 +318,7 @@ impl Level {
             pending_blast: None,
             explosion_scratch: explosion::Scratch::default(),
             path_batch: None,
+            lent_path_exclusions: None,
             custom_explosion: None,
             menu_requests: Vec::new(),
             sign_editors: Vec::new(),
@@ -828,6 +840,17 @@ impl Level {
         if self.chunks.load_now(chunk) {
             self.finish_promotions(&mut Vec::new());
         }
+    }
+
+    /// `ServerLevel.setChunkForced`: adds or removes the forced ticket; a newly forced chunk
+    /// is loaded right away (`getChunk`), so the commands after `/forceload add` reach it in
+    /// the same tick. Whether anything changed.
+    pub fn set_chunk_forced(&mut self, chunk: ChunkPos, forced: bool) -> bool {
+        let changed = self.forced.set(&mut self.chunks, chunk, forced);
+        if forced && changed {
+            self.load_chunk(chunk);
+        }
+        changed
     }
 
     /// `getFluidState(pos)`.

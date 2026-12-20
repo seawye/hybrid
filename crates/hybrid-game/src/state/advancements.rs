@@ -76,6 +76,9 @@ pub struct Advancements {
     pub(crate) tree_order: Vec<u32>,
     /// The files that failed to parse (registry loading errors: the caller fails the load).
     pub(crate) errors: Vec<hybrid_gamedata::registry_errors::ElementError>,
+    /// The listeners of a player without progress, made at the first load: players whose
+    /// listeners of a trigger are these share them instead of holding a copy each.
+    pub(crate) fresh_listeners: std::sync::OnceLock<Vec<progress::Listeners>>,
 }
 pub(crate) mod award;
 pub(crate) mod progress;

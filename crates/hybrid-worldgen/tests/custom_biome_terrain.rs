@@ -17,12 +17,12 @@ mod common;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use serde_json::json;
 use hybrid_base::{ChunkPos, jcast};
 use hybrid_chunk::{BiomeId, Biomes, PalettedContainer};
 use hybrid_worldgen::{
     DimensionSpec, NeighbourBiomes, ProtoChunk, ReferencedStarts, TerrainGenerator, TerrainJob,
 };
-use serde_json::json;
 
 /// A plugin's biome source with one biome everywhere.
 #[derive(Debug)]

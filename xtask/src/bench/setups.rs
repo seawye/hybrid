@@ -169,6 +169,32 @@ pub(super) fn monsters(x: i32, y: i32, z: i32) -> Vec<String> {
     c
 }
 
+/// 1 000 pigs in a closed 1 × 2 stone pit three blocks high in the middle of the area, the
+/// cramming rule off so the crowd stays.
+pub(super) fn cramming(x: i32, y: i32, z: i32) -> Vec<String> {
+    let (px, pz) = (x + 32, z + 32);
+    let mut c = vec![
+        "gamerule max_entity_cramming 0".to_owned(),
+        format!(
+            "fill {} {} {} {} {} {} minecraft:stone",
+            px - 1,
+            y - 1,
+            pz - 1,
+            px + 1,
+            y + 3,
+            pz + 2
+        ),
+        format!("fill {px} {y} {pz} {px} {} {} minecraft:air", y + 2, pz + 1),
+    ];
+    // Inside the pit (a pig is 0.9 wide) and not on one spot: pigs on the same spot do not push.
+    for i in 0..1000 {
+        let ax = f64::from(px) + 0.46 + f64::from(i % 9) * 0.01;
+        let az = f64::from(pz) + 0.46 + f64::from(i % 37) * 0.03;
+        c.push(format!("summon minecraft:pig {ax:.2} {y} {az:.2}"));
+    }
+    c
+}
+
 pub(super) fn villagers(x: i32, y: i32, z: i32) -> Vec<String> {
     const JOBS: [&str; 10] = [
         "composter",

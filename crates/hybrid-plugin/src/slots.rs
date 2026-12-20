@@ -4,10 +4,11 @@
 use std::ffi::c_void;
 
 use hybrid_abi::slots::{
-    GenChunk, GenStepMask, GenWorld, GeneratorSpec, PlayerDataSpec, PlayerDataWorld, PopulatorSpec,
-    generator_flag, player_record,
+    DensityFunctionSpec, DensityInstance, GenBlockEntity, GenChunk, GenDensity, GenFeatureRule,
+    GenStepMask, GenWorld, GeneratorSpec, PlayerDataSpec, PlayerDataWorld, PopulatorSpec,
+    density_axis, generator_flag, player_record,
 };
-use hybrid_abi::{self as abi, Status, Uuid, status};
+use hybrid_abi::{self as abi, BlockPos, Status, Uuid, status};
 
 use crate::entry::guard;
 use crate::error::Result;
@@ -31,6 +32,13 @@ impl<'a> GenWorldView<'a> {
     pub fn name(&self) -> &'a str {
         // SAFETY: as above.
         unsafe { str(self.raw.name) }
+    }
+
+    /// The id the world passes to the generator (`plugin:<name>:<id>`), e.g. a preset name;
+    /// empty without one.
+    pub fn generator_id(&self) -> &'a str {
+        // SAFETY: as above.
+        unsafe { str(self.raw.generator_id) }
     }
 
     /// The world seed.
@@ -61,7 +69,7 @@ pub struct GenChunkView<'a> {
     raw: &'a GenChunk,
 }
 
-impl GenChunkView<'_> {
+impl<'a> GenChunkView<'a> {
     /// Chunk X (the centre of an area).
     pub fn x(&self) -> i32 {
         self.raw.x
@@ -89,19 +97,48 @@ impl GenChunkView<'_> {
 
     /// The numeric block state ids (index `((y - min_y) * w + z) * w + x`, `w = 16 * (2r + 1)`).
     pub fn blocks(&mut self) -> &mut [u32] {
-        // SAFETY: the host's array is valid and exclusive during the call.
-        unsafe { self.raw.blocks.as_mut_slice() }
+        self.parts().0
     }
 
     /// The numeric biome ids of the 4×4×4 cells.
     pub fn biomes(&mut self) -> &mut [u32] {
-        // SAFETY: as above.
-        unsafe { self.raw.biomes.as_mut_slice() }
+        self.parts().1
+    }
+
+    /// The block and biome arrays at once ([`Self::blocks`], [`Self::biomes`]).
+    pub fn parts(&mut self) -> (&mut [u32], &mut [u32]) {
+        // SAFETY: two distinct host arrays, valid and exclusive during the call.
+        unsafe {
+            (
+                self.raw.blocks.as_mut_slice(),
+                self.raw.biomes.as_mut_slice(),
+            )
+        }
     }
 
     /// The width of the arrays in blocks.
     pub fn width(&self) -> usize {
         16 * (2 * self.raw.radius as usize + 1)
+    }
+
+    /// The boxes of the structure pieces that reach the area in the populate step, also in
+    /// chunks whose structures are placed later: blocks written there end up inside or under
+    /// a structure. Empty in other steps, without built-in structures and on hosts before
+    /// `hybrid.slots` 1.12.
+    pub fn structures(&self) -> &'a [abi::BlockBox] {
+        if (self.raw.size as usize) < size_of::<GenChunk>() {
+            return &[];
+        }
+        // SAFETY: the host's array is valid during the call.
+        unsafe { self.raw.structures.as_slice() }
+    }
+
+    /// Marks blocks for post-processing when their chunk becomes full, as Vanilla's
+    /// generation marks fluids and connecting blocks: a marked water or lava source flows, a
+    /// marked fence, wall or vine takes its shape from its neighbours. `positions` are absolute;
+    /// those outside the area and marks of a failed call are dropped. Not in the biome step.
+    pub fn mark_post_processing(&self, positions: &[abi::BlockPos]) -> Result<()> {
+        raw::slots::mark_post_processing(self.raw, positions)
     }
 
     /// Sets a block (coordinates relative to the area's lowest corner, `y` absolute).
@@ -116,108 +153,748 @@ impl GenChunkView<'_> {
     }
 }
 
-/// A chunk generator instance for one world.
+/// An existing block entity of a populate area, read-only during the call.
+#[derive(Debug)]
+pub struct GenBlockEntityView<'a> {
+    raw: &'a GenBlockEntity,
+}
+
+impl<'a> GenBlockEntityView<'a> {
+    /// The index of its area in the call's chunks.
+    pub fn area(&self) -> usize {
+        self.raw.area as usize
+    }
+
+    /// Its absolute position.
+    pub fn pos(&self) -> BlockPos {
+        self.raw.pos
+    }
+
+    /// The block entity type key (`minecraft:chest`).
+    pub fn kind(&self) -> &'a str {
+        // SAFETY: the host's string is valid during the call.
+        unsafe { str(self.raw.kind) }
+    }
+
+    /// Its data: uncompressed network NBT (a compound without a root name).
+    pub fn nbt(&self) -> &'a [u8] {
+        // SAFETY: the host's bytes are valid during the call.
+        unsafe { self.raw.nbt.as_slice() }
+    }
+}
+
+/// What a generator's populate step adds besides blocks: entities and block entities, and the
+/// block entities its areas already hold. Valid only during the call.
+#[derive(Debug)]
+pub struct Population<'a> {
+    existing: &'a [GenBlockEntity],
+    sink: Option<&'a abi::ByteSink>,
+    block_entities: bool,
+}
+
+impl<'a> Population<'a> {
+    /// The block entities the areas hold; empty unless registered with
+    /// [`Generator::existing_block_entities`].
+    pub fn existing(&self) -> impl ExactSizeIterator<Item = GenBlockEntityView<'a>> + use<'a> {
+        self.existing.iter().map(|raw| GenBlockEntityView { raw })
+    }
+
+    /// Adds an entity: SNBT with its `id` and an absolute `Pos` inside an area of the call
+    /// (`{id:"minecraft:cow",Pos:[1.5d,64.0d,2.5d]}`). A record the server cannot place fails
+    /// the world's generation. [`crate::ErrorCode::Unsupported`] unless registered with
+    /// [`Generator::population`] on a server that has it.
+    pub fn entity(&mut self, snbt: &str) -> Result<()> {
+        self.write(snbt.as_bytes())
+    }
+
+    /// Adds a block entity to the area centred on chunk `cx`, `cz`: SNBT with its `id` and
+    /// absolute integer `x`, `y`, `z` inside that area; the block there must have that block
+    /// entity type when the step ends. [`crate::ErrorCode::Unsupported`] unless registered
+    /// with [`Generator::block_entities`].
+    pub fn block_entity(&mut self, cx: i32, cz: i32, snbt: &str) -> Result<()> {
+        if !self.block_entities {
+            return Err(crate::ErrorCode::Unsupported.into());
+        }
+        self.write(format!("{{cx:{cx},cz:{cz},block_entity:{snbt}}}").as_bytes())
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> Result<()> {
+        let Some(sink) = self.sink else {
+            return Err(crate::ErrorCode::Unsupported.into());
+        };
+        // SAFETY: the host's sink is valid during the call and copies the bytes.
+        unsafe { (sink.write)(sink.state, abi::Bytes::new(bytes)) };
+        Ok(())
+    }
+}
+
+/// A chunk generator instance for one world. The optional calls are made only for a generator
+/// registered with their [`Generator`] option.
 pub trait ChunkGenerator: Send + Sync + 'static {
     /// Which built-in steps run ([`abi::slots::gen_step`]) and which this generator does.
     fn steps(&self) -> GenStepMask;
     /// Runs one of its steps for chunks.
     fn step(&self, step: u32, chunks: &mut [GenChunkView<'_>]) -> Result<()>;
+    /// Writes the biome ids ([`GenWorldView::biomes`]) its biome step gives at `cells` (the
+    /// lowest corners of 4×4×4 cells) to `out`, which holds the world's default biome. The
+    /// built-in structures, carvers and `/locate biome` of a generator with its own
+    /// [`gen_step::BIOMES`](abi::slots::gen_step::BIOMES) ask it instead of the built-in
+    /// biome source (Bukkit's custom biome source). Called from many threads at once; an error
+    /// stops the world's generation. Needs [`Generator::biomes_at`].
+    fn biomes_at(&self, cells: &[BlockPos], out: &mut [u32]) -> Result<()> {
+        let _ = (cells, out);
+        Ok(())
+    }
+    /// Its populate step on 3×3 areas: blocks through `chunks` as in [`Self::step`], entities
+    /// and block entities through `population`. Without [`Generator::population`] (or on a
+    /// server without it) `population` adds nothing. By default it runs
+    /// `step(gen_step::POPULATE, chunks)`.
+    fn populate(
+        &self,
+        chunks: &mut [GenChunkView<'_>],
+        population: &mut Population<'_>,
+    ) -> Result<()> {
+        let _ = population;
+        self.step(abi::slots::gen_step::POPULATE, chunks)
+    }
+    /// The named density functions of the built-in generator that density function types
+    /// ([`density_function`]) replace in its built-in parts, as (target, type) pairs: the
+    /// target a noise router field (`final_density`, `depth`, ...) or a
+    /// `worldgen/density_function` key (`minecraft:overworld/offset`), the type
+    /// `<plugin>:<name>`. Asked once after [`Self::steps`]; needs [`Generator::densities`] and
+    /// built-in parts.
+    fn densities(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
+    /// How often the built-in features step places placed features compared to Vanilla, as
+    /// (feature, scale) rules in order, a later rule overriding an earlier one: the feature a
+    /// `worldgen/placed_feature` key (`minecraft:ore_diamond`) or `#` and a tag of them, the
+    /// scale 0 (skip) to 64 (1 keeps Vanilla's, 0.5 places each with probability one half). An
+    /// unknown key or tag or another scale stops the world from starting. Asked once after
+    /// [`Self::steps`]; needs [`Generator::feature_rules`] and built-in `DECORATIONS`.
+    fn feature_rules(&self) -> Vec<(String, f32)> {
+        Vec::new()
+    }
+    /// The column a new world's spawn search starts at (only `x` and `z` count): the server
+    /// searches its chunk first, then the chunks around it, for a column a player can spawn
+    /// on. `None` (the default) searches from chunk 0, 0. Asked once, before the spawn of a
+    /// new world is searched. Needs [`Generator::spawn`].
+    fn spawn(&self) -> Option<BlockPos> {
+        None
+    }
+    /// Feature rules whose scale changes from chunk to chunk, applied after
+    /// [`Self::feature_rules`] in order: (feature, scale, factor) with the scale multiplied in
+    /// each decorated chunk by the factor at that index (below 64) of
+    /// [`Self::feature_factors`]. Asked once after [`Self::steps`]; needs
+    /// [`Generator::feature_rules`] and built-in `DECORATIONS`.
+    fn regional_feature_rules(&self) -> Vec<(String, f32, u32)> {
+        Vec::new()
+    }
+    /// Writes the factors of [`Self::regional_feature_rules`] for decorating the chunk at
+    /// (`chunk_x`, `chunk_z`) to `out` (one per factor index, prefilled with 1). Each factor must
+    /// be a pure function of the chunk. Called from many world generation threads at once; an
+    /// error stops the world's generation.
+    fn feature_factors(&self, chunk_x: i32, chunk_z: i32, out: &mut [f32]) -> Result<()> {
+        let _ = (chunk_x, chunk_z, out);
+        Ok(())
+    }
 }
 
 type Create = dyn Fn(&GenWorldView<'_>) -> Result<Box<dyn ChunkGenerator>> + Send + Sync;
 
+/// The `user` of a registered generator.
+struct Factory {
+    create: Box<Create>,
+    block_entities: bool,
+}
+
+/// A generator instance as the host holds it.
+struct Instance {
+    generator: Box<dyn ChunkGenerator>,
+    block_entities: bool,
+}
+
 /// Provides a named chunk generator (worlds choose it by name); `replace` also makes it the
-/// generator of worlds without one. `create` makes one instance per world.
+/// generator of worlds without one. `create` makes one instance per world. Short for
+/// [`Generator::named`] with [`Generator::replace`].
 pub fn generator(
     name: &str,
     replace: bool,
     create: impl Fn(&GenWorldView<'_>) -> Result<Box<dyn ChunkGenerator>> + Send + Sync + 'static,
 ) -> Result<()> {
-    unsafe extern "C" fn create_fn(
+    let generator = Generator::named(name);
+    if replace {
+        generator.replace()
+    } else {
+        generator
+    }
+    .register(create)
+}
+
+/// The registration of a chunk generator: its name and the optional calls its
+/// [`ChunkGenerator`] answers.
+///
+/// ```ignore
+/// slots::Generator::named("lands").biomes_at().population().register(|world| make(world))?;
+/// ```
+#[derive(Clone, Copy, Debug)]
+#[must_use]
+pub struct Generator<'a> {
+    name: &'a str,
+    flags: u32,
+    biomes: bool,
+    population: bool,
+    existing: bool,
+    densities: bool,
+    feature_rules: bool,
+    spawn: bool,
+}
+
+impl<'a> Generator<'a> {
+    /// A generator worlds choose with `generator = "plugin:<name>[:<id>]"`.
+    pub fn named(name: &'a str) -> Self {
+        Generator {
+            name,
+            flags: 0,
+            biomes: false,
+            population: false,
+            existing: false,
+            densities: false,
+            feature_rules: false,
+            spawn: false,
+        }
+    }
+
+    /// Also the generator of worlds that choose none (declare
+    /// `provides = ["chunk-generator"]`).
+    pub fn replace(mut self) -> Self {
+        self.flags |= generator_flag::REPLACE;
+        self
+    }
+
+    /// The built-in parts ask [`ChunkGenerator::biomes_at`] for its biomes.
+    pub fn biomes_at(mut self) -> Self {
+        self.biomes = true;
+        self
+    }
+
+    /// [`ChunkGenerator::populate`] adds entities ([`Population::entity`]).
+    pub fn population(mut self) -> Self {
+        self.population = true;
+        self
+    }
+
+    /// [`ChunkGenerator::populate`] also adds block entities ([`Population::block_entity`]).
+    pub fn block_entities(mut self) -> Self {
+        self.flags |= generator_flag::BLOCK_ENTITIES;
+        self.population()
+    }
+
+    /// [`ChunkGenerator::populate`] also reads the block entities its areas hold
+    /// ([`Population::existing`]); the server then copies them out for every call.
+    pub fn existing_block_entities(mut self) -> Self {
+        self.existing = true;
+        self.population()
+    }
+
+    /// The built-in parts sample the density functions [`ChunkGenerator::densities`] names.
+    pub fn densities(mut self) -> Self {
+        self.densities = true;
+        self
+    }
+
+    /// The built-in features step places features by [`ChunkGenerator::feature_rules`] and
+    /// [`ChunkGenerator::regional_feature_rules`].
+    pub fn feature_rules(mut self) -> Self {
+        self.feature_rules = true;
+        self
+    }
+
+    /// The spawn search of a new world starts where [`ChunkGenerator::spawn`] says.
+    pub fn spawn(mut self) -> Self {
+        self.spawn = true;
+        self
+    }
+
+    /// Registers it (`load` only); `create` makes one instance per world.
+    pub fn register(
+        self,
+        create: impl Fn(&GenWorldView<'_>) -> Result<Box<dyn ChunkGenerator>> + Send + Sync + 'static,
+    ) -> Result<()> {
+        let user = Box::into_raw(Box::new(Factory {
+            create: Box::new(create),
+            block_entities: self.flags & generator_flag::BLOCK_ENTITIES != 0,
+        }));
+        raw::slots::generator(&self.spec(user.cast()))
+    }
+
+    /// The ABI record with the trampolines into a [`Factory`] at `user`.
+    fn spec(&self, user: *mut c_void) -> GeneratorSpec {
+        GeneratorSpec {
+            size: hybrid_abi::size_of::<GeneratorSpec>(),
+            name: abi::Str::new(self.name),
+            flags: self.flags,
+            user,
+            create: create_fn,
+            destroy,
+            steps,
+            run_step,
+            biomes: self
+                .biomes
+                .then_some(biomes as abi::slots::GeneratorBiomesFn),
+            populate: (self.population && !self.existing)
+                .then_some(populate as abi::slots::GeneratorPopulateFn),
+            populate_with_data: self
+                .existing
+                .then_some(populate_with_data as abi::slots::GeneratorPopulateDataFn),
+            densities: self
+                .densities
+                .then_some(densities as abi::slots::GeneratorDensitiesFn),
+            features: self
+                .feature_rules
+                .then_some(feature_rules as abi::slots::GeneratorFeaturesFn),
+            spawn: self
+                .spawn
+                .then_some(spawn_origin as abi::slots::GeneratorSpawnFn),
+            feature_factors: self
+                .feature_rules
+                .then_some(feature_factors as abi::slots::GeneratorFeatureFactorsFn),
+        }
+    }
+}
+
+unsafe extern "C" fn create_fn(
+    user: *mut c_void,
+    world: *const GenWorld,
+    instance: *mut *mut c_void,
+) -> Status {
+    guard(|| {
+        // SAFETY: `user` is the factory; the records are valid for the call.
+        let (f, world, instance) =
+            unsafe { (&*user.cast::<Factory>(), world.as_ref(), instance.as_mut()) };
+        let (Some(world), Some(instance)) = (world, instance) else {
+            return status::INVALID_ARGUMENT;
+        };
+        match (f.create)(&GenWorldView { raw: world }) {
+            Ok(generator) => {
+                *instance = Box::into_raw(Box::new(Instance {
+                    generator,
+                    block_entities: f.block_entities,
+                }))
+                .cast();
+                status::OK
+            }
+            Err(e) => {
+                raw::log(
+                    abi::log_level::ERROR,
+                    &format!("creating a generator failed: {e}"),
+                );
+                e.status()
+            }
+        }
+    })
+}
+
+unsafe extern "C" fn destroy(instance: *mut c_void) {
+    if !instance.is_null() {
+        // SAFETY: `instance` is a boxed instance made by `create_fn`.
+        drop(unsafe { Box::from_raw(instance.cast::<Instance>()) });
+    }
+}
+
+unsafe extern "C" fn steps(instance: *mut c_void, out: *mut GenStepMask) -> Status {
+    guard(|| {
+        // SAFETY: `instance` is a boxed instance; `out` is valid for the call.
+        let (i, out) = unsafe { (&*instance.cast::<Instance>(), out.as_mut()) };
+        let Some(out) = out else {
+            return status::INVALID_ARGUMENT;
+        };
+        *out = i.generator.steps();
+        status::OK
+    })
+}
+
+/// Hosts before 1.3 and generators without population populate through here.
+unsafe extern "C" fn run_step(
+    instance: *mut c_void,
+    step: u32,
+    chunks: abi::Items<GenChunk>,
+) -> Status {
+    guard(|| {
+        // SAFETY: `instance` is a boxed instance; the chunks are valid for the call.
+        let (i, chunks) = unsafe { (&*instance.cast::<Instance>(), chunks.as_slice()) };
+        let mut views: Vec<GenChunkView<'_>> =
+            chunks.iter().map(|raw| GenChunkView { raw }).collect();
+        let result = if step == abi::slots::gen_step::POPULATE {
+            i.populate(&mut views, &[], None)
+        } else {
+            i.generator.step(step, &mut views)
+        };
+        match result {
+            Ok(()) => status::OK,
+            Err(e) => e.status(),
+        }
+    })
+}
+
+unsafe extern "C" fn biomes(
+    instance: *mut c_void,
+    positions: abi::Items<BlockPos>,
+    out: abi::ItemsMut<u32>,
+) -> Status {
+    guard(|| {
+        // SAFETY: `instance` is a boxed instance; the arrays are valid for the call.
+        let (i, positions, out) = unsafe {
+            (
+                &*instance.cast::<Instance>(),
+                positions.as_slice(),
+                out.as_mut_slice(),
+            )
+        };
+        let len = positions.len().min(out.len());
+        match i.generator.biomes_at(&positions[..len], &mut out[..len]) {
+            Ok(()) => status::OK,
+            Err(e) => e.status(),
+        }
+    })
+}
+
+unsafe extern "C" fn densities(
+    instance: *mut c_void,
+    out: *const abi::ListSink<GenDensity>,
+) -> Status {
+    guard(|| {
+        // SAFETY: `instance` is a boxed instance; the sink is valid for the call.
+        let (i, out) = unsafe { (&*instance.cast::<Instance>(), out.as_ref()) };
+        let Some(out) = out else {
+            return status::INVALID_ARGUMENT;
+        };
+        for (target, function) in i.generator.densities() {
+            let record = GenDensity {
+                size: abi::size_of::<GenDensity>(),
+                target: abi::Str::new(&target),
+                function: abi::Str::new(&function),
+            };
+            // SAFETY: the host's sink is valid for the call and copies the record.
+            unsafe { (out.push)(out.state, &raw const record) };
+        }
+        status::OK
+    })
+}
+
+unsafe extern "C" fn feature_rules(
+    instance: *mut c_void,
+    out: *const abi::ListSink<GenFeatureRule>,
+) -> Status {
+    guard(|| {
+        // SAFETY: `instance` is a boxed instance; the sink is valid for the call.
+        let (i, out) = unsafe { (&*instance.cast::<Instance>(), out.as_ref()) };
+        let Some(out) = out else {
+            return status::INVALID_ARGUMENT;
+        };
+        let fixed = i.generator.feature_rules().into_iter();
+        let regional = i.generator.regional_feature_rules().into_iter();
+        let rules = fixed
+            .map(|(feature, scale)| (feature, scale, 0))
+            .chain(regional.map(|(feature, scale, i)| (feature, scale, i.saturating_add(1))));
+        for (feature, scale, factor) in rules {
+            let record = GenFeatureRule {
+                size: abi::size_of::<GenFeatureRule>(),
+                feature: abi::Str::new(&feature),
+                scale,
+                factor,
+            };
+            // SAFETY: the host's sink is valid for the call and copies the record.
+            unsafe { (out.push)(out.state, &raw const record) };
+        }
+        status::OK
+    })
+}
+
+unsafe extern "C" fn spawn_origin(instance: *mut c_void, out: *mut BlockPos) -> Status {
+    guard(|| {
+        // SAFETY: `instance` is a boxed instance; `out` is valid for the call.
+        let (i, out) = unsafe { (&*instance.cast::<Instance>(), out.as_mut()) };
+        let Some(out) = out else {
+            return status::INVALID_ARGUMENT;
+        };
+        match i.generator.spawn() {
+            Some(pos) => {
+                *out = pos;
+                status::OK
+            }
+            None => status::NOT_FOUND,
+        }
+    })
+}
+
+unsafe extern "C" fn feature_factors(
+    instance: *mut c_void,
+    chunk_x: i32,
+    chunk_z: i32,
+    out: abi::ItemsMut<f32>,
+) -> Status {
+    guard(|| {
+        // SAFETY: `instance` is a boxed instance; the array is valid for the call.
+        let (i, out) = unsafe { (&*instance.cast::<Instance>(), out.as_mut_slice()) };
+        match i.generator.feature_factors(chunk_x, chunk_z, out) {
+            Ok(()) => status::OK,
+            Err(e) => e.status(),
+        }
+    })
+}
+
+unsafe extern "C" fn populate(
+    instance: *mut c_void,
+    chunks: abi::Items<GenChunk>,
+    entities: *const abi::ByteSink,
+) -> Status {
+    // SAFETY: the host's arguments, passed on unchanged.
+    unsafe { populate_with_data(instance, chunks, abi::Items::EMPTY, entities) }
+}
+
+unsafe extern "C" fn populate_with_data(
+    instance: *mut c_void,
+    chunks: abi::Items<GenChunk>,
+    blocks: abi::Items<GenBlockEntity>,
+    entities: *const abi::ByteSink,
+) -> Status {
+    guard(|| {
+        // SAFETY: `instance` is a boxed instance; the records and the sink are valid for the
+        // call.
+        let (i, chunks, blocks, sink) = unsafe {
+            (
+                &*instance.cast::<Instance>(),
+                chunks.as_slice(),
+                blocks.as_slice(),
+                entities.as_ref(),
+            )
+        };
+        let mut views: Vec<GenChunkView<'_>> =
+            chunks.iter().map(|raw| GenChunkView { raw }).collect();
+        match i.populate(&mut views, blocks, sink) {
+            Ok(()) => status::OK,
+            Err(e) => e.status(),
+        }
+    })
+}
+
+impl Instance {
+    fn populate(
+        &self,
+        chunks: &mut [GenChunkView<'_>],
+        existing: &[GenBlockEntity],
+        sink: Option<&abi::ByteSink>,
+    ) -> Result<()> {
+        let mut population = Population {
+            existing,
+            sink,
+            block_entities: self.block_entities && sink.is_some(),
+        };
+        self.generator.populate(chunks, &mut population)
+    }
+}
+
+/// The points a density function is sampled at: `count` points per axis (X, Y, Z) from the
+/// block `min` in steps of `step` blocks. Values are in the order Y fastest, then X, then Z
+/// ([`Self::index`], [`Self::positions`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DensityGrid {
+    /// The first point.
+    pub min: [i32; 3],
+    /// Blocks between points per axis (positive).
+    pub step: [i32; 3],
+    /// Points per axis (positive).
+    pub count: [u32; 3],
+}
+
+impl DensityGrid {
+    /// The number of points.
+    pub fn len(&self) -> usize {
+        self.count.iter().map(|&c| c as usize).product()
+    }
+
+    /// Whether it has no points.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The index of point (`x`, `y`, `z`) (counted from the first) in the values.
+    pub fn index(&self, x: u32, y: u32, z: u32) -> usize {
+        let [cx, cy, _] = self.count.map(|c| c as usize);
+        (z as usize * cx + x as usize) * cy + y as usize
+    }
+
+    /// The block positions of the points, in the order of the values.
+    pub fn positions(&self) -> impl Iterator<Item = BlockPos> + use<> {
+        let grid = *self;
+        let [cx, cy, cz] = grid.count;
+        (0..cz).flat_map(move |z| {
+            (0..cx).flat_map(move |x| {
+                (0..cy).map(move |y| BlockPos {
+                    x: grid.coordinate(0, x),
+                    y: grid.coordinate(1, y),
+                    z: grid.coordinate(2, z),
+                })
+            })
+        })
+    }
+
+    #[allow(
+        clippy::cast_possible_wrap,
+        reason = "the host's grids lie inside the world, whose coordinates fit an i32"
+    )]
+    fn coordinate(&self, axis: usize, i: u32) -> i32 {
+        self.min[axis].wrapping_add(self.step[axis].wrapping_mul(i as i32))
+    }
+}
+
+/// The instance of a density function type for one world ([`density_function`]).
+pub trait DensityFunction: Send + Sync + 'static {
+    /// Writes its values at the points of `grid` to `out` (`grid.len()` entries, in the grid's
+    /// order). Each value must be a pure function of the position and lie within the bounds
+    /// of its [`Density`]. Called from many world generation threads at once; an error stops
+    /// the world's generation.
+    fn sample(&self, grid: &DensityGrid, out: &mut [f32]) -> Result<()>;
+}
+
+/// A density function instance with what the built-in generator needs to know of it.
+pub struct Density {
+    /// Computes the values.
+    pub function: Box<dyn DensityFunction>,
+    /// The least value it can have (finite).
+    pub min: f32,
+    /// The greatest value it can have (finite). The built-in generator skips sampling where
+    /// the bounds show a result cannot change: tight bounds make generation faster.
+    pub max: f32,
+    /// The axes its value depends on ([`density_axis`] bits): along the others it is sampled
+    /// once per column or plane.
+    pub axes: u32,
+}
+
+impl std::fmt::Debug for Density {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Density")
+            .field("min", &self.min)
+            .field("max", &self.max)
+            .field("axes", &self.axes)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Density {
+    /// `function` with values in [`min`, `max`] that depend on every axis.
+    pub fn new(function: impl DensityFunction, min: f32, max: f32) -> Self {
+        Density {
+            function: Box::new(function),
+            min,
+            max,
+            axes: density_axis::X | density_axis::Y | density_axis::Z,
+        }
+    }
+
+    /// Its value does not depend on Y (a height or a climate value): sampled once per column.
+    #[must_use]
+    pub fn columns(mut self) -> Self {
+        self.axes &= !density_axis::Y;
+        self
+    }
+}
+
+type CreateDensity = dyn Fn(&GenWorldView<'_>) -> Result<Density> + Send + Sync;
+
+/// Registers the density function type `<plugin>:<name>` (`load` only; `name` lowercase
+/// letters, digits, `_`, `-`, `.`, `/`), which generators name in
+/// [`ChunkGenerator::densities`]. `create` makes one instance per world that uses it.
+pub fn density_function(
+    name: &str,
+    create: impl Fn(&GenWorldView<'_>) -> Result<Density> + Send + Sync + 'static,
+) -> Result<()> {
+    unsafe extern "C" fn create_density(
         user: *mut c_void,
         world: *const GenWorld,
-        instance: *mut *mut c_void,
+        out: *mut DensityInstance,
     ) -> Status {
         guard(|| {
             // SAFETY: `user` is the factory; the records are valid for the call.
-            let (f, world, instance) = unsafe {
+            let (f, world, out) = unsafe {
                 (
-                    &*user.cast::<Box<Create>>(),
+                    &*user.cast::<Box<CreateDensity>>(),
                     world.as_ref(),
-                    instance.as_mut(),
+                    out.as_mut(),
                 )
             };
-            let (Some(world), Some(instance)) = (world, instance) else {
+            let (Some(world), Some(out)) = (world, out) else {
                 return status::INVALID_ARGUMENT;
             };
             match f(&GenWorldView { raw: world }) {
-                Ok(generator) => {
-                    *instance = Box::into_raw(Box::new(generator)).cast();
+                Ok(density) => {
+                    out.min = density.min;
+                    out.max = density.max;
+                    out.axes = density.axes;
+                    out.instance = Box::into_raw(Box::new(density.function)).cast();
                     status::OK
                 }
                 Err(e) => {
                     raw::log(
                         abi::log_level::ERROR,
-                        &format!("creating a generator failed: {e}"),
+                        &format!("creating a density function failed: {e}"),
                     );
                     e.status()
                 }
             }
         })
     }
-    unsafe extern "C" fn destroy(instance: *mut c_void) {
+    unsafe extern "C" fn destroy_density(instance: *mut c_void) {
         if !instance.is_null() {
-            // SAFETY: `instance` is a boxed generator made by `create_fn`.
-            drop(unsafe { Box::from_raw(instance.cast::<Box<dyn ChunkGenerator>>()) });
+            // SAFETY: `instance` is a boxed function made by `create_density`.
+            drop(unsafe { Box::from_raw(instance.cast::<Box<dyn DensityFunction>>()) });
         }
     }
-    unsafe extern "C" fn steps(instance: *mut c_void, out: *mut GenStepMask) -> Status {
-        guard(|| {
-            // SAFETY: `instance` is a boxed generator; `out` is valid for the call.
-            let (g, out) = unsafe { (&*instance.cast::<Box<dyn ChunkGenerator>>(), out.as_mut()) };
-            let Some(out) = out else {
-                return status::INVALID_ARGUMENT;
-            };
-            *out = g.steps();
-            status::OK
-        })
-    }
-    unsafe extern "C" fn run_step(
+    unsafe extern "C" fn sample_density(
         instance: *mut c_void,
-        step: u32,
-        chunks: abi::Items<GenChunk>,
+        grid: *const abi::slots::DensityGrid,
+        out: abi::ItemsMut<f32>,
     ) -> Status {
         guard(|| {
-            // SAFETY: `instance` is a boxed generator; the chunks are valid for the call.
-            let (g, chunks) = unsafe {
+            // SAFETY: `instance` is a boxed function; the grid and the array are valid for the
+            // call.
+            let (f, grid, out) = unsafe {
                 (
-                    &*instance.cast::<Box<dyn ChunkGenerator>>(),
-                    chunks.as_slice(),
+                    &*instance.cast::<Box<dyn DensityFunction>>(),
+                    grid.as_ref(),
+                    out.as_mut_slice(),
                 )
             };
-            let mut views: Vec<GenChunkView<'_>> =
-                chunks.iter().map(|raw| GenChunkView { raw }).collect();
-            match g.step(step, &mut views) {
+            let Some(grid) =
+                grid.filter(|g| g.size as usize >= size_of::<abi::slots::DensityGrid>())
+            else {
+                return status::INVALID_ARGUMENT;
+            };
+            let grid = DensityGrid {
+                min: [grid.min_x, grid.min_y, grid.min_z],
+                step: [grid.step_x, grid.step_y, grid.step_z],
+                count: [grid.count_x, grid.count_y, grid.count_z],
+            };
+            if grid.len() != out.len() {
+                return status::INVALID_ARGUMENT;
+            }
+            match f.sample(&grid, out) {
                 Ok(()) => status::OK,
                 Err(e) => e.status(),
             }
         })
     }
-    let user: *mut Box<Create> = Box::into_raw(Box::new(Box::new(create)));
-    let spec = GeneratorSpec {
-        size: hybrid_abi::size_of::<GeneratorSpec>(),
+    let user: *mut Box<CreateDensity> = Box::into_raw(Box::new(Box::new(create)));
+    let spec = DensityFunctionSpec {
+        size: hybrid_abi::size_of::<DensityFunctionSpec>(),
         name: abi::Str::new(name),
-        flags: if replace { generator_flag::REPLACE } else { 0 },
         user: user.cast(),
-        create: create_fn,
-        destroy,
-        steps,
-        run_step,
-        biomes: None,
-        populate: None,
-        populate_with_data: None,
+        create: create_density,
+        destroy: destroy_density,
+        sample: sample_density,
     };
-    raw::slots::generator(&spec)
+    raw::slots::density_function(&spec)
 }
 
 type Populate = dyn Fn(&GenWorldView<'_>, &mut [GenChunkView<'_>]) -> Result<()> + Send + Sync;
@@ -466,4 +1143,166 @@ pub fn player_data(store: impl PlayerDataStore) -> Result<()> {
         close: Some(close),
     };
     raw::slots::player_data(&spec)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, reason = "a test: a failed step fails it")]
+
+    use abi::slots::{GeneratorPopulateDataFn, gen_step};
+    use abi::{Bytes, Items, ItemsMut, Str};
+
+    use super::*;
+
+    /// Biome 1 below Y 0, 0 above; populates one block, a cow and a chest.
+    struct Lands;
+
+    impl ChunkGenerator for Lands {
+        fn steps(&self) -> GenStepMask {
+            GenStepMask {
+                size: hybrid_abi::size_of::<GenStepMask>(),
+                built_in: gen_step::STRUCTURES,
+                plugin: gen_step::BIOMES,
+            }
+        }
+
+        fn step(&self, _step: u32, _chunks: &mut [GenChunkView<'_>]) -> Result<()> {
+            Ok(())
+        }
+
+        fn biomes_at(&self, cells: &[BlockPos], out: &mut [u32]) -> Result<()> {
+            for (cell, biome) in cells.iter().zip(out) {
+                *biome = u32::from(cell.y < 0);
+            }
+            Ok(())
+        }
+
+        fn populate(
+            &self,
+            chunks: &mut [GenChunkView<'_>],
+            population: &mut Population<'_>,
+        ) -> Result<()> {
+            let kinds: Vec<&str> = population.existing().map(|b| b.kind()).collect();
+            assert_eq!(kinds, ["minecraft:furnace"]);
+            let (blocks, biomes) = chunks[0].parts();
+            blocks[0] = biomes[0] + 7;
+            population.entity("{id:\"minecraft:cow\"}")?;
+            population.block_entity(chunks[0].x(), chunks[0].z(), "{id:\"minecraft:chest\"}")
+        }
+
+        fn spawn(&self) -> Option<BlockPos> {
+            Some(BlockPos {
+                x: 900,
+                y: 70,
+                z: -40,
+            })
+        }
+    }
+
+    /// The optional calls are offered only when chosen, and reach the trait's methods.
+    #[test]
+    fn options_offer_the_biome_lookup_and_population() {
+        let plain = Generator::named("lands").spec(std::ptr::null_mut());
+        assert!(plain.biomes.is_none() && plain.populate.is_none());
+        assert!(plain.populate_with_data.is_none() && plain.spawn.is_none() && plain.flags == 0);
+        let entities = Generator::named("lands")
+            .population()
+            .spec(std::ptr::null_mut());
+        assert!(entities.populate.is_some() && entities.populate_with_data.is_none());
+
+        let factory = Box::into_raw(Box::new(Factory {
+            create: Box::new(|world| {
+                assert_eq!((world.name(), world.generator_id()), ("world", "calm"));
+                Ok(Box::new(Lands) as Box<dyn ChunkGenerator>)
+            }),
+            block_entities: true,
+        }));
+        let spec = Generator::named("lands")
+            .replace()
+            .biomes_at()
+            .block_entities()
+            .existing_block_entities()
+            .spawn()
+            .spec(factory.cast());
+        assert_eq!(
+            spec.flags,
+            generator_flag::REPLACE | generator_flag::BLOCK_ENTITIES
+        );
+        assert!(spec.populate.is_none());
+        let world = GenWorld {
+            size: hybrid_abi::size_of::<GenWorld>(),
+            dimension: Str::new("minecraft:overworld"),
+            min_y: -64,
+            height: 384,
+            seed: 1,
+            name: Str::new("world"),
+            generator_id: Str::new("calm"),
+            biomes: Items::EMPTY,
+        };
+        let mut instance = std::ptr::null_mut();
+        // SAFETY: the records live for the calls; `instance` is destroyed at the end.
+        unsafe {
+            assert_eq!(
+                (spec.create)(spec.user, &raw const world, &raw mut instance),
+                status::OK
+            );
+            let cells = [
+                BlockPos { x: 0, y: -8, z: 0 },
+                BlockPos { x: 4, y: 8, z: 0 },
+            ];
+            let mut out = [9_u32; 2];
+            let out_view = ItemsMut {
+                ptr: out.as_mut_ptr(),
+                len: out.len(),
+            };
+            let s = spec.biomes.unwrap()(instance, Items::new(&cells), out_view);
+            assert_eq!((s, out), (status::OK, [1, 0]));
+
+            let mut origin = BlockPos { x: 0, y: 0, z: 0 };
+            let s = spec.spawn.unwrap()(instance, &raw mut origin);
+            assert_eq!((s, origin.x, origin.z), (status::OK, 900, -40));
+
+            let (mut blocks, mut biomes) = (vec![0_u32; 16 * 16], vec![2_u32; 16]);
+            let chunk = GenChunk {
+                size: hybrid_abi::size_of::<GenChunk>(),
+                x: 3,
+                z: -2,
+                radius: 0,
+                min_y: 0,
+                height: 1,
+                blocks: ItemsMut {
+                    ptr: blocks.as_mut_ptr(),
+                    len: blocks.len(),
+                },
+                biomes: ItemsMut {
+                    ptr: biomes.as_mut_ptr(),
+                    len: biomes.len(),
+                },
+                structures: Items::EMPTY,
+            };
+            let furnace = GenBlockEntity {
+                size: hybrid_abi::size_of::<GenBlockEntity>(),
+                area: 0,
+                pos: BlockPos {
+                    x: 48,
+                    y: 0,
+                    z: -32,
+                },
+                kind: Str::new("minecraft:furnace"),
+                nbt: Bytes::new(&[]),
+            };
+            let populate: GeneratorPopulateDataFn = spec.populate_with_data.unwrap();
+            let chunks = Items::new(std::slice::from_ref(&chunk));
+            let added =
+                raw::read_bytes(|sink| populate(instance, chunks, Items::new(&[furnace]), sink))
+                    .unwrap();
+            assert_eq!(blocks[0], 9);
+            assert_eq!(
+                String::from_utf8(added).unwrap(),
+                "{id:\"minecraft:cow\"}{cx:3,cz:-2,block_entity:{id:\"minecraft:chest\"}}"
+            );
+            (spec.destroy)(instance);
+            drop(Box::from_raw(factory));
+        }
+    }
 }

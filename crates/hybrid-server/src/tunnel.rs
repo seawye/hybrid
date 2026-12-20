@@ -40,6 +40,12 @@ pub(crate) fn apply(net: &mut NetState, config: &Config, dir: &Path) {
     }
     // The old connection closes before the new one starts.
     net.tunnel = None;
+    if !config.properties.online_mode {
+        log::warn!(
+            "Tunnel with online-mode=false: anyone on the internet can join under any name, also \
+             as an operator, and the connections are not encrypted"
+        );
+    }
     log::info!("Tunnel: connecting to {}", settings.relay);
     // Told before the tunnel's own states, which its task sends from now on.
     net.events.emit(|| crate::ServerEvent::Tunnel {

@@ -3,7 +3,25 @@
 use crate::prelude::*;
 
 decl! {
-    types {}
+    types {
+        /// Since 1.36. Renders a chat message for one viewer ([`ChatRendererOut`]): sets the
+        /// whole line the viewer sees through `out` (a JSON text component or plain text); a
+        /// viewer whose line is not set gets the server's.
+        pub type ChatRenderFn = unsafe extern "C" fn(
+            user: *mut c_void,
+            ctx: Ctx,
+            request: *const ChatRenderRequest,
+            out: *const TextOut,
+        ) -> Status;
+        /// Since 1.36. Sets the renderer of a chat message ([`ChatRendererOut`]); `ctx` is the
+        /// handler's context, `render` null removes it.
+        pub type ChatRendererSetFn = unsafe extern "C" fn(
+            state: *mut c_void,
+            ctx: Ctx,
+            render: Option<ChatRenderFn>,
+            user: *mut c_void,
+        );
+    }
     consts {
         /// What a player does with an item frame ([`ItemFrameChangeEvent::action`]). Since 1.30.
         pub mod item_frame_action: u32 {
@@ -153,6 +171,17 @@ decl! {
             /// Since 1.18. The address and port the client connected to, from its handshake
             /// (e.g. `mc.example.org:25565`); empty when unknown.
             pub hostname: Str,
+            /// Since 1.35. `PLAYER_PRE_LOGIN`: the properties of the profile the player logs in
+            /// with (its skin and cape), as the session server's JSON array
+            /// (`[{"name":…,"value":…,"signature":…}]`). Empty on `PLAYER_LOGIN`.
+            pub properties: Str,
+            /// Since 1.35. `PLAYER_PRE_LOGIN` only (null on `PLAYER_LOGIN`): replaces the profile
+            /// this connection logs in with, as the session server's JSON object
+            /// (`{"id":…,"name":…,"properties":[…]}`, any text format). The player, its own
+            /// client and everyone who sees it get that profile; it is not stored. A missing
+            /// `id` or `name` keeps the player's; a profile with an invalid name or more than
+            /// the protocol allows is ignored.
+            pub profile_out: *const TextOut,
         }
         /// `PLAYER_CHAT` and `PLAYER_COMMAND`.
         pub struct PlayerTextEvent {
@@ -168,6 +197,45 @@ decl! {
             /// new text is sent as its unsigned content; [`chat_format::CHAT_LINE`] replaces the
             /// whole line), for commands the command line that runs (plain).
             pub text_out: *const TextOut,
+            /// Since 1.36. `PLAYER_CHAT`: the online players the message may go to (Bukkit's
+            /// recipients, Paper's viewers); empty for commands.
+            pub recipients: Items<Uuid>,
+            /// Since 1.36. One entry per entry of `recipients`: non-zero when that player sees
+            /// the message (all at first). Handlers clear an entry to hide the message from the
+            /// player, or set it again. The signature stays as it is.
+            pub receives: ItemsMut<Bool>,
+            /// Since 1.36. `PLAYER_CHAT` (null for commands): sets a renderer (Paper's
+            /// `ChatRenderer`), the last one set wins. After the handlers, unless the message is
+            /// cancelled, the server calls it once per player who sees the message and once for
+            /// the console (a nil `viewer`) on the handler's plugin, with no world; each line
+            /// it renders goes to that viewer like [`chat_format::CHAT_LINE`] (the message
+            /// stays signed). `user` must stay valid until the plugin is disabled.
+            pub renderer_out: *const ChatRendererOut,
+        }
+        /// Since 1.36. Where a `PLAYER_CHAT` handler sets the message's renderer.
+        pub struct ChatRendererOut {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// Passed to `set`.
+            pub state: *mut c_void,
+            /// Sets the renderer.
+            pub set: ChatRendererSetFn,
+        }
+        /// Since 1.36. A chat message to render for one viewer ([`ChatRenderFn`]).
+        pub struct ChatRenderRequest {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// The player who sees the line; nil for the server console.
+            pub viewer: Uuid,
+            /// The player who sent the message.
+            pub player: Uuid,
+            /// Its name.
+            pub name: Str,
+            /// Its name as chat shows it (a JSON text component, e.g. with its team's format).
+            pub display_name: Str,
+            /// The message as a JSON text component (a handler's replacement text, else what
+            /// the player wrote).
+            pub message: Str,
         }
         /// One move of [`PlayersMovedEvent`].
         pub struct PlayerMove {
@@ -689,46 +757,6 @@ decl! {
             /// The inventory slot (0 to 35) that holds the stack, -1 for none (a player with
             /// infinite materials gets a new one); changeable.
             pub source_slot: i32,
-        }
-        /// One suggestion entry of [`AsyncPlayerSendSuggestionsEvent`]. Since 1.35.
-        pub struct SuggestionEntry {
-            /// The suggestion text.
-            pub text: Str,
-            /// Optional tooltip (`tooltip.text` empty when none).
-            pub tooltip: Text,
-        }
-        /// `PAPER_ASYNC_PLAYER_SEND_SUGGESTIONS`. Since 1.35.
-        pub struct AsyncPlayerSendSuggestionsEvent {
-            /// Header; cancellable: no suggestions are sent to the client.
-            pub header: EventHeader,
-            /// The player.
-            pub player: Uuid,
-            /// The command input buffer sent by the client.
-            pub buffer: Str,
-            /// Start offset of the Brigadier `StringRange`; changeable.
-            pub start: u32,
-            /// Length of the Brigadier `StringRange`; changeable.
-            pub length: u32,
-            /// The initial `(text, tooltip)` entries.
-            pub entries: Items<SuggestionEntry>,
-            /// Replaces the suggestions: a JSON array of strings or of
-            /// `{"text": ..., "tooltip": <text component>}`.
-            pub suggestions_out: *const TextOut,
-        }
-        /// `PAPER_PLAYER_FLOWER_POT_MANIPULATE`. Since 1.35.
-        pub struct PlayerFlowerPotManipulateEvent {
-            /// Header; cancellable: the flower pot and player item stay unchanged.
-            pub header: EventHeader,
-            /// The world.
-            pub world: WorldHandle,
-            /// The flower pot block position.
-            pub pos: BlockPos,
-            /// The player.
-            pub player: Uuid,
-            /// The item put into or taken out of the pot, as SNBT.
-            pub item_snbt: Str,
-            /// Non-zero when placing an item into the pot, zero when taking one out.
-            pub placing: Bool,
         }
     }
 }

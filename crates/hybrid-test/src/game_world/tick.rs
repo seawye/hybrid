@@ -55,7 +55,8 @@ impl GameWorld {
         {
             let id = match step {
                 hybrid_game::riding::Walk::Tick { id, .. } => id,
-                hybrid_game::riding::Walk::StopRiding(id) => {
+                hybrid_game::riding::Walk::StopRiding(id)
+                | hybrid_game::riding::Walk::SneakOff(id) => {
                     self.with_env(|_, ents, env, _| {
                         hybrid_game::riding::stop_riding(ents, env, id);
                     });
@@ -112,6 +113,15 @@ impl GameWorld {
                 continue;
             }
             if kind == ids::PLAYER {
+                // `ServerLevel` ticks no removed player (dead for 20 ticks, in the credits).
+                if self
+                    .level
+                    .entities
+                    .player(id)
+                    .is_some_and(|p| p.survival.removed || p.survival.portal.won_game)
+                {
+                    continue;
+                }
                 if let Some(p) = self.level.entities.player_mut(id) {
                     p.connection.movement.tick_client_load_timeout();
                 }
@@ -214,9 +224,8 @@ impl GameWorld {
         {
             return;
         }
-        if !self
-            .level
-            .is_block_ticking(BlockPos::containing(pos.x, pos.y, pos.z).chunk())
+        let chunk = BlockPos::containing(pos.x, pos.y, pos.z).chunk();
+        if !self.level.chunks.in_entity_ticking_range(chunk) || !self.level.is_block_ticking(chunk)
         {
             return;
         }
@@ -476,7 +485,10 @@ impl GameWorld {
                 && self.level.entities.player(victim).is_some()
                 && self.rules.bool(Rule::FORGIVE_DEAD_PLAYERS)
             {
-                hybrid_game::mob::tell_neutral_mobs_player_died(&mut self.level.entities, victim);
+                hybrid_game::mob::tell_neutral_mobs_player_died(
+                    &mut self.level.entities,
+                    victim,
+                );
             }
             if let Effect::Experience { pos, amount, cause } = effect {
                 // The merge group comes from the level random (`tryMergeToExisting`).
@@ -557,6 +569,7 @@ impl GameWorld {
                     }
                 }
                 survival::server_step_solids(ents, id, &mut solids);
+                survival::note_vehicle_movement(ents, id);
                 let result = {
                     let Some((mut entity, data)) = ents.player_entity_mut(id) else {
                         continue;
@@ -583,18 +596,14 @@ impl GameWorld {
                             if item.pickup_delay != 0 || !target_ok || item.stack.is_empty() {
                                 continue;
                             }
-                            let infinite = data.game_mode == hybrid_config::GameMode::Creative;
-                            let before = item.thrower.map(|t| (t, item.stack.clone()));
-                            if data.inventory.add(None, &mut item.stack, infinite) {
-                                let rest = item.stack.clone();
-                                if let Some((thrower, stack)) = before {
-                                    thrown.push((
-                                        thrower,
-                                        if rest.is_empty() { stack } else { rest.clone() },
-                                    ));
-                                }
-                                if rest.is_empty() {
+                            if let Some(pickup) =
+                                item.pick_up(data, level.settings.report_partial_pickups, None)
+                            {
+                                thrown.extend(pickup.thrown);
+                                if item.stack.is_empty() {
                                     ents.despawn(p);
+                                } else if let Some(mut e) = ents.store.get_mut(p) {
+                                    e.mark_data_dirty();
                                 }
                             }
                             continue;

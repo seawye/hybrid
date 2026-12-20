@@ -33,6 +33,17 @@ impl Chunks {
         )
     }
 
+    /// Adds the load ticket ahead of a fast player (the circle shape's lead): the chunks the
+    /// client will see there, without the simulation distance's square, since no simulation
+    /// ticket follows it.
+    pub fn add_lead_ticket(&mut self, pos: ChunkPos) -> TicketId {
+        let level = match &self.lead_shape {
+            TicketShape::Square => self.player_ticket_level(),
+            TicketShape::Area(area) => area.full_level(),
+        };
+        self.add_shaped_ticket(pos, level, self.lead_shape.clone(), Source::Player)
+    }
+
     fn add_shaped_ticket(
         &mut self,
         pos: ChunkPos,
@@ -117,7 +128,7 @@ impl Chunks {
         source: Source,
     ) -> TicketId {
         match source {
-            Source::Player => self.player_tickets += 1,
+            Source::Player => self.player_centers.push(pos),
             Source::Pregen => self.pregen.add(pos, level, &shape, &mut Vec::new()),
             Source::Other => {}
         }
@@ -132,7 +143,11 @@ impl Chunks {
     pub fn remove_ticket(&mut self, id: TicketId) {
         if let Some((pos, level, shape, source)) = self.tickets.remove(&id) {
             match source {
-                Source::Player => self.player_tickets -= 1,
+                Source::Player => {
+                    if let Some(i) = self.player_centers.iter().position(|&p| p == pos) {
+                        self.player_centers.swap_remove(i);
+                    }
+                }
                 Source::Pregen => self.pregen.remove(pos, level, &shape, &mut Vec::new()),
                 Source::Other => {}
             }
@@ -145,9 +160,16 @@ impl Chunks {
     /// are touched.
     pub fn move_ticket(&mut self, id: TicketId, pos: ChunkPos) {
         if let Some((from, level, shape, source)) = self.tickets.get_mut(&id) {
-            if matches!(source, Source::Pregen) {
-                self.pregen
-                    .shift(*from, pos, *level, shape, &mut Vec::new());
+            match source {
+                Source::Pregen => self
+                    .pregen
+                    .shift(*from, pos, *level, shape, &mut Vec::new()),
+                Source::Player => {
+                    if let Some(center) = self.player_centers.iter_mut().find(|p| **p == *from) {
+                        *center = pos;
+                    }
+                }
+                Source::Other => {}
             }
             self.levels
                 .shift(*from, pos, *level, shape, &mut self.level_changes);
@@ -261,6 +283,15 @@ impl Chunks {
         self.holders.get(&pos).is_some_and(|h| h.entities_loaded)
     }
 
+    /// Whether a chunk's full status is entity ticking and its entities are live
+    /// (`ExecuteCommand.isChunkLoaded`): `getFullStatus` follows the holder's ticket level, so
+    /// level 32 around a level 31 ticket is block ticking only.
+    pub fn is_entity_ticking_loaded(&self, pos: ChunkPos) -> bool {
+        self.holders
+            .get(&pos)
+            .is_some_and(|h| h.level <= ENTITY_TICKING_LEVEL && h.entities_loaded)
+    }
+
     /// Marks the stored entities of a loaded chunk live or not (`ChunkLoadStatus`).
     pub fn set_entities_loaded(&mut self, pos: ChunkPos, loaded: bool) {
         if let Some(holder) = self.holders.map_mut().get_mut(&pos) {
@@ -282,7 +313,7 @@ impl Chunks {
 
     /// The chunks [`Self::random_ticking_chunks`] chooses from, by simulation level only;
     /// [`Self::is_random_ticking`] is the rest of its check. For phases that check the chunks
-    /// on several threads (tile region mode).
+    /// on several threads (parallel chunk ticks).
     pub fn random_ticking_candidates(&self, out: &mut Vec<ChunkPos>) {
         out.extend(
             self.simulation
@@ -364,6 +395,11 @@ impl Chunks {
         if visibility_of_level(old) != visibility_of_level(new) {
             self.visibility_check.push(pos);
         }
+        if self.player_centers.is_empty() && self.revisits.active(self.tick) {
+            let tick = self.tick;
+            self.revisits.level_changed(pos, old, new, MAX_LEVEL, tick);
+        }
+        let unload_at = self.unload_at();
         let Some(holder) = self.holders.map_mut().get_mut(&pos) else {
             system.apply_level(pos, ticket, old, new, self);
             return;
@@ -375,7 +411,7 @@ impl Chunks {
             self.unload_candidates.remove(&pos);
         } else {
             // At least one tick later: the game writes back what the chunk holds first.
-            holder.unload_at = Some(self.tick + self.settings.unload_delay.max(1));
+            holder.unload_at = Some(unload_at);
             self.unload_candidates.insert(pos);
         }
         system.level_moved(pos, old, new, self);

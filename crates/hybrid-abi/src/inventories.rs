@@ -79,6 +79,21 @@ decl! {
             /// The stack (the host copies it).
             pub stack: ItemStack,
         }
+        /// Since 1.8. A slot of a holder as `slot_contents` reads it and `set_slot_contents`
+        /// writes it: a stack without component changes by its item and count alone, any other
+        /// stack as a handle.
+        pub struct SlotContent {
+            /// The item's protocol id in `minecraft:item`; 0 (`minecraft:air`) for an empty
+            /// slot. Ignored when `stack` is a handle.
+            pub item: u32,
+            /// The count; with `item` 0 or a count of 0 or less the slot is empty. Writes cut
+            /// counts above 99 to 99, as stacks read from NBT. Ignored when `stack` is a handle.
+            pub count: i32,
+            /// [`item_stack::EMPTY`] for a stack of `item` and `count` without component
+            /// changes; else the whole stack: reads hand out a new handle of the plugin, writes
+            /// copy it.
+            pub stack: ItemStack,
+        }
         /// A menu a plugin opens for a player (`open_menu`).
         pub struct MenuSpec {
             /// Size of this record in bytes.
@@ -141,7 +156,7 @@ interface! {
     /// Items of entities and menus. Slots of entities are named as `/item` names them
     /// (`container.0`, `weapon.mainhand`, `armor.head`, `enderchest.3`, ...); slots of menus
     /// are numbered as click events report them.
-    pub interface Inventories = "hybrid.inventories" (1, 6), export hybrid_inventories {
+    pub interface Inventories = "hybrid.inventories" (1, 8), export hybrid_inventories {
         /// A copy of the stack in a slot of an entity (the empty stack for an empty slot).
         fn slot(ctx: Ctx, holder: Uuid, slot: Str) -> ItemStack [read(holder)];
         /// Puts a copy of a stack into a slot of an entity ([`item_stack::EMPTY`] clears it).
@@ -250,6 +265,25 @@ interface! {
         /// see the new offers at once, and the result slot of their menu is made again from
         /// them. At most 1024 offers.
         fn set_offers(ctx: Ctx, holder: In<Holder>, offers: Items<MerchantOffer>) [write(holder)];
+        /// Since 1.7. The most items of one slot of a container block (`BLOCK`,
+        /// `BLOCK_ENTITY`; Vanilla's `Container.getMaxStackSize`, Bukkit's
+        /// `Inventory.getMaxStackSize`): what a plugin set, else 99. A double chest reads its
+        /// first half. [`status::UNSUPPORTED`] for other holders and for block entities
+        /// without the setting (hoppers, furnaces, brewing stands, crafters, ...).
+        fn holder_max_stack(ctx: Ctx, holder: In<Holder>) -> u32 [read(holder)];
+        /// Since 1.7. Sets it (Bukkit's `Inventory.setMaxStackSize`, any value): it limits
+        /// `setItem`, the slots of menus over the container and the comparator signal, as
+        /// Paper's; hoppers still merge up to the item's own size. Lowering it shortens no
+        /// stack. Kept in memory only: it is gone when the block entity unloads. Both halves of
+        /// a double chest. [`status::UNSUPPORTED`] as for [`holder_max_stack`](Self::holder_max_stack).
+        fn set_holder_max_stack(ctx: Ctx, holder: In<Holder>, max: u32) [write(holder)];
+        /// Since 1.8. The slots `first` to `first + out.len - 1` of a holder as
+        /// [`slots`](Self::slots) reads them, in one call: a stack without component changes
+        /// costs no handle (and no release).
+        fn slot_contents(ctx: Ctx, holder: In<Holder>, first: u32, out: ItemsMut<SlotContent>) [read(holder)];
+        /// Since 1.8. Writes the slots from `first` on as [`set_slots`](Self::set_slots) does.
+        /// [`status::INVALID_ARGUMENT`] for an unknown item.
+        fn set_slot_contents(ctx: Ctx, holder: In<Holder>, first: u32, contents: Items<SlotContent>) [write(holder)];
     }
 }
 

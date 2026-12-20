@@ -7,6 +7,7 @@
 
 use hybrid_base::Vec3;
 use hybrid_base::random::RandomSource;
+use hybrid_data::names;
 use hybrid_world::entity::Rotation;
 
 use super::super::super::common::CommonGoal;
@@ -146,7 +147,7 @@ pub fn attack_tick(t: &mut Tick<'_, '_>, a: &mut Attack) {
                 let r = &mut t.mob().random;
                 let dir = Vec3::new(r.triangle(xd, 2.297 * sqd), yd, r.triangle(zd, 2.297 * sqd));
                 let mut d = MissileData::new(MissileKind::SmallFireball);
-                d.item = super::super::super::equipment::stack("minecraft:fire_charge");
+                *d.item = super::super::super::equipment::stack(names::item::FIRE_CHARGE);
                 // `new SmallFireball(level, blaze, direction.normalize())` normalizes again.
                 let velocity = dir.normalize().normalize() * d.acceleration;
                 let start = Vec3::new(p.x, p.y + half + 0.5, p.z);

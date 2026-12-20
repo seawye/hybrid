@@ -2,7 +2,7 @@ use hybrid_base::Vec3;
 use hybrid_world::entity::EntityId;
 
 /// The kind data of an experience orb.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, hybrid_macros::CutTracked)]
 pub struct ExperienceOrbData {
     /// `DATA_VALUE`: experience per orb.
     pub value: i32,

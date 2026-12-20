@@ -4,6 +4,7 @@
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Vec3};
 use hybrid_data::block::{BlockState, ids};
+use hybrid_data::names;
 use hybrid_protocol::packets::play::clientbound::SoundSource;
 use hybrid_world::entity::EntityId;
 
@@ -151,7 +152,7 @@ pub fn teleport_randomly(
         env.out,
         None,
         to,
-        "minecraft:item.chorus_fruit.teleport",
+        names::sound_event::ITEM_CHORUS_FRUIT_TELEPORT,
         SoundSource::Players,
         1.0,
         1.0,

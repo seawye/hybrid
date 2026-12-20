@@ -1,4 +1,4 @@
-// Copyright Hybrid Contributors. Licensed under the Apache License, Version 2.0.
+// Copyright Hannes Thöne. Licensed under the Apache License, Version 2.0.
 package dev.hybrid.extractor.golden;
 
 import com.google.gson.JsonArray;
@@ -93,7 +93,7 @@ import net.minecraft.world.ticks.ScheduledTick;
  * the seed. The action {@code bonemeal} uses bone meal on a block ({@code
  * BoneMealItem.growCrop}).
  *
- * <p>The Nether and the End are flat in every scenario. Scenarios with {@code "dimensions":
+ * <p>The Nether and the End default to flat terrain. Scenarios with {@code "dimensions":
  * true} run with all three dimensions and players that load chunks; their region lies in {@code
  * dimension}, the entities of their {@code views} (regions of other dimensions) join the frames
  * with their {@code dim}, and block operations work in their {@code dimension}. Before every
@@ -144,6 +144,7 @@ public final class ScenarioRecorder {
   /** The server's view distance of the scenario ({@code "view_distance"}, default 2). */
   private static int viewDistance = VIEW_DISTANCE;
 
+  private static final String NETHER = "minecraft:the_nether";
   private static final String OVERWORLD = "minecraft:overworld";
 
   private ScenarioRecorder() {}
@@ -469,8 +470,13 @@ public final class ScenarioRecorder {
     }
 
     ParityHooks.reset();
+    if (world.has("spawn_seeds")) {
+      List<Long> spawnSeeds = new ArrayList<>();
+      world.getAsJsonArray("spawn_seeds").forEach(e -> spawnSeeds.add(e.getAsLong()));
+      ParityHooks.spawnSeeds(spawnSeeds);
+    }
     Path dir = Files.createTempDirectory("hybrid-parity");
-    // Across dimensions: the Nether and the End are flat too, and players load chunks.
+    // Across dimensions, players load chunks.
     boolean dimensions = scenario.has("dimensions") && scenario.get("dimensions").getAsBoolean();
     // `world.dimensions` (#1124): the snapshots of other dimensions, by dimension key.
     Map<String, Path> snapshots = new java.util.LinkedHashMap<>();
@@ -520,10 +526,13 @@ public final class ScenarioRecorder {
     if (normalEnd && !dimensions) {
       throw new IllegalArgumentException("\"end\" needs \"dimensions\"");
     }
-    // The Nether and the End are flat in every scenario: without "dimensions" an entity that
-    // goes through a portal still reaches Vanilla's other level, and generated terrain there
-    // (lava flowing into mushrooms, falling gravel) would create entities whose ids and seeds
-    // depend on when the worker threads finish its chunks.
+    boolean normalNether = snapshots.containsKey(NETHER);
+    boolean freshNether = false;
+    if (normalNether) {
+      try (Stream<Path> regions = Files.list(snapshots.get(NETHER).resolve("region"))) {
+        freshNether = regions.noneMatch(path -> path.toString().endsWith(".mca"));
+      }
+    }
     // `features`: experimental feature flags of the world (not with "dimensions").
     List<String> features = new ArrayList<>();
     if (scenario.has("features") && !scenario.getAsJsonArray("features").isEmpty()) {
@@ -546,7 +555,7 @@ public final class ScenarioRecorder {
             : null);
     ParityServer server =
         ParityServer.start(
-            dir, seed, layers, biome, true, datapack, normalEnd, features, hardcore);
+            dir, seed, layers, biome, !normalNether, datapack, normalEnd, features, hardcore);
     ScenarioEntities entities = null;
     // The checkpoint (#392), written once the server has stopped and saved its world.
     Path checkpointTo = null;
@@ -579,7 +588,11 @@ public final class ScenarioRecorder {
         server.getWorldData().overworldData().setGameTime(gameTime);
         Area loading = new Area(min, max);
         if (snapshotEntities) {
+          // Snapshot items already use their ids in the first tick. Start their ids at 1
+          // even when a previous scenario ran in this JVM.
+          ScenarioEntities.continueIds(0);
           ParityHooks.seedLoads();
+          ParityHooks.collectUnseeded();
         }
         // `setChunkForced` loads the chunk at once (`getChunk`), which already promotes chunks
         // and asks for their entities: those loads and the chunks' start of ticking wait for the
@@ -590,16 +603,11 @@ public final class ScenarioRecorder {
         ParityHooks.deferEntityLoads(true);
         deferTicking(level);
         // Missing chunks of the overworld come from the normal generator (Hybrid's scenario
-        // world decorates them in this order too); the Nether and the End are flat.
+        // world decorates them in this order too).
         if (level.dimension() == net.minecraft.world.level.Level.OVERWORLD) {
           predecorate(level, loading);
         }
-        for (int cx = loading.minX; cx <= loading.maxX; cx++) {
-          for (int cz = loading.minZ; cz <= loading.maxZ; cz++) {
-            level.setChunkForced(cx, cz, true);
-          }
-        }
-        settle(server, level, loading);
+        forceAndSettle(server, level, loading);
       } else {
         loadRegion(server, level, min, max, warmUp);
       }
@@ -619,6 +627,7 @@ public final class ScenarioRecorder {
         server.drainEveryTask();
       }
       List<View> views = new ArrayList<>();
+      List<Area> pendingNether = new ArrayList<>();
       if (scenario.has("views")) {
         if (!dimensions) {
           throw new IllegalArgumentException("views need \"dimensions\"");
@@ -631,19 +640,38 @@ public final class ScenarioRecorder {
           if (snapshot != null) {
             // Like the region of a snapshot: without game ticks.
             Area loading = new Area(w.min, w.max);
+            // Before the first visit, ticking generated lava can spawn drops that consume
+            // entity seeds in the overworld. Keep observing the view from frame zero.
+            if (freshNether && w.dimension.equals(NETHER)) {
+              // Decorate before the first portal loads its exit. Neighbouring features
+              // change which plants lava breaks, hence the ids of later item entities.
+              predecorate(viewLevel, loading);
+              pendingNether.add(loading);
+              views.add(w);
+              continue;
+            }
             ParityHooks.deferEntityLoads(true);
             deferTicking(viewLevel);
-            for (int cx = loading.minX; cx <= loading.maxX; cx++) {
-              for (int cz = loading.minZ; cz <= loading.maxZ; cz++) {
-                viewLevel.setChunkForced(cx, cz, true);
-              }
-            }
-            settle(server, viewLevel, loading);
+            forceAndSettle(server, viewLevel, loading);
           } else {
             loadRegion(server, viewLevel, w.min, w.max, warmUp);
           }
           views.add(w);
         }
+      }
+      // What the setup of a snapshot's world with its entities dropped (leaf litter that cannot
+      // stay in a chunk the snapshot lacks): unique entity seeds and a level random the scenario
+      // has not seeded yet, so motion and position cannot match Hybrid's, which discards
+      // them too.
+      boolean dropped = false;
+      for (Entity e : ParityHooks.takeUnseeded()) {
+        if (e instanceof net.minecraft.world.entity.item.ItemEntity && !e.isRemoved()) {
+          e.discard();
+          dropped = true;
+        }
+      }
+      if (dropped) {
+        server.drainEveryTask();
       }
       // Discard warm-up time before the scenario starts.
       server.getWorldData().overworldData().setGameTime(gameTime);
@@ -667,7 +695,7 @@ public final class ScenarioRecorder {
             highest = Math.max(highest, e.getId());
           }
         }
-        entities.continueIds(highest);
+        ScenarioEntities.continueIds(highest);
       }
       // Drops from block updates during setup need their own stream, disjoint from tick UUIDs.
       ParityHooks.startStream(~seed);
@@ -897,6 +925,15 @@ public final class ScenarioRecorder {
         }
         entities.clientEnd();
         if (dimensions) {
+          if (!pendingNether.isEmpty() && !server.level(NETHER).players().isEmpty()) {
+            ServerLevel nether = server.level(NETHER);
+            for (Area loading : pendingNether) {
+              ParityHooks.deferEntityLoads(true);
+              deferTicking(nether);
+              forceAndSettle(server, nether, loading);
+            }
+            pendingNether.clear();
+          }
           settlePlayers(server, playerAreas);
         }
         server.step();
@@ -1109,11 +1146,26 @@ public final class ScenarioRecorder {
    * manager and every queued task, without a game tick.
    */
   private static void runChunkSystem(ParityServer server, ServerLevel level) throws Exception {
+    level.getChunkSource().tick(() -> true, false);
+    entityManager(level).tick();
+    server.drainEveryTask();
+  }
+
+  private static PersistentEntitySectionManager<?> entityManager(ServerLevel level)
+      throws ReflectiveOperationException {
     Field managerField = ServerLevel.class.getDeclaredField("entityManager");
     managerField.setAccessible(true);
-    level.getChunkSource().tick(() -> true, false);
-    ((PersistentEntitySectionManager<?>) managerField.get(level)).tick();
-    server.drainEveryTask();
+    return (PersistentEntitySectionManager<?>) managerField.get(level);
+  }
+
+  private static void forceAndSettle(ParityServer server, ServerLevel level, Area loading)
+      throws Exception {
+    for (int cx = loading.minX; cx <= loading.maxX; cx++) {
+      for (int cz = loading.minZ; cz <= loading.maxZ; cz++) {
+        level.setChunkForced(cx, cz, true);
+      }
+    }
+    settle(server, level, loading);
   }
 
   /** The chunks a settle checks: around every chunk a scenario forced or unforced. */
@@ -1195,6 +1247,7 @@ public final class ScenarioRecorder {
     Method holder = ChunkMap.class.getDeclaredMethod("getVisibleChunkIfPresent", long.class);
     holder.setAccessible(true);
     ServerChunkCache source = level.getChunkSource();
+    PersistentEntitySectionManager<?> manager = entityManager(level);
     long deadline = System.nanoTime() + 20_000_000_000L;
     // Chunk entity loads wait until every chunk is loaded or unloaded, then run in chunk order:
     // the entities take their ids (which `ItemEntity.tick` reads) in the same order every run.
@@ -1215,7 +1268,7 @@ public final class ScenarioRecorder {
           ParityHooks.flushTicking();
           continue;
         }
-        String reason = unsettled(level, source, holder, area);
+        String reason = unsettled(level, source, holder, area, manager);
         if (reason == null && ticketsPending(source)) {
           reason = "player tickets pending";
         }
@@ -1395,6 +1448,19 @@ public final class ScenarioRecorder {
     net.minecraft.server.level.ThrottlingChunkTaskDispatcher dispatcher =
         (net.minecraft.server.level.ThrottlingChunkTaskDispatcher)
             f.get(source.chunkMap.getDistanceManager());
+    // hasWork() requires the executor to be running AND its queue to be nonempty. Between
+    // tasks it sleeps briefly even with tickets queued, and the last task can still be
+    // handing a ticket change to the main thread after it has left the queue.
+    Field executor =
+        net.minecraft.server.level.ChunkTaskDispatcher.class.getDeclaredField("dispatcher");
+    executor.setAccessible(true);
+    var worker = (net.minecraft.util.thread.PriorityConsecutiveExecutor) executor.get(dispatcher);
+    Method active =
+        net.minecraft.util.thread.AbstractConsecutiveExecutor.class.getDeclaredMethod("isRunning");
+    active.setAccessible(true);
+    if (worker.size() != 0 || (boolean) active.invoke(worker) || source.getPendingTasksCount() != 0) {
+      return true;
+    }
     Field running =
         net.minecraft.server.level.ThrottlingChunkTaskDispatcher.class.getDeclaredField(
             "chunkPositionsInExecution");
@@ -1404,7 +1470,8 @@ public final class ScenarioRecorder {
 
   /** Why the area is not settled yet, {@code null} once it is. */
   private static String unsettled(
-      ServerLevel level, ServerChunkCache source, Method holder, Area area) throws Exception {
+      ServerLevel level, ServerChunkCache source, Method holder, Area area,
+      PersistentEntitySectionManager<?> manager) throws Exception {
     int margin = SETTLE_MARGIN;
     for (int x = area.minX - margin; x <= area.maxX + margin; x++) {
       for (int z = area.minZ - margin; z <= area.maxZ + margin; z++) {
@@ -1416,7 +1483,7 @@ public final class ScenarioRecorder {
         Object h = holder.invoke(source.chunkMap, key);
         boolean dropped = ticketLevel <= ChunkLevel.MAX_LEVEL || h == null;
         boolean promoted =
-            h == null || promoted(level, (net.minecraft.server.level.ChunkHolder) h, ticketLevel);
+            h == null || promoted(manager, (net.minecraft.server.level.ChunkHolder) h, ticketLevel);
         if (accessible != full || entities != full || !dropped || !promoted) {
           return String.format(
               "chunk %d, %d: level %d, accessible %b, entities %b, dropped %b, promoted %b",
@@ -1436,7 +1503,9 @@ public final class ScenarioRecorder {
    * take effect at once.
    */
   private static boolean promoted(
-      ServerLevel level, net.minecraft.server.level.ChunkHolder holder, int ticketLevel) {
+      PersistentEntitySectionManager<?> manager,
+      net.minecraft.server.level.ChunkHolder holder,
+      int ticketLevel) {
     FullChunkStatus status = ChunkLevel.fullStatus(ticketLevel);
     boolean ticking = holder.getTickingChunk() != null;
     boolean entityTicking =
@@ -1444,9 +1513,9 @@ public final class ScenarioRecorder {
                 net.minecraft.server.level.ChunkResult<?> r
             && r.isSuccess();
     // The status change (`ChunkMap.onFullChunkStatusChange`) runs on the main thread after the
-    // future: only then do the chunk's entities tick.
-    boolean entitiesTick =
-        level.isPositionEntityTicking(holder.getPos().getWorldPosition());
+    // future. Check its effect directly: ServerLevel.isPositionEntityTicking also requires
+    // simulation range, which can be smaller than the view covered by loading tickets.
+    boolean entitiesTick = manager.canPositionTick(holder.getPos().getWorldPosition());
     boolean wantEntities = status.isOrAfter(FullChunkStatus.ENTITY_TICKING);
     return ticking == status.isOrAfter(FullChunkStatus.BLOCK_TICKING)
         && entityTicking == wantEntities

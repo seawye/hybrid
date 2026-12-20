@@ -102,10 +102,11 @@ impl Updates {
         running.shared.busy.store(true, Ordering::Release);
         let shared = Arc::clone(&running.shared);
         let host = Arc::clone(&self.host);
-        let spawned = hybrid_platform::thread::named("Update check".to_owned()).spawn(move || {
-            run(&shared, &host);
-            shared.busy.store(false, Ordering::Release);
-        });
+        let spawned =
+            hybrid_platform::thread::named("Update check".to_owned()).spawn(move || {
+                run(&shared, &host);
+                shared.busy.store(false, Ordering::Release);
+            });
         if let Err(e) = spawned {
             running.shared.busy.store(false, Ordering::Release);
             log::debug!("Update check not started: {e}");

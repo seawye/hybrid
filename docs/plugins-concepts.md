@@ -72,13 +72,21 @@ through `Arc` and atomics.
   answers `NotFound`, also after a world of the same name was loaded again.
 - Types of blocks, items, entities, effects, attributes, biomes are `Key`s: numbers for names
   (`Key::of("minecraft:stone")`), valid for one server run. Resolve them once in `load` and
-  compare them as numbers; store names, never the numbers.
+  compare them as numbers; store names, never the numbers. Vanilla's names are typed constants
+  in `hybrid_plugin::keys` (the `hybrid-keys` crate, also for WebAssembly plugins):
+  `Key::named(keys::block::STONE)`, `keys::tag::block::LOGS`, `keys::worldgen::biome::LUSH_CAVES`.
+  A misspelt name does not compile; a name a later Minecraft version removes stays, deprecated,
+  and resolving it fails like any unknown name.
 - Block states are `BlockState`s (`BlockState::parse("oak_log[axis=y]")`), numbers of the run as
   well.
 - Item stacks are `ItemStack` handles the server keeps for the plugin; dropping one releases it.
   SNBT is for import and export only ([Items](plugins-items.md)).
-- Text for players is `Text`: plain, a JSON text component, or markup (`text!("<gold>Hi {}",
-  name)`).
+- Text for players is `Text`: plain, a JSON text component, a `Component` built in code
+  (colour, decorations, `ClickEvent`, `HoverEvent`, insertion, font; translations, key bindings,
+  scores, selectors, NBT, sprites and heads), MiniMessage markup (`text!("<gold>Hi {}", name)`,
+  `Text::mini`) or legacy codes (`Text::legacy("&6Hi")`). Markup and legacy codes give the same
+  components as Paper's Adventure: gradients, rainbows and transitions colour each letter alike,
+  `<click>`, `<hover>`, `<lang>`, `<key>`, `<newline>` and the other standard tags included.
 
 ## Errors
 
@@ -92,4 +100,4 @@ Build plugins with `panic = "unwind"` (the default); the server refuses other bu
 
 The views cover the common calls. Every function of the API is also available as a function of
 `hybrid_plugin::raw`, generated from the API's definition, e.g.
-`raw::scoreboard::team_add("red")`.
+`raw::server::start_backup()`.

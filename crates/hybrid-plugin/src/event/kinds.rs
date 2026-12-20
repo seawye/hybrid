@@ -1182,25 +1182,3 @@ impl EventKind for PlayerPickEntity {
     const KIND: u32 = abi::events::event::PLAYER_PICK_ENTITY;
     type Event<'a> = PickItemEvent<'a>;
 }
-
-///  Since 1.35. Command suggestions are about to be sent to a player
-///  (`AsyncPlayerSendSuggestionsEvent`);
-///  cancellable.
-#[derive(Debug)]
-pub enum PaperAsyncPlayerSendSuggestions {}
-
-impl EventKind for PaperAsyncPlayerSendSuggestions {
-    const KIND: u32 = abi::events::event::PAPER_ASYNC_PLAYER_SEND_SUGGESTIONS;
-    type Event<'a> = AsyncPlayerSendSuggestionsEvent<'a>;
-}
-
-///  Since 1.35. A player puts an item into or removes one from a flower pot
-///  (`PlayerFlowerPotManipulateEvent`);
-///  cancellable.
-#[derive(Debug)]
-pub enum PaperPlayerFlowerPotManipulate {}
-
-impl EventKind for PaperPlayerFlowerPotManipulate {
-    const KIND: u32 = abi::events::event::PAPER_PLAYER_FLOWER_POT_MANIPULATE;
-    type Event<'a> = PlayerFlowerPotManipulateEvent<'a>;
-}

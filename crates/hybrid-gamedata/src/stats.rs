@@ -11,6 +11,7 @@
     clippy::as_conversions
 )]
 
+use hybrid_data::names;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -60,7 +61,7 @@ impl StatType {
     pub fn name(self) -> &'static str {
         registry::STAT_TYPE
             .name(self.id())
-            .unwrap_or("minecraft:custom")
+            .unwrap_or(names::dialog_action_type::CUSTOM)
     }
 
     /// The registry of the values (`StatType.getRegistry`).

@@ -689,7 +689,7 @@ fn land(level: &mut Level, id: EntityId, l: Landing) -> (bool, Vec3) {
                     remove(level);
                     removed = true;
                     on_land(level, block_pos, state, current);
-                    if let Some(extra) = &data.block_data {
+                    if let Some(extra) = &*data.block_data {
                         merge_block_data(level, block_pos, state, extra);
                     }
                 } else if data.drop_item && level.settings.entity_drops {
@@ -1000,7 +1000,7 @@ pub fn save_data(d: &FallingBlockData, out: &mut hybrid_nbt::Compound) {
     out.insert("HurtEntities", d.hurt_entities);
     out.insert("FallHurtAmount", Tag::Float(d.fall_hurt_amount));
     out.insert("FallHurtMax", Tag::Int(d.fall_hurt_max));
-    if let Some(c) = &d.block_data {
+    if let Some(c) = &*d.block_data {
         out.insert("TileEntityData", Tag::Compound(c.as_ref().clone()));
     }
     out.insert("CancelDrop", d.cancel_drop);
@@ -1031,7 +1031,7 @@ pub fn load_data(
     d.fall_hurt_max = get_int(tag, "FallHurtMax").unwrap_or(40);
     d.cancel_drop = tag.get_bool_or("CancelDrop", false);
     d.fall_distance = get_double(tag, "fall_distance").unwrap_or(0.0);
-    d.block_data = match tag.get("TileEntityData") {
+    *d.block_data = match tag.get("TileEntityData") {
         Some(hybrid_nbt::Tag::Compound(c)) => Some(Box::new(c.clone())),
         _ => None,
     };

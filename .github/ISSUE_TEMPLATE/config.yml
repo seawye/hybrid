@@ -4,5 +4,5 @@ contact_links:
     url: https://github.com/seawye/hybrid/security/advisories/new
     about: Report security problems privately, not in a public issue.
   - name: Documentation
-    url: https://github.com/seawye/hybrid#readme
+    url: https://docs.hybrid.local
     about: Installation, administration, commands and features.

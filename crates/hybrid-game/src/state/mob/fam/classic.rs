@@ -1,7 +1,7 @@
 use hybrid_data::block::BlockState;
 
 /// `Creeper`: the fuse and the charge.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, hybrid_macros::CutTracked)]
 pub struct Creeper {
     pub swell: i32,
     pub old_swell: i32,
@@ -19,7 +19,7 @@ pub struct Creeper {
 }
 
 /// `Sheep`: the wool colour and the eat animation.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, hybrid_macros::CutTracked)]
 pub struct Sheep {
     /// `DyeColor` id.
     pub color: u8,
@@ -28,7 +28,7 @@ pub struct Sheep {
 }
 
 /// `Chicken`: the egg timer and the jockey flag.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, hybrid_macros::CutTracked)]
 pub struct Chicken {
     /// `eggTime`.
     pub egg_time: i32,
@@ -39,10 +39,10 @@ pub struct Chicken {
 }
 
 /// `EnderMan`: the carried block and the stare.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, hybrid_macros::CutTracked)]
 pub struct Enderman {
     /// `DATA_CARRY_STATE`.
-    pub carried: Option<BlockState>,
+    pub carried: crate::state::cut::Tracked<Option<BlockState>>,
     /// `DATA_CREEPY`.
     pub creepy: bool,
     /// `DATA_STARED_AT` (only plugins set it: the server plays the stare sound itself).
@@ -54,7 +54,7 @@ pub struct Enderman {
 }
 
 /// The state of a classic kind that has one.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, hybrid_macros::CutTracked)]
 pub enum State {
     Creeper(Creeper),
     Sheep(Sheep),

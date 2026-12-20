@@ -3,6 +3,7 @@
 //! rate ([`parts::Ticking`]), with the [`WorldId`] of a world. Each part names its one owner;
 //! the server composes them with its other parts into its `Global`.
 
+use hybrid_data::names;
 pub mod access;
 pub mod clock;
 pub mod dimensions;
@@ -26,7 +27,7 @@ impl WorldId {
 /// Vanilla's built-in dimensions, in tick order; every server has them, data packs add more
 /// ([`dimensions::Dimensions`]).
 pub const VANILLA_DIMENSIONS: [&str; 3] = [
-    "minecraft:overworld",
-    "minecraft:the_nether",
-    "minecraft:the_end",
+    names::dimension::OVERWORLD,
+    names::dimension::THE_NETHER,
+    names::dimension::THE_END,
 ];

@@ -77,7 +77,8 @@ fn decor_flag(
     id: EntityId,
     key: &str,
 ) -> Result<f64> {
-    let data = hybrid_command_exec::entity_nbt(game_data, entities, id).ok_or(status::NOT_FOUND)?;
+    let data =
+        hybrid_command_exec::entity_nbt(game_data, entities, id).ok_or(status::NOT_FOUND)?;
     Ok(flag(data.get_bool_or(key, false)))
 }
 
@@ -183,8 +184,8 @@ pub(super) fn entity_get(w: &impl ReadWorld, entity: u128, prop: u32) -> Result<
                     .map_or(0, |u| u.duration.saturating_sub(u.ticks)),
             ),
             p::ITEM_USE_START | p::ITEM_USE_END => 0.0,
-            // Players here are never silent or invulnerable as an entity.
-            p::SILENT | p::INVULNERABLE => 0.0,
+            p::SILENT => flag(s.silent),
+            p::INVULNERABLE => flag(s.invulnerable),
             p::CUSTOM_NAME_VISIBLE => flag(flags.contains(EntityFlags::NAME_VISIBLE)),
             _ => return Err(status::INVALID_ARGUMENT),
         });
@@ -211,8 +212,8 @@ pub(super) fn entity_get(w: &impl ReadWorld, entity: u128, prop: u32) -> Result<
             p::ITEM_USE_HAND if m.using_item >= 0 => f64::from(hand::MAIN),
             p::ITEM_USE_HAND => -1.0,
             p::ITEM_USE_END => 0.0,
-            // Mobs here keep no invulnerable flag.
-            p::INVULNERABLE => 0.0,
+            // `Entity.isInvulnerable`: the `Invulnerable` tag (`invulnerable_time` is not part of it).
+            p::INVULNERABLE => flag(flags.contains(EntityFlags::INVULNERABLE)),
             p::CUSTOM_NAME_VISIBLE => flag(flags.contains(EntityFlags::NAME_VISIBLE)),
             _ => return Err(status::INVALID_ARGUMENT),
         });
@@ -222,9 +223,103 @@ pub(super) fn entity_get(w: &impl ReadWorld, entity: u128, prop: u32) -> Result<
         (p::TICKS_LIVED, None) => entities
             .primed_tnt(id)
             .map(|t| f64::from(t.tick_count))
+            .or_else(|| object_field(entities, id, prop))
             .ok_or(status::INVALID_ARGUMENT),
+        (_, None) => object_base(w, entities, id, prop),
         _ => Err(status::INVALID_ARGUMENT),
     }
+}
+
+/// The `Entity` fields every other entity (items, vehicles, projectiles ...) has, as its
+/// saved data shows them (`Entity.saveWithoutId`: the values the server keeps for it).
+fn object_base(w: &impl ReadWorld, entities: &Entities, id: EntityId, prop: u32) -> Result<f64> {
+    if let Some(value) = object_field(entities, id, prop) {
+        return Ok(value);
+    }
+    let key = match prop {
+        p::FIRE_TICKS => "Fire",
+        p::FREEZE_TICKS => "TicksFrozen",
+        p::FALL_DISTANCE => "fall_distance",
+        p::SILENT => "Silent",
+        p::INVULNERABLE => "Invulnerable",
+        p::CUSTOM_NAME_VISIBLE => "CustomNameVisible",
+        _ => return Err(status::INVALID_ARGUMENT),
+    };
+    let data = hybrid_command_exec::entity_nbt(crate::game_data_of(w).as_deref(), entities, id)
+        .ok_or(status::NOT_FOUND)?;
+    Ok(data
+        .get(key)
+        .and_then(hybrid_nbt::Tag::as_f64)
+        .unwrap_or(0.0))
+}
+
+/// The fire, fall and age of an item, minecart or boat as the server keeps them.
+fn object_field(entities: &Entities, id: EntityId, prop: u32) -> Option<f64> {
+    let (fire, fall, ticks) = if let Some(i) = entities.item(id) {
+        (i.fire_ticks, i.fall_distance, f64::from(i.tick_count))
+    } else if let Some(m) = entities.minecart(id) {
+        (m.fire_ticks, m.fall_distance, f64::from(m.tick_count))
+    } else {
+        let b = entities.boat(id)?;
+        (b.fire_ticks, b.fall_distance, f64::from(b.tick_count))
+    };
+    match prop {
+        p::FIRE_TICKS => Some(f64::from(fire)),
+        p::FALL_DISTANCE => Some(fall),
+        p::TICKS_LIVED => Some(ticks),
+        _ => None,
+    }
+}
+
+/// `setFireTicks`, `setFallDistance`, `setTicksLived` and `setInvulnerable` of an item,
+/// minecart or boat (`None`: not one of them, or another field).
+fn set_object(entities: &mut Entities, id: EntityId, prop: u32, value: f64) -> Option<Result<()>> {
+    if !matches!(
+        prop,
+        p::FIRE_TICKS | p::FALL_DISTANCE | p::TICKS_LIVED | p::INVULNERABLE
+    ) || (entities.item(id).is_none()
+        && entities.minecart(id).is_none()
+        && entities.boat(id).is_none())
+    {
+        return None;
+    }
+    Some(set_object_field(entities, id, prop, value))
+}
+
+fn set_object_field(entities: &mut Entities, id: EntityId, prop: u32, value: f64) -> Result<()> {
+    if prop == p::INVULNERABLE {
+        // `Entity.setInvulnerable`: the `Invulnerable` tag their hurt checks read.
+        let on = whole(value, 0..=1)? == 1;
+        let mut e = entities.store.get_mut(id).ok_or(status::NOT_FOUND)?;
+        e.set_flags(EntityFlags::INVULNERABLE, on);
+        return Ok(());
+    }
+    let fire = whole(value, i32::MIN..=i32::MAX);
+    let ticks = whole(value, 0..=i32::MAX);
+    if prop == p::FALL_DISTANCE && value < 0.0 {
+        return Err(status::INVALID_ARGUMENT);
+    }
+    if let Some(i) = entities.item_mut(id) {
+        match prop {
+            p::FIRE_TICKS => i.fire_ticks = fire?,
+            p::FALL_DISTANCE => i.fall_distance = value,
+            _ => i.tick_count = ticks?.unsigned_abs(),
+        }
+    } else if let Some(m) = entities.minecart_mut(id) {
+        match prop {
+            p::FIRE_TICKS => m.fire_ticks = fire?,
+            p::FALL_DISTANCE => m.fall_distance = value,
+            _ => m.tick_count = ticks?,
+        }
+    } else {
+        let b = entities.boat_mut(id).ok_or(status::NOT_FOUND)?;
+        match prop {
+            p::FIRE_TICKS => b.fire_ticks = fire?,
+            p::FALL_DISTANCE => b.fall_distance = value,
+            _ => b.tick_count = ticks?,
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn set_glowing(entities: &mut Entities, id: EntityId, on: bool) -> Result<()> {
@@ -301,6 +396,119 @@ fn glowing_tag_and_effect_control_the_client_outline() {
     }
 }
 
+#[test]
+fn items_and_vehicles_answer_their_entity_fields() {
+    use hybrid_game::hooks::HookWorld;
+    use hybrid_nbt::Tag;
+
+    let stacks = crate::items::Stacks::default();
+    let mut level = crate::test_level::flat_level();
+    for (uuid, snbt) in [
+        (
+            1,
+            "{id:\"minecraft:item\",Pos:[0.5d,-59.0d,0.5d],Item:{id:\"minecraft:stone\",count:2},Fire:5s,Invulnerable:1b}",
+        ),
+        (
+            2,
+            "{id:\"minecraft:minecart\",Pos:[0.5d,-59.0d,2.5d],CustomNameVisible:1b,fall_distance:2.5d}",
+        ),
+        (
+            3,
+            "{id:\"minecraft:oak_boat\",Pos:[0.5d,-59.0d,4.5d],Fire:7s}",
+        ),
+    ] {
+        let tag = crate::entities::parse_snbt(snbt)
+            .expect("entity")
+            .with("UUID", Tag::uuid(uuid));
+        assert!(level.load_entity(tag), "{snbt}");
+    }
+    let view = crate::LevelView::new(HookWorld::of(&level), 0, 0, &stacks);
+    let read = |uuid, prop| entity_get(&view, uuid, prop);
+    assert_eq!(read(1, p::FIRE_TICKS), Ok(5.0));
+    assert_eq!(read(1, p::INVULNERABLE), Ok(1.0));
+    assert_eq!(read(1, p::SILENT), Ok(0.0));
+    assert_eq!(read(1, p::FREEZE_TICKS), Ok(0.0));
+    assert_eq!(read(2, p::SILENT), Ok(0.0));
+    assert_eq!(read(2, p::CUSTOM_NAME_VISIBLE), Ok(1.0));
+    assert_eq!(read(2, p::FALL_DISTANCE), Ok(2.5));
+    assert_eq!(read(2, p::FIRE_TICKS), Ok(0.0));
+    assert_eq!(read(2, p::INVULNERABLE), Ok(0.0));
+    assert_eq!(read(2, p::HEALTH), Err(status::INVALID_ARGUMENT));
+    assert_eq!(read(3, p::FIRE_TICKS), Ok(7.0));
+    // Plugins set the fields every entity has; a minecart keeps any fire count.
+    for uuid in 1..=3 {
+        let id = level.entities.store.by_uuid(uuid).expect("spawned");
+        for (prop, value) in [
+            (p::FIRE_TICKS, f64::from(i32::MIN)),
+            (p::FALL_DISTANCE, 4.0),
+            (p::TICKS_LIVED, 30.0),
+            (p::INVULNERABLE, 1.0),
+        ] {
+            assert_eq!(
+                set_object(&mut level.entities, id, prop, value),
+                Some(Ok(()))
+            );
+            let view = crate::LevelView::new(HookWorld::of(&level), 0, 0, &stacks);
+            assert_eq!(entity_get(&view, uuid, prop), Ok(value), "{uuid} {prop}");
+        }
+        assert_eq!(
+            set_object(&mut level.entities, id, p::FALL_DISTANCE, -1.0),
+            Some(Err(status::INVALID_ARGUMENT))
+        );
+        assert_eq!(set_object(&mut level.entities, id, p::SILENT, 1.0), None);
+    }
+    let cart = level.entities.store.by_uuid(2).expect("spawned");
+    assert_eq!(
+        set_object(&mut level.entities, cart, p::FIRE_TICKS, 1000.0),
+        Some(Ok(()))
+    );
+    let saved = level.save_entity(cart).expect("saved");
+    assert_eq!(saved.get("Fire").and_then(Tag::as_f64), Some(1000.0));
+    // `setItemStack(null)`: the item entity stays, empty, until its next tick.
+    let item = level.entities.store.by_uuid(1).expect("spawned");
+    let empty = crate::entities::parse_snbt("{Item:{}}").expect("nbt");
+    assert!(crate::entity_ops::empties_item(
+        &mut level.entities,
+        item,
+        &empty
+    ));
+    assert!(
+        level
+            .entities
+            .item(item)
+            .is_some_and(|i| i.stack.is_empty())
+    );
+    assert!(!crate::entity_ops::empties_item(
+        &mut level.entities,
+        cart,
+        &empty
+    ));
+}
+
+#[test]
+fn mobs_keep_the_invulnerable_tag_plugins_set() {
+    use hybrid_game::hooks::HookWorld;
+    use hybrid_nbt::Tag;
+
+    let stacks = crate::items::Stacks::default();
+    let mut level = crate::test_level::flat_level();
+    let tag = crate::entities::parse_snbt(
+        "{id:\"minecraft:pig\",Pos:[0.5d,-59.0d,0.5d],Invulnerable:1b}",
+    )
+    .expect("entity")
+    .with("UUID", Tag::uuid(3));
+    assert!(level.load_entity(tag));
+    let view = crate::LevelView::new(HookWorld::of(&level), 0, 0, &stacks);
+    assert_eq!(entity_get(&view, 3, p::INVULNERABLE), Ok(1.0));
+    let id = crate::player_props::any_entity(&level.entities, 3).expect("pig");
+    assert_eq!(
+        set_live_mob(&mut level.entities, id, p::INVULNERABLE, 0.0, false),
+        Ok(())
+    );
+    let view = crate::LevelView::new(HookWorld::of(&level), 0, 0, &stacks);
+    assert_eq!(entity_get(&view, 3, p::INVULNERABLE), Ok(0.0));
+}
+
 /// Sets a property. Health 0 kills as `/kill` does (as `player_set`); flags take 0 or 1;
 /// read-only properties and those the entity does not have are `INVALID_ARGUMENT`, those the
 /// server does not keep for it `UNSUPPORTED`.
@@ -369,7 +577,10 @@ pub(super) fn entity_set(
     if prop == p::GLOWING {
         return set_glowing(w.0.entities_mut(), id, on);
     }
+    // An armor stand keeps `Invulnerable` as its entity flag, as the other mobs do.
+    let stand_flag = prop == p::INVULNERABLE && w.0.entities().mob(id).is_some();
     if let Some(key) = decor_key(prop)
+        && !stand_flag
         && decor_like(w.0.entities(), id)
     {
         return set_decor_flag(
@@ -381,15 +592,16 @@ pub(super) fn entity_set(
             on,
         );
     }
+    if let Some(r) = set_object(w.0.entities_mut(), id, prop, value) {
+        return r;
+    }
     let is_player = w.0.entities().player(id).is_some();
     let is_mob = w.0.entities().mob(id).is_some();
     match prop {
         // `setNoGravity`, `setInvisible`: the shared flags (an invisibility effect sets the
         // latter again when the effects change, as in Vanilla).
-        // `setCustomNameVisible` of a player or mob: the flag its data and NBT show.
-        p::NO_GRAVITY | p::INVISIBLE | p::CUSTOM_NAME_VISIBLE
-            if prop != p::CUSTOM_NAME_VISIBLE || is_player || is_mob =>
-        {
+        // `setCustomNameVisible` of any other entity: the flag its data and NBT show.
+        p::NO_GRAVITY | p::INVISIBLE | p::CUSTOM_NAME_VISIBLE => {
             if prop == p::INVISIBLE
                 && let Some(m) = w.0.entities_mut().mob_mut(id)
             {
@@ -465,7 +677,17 @@ fn set_player(
             s.fall_distance = value;
             return Ok(());
         }
-        p::SILENT | p::INVULNERABLE => return Err(status::UNSUPPORTED),
+        // `Entity.tickCount` (`setTicksLived`)
+        p::TICKS_LIVED => {
+            s.tick_count = whole(value, 0..=i32::MAX)?;
+            return Ok(());
+        }
+        // `setSilent` (the client's `DATA_SILENT` too) and `setInvulnerable` (the hurt checks).
+        p::SILENT => s.silent = value != 0.0,
+        p::INVULNERABLE => {
+            s.invulnerable = value != 0.0;
+            return Ok(());
+        }
         _ => return Err(status::INVALID_ARGUMENT),
     }
     if let Some(mut e) = entities.store.get_mut(id) {
@@ -487,7 +709,8 @@ fn set_item_use(w: &mut PluginWorld<'_>, id: EntityId, prop: u32, value: f64) ->
     let entities = w.0.entities_mut();
     if entities.player(id).is_none() {
         let m = entities.mob_mut(id).ok_or(status::INVALID_ARGUMENT)?;
-        if prop != p::ITEM_USE_END || code != item_use_end::STOP {
+        // A release or completion without an item in use only stops (nothing).
+        if prop != p::ITEM_USE_END || (code != item_use_end::STOP && m.using_item >= 0) {
             return Err(status::UNSUPPORTED);
         }
         // `stopUsingItem` (`projectile::stop_using_item`).
@@ -548,8 +771,9 @@ fn set_mob(w: &mut PluginWorld<'_>, id: EntityId, prop: u32, value: f64, on: boo
             return Ok(());
         }
         // CraftBukkit: `setHealth(0)`, then `die(generic)` at once (no damage, as Paper).
-        let source =
-            hybrid_game::survival::DamageSource::of(w.1.parts().world.level.damage_types.generic);
+        let source = hybrid_game::survival::DamageSource::of(
+            w.1.parts().world.level.damage_types.generic,
+        );
         let (w_level, w_frame) = w.0.level_and_frame();
         w_frame.with_entities(w_level, &dimension, |level, ents, e, cx| {
             match ents.mob_mut(id) {
@@ -570,6 +794,13 @@ pub(super) fn set_live_mob(
     value: f64,
     on: bool,
 ) -> Result<()> {
+    if prop == p::INVULNERABLE {
+        // `Entity.setInvulnerable`: the `Invulnerable` tag, which the mob's hurt checks.
+        entities.mob(id).ok_or(status::NOT_FOUND)?;
+        let mut e = entities.store.get_mut(id).ok_or(status::NOT_FOUND)?;
+        e.set_flags(EntityFlags::INVULNERABLE, on);
+        return Ok(());
+    }
     let live_max = live_max_health(entities, id);
     let m = entities.mob_mut(id).ok_or(status::NOT_FOUND)?;
     // Whether the synched entity data changed.
@@ -615,8 +846,14 @@ pub(super) fn set_live_mob(
             m.tick_count = whole(value, 0..=i32::MAX)?;
             data_changed = false;
         }
-        p::INVULNERABLE => return Err(status::UNSUPPORTED),
-        _ => return Err(status::INVALID_ARGUMENT),
+        // A mob flag (`setJumping`, `setAggressive`, ...) as outside events.
+        _ => {
+            let flag = super::entity_gaps::mob_flag(prop).ok_or(status::INVALID_ARGUMENT)?;
+            let on = whole(value, 0..=1)? == 1;
+            if !hybrid_game::mob::plugin_state::set(m, flag, on) {
+                return Err(status::INVALID_ARGUMENT);
+            }
+        }
     }
     if data_changed && let Some(mut e) = entities.store.get_mut(id) {
         e.mark_data_dirty();
@@ -722,7 +959,8 @@ pub(super) fn mount(w: &mut PluginWorld<'_>, passenger: u128, vehicle: u128) -> 
     let v = any_entity(entities, vehicle)?;
     // Plugins may seat entities on players (`startRiding(vehicle, true)`); only `/ride` refuses
     // player vehicles.
-    if entities.player(v).is_none() && hybrid_command_exec::mount_refusal(entities, t, v).is_some()
+    if entities.player(v).is_none()
+        && hybrid_command_exec::mount_refusal(entities, t, v).is_some()
     {
         return Err(status::INVALID_ARGUMENT);
     }

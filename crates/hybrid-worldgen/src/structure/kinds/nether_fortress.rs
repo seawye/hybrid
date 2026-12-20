@@ -5,13 +5,14 @@
 //! their children in random order, then the whole fortress is moved to a random height between
 //! 48 and 70.
 
+use serde_json::Value;
 use hybrid_base::jcast;
 use hybrid_base::random::{DecorationRandom, LegacyRandom, RandomSource};
 use hybrid_base::{BlockPos, ChunkPos, Direction};
 use hybrid_data::block::property::{EAST, NORTH, SOUTH, WEST};
 use hybrid_data::block::{BlockState, ids};
+use hybrid_data::names;
 use hybrid_nbt::{Compound, Tag};
-use serde_json::Value;
 
 use super::legacy::{PieceWeight, place_spawner};
 use crate::Error;
@@ -28,7 +29,7 @@ use crate::template::BoundingBox;
 /// `MAX_DEPTH`.
 const MAX_DEPTH: i32 = 30;
 /// `BuiltInLootTables.NETHER_BRIDGE`.
-const LOOT: &str = "minecraft:chests/nether_bridge";
+const LOOT: &str = names::loot_table::CHESTS_NETHER_BRIDGE;
 
 /// `NetherFortressStructure`.
 #[derive(Debug)]
@@ -451,20 +452,20 @@ impl FortressKind {
     /// The `StructurePieceType` id.
     fn piece_type(self) -> &'static str {
         match self {
-            Self::BridgeCrossing => "minecraft:nebcr",
-            Self::BridgeEndFiller { .. } => "minecraft:nebef",
-            Self::BridgeStraight => "minecraft:nebs",
-            Self::CastleCorridorStairs => "minecraft:neccs",
-            Self::CastleCorridorTBalcony => "minecraft:nectb",
-            Self::CastleEntrance => "minecraft:nece",
-            Self::CastleSmallCorridorCrossing => "minecraft:nescsc",
-            Self::CastleSmallCorridorLeftTurn { .. } => "minecraft:nesclt",
-            Self::CastleSmallCorridor => "minecraft:nesc",
-            Self::CastleSmallCorridorRightTurn { .. } => "minecraft:nescrt",
-            Self::CastleStalkRoom => "minecraft:necsr",
-            Self::MonsterThrone { .. } => "minecraft:nemt",
-            Self::RoomCrossing => "minecraft:nerc",
-            Self::StairsRoom => "minecraft:nesr",
+            Self::BridgeCrossing => names::worldgen::structure_piece::NEBCR,
+            Self::BridgeEndFiller { .. } => names::worldgen::structure_piece::NEBEF,
+            Self::BridgeStraight => names::worldgen::structure_piece::NEBS,
+            Self::CastleCorridorStairs => names::worldgen::structure_piece::NECCS,
+            Self::CastleCorridorTBalcony => names::worldgen::structure_piece::NECTB,
+            Self::CastleEntrance => names::worldgen::structure_piece::NECE,
+            Self::CastleSmallCorridorCrossing => names::worldgen::structure_piece::NESCSC,
+            Self::CastleSmallCorridorLeftTurn { .. } => names::worldgen::structure_piece::NESCLT,
+            Self::CastleSmallCorridor => names::worldgen::structure_piece::NESC,
+            Self::CastleSmallCorridorRightTurn { .. } => names::worldgen::structure_piece::NESCRT,
+            Self::CastleStalkRoom => names::worldgen::structure_piece::NECSR,
+            Self::MonsterThrone { .. } => names::worldgen::structure_piece::NEMT,
+            Self::RoomCrossing => names::worldgen::structure_piece::NERC,
+            Self::StairsRoom => names::worldgen::structure_piece::NESR,
         }
     }
 }
@@ -1093,7 +1094,7 @@ impl FortressPiece {
             let pos = self.world_pos(3, 5, 5);
             if bb.is_inside(pos) {
                 has_placed_spawner = true;
-                place_spawner(level, pos, "minecraft:blaze");
+                place_spawner(level, pos, names::entity_type::BLAZE);
             }
         }
         for x in 0..=6 {

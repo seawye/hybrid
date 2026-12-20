@@ -13,7 +13,8 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
-use crate::actions::{Game, PlayerActions, RidingActions};
+use crate::actions::{Game, PlayerActions, RidingActions, SpearActions};
+use hybrid_data::names;
 
 use hybrid_base::random::{LegacyRandom, RandomSource};
 use hybrid_base::{ChunkPos, Vec3};
@@ -37,7 +38,7 @@ use crate::state::portal::PearlArrival;
 use crate::state::portal::TravelRequest;
 
 /// The item's cooldown group.
-pub const ITEM: &str = "minecraft:ender_pearl";
+pub const ITEM: &str = names::item::ENDER_PEARL;
 /// `TicketType.ENDER_PEARL.timeout()`.
 pub const TICKET_TICKS: u64 = 40;
 /// `ServerPlayer.ENDER_PEARL_TICKET_RADIUS`.
@@ -63,7 +64,7 @@ pub fn throw(
         return false;
     }
     let creative = p.game_mode == GameMode::Creative;
-    let known = p.connection.movement.known_movement;
+    let known = Game::known_movement(ents, player);
     let Some(e) = ents.store.get(player) else {
         return false;
     };
@@ -79,7 +80,7 @@ pub fn throw(
         env.out,
         None,
         pos,
-        "minecraft:entity.ender_pearl.throw",
+        names::sound_event::ENTITY_ENDER_PEARL_THROW,
         SoundSource::Neutral,
         0.5,
         pitch,
@@ -102,7 +103,7 @@ pub fn throw(
     let mut data = MissileData::new(MissileKind::EnderPearl);
     data.owner = Some(player);
     data.owner_uuid = Some(uuid);
-    data.item = stack.with_count(1);
+    *data.item = stack.with_count(1);
     data.ints[1] = 1;
     data.random_state = own.state();
     let start = Vec3::new(pos.x, pos.y + eye - f64::from(0.1_f32), pos.z);
@@ -450,7 +451,7 @@ fn arrive(ents: &mut Entities, env: &mut Env<'_>, player: EntityId, pos: Vec3, t
 /// After the owner's teleport to a pearl (in the pearl's world or brought over from another
 /// one): `resetFallDistance`, `resetCurrentImpulseContext`, then 5 ender pearl damage.
 pub fn land(ents: &mut Entities, env: &mut Env<'_>, player: EntityId) {
-    let source = DamageSource::of(env.types.named("minecraft:ender_pearl"));
+    let source = DamageSource::of(env.types.named(names::damage_type::ENDER_PEARL));
     // The plugins' events of the hurt see the player in the world.
     crate::survival::player::lend_player(None, ents, env, &mut None, player, |e, data, env| {
         // `ServerPlayer.resetFallDistance`: `FALL_FROM_HEIGHT` and the start of the fall.
@@ -467,7 +468,7 @@ fn teleport_sound(t: &mut MissileTick<'_, '_>, pos: Vec3) {
         t.env.out,
         None,
         pos,
-        "minecraft:entity.player.teleport",
+        names::sound_event::ENTITY_PLAYER_TELEPORT,
         SoundSource::Players,
         1.0,
         1.0,

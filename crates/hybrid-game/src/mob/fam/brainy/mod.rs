@@ -15,6 +15,7 @@ pub mod sniffer;
 
 use hybrid_base::random::LegacyRandom;
 use hybrid_base::{BlockPos, Vec3};
+use hybrid_data::names;
 use hybrid_nbt::Compound;
 use hybrid_world::entity::{Dimensions, EntityId};
 
@@ -393,6 +394,15 @@ impl FamilyHooks for Hooks {
         )
     }
 
+    fn remove_when_far_away_mob(m: &MobData, _dist_sqr: f64) -> bool {
+        match m.kind {
+            // `Axolotl.removeWhenFarAway`: wild ones despawn far from players like fish and
+            // leave room in the axolotls cap.
+            Kind::Axolotl => !state(m).from_bucket && m.custom_name.is_none(),
+            kind => Self::remove_when_far_away(kind),
+        }
+    }
+
     fn requires_custom_persistence(m: &MobData) -> bool {
         match m.kind {
             Kind::Axolotl | Kind::Tadpole => state(m).from_bucket,
@@ -453,7 +463,7 @@ impl FamilyHooks for Hooks {
             Kind::Zoglin => Some(hoglin::zoglin_ambient_sound(m)),
             Kind::Goat => Some(goat::sound(m, "ambient")),
             Kind::Axolotl => Some(axolotl::ambient_sound(m)),
-            Kind::Frog => Some("minecraft:entity.frog.ambient"),
+            Kind::Frog => Some(names::sound_event::ENTITY_FROG_AMBIENT),
             Kind::Tadpole => None,
             Kind::Armadillo => armadillo::ambient_sound(m),
             Kind::Sniffer => sniffer::ambient_sound(m),
@@ -464,7 +474,7 @@ impl FamilyHooks for Hooks {
     fn hurt_sound(_data: Option<&hybrid_gamedata::GameData>, m: &MobData) -> &'static str {
         match m.kind {
             Kind::Goat => goat::sound(m, "hurt"),
-            Kind::Tadpole => "minecraft:entity.tadpole.hurt",
+            Kind::Tadpole => names::sound_event::ENTITY_TADPOLE_HURT,
             Kind::Armadillo => armadillo::hurt_sound(m),
             _ => m.kind.default_sound(DefaultSound::Hurt),
         }
@@ -564,7 +574,7 @@ impl FamilyHooks for Hooks {
         let tags = crate::block::block_tags();
         match kind {
             // `checkPiglinSpawnRules`, `checkHoglinSpawnRules`.
-            Kind::Piglin | Kind::Hoglin => below.block().name() != "minecraft:nether_wart_block",
+            Kind::Piglin | Kind::Hoglin => below.block().name() != names::block::NETHER_WART_BLOCK,
             Kind::PiglinBrute | Kind::Zoglin => {
                 crate::mob::spawn::default_spawn_rules(kind, level, env, pos, random, reason)
             }
@@ -847,7 +857,7 @@ impl FamilyHooks for Hooks {
             // `PiglinBrute.wantsToPickUp`: golden axes only.
             Kind::PiglinBrute => {
                 let rules = crate::mob::equipment::PickupRules {
-                    wants: |_, _, s| is_item(s, "minecraft:golden_axe"),
+                    wants: |_, _, s| is_item(s, names::item::GOLDEN_AXE),
                     preferred_weapon: None,
                 };
                 crate::mob::equipment::pick_up_items(t, &rules, None, (1.0, 0.0, 1.0));

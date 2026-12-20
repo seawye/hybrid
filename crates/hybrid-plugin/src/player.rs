@@ -7,8 +7,10 @@ use hybrid_abi::{self as abi, Location, Uuid, Vec3};
 
 use crate::ctx::Ctx;
 use crate::entity::EntityMut;
+use crate::entity_view::EntityView;
 use crate::error::Result;
 use crate::item::ItemStack;
+use crate::props::Props;
 use crate::raw;
 use crate::text::Text;
 
@@ -63,6 +65,11 @@ impl Player {
     /// Its world, game mode, operator level and ping.
     pub fn info(&self) -> Result<PlayerInfo> {
         raw::players::info(self.0)
+    }
+
+    /// The hand currently using an item (one of `hand`), or none while idle.
+    pub fn item_use_hand(&self) -> Result<Option<u32>> {
+        raw::players::item_use_hand(self.0).map(|hand| u32::try_from(hand).ok())
     }
 
     /// Its client: edition, protocol, version, brand, address (copied out).
@@ -208,19 +215,50 @@ impl Player {
     pub fn send_packet(&self, body: &[u8]) -> Result<()> {
         raw::network::send(self.0, body, 0)
     }
+
+    /// Shows it the real entity with network id `entity` ([`crate::prop::NETWORK_ID`]) as
+    /// `view` says; [`EntityView::default`] shows it as it is again. A new view of this plugin
+    /// replaces its old one.
+    pub fn entity_view(&self, entity: i32, view: &EntityView) -> Result<()> {
+        raw::client::entity_view(self.0, entity, &view.nbt()?)
+    }
 }
 
 /// A player on the owner of the context: its movement state, statistics, advancements,
-/// inventory and menus; as an entity through [`PlayerMut::entity`].
+/// inventory and menus; as an entity through [`PlayerMut::entity`], whose methods it has too
+/// (`ctx.player(p).health()`).
 #[derive(Clone, Copy, Debug)]
 pub struct PlayerMut<'c> {
     ctx: &'c Ctx<'c>,
     uuid: Uuid,
+    entity: EntityMut<'c>,
+}
+
+impl<'c> std::ops::Deref for PlayerMut<'c> {
+    type Target = EntityMut<'c>;
+
+    fn deref(&self) -> &EntityMut<'c> {
+        &self.entity
+    }
+}
+
+impl Props for PlayerMut<'_> {
+    fn prop(&self, prop: u32) -> Result<crate::Value> {
+        self.entity.get(prop)
+    }
+
+    fn set_prop(&self, prop: u32, value: &crate::Value) -> Result<()> {
+        self.entity.set(prop, value)
+    }
 }
 
 impl<'c> PlayerMut<'c> {
     pub(crate) fn new(ctx: &'c Ctx<'c>, uuid: Uuid) -> Self {
-        PlayerMut { ctx, uuid }
+        PlayerMut {
+            ctx,
+            uuid,
+            entity: EntityMut::new(ctx, uuid),
+        }
     }
 
     /// The player for calls from any thread.
@@ -230,7 +268,7 @@ impl<'c> PlayerMut<'c> {
 
     /// The player as an entity.
     pub fn entity(&self) -> EntityMut<'c> {
-        EntityMut::new(self.ctx, self.uuid)
+        self.entity
     }
 
     /// Its movement state as the server sees it.
@@ -302,54 +340,9 @@ impl<'c> PlayerMut<'c> {
     pub fn close_menu(&self) -> Result<()> {
         raw::inventories::close_menu(self.ctx, self.uuid)
     }
-}
 
-/// A menu: a container type, a title and its stacks. Clicks arrive as
-/// [`InventoryClick`](crate::event::InventoryClick) events.
-#[derive(Debug)]
-pub struct Menu {
-    kind: String,
-    title: Text,
-    items: Vec<(u32, ItemStack)>,
-}
-
-impl Menu {
-    /// A menu of a type (`minecraft:generic_9x3`) with a title.
-    pub fn new(menu_type: &str, title: Text) -> Menu {
-        Menu {
-            kind: menu_type.to_owned(),
-            title,
-            items: Vec::new(),
-        }
-    }
-
-    /// Puts a stack into a slot.
-    #[must_use]
-    pub fn set(mut self, slot: u32, stack: ItemStack) -> Menu {
-        self.items.retain(|(s, _)| *s != slot);
-        self.items.push((slot, stack));
-        self
-    }
-
-    fn open(&self, ctx: &Ctx<'_>, player: Uuid) -> Result<u32> {
-        let items: Vec<abi::inventories::SlotItem> = self
-            .items
-            .iter()
-            .map(|(slot, stack)| abi::inventories::SlotItem {
-                slot: *slot,
-                stack: stack.handle(),
-            })
-            .collect();
-        let spec = abi::inventories::MenuSpec {
-            size: hybrid_abi::size_of::<abi::inventories::MenuSpec>(),
-            menu_type: abi::Str::new(&self.kind),
-            title: self.title.raw(),
-            items: abi::Items::new(&items),
-            container: 0,
-            bound: 0,
-            block: abi::BlockPos { x: 0, y: 0, z: 0 },
-            offers: abi::Str::EMPTY,
-        };
-        raw::inventories::open_menu(ctx, player, &spec)
+    /// Its open menu: cursor, title, data slots, anvil and merchant.
+    pub fn menu(&self) -> crate::menu::OpenMenu<'c> {
+        crate::menu::OpenMenu::new(self.ctx, self.uuid)
     }
 }

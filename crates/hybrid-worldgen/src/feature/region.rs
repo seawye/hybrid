@@ -6,11 +6,12 @@ use hybrid_base::{BlockPos, ChunkPos};
 use hybrid_chunk::{BiomeId, HeightmapKind};
 use hybrid_data::block::{BlockId, BlockState};
 use hybrid_data::fluid::FluidState;
+use hybrid_data::names;
 use hybrid_nbt::{Compound, Tag};
 
 use crate::anchor::WorldGenerationContext;
 use crate::biome::BiomeManager;
-use crate::proto::{FluidTickKind, ProtoChunk};
+use crate::proto::{FluidTickKind, ProtoChunk, void_air};
 use crate::random::AnyRandom;
 use crate::random_state::RandomState;
 use crate::structure::ReferencedStarts;
@@ -395,14 +396,19 @@ impl<'a> WorldGenRegion<'a> {
     /// `getBlockState(pos)`.
     #[inline]
     pub fn block(&self, pos: BlockPos) -> BlockState {
-        match self.slot(pos.x >> 4, pos.z >> 4) {
+        let Some(index) = self.slot(pos.x >> 4, pos.z >> 4) else {
+            return self.far_block(pos);
+        };
+        let chunk = &self.chunks[index];
+        if chunk.is_outside(pos.y) {
             // A read-only chunk is a `LevelChunk`: air outside the build height.
-            Some(index) if self.read_only != 0 && self.is_read_only_slot(index) => {
-                self.chunks[index].block(pos.x, pos.y, pos.z)
-            }
-            Some(index) => self.chunks[index].block_or_void(pos.x, pos.y, pos.z),
-            None => self.far_block(pos),
+            return if self.is_read_only_slot(index) {
+                BlockState::AIR
+            } else {
+                void_air()
+            };
         }
+        chunk.block_inside(pos.x, pos.y, pos.z)
     }
 
     /// `getFluidState(pos)`.
@@ -612,7 +618,10 @@ impl<'a> WorldGenRegion<'a> {
     /// order the part made it (`world` the block there before it, as the transformers changed
     /// it), the last one per position placed, then the held-back entities. The part itself
     /// read its own writes untransformed.
-    pub fn apply_transform(&mut self, transform: &mut dyn hybrid_chunk::slots::StructureTransform) {
+    pub fn apply_transform(
+        &mut self,
+        transform: &mut dyn hybrid_chunk::slots::StructureTransform,
+    ) {
         crate::structure::start::assert_no_pieces_held("a structure transformer");
         let Some(writes) = self.structure_writes.take() else {
             return;
@@ -676,7 +685,7 @@ impl<'a> WorldGenRegion<'a> {
         if matches!(tag.get("id"), Some(Tag::String(id)) if id == "DUMMY") {
             let kind = block_entity_type(state)?;
             tag.insert("id", Tag::String(kind.into()));
-            if kind == "minecraft:end_gateway" {
+            if kind == names::block_entity_type::END_GATEWAY {
                 tag.insert("Age", Tag::Long(0));
             }
         }
@@ -730,7 +739,8 @@ pub fn block_entity_type(state: BlockState) -> Option<&'static str> {
     if id == u16::MAX {
         return None;
     }
-    hybrid_data::registry::Registry::by_name("minecraft:block_entity_type").and_then(|r| r.name(id))
+    hybrid_data::registry::Registry::by_name(names::registry::BLOCK_ENTITY_TYPE)
+        .and_then(|r| r.name(id))
 }
 
 impl std::fmt::Debug for WorldGenRegion<'_> {

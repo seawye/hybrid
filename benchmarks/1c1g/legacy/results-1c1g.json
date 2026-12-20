@@ -1,0 +1,3354 @@
+{
+  "suite": 1,
+  "date": "20261208T134600Z",
+  "commit": "4e9f5044b771",
+  "code_commit": "4e9f5044b771",
+  "dirty": false,
+  "hardware": {
+    "cpu_model": "AMD Ryzen 5 5560U with Radeon Graphics",
+    "cpus": 10,
+    "cpu_list": "2-11",
+    "host_cpus": 12,
+    "mem_mib": 12288,
+    "host_mem_mib": 28992,
+    "kernel": "7.0.14-31-pve",
+    "virtualisation": "lxc",
+    "bot_cpu_list": "10,11",
+    "baseline": "AMD Ryzen 5 5560U with Radeon Graphics, 10 CPUs and 12 GiB RAM (host: 12 CPUs, 28 GiB)",
+    "bots": {
+      "cpu_model": "AMD Ryzen 5 5560U with Radeon Graphics",
+      "cpus": 2,
+      "cpu_list": "10,11",
+      "same_machine": true
+    }
+  },
+  "environment": {
+    "host": "benchmark server: 10 CPUs (2-11) of an AMD Ryzen 5 5560U with Radeon Graphics, 12 GiB RAM, Linux 7.0.14-31-pve (lxc) on a host with 12 CPUs and 28 GiB; nothing else runs on it during runs",
+    "limits": "every server (and the proxy's backend) runs in a cgroup pinned to the first 4 CPUs of the test server with a CPU quota of 400 % and 8 GiB memory, no swap (profile 4c8g; the weak scenario: 1 CPU, 1 GiB), so numbers stay comparable when the test server gets more cores or RAM",
+    "load": "host load per CPU during each server's run (mean of the 1-minute load averages at its start and end and the 5-minute one at its end); above 1 the run is marked unreliable (⚠) and not used as the base of comparisons",
+    "bots": "tools/loadbot on the same machine over 127.0.0.1, on 2 CPUs (10,11) the server's profile leaves free (offline mode, no encryption)",
+    "settings": "seed -578941029922802438, normal world, peaceful, view distance 10, simulation distance 10, offline mode, pause-when-empty off, a new world per scenario",
+    "servers": {
+      "hybrid": "Hybrid dev , release-fast build, rule profile vanilla (game behaviour like Vanilla)",
+      "hybrid-paper": "the same Hybrid build with the rule profile balanced (faster than Vanilla without changes players notice: activation range, spawning and the like)",
+      "paper": "Paper 26.3 build 262, default configuration (Paper's own optimisations on), Java 25, -Xms1G -Xmx6G",
+      "vanilla": "Mojang's server.jar 26.3, Java 25, -Xms1G -Xmx6G",
+      "velocity": "Velocity 4.3.1 build 45, Java 25, -Xms512M -Xmx2G, modern forwarding",
+      "hybrid-proxy": "hybrid-proxy from the same commit, modern forwarding"
+    },
+    "mspt": "Hybrid: every tick (tick log). Paper and Vanilla: `/tick query` every 5 s (P50/P95/P99/mean of the last 100 ticks), averaged over the window; max is the highest P99 window.",
+    "noise": "±10 %"
+  },
+  "scenarios": {
+    "startup": {
+      "title": "Startup time and idle memory",
+      "what": "Start with a new world until the server answers a status ping (cold), restart with that world (warm), then RSS and CPU of the empty, ticking server over 30 s.",
+      "headline": {
+        "label": "idle RSS",
+        "unit": "MiB",
+        "better": "lower"
+      },
+      "date": "20261208T162203Z",
+      "commit": "4e9f5044b771",
+      "results": {
+        "paper": {
+          "version": "Paper 26.3",
+          "protocol": 777,
+          "cold_start_s": 43.514,
+          "warm_start_s": 32.003,
+          "idle_rss_mib": 845.05,
+          "idle_cpu_percent": 3.9,
+          "status": "ok",
+          "limits": {
+            "profile": "1c1g",
+            "cpus": 1,
+            "cpu_list": "2",
+            "cpu_quota_percent": 100,
+            "memory_max_mib": 1024,
+            "swap": false
+          },
+          "load": {
+            "seconds": 158.46,
+            "host_load": 0.95,
+            "host_load_per_cpu": 0.08,
+            "cpu_pressure_percent": 35.24,
+            "steal_percent": 0,
+            "unreliable": false
+          },
+          "headline": 845.05
+        },
+        "hybrid-paper": {
+          "version": "26.3",
+          "protocol": 777,
+          "cold_start_s": 0.617,
+          "warm_start_s": 0.626,
+          "idle_rss_mib": 57.62,
+          "idle_cpu_percent": 1.03,
+          "status": "ok",
+          "profile": "paper",
+          "limits": {
+            "profile": "1c1g",
+            "cpus": 1,
+            "cpu_list": "2",
+            "cpu_quota_percent": 100,
+            "memory_max_mib": 1024,
+            "swap": false
+          },
+          "load": {
+            "seconds": 83.58,
+            "host_load": 0.81,
+            "host_load_per_cpu": 0.07,
+            "cpu_pressure_percent": 1.48,
+            "steal_percent": 0,
+            "unreliable": false
+          },
+          "headline": 57.62
+        },
+        "hybrid": {
+          "version": "26.3",
+          "protocol": 777,
+          "cold_start_s": 0.63,
+          "warm_start_s": 0.623,
+          "idle_rss_mib": 57.61,
+          "idle_cpu_percent": 0.83,
+          "status": "ok",
+          "profile": "vanilla",
+          "limits": {
+            "profile": "1c1g",
+            "cpus": 1,
+            "cpu_list": "2",
+            "cpu_quota_percent": 100,
+            "memory_max_mib": 1024,
+            "swap": false
+          },
+          "load": {
+            "seconds": 83.32,
+            "host_load": 0.53,
+            "host_load_per_cpu": 0.04,
+            "cpu_pressure_percent": 0.91,
+            "steal_percent": 0,
+            "unreliable": false
+          },
+          "headline": 57.61
+        },
+        "vanilla": {
+          "version": "26.3",
+          "protocol": 777,
+          "cold_start_s": 35.638,
+          "warm_start_s": 26.231,
+          "idle_rss_mib": 634.75,
+          "idle_cpu_percent": 0.87,
+          "status": "ok",
+          "limits": {
+            "profile": "1c1g",
+            "cpus": 1,
+            "cpu_list": "2",
+            "cpu_quota_percent": 100,
+            "memory_max_mib": 1024,
+            "swap": false
+          },
+          "load": {
+            "seconds": 143.73,
+            "host_load": 0.83,
+            "host_load_per_cpu": 0.07,
+            "cpu_pressure_percent": 29.17,
+            "steal_percent": 0,
+            "unreliable": false
+          },
+          "headline": 634.75
+        }
+      }
+    },
+    "redstone": {
+      "title": "Redstone: clocks, dust lines and pistons",
+      "what": "93 observer clocks, each driving a 15-block redstone dust line into a sticky piston that moves a block (1 395 dust, 93 pistons), on a platform at y 280.",
+      "headline": {
+        "label": "mean MSPT",
+        "unit": "ms",
+        "better": "lower"
+      },
+      "date": "20261208T163512Z",
+      "commit": "4e9f5044b771",
+      "results": {
+        "paper": {
+          "status": "error",
+          "note": "cmds: EOF while parsing a value at line 1 column 0: ",
+          "limits": {
+            "profile": "1c1g",
+            "cpus": 1,
+            "cpu_list": "2",
+            "cpu_quota_percent": 100,
+            "memory_max_mib": 1024,
+            "swap": false
+          },
+          "load": {
+            "seconds": 76.9,
+            "host_load": 1.21,
+            "host_load_per_cpu": 0.1,
+            "cpu_pressure_percent": 67.77,
+            "steal_percent": 0,
+            "unreliable": false
+          },
+          "headline": null
+        },
+        "hybrid-paper": {
+          "commands": 466,
+          "mspt": {
+            "source": "tick log",
+            "ticks": 1200,
+            "mean": 5.68,
+            "p50": 2.27,
+            "p95": 17.2,
+            "p99": 17.48,
+            "max": 17.93
+          },
+          "rss_mib": 186.26,
+          "cpu_percent": 13.2,
+          "observer_online": 1,
+          "status": "ok",
+          "profile": "paper",
+          "limits": {
+            "profile": "1c1g",
+            "cpus": 1,
+            "cpu_list": "2",
+            "cpu_quota_percent": 100,
+            "memory_max_mib": 1024,
+            "swap": false
+          },
+          "load": {
+            "seconds": 395.71,
+            "host_load": 1.25,
+            "host_load_per_cpu": 0.1,
+            "cpu_pressure_percent": 4.8,
+            "steal_percent": 0,
+            "unreliable": false
+          },
+          "headline": 5.68
+        },
+        "hybrid": {
+          "commands": 466,
+          "mspt": {
+            "source": "tick log",
+            "ticks": 1200,
+            "mean": 5.95,
+            "p50": 2.8,
+            "p95": 16.96,
+            "p99": 17.07,
+            "max": 18.92
+          },
+          "rss_mib": 174.36,
+          "cpu_percent": 13.68,
+          "observer_online": 1,
+          "status": "ok",
+          "profile": "vanilla",
+          "limits": {
+            "profile": "1c1g",
+            "cpus": 1,
+            "cpu_list": "2",
+            "cpu_quota_percent": 100,
+            "memory_max_mib": 1024,
+            "swap": false
+          },
+          "load": {
+            "seconds": 397.27,
+            "host_load": 0.7,
+            "host_load_per_cpu": 0.06,
+            "cpu_pressure_percent": 1.38,
+            "steal_percent": 0,
+            "unreliable": false
+          },
+          "headline": 5.95
+        },
+        "vanilla": {
+          "commands": 466,
+          "mspt": {
+            "source": "/tick query, mean of 100-tick windows",
+            "windows": 11,
+            "mean": 83.76,
+            "p50": 80.55,
+            "p95": 112.88,
+            "p99": 141.5,
+            "max": 172.6
+          },
+          "rss_mib": 915.96,
+          "cpu_percent": 99.77,
+          "observer_online": 1,
+          "status": "ok",
+          "limits": {
+            "profile": "1c1g",
+            "cpus": 1,
+            "cpu_list": "2",
+            "cpu_quota_percent": 100,
+            "memory_max_mib": 1024,
+            "swap": false
+          },
+          "load": {
+            "seconds": 147.54,
+            "host_load": 1.49,
+            "host_load_per_cpu": 0.12,
+            "cpu_pressure_percent": 84.2,
+            "steal_percent": 0,
+            "unreliable": false
+          },
+          "headline": 83.76
+        }
+      }
+    },
+    "mobs": {
+      "title": "Entity farm: 500 cows in a pen",
+      "what": "500 cows summoned on a grid in a 64 × 64 glass pen (mob AI, pathfinding, collisions, tracking for one player).",
+      "headline": {
+        "label": "mean MSPT",
+        "unit": "ms",
+        "better": "lower"
+      },
+      "date": "20261127T180832Z",
+      "commit": "5b96e7b75b36",
+      "results": {
+        "paper": {
+          "status": "error",
+          "note": "cmds: EOF while parsing a value at line 1 column 0: ",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 3.3,
+            "host_load": 0.95,
+            "host_load_per_cpu": 0.16,
+            "cpu_pressure_percent": 15.68,
+            "steal_percent": 1.37,
+            "unreliable": false
+          },
+          "headline": null
+        },
+        "vanilla": {
+          "status": "error",
+          "note": "cmds: EOF while parsing a value at line 1 column 0: ",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 3.35,
+            "host_load": 1.31,
+            "host_load_per_cpu": 0.22,
+            "cpu_pressure_percent": 26.9,
+            "steal_percent": 1.54,
+            "unreliable": false
+          },
+          "headline": null
+        },
+        "hybrid": {
+          "commands": 505,
+          "mspt": {
+            "source": "tick log",
+            "ticks": 1200,
+            "mean": 7.41,
+            "p50": 7.23,
+            "p95": 9.24,
+            "p99": 11.32,
+            "max": 15.7
+          },
+          "rss_mib": 181.51,
+          "cpu_percent": 15.73,
+          "observer_online": 1,
+          "status": "ok",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 104.71,
+            "host_load": 1.23,
+            "host_load_per_cpu": 0.2,
+            "cpu_pressure_percent": 0.52,
+            "steal_percent": 1.17,
+            "unreliable": false
+          },
+          "headline": 7.41
+        }
+      }
+    },
+    "items": {
+      "title": "Dropped items: 2 000 item entities",
+      "what": "2 000 cobblestone item entities 1.25 blocks apart (no merging, no despawn, no pickup) on a platform.",
+      "headline": {
+        "label": "mean MSPT",
+        "unit": "ms",
+        "better": "lower"
+      },
+      "date": "20261127T182432Z",
+      "commit": "5b96e7b75b36",
+      "results": {
+        "paper": {
+          "status": "error",
+          "note": "cmds: EOF while parsing a value at line 1 column 0: ",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 3.39,
+            "host_load": 0.67,
+            "host_load_per_cpu": 0.11,
+            "cpu_pressure_percent": 24.29,
+            "steal_percent": 1.87,
+            "unreliable": false
+          },
+          "headline": null
+        },
+        "vanilla": {
+          "status": "error",
+          "note": "cmds: EOF while parsing a value at line 1 column 0: ",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 3.38,
+            "host_load": 0.79,
+            "host_load_per_cpu": 0.13,
+            "cpu_pressure_percent": 29.31,
+            "steal_percent": 2.07,
+            "unreliable": false
+          },
+          "headline": null
+        },
+        "hybrid": {
+          "commands": 2001,
+          "mspt": {
+            "source": "tick log",
+            "ticks": 1200,
+            "mean": 7.17,
+            "p50": 7.01,
+            "p95": 8.74,
+            "p99": 10.15,
+            "max": 17.11
+          },
+          "rss_mib": 179.23,
+          "cpu_percent": 15.2,
+          "observer_online": 1,
+          "status": "ok",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 99.56,
+            "host_load": 0.6,
+            "host_load_per_cpu": 0.1,
+            "cpu_pressure_percent": 0.5,
+            "steal_percent": 0.89,
+            "unreliable": false
+          },
+          "headline": 7.17
+        }
+      }
+    },
+    "hoppers": {
+      "title": "Hoppers: 1 024 hoppers moving items in rings",
+      "what": "256 rings of 4 hoppers that pass a stack of 64 items around forever.",
+      "headline": {
+        "label": "mean MSPT",
+        "unit": "ms",
+        "better": "lower"
+      },
+      "date": "20261127T182757Z",
+      "commit": "5b96e7b75b36",
+      "results": {
+        "paper": {
+          "status": "error",
+          "note": "cmds: EOF while parsing a value at line 1 column 0: ",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 3.31,
+            "host_load": 0.65,
+            "host_load_per_cpu": 0.11,
+            "cpu_pressure_percent": 23.31,
+            "steal_percent": 1.41,
+            "unreliable": false
+          },
+          "headline": null
+        },
+        "vanilla": {
+          "status": "error",
+          "note": "cmds: EOF while parsing a value at line 1 column 0: ",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 3.34,
+            "host_load": 0.73,
+            "host_load_per_cpu": 0.12,
+            "cpu_pressure_percent": 27.57,
+            "steal_percent": 1.9,
+            "unreliable": false
+          },
+          "headline": null
+        },
+        "hybrid": {
+          "commands": 1025,
+          "mspt": {
+            "source": "tick log",
+            "ticks": 1200,
+            "mean": 4.23,
+            "p50": 4.15,
+            "p95": 5.33,
+            "p99": 6.07,
+            "max": 8.02
+          },
+          "rss_mib": 182.25,
+          "cpu_percent": 9.29,
+          "observer_online": 1,
+          "status": "ok",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 99.82,
+            "host_load": 0.73,
+            "host_load_per_cpu": 0.12,
+            "cpu_pressure_percent": 0.44,
+            "steal_percent": 0.83,
+            "unreliable": false
+          },
+          "headline": 4.23
+        }
+      }
+    },
+    "tnt": {
+      "title": "TNT: chain explosions",
+      "what": "A 16 × 10 × 16 block of TNT (2 560) ignited in the air every 20 s, three times.",
+      "headline": {
+        "label": "mean MSPT",
+        "unit": "ms",
+        "better": "lower"
+      },
+      "date": "20261127T183012Z",
+      "commit": "5b96e7b75b36",
+      "results": {
+        "paper": {
+          "status": "error",
+          "note": "cmds: EOF while parsing a value at line 1 column 0: ",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 3.33,
+            "host_load": 0.87,
+            "host_load_per_cpu": 0.15,
+            "cpu_pressure_percent": 22.34,
+            "steal_percent": 1.7,
+            "unreliable": false
+          },
+          "headline": null
+        },
+        "vanilla": {
+          "status": "error",
+          "note": "cmds: EOF while parsing a value at line 1 column 0: ",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 3.43,
+            "host_load": 1.16,
+            "host_load_per_cpu": 0.19,
+            "cpu_pressure_percent": 27.05,
+            "steal_percent": 5.01,
+            "unreliable": true
+          },
+          "headline": null
+        },
+        "hybrid": {
+          "commands": 6,
+          "mspt": {
+            "source": "tick log",
+            "ticks": 1200,
+            "mean": 8.26,
+            "p50": 3.66,
+            "p95": 47.98,
+            "p99": 91.34,
+            "max": 193.18
+          },
+          "rss_mib": 194.5,
+          "cpu_percent": 17.29,
+          "observer_online": 1,
+          "status": "ok",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 98.67,
+            "host_load": 1.05,
+            "host_load_per_cpu": 0.17,
+            "cpu_pressure_percent": 0.55,
+            "steal_percent": 0.95,
+            "unreliable": false
+          },
+          "headline": 8.26
+        }
+      }
+    },
+    "fluids": {
+      "title": "Flowing water and lava",
+      "what": "32 water and 32 lava sources placed on a walled 64 × 64 platform, removed again 10 s later, in turns (spreading and drying up).",
+      "headline": {
+        "label": "mean MSPT",
+        "unit": "ms",
+        "better": "lower"
+      },
+      "date": "20261127T183336Z",
+      "commit": "5b96e7b75b36",
+      "results": {
+        "paper": {
+          "status": "error",
+          "note": "cmds: EOF while parsing a value at line 1 column 0: ",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 3.63,
+            "host_load": 2.91,
+            "host_load_per_cpu": 0.49,
+            "cpu_pressure_percent": 16.81,
+            "steal_percent": 3.39,
+            "unreliable": false
+          },
+          "headline": null
+        },
+        "vanilla": {
+          "status": "error",
+          "note": "cmds: EOF while parsing a value at line 1 column 0: ",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 3.3,
+            "host_load": 2.84,
+            "host_load_per_cpu": 0.47,
+            "cpu_pressure_percent": 27.86,
+            "steal_percent": 1.16,
+            "unreliable": false
+          },
+          "headline": null
+        },
+        "hybrid": {
+          "commands": 204,
+          "mspt": {
+            "source": "tick log",
+            "ticks": 1200,
+            "mean": 3.91,
+            "p50": 3.57,
+            "p95": 5.06,
+            "p99": 12.85,
+            "max": 26.78
+          },
+          "rss_mib": 188.24,
+          "cpu_percent": 9.17,
+          "observer_online": 1,
+          "status": "ok",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 98.97,
+            "host_load": 0.64,
+            "host_load_per_cpu": 0.11,
+            "cpu_pressure_percent": 0.56,
+            "steal_percent": 0.8,
+            "unreliable": false
+          },
+          "headline": 3.91
+        }
+      }
+    },
+    "light": {
+      "title": "Light updates",
+      "what": "A 32 × 32 × 32 cube filled with glowstone and emptied again every 2 s (32 768 light sources appearing and disappearing, with block updates).",
+      "headline": {
+        "label": "mean MSPT",
+        "unit": "ms",
+        "better": "lower"
+      },
+      "date": "20261127T190303Z",
+      "commit": "5b96e7b75b36",
+      "results": {
+        "paper": {
+          "status": "error",
+          "note": "cmds: EOF while parsing a value at line 1 column 0: ",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 3.34,
+            "host_load": 2.08,
+            "host_load_per_cpu": 0.35,
+            "cpu_pressure_percent": 22.11,
+            "steal_percent": 1.4,
+            "unreliable": false
+          },
+          "headline": null
+        },
+        "vanilla": {
+          "status": "error",
+          "note": "cmds: EOF while parsing a value at line 1 column 0: ",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 3.3,
+            "host_load": 2.06,
+            "host_load_per_cpu": 0.34,
+            "cpu_pressure_percent": 26.41,
+            "steal_percent": 1.31,
+            "unreliable": false
+          },
+          "headline": null
+        },
+        "hybrid": {
+          "commands": 30,
+          "mspt": {
+            "source": "tick log",
+            "ticks": 1200,
+            "mean": 4.28,
+            "p50": 3.4,
+            "p95": 4.82,
+            "p99": 33.94,
+            "max": 47.23
+          },
+          "rss_mib": 208.98,
+          "cpu_percent": 12.09,
+          "observer_online": 1,
+          "status": "ok",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 101.64,
+            "host_load": 0.81,
+            "host_load_per_cpu": 0.14,
+            "cpu_pressure_percent": 0.56,
+            "steal_percent": 0.95,
+            "unreliable": false
+          },
+          "headline": 4.28
+        }
+      }
+    },
+    "save": {
+      "title": "World save",
+      "what": "20 bots fly at boat speed (72.7 blocks/s) through new terrain for 60 s, then `save-all flush` until the server reports that everything is on disk.",
+      "headline": {
+        "label": "save-all flush",
+        "unit": "s",
+        "better": "lower"
+      },
+      "date": "20261127T192258Z",
+      "commit": "5b96e7b75b36",
+      "results": {
+        "paper": {
+          "status": "error",
+          "note": "\"ssh\" \"local\" \"hybrid-bench 'timed' 'paper' '600' '-' 'save-all' 'flush'\" failed: Traceback (most recent call last):",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 64.29,
+            "host_load": 3.18,
+            "host_load_per_cpu": 0.53,
+            "cpu_pressure_percent": 23.97,
+            "steal_percent": 1.73,
+            "unreliable": false
+          },
+          "headline": null
+        },
+        "vanilla": {
+          "status": "error",
+          "note": "\"ssh\" \"local\" \"hybrid-bench 'timed' 'vanilla' '600' '-' 'save-all' 'flush'\" failed: Traceback (most recent call last):",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 86.33,
+            "host_load": 3.01,
+            "host_load_per_cpu": 0.5,
+            "cpu_pressure_percent": 18.8,
+            "steal_percent": 2.15,
+            "unreliable": false
+          },
+          "headline": null
+        },
+        "hybrid": {
+          "save_s": 0.654,
+          "chunks_on_disk": 83666,
+          "chunks_on_disk_per_save_s": 127929.66,
+          "flight_chunks_per_s": 467.09,
+          "flight_mspt_p95": 38.65,
+          "status": "ok",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 70.7,
+            "host_load": 1.84,
+            "host_load_per_cpu": 0.31,
+            "cpu_pressure_percent": 7.46,
+            "steal_percent": 2.37,
+            "unreliable": false
+          },
+          "headline": 0.654
+        }
+      }
+    },
+    "pregen": {
+      "title": "World pre-generation",
+      "what": "Generate the 101 × 101 chunks (10 201) around 0, 0 on 4 cores (Hybrid also on 1 and 2 threads), median of 3 runs. Hybrid: the chunk pipeline benchmark (`chunk_bench`: generation, light, storage, then loading the same chunks from disk). Paper: the Chunky plugin (radius 800, square) in the running server. Pumpkin has no pre-generation command (its chunk generation under load: Flying players).",
+      "headline": {
+        "label": "chunks generated per second",
+        "unit": "chunks/s",
+        "better": "higher"
+      },
+      "date": "20261127T192643Z",
+      "commit": "5b96e7b75b36",
+      "results": {
+        "paper": {
+          "status": "error",
+          "note": "cmds: EOF while parsing a value at line 1 column 0: ",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 4.05,
+            "host_load": 2.98,
+            "host_load_per_cpu": 0.5,
+            "cpu_pressure_percent": 1.97,
+            "steal_percent": 2.72,
+            "unreliable": false
+          },
+          "headline": null
+        },
+        "hybrid": {
+          "method": "chunk_bench --radius 50 --threads 4 --pump --load",
+          "chunks_per_s_by_threads": {
+            "1": 111.8,
+            "2": 232.5,
+            "4": 416.1
+          },
+          "runs": 3,
+          "chunks_per_s": 416.1,
+          "first_chunk_ms": 7277,
+          "cpu_ms_per_chunk": 9.42,
+          "peak_rss_mib": 630,
+          "load_chunks_per_s": 14347.2,
+          "status": "ok",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 593.39,
+            "host_load": 2.76,
+            "host_load_per_cpu": 0.46,
+            "cpu_pressure_percent": 2.13,
+            "steal_percent": 0.8,
+            "unreliable": false
+          },
+          "headline": 416.1
+        }
+      }
+    },
+    "proxy": {
+      "title": "Proxy relay",
+      "what": "Players join through a proxy on 30900 into Hybrid on 30901 (modern forwarding) and walk randomly: cost of the proxy process.",
+      "headline": {
+        "label": "proxy CPU at 500 players",
+        "unit": "%",
+        "better": "lower"
+      },
+      "date": "20261127T202914Z",
+      "commit": "5b96e7b75b36",
+      "results": {
+        "hybrid-proxy": {
+          "max_players_under_50ms": 0,
+          "steps": [
+            {
+              "target": 100,
+              "players": 100,
+              "movement": "random",
+              "ramp_s": 12,
+              "ramp_mspt_max": null,
+              "mspt": {
+                "mean": null,
+                "p50": null,
+                "p95": null,
+                "p99": null,
+                "max": null
+              },
+              "rss_mib": 0,
+              "rss_net_per_player_kib": null,
+              "cpu_percent": null,
+              "net_tx_mbps": null,
+              "in_kbps_per_bot": 84.08,
+              "join_ms_p95": 968.88,
+              "rtt_ms_p95": 48.35,
+              "chunks_per_s_per_bot": 7.67,
+              "near_missing_percent": 0,
+              "full_view_ms_p50": 7142.18,
+              "full_view_ms_p95": 9959.53,
+              "chunk_ms_p50": null,
+              "chunk_ms_p95": null,
+              "teleports": 0,
+              "cpu_ms_per_chunk": null,
+              "failed": 0,
+              "disconnected": 0
+            }
+          ],
+          "status": "failed",
+          "note": "failed at 100 players (100 online)",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 83.02,
+            "host_load": 1.74,
+            "host_load_per_cpu": 0.29,
+            "cpu_pressure_percent": 18.48,
+            "steal_percent": 2.43,
+            "unreliable": false
+          },
+          "headline": null
+        },
+        "velocity": {
+          "max_players_under_50ms": 0,
+          "steps": [
+            {
+              "target": 100,
+              "players": 100,
+              "movement": "random",
+              "ramp_s": 9,
+              "ramp_mspt_max": null,
+              "mspt": {
+                "mean": null,
+                "p50": null,
+                "p95": null,
+                "p99": null,
+                "max": null
+              },
+              "rss_mib": 168.91,
+              "rss_net_per_player_kib": 0.12,
+              "cpu_percent": 0.7,
+              "net_tx_mbps": 0,
+              "in_kbps_per_bot": 86.06,
+              "join_ms_p95": 521.12,
+              "rtt_ms_p95": 48.73,
+              "chunks_per_s_per_bot": 7.71,
+              "near_missing_percent": 0,
+              "full_view_ms_p50": 1219.48,
+              "full_view_ms_p95": 1514.09,
+              "chunk_ms_p50": null,
+              "chunk_ms_p95": null,
+              "teleports": 0,
+              "cpu_ms_per_chunk": 0.01,
+              "failed": 0,
+              "disconnected": 0
+            },
+            {
+              "target": 500,
+              "players": 500,
+              "movement": "random",
+              "ramp_s": 33.01,
+              "ramp_mspt_max": null,
+              "mspt": {
+                "mean": null,
+                "p50": null,
+                "p95": null,
+                "p99": null,
+                "max": null
+              },
+              "rss_mib": 168.92,
+              "rss_net_per_player_kib": 0.04,
+              "cpu_percent": 0.51,
+              "net_tx_mbps": 0,
+              "in_kbps_per_bot": 104.52,
+              "join_ms_p95": 922.6,
+              "rtt_ms_p95": 37095.53,
+              "chunks_per_s_per_bot": 7.25,
+              "near_missing_percent": 8.31,
+              "full_view_ms_p50": 9309.83,
+              "full_view_ms_p95": 67770.48,
+              "chunk_ms_p50": 3631.45,
+              "chunk_ms_p95": 14249.12,
+              "teleports": 0,
+              "cpu_ms_per_chunk": 0,
+              "failed": 0,
+              "disconnected": 350
+            }
+          ],
+          "status": "ok",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 173.64,
+            "host_load": 7.52,
+            "host_load_per_cpu": 1.25,
+            "cpu_pressure_percent": 50.4,
+            "steal_percent": 2.34,
+            "unreliable": true
+          },
+          "headline": 0.51
+        }
+      }
+    },
+    "flight": {
+      "title": "Flying players: chunk delivery",
+      "what": "Bots fly straight at y 300 in random directions, first 50 at creative flight speed (sprinting, 21.6 blocks/s), then with elytra speed (33.5 blocks/s), then 100 at boat speed (72.7 blocks/s): new terrain is generated and sent all the time; the movement check game rule is off on every server. Like the game client, a bot does not move into chunks it has not received: it waits at their edge (speed reached, waiting: share of ticks it waited). Holes: chunks within 2 chunks of a bot that it does not have, sampled every 5 s. Full view: from connecting until every chunk within the view distance (circle) is there. Chunk wait: from a chunk entering a bot's view until it arrived; missed: chunks that left the view again unsent. Server CPU per chunk: CPU time of the server process divided by the chunks the bots received.",
+      "headline": {
+        "label": "holes near players at 100 boats",
+        "unit": "%",
+        "better": "lower"
+      },
+      "date": "20261208T170925Z",
+      "commit": "4e9f5044b771",
+      "results": {
+        "paper": {
+          "max_players_under_50ms": 0,
+          "steps": [
+            {
+              "target": 50,
+              "players": 0,
+              "movement": "straight:21.6",
+              "ramp_s": 62.02,
+              "ramp_mspt_max": 1030,
+              "mspt": {
+                "mean": null,
+                "p50": null,
+                "p95": null,
+                "p99": null,
+                "max": null
+              },
+              "rss_mib": 0,
+              "rss_net_per_player_kib": null,
+              "cpu_percent": null,
+              "net_tx_mbps": 0,
+              "in_kbps_per_bot": null,
+              "join_ms_p95": 15455.32,
+              "rtt_ms_p95": null,
+              "chunks_per_s_per_bot": null,
+              "near_missing_percent": null,
+              "full_view_ms_p50": null,
+              "full_view_ms_p95": null,
+              "chunk_ms_p50": null,
+              "chunk_ms_p95": null,
+              "chunks_missed_percent": null,
+              "flight_blocks_per_s_per_bot": null,
+              "stalled_percent": null,
+              "teleports": 0,
+              "cpu_ms_per_chunk": null,
+              "failed": 13,
+              "disconnected": 37,
+              "peak_players": 32,
+              "server_stopped": true,
+              "bots_cpu_percent": 0.04,
+              "ramp_bots_cpu_percent": 6.95,
+              "bots_ended": null,
+              "bots_saturated": null,
+              "errors": {
+                "connection closed": 13,
+                "read: Connection reset by peer (os error 104)": 37
+              }
+            }
+          ],
+          "status": "failed",
+          "note": "failed at 50 players (32 online, then the server stopped)",
+          "limits": {
+            "profile": "1c1g",
+            "cpus": 1,
+            "cpu_list": "2",
+            "cpu_quota_percent": 100,
+            "memory_max_mib": 1024,
+            "swap": false
+          },
+          "load": {
+            "seconds": 170.4,
+            "host_load": 1.73,
+            "host_load_per_cpu": 0.14,
+            "cpu_pressure_percent": 33.37,
+            "steal_percent": 0,
+            "unreliable": false
+          },
+          "headline": null
+        },
+        "hybrid-paper": {
+          "max_players_under_50ms": 100,
+          "steps": [
+            {
+              "target": 50,
+              "players": 50,
+              "movement": "straight:21.6",
+              "ramp_s": 4,
+              "ramp_mspt_max": 20.52,
+              "mspt": {
+                "mean": 6.92,
+                "p50": 6.88,
+                "p95": 8.8,
+                "p99": 10.07,
+                "max": 12.15
+              },
+              "rss_mib": 406.46,
+              "rss_net_per_player_kib": 5056.3,
+              "cpu_percent": 85.2,
+              "net_tx_mbps": 1.64,
+              "in_kbps_per_bot": 32.87,
+              "join_ms_p95": 98.95,
+              "rtt_ms_p95": 26.57,
+              "chunks_per_s_per_bot": 4.66,
+              "near_missing_percent": 45.5,
+              "full_view_ms_p50": null,
+              "full_view_ms_p95": null,
+              "chunk_ms_p50": null,
+              "chunk_ms_p95": null,
+              "chunks_missed_percent": null,
+              "flight_blocks_per_s_per_bot": 5.71,
+              "stalled_percent": 73.46,
+              "teleports": 0,
+              "cpu_ms_per_chunk": 3.65,
+              "failed": 0,
+              "disconnected": 0,
+              "peak_players": 50,
+              "server_stopped": false,
+              "bots_cpu_percent": 8.61,
+              "ramp_bots_cpu_percent": 18.67,
+              "bots_ended": null,
+              "bots_saturated": null,
+              "errors": {}
+            },
+            {
+              "target": 50,
+              "players": 50,
+              "movement": "straight:elytra",
+              "ramp_s": 1,
+              "ramp_mspt_max": 11.02,
+              "mspt": {
+                "mean": 8.89,
+                "p50": 8.68,
+                "p95": 11.02,
+                "p99": 12.48,
+                "max": 18.67
+              },
+              "rss_mib": 506.23,
+              "rss_net_per_player_kib": 7099.59,
+              "cpu_percent": 81.37,
+              "net_tx_mbps": 0.75,
+              "in_kbps_per_bot": 15.09,
+              "join_ms_p95": null,
+              "rtt_ms_p95": 28.11,
+              "chunks_per_s_per_bot": 1.98,
+              "near_missing_percent": 47.89,
+              "full_view_ms_p50": null,
+              "full_view_ms_p95": null,
+              "chunk_ms_p50": null,
+              "chunk_ms_p95": null,
+              "chunks_missed_percent": null,
+              "flight_blocks_per_s_per_bot": 4.47,
+              "stalled_percent": 86.63,
+              "teleports": 0,
+              "cpu_ms_per_chunk": 8.2,
+              "failed": 0,
+              "disconnected": 0,
+              "peak_players": 50,
+              "server_stopped": false,
+              "bots_cpu_percent": 6.1,
+              "ramp_bots_cpu_percent": null,
+              "bots_ended": null,
+              "bots_saturated": null,
+              "errors": {}
+            },
+            {
+              "target": 100,
+              "players": 100,
+              "movement": "straight:boat",
+              "ramp_s": 4,
+              "ramp_mspt_max": 29.27,
+              "mspt": {
+                "mean": 15.39,
+                "p50": 15.22,
+                "p95": 17.82,
+                "p99": 19.14,
+                "max": 21.89
+              },
+              "rss_mib": 606.25,
+              "rss_net_per_player_kib": 4574,
+              "cpu_percent": 78.66,
+              "net_tx_mbps": 1.83,
+              "in_kbps_per_bot": 18.33,
+              "join_ms_p95": 96.83,
+              "rtt_ms_p95": 35.16,
+              "chunks_per_s_per_bot": 2.27,
+              "near_missing_percent": 44.54,
+              "full_view_ms_p50": 324.52,
+              "full_view_ms_p95": 369.68,
+              "chunk_ms_p50": 10196.59,
+              "chunk_ms_p95": 34343.59,
+              "chunks_missed_percent": 58.71,
+              "flight_blocks_per_s_per_bot": 2.83,
+              "stalled_percent": 96.1,
+              "teleports": 0,
+              "cpu_ms_per_chunk": 3.46,
+              "failed": 0,
+              "disconnected": 0,
+              "peak_players": 100,
+              "server_stopped": false,
+              "bots_cpu_percent": 11.88,
+              "ramp_bots_cpu_percent": 35.67,
+              "bots_ended": null,
+              "bots_saturated": null,
+              "errors": {}
+            }
+          ],
+          "status": "ok",
+          "profile": "paper",
+          "limits": {
+            "profile": "1c1g",
+            "cpus": 1,
+            "cpu_list": "2",
+            "cpu_quota_percent": 100,
+            "memory_max_mib": 1024,
+            "swap": false
+          },
+          "load": {
+            "seconds": 197.19,
+            "host_load": 1.79,
+            "host_load_per_cpu": 0.15,
+            "cpu_pressure_percent": 37.1,
+            "steal_percent": 0,
+            "unreliable": false
+          },
+          "headline": 44.54
+        },
+        "hybrid": {
+          "max_players_under_50ms": 100,
+          "steps": [
+            {
+              "target": 50,
+              "players": 50,
+              "movement": "straight:21.6",
+              "ramp_s": 4,
+              "ramp_mspt_max": 21.97,
+              "mspt": {
+                "mean": 11.52,
+                "p50": 11.62,
+                "p95": 14.02,
+                "p99": 15.53,
+                "max": 17.1
+              },
+              "rss_mib": 364.8,
+              "rss_net_per_player_kib": 4540.54,
+              "cpu_percent": 79.39,
+              "net_tx_mbps": 1.7,
+              "in_kbps_per_bot": 34.07,
+              "join_ms_p95": 846.19,
+              "rtt_ms_p95": 35.9,
+              "chunks_per_s_per_bot": 4.41,
+              "near_missing_percent": 46.54,
+              "full_view_ms_p50": null,
+              "full_view_ms_p95": null,
+              "chunk_ms_p50": null,
+              "chunk_ms_p95": null,
+              "chunks_missed_percent": null,
+              "flight_blocks_per_s_per_bot": 4.17,
+              "stalled_percent": 80.62,
+              "teleports": 0,
+              "cpu_ms_per_chunk": 3.6,
+              "failed": 0,
+              "disconnected": 0,
+              "peak_players": 50,
+              "server_stopped": false,
+              "bots_cpu_percent": 7.14,
+              "ramp_bots_cpu_percent": 11.67,
+              "bots_ended": null,
+              "bots_saturated": null,
+              "errors": {}
+            },
+            {
+              "target": 50,
+              "players": 50,
+              "movement": "straight:elytra",
+              "ramp_s": 1,
+              "ramp_mspt_max": 13.41,
+              "mspt": {
+                "mean": 12.53,
+                "p50": 12.3,
+                "p95": 14.29,
+                "p99": 16.42,
+                "max": 33.25
+              },
+              "rss_mib": 452.87,
+              "rss_net_per_player_kib": 6344.22,
+              "cpu_percent": 78.65,
+              "net_tx_mbps": 0.53,
+              "in_kbps_per_bot": 10.66,
+              "join_ms_p95": null,
+              "rtt_ms_p95": 35.58,
+              "chunks_per_s_per_bot": 1.73,
+              "near_missing_percent": 47.34,
+              "full_view_ms_p50": null,
+              "full_view_ms_p95": null,
+              "chunk_ms_p50": null,
+              "chunk_ms_p95": null,
+              "chunks_missed_percent": null,
+              "flight_blocks_per_s_per_bot": 3.41,
+              "stalled_percent": 89.79,
+              "teleports": 0,
+              "cpu_ms_per_chunk": 9.09,
+              "failed": 0,
+              "disconnected": 0,
+              "peak_players": 50,
+              "server_stopped": false,
+              "bots_cpu_percent": 5.49,
+              "ramp_bots_cpu_percent": null,
+              "bots_ended": null,
+              "bots_saturated": null,
+              "errors": {}
+            },
+            {
+              "target": 100,
+              "players": 100,
+              "movement": "straight:boat",
+              "ramp_s": 4,
+              "ramp_mspt_max": 21.47,
+              "mspt": {
+                "mean": 19.73,
+                "p50": 19.48,
+                "p95": 22.08,
+                "p99": 23.68,
+                "max": 27.08
+              },
+              "rss_mib": 550.91,
+              "rss_net_per_player_kib": 4176.04,
+              "cpu_percent": 75.56,
+              "net_tx_mbps": 0.65,
+              "in_kbps_per_bot": 6.49,
+              "join_ms_p95": 75.86,
+              "rtt_ms_p95": 46.31,
+              "chunks_per_s_per_bot": 0.81,
+              "near_missing_percent": 44.26,
+              "full_view_ms_p50": 308.45,
+              "full_view_ms_p95": 318.08,
+              "chunk_ms_p50": 8715.47,
+              "chunk_ms_p95": 16272.32,
+              "chunks_missed_percent": 79.14,
+              "flight_blocks_per_s_per_bot": 1.57,
+              "stalled_percent": 97.83,
+              "teleports": 0,
+              "cpu_ms_per_chunk": 9.33,
+              "failed": 0,
+              "disconnected": 0,
+              "peak_players": 100,
+              "server_stopped": false,
+              "bots_cpu_percent": 9.63,
+              "ramp_bots_cpu_percent": 36.67,
+              "bots_ended": null,
+              "bots_saturated": null,
+              "errors": {}
+            }
+          ],
+          "status": "ok",
+          "profile": "vanilla",
+          "limits": {
+            "profile": "1c1g",
+            "cpus": 1,
+            "cpu_list": "2",
+            "cpu_quota_percent": 100,
+            "memory_max_mib": 1024,
+            "swap": false
+          },
+          "load": {
+            "seconds": 197.14,
+            "host_load": 1.99,
+            "host_load_per_cpu": 0.17,
+            "cpu_pressure_percent": 39.84,
+            "steal_percent": 0,
+            "unreliable": false
+          },
+          "headline": 44.26
+        },
+        "vanilla": {
+          "max_players_under_50ms": 0,
+          "steps": [
+            {
+              "target": 50,
+              "players": 50,
+              "movement": "straight:21.6",
+              "ramp_s": 28.01,
+              "ramp_mspt_max": 798.6,
+              "mspt": {
+                "mean": 80.3,
+                "p50": 73.32,
+                "p95": 129.42,
+                "p99": 186.99,
+                "max": 222.1
+              },
+              "rss_mib": 886.2,
+              "rss_net_per_player_kib": 4688.74,
+              "cpu_percent": 99.96,
+              "net_tx_mbps": 2.55,
+              "in_kbps_per_bot": 50.93,
+              "join_ms_p95": 15114.12,
+              "rtt_ms_p95": 946.23,
+              "chunks_per_s_per_bot": 2.76,
+              "near_missing_percent": 45.04,
+              "full_view_ms_p50": null,
+              "full_view_ms_p95": null,
+              "chunk_ms_p50": null,
+              "chunk_ms_p95": null,
+              "chunks_missed_percent": null,
+              "flight_blocks_per_s_per_bot": 1.44,
+              "stalled_percent": 93.29,
+              "teleports": 0,
+              "cpu_ms_per_chunk": 7.25,
+              "failed": 0,
+              "disconnected": 0,
+              "peak_players": 50,
+              "server_stopped": false,
+              "bots_cpu_percent": 9.04,
+              "ramp_bots_cpu_percent": 8.37,
+              "bots_ended": null,
+              "bots_saturated": null,
+              "errors": {}
+            },
+            {
+              "target": 50,
+              "players": 50,
+              "movement": "straight:elytra",
+              "ramp_s": 1,
+              "ramp_mspt_max": null,
+              "mspt": {
+                "mean": 70.47,
+                "p50": 67.83,
+                "p95": 98.1,
+                "p99": 124.49,
+                "max": 178.1
+              },
+              "rss_mib": 941.03,
+              "rss_net_per_player_kib": 5811.65,
+              "cpu_percent": 99.94,
+              "net_tx_mbps": 1.35,
+              "in_kbps_per_bot": 27.02,
+              "join_ms_p95": null,
+              "rtt_ms_p95": 238.58,
+              "chunks_per_s_per_bot": 2.02,
+              "near_missing_percent": 44.38,
+              "full_view_ms_p50": null,
+              "full_view_ms_p95": null,
+              "chunk_ms_p50": null,
+              "chunk_ms_p95": null,
+              "chunks_missed_percent": null,
+              "flight_blocks_per_s_per_bot": 1.31,
+              "stalled_percent": 96.07,
+              "teleports": 0,
+              "cpu_ms_per_chunk": 9.91,
+              "failed": 0,
+              "disconnected": 0,
+              "peak_players": 50,
+              "server_stopped": false,
+              "bots_cpu_percent": 6.88,
+              "ramp_bots_cpu_percent": null,
+              "bots_ended": null,
+              "bots_saturated": null,
+              "errors": {}
+            },
+            {
+              "target": 100,
+              "players": 0,
+              "movement": "straight:boat",
+              "ramp_s": 54.02,
+              "ramp_mspt_max": 916.7,
+              "mspt": {
+                "mean": null,
+                "p50": null,
+                "p95": null,
+                "p99": null,
+                "max": null
+              },
+              "rss_mib": 0,
+              "rss_net_per_player_kib": null,
+              "cpu_percent": null,
+              "net_tx_mbps": 0,
+              "in_kbps_per_bot": null,
+              "join_ms_p95": 15812.77,
+              "rtt_ms_p95": null,
+              "chunks_per_s_per_bot": null,
+              "near_missing_percent": null,
+              "full_view_ms_p50": null,
+              "full_view_ms_p95": null,
+              "chunk_ms_p50": null,
+              "chunk_ms_p95": null,
+              "chunks_missed_percent": null,
+              "flight_blocks_per_s_per_bot": null,
+              "stalled_percent": null,
+              "teleports": 0,
+              "cpu_ms_per_chunk": null,
+              "failed": 6,
+              "disconnected": 94,
+              "peak_players": 94,
+              "server_stopped": true,
+              "bots_cpu_percent": 0.04,
+              "ramp_bots_cpu_percent": 7.55,
+              "bots_ended": null,
+              "bots_saturated": null,
+              "errors": {
+                "write: Connection reset by peer (os error 104)": 1,
+                "read: Connection reset by peer (os error 104)": 94,
+                "connection closed": 5
+              }
+            }
+          ],
+          "status": "failed",
+          "note": "failed at 100 players (94 online, then the server stopped)",
+          "limits": {
+            "profile": "1c1g",
+            "cpus": 1,
+            "cpu_list": "2",
+            "cpu_quota_percent": 100,
+            "memory_max_mib": 1024,
+            "swap": false
+          },
+          "load": {
+            "seconds": 304.77,
+            "host_load": 1.82,
+            "host_load_per_cpu": 0.15,
+            "cpu_pressure_percent": 55.71,
+            "steal_percent": 0,
+            "unreliable": false
+          },
+          "headline": null
+        }
+      }
+    },
+    "spread": {
+      "title": "Players spread out",
+      "what": "Bots fly to random points within 1 500 blocks of the spawn and stay there: every player has its own chunks.",
+      "headline": {
+        "label": "MSPT p95 at 500 players",
+        "unit": "ms",
+        "better": "lower"
+      },
+      "date": "20261127T203723Z",
+      "commit": "5b96e7b75b36",
+      "results": {
+        "paper": {
+          "status": "error",
+          "note": "cmds: EOF while parsing a value at line 1 column 0: ",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 1.16,
+            "host_load": 2.73,
+            "host_load_per_cpu": 0.46,
+            "cpu_pressure_percent": 2.04,
+            "steal_percent": 1.58,
+            "unreliable": false
+          },
+          "headline": null
+        },
+        "vanilla": {
+          "status": "error",
+          "note": "cmds: EOF while parsing a value at line 1 column 0: ",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 1.11,
+            "host_load": 2.73,
+            "host_load_per_cpu": 0.46,
+            "cpu_pressure_percent": 1.7,
+            "steal_percent": 1.36,
+            "unreliable": false
+          },
+          "headline": null
+        },
+        "hybrid-paper": {
+          "max_players_under_50ms": 0,
+          "steps": [
+            {
+              "target": 100,
+              "players": 100,
+              "movement": "spread:1500",
+              "ramp_s": 7,
+              "ramp_mspt_max": 58.45,
+              "mspt": {
+                "mean": 113.1,
+                "p50": 110.49,
+                "p95": 159.82,
+                "p99": 192.48,
+                "max": 224.84
+              },
+              "rss_mib": 1055.84,
+              "rss_net_per_player_kib": 9826.6,
+              "cpu_percent": 249.9,
+              "net_tx_mbps": 0,
+              "in_kbps_per_bot": 19.14,
+              "join_ms_p95": 163.82,
+              "rtt_ms_p95": 1.21,
+              "chunks_per_s_per_bot": 2.82,
+              "near_missing_percent": 49.38,
+              "full_view_ms_p50": 396.39,
+              "full_view_ms_p95": 2046.52,
+              "chunk_ms_p50": 34944.66,
+              "chunk_ms_p95": 62347.02,
+              "teleports": 0,
+              "cpu_ms_per_chunk": 8.87,
+              "failed": 0,
+              "disconnected": 0
+            },
+            {
+              "target": 250,
+              "players": 250,
+              "movement": "spread:1500",
+              "ramp_s": 27.01,
+              "ramp_mspt_max": 322.17,
+              "mspt": {
+                "mean": 269.11,
+                "p50": 267.57,
+                "p95": 309.94,
+                "p99": 351.62,
+                "max": 352.59
+              },
+              "rss_mib": 1684.94,
+              "rss_net_per_player_kib": 6507.43,
+              "cpu_percent": 189.56,
+              "net_tx_mbps": 0,
+              "in_kbps_per_bot": 8.26,
+              "join_ms_p95": 874.18,
+              "rtt_ms_p95": 1.2,
+              "chunks_per_s_per_bot": 1.12,
+              "near_missing_percent": 23.76,
+              "full_view_ms_p50": 2059.15,
+              "full_view_ms_p95": 2499.47,
+              "chunk_ms_p50": 63708.82,
+              "chunk_ms_p95": 162742.84,
+              "teleports": 0,
+              "cpu_ms_per_chunk": 6.75,
+              "failed": 0,
+              "disconnected": 0
+            },
+            {
+              "target": 500,
+              "players": 500,
+              "movement": "spread:1500",
+              "ramp_s": 80.02,
+              "ramp_mspt_max": 597.94,
+              "mspt": {
+                "mean": 451.87,
+                "p50": 450.81,
+                "p95": 500.73,
+                "p99": 557.15,
+                "max": 574.8
+              },
+              "rss_mib": 2339.75,
+              "rss_net_per_player_kib": 4594.77,
+              "cpu_percent": 176.42,
+              "net_tx_mbps": 0,
+              "in_kbps_per_bot": 4.07,
+              "join_ms_p95": 1557.62,
+              "rtt_ms_p95": 1.1,
+              "chunks_per_s_per_bot": 0.44,
+              "near_missing_percent": 5.81,
+              "full_view_ms_p50": 3592.35,
+              "full_view_ms_p95": 11925.95,
+              "chunk_ms_p50": 187349.4,
+              "chunk_ms_p95": 320536.23,
+              "teleports": 0,
+              "cpu_ms_per_chunk": 8.06,
+              "failed": 0,
+              "disconnected": 0
+            }
+          ],
+          "status": "ok",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 365.76,
+            "host_load": 2.78,
+            "host_load_per_cpu": 0.46,
+            "cpu_pressure_percent": 4.92,
+            "steal_percent": 2.16,
+            "unreliable": false
+          },
+          "headline": 500.73
+        },
+        "hybrid": {
+          "max_players_under_50ms": 0,
+          "steps": [
+            {
+              "target": 100,
+              "players": 100,
+              "movement": "spread:1500",
+              "ramp_s": 7,
+              "ramp_mspt_max": 53.08,
+              "mspt": {
+                "mean": 104.22,
+                "p50": 101.99,
+                "p95": 153.12,
+                "p99": 182.54,
+                "max": 227.72
+              },
+              "rss_mib": 1033.23,
+              "rss_net_per_player_kib": 9596.76,
+              "cpu_percent": 249.49,
+              "net_tx_mbps": 0,
+              "in_kbps_per_bot": 19.19,
+              "join_ms_p95": 161.42,
+              "rtt_ms_p95": 1.38,
+              "chunks_per_s_per_bot": 2.66,
+              "near_missing_percent": 51.57,
+              "full_view_ms_p50": 387.18,
+              "full_view_ms_p95": 1665.28,
+              "chunk_ms_p50": 33923.48,
+              "chunk_ms_p95": 63355.42,
+              "teleports": 0,
+              "cpu_ms_per_chunk": 9.36,
+              "failed": 0,
+              "disconnected": 0
+            },
+            {
+              "target": 250,
+              "players": 250,
+              "movement": "spread:1500",
+              "ramp_s": 25.01,
+              "ramp_mspt_max": 291.85,
+              "mspt": {
+                "mean": 254.79,
+                "p50": 251.19,
+                "p95": 304.57,
+                "p99": 349.41,
+                "max": 360.29
+              },
+              "rss_mib": 1641.45,
+              "rss_net_per_player_kib": 6329.97,
+              "cpu_percent": 190.56,
+              "net_tx_mbps": 0,
+              "in_kbps_per_bot": 9.15,
+              "join_ms_p95": 787.72,
+              "rtt_ms_p95": 1.42,
+              "chunks_per_s_per_bot": 1.18,
+              "near_missing_percent": 25.4,
+              "full_view_ms_p50": 1886.93,
+              "full_view_ms_p95": 2300.22,
+              "chunk_ms_p50": 60744.13,
+              "chunk_ms_p95": 161645.8,
+              "teleports": 0,
+              "cpu_ms_per_chunk": 6.47,
+              "failed": 0,
+              "disconnected": 0
+            },
+            {
+              "target": 500,
+              "players": 500,
+              "movement": "spread:1500",
+              "ramp_s": 75.03,
+              "ramp_mspt_max": 590.86,
+              "mspt": {
+                "mean": 442.44,
+                "p50": 444.01,
+                "p95": 489.27,
+                "p99": 512.51,
+                "max": 588.33
+              },
+              "rss_mib": 2294.13,
+              "rss_net_per_player_kib": 4501.67,
+              "cpu_percent": 177.48,
+              "net_tx_mbps": 0,
+              "in_kbps_per_bot": 4.27,
+              "join_ms_p95": 1387.54,
+              "rtt_ms_p95": 1.31,
+              "chunks_per_s_per_bot": 0.43,
+              "near_missing_percent": 9.14,
+              "full_view_ms_p50": 3604.53,
+              "full_view_ms_p95": 9716.47,
+              "chunk_ms_p50": 129856.68,
+              "chunk_ms_p95": 308173.85,
+              "teleports": 0,
+              "cpu_ms_per_chunk": 8.24,
+              "failed": 0,
+              "disconnected": 0
+            }
+          ],
+          "status": "ok",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 361.05,
+            "host_load": 2.73,
+            "host_load_per_cpu": 0.46,
+            "cpu_pressure_percent": 5.26,
+            "steal_percent": 2.49,
+            "unreliable": false
+          },
+          "headline": 489.27
+        }
+      }
+    },
+    "join-storm": {
+      "title": "Join storm",
+      "what": "1 000 bots join at 20 per second; then 1 000 more connect at once (up to 256 logins at the same time).",
+      "headline": {
+        "label": "time until the 1 000 more are in",
+        "unit": "s",
+        "better": "lower"
+      },
+      "date": "20261127T205519Z",
+      "commit": "5b96e7b75b36",
+      "results": {
+        "paper": {
+          "max_players_under_50ms": 0,
+          "steps": [
+            {
+              "target": 1000,
+              "players": 187,
+              "movement": "random",
+              "ramp_s": 419.11,
+              "ramp_mspt_max": null,
+              "mspt": {
+                "mean": null,
+                "p50": null,
+                "p95": null,
+                "p99": null,
+                "max": null
+              },
+              "rss_mib": 0,
+              "rss_net_per_player_kib": 0,
+              "cpu_percent": null,
+              "net_tx_mbps": null,
+              "in_kbps_per_bot": 205.81,
+              "join_ms_p95": 4781.86,
+              "rtt_ms_p95": 33225.95,
+              "chunks_per_s_per_bot": 17.91,
+              "near_missing_percent": 0,
+              "full_view_ms_p50": 49635.28,
+              "full_view_ms_p95": 75486.6,
+              "chunk_ms_p50": 1799.13,
+              "chunk_ms_p95": 7701.17,
+              "teleports": 0,
+              "cpu_ms_per_chunk": null,
+              "failed": 0,
+              "disconnected": 827
+            }
+          ],
+          "status": "failed",
+          "note": "failed at 1000 players (187 online)",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 435.35,
+            "host_load": 9.47,
+            "host_load_per_cpu": 1.58,
+            "cpu_pressure_percent": 66.32,
+            "steal_percent": 1.66,
+            "unreliable": true
+          },
+          "headline": null
+        },
+        "vanilla": {
+          "max_players_under_50ms": 0,
+          "steps": [
+            {
+              "target": 1000,
+              "players": 349,
+              "movement": "random",
+              "ramp_s": 614.16,
+              "ramp_mspt_max": null,
+              "mspt": {
+                "mean": null,
+                "p50": null,
+                "p95": null,
+                "p99": null,
+                "max": null
+              },
+              "rss_mib": 0,
+              "rss_net_per_player_kib": 0,
+              "cpu_percent": null,
+              "net_tx_mbps": null,
+              "in_kbps_per_bot": 80.57,
+              "join_ms_p95": 14552,
+              "rtt_ms_p95": 25490.82,
+              "chunks_per_s_per_bot": 5.22,
+              "near_missing_percent": 0,
+              "full_view_ms_p50": 2215.65,
+              "full_view_ms_p95": 43635.01,
+              "chunk_ms_p50": 4254.92,
+              "chunk_ms_p95": 13839.39,
+              "teleports": 0,
+              "cpu_ms_per_chunk": null,
+              "failed": 8,
+              "disconnected": 643
+            }
+          ],
+          "status": "failed",
+          "note": "failed at 1000 players (349 online)",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 630.27,
+            "host_load": 12.22,
+            "host_load_per_cpu": 2.04,
+            "cpu_pressure_percent": 65.24,
+            "steal_percent": 1.66,
+            "unreliable": true
+          },
+          "headline": null
+        },
+        "hybrid-paper": {
+          "max_players_under_50ms": 0,
+          "steps": [
+            {
+              "target": 1000,
+              "players": 1000,
+              "movement": "random",
+              "ramp_s": 60.02,
+              "ramp_mspt_max": 71.45,
+              "mspt": {
+                "mean": 55.89,
+                "p50": 51.49,
+                "p95": 79.46,
+                "p99": 123.63,
+                "max": 125.86
+              },
+              "rss_mib": 456.9,
+              "rss_net_per_player_kib": 370.06,
+              "cpu_percent": 258.81,
+              "net_tx_mbps": 0,
+              "in_kbps_per_bot": 304.71,
+              "join_ms_p95": 352.52,
+              "rtt_ms_p95": 92.2,
+              "chunks_per_s_per_bot": 6.37,
+              "near_missing_percent": 0,
+              "full_view_ms_p50": 381.93,
+              "full_view_ms_p95": 705.62,
+              "chunk_ms_p50": 4167.26,
+              "chunk_ms_p95": 5978.92,
+              "teleports": 167,
+              "cpu_ms_per_chunk": 0.41,
+              "failed": 0,
+              "disconnected": 0
+            },
+            {
+              "target": 2000,
+              "players": 1804,
+              "movement": "random",
+              "ramp_s": 114.05,
+              "ramp_mspt_max": 144.78,
+              "mspt": {
+                "mean": 91.81,
+                "p50": 88.95,
+                "p95": 109.71,
+                "p99": 154.83,
+                "max": 186.18
+              },
+              "rss_mib": 686.02,
+              "rss_net_per_player_kib": 335.19,
+              "cpu_percent": 268.68,
+              "net_tx_mbps": 0,
+              "in_kbps_per_bot": 221.6,
+              "join_ms_p95": 1508.91,
+              "rtt_ms_p95": 511.88,
+              "chunks_per_s_per_bot": 2.06,
+              "near_missing_percent": 0,
+              "full_view_ms_p50": 1267.65,
+              "full_view_ms_p95": 2122.31,
+              "chunk_ms_p50": 17472.48,
+              "chunk_ms_p95": 41332.91,
+              "teleports": 98,
+              "cpu_ms_per_chunk": 0.72,
+              "failed": 196,
+              "disconnected": 0
+            }
+          ],
+          "status": "failed",
+          "note": "failed at 2000 players (1804 online)",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 205.61,
+            "host_load": 5.41,
+            "host_load_per_cpu": 0.9,
+            "cpu_pressure_percent": 3.84,
+            "steal_percent": 2.06,
+            "unreliable": false
+          },
+          "headline": null
+        },
+        "hybrid": {
+          "max_players_under_50ms": 0,
+          "steps": [
+            {
+              "target": 1000,
+              "players": 1000,
+              "movement": "random",
+              "ramp_s": 61.03,
+              "ramp_mspt_max": 76.32,
+              "mspt": {
+                "mean": 50.5,
+                "p50": 50,
+                "p95": 61.18,
+                "p99": 68.59,
+                "max": 73.12
+              },
+              "rss_mib": 473.27,
+              "rss_net_per_player_kib": 385.45,
+              "cpu_percent": 258.59,
+              "net_tx_mbps": 0,
+              "in_kbps_per_bot": 350.15,
+              "join_ms_p95": 336.34,
+              "rtt_ms_p95": 73.9,
+              "chunks_per_s_per_bot": 7.01,
+              "near_missing_percent": 0,
+              "full_view_ms_p50": 385.47,
+              "full_view_ms_p95": 713.03,
+              "chunk_ms_p50": 1889.56,
+              "chunk_ms_p95": 6575.99,
+              "teleports": 942,
+              "cpu_ms_per_chunk": 0.37,
+              "failed": 0,
+              "disconnected": 0
+            },
+            {
+              "target": 2000,
+              "players": 1730,
+              "movement": "random",
+              "ramp_s": 104.05,
+              "ramp_mspt_max": 146.74,
+              "mspt": {
+                "mean": 81.14,
+                "p50": 78.63,
+                "p95": 101.89,
+                "p99": 113.73,
+                "max": 114.01
+              },
+              "rss_mib": 673.73,
+              "rss_net_per_player_kib": 341.46,
+              "cpu_percent": 264.78,
+              "net_tx_mbps": 0,
+              "in_kbps_per_bot": 237.86,
+              "join_ms_p95": 1452.6,
+              "rtt_ms_p95": 352.58,
+              "chunks_per_s_per_bot": 1.97,
+              "near_missing_percent": 0,
+              "full_view_ms_p50": 1249.3,
+              "full_view_ms_p95": 2061.42,
+              "chunk_ms_p50": 20637.31,
+              "chunk_ms_p95": 81822.93,
+              "teleports": 499,
+              "cpu_ms_per_chunk": 0.78,
+              "failed": 270,
+              "disconnected": 0
+            }
+          ],
+          "status": "failed",
+          "note": "failed at 2000 players (1730 online)",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 198.56,
+            "host_load": 7.64,
+            "host_load_per_cpu": 1.27,
+            "cpu_pressure_percent": 3.81,
+            "steal_percent": 1.51,
+            "unreliable": true
+          },
+          "headline": null
+        }
+      }
+    },
+    "weak": {
+      "title": "Weak hardware: 1 core, 1 GiB",
+      "what": "The server in a cgroup with a CPU quota of one core and a memory limit of 1 GiB, like a small Pterodactyl server: idle RSS, then one player walks (sprint speed) and flies (10 blocks/s) straight through new terrain with the movement checks on. Rubber-banding: server teleports of the bot.",
+      "headline": {
+        "label": "MSPT max with one moving player",
+        "unit": "ms",
+        "better": "lower"
+      },
+      "date": "20261127T202129Z",
+      "commit": "5b96e7b75b36",
+      "results": {
+        "hybrid": {
+          "cpu_quota_percent": 100,
+          "memory_limit_mib": 1024,
+          "start_s": 5.681,
+          "idle_rss_mib": 89.47,
+          "idle_cpu_percent": 0.47,
+          "max_mspt": 12.82,
+          "teleports": 0,
+          "steps": [
+            {
+              "target": 1,
+              "players": 1,
+              "movement": "straight:sprint",
+              "ramp_s": 2,
+              "ramp_mspt_max": 15.56,
+              "mspt": {
+                "mean": 4.21,
+                "p50": 3.92,
+                "p95": 6.59,
+                "p99": 8.15,
+                "max": 12.82
+              },
+              "rss_mib": 160.47,
+              "rss_net_per_player_kib": 75661.28,
+              "cpu_percent": 20.66,
+              "net_tx_mbps": 0,
+              "in_kbps_per_bot": 70.05,
+              "join_ms_p95": 997.93,
+              "rtt_ms_p95": 2.79,
+              "chunks_per_s_per_bot": 10.58,
+              "near_missing_percent": 0,
+              "full_view_ms_p50": 6492.69,
+              "full_view_ms_p95": 6492.69,
+              "chunk_ms_p50": null,
+              "chunk_ms_p95": null,
+              "teleports": 0,
+              "cpu_ms_per_chunk": 19.53,
+              "failed": 0,
+              "disconnected": 0
+            },
+            {
+              "target": 1,
+              "players": 1,
+              "movement": "straight:10",
+              "ramp_s": 1,
+              "ramp_mspt_max": 10.95,
+              "mspt": {
+                "mean": 3.97,
+                "p50": 3.67,
+                "p95": 6.3,
+                "p99": 7.8,
+                "max": 10.26
+              },
+              "rss_mib": 174.5,
+              "rss_net_per_player_kib": 90028,
+              "cpu_percent": 21.11,
+              "net_tx_mbps": 0,
+              "in_kbps_per_bot": 86.87,
+              "join_ms_p95": null,
+              "rtt_ms_p95": 1.05,
+              "chunks_per_s_per_bot": 16.75,
+              "near_missing_percent": 0,
+              "full_view_ms_p50": null,
+              "full_view_ms_p95": null,
+              "chunk_ms_p50": null,
+              "chunk_ms_p95": null,
+              "teleports": 0,
+              "cpu_ms_per_chunk": 12.6,
+              "failed": 0,
+              "disconnected": 0
+            }
+          ],
+          "status": "ok",
+          "limits": {
+            "profile": "1c1g",
+            "cpus": 1,
+            "cpu_list": "0",
+            "cpu_quota_percent": 100,
+            "memory_max_mib": 1024,
+            "swap": false
+          },
+          "load": {
+            "seconds": 191.47,
+            "host_load": 1.41,
+            "host_load_per_cpu": 0.24,
+            "cpu_pressure_percent": 4.19,
+            "steal_percent": 0.48,
+            "unreliable": false
+          },
+          "headline": 12.82
+        }
+      }
+    },
+    "dense": {
+      "title": "Many players close together",
+      "what": "Bots walk randomly within 48 blocks of the spawn, 60 s per step (measured over the last 50 s), up to 5 000. A server that stops answering or drops the bots ends its ramp there.",
+      "headline": {
+        "label": "most players with MSPT p95 under 50 ms",
+        "unit": "players",
+        "better": "higher"
+      },
+      "date": "20261208T173557Z",
+      "commit": "4e9f5044b771",
+      "results": {
+        "paper": {
+          "max_players_under_50ms": 0,
+          "steps": [
+            {
+              "target": 100,
+              "players": 0,
+              "movement": "random",
+              "ramp_s": 51.02,
+              "ramp_mspt_max": 480.6,
+              "mspt": {
+                "mean": null,
+                "p50": null,
+                "p95": null,
+                "p99": null,
+                "max": null
+              },
+              "rss_mib": 0,
+              "rss_net_per_player_kib": null,
+              "cpu_percent": null,
+              "net_tx_mbps": 0,
+              "in_kbps_per_bot": null,
+              "join_ms_p95": 16092.41,
+              "rtt_ms_p95": null,
+              "chunks_per_s_per_bot": null,
+              "near_missing_percent": null,
+              "full_view_ms_p50": null,
+              "full_view_ms_p95": null,
+              "chunk_ms_p50": null,
+              "chunk_ms_p95": null,
+              "chunks_missed_percent": null,
+              "flight_blocks_per_s_per_bot": null,
+              "stalled_percent": null,
+              "teleports": 0,
+              "cpu_ms_per_chunk": null,
+              "failed": 81,
+              "disconnected": 19,
+              "peak_players": 0,
+              "server_stopped": true,
+              "bots_cpu_percent": 0.06,
+              "ramp_bots_cpu_percent": 0.42,
+              "bots_ended": null,
+              "bots_saturated": null,
+              "errors": {
+                "read: Connection reset by peer (os error 104)": 24,
+                "connect: Connection refused (os error 111)": 51,
+                "write: Connection reset by peer (os error 104)": 1,
+                "connection closed": 24
+              }
+            }
+          ],
+          "status": "failed",
+          "note": "failed at 100 players (0 online, then the server stopped)",
+          "limits": {
+            "profile": "1c1g",
+            "cpus": 1,
+            "cpu_list": "2",
+            "cpu_quota_percent": 100,
+            "memory_max_mib": 1024,
+            "swap": false
+          },
+          "load": {
+            "seconds": 159.91,
+            "host_load": 0.7,
+            "host_load_per_cpu": 0.06,
+            "cpu_pressure_percent": 29.4,
+            "steal_percent": 0,
+            "unreliable": false
+          },
+          "headline": null
+        },
+        "hybrid-paper": {
+          "max_players_under_50ms": 100,
+          "steps": [
+            {
+              "target": 100,
+              "players": 100,
+              "movement": "random",
+              "ramp_s": 6,
+              "ramp_mspt_max": 33.47,
+              "mspt": {
+                "mean": 8.47,
+                "p50": 8.09,
+                "p95": 10.94,
+                "p99": 12.95,
+                "max": 19.66
+              },
+              "rss_mib": 258.08,
+              "rss_net_per_player_kib": 1240.42,
+              "cpu_percent": 56.02,
+              "net_tx_mbps": 8.87,
+              "in_kbps_per_bot": 88.7,
+              "join_ms_p95": 15.11,
+              "rtt_ms_p95": 44.7,
+              "chunks_per_s_per_bot": 6.43,
+              "near_missing_percent": 0,
+              "full_view_ms_p50": 9529.15,
+              "full_view_ms_p95": 12433.18,
+              "chunk_ms_p50": 240.28,
+              "chunk_ms_p95": 2540.68,
+              "chunks_missed_percent": 50,
+              "flight_blocks_per_s_per_bot": 0,
+              "stalled_percent": null,
+              "teleports": 0,
+              "cpu_ms_per_chunk": 0.87,
+              "failed": 0,
+              "disconnected": 0,
+              "peak_players": 100,
+              "server_stopped": false,
+              "bots_cpu_percent": 14.73,
+              "ramp_bots_cpu_percent": 43.61,
+              "bots_ended": null,
+              "bots_saturated": null,
+              "errors": {}
+            },
+            {
+              "target": 500,
+              "players": 500,
+              "movement": "random",
+              "ramp_s": 22.01,
+              "ramp_mspt_max": 88.74,
+              "mspt": {
+                "mean": 48.21,
+                "p50": 48.21,
+                "p95": 51.66,
+                "p99": 53.39,
+                "max": 58.34
+              },
+              "rss_mib": 313.56,
+              "rss_net_per_player_kib": 361.71,
+              "cpu_percent": 99.84,
+              "net_tx_mbps": 129.33,
+              "in_kbps_per_bot": 258.66,
+              "join_ms_p95": 144.88,
+              "rtt_ms_p95": 53.32,
+              "chunks_per_s_per_bot": 6.31,
+              "near_missing_percent": 0,
+              "full_view_ms_p50": 329.69,
+              "full_view_ms_p95": 540.48,
+              "chunk_ms_p50": null,
+              "chunk_ms_p95": null,
+              "chunks_missed_percent": null,
+              "flight_blocks_per_s_per_bot": 0,
+              "stalled_percent": null,
+              "teleports": 0,
+              "cpu_ms_per_chunk": 0.32,
+              "failed": 0,
+              "disconnected": 0,
+              "peak_players": 500,
+              "server_stopped": false,
+              "bots_cpu_percent": 70.1,
+              "ramp_bots_cpu_percent": 77.43,
+              "bots_ended": null,
+              "bots_saturated": null,
+              "errors": {}
+            },
+            {
+              "target": 1000,
+              "players": 1000,
+              "movement": "random",
+              "ramp_s": 31.01,
+              "ramp_mspt_max": 428.56,
+              "mspt": {
+                "mean": 322.08,
+                "p50": 322.95,
+                "p95": 347.56,
+                "p99": 363.72,
+                "max": 364.72
+              },
+              "rss_mib": 568.25,
+              "rss_net_per_player_kib": 441.66,
+              "cpu_percent": 99.87,
+              "net_tx_mbps": 229.74,
+              "in_kbps_per_bot": 229.74,
+              "join_ms_p95": 2284.74,
+              "rtt_ms_p95": 248.73,
+              "chunks_per_s_per_bot": 6.05,
+              "near_missing_percent": 0,
+              "full_view_ms_p50": 1620.56,
+              "full_view_ms_p95": 4504.58,
+              "chunk_ms_p50": null,
+              "chunk_ms_p95": null,
+              "chunks_missed_percent": null,
+              "flight_blocks_per_s_per_bot": 0,
+              "stalled_percent": null,
+              "teleports": 0,
+              "cpu_ms_per_chunk": 0.17,
+              "failed": 0,
+              "disconnected": 0,
+              "peak_players": 1000,
+              "server_stopped": false,
+              "bots_cpu_percent": 99.69,
+              "ramp_bots_cpu_percent": 110.03,
+              "bots_ended": null,
+              "bots_saturated": null,
+              "errors": {}
+            },
+            {
+              "target": 2000,
+              "players": 2000,
+              "movement": "random",
+              "ramp_s": 314.2,
+              "ramp_mspt_max": 3067.37,
+              "mspt": {
+                "mean": 3353.88,
+                "p50": 3323.84,
+                "p95": 3606.83,
+                "p99": 3623.26,
+                "max": 3623.26
+              },
+              "rss_mib": 1046.32,
+              "rss_net_per_player_kib": 465.6,
+              "cpu_percent": 99.86,
+              "net_tx_mbps": 84.62,
+              "in_kbps_per_bot": 78.35,
+              "join_ms_p95": 19980.7,
+              "rtt_ms_p95": 328,
+              "chunks_per_s_per_bot": 2.95,
+              "near_missing_percent": 0,
+              "full_view_ms_p50": 15947.96,
+              "full_view_ms_p95": 39256.79,
+              "chunk_ms_p50": 354.41,
+              "chunk_ms_p95": 794.47,
+              "chunks_missed_percent": 2.38,
+              "flight_blocks_per_s_per_bot": 0,
+              "stalled_percent": null,
+              "teleports": 3504,
+              "cpu_ms_per_chunk": 0.31,
+              "failed": 0,
+              "disconnected": 2000,
+              "peak_players": 2000,
+              "server_stopped": false,
+              "bots_cpu_percent": 66.03,
+              "ramp_bots_cpu_percent": 117.96,
+              "bots_ended": null,
+              "bots_saturated": null,
+              "errors": {
+                "read: Connection reset by peer (os error 104)": 1518,
+                "write: Connection reset by peer (os error 104)": 482
+              }
+            },
+            {
+              "target": 5000,
+              "players": 0,
+              "movement": "random",
+              "ramp_s": 181.08,
+              "ramp_mspt_max": null,
+              "mspt": {
+                "mean": null,
+                "p50": null,
+                "p95": null,
+                "p99": null,
+                "max": null
+              },
+              "rss_mib": 0,
+              "rss_net_per_player_kib": null,
+              "cpu_percent": null,
+              "net_tx_mbps": 0,
+              "in_kbps_per_bot": null,
+              "join_ms_p95": null,
+              "rtt_ms_p95": null,
+              "chunks_per_s_per_bot": null,
+              "near_missing_percent": null,
+              "full_view_ms_p50": null,
+              "full_view_ms_p95": null,
+              "chunk_ms_p50": null,
+              "chunk_ms_p95": null,
+              "chunks_missed_percent": null,
+              "flight_blocks_per_s_per_bot": null,
+              "stalled_percent": null,
+              "teleports": 0,
+              "cpu_ms_per_chunk": null,
+              "failed": 3000,
+              "disconnected": 2000,
+              "peak_players": 0,
+              "server_stopped": true,
+              "bots_cpu_percent": 0.04,
+              "ramp_bots_cpu_percent": 0.58,
+              "bots_ended": null,
+              "bots_saturated": null,
+              "errors": {
+                "connect: Connection refused (os error 111)": 3000
+              }
+            }
+          ],
+          "status": "failed",
+          "note": "failed at 5000 players (0 online, then the server stopped)",
+          "limits": {
+            "profile": "1c1g",
+            "cpus": 1,
+            "cpu_list": "2",
+            "cpu_quota_percent": 100,
+            "memory_max_mib": 1024,
+            "swap": false
+          },
+          "load": {
+            "seconds": 863.4,
+            "host_load": 0.98,
+            "host_load_per_cpu": 0.08,
+            "cpu_pressure_percent": 28.36,
+            "steal_percent": 0,
+            "unreliable": false
+          },
+          "headline": 100
+        },
+        "hybrid": {
+          "max_players_under_50ms": 100,
+          "steps": [
+            {
+              "target": 100,
+              "players": 100,
+              "movement": "random",
+              "ramp_s": 6,
+              "ramp_mspt_max": 20.58,
+              "mspt": {
+                "mean": 8.81,
+                "p50": 8.61,
+                "p95": 10.17,
+                "p99": 11.94,
+                "max": 13.44
+              },
+              "rss_mib": 256.21,
+              "rss_net_per_player_kib": 1167.31,
+              "cpu_percent": 50.46,
+              "net_tx_mbps": 8.81,
+              "in_kbps_per_bot": 88.14,
+              "join_ms_p95": 639.5,
+              "rtt_ms_p95": 29.23,
+              "chunks_per_s_per_bot": 5.8,
+              "near_missing_percent": 0,
+              "full_view_ms_p50": 10949.97,
+              "full_view_ms_p95": 13940.81,
+              "chunk_ms_p50": 85.85,
+              "chunk_ms_p95": 123.66,
+              "chunks_missed_percent": 0,
+              "flight_blocks_per_s_per_bot": 0,
+              "stalled_percent": null,
+              "teleports": 0,
+              "cpu_ms_per_chunk": 0.87,
+              "failed": 0,
+              "disconnected": 0,
+              "peak_players": 100,
+              "server_stopped": false,
+              "bots_cpu_percent": 14.2,
+              "ramp_bots_cpu_percent": 22.8,
+              "bots_ended": null,
+              "bots_saturated": null,
+              "errors": {}
+            },
+            {
+              "target": 500,
+              "players": 500,
+              "movement": "random",
+              "ramp_s": 22.01,
+              "ramp_mspt_max": 72.83,
+              "mspt": {
+                "mean": 50.2,
+                "p50": 49.77,
+                "p95": 54.46,
+                "p99": 56.63,
+                "max": 62.15
+              },
+              "rss_mib": 313.5,
+              "rss_net_per_player_kib": 350.79,
+              "cpu_percent": 99.69,
+              "net_tx_mbps": 147.13,
+              "in_kbps_per_bot": 294.25,
+              "join_ms_p95": 232.28,
+              "rtt_ms_p95": 59.81,
+              "chunks_per_s_per_bot": 6.11,
+              "near_missing_percent": 0,
+              "full_view_ms_p50": 326.39,
+              "full_view_ms_p95": 676.59,
+              "chunk_ms_p50": null,
+              "chunk_ms_p95": null,
+              "chunks_missed_percent": null,
+              "flight_blocks_per_s_per_bot": 0,
+              "stalled_percent": null,
+              "teleports": 0,
+              "cpu_ms_per_chunk": 0.33,
+              "failed": 0,
+              "disconnected": 0,
+              "peak_players": 500,
+              "server_stopped": false,
+              "bots_cpu_percent": 75.59,
+              "ramp_bots_cpu_percent": 77.86,
+              "bots_ended": null,
+              "bots_saturated": null,
+              "errors": {}
+            },
+            {
+              "target": 1000,
+              "players": 1000,
+              "movement": "random",
+              "ramp_s": 32.01,
+              "ramp_mspt_max": 394.06,
+              "mspt": {
+                "mean": 344.78,
+                "p50": 344.75,
+                "p95": 355.59,
+                "p99": 394.12,
+                "max": 411.77
+              },
+              "rss_mib": 549.78,
+              "rss_net_per_player_kib": 417.35,
+              "cpu_percent": 99.85,
+              "net_tx_mbps": 234.1,
+              "in_kbps_per_bot": 234.1,
+              "join_ms_p95": 2531.29,
+              "rtt_ms_p95": 253.74,
+              "chunks_per_s_per_bot": 6.08,
+              "near_missing_percent": 0,
+              "full_view_ms_p50": 1856.53,
+              "full_view_ms_p95": 4738.11,
+              "chunk_ms_p50": null,
+              "chunk_ms_p95": null,
+              "chunks_missed_percent": null,
+              "flight_blocks_per_s_per_bot": 0,
+              "stalled_percent": null,
+              "teleports": 0,
+              "cpu_ms_per_chunk": 0.16,
+              "failed": 0,
+              "disconnected": 0,
+              "peak_players": 1000,
+              "server_stopped": false,
+              "bots_cpu_percent": 103.98,
+              "ramp_bots_cpu_percent": 111.46,
+              "bots_ended": null,
+              "bots_saturated": null,
+              "errors": {}
+            },
+            {
+              "target": 2000,
+              "players": 2000,
+              "movement": "random",
+              "ramp_s": 330.21,
+              "ramp_mspt_max": 3252.69,
+              "mspt": {
+                "mean": 3392.34,
+                "p50": 3387.99,
+                "p95": 3455.19,
+                "p99": 3491.31,
+                "max": 3491.31
+              },
+              "rss_mib": 992.39,
+              "rss_net_per_player_kib": 435.29,
+              "cpu_percent": 99.9,
+              "net_tx_mbps": 164.76,
+              "in_kbps_per_bot": 82.38,
+              "join_ms_p95": 20678.78,
+              "rtt_ms_p95": 365.64,
+              "chunks_per_s_per_bot": 3.1,
+              "near_missing_percent": 0,
+              "full_view_ms_p50": 17357.4,
+              "full_view_ms_p95": 43609.22,
+              "chunk_ms_p50": 412.28,
+              "chunk_ms_p95": 942.71,
+              "chunks_missed_percent": 34.23,
+              "flight_blocks_per_s_per_bot": 0,
+              "stalled_percent": null,
+              "teleports": 6207,
+              "cpu_ms_per_chunk": 0.16,
+              "failed": 0,
+              "disconnected": 0,
+              "peak_players": 2000,
+              "server_stopped": false,
+              "bots_cpu_percent": 123.49,
+              "ramp_bots_cpu_percent": 118.41,
+              "bots_ended": null,
+              "bots_saturated": null,
+              "errors": {}
+            },
+            {
+              "target": 5000,
+              "players": 0,
+              "movement": "random",
+              "ramp_s": 213.1,
+              "ramp_mspt_max": 3802.59,
+              "mspt": {
+                "mean": null,
+                "p50": null,
+                "p95": null,
+                "p99": null,
+                "max": null
+              },
+              "rss_mib": 0,
+              "rss_net_per_player_kib": null,
+              "cpu_percent": null,
+              "net_tx_mbps": 0,
+              "in_kbps_per_bot": null,
+              "join_ms_p95": 25352.04,
+              "rtt_ms_p95": null,
+              "chunks_per_s_per_bot": null,
+              "near_missing_percent": null,
+              "full_view_ms_p50": 28491.21,
+              "full_view_ms_p95": 35223.18,
+              "chunk_ms_p50": null,
+              "chunk_ms_p95": null,
+              "chunks_missed_percent": null,
+              "flight_blocks_per_s_per_bot": null,
+              "stalled_percent": null,
+              "teleports": 0,
+              "cpu_ms_per_chunk": null,
+              "failed": 2955,
+              "disconnected": 2045,
+              "peak_players": 2045,
+              "server_stopped": true,
+              "bots_cpu_percent": 0.04,
+              "ramp_bots_cpu_percent": 22.4,
+              "bots_ended": null,
+              "bots_saturated": null,
+              "errors": {
+                "write: Connection reset by peer (os error 104)": 575,
+                "read: Connection reset by peer (os error 104)": 1472,
+                "connection closed": 32,
+                "connect: Connection refused (os error 111)": 2921
+              }
+            }
+          ],
+          "status": "failed",
+          "note": "failed at 5000 players (2045 online, then the server stopped)",
+          "limits": {
+            "profile": "1c1g",
+            "cpus": 1,
+            "cpu_list": "2",
+            "cpu_quota_percent": 100,
+            "memory_max_mib": 1024,
+            "swap": false
+          },
+          "load": {
+            "seconds": 912.9,
+            "host_load": 0.96,
+            "host_load_per_cpu": 0.08,
+            "cpu_pressure_percent": 30.17,
+            "steal_percent": 0,
+            "unreliable": false
+          },
+          "headline": 100
+        },
+        "vanilla": {
+          "max_players_under_50ms": 0,
+          "steps": [
+            {
+              "target": 100,
+              "players": 50,
+              "movement": "random",
+              "ramp_s": 70.01,
+              "ramp_mspt_max": 958.9,
+              "mspt": {
+                "mean": null,
+                "p50": null,
+                "p95": null,
+                "p99": null,
+                "max": null
+              },
+              "rss_mib": 1033.5,
+              "rss_net_per_player_kib": 7539.44,
+              "cpu_percent": 85.74,
+              "net_tx_mbps": 0,
+              "in_kbps_per_bot": 0.43,
+              "join_ms_p95": 32586.78,
+              "rtt_ms_p95": 804.49,
+              "chunks_per_s_per_bot": 0,
+              "near_missing_percent": null,
+              "full_view_ms_p50": null,
+              "full_view_ms_p95": null,
+              "chunk_ms_p50": null,
+              "chunk_ms_p95": null,
+              "chunks_missed_percent": null,
+              "flight_blocks_per_s_per_bot": 0,
+              "stalled_percent": null,
+              "teleports": 0,
+              "cpu_ms_per_chunk": null,
+              "failed": 0,
+              "disconnected": 100,
+              "peak_players": 100,
+              "server_stopped": false,
+              "bots_cpu_percent": 0.06,
+              "ramp_bots_cpu_percent": 31.16,
+              "bots_ended": null,
+              "bots_saturated": null,
+              "errors": {
+                "connection closed": 100
+              }
+            }
+          ],
+          "status": "failed",
+          "note": "failed at 100 players (100 online)",
+          "limits": {
+            "profile": "1c1g",
+            "cpus": 1,
+            "cpu_list": "2",
+            "cpu_quota_percent": 100,
+            "memory_max_mib": 1024,
+            "swap": false
+          },
+          "load": {
+            "seconds": 172.46,
+            "host_load": 1.23,
+            "host_load_per_cpu": 0.1,
+            "cpu_pressure_percent": 49.24,
+            "steal_percent": 0,
+            "unreliable": false
+          },
+          "headline": null
+        }
+      }
+    },
+    "farm": {
+      "title": "Animal farm: 4 000 animals in a pen",
+      "what": "4 000 cows, sheep, pigs and chickens (1 000 each) 1.5 blocks apart in a walled 96 × 96 grass pen under the observer (mob AI, collisions, breeding age, eggs, tracking for one player).",
+      "headline": {
+        "label": "mean MSPT",
+        "unit": "ms",
+        "better": "lower"
+      },
+      "date": "20261208T165221Z",
+      "commit": "4e9f5044b771",
+      "results": {
+        "paper": {
+          "status": "error",
+          "note": "ssh: Broken pipe (os error 32)",
+          "limits": {
+            "profile": "1c1g",
+            "cpus": 1,
+            "cpu_list": "2",
+            "cpu_quota_percent": 100,
+            "memory_max_mib": 1024,
+            "swap": false
+          },
+          "load": {
+            "seconds": 77.87,
+            "host_load": 1.38,
+            "host_load_per_cpu": 0.12,
+            "cpu_pressure_percent": 69.52,
+            "steal_percent": 0,
+            "unreliable": false
+          },
+          "headline": null
+        },
+        "hybrid-paper": {
+          "commands": 4005,
+          "mspt": {
+            "source": "tick log",
+            "ticks": 1200,
+            "mean": 18.46,
+            "p50": 18.52,
+            "p95": 19.08,
+            "p99": 21.38,
+            "max": 32.01
+          },
+          "rss_mib": 192.55,
+          "cpu_percent": 37.61,
+          "observer_online": 1,
+          "status": "ok",
+          "profile": "paper",
+          "limits": {
+            "profile": "1c1g",
+            "cpus": 1,
+            "cpu_list": "2",
+            "cpu_quota_percent": 100,
+            "memory_max_mib": 1024,
+            "swap": false
+          },
+          "load": {
+            "seconds": 396.73,
+            "host_load": 1,
+            "host_load_per_cpu": 0.08,
+            "cpu_pressure_percent": 5.1,
+            "steal_percent": 0,
+            "unreliable": false
+          },
+          "headline": 18.46
+        },
+        "hybrid": {
+          "commands": 4005,
+          "mspt": {
+            "source": "tick log",
+            "ticks": 1200,
+            "mean": 29.31,
+            "p50": 29.38,
+            "p95": 30.1,
+            "p99": 30.47,
+            "max": 38.53
+          },
+          "rss_mib": 188.52,
+          "cpu_percent": 59,
+          "observer_online": 1,
+          "status": "ok",
+          "profile": "vanilla",
+          "limits": {
+            "profile": "1c1g",
+            "cpus": 1,
+            "cpu_list": "2",
+            "cpu_quota_percent": 100,
+            "memory_max_mib": 1024,
+            "swap": false
+          },
+          "load": {
+            "seconds": 397.77,
+            "host_load": 1.12,
+            "host_load_per_cpu": 0.09,
+            "cpu_pressure_percent": 4.76,
+            "steal_percent": 0,
+            "unreliable": false
+          },
+          "headline": 29.31
+        },
+        "vanilla": {
+          "commands": 4005,
+          "mspt": {
+            "source": "/tick query, mean of 100-tick windows",
+            "windows": 11,
+            "mean": 102.36,
+            "p50": 99.47,
+            "p95": 127.43,
+            "p99": 162.15,
+            "max": 205.7
+          },
+          "rss_mib": 985.07,
+          "cpu_percent": 99.97,
+          "observer_online": 1,
+          "status": "ok",
+          "limits": {
+            "profile": "1c1g",
+            "cpus": 1,
+            "cpu_list": "2",
+            "cpu_quota_percent": 100,
+            "memory_max_mib": 1024,
+            "swap": false
+          },
+          "load": {
+            "seconds": 343.3,
+            "host_load": 1.13,
+            "host_load_per_cpu": 0.09,
+            "cpu_pressure_percent": 41.41,
+            "steal_percent": 0,
+            "unreliable": false
+          },
+          "headline": 102.36
+        }
+      }
+    },
+    "mobs-far": {
+      "title": "Mobs without players nearby: 4 000 animals in force-loaded chunks",
+      "what": "The animal farm in force-loaded chunks, with the only player 2 000 blocks away (mob ticks nobody watches: despawn checks, AI, collisions, no tracking).",
+      "headline": {
+        "label": "mean MSPT",
+        "unit": "ms",
+        "better": "lower"
+      },
+      "date": "20261127T182106Z",
+      "commit": "5b96e7b75b36",
+      "results": {
+        "paper": {
+          "status": "error",
+          "note": "cmds: EOF while parsing a value at line 1 column 0: ",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 3.27,
+            "host_load": 0.72,
+            "host_load_per_cpu": 0.12,
+            "cpu_pressure_percent": 32.33,
+            "steal_percent": 0.82,
+            "unreliable": false
+          },
+          "headline": null
+        },
+        "vanilla": {
+          "status": "error",
+          "note": "cmds: EOF while parsing a value at line 1 column 0: ",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 3.23,
+            "host_load": 1,
+            "host_load_per_cpu": 0.17,
+            "cpu_pressure_percent": 36.15,
+            "steal_percent": 0.93,
+            "unreliable": false
+          },
+          "headline": null
+        },
+        "hybrid": {
+          "commands": 4007,
+          "mspt": {
+            "source": "tick log",
+            "ticks": 1200,
+            "mean": 36.41,
+            "p50": 35.83,
+            "p95": 43.06,
+            "p99": 47.53,
+            "max": 67.87
+          },
+          "rss_mib": 227.88,
+          "cpu_percent": 75.11,
+          "observer_online": 1,
+          "status": "ok",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 99.55,
+            "host_load": 0.75,
+            "host_load_per_cpu": 0.12,
+            "cpu_pressure_percent": 0.63,
+            "steal_percent": 0.77,
+            "unreliable": false
+          },
+          "headline": 36.41
+        }
+      }
+    },
+    "monsters": {
+      "title": "Monsters: 2 000 hostile mobs hunting villagers",
+      "what": "Difficulty normal: about 2 000 persistent zombies, skeletons, creepers, spiders and slimes in a dark, closed 96 × 96 stone hall with 36 villagers in glass cells the zombies try to reach (targeting, path finding, collisions, despawn checks).",
+      "headline": {
+        "label": "mean MSPT",
+        "unit": "ms",
+        "better": "lower"
+      },
+      "date": "20261127T181527Z",
+      "commit": "5b96e7b75b36",
+      "results": {
+        "paper": {
+          "status": "error",
+          "note": "cmds: EOF while parsing a value at line 1 column 0: ",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 3.24,
+            "host_load": 1.09,
+            "host_load_per_cpu": 0.18,
+            "cpu_pressure_percent": 41.8,
+            "steal_percent": 0.98,
+            "unreliable": false
+          },
+          "headline": null
+        },
+        "vanilla": {
+          "status": "error",
+          "note": "cmds: EOF while parsing a value at line 1 column 0: ",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 3.28,
+            "host_load": 1.09,
+            "host_load_per_cpu": 0.18,
+            "cpu_pressure_percent": 47.02,
+            "steal_percent": 1.32,
+            "unreliable": false
+          },
+          "headline": null
+        },
+        "hybrid": {
+          "commands": 2195,
+          "mspt": {
+            "source": "tick log",
+            "ticks": 1120,
+            "mean": 53.39,
+            "p50": 51.22,
+            "p95": 78.58,
+            "p99": 89.29,
+            "max": 117.79
+          },
+          "rss_mib": 195.84,
+          "cpu_percent": 100.78,
+          "observer_online": 1,
+          "status": "ok",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 99.65,
+            "host_load": 1.02,
+            "host_load_per_cpu": 0.17,
+            "cpu_pressure_percent": 0.4,
+            "steal_percent": 0.8,
+            "unreliable": false
+          },
+          "headline": 53.39
+        }
+      }
+    },
+    "villagers": {
+      "title": "Village: 400 villagers with beds and job sites",
+      "what": "400 villagers on a walled 96 × 96 platform, each with a bed and a job site block next to it, and a bell in the middle (brains, sensors, points of interest, gossip, path finding).",
+      "headline": {
+        "label": "mean MSPT",
+        "unit": "ms",
+        "better": "lower"
+      },
+      "date": "20261127T181852Z",
+      "commit": "5b96e7b75b36",
+      "results": {
+        "paper": {
+          "status": "error",
+          "note": "cmds: EOF while parsing a value at line 1 column 0: ",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 3.23,
+            "host_load": 0.65,
+            "host_load_per_cpu": 0.11,
+            "cpu_pressure_percent": 31.61,
+            "steal_percent": 1.39,
+            "unreliable": false
+          },
+          "headline": null
+        },
+        "vanilla": {
+          "status": "error",
+          "note": "cmds: EOF while parsing a value at line 1 column 0: ",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 3.22,
+            "host_load": 0.74,
+            "host_load_per_cpu": 0.12,
+            "cpu_pressure_percent": 41.04,
+            "steal_percent": 1.19,
+            "unreliable": false
+          },
+          "headline": null
+        },
+        "hybrid": {
+          "commands": 1606,
+          "mspt": {
+            "source": "tick log",
+            "ticks": 1200,
+            "mean": 14.53,
+            "p50": 14.15,
+            "p95": 17.58,
+            "p99": 26.26,
+            "max": 60.41
+          },
+          "rss_mib": 196.68,
+          "cpu_percent": 29.97,
+          "observer_online": 1,
+          "status": "ok",
+          "limits": {
+            "profile": "4c8g",
+            "cpus": 4,
+            "cpu_list": "0,1,2,3",
+            "cpu_quota_percent": 400,
+            "memory_max_mib": 8192,
+            "swap": false
+          },
+          "load": {
+            "seconds": 99.39,
+            "host_load": 0.61,
+            "host_load_per_cpu": 0.1,
+            "cpu_pressure_percent": 0.52,
+            "steal_percent": 1.15,
+            "unreliable": false
+          },
+          "headline": 14.53
+        }
+      }
+    }
+  }
+}

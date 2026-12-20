@@ -156,7 +156,9 @@ pub fn on_start() -> Start {
 /// What the update before this process did (the previous program started this one with a
 /// note), to log once the logger runs.
 #[cfg(unix)]
-pub fn take_note(inheritance: &hybrid_platform::process::inherit::Inheritance) -> Option<String> {
+pub fn take_note(
+    inheritance: &hybrid_platform::process::inherit::Inheritance,
+) -> Option<String> {
     inheritance.take_var(NOTE)
 }
 

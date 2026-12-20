@@ -164,7 +164,7 @@ fn spawn(level: &mut Level, s: &mut TraderSpawner, input: &TraderInput<'_>) -> b
         return false;
     }
     let biome = input.table.and_then(|t| t.biome(level.biome(pos)));
-    if biome.is_some_and(|b| b.is("minecraft:without_wandering_trader_spawns")) {
+    if biome.is_some_and(|b| b.is(hybrid_data::tags::biome::WITHOUT_WANDERING_TRADER_SPAWNS)) {
         return false;
     }
     let mut trader = MobData::new(

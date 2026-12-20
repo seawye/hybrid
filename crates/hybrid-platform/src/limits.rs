@@ -23,15 +23,26 @@ pub struct ProcessStats {
     pub cpu_seconds: Option<f64>,
 }
 
+/// The memory a process holds as its memory limit counts it, in bytes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HeldMemory {
+    /// Its own memory (anonymous and shared), besides the file pages the system can drop.
+    pub own: u64,
+    /// The mapped file pages the limit counts: the program's code where the process read it
+    /// into its own cgroup (when nothing else had it in memory). Dropping those in use makes it
+    /// read them again at once.
+    pub mapped: u64,
+}
+
 /// The limits and measurements of a backend. `None` (or a neutral value) where the target
 /// does not know.
 pub trait Limits {
     /// The memory limit the system sets the process in bytes, and where it comes from (a
     /// cgroup, a job object).
     fn memory_limit() -> Option<(u64, &'static str)>;
-    /// The memory the process holds as its memory limit counts it, in bytes: with a cgroup
-    /// limit what the cgroup holds besides droppable file pages. `None` without such a limit.
-    fn limited_memory() -> Option<u64>;
+    /// The memory the process holds as its memory limit counts it: with a cgroup limit what
+    /// the cgroup holds besides droppable file pages. `None` without such a limit.
+    fn limited_memory() -> Option<HeldMemory>;
     /// The smallest CPU quota in cores the system sets the process.
     fn cpu_quota() -> Option<f64>;
     /// The number of CPUs the process may run on (its affinity, the cpuset of its cgroup).
@@ -57,6 +68,10 @@ pub trait Limits {
     /// Asks the system to drop the read-only file pages of the program and its libraries from
     /// memory; they are read from the files again on the next access.
     fn page_out_program();
+    /// Keeps each read of the program's code from its file small: a page fault in it reads at
+    /// most a few pages ahead instead of the device's whole read-ahead (up to megabytes), so a
+    /// small memory limit holds the code the program runs instead of what lies around it.
+    fn small_program_reads();
     /// Whether the system backs all anonymous memory with transparent huge pages.
     fn huge_pages_always() -> bool;
     /// Turns transparent huge pages off (`true`) or back on for the whole process.
@@ -69,7 +84,7 @@ pub fn memory_limit() -> Option<(u64, &'static str)> {
 }
 
 /// See [`Limits::limited_memory`].
-pub fn limited_memory() -> Option<u64> {
+pub fn limited_memory() -> Option<HeldMemory> {
     <Current as Limits>::limited_memory()
 }
 
@@ -126,6 +141,11 @@ pub fn raise_open_files() -> Option<u64> {
 /// See [`Limits::page_out_program`].
 pub fn page_out_program() {
     <Current as Limits>::page_out_program();
+}
+
+/// See [`Limits::small_program_reads`].
+pub fn small_program_reads() {
+    <Current as Limits>::small_program_reads();
 }
 
 /// See [`Limits::huge_pages_always`].

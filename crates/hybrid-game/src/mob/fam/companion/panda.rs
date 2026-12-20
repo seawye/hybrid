@@ -9,6 +9,7 @@
 
 use hybrid_base::random::{LegacyRandom, RandomSource};
 use hybrid_base::{BlockPos, Vec3};
+use hybrid_data::names;
 use hybrid_nbt::Compound;
 use hybrid_world::entity::EntityId;
 
@@ -266,9 +267,9 @@ pub fn finalize_spawn(m: &mut MobData, ctx: &mut SpawnContext<'_>) {
 /// `getAmbientSound`.
 pub fn ambient_sound(m: &MobData) -> Option<&'static str> {
     Some(match kind_gene(m) {
-        gene::AGGRESSIVE => "minecraft:entity.panda.aggressive_ambient",
-        gene::WORRIED => "minecraft:entity.panda.worried_ambient",
-        _ => "minecraft:entity.panda.ambient",
+        gene::AGGRESSIVE => names::sound_event::ENTITY_PANDA_AGGRESSIVE_AMBIENT,
+        gene::WORRIED => names::sound_event::ENTITY_PANDA_WORRIED_AMBIENT,
+        _ => names::sound_event::ENTITY_PANDA_AMBIENT,
     })
 }
 
@@ -299,7 +300,7 @@ pub fn after_tick(t: &mut Tick<'_, '_>) {
             crate::mob::kinds::look_at_entity(t, o, 90.0, 90.0);
         }
         if unhappy == 29 || unhappy == 14 {
-            crate::mob::kinds::play_sound(t, "minecraft:entity.panda.cant_breed", 1.0, 1.0);
+            crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_PANDA_CANT_BREED, 1.0, 1.0);
         }
         st_mut(t.mob()).unhappy -= 1;
         t.core_mut().mark_data_dirty();
@@ -312,7 +313,7 @@ pub fn after_tick(t: &mut Tick<'_, '_>) {
             st_mut(t.mob()).sneeze = 0;
             after_sneeze(t);
         } else if c == 1 {
-            crate::mob::kinds::play_sound(t, "minecraft:entity.panda.pre_sneeze", 1.0, 1.0);
+            crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_PANDA_PRE_SNEEZE, 1.0, 1.0);
         }
         t.core_mut().mark_data_dirty();
     }
@@ -326,7 +327,7 @@ pub fn after_tick(t: &mut Tick<'_, '_>) {
 
 /// `afterSneeze`: the sneeze sound, nearby adults jump, maybe a slime ball.
 fn after_sneeze(t: &mut Tick<'_, '_>) {
-    crate::mob::kinds::play_sound(t, "minecraft:entity.panda.sneeze", 1.0, 1.0);
+    crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_PANDA_SNEEZE, 1.0, 1.0);
     let area = t.aabb().inflate(10.0, 10.0, 10.0);
     let mut ids = std::mem::take(&mut t.cx.ids);
     ids.clear();
@@ -351,7 +352,8 @@ fn after_sneeze(t: &mut Tick<'_, '_>) {
     t.cx.ids = ids;
     // `dropFromGiftLootTable(gameplay/panda_sneeze)`: rolled with the table's random sequence.
     if t.env.rules.bool(Rule::MOB_DROPS) {
-        for stack in crate::mob::fam::brainy::gift_loot(t, "minecraft:gameplay/panda_sneeze") {
+        for stack in crate::mob::fam::brainy::gift_loot(t, names::loot_table::GAMEPLAY_PANDA_SNEEZE)
+        {
             crate::mob::equipment::spawn_at_location(t, stack, 0.0);
         }
     }
@@ -416,7 +418,7 @@ fn handle_eating(t: &mut Tick<'_, '_>) {
             let v = 0.5 + 0.5 * r.next_int_bounded(2) as f32;
             (v, (r.next_float() - r.next_float()) * 0.2 + 1.0)
         };
-        crate::mob::kinds::play_sound(t, "minecraft:entity.panda.eat", v, p);
+        crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_PANDA_EAT, v, p);
     }
     if counter > 80 && t.mob().random.next_int_bounded(20) == 1 {
         let held = t.mob_ref().equipment.get(EquipmentSlot::MainHand).clone();
@@ -453,7 +455,7 @@ pub fn do_hurt_target(t: &mut Tick<'_, '_>, target: EntityId) -> Option<bool> {
         st_mut(t.mob()).did_bite = true;
     }
     let r = crate::mob::combat::base_mob_attack(t.level.game_data(), t, target);
-    crate::mob::kinds::play_sound(t, "minecraft:entity.panda.bite", 1.0, 1.0);
+    crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_PANDA_BITE, 1.0, 1.0);
     Some(r)
 }
 
@@ -533,7 +535,7 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
         return Interaction::Success;
     }
     if !crate::mob::fam::is_food(ix.level.game_data(), Kind::Panda, ix.stack.item) {
-        let dandelion = super::item_name(ix.stack) == "minecraft:golden_dandelion";
+        let dandelion = super::item_name(ix.stack) == names::item::GOLDEN_DANDELION;
         return if m.baby && dandelion {
             super::animal_interact(ix)
         } else {
@@ -626,7 +628,11 @@ pub fn load(m: &mut MobData, tag: &Compound) {
 }
 
 /// `canPickUpAndEat`: food from the ground (`#panda_eats_from_ground`).
-fn eats_from_ground(data: Option<&hybrid_gamedata::GameData>, _m: &MobData, s: &ItemStack) -> bool {
+fn eats_from_ground(
+    data: Option<&hybrid_gamedata::GameData>,
+    _m: &MobData,
+    s: &ItemStack,
+) -> bool {
     in_tag(data, s, hybrid_data::tags::item::PANDA_EATS_FROM_GROUND)
 }
 
@@ -673,7 +679,7 @@ fn bamboo_nearby(t: &Tick<'_, '_>) -> bool {
                 let mut z = if x < r && x > -r { r } else { 0 };
                 while z <= r {
                     let pos = BlockPos::new(p.x + x, p.y + y, p.z + z);
-                    if t.level.block(pos).block().name() == "minecraft:bamboo" {
+                    if t.level.block(pos).block().name() == names::block::BAMBOO {
                         return true;
                     }
                     z = if z > 0 { -z } else { 1 - z };

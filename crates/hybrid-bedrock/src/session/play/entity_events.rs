@@ -237,7 +237,7 @@ impl Session {
                 // The poof of a dying or converting mob.
                 if let (Some(pos), Some(name)) = (
                     self.entity_pos(e.entity_id),
-                    crate::data::particle_name("minecraft:poof"),
+                    crate::data::particle_name("minecraft:poof", self.version),
                 ) {
                     let dimension = self.dimension();
                     let at = f3([pos[0], pos[1] + 0.5, pos[2]]);

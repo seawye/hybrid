@@ -27,6 +27,10 @@ pub struct Movement {
     pub(crate) changing_dimension: bool,
     pub(crate) client_loaded_timeout: i32,
     pub(crate) waiting_for_respawn: bool,
+    /// The ticks plugins still wait for the client to load its world: Paper's
+    /// `clientLoadedTimeoutTimer`, which also restarts when the player changes dimension
+    /// (Vanilla's `client_loaded_timeout` does not, so `hasClientLoaded` stays as in Vanilla).
+    pub(crate) load_event_timeout: i32,
     /// The client loaded its world (`false`) or the wait for it ended (`true`) since the
     /// plugins heard of it last (Paper's `PlayerClientLoadedWorldEvent`).
     pub(crate) loaded_event: Option<bool>,
@@ -37,6 +41,9 @@ pub struct Movement {
     /// `lastKnownClientMovement`: the last move of this client tick, zero after a client tick
     /// without one (`getKnownMovement`).
     pub known_movement: Vec3,
+    /// `ServerPlayer.getKnownMovement` of a passenger that does not steer its vehicle: the
+    /// vehicle's, taken before the player's `aiStep` ([`crate::survival::note_vehicle_movement`]).
+    pub vehicle_movement: Option<Vec3>,
     pub(crate) received_movement_this_tick: bool,
     /// `ServerChunkCache.move(player)` is due: the server took a move of the client (or a
     /// vehicle move, or a spectator's camera moved it). The player's chunk tickets follow it

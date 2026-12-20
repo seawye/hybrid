@@ -16,6 +16,11 @@
 //!   fingerprint on every build that includes it; with `relatime` mounts access times move at
 //!   most once a day, so the default of 48 hours removes units unused for at least a day.
 //!   Cargo notices the missing outputs and rebuilds a unit should it be needed again.
+//! - Split debug info (`split-debuginfo = "unpacked"`): `deps/<unit>.<cgu>.rcgu.dwo` files
+//!   that no artifact of their unit (rlib, library, executable) names any more. Every rebuild of
+//!   an incremental crate writes new ones under new codegen-unit names and cargo never removes
+//!   the old ones (17 GB of a 48 GB target directory). A unit whose artifacts name none of its
+//!   files keeps them all.
 //! - In each given target directory: entries of `tmp/` (test scratch space) not written for
 //!   `--tmp-hours`, then the oldest while `tmp/` exceeds `--tmp-gib`; and run outputs
 //!   (`parity-*`, `loadtest*`, `*-sweep`, `worldgen-compare`) not written for `--output-hours`.
@@ -26,8 +31,9 @@
 //! the caller never waits for it. `HYBRID_NO_AUTO_CLEAN=1` turns it off.
 
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::fs::{self, File};
-use std::io::Write;
+use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -40,6 +46,12 @@ use crate::Result;
 const CARGO_LOCKS: [&str; 3] = [".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock"];
 /// Per-unit directories of a profile directory, named `<name>-<unit hash>[.<ext>]`.
 const UNIT_DIRS: [&str; 4] = [".fingerprint", "build", "deps", "examples"];
+/// Bytes read at a time while looking for `.dwo` names in an artifact.
+const SCAN_CHUNK: usize = 1 << 22;
+/// When `plan_dwo` last looked at a profile directory (in it).
+const DWO_STAMP: &str = ".clean-stale-dwo";
+/// Longest `.dwo` file name looked for.
+const MAX_DWO_NAME: usize = 256;
 /// Directory depth searched below each root for profile directories.
 const MAX_DEPTH: usize = 7;
 /// Entries written this recently are never removed (a build or test may still use them).
@@ -257,11 +269,20 @@ fn find_profiles(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
 /// An entry to remove: its path, its modification time when it was chosen, its size.
 type Doomed = (PathBuf, Option<SystemTime>, u64);
 
+/// Unreferenced `.dwo` files of one unit, with the unit's artifacts and their modification
+/// times when they were read: a build since then may name the files again.
+struct DwoUnit {
+    artifacts: Vec<(PathBuf, Option<SystemTime>)>,
+    doomed: Vec<Doomed>,
+}
+
 /// Sweeps one profile directory; `None` if a build holds cargo's locks on it.
 fn sweep_profile(profile: &Path, now: SystemTime, opts: &Options) -> Result<Option<u64>> {
     let mut doomed = plan_incremental(&profile.join("incremental"), now, opts);
     doomed.extend(plan_units(profile, now, opts));
-    if doomed.is_empty() {
+    let dwo = plan_dwo(profile, now, opts);
+    if doomed.is_empty() && dwo.is_empty() {
+        dwo_looked(profile, now, opts);
         return Ok(Some(0));
     }
     let mut locks = Vec::new();
@@ -283,6 +304,21 @@ fn sweep_profile(profile: &Path, now: SystemTime, opts: &Options) -> Result<Opti
             freed += bytes;
         }
     }
+    for unit in dwo {
+        if unit
+            .artifacts
+            .iter()
+            .any(|(path, seen)| modified(path) != *seen)
+        {
+            continue;
+        }
+        for (path, seen, bytes) in unit.doomed {
+            if modified(&path) == seen && remove(&path, opts.dry_run) {
+                freed += bytes;
+            }
+        }
+    }
+    dwo_looked(profile, now, opts);
     drop(locks);
     Ok(Some(freed))
 }
@@ -386,6 +422,129 @@ fn plan_units(profile: &Path, now: SystemTime, opts: &Options) -> Vec<Doomed> {
         .flat_map(|(_, paths)| paths)
         .map(|path| doom(&path))
         .collect()
+}
+
+/// The `.dwo` files in `deps` that no artifact of their unit names, none of the [`RECENT`] ones.
+/// Units unused for `--unit-hours` go whole (`plan_units`); units nothing in was written since
+/// the last look (the stamp [`DWO_STAMP`], less [`RECENT`]) had their unnamed files removed then.
+fn plan_dwo(profile: &Path, now: SystemTime, opts: &Options) -> Vec<DwoUnit> {
+    let since = modified(&profile.join(DWO_STAMP)).map(|t| t.checked_sub(RECENT).unwrap_or(t));
+    let Ok(entries) = fs::read_dir(profile.join("deps")) else {
+        return Vec::new();
+    };
+    // Unit hash -> (`<crate>-<hash>` of its `.dwo` files, `.dwo` files, artifacts).
+    let mut units: HashMap<String, (String, Vec<PathBuf>, Vec<PathBuf>)> = HashMap::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = name_of(&path);
+        let Some(hash) = unit_hash(&name) else {
+            continue;
+        };
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        if ext == "dwo" {
+            let unit = units.entry(hash).or_default();
+            if unit.0.is_empty() {
+                name.split('.')
+                    .next()
+                    .unwrap_or_default()
+                    .clone_into(&mut unit.0);
+            }
+            unit.1.push(path);
+        } else if !matches!(ext, "d" | "rmeta" | "o" | "dwp")
+            && entry.file_type().is_ok_and(|t| t.is_file())
+        {
+            units.entry(hash).or_default().2.push(path);
+        }
+    }
+    let mut planned = Vec::new();
+    for (stem, dwos, artifacts) in units.into_values() {
+        if dwos.is_empty() || artifacts.is_empty() {
+            continue;
+        }
+        let artifacts: Vec<_> = artifacts
+            .into_iter()
+            .map(|p| (p.clone(), modified(&p)))
+            .collect();
+        let newest = artifacts
+            .iter()
+            .filter_map(|a| a.1)
+            .chain(dwos.iter().filter_map(|p| modified(p)))
+            .max();
+        let used = artifacts.iter().map(|(p, _)| last_use(p, true)).max();
+        if newest.zip(since).is_some_and(|(n, s)| n < s)
+            || used.is_some_and(|u| age(now, u) > opts.unit)
+        {
+            continue;
+        }
+        let mut named = HashSet::new();
+        let needle = format!("{stem}.");
+        let finder = memchr::memmem::Finder::new(&needle);
+        if artifacts
+            .iter()
+            .any(|(p, _)| dwo_names(p, &finder, &mut named).is_err())
+            || named.is_empty()
+        {
+            continue;
+        }
+        let doomed: Vec<_> = dwos
+            .iter()
+            .filter(|p| !named.contains(&name_of(p)) && !recent(now, p))
+            .map(|p| doom(p))
+            .collect();
+        if !doomed.is_empty() {
+            planned.push(DwoUnit { artifacts, doomed });
+        }
+    }
+    planned
+}
+
+/// Marks the `.dwo` files of `profile` as looked at `now` (see `plan_dwo`).
+fn dwo_looked(profile: &Path, now: SystemTime, opts: &Options) {
+    if !opts.dry_run {
+        let _ = File::create(profile.join(DWO_STAMP)).and_then(|f| f.set_modified(now));
+    }
+}
+
+/// Adds the `<crate>-<hash>.<cgu>.rcgu.dwo` file names that `file` contains (`finder` looks for
+/// `<crate>-<hash>.`) to `named`, reading it in chunks (test executables reach hundreds of MB).
+fn dwo_names(
+    file: &Path,
+    finder: &memchr::memmem::Finder,
+    named: &mut HashSet<String>,
+) -> std::io::Result<()> {
+    let mut reader = File::open(file)?;
+    let mut chunk = vec![0; SCAN_CHUNK];
+    let mut buf = Vec::new();
+    let keep = finder.needle().len() + MAX_DWO_NAME;
+    loop {
+        let n = match reader.read(&mut chunk) {
+            Ok(n) => n,
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        buf.extend_from_slice(&chunk[..n]);
+        // A name that may run on into the next chunk is read with it.
+        let limit = if n == 0 {
+            buf.len()
+        } else {
+            buf.len().saturating_sub(keep)
+        };
+        for i in finder.find_iter(&buf).take_while(|i| *i < limit) {
+            let len = buf[i..]
+                .iter()
+                .take(MAX_DWO_NAME)
+                .position(|b| !(b.is_ascii_alphanumeric() || b"._-".contains(b)))
+                .unwrap_or_else(|| (buf.len() - i).min(MAX_DWO_NAME));
+            let name = &buf[i..i + len];
+            if let Some(end) = memchr::memmem::find(name, b".rcgu.dwo") {
+                named.insert(String::from_utf8_lossy(&name[..end + 9]).into_owned());
+            }
+        }
+        if n == 0 {
+            return Ok(());
+        }
+        buf.drain(..limit);
+    }
 }
 
 /// `target/tmp`: entries not written for `--tmp-hours`, then the oldest of the rest (none of

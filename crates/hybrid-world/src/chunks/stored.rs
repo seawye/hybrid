@@ -4,7 +4,7 @@
 use super::*;
 
 impl Chunks {
-    /// Live chunks the next [`Chunks::tick`] unloads unless a ticket comes back meanwhile (the
+    /// Live chunks due for possible removal in the next [`Chunks::tick`] (the
     /// game writes their block entities back first).
     pub fn unloading_next_tick(&self, out: &mut Vec<ChunkPos>) {
         if self.no_save {
@@ -183,11 +183,12 @@ impl Chunks {
         self.no_save = no_save;
     }
 
-    /// Unloads the unneeded chunks whose time came, full ones here and those below full in the
-    /// chunk system; what is unsaved is saved.
-    pub(super) fn unload(&mut self, system: &mut system::ChunkSystem) {
+    pub(super) fn ready_to_unload(
+        &self,
+        system: &system::ChunkSystem,
+    ) -> Option<(bool, Vec<ChunkPos>)> {
         if self.no_save {
-            return;
+            return None;
         }
         let now = self.tick;
         // Above the backlog limit changed chunks stay loaded until the IO threads caught up.
@@ -203,6 +204,16 @@ impl Chunks {
                 ready.push(pos);
             }
         }
+        Some((save_allowed, ready))
+    }
+
+    pub(super) fn unload(
+        &mut self,
+        system: &mut system::ChunkSystem,
+        save_allowed: bool,
+        ready: Vec<ChunkPos>,
+    ) {
+        let now = self.tick;
         let mut save = Vec::new();
         for pos in ready {
             self.unload_candidates.remove(&pos);
@@ -254,6 +265,11 @@ impl Chunks {
             }
         }
         self.idle.unloaded += system.unload(save_allowed, &mut save, self);
-        self.save.submit(&save, false);
+        // A pregeneration (or plugins' chunk requests) without players unloads chunks as fast
+        // as it generates them and no generation step is awaited: encoded first, they never
+        // pile up in memory behind it.
+        let first =
+            (self.pregen_hold.is_some() || self.requests_open) && self.player_centers.is_empty();
+        self.save.submit_unloaded(&save, first);
     }
 }

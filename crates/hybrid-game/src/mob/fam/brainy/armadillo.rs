@@ -3,6 +3,7 @@
 
 use hybrid_base::BlockPos;
 use hybrid_base::random::RandomSource;
+use hybrid_data::names;
 use hybrid_nbt::{Compound, Tag};
 use hybrid_world::entity::EntityId;
 
@@ -199,7 +200,7 @@ pub fn roll_up(t: &mut Tick<'_, '_>) {
     m.in_love = 0;
     t.set_velocity(hybrid_base::Vec3::new(0.0, 0.0, 0.0));
     own_game_event(t, crate::game_events::events().entity_action);
-    make_sound(t, "minecraft:entity.armadillo.roll");
+    make_sound(t, names::sound_event::ENTITY_ARMADILLO_ROLL);
     switch_to(t, ROLLING);
 }
 
@@ -209,7 +210,7 @@ pub fn roll_out(t: &mut Tick<'_, '_>) {
         return;
     }
     own_game_event(t, crate::game_events::events().entity_action);
-    make_sound(t, "minecraft:entity.armadillo.unroll_finish");
+    make_sound(t, names::sound_event::ENTITY_ARMADILLO_UNROLL_FINISH);
     switch_to(t, IDLE);
 }
 
@@ -230,7 +231,7 @@ pub fn update_activity(t: &mut Tick<'_, '_>) {
     // `shouldDropLoot`: adults with `mobDrops`; otherwise the timer keeps running down.
     if s.scute_time <= 0 && !t.mob_ref().baby && t.env.rules.bool(crate::rules::Rule::MOB_DROPS) {
         {
-            let items = super::gift_loot(t, "minecraft:gameplay/armadillo_shed");
+            let items = super::gift_loot(t, names::loot_table::GAMEPLAY_ARMADILLO_SHED);
             if !items.is_empty() {
                 for i in items {
                     crate::mob::equipment::spawn_at_location(t, i, 0.0);
@@ -239,7 +240,7 @@ pub fn update_activity(t: &mut Tick<'_, '_>) {
                 let pitch = (r.next_float() - r.next_float()) * 0.2 + 1.0;
                 crate::mob::kinds::play_sound(
                     t,
-                    "minecraft:entity.armadillo.scute_drop",
+                    names::sound_event::ENTITY_ARMADILLO_SCUTE_DROP,
                     1.0,
                     pitch,
                 );
@@ -294,14 +295,14 @@ pub fn actually_hurt(t: &mut Tick<'_, '_>, living: bool, kind: crate::state::dam
 }
 
 pub fn ambient_sound(m: &MobData) -> Option<&'static str> {
-    (!is_scared(m)).then_some("minecraft:entity.armadillo.ambient")
+    (!is_scared(m)).then_some(names::sound_event::ENTITY_ARMADILLO_AMBIENT)
 }
 
 pub fn hurt_sound(m: &MobData) -> &'static str {
     if is_scared(m) {
-        "minecraft:entity.armadillo.hurt_reduced"
+        names::sound_event::ENTITY_ARMADILLO_HURT_REDUCED
     } else {
-        "minecraft:entity.armadillo.hurt"
+        names::sound_event::ENTITY_ARMADILLO_HURT
     }
 }
 
@@ -318,13 +319,13 @@ pub fn brush_off_scute(
         t.env.types,
         t.env.random,
         t.id,
-        "minecraft:brush/armadillo",
+        names::loot_table::BRUSH_ARMADILLO,
         &super::InteractionParams::Interact { tool, interacting },
     );
     for i in items {
         crate::mob::equipment::spawn_at_location(t, i, 0.0);
     }
-    crate::mob::kinds::play_sound(t, "minecraft:entity.armadillo.brush", 1.0, 1.0);
+    crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_ARMADILLO_BRUSH, 1.0, 1.0);
     own_game_event(t, crate::game_events::events().entity_interact);
 }
 
@@ -360,7 +361,7 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
     let Some(m) = ix.ents.mob(ix.target) else {
         return Interaction::Pass;
     };
-    if name == "minecraft:brush" && !m.baby {
+    if name == names::item::BRUSH && !m.baby {
         let target = ix.target;
         let mut t = Tick {
             level: ix.level,
@@ -391,7 +392,7 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
             cx: &mut *ix.cx,
             id: target,
         };
-        make_sound(&mut t, "minecraft:entity.armadillo.eat");
+        make_sound(&mut t, names::sound_event::ENTITY_ARMADILLO_EAT);
     }
     r
 }
@@ -495,7 +496,7 @@ pub fn tick(b: &mut Behavior, t: &mut Tick<'_, '_>, _now: i64) {
     if s.armadillo_state == ROLLING && s.in_state_ticks > 10 {
         switch_to(t, SCARED);
         if t.on_ground() {
-            crate::mob::kinds::play_sound(t, "minecraft:entity.armadillo.land", 1.0, 1.0);
+            crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_ARMADILLO_LAND, 1.0, 1.0);
         }
         return;
     }
@@ -514,7 +515,7 @@ pub fn tick(b: &mut Behavior, t: &mut Tick<'_, '_>, _now: i64) {
             if danger_ticks < 30 {
                 crate::mob::kinds::play_sound(
                     t,
-                    "minecraft:entity.armadillo.unroll_start",
+                    names::sound_event::ENTITY_ARMADILLO_UNROLL_START,
                     1.0,
                     1.0,
                 );

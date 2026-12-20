@@ -20,7 +20,8 @@ use hybrid_protocol::types::GameProfile;
 /// refuses the login.
 #[derive(Debug)]
 pub struct LoginCheck {
-    /// Authenticated (or vouched-for) profile.
+    /// Authenticated (or vouched-for) profile; what a pre-login plugin puts in its place is
+    /// the profile the connection logs in with.
     pub profile: GameProfile,
     /// Remote address.
     pub address: SocketAddr,
@@ -40,17 +41,25 @@ pub struct LoginCheck {
 /// The server's answer to a [`LoginCheck`].
 #[derive(Debug)]
 pub(crate) enum LoginAnswer {
-    /// Logged in; `overridden` when the server let the player in against its own rules.
-    Admit { overridden: bool },
+    /// Logged in with `profile` (a pre-login plugin may have changed it); `overridden` when
+    /// the server let the player in against its own rules.
+    Admit {
+        overridden: bool,
+        profile: Box<GameProfile>,
+    },
     /// Refused with this reason, sent as `LoginDisconnect`.
     Refuse(Box<Component>),
 }
 
 impl LoginCheck {
-    /// Lets the player log in. `overridden`: the server's rules refused it and something else
-    /// (a plugin) let it in anyway; it comes back as [`Joined::login_overridden`].
+    /// Lets the player log in with [`Self::profile`]. `overridden`: the server's rules refused
+    /// it and something else (a plugin) let it in anyway; it comes back as
+    /// [`Joined::login_overridden`].
     pub fn admit(self, overridden: bool) {
-        let _ = self.answer.send(LoginAnswer::Admit { overridden });
+        let _ = self.answer.send(LoginAnswer::Admit {
+            overridden,
+            profile: Box::new(self.profile),
+        });
     }
 
     /// Refuses the login with `reason` (the client's login disconnect screen).
@@ -67,7 +76,8 @@ impl LoginCheck {
     reason = "independent facts about the joining connection"
 )]
 pub struct Joined {
-    /// Authenticated (or vouched-for) profile.
+    /// Authenticated (or vouched-for) profile; what a pre-login plugin puts in its place is
+    /// the profile the connection logs in with.
     pub profile: GameProfile,
     /// Settings the client sent during configuration.
     pub client_info: ClientInfo,

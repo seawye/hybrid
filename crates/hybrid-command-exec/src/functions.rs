@@ -2,6 +2,8 @@
 //! loaded and parsed once on start and `/reload`, macro lines parsed per argument set with a
 //! small cache, the `minecraft:tick` and `minecraft:load` tags run by the game loop.
 
+use hybrid_base::hash::FxHashMap;
+use hybrid_data::names;
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -65,6 +67,14 @@ impl Function {
     /// Whether it is a `MacroFunction`.
     pub fn is_macro(&self) -> bool {
         matches!(self.body, Body::Macro(_))
+    }
+
+    /// The names of the macro arguments it reads (none for a plain function).
+    fn parameters(&self) -> &[String] {
+        match &self.body {
+            Body::Plain(_) => &[],
+            Body::Macro(m) => &m.parameters,
+        }
     }
 
     /// `CommandFunction.instantiate`; the error is the reason (`FunctionInstantiationException`).
@@ -137,10 +147,7 @@ impl Function {
                                 ],
                             ))
                         })?;
-                    lines.push(Line {
-                        parsed: Arc::new(parsed),
-                        signed: None,
-                    });
+                    lines.push(Line::prepared(Arc::new(parsed)));
                 }
             }
         }
@@ -188,8 +195,8 @@ fn format_decimal(v: f64) -> String {
 /// The loaded functions and function tags.
 #[derive(Debug, Default)]
 pub struct FunctionLibrary {
-    functions: BTreeMap<String, Arc<Function>>,
-    tags: BTreeMap<String, Vec<Arc<Function>>>,
+    functions: FxHashMap<String, Arc<Function>>,
+    tags: FxHashMap<String, Vec<Arc<Function>>>,
 }
 
 impl FunctionLibrary {
@@ -203,15 +210,21 @@ impl FunctionLibrary {
         self.tags.get(id)
     }
 
-    /// Function names.
+    /// Function names, sorted.
     pub fn names(&self) -> impl Iterator<Item = &str> {
-        self.functions.keys().map(String::as_str)
+        sorted(self.functions.keys())
     }
 
-    /// Tag names.
+    /// Tag names, sorted.
     pub fn tag_names(&self) -> impl Iterator<Item = &str> {
-        self.tags.keys().map(String::as_str)
+        sorted(self.tags.keys())
     }
+}
+
+fn sorted<'a>(names: impl Iterator<Item = &'a String>) -> impl Iterator<Item = &'a str> {
+    let mut names: Vec<&str> = names.map(String::as_str).collect();
+    names.sort_unstable();
+    names.into_iter()
 }
 
 /// The source functions are parsed with (`createCompilationContext`).
@@ -316,7 +329,10 @@ pub fn load(
     }
     let tags = load_tags(packs, &functions);
     log::info!("Loaded {} functions", functions.len());
-    FunctionLibrary { functions, tags }
+    FunctionLibrary {
+        functions: functions.into_iter().collect(),
+        tags: tags.into_iter().collect(),
+    }
 }
 
 /// `CommandFunction.fromLines`.
@@ -400,10 +416,7 @@ fn compile(
                             error_text(&e, &*source.frame)
                         )
                     })?;
-                let entry = Line {
-                    parsed: Arc::new(parsed),
-                    signed: None,
-                };
+                let entry = Line::prepared(Arc::new(parsed));
                 match &mut macro_entries {
                     Some(entries) => entries.push(MacroEntry::Plain(entry)),
                     None => plain.push(entry),
@@ -643,41 +656,52 @@ pub fn resolve(
     }
 }
 
-/// The macro arguments of a `function` command.
+/// The macro arguments of a `function` command. Of a compound read from data only the
+/// arguments the `found` functions read are copied (instantiating reads nothing else); a
+/// command storage's is read in place.
 pub fn arguments(
     command: CommandId,
     args: &Args,
     source: &CommandSource,
     env: &mut Env<'_>,
+    found: &[Arc<Function>],
 ) -> Result<Option<Compound>, CommandError> {
     match command {
         CommandId::FunctionWithArguments => Ok(args.compound("arguments").cloned()),
-        CommandId::FunctionWith | CommandId::FunctionWithPath => {
-            if command == CommandId::FunctionWith {
-                return super::data::read_source(args, source, env).map(Some);
-            }
+        CommandId::FunctionWith => {
+            let target = super::data::target(args, "source", source, env)?;
+            super::data::with_compound(&target, env, |c| picked(c, found)).map(Some)
+        }
+        CommandId::FunctionWithPath => {
             let path = args
                 .nbt_path("path")
                 .ok_or_else(|| CommandError::new("command.exception", vec![]))?;
-            // A storage is read in place: only the selected compound is copied.
             let target = super::data::target(args, "source", source, env)?;
-            let mut found = super::data::read_path(&target, path, env)?;
-            if found.len() != 1 {
-                return Err(CommandError::new("commands.data.get.multiple", vec![]));
-            }
-            match found
-                .pop()
-                .ok_or_else(|| CommandError::new("commands.data.get.multiple", vec![]))?
-            {
-                Tag::Compound(c) => Ok(Some(c)),
+            super::data::with_single_path(&target, path, env, |tag| match tag {
+                Tag::Compound(c) => Ok(picked(c, found)),
                 other => Err(CommandError::new(
                     "commands.function.error.argument_not_compound",
-                    vec![ErrArg::Str(super::data::type_name(&other).into())],
+                    vec![ErrArg::Str(super::data::type_name(other).into())],
                 )),
-            }
+            })?
+            .ok_or_else(|| CommandError::new("commands.data.get.multiple", vec![]))?
+            .map(Some)
         }
         _ => Ok(None),
     }
+}
+
+/// The entries of `all` the `found` functions read as macro arguments.
+fn picked(all: &Compound, found: &[Arc<Function>]) -> Compound {
+    let mut out = Compound::new();
+    for name in found.iter().flat_map(|f| f.parameters()) {
+        if out.get(name).is_none()
+            && let Some(tag) = all.get(name)
+        {
+            out.insert(name.clone(), tag.clone());
+        }
+    }
+    out
 }
 
 /// `FunctionCommand.modifySenderForExecution`: silent, at least game master level.
@@ -720,7 +744,7 @@ pub fn tick(env: &mut Env<'_>) {
             run_function(f, &sender, env);
         }
     }
-    if let Some(functions) = library.tag("minecraft:tick") {
+    if let Some(functions) = library.tag(names::enchantment_effect_component_type::TICK) {
         for f in functions {
             run_function(f, &sender, env);
         }

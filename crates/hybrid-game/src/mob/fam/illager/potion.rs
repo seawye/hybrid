@@ -1,5 +1,6 @@
 //! The potions witches drink and throw (`Potions`), as `potion_contents` on potion items.
 
+use hybrid_data::names;
 use hybrid_protocol::codec::write_varint;
 use hybrid_protocol::components::ids;
 
@@ -36,15 +37,15 @@ impl Potion {
     /// The registry id (`minecraft:healing`).
     pub fn name(self) -> &'static str {
         match self {
-            Potion::WaterBreathing => "minecraft:water_breathing",
-            Potion::FireResistance => "minecraft:fire_resistance",
-            Potion::Healing => "minecraft:healing",
-            Potion::Swiftness => "minecraft:swiftness",
-            Potion::Harming => "minecraft:harming",
-            Potion::Slowness => "minecraft:slowness",
-            Potion::Poison => "minecraft:poison",
-            Potion::Regeneration => "minecraft:regeneration",
-            Potion::Weakness => "minecraft:weakness",
+            Potion::WaterBreathing => names::potion::WATER_BREATHING,
+            Potion::FireResistance => names::potion::FIRE_RESISTANCE,
+            Potion::Healing => names::potion::HEALING,
+            Potion::Swiftness => names::potion::SWIFTNESS,
+            Potion::Harming => names::potion::HARMING,
+            Potion::Slowness => names::potion::SLOWNESS,
+            Potion::Poison => names::potion::POISON,
+            Potion::Regeneration => names::potion::REGENERATION,
+            Potion::Weakness => names::potion::WEAKNESS,
         }
     }
 

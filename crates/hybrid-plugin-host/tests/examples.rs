@@ -18,7 +18,7 @@ use std::process::Command;
 mod trim;
 
 use hybrid_plugin_host::{
-    NoWorlds, PacketInterest, PacketProtocol, PluginHost, Protocol, Settings, loader,
+    EventWorlds, NoWorlds, PacketInterest, PacketProtocol, PluginHost, Protocol, Settings, loader,
 };
 
 /// A protocol with a few play packets, for the packet listeners of the examples.
@@ -77,6 +77,35 @@ fn build(packages: &[String]) {
     );
 }
 
+fn build_external(name: &str) -> PathBuf {
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    let source = Command::new(python)
+        .current_dir(root())
+        .args(["scripts/plugin-source.py", name])
+        .output()
+        .expect("resolve plugin source");
+    assert!(
+        source.status.success(),
+        "{}",
+        String::from_utf8_lossy(&source.stderr)
+    );
+    let folder = PathBuf::from(String::from_utf8(source.stdout).unwrap().trim());
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    assert!(
+        Command::new(cargo)
+            .current_dir(root())
+            .args(["build", "-q", "--locked", "--manifest-path"])
+            .arg(folder.join("Cargo.toml"))
+            .arg("--target-dir")
+            .arg(target())
+            .status()
+            .expect("run cargo")
+            .success(),
+        "building {name} failed"
+    );
+    folder
+}
+
 /// Copies a built library with its `plugin.toml` (and `config.toml`) into `plugins/<id>/`.
 fn install(plugins: &Path, folder: &Path, library: &Path) -> String {
     let manifest = std::fs::read_to_string(folder.join("plugin.toml")).unwrap();
@@ -113,7 +142,7 @@ fn build_c(out: &Path) -> Option<PathBuf> {
     let status = Command::new("cc")
         .args(["-shared", "-fPIC", "-O1", "-I"])
         .arg(root().join("crates/hybrid-abi/include"))
-        .arg(format!("-DHYBRID_TARGET=\"{}\"", loader::TARGET))
+        .arg(format!("-DSOUL_TARGET=\"{}\"", loader::TARGET))
         .arg("-o")
         .arg(&library)
         .arg(folder.join("hello.c"))
@@ -144,7 +173,8 @@ fn examples_and_conformance_load_through_the_abi() {
         .collect();
     packages.push("hybrid-conformance".to_owned());
     build(&packages);
-    let dir = std::env::temp_dir().join(format!("hybrid-plugin-examples-{}", std::process::id()));
+    let dir =
+        std::env::temp_dir().join(format!("hybrid-plugin-examples-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let plugins = dir.join("plugins");
     let mut ids = Vec::new();
@@ -217,7 +247,7 @@ fn examples_and_conformance_load_through_the_abi() {
     );
 
     // A handler the conformance plugin added in `enable` (events 1.14) gets the event.
-    host.player_chat(None, 1, "Alex", "hi");
+    host.player_chat(EventWorlds::Own(None), 1, "Alex", "hi", &[1]);
 
     let results = std::fs::read_to_string(&results).expect("the conformance plugin ran");
     for line in ["late events.subscribe 0", "late events.handler 0"] {
@@ -272,16 +302,15 @@ fn examples_and_conformance_load_through_the_abi() {
     host.disable_all(&mut NoWorlds);
 }
 
-/// The voice chat plugin (`plugins/hybrid-voice`) loads through the ABI, starts its voice
+/// The voice chat plugin (`hybrid-voice`) loads through the ABI, starts its voice
 /// chat and handles voice plugin messages without a single plugin intervention: servers whose
 /// sessions are recorded for replays run it.
 #[test]
 fn voice_plugin_runs_without_interventions() {
-    build(&["hybrid-voice".to_owned()]);
+    let folder = build_external("voice");
     let dir = std::env::temp_dir().join(format!("hybrid-plugin-voice-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let plugins = dir.join("plugins");
-    let folder = root().join("plugins/hybrid-voice");
     let library = target()
         .join("debug")
         .join(loader::library_file(&library_name(&folder)));
@@ -306,23 +335,27 @@ fn voice_plugin_runs_without_interventions() {
     host.enable_all(&mut NoWorlds);
     assert_sleep_safe(&host);
     assert!(host.wants_channel("voicechat:request_secret"));
-    host.plugin_message(1, "voicechat:request_secret", &20i32.to_be_bytes());
-    host.plugin_message(1, "voicechat:update_state", &[1]);
+    host.plugin_message(
+        EventWorlds::Own(None),
+        1,
+        "voicechat:request_secret",
+        &20i32.to_be_bytes(),
+    );
+    host.plugin_message(EventWorlds::Own(None), 1, "voicechat:update_state", &[1]);
     host.disable_all(&mut NoWorlds);
     assert_eq!(host.interventions(), 0, "the voice chat intervened");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The tab-list numbers plugin (`plugins/hybrid-tablist`) loads through the ABI, starts its
+/// The tab-list numbers plugin (`hybrid-tablist`) loads through the ABI, starts its
 /// timer and stops it again without a single plugin intervention: the public server records
 /// its sessions for replays while it runs.
 #[test]
 fn tablist_plugin_runs_without_interventions() {
-    build(&["hybrid-tablist".to_owned()]);
+    let folder = build_external("tablist");
     let dir = std::env::temp_dir().join(format!("hybrid-plugin-tablist-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let plugins = dir.join("plugins");
-    let folder = root().join("plugins/hybrid-tablist");
     let library = target()
         .join("debug")
         .join(loader::library_file(&library_name(&folder)));
@@ -344,17 +377,16 @@ fn tablist_plugin_runs_without_interventions() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The distant terrain plugin (`plugins/hybrid-distant`) loads through the ABI, starts its
+/// The distant terrain plugin (`hybrid-distant`) loads through the ABI, starts its
 /// worker, answers a Distant Horizons client's session settings, level key question and
 /// terrain request, and stops again without a single plugin intervention: it only reads
 /// chunks, so servers that record their sessions for replays can run it.
 #[test]
 fn distant_plugin_runs_without_interventions() {
-    build(&["hybrid-distant".to_owned()]);
+    let folder = build_external("distant");
     let dir = std::env::temp_dir().join(format!("hybrid-plugin-distant-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let plugins = dir.join("plugins");
-    let folder = root().join("plugins/hybrid-distant");
     let library = target()
         .join("debug")
         .join(loader::library_file(&library_name(&folder)));
@@ -390,13 +422,18 @@ fn distant_plugin_runs_without_interventions() {
     for v in [4096i32, 50, 500] {
         config.extend_from_slice(&v.to_be_bytes());
     }
-    host.plugin_message(1, channel, &message(4, &config));
-    host.plugin_message(1, channel, &message(3, b"\0\x13minecraft:overworld"));
+    host.plugin_message(EventWorlds::Own(None), 1, channel, &message(4, &config));
+    host.plugin_message(
+        EventWorlds::Own(None),
+        1,
+        channel,
+        &message(3, b"\0\x13minecraft:overworld"),
+    );
     let mut request = 1i32.to_be_bytes().to_vec();
     request.extend_from_slice(b"\0\x01x");
     request.extend_from_slice(&6i64.to_be_bytes());
     request.push(0);
-    host.plugin_message(1, channel, &message(7, &request));
+    host.plugin_message(EventWorlds::Own(None), 1, channel, &message(7, &request));
     host.disable_all(&mut NoWorlds);
     assert_eq!(
         host.interventions(),

@@ -844,3 +844,61 @@ pub mod trim {
 
     hybrid_abi::hybrid_trim!(crate::raw::generate::sdk_interface { trim; });
 }
+
+pub mod services {
+    //! `hybrid.services` ([`hybrid_abi::services`]).
+
+    #[allow(
+        unused_imports,
+        clippy::wildcard_imports,
+        reason = "the definition names some of them"
+    )]
+    use hybrid_abi::services::*;
+    #[allow(
+        unused_imports,
+        clippy::wildcard_imports,
+        reason = "the documentation of the definition links to them"
+    )]
+    use hybrid_abi::*;
+    #[allow(
+        unused_imports,
+        clippy::wildcard_imports,
+        reason = "the definition names some of them"
+    )]
+    use hybrid_abi::{
+        Aabb, BlockBox, BlockPos, BlockState, Bool, Bytes, Ctx, DataValue, Each, In, InOut,
+        ItemStack, Items, ItemsMut, Key, Location, Opt, Owner, PluginId, Ptr, Str, Text, Uuid,
+        Value, Vec3, WorldHandle,
+    };
+
+    hybrid_abi::hybrid_services!(crate::raw::generate::sdk_interface { services; });
+}
+
+pub mod menu_targets {
+    //! `hybrid.menu_targets` ([`hybrid_abi::menu_targets`]).
+
+    #[allow(
+        unused_imports,
+        clippy::wildcard_imports,
+        reason = "the definition names some of them"
+    )]
+    use hybrid_abi::menu_targets::*;
+    #[allow(
+        unused_imports,
+        clippy::wildcard_imports,
+        reason = "the documentation of the definition links to them"
+    )]
+    use hybrid_abi::*;
+    #[allow(
+        unused_imports,
+        clippy::wildcard_imports,
+        reason = "the definition names some of them"
+    )]
+    use hybrid_abi::{
+        Aabb, BlockBox, BlockPos, BlockState, Bool, Bytes, Ctx, DataValue, Each, In, InOut,
+        ItemStack, Items, ItemsMut, Key, Location, Opt, Owner, PluginId, Ptr, Str, Text, Uuid,
+        Value, Vec3, WorldHandle,
+    };
+
+    hybrid_abi::hybrid_menu_targets!(crate::raw::generate::sdk_interface { menu_targets; });
+}

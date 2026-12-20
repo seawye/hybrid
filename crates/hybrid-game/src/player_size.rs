@@ -51,7 +51,10 @@ pub fn eye_height(pose: Pose, scale: f64) -> f64 {
 }
 
 /// [`eye_height`] of the player `id` in its current pose and scale (0 without the entity).
-pub fn player_eye_height(ents: &crate::state::Entities, id: hybrid_world::entity::EntityId) -> f64 {
+pub fn player_eye_height(
+    ents: &crate::state::Entities,
+    id: hybrid_world::entity::EntityId,
+) -> f64 {
     let Some(e) = ents.store.get(id) else {
         return 0.0;
     };

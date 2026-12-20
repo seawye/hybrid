@@ -154,6 +154,11 @@ ProtocolLib reach.
   that can reach the subject `x`, which is simplest for a single-threaded server. `WRONG_OWNER`
   is the refusal a multithreaded host gives when the context's owner does not own `x`. A
   context is valid only during its callback. Refuse a stale one with `WRONG_PHASE` *(crate)*.
+  *(Server)* A world's callback reads a player of another world as that world ended its last
+  tick (position, velocity, health, food, experience, game mode and similar values); writes
+  to it answer `WRONG_OWNER`. The events of player joins, leaves, chat, commands and plugin
+  messages run with every world lent, so their handlers read, change and teleport across
+  worlds at once.
 - Owners (`owner::*`):
 
   | Owner | Runs |

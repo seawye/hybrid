@@ -1,0 +1,20 @@
+[package]
+name = "hybrid-input-bench"
+description = "Measurement plugin for load tests: listeners on the players' input events (join, quit, chat, commands, plugin messages) that read and move players in other worlds."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+hybrid-plugin.workspace = true
+
+[lints]
+workspace = true

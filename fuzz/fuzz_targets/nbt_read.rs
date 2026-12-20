@@ -3,8 +3,8 @@
 
 #![no_main]
 
-use hybrid_nbt::{Budget, read, write};
 use libfuzzer_sys::fuzz_target;
+use hybrid_nbt::{Budget, read, write};
 
 fuzz_target!(|data: &[u8]| {
     let mut input = data;

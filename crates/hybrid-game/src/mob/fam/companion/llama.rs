@@ -7,6 +7,7 @@
 )]
 
 use crate::actions::{ExperienceOrbActions, Game};
+use hybrid_data::names;
 
 use hybrid_base::random::{LegacyRandom, RandomSource};
 use hybrid_base::{Aabb, BlockPos, Vec3};
@@ -182,7 +183,7 @@ pub fn spit(t: &mut Tick<'_, '_>, target: EntityId, _power: f32) {
         let r = &mut t.mob().random;
         1.0 + (r.next_float() - r.next_float()) * 0.2
     };
-    crate::mob::kinds::play_sound(t, "minecraft:entity.llama.spit", 1.0, pitch);
+    crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_LLAMA_SPIT, 1.0, pitch);
     st_mut(t.mob()).did_spit = true;
     stop_hurt_by_after_spit(t);
 }
@@ -287,7 +288,7 @@ fn spit_hit(t: &mut MissileTick<'_, '_>, owner: Option<EntityId>, target: Entity
     if let Some(owner) = owner
         .filter(|o| t.ents.mob(*o).is_some_and(MobData::is_alive) || t.ents.player(*o).is_some())
     {
-        let kind = t.env.types.named("minecraft:spit");
+        let kind = t.env.types.named(names::damage_type::SPIT);
         let source = crate::mob::combat::entity_source(t.ents, kind, owner, t.id);
         if crate::mob::combat::hurt(t.level, t.ents, t.env, t.cx, target, source, 1.0) {
             crate::mob::attack::post_attack_effects(t.level, t.ents, t.env, t.cx, target, &source);

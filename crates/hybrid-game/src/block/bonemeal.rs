@@ -23,6 +23,7 @@ use hybrid_data::block::property::{
 };
 use hybrid_data::block::values::{BambooLeaves, DoubleBlockHalf};
 use hybrid_data::block::{BlockId, BlockKind, BlockState, flags, ids};
+use hybrid_data::names;
 
 use super::{block_tags, growth};
 use crate::item::ItemStack;
@@ -186,7 +187,7 @@ fn full_collision(state: BlockState) -> bool {
 /// The biome is in `#minecraft:produces_corals_from_bonemeal` (the warm ocean without data packs).
 fn produces_corals(level: &Level, pos: BlockPos) -> bool {
     if let Some(b) = crate::spawn_data::biome_at(level, pos) {
-        return b.is("minecraft:produces_corals_from_bonemeal");
+        return b.is(hybrid_data::tags::biome::PRODUCES_CORALS_FROM_BONEMEAL);
     }
     let biome = level.biome(pos);
     level
@@ -194,7 +195,7 @@ fn produces_corals(level: &Level, pos: BlockPos) -> bool {
         .info()
         .biomes
         .get(usize::from(biome))
-        .is_some_and(|name| name == "minecraft:warm_ocean")
+        .is_some_and(|name| name == names::worldgen::biome::WARM_OCEAN)
 }
 
 /// `#minecraft:wall_corals`.
@@ -340,9 +341,9 @@ pub fn is_valid_target(level: &mut Level, pos: BlockPos, state: BlockState) -> b
 /// The huge mushroom feature of a mushroom and its foliage radius.
 fn mushroom_feature(block: BlockId) -> Option<(&'static str, i32)> {
     if block == ids::BROWN_MUSHROOM {
-        Some(("minecraft:huge_brown_mushroom", 3))
+        Some((names::worldgen::feature::HUGE_BROWN_MUSHROOM, 3))
     } else if block == ids::RED_MUSHROOM {
-        Some(("minecraft:huge_red_mushroom", 2))
+        Some((names::worldgen::feature::HUGE_RED_MUSHROOM, 2))
     } else {
         None
     }
@@ -684,9 +685,9 @@ fn perform_more(level: &mut Level, pos: BlockPos, state: BlockState, player: u12
         K::GrassBlock => perform_grass(level, pos),
         K::NetherFungusBlock => {
             let name = if block == ids::CRIMSON_FUNGUS {
-                "minecraft:crimson_fungus_planted"
+                names::worldgen::feature::CRIMSON_FUNGUS_PLANTED
             } else {
-                "minecraft:warped_fungus_planted"
+                names::worldgen::feature::WARPED_FUNGUS_PLANTED
             };
             if super::tree::structure_may_grow(level, pos, state, player) {
                 super::tree::place_named(level, name, pos);
@@ -706,15 +707,19 @@ fn perform_more(level: &mut Level, pos: BlockPos, state: BlockState, player: u12
         }
         K::BonemealableFeaturePlacerBlock => {
             let name = if block == ids::PALE_MOSS_BLOCK {
-                "minecraft:pale_moss_patch_bonemeal"
+                names::worldgen::feature::PALE_MOSS_PATCH_BONEMEAL
             } else {
-                "minecraft:moss_patch_bonemeal"
+                names::worldgen::feature::MOSS_PATCH_BONEMEAL
             };
             super::tree::place_named(level, name, pos.above());
         }
         K::NyliumBlock => {
             if in_height(level, pos.above()) {
-                super::tree::place_named(level, "minecraft:nylium_bonemeal", pos.above());
+                super::tree::place_named(
+                    level,
+                    names::worldgen::feature::NYLIUM_BONEMEAL,
+                    pos.above(),
+                );
             }
         }
         K::GlowLichenBlock => perform_lichen(level, pos, state),

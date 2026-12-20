@@ -1,9 +1,9 @@
 //! Block states and block tags as world generation reads them from data packs.
 
+use serde_json::Value;
 use hybrid_data::block::{BlockId, BlockState};
 use hybrid_data::registry::{HolderSetRef, qualify};
 use hybrid_datapack::LoadedPacks;
-use serde_json::Value;
 
 pub use hybrid_block::BlockSet;
 

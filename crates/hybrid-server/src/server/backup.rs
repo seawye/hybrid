@@ -63,7 +63,9 @@ pub(super) fn lock_and_restore(
     config: &Config,
 ) -> Result<hybrid_platform::fs::File, StartError> {
     let lock = super::lock_world(level_dir)?;
+    super::recover_world(dir, level_dir)?;
     apply_pending_restore(dir, config)?;
+    super::recover_world(dir, level_dir)?;
     Ok(lock)
 }
 
@@ -245,20 +247,23 @@ impl Server {
         let writer = self.global.world.level.writer().clone();
         let frame = Arc::clone(&self.frame);
         let thread = hybrid_platform::thread::named("Backup".to_owned()).spawn(move || {
-            // A crashed world drops the sender; still try to back up the remaining files.
-            let saved = wait
-                .recv()
-                .unwrap_or_else(|_| writer.barrier() && writer.health().unwritten() == 0);
+            let saved = wait.recv().unwrap_or(false);
             let started = hybrid_platform::time::now();
             let archive = if saved {
                 log::info!("Backing up level '{level_name}'");
-                hybrid_storage::backup::create_backup(
-                    &level_name,
-                    label.as_deref(),
-                    &base,
-                    &sources,
-                    &settings,
-                )
+                let create = || {
+                    hybrid_storage::backup::create_backup(
+                        &level_name,
+                        label.as_deref(),
+                        &base,
+                        &sources,
+                        &settings,
+                    )
+                };
+                match writer.journal() {
+                    Some(j) => j.backup(create),
+                    None => create(),
+                }
                 .map_err(|e| e.to_string())
             } else {
                 Err("World save failed".to_owned())

@@ -3,6 +3,7 @@
 //! `[test,test|test,!test]`, parsed like Vanilla's packrat grammar: the errors and suggestions
 //! of the furthest position win).
 
+use hybrid_data::names;
 use hybrid_data::registry::{DATA_COMPONENT_PREDICATE_TYPE, DATA_COMPONENT_TYPE, ITEM, qualify};
 use hybrid_nbt::Tag;
 
@@ -15,14 +16,14 @@ use crate::snbt;
 use crate::suggestion::{Suggestions, SuggestionsBuilder, resource_matches};
 use crate::values::{normalize_identifier, parse_identifier};
 
-const ITEM_REGISTRY: &str = "minecraft:item";
+const ITEM_REGISTRY: &str = names::registry::ITEM;
 /// The pseudo component and predicate `minecraft:count`.
-const COUNT: &str = "minecraft:count";
+const COUNT: &str = names::worldgen::placement_modifier_type::COUNT;
 /// Components without a codec (`DataComponentType.isTransient`).
 const TRANSIENT: [&str; 3] = [
-    "minecraft:creative_slot_lock",
-    "minecraft:additional_trade_cost",
-    "minecraft:map_post_processing",
+    names::data_component_type::CREATIVE_SLOT_LOCK,
+    names::data_component_type::ADDITIONAL_TRADE_COST,
+    names::data_component_type::MAP_POST_PROCESSING,
 ];
 
 fn persistent_components() -> impl Iterator<Item = &'static str> {

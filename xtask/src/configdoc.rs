@@ -49,7 +49,7 @@ pub fn render() -> String {
          Hybrid reads two files from the server directory, both created with every key on \
          the first start:\n\n\
          - [`server.properties`](#serverproperties): Vanilla's keys with Vanilla's meaning and \
-         defaults, except `motd` (`A Hybrid Server`). Unknown keys are kept.\n\
+         defaults. Unknown keys are kept.\n\
          - [`hybrid.toml`](#hybridtoml): everything Hybrid-specific: the `profile` and \
          the rules below. Every rule is written commented out with its documentation; \
          uncomment a key to override the profile. Started in the folder of a Paper, Spigot or \
@@ -108,10 +108,13 @@ pub fn render() -> String {
             Profile::Performance => {
                 "`balanced` plus Hybrid's strongest optimisations that change Vanilla behaviour \
                  only a little (activation range, merge radii, spawn intervals and despawn \
-                 tuning, simulation distance 8, overload protection, only the chunks of the \
+                 tuning, overload protection, only the chunks of the \
                  client's view circle loaded fully: farms and redstone in the corners of the \
-                 simulation distance stop while the player is away). Rules it does not set take \
-                 the `balanced` value."
+                 simulation distance stop while the player is away). The simulation distance \
+                 stays Vanilla's, also under overload; who lowers it \
+                 (`performance.distances.simulation-distance`, \
+                 `performance.overload.min-simulation-distance`) stops farms, redstone and chunk \
+                 loaders outside it. Rules it does not set take the `balanced` value."
             }
             Profile::Crowd => {
                 "`performance` plus crowd mode (`performance.crowd`) for thousands of players in \

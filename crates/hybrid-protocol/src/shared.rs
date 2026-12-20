@@ -472,6 +472,12 @@ mod tests {
         }
     }
 
+    /// Every waiting packet of every player has this size: rare large packets are boxed.
+    #[test]
+    fn inbound_packet_stays_small() {
+        assert!(size_of::<Inbound>() <= 64, "{}", size_of::<Inbound>());
+    }
+
     #[test]
     fn inbound_queue_never_holds_more_than_max() {
         let (tx, rx) = inbound_queue(2);

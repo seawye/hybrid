@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The fast checks of .github/workflows/ci.yml: formatting, the provenance scan, the package
-# check, the generated-file checks (codegen, egg with the configuration reference, parity
+# check, the check for commits that silently undo landed ones (scripts/revert-guard.py), the
+# generated-file checks (codegen, egg with the configuration reference, parity
 # goldens, the ABI snapshots with the C header and the plugin SDK's event views) and clippy with
 # the clean-code rules over the packages the change can affect (`cargo xtask lints --since`,
 # see `cargo xtask affected`): what the change since its merge base with origin/dev touches and
@@ -8,8 +9,10 @@
 # rustup installs that skip components, keys Cargo ignores) and the smoke run of every micro
 # benchmark whose file the change touches (scripts/bench-smoke.sh). Keep in sync with ci.yml,
 # which lints the whole workspace and smoke-runs every benchmark.
-# Not here, only in the full check (the train's test suite and ci.yml): the tests, among them
-# the parity scenarios (`cargo xtask parity quick` runs their quick tier by hand), and the
+# The tests run only where a change touches the pinned Minecraft version, the data fixes or data
+# recorded from Vanilla (`cargo xtask version guard`: exactly the tests that depend on it).
+# Not here, only in the full check (the train's test suite and ci.yml): the other tests, among
+# them the parity scenarios (`cargo xtask parity quick` runs their quick tier by hand), and the
 # binary size check (`cargo xtask size`). QUICK_CHECK_BASE=<rev> sets the base; when no base
 # is found, the whole workspace is linted.
 #
@@ -53,6 +56,12 @@ time_left() {
 # failures (exit 75), never as check failures. A slot deleted before or during a check is made
 # anew, and a check whose slot vanished under it (exit 76) runs once more in a fresh one.
 #
+# QUICK_CHECK_WARM=1 pre-warms the slots instead (started by the train check after each landing
+# on dev, at low priority in its own session): every free slot, one after another, builds HEAD
+# with the whole workspace linted, so the next checks only build their own change. A slot being
+# warmed never delays a check: a check that finds no free slot stops the warming (its session id
+# is in slot<n>.warm) and takes that slot with what it built so far. Busy slots are left alone.
+#
 # Takes the lock of slot $1 on fd 9 (with -n in $2: only if free). A lock file deleted and made
 # anew while it was waited for is taken again: else two checks would share the slot.
 take_slot() {
@@ -62,6 +71,19 @@ take_slot() {
         # shellcheck disable=SC2086
         flock ${2:-} 9 || return 1
         [ "$(stat -L -c %d:%i /dev/fd/9)" = "$(stat -c %d:%i "$lock" 2>/dev/null)" ] && return 0
+    done
+}
+# Stops the pre-warming builds in the slots below $1 (QUICK_CHECK_WARM): a check comes first.
+stop_warming() {
+    local f sid
+    for f in "$1"/slot*.warm; do
+        [ -f "$f" ] || continue
+        sid=$(cat "$f" 2>/dev/null)
+        if ! [[ $sid =~ ^[0-9]+$ ]] || ! grep -qa quick-check "/proc/$sid/cmdline" 2>/dev/null; then
+            continue
+        fi
+        echo "(stopping the pre-warming build in ${f##*/}: a check comes first)"
+        pkill -TERM -s "$sid" 2>/dev/null
     done
 }
 # The slots, the one used last first; a slot without a built target directory counts as unused.
@@ -127,6 +149,7 @@ slot_check() {
         fi
     ) 8>"$root/init.lock" || return 76
     order=$(slot_order "$root" "$count")
+    [ -n "${warm_slot:-}" ] && order=$warm_slot
     while :; do
         for n in $order; do
             if take_slot "$n" -n; then
@@ -134,6 +157,9 @@ slot_check() {
                 break 2
             fi
         done
+        # Pre-warming takes a free slot or none.
+        [ -n "${warm_slot:-}" ] && { echo "(slot $warm_slot busy, not warmed)"; return 0; }
+        stop_warming "$root"
         if [ "$(time_left)" -le 0 ]; then
             echo "!! QUICK CHECK TIME BOX: all $count quick-check slots stayed busy for $((SECONDS - waited)) s, until the deadline"
             return 75
@@ -143,6 +169,7 @@ slot_check() {
         sleep 2
     done
     waited=$((SECONDS - waited))
+    [ -n "${warm_slot:-}" ] && echo $$ >"$root/slot$i.warm"
     slot=$root/slot$i
     target=$root/target$i
     [ -d "$target/debug" ] || cold=1
@@ -175,9 +202,21 @@ slot_check() {
         echo "!! (an API dev removed or renamed meanwhile): rebase onto origin/dev and adapt the branch."
     fi
     touch "$root/slot$i.used" 2>/dev/null
+    rm -f "$root/slot$i.warm"
     exec 9>&-
     return $rc
 }
+# Pre-warming lints the whole workspace (an empty base) in every free slot.
+if [ "${QUICK_CHECK_WARM:-0}" = 1 ] && [ -n "${QUICK_CHECK_SLOTS:-}" ]; then
+    # In a session of its own: a check stops the whole session, and only it.
+    [ "$(ps -o sid= -p $$ | tr -d ' ')" = $$ ] || exec setsid -w bash scripts/quick-check.sh
+    export QUICK_CHECK_BASE=''
+    base_auto=0
+    for ((warm_slot = 0; warm_slot < ${QUICK_CHECK_SLOT_COUNT:-4}; warm_slot++)); do
+        slot_check
+    done
+    exit 0
+fi
 # The base of the change, found in the checkout itself (a slot has no origin/dev).
 base_auto=0
 if [ -z "${QUICK_CHECK_BASE+set}" ]; then
@@ -301,6 +340,8 @@ fmt_log=$(mktemp)
     step bash scripts/names.sh
     step bash scripts/release-guard.sh
     step python3 scripts/ci-lint.py
+    # shellcheck disable=SC2086
+    step python3 scripts/revert-guard.py ${QUICK_CHECK_BASE:-}
     [ $late = 1 ] && exit 124
     [ $status = 0 ] && [ $infra = 1 ] && exit 75
     exit $status
@@ -318,6 +359,9 @@ step cargo test --locked -q -p hybrid-plugin --test generated
 # Clippy with the clean-code rules (#502), over the packages the change can affect.
 if [ -n "${QUICK_CHECK_BASE:-}" ]; then
     step cargo xtask lints --since "$QUICK_CHECK_BASE"
+    # The tests that depend on the Minecraft version, the data fixes and the data recorded from
+    # Vanilla, when the change touches any of them (a version switch, goldens); else no build.
+    step cargo xtask version guard --since "$QUICK_CHECK_BASE"
 else
     step cargo xtask lints
 fi

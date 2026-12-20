@@ -44,6 +44,88 @@ impl Drop for Closing {
 }
 
 impl LentWorlds<'_> {
+    /// The loaded worlds if a joint cut is possible now.
+    fn group_worlds(&mut self) -> Option<Vec<WorldId>> {
+        if !self.lent_all
+            || self.server.crashed.is_some()
+            || self
+                .global
+                .world
+                .level
+                .writer()
+                .journal()
+                .is_some_and(|j| j.in_transit())
+        {
+            return None;
+        }
+        let ids = self.server.loaded_worlds();
+        if ids
+            .iter()
+            .any(|id| self.world(id.index()).is_none_or(|w| w.in_transit()))
+        {
+            return None;
+        }
+        Some(ids)
+    }
+
+    pub(crate) fn capture_group(&mut self) -> bool {
+        let Some(ids) = self.group_worlds() else {
+            return false;
+        };
+        let global = Arc::clone(&self.global);
+        let mut ok = true;
+        for id in ids {
+            ok &= self
+                .world(id.index())
+                .is_some_and(|w| w.capture_group(&global));
+        }
+        ok
+    }
+
+    /// [`LentWorlds::capture_group`] without waiting for the chunk encoding: returns the worlds
+    /// whose rounds [`LentWorlds::finish_group`] must commit and whether the cut is complete
+    /// so far.
+    pub(crate) fn begin_group(&mut self) -> (Vec<WorldId>, bool) {
+        let Some(ids) = self.group_worlds() else {
+            return (Vec::new(), false);
+        };
+        let global = Arc::clone(&self.global);
+        let compute = self.server.compute.clone();
+        let mut ok = true;
+        let mut begun = Vec::with_capacity(ids.len());
+        for id in ids {
+            match self
+                .world(id.index())
+                .map(|w| w.begin_group(&global, &compute))
+            {
+                Some(Some(ready)) => {
+                    ok &= ready;
+                    begun.push(id);
+                }
+                _ => ok = false,
+            }
+        }
+        (begun, ok)
+    }
+
+    /// Commits the rounds of [`LentWorlds::begin_group`] (behind the cut's publication).
+    pub(crate) fn finish_group(&mut self, begun: &[WorldId]) {
+        for id in begun {
+            if let Some(world) = self.world(id.index()) {
+                world.level_mut().chunks.finish_group();
+            }
+        }
+    }
+
+    /// Waits until the previous cut's records are taken (see [`LentWorlds::begin_group`]).
+    pub(crate) fn wait_for_fence(&mut self) {
+        for id in self.server.loaded_worlds() {
+            if let Some(world) = self.world(id.index()) {
+                world.level_mut().chunks.wait_for_fence();
+            }
+        }
+    }
+
     fn current(&mut self, handle: WorldHandle) -> Result<WorldId, Status> {
         let id = WorldId(u16::try_from(handle.index).map_err(|_| status::NOT_FOUND)?);
         let dims = &self.global.world.dimensions;
@@ -74,11 +156,21 @@ impl LentWorlds<'_> {
                 .presences()
                 .iter()
                 .any(|(_, w, _)| *w == id)
-            || (!saving && self.global.world.level.level_writes.pending())
+            || (!saving
+                && (self.server.pending_world_saves.contains_key(&id)
+                    || self.global.world.level.level_writes.pending()))
         {
             return Err(status::DENIED);
         }
+        let global = Arc::clone(&self.global);
         let world = self.world(id.index()).ok_or(status::NOT_FOUND)?;
+        if !saving
+            && let Some(j) = global.world.level.writer().journal()
+            && (j.independent(id.0).is_err() || j.holds_dimension(world.dimension()))
+        {
+            j.request();
+            return Err(status::DENIED);
+        }
         if world.occupied()
             || (!saving
                 && (world.data.writes.pending() || world.level().chunks.outstanding_writes()))
@@ -88,6 +180,40 @@ impl LentWorlds<'_> {
         Ok(id)
     }
 
+    fn check_independent(&mut self, id: WorldId) -> Result<(), Status> {
+        if let Some(j) = self.global.world.level.writer().journal()
+            && (self.server.crashed.is_some()
+                || j.independent(id.0).is_err()
+                || self.world(id.index()).is_none_or(|w| w.in_transit()))
+        {
+            return Err(status::DENIED);
+        }
+        Ok(())
+    }
+
+    /// The post-tick owner captures the selected generation before releasing it.
+    /// A transfer since acceptance requires a joint cut instead.
+    pub(crate) fn publish_pending(&mut self) {
+        let global = Arc::clone(&self.global);
+        let writer = global.world.level.writer();
+        let Some(j) = writer.journal() else { return };
+        for (id, generation) in std::mem::take(&mut self.server.pending_world_saves) {
+            if global.world.dimensions.generation(id) != Some(generation) {
+                continue;
+            }
+            if self.check_independent(id).is_err()
+                || !self.world(id.index()).is_some_and(|world| {
+                    world.capture_group(&global)
+                        && writer
+                            .publish_world(id.0, world.dimension().to_owned(), false)
+                            .is_ok()
+                })
+            {
+                j.request_explicit();
+            }
+        }
+    }
+
     pub(super) fn save_checked(
         &mut self,
         handle: WorldHandle,
@@ -95,6 +221,9 @@ impl LentWorlds<'_> {
         unloading: bool,
     ) -> Result<(), Status> {
         let id = self.current(handle)?;
+        if flush && !unloading {
+            self.check_independent(id)?;
+        }
         self.world(id.index()).ok_or(status::NOT_FOUND)?.fire_save();
         if unloading {
             self.removable(handle, true)?;
@@ -103,6 +232,9 @@ impl LentWorlds<'_> {
         }
         let global = Arc::clone(&self.global);
         let level = &global.world.level;
+        if flush && !unloading {
+            self.check_independent(id)?;
+        }
         let world = self.world(id.index()).ok_or(status::NOT_FOUND)?;
         let data_errors = world.data.writes.failures();
         let level_errors = level.level_writes.failures();
@@ -119,13 +251,44 @@ impl LentWorlds<'_> {
                 ok = false;
             }
         }
-        if !ok
-            || data_errors != world.data.writes.failures()
-            || level_errors != level.level_writes.failures()
-        {
+        ok &= data_errors == world.data.writes.failures();
+        let name = world.dimension().to_owned();
+        if ok && level.writer().journal().is_some() {
+            if flush {
+                // Unloading can follow a player transfer while both worlds are still linked.
+                let captured = if unloading {
+                    self.capture_group()
+                } else {
+                    self.check_independent(id).is_ok()
+                        && self
+                            .world(id.index())
+                            .is_some_and(|world| world.capture_group(&global))
+                };
+                ok = captured
+                    && self.world(id.index()).is_some_and(|world| {
+                        world.level_mut().chunks.wait_for_commit();
+                        world.level().chunks.unconfirmed_commit().is_none()
+                    })
+                    && if unloading {
+                        level.writer().publish_now()
+                    } else {
+                        level
+                            .writer()
+                            .publish_world(id.0, name.clone(), true)
+                            .is_ok()
+                    };
+                if ok {
+                    self.server.pending_world_saves.remove(&id);
+                }
+            } else {
+                self.server
+                    .pending_world_saves
+                    .insert(id, handle.generation);
+            }
+        }
+        if !ok || level_errors != level.level_writes.failures() {
             log::error!(
-                "Partial save of {} (chunks, saved data or level.dat); retained writes will retry",
-                world.dimension()
+                "Partial save of {name} (chunks, saved data or level.dat); retained writes will retry"
             );
             return Err(status::ERROR);
         }
@@ -235,6 +398,22 @@ impl LentWorlds<'_> {
         }
         if !online.is_empty() {
             return Err(status::DENIED);
+        }
+        if global.world.level.writer().journal().is_some() {
+            if !self.capture_group() {
+                return Err(status::ERROR);
+            }
+            for id in global.world.dimensions.worlds() {
+                let world = self.world(id.index()).ok_or(status::WRONG_OWNER)?;
+                world.players.save_all(world.level());
+            }
+            return global
+                .world
+                .level
+                .writer()
+                .publish_now()
+                .then_some(())
+                .ok_or(status::ERROR);
         }
         let mut ok = true;
         for id in global.world.dimensions.worlds() {

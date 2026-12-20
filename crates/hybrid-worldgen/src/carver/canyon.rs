@@ -1,10 +1,10 @@
 //! `CanyonWorldCarver`: one long, tall ravine per start chunk.
 
+use serde_json::Value;
 use hybrid_base::ChunkPos;
 use hybrid_base::jcast;
 use hybrid_base::math::{cos, sin};
 use hybrid_base::random::{LegacyRandom, RandomSource};
-use serde_json::Value;
 
 use super::providers::{FloatProvider, HeightProvider, WorldGenerationContext, random_between};
 use super::{Cuts, RANGE, Skip, block_x, block_z, probability};

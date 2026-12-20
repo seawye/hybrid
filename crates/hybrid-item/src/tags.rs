@@ -4,6 +4,7 @@
 //! ordered members (holder sets) are the [`RegistryTags`]. Code that reads both gets them through
 //! [`TagSource`], which the game data implements.
 
+use hybrid_data::names;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -147,19 +148,19 @@ impl GameTags {
         use hybrid_data::registry::{BLOCK, ENTITY_TYPE, ITEM};
         GameTags {
             items: Arc::new(TagIndex::build(
-                registry_tags.get("minecraft:item"),
+                registry_tags.get(names::registry::ITEM),
                 ITEM.len(),
                 ItemTag::COUNT,
                 item_number,
             )),
             blocks: Arc::new(TagIndex::build(
-                registry_tags.get("minecraft:block"),
+                registry_tags.get(names::registry::BLOCK),
                 BLOCK.len(),
                 BlockTag::COUNT,
                 block_number,
             )),
             entities: Arc::new(TagIndex::build(
-                registry_tags.get("minecraft:entity_type"),
+                registry_tags.get(names::registry::ENTITY_TYPE),
                 ENTITY_TYPE.len(),
                 EntityTypeTag::COUNT,
                 entity_number,

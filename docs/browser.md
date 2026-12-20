@@ -85,9 +85,16 @@ Errors are `RuntimeError`s with a `code` (`eula`, `busy`, `another-running`, `ru
   folder, or a ZIP backup). A file the mirror never wrote is never removed.
 - **Endpoints:** the relay is fixed; `rt.configure({ gateway, apiRelay, env })` works only on
   `localhost` (the developer page's `?gateway=` and `?api-relay=`). `rt.start(id, { relay })`
-  may name one relay of the production cluster (`<id>.relays.localhost`, the page
+  may name one relay of the production cluster (`<id>.relays.tunnel.hybrid.local`, the page
   measures them through the gateway's `/relays` and `/ping`): the tunnel and its streams go
   through that relay's gateway, and through the domain's once it fails to open.
+- **Trust in the relay:** the server sends Mojang's session check (`hasJoined`) and its other
+  Mojang API requests through the relay's `/fetch`, only to the operator's relays
+  (`https://tunnel.hybrid.local:25581`; any on a developer page, otherwise none). The relay's
+  answer decides who joins under which name: a dishonest or taken-over relay could let anyone
+  join as any player, also as an operator, and place itself inside the encryption of the
+  players' connections. Against an honest relay, play traffic stays encrypted between the
+  player and the tab. A native server asks Mojang directly and does not need this trust.
 
 ## How it works
 
@@ -99,7 +106,7 @@ Errors are `RuntimeError`s with a `code` (`eula`, `busy`, `another-running`, `ru
 | WASI preview 1 | The kernel worker (`kernel.js`): descriptors, files, clocks, randomness, `poll_oneoff`. The threads call it synchronously over shared memory. |
 | Files | OPFS with synchronous access handles in the browser (`storage-opfs.js`), the machine's folder under Node (`storage-node.js`). |
 | Network | `hybrid-platform`'s `browser` feature: streams to other hosts are WebSockets to the relay's gateway (`wss://<relay>:25581/`), HTTP goes through `fetch`. |
-| Mojang's APIs | They answer browsers without CORS headers, so the session and services APIs go through the relay's gateway (`/fetch?url=`); the Vanilla data comes from Mojang directly. |
+| Mojang's APIs | They answer browsers without CORS headers, so the session and services APIs go through the operator's relay gateway (`/fetch?url=`, see *Trust in the relay*); the Vanilla data comes from Mojang directly. |
 
 ### What the page gets from the shell
 
@@ -139,7 +146,8 @@ Errors are `RuntimeError`s with a `code` (`eula`, `busy`, `another-running`, `ru
   and exits 1 with the reason on standard error. A new `level-name` renames an existing world
   folder; `level-seed` cannot change once the world exists. No world is loaded.
 - **Browser defaults** (`src/defaults.rs`, applied at the start and on every config reload):
-  `online-mode` is always on (the relay carries only encrypted play traffic; the runtime sets
+  `online-mode` is always on (no one joins under another player's name, as far as the relay's
+  session answer is honest, see *Trust in the relay*; the runtime sets
   `HYBRID_WEB_TEST=1` for local end-to-end tests with offline bots only), and where
   `hybrid.toml` does not set them: `storage.world-format = "anvil"` (an exported world opens
   in Vanilla), `tunnel.enabled = true`, `performance.threads.tick-phases` at most 4 and
@@ -147,7 +155,7 @@ Errors are `RuntimeError`s with a `code` (`eula`, `busy`, `another-running`, `ru
 
 URL parameters of the developer page (localhost only): `gateway` (WebSocket address template, `{host}` and `{port}` are
 replaced; default `wss://{host}:25581/`) and `api-relay` (prefix for Mojang API requests; empty
-turns it off).
+turns it off). Outside `localhost` only the operator's relays serve as `api-relay`.
 
 A relay serves browser servers when its `listen.gateway` is set and its `[tls]` certificate is
 publicly trusted (browsers refuse a self-signed one).

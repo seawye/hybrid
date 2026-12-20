@@ -16,6 +16,7 @@ use crate::{Result, read, read_json};
 
 mod block_props;
 mod datafix;
+pub mod names;
 mod tags;
 
 const HEADER: &str =
@@ -62,6 +63,7 @@ const SHAPE_KINDS: &[&str] = &[
 /// the current version.
 pub fn generate(data: &Path) -> Result<Vec<(String, String)>> {
     let regs = read_json(&data.join("registries.json"))?;
+    let names = names::Names::read(data)?;
     let files = vec![
         ("mod.rs", module_file()),
         ("version.rs", version(&read(&data.join("version.toml"))?)?),
@@ -71,10 +73,8 @@ pub fn generate(data: &Path) -> Result<Vec<(String, String)>> {
         ("entities.rs", entities(data)?),
         ("datafix.rs", datafix::generate(&data.join("datafix"))?),
         ("registries.rs", registries(&regs)?),
-        (
-            "tags.rs",
-            tags::generate(&read_json(&data.join("tags.json"))?)?,
-        ),
+        ("tags.rs", tags::generate(&names.tags)?),
+        ("names.rs", names::generate(&names)?),
         (
             "packets.rs",
             packets(&read_json(&data.join("packets.json"))?)?,
@@ -151,6 +151,7 @@ fn module_file() -> String {
         "entities",
         "fluids",
         "items",
+        "names",
         "packets",
         "registries",
         "tags",

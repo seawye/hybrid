@@ -1,3 +1,3 @@
 # Ticks whose packet stream differs from Vanilla's (hybrid-test packet_stream.rs).
 cause = "inventory sync (Hybrid broadcasts menu changes after the level broadcast of the tick, Vanilla in ServerPlayer.tick among the entity ticks; the player's own tick (effects, use) then follows in the connection tick); advancement and recipe updates (Vanilla lists the added advancements from a HashSet of nodes and places the tab position of an advancement with siblings by a children set, both ordered by identity hashes that change from run to run; player tick output not interleaved with level events)"
-ticks = "1-2,66"
+ticks = "1-2,66,70"

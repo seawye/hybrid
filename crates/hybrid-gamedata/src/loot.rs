@@ -44,14 +44,15 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
+use hybrid_base::hash::FxHashMap;
 use std::collections::HashMap;
 use std::fmt;
 
+use serde_json::Value;
 use hybrid_base::Vec3;
 use hybrid_base::random::RandomSource;
 use hybrid_data::block::{BlockId, BlockState};
 use hybrid_protocol::item::ItemStack;
-use serde_json::Value;
 
 mod eval;
 mod eval_func;
@@ -63,13 +64,15 @@ mod eval_num;
 pub use eval_num::*;
 mod parse;
 mod parse_func;
+mod scores_only;
+pub use scores_only::ScoreChecks;
 mod tables;
 mod validate;
 
-/// The NBT path of the `copy_custom_data` function and the `storage` number provider.
-pub use hybrid_command::nbt_path::NbtPath;
 pub use parse::*;
 pub use parse_func::*;
+/// The NBT path of the `copy_custom_data` function and the `storage` number provider.
+pub use hybrid_command::nbt_path::NbtPath;
 pub use tables::*;
 pub use validate::{ParamSet, Validated};
 
@@ -237,7 +240,10 @@ pub trait LootWorld {
     }
     /// `NbtPredicate.getEntityTagToCompare`: the entity's data (a player's with its
     /// `SelectedItem`).
-    fn entity_nbt(&self, _entity: hybrid_world::entity::EntityId) -> Option<hybrid_nbt::Compound> {
+    fn entity_nbt(
+        &self,
+        _entity: hybrid_world::entity::EntityId,
+    ) -> Option<hybrid_nbt::Compound> {
         None
     }
     /// The command storage `id`.
@@ -508,15 +514,17 @@ pub struct LootTables {
     predicates: Vec<Cond>,
     /// Named item modifiers (`data/<ns>/item_modifier/`), referenced by index.
     modifiers: Vec<Func>,
+    /// Whether each named predicate reads only scores ([`LootTables::reads_only_scores`]).
+    scores_only: Box<[bool]>,
     /// Predicate and item modifier indices by id.
-    predicate_ids: HashMap<String, u32>,
-    modifier_ids: HashMap<String, u32>,
+    predicate_ids: FxHashMap<String, u32>,
+    modifier_ids: FxHashMap<String, u32>,
     /// Named number providers (`data/<ns>/context_int_provider/`,
     /// `context_float_provider/`), referenced by index, and their indices by id.
     int_providers: Vec<IntProvider>,
     float_providers: Vec<FloatProvider>,
-    int_ids: HashMap<String, u32>,
-    float_ids: HashMap<String, u32>,
+    int_ids: FxHashMap<String, u32>,
+    float_ids: FxHashMap<String, u32>,
     /// The JSON of the named predicates (advancement predicates refer to them by id).
     predicate_json: HashMap<String, Value>,
     /// Files that failed to parse, with the reason.
@@ -1160,6 +1168,9 @@ struct Eval<'t, 'x> {
     /// Empty results (a `discard` modifier) stay in the output as empty stacks, as
     /// `LootTable.getRandomItems` passes them on (`/loot`).
     keep_empty: bool,
+    /// A modifier failed as Vanilla's throws (a bundle weight overflow): the evaluation
+    /// stops and its results are dropped.
+    failed: bool,
 }
 
 /// An item modifier (`LootItemFunction`, a list is a sequence) parsed on its own.
@@ -1207,6 +1218,7 @@ impl<'a> LootEval<'a> {
             depth: 0,
             allow_additional_cost: self.additional_cost_allowed,
             keep_empty: false,
+            failed: false,
         }
     }
 }
@@ -1241,7 +1253,12 @@ impl LootFunction {
     ) {
         let mut out = Vec::new();
         let mut e = eval.eval(&mut out);
+        let before = stack.clone();
         e.apply(data, &self.0, stack);
+        if e.failed {
+            log::warn!("loot: an item modifier failed (bundle weight overflow)");
+            *stack = before;
+        }
     }
 }
 

@@ -89,17 +89,17 @@ impl Level {
         {
             self.affect_neighbors_after_removal(old, pos, moved);
         }
-        if self.block(pos).block() != new_block {
+        if self.block_since(pos, after, state).block() != new_block {
             return committed;
         }
         if flags & update::SKIP_ON_PLACE == 0 {
             self.on_place(state, pos, old, moved);
         }
-        if self.block(pos).block() == new_block {
+        if self.block_since(pos, after, state).block() == new_block {
             self.block_entity_placed(state, pos);
         }
         // `Level.setBlock`.
-        if self.block(pos) == state {
+        if self.block_since(pos, after, state) == state {
             if flags & update::CLIENTS != 0 {
                 self.send_block_updated(pos);
                 if old.collision_shape() != state.collision_shape() {
@@ -129,6 +129,19 @@ impl Level {
             }
         }
         true
+    }
+
+    /// [`Level::block`] at `pos`, where `state` was set under the read key `key`: that state
+    /// without the read while nothing was written since and reads are pure. Air is read, as
+    /// a section without other blocks hides its air variants.
+    #[inline]
+    fn block_since(&self, pos: BlockPos, key: (u64, u64), state: BlockState) -> BlockState {
+        if !state.is_air() && self.chunks.view().read_key() == key && self.chunks.reads_are_pure() {
+            debug_assert_eq!(self.block(pos), state, "{pos:?}");
+            state
+        } else {
+            self.block(pos)
+        }
     }
 
     /// Writes many blocks of one section as a world editor's fast mode does (the batch block
@@ -289,7 +302,18 @@ impl Level {
     ) {
         for direction in shared::UPDATE_SHAPE_ORDER {
             let neighbour = pos.relative(direction);
-            self.neighbor_shape_changed(direction.opposite(), neighbour, pos, state, flags, limit);
+            // `neighbor_shape_changed` without building the update for a neighbour whose
+            // shape never changes.
+            if !self.shape_idle(direction.opposite(), neighbour, pos) {
+                self.queue_and_run(neighbors::Update::Shape {
+                    direction: direction.opposite(),
+                    neighbour_state: state,
+                    pos: neighbour,
+                    neighbour_pos: pos,
+                    flags,
+                    limit,
+                });
+            }
         }
     }
 

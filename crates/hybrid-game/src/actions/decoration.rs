@@ -72,6 +72,7 @@ pub(crate) trait DecorationActions {
     fn decoration_load(
         seeds: &Seeds,
         tag: &Compound,
+        seed: Option<i64>,
     ) -> Option<(EntityTypeId, LoadedEntity, Decor, EntityFlags)>;
     fn decoration_save(ents: &Entities, id: EntityId) -> Option<Compound>;
     #[allow(

@@ -15,8 +15,8 @@ pub(crate) use crate::state::mob::brain::memory;
 pub mod sensing;
 pub mod sensor;
 
-use hybrid_base::BlockPos;
 use hybrid_base::random::RandomSource;
+use hybrid_base::{BlockPos, Vec3};
 use hybrid_data::registry::qualify;
 use hybrid_world::entity::EntityId;
 
@@ -31,6 +31,14 @@ use super::Tick;
 
 use crate::state::mob::brain::ActivityData;
 pub use crate::state::mob::brain::{Activity, Brain, Child, Node, Schedule};
+
+impl Tracker {
+    /// `EntityTracker.currentPosition` for the item after pickup.
+    fn item_eye(mut pos: Vec3) -> Tracker {
+        pos.y += f64::from(hybrid_data::entity::ids::ITEM.info().eye_height);
+        Tracker::at(pos)
+    }
+}
 
 impl Activity {
     fn bit(self) -> u32 {
@@ -457,6 +465,24 @@ impl Brain {
         match self.get(m)? {
             MemValue::Vec3(v) => Some(*v),
             _ => None,
+        }
+    }
+
+    /// `EntityTracker` keeps the discarded item visible at its final position. Preserve
+    /// that position until the sensor or the running behaviours replace their memories.
+    pub(super) fn item_picked_up(&mut self, item: EntityId, pos: Vec3) {
+        use MemoryType as M;
+        if self.entity(M::NearestVisibleWantedItem) == Some(item) {
+            self.set(M::NearestVisibleWantedItem, MemValue::Vec3(pos));
+        }
+        if self.look_target().and_then(|l| l.entity_id()) == Some(item) {
+            self.set(M::LookTarget, MemValue::Look(Tracker::item_eye(pos)));
+        }
+        if let Some(mut walk) = self.walk_target()
+            && walk.target.entity_id() == Some(item)
+        {
+            walk.target = Tracker::at(pos);
+            self.set(M::WalkTarget, MemValue::Walk(walk));
         }
     }
 

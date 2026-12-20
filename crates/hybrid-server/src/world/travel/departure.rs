@@ -8,6 +8,8 @@ use super::{
 use crate::dimensions::Environment;
 use crate::global::Global;
 use crate::player_list::Uuid;
+use landing::Landing;
+use placement::{containing, size, valid_destination};
 use hybrid_base::{BlockPos, Vec3};
 use hybrid_game::mob;
 use hybrid_game::portal::{self, PortalKind, TravelRequest};
@@ -15,8 +17,6 @@ use hybrid_game::survival::Rule;
 use hybrid_protocol::packets::play::clientbound::{RemoveEntities, relative};
 use hybrid_world::chunks::FULL_LEVEL;
 use hybrid_world::entity::EntityId;
-use landing::Landing;
-use placement::{containing, size, valid_destination};
 use std::sync::Arc;
 
 impl ServerWorld {
@@ -64,7 +64,11 @@ impl ServerWorld {
         let entity = self.level.entities.store.get(id)?;
         let rot = entity.rot();
         let to = match &route {
-            Route::NetherPortal { scaled, .. } => *scaled,
+            // `getExitPortal`: the block of the scaled position, where the search starts.
+            Route::NetherPortal { scaled, .. } => {
+                let p = containing(*scaled);
+                Vec3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z))
+            }
             Route::EndPlatform => {
                 let p = portal::END_SPAWN_POINT;
                 Vec3::new(f64::from(p.x) + 0.5, f64::from(p.y), f64::from(p.z) + 0.5)
@@ -273,7 +277,7 @@ impl ServerWorld {
                 continue;
             }
             if self.level.entities.player(p).is_some() {
-                if let Some(mut rider) = self.take_player(p, Route::Back) {
+                if let Some(mut rider) = self.take_player(p, Route::Back, target) {
                     rider.mount = hybrid_game::mob::uuid_of(&nbt);
                     ctx.global
                         .roster
@@ -289,6 +293,13 @@ impl ServerWorld {
         }
         self.level.entities.despawn_kept(id);
         let traveller = EntityTraveller {
+            _transit: ctx
+                .global
+                .world
+                .level
+                .writer()
+                .journal()
+                .map(|j| j.travelling(self.id.0, target.0)),
             nbt,
             width,
             height,
@@ -336,6 +347,7 @@ impl ServerWorld {
         traveller: EntityTraveller,
     ) {
         let EntityTraveller {
+            _transit,
             mut nbt,
             width,
             height,
@@ -683,7 +695,7 @@ impl ServerWorld {
                 x_rot,
                 keep_rotation,
             };
-            let Some(mut traveller) = self.take_player(id, route) else {
+            let Some(mut traveller) = self.take_player(id, route, target) else {
                 return;
             };
             traveller.velocity = Vec3::new(0.0, 0.0, 0.0);
@@ -705,8 +717,15 @@ impl ServerWorld {
         let Some(nbt) = Self::take_entity(&mut self.level, id, pos, y_rot, x_rot) else {
             return;
         };
+        let transit = global
+            .world
+            .level
+            .writer()
+            .journal()
+            .map(|j| j.travelling(self.id.0, target.0));
         frame.run_in_world(target, move |world: &mut ServerWorld| {
             Self::load_moved(&mut world.level, nbt);
+            drop(transit);
         });
     }
 
@@ -742,7 +761,10 @@ impl ServerWorld {
 
     /// Loads an entity [`Self::take_entity`] took out of another world into `level` and fires
     /// the plugins' spawn event with the dimension travel reason.
-    pub(crate) fn load_moved(level: &mut hybrid_game::level::Level, nbt: hybrid_nbt::Compound) {
+    pub(crate) fn load_moved(
+        level: &mut hybrid_game::level::Level,
+        nbt: hybrid_nbt::Compound,
+    ) {
         if level.load_entity(nbt) {
             // The entity just loaded is the last one.
             if let Some(id) = level.entities.store.last_row() {
@@ -761,7 +783,7 @@ impl ServerWorld {
         route: Route,
         after_worlds: bool,
     ) {
-        let Some(traveller) = self.take_player(id, route) else {
+        let Some(traveller) = self.take_player(id, route, target) else {
             return;
         };
         if target == self.id {
@@ -784,7 +806,12 @@ impl ServerWorld {
     }
 
     /// `removePlayerImmediately`: the player entity leaves; its data travels.
-    pub(super) fn take_player(&mut self, id: EntityId, route: Route) -> Option<Traveller> {
+    pub(super) fn take_player(
+        &mut self,
+        id: EntityId,
+        route: Route,
+        target: WorldId,
+    ) -> Option<Traveller> {
         // `Player.remove`: the open menu closes (`doCloseContainer`) before the player leaves,
         // so it is never checked against the other world.
         hybrid_game::menu::close_for(&mut self.level, id);
@@ -837,6 +864,14 @@ impl ServerWorld {
         // The camera entity stays behind (`setCamera(this)` of the transition).
         data.connection.camera = None;
         Some(Traveller {
+            _transit: self
+                .frame
+                .global
+                .world
+                .level
+                .writer()
+                .journal()
+                .map(|j| j.travelling(self.id.0, target.0)),
             uuid,
             network_id: removed.network_id,
             data,

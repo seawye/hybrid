@@ -22,7 +22,10 @@ pub trait ServerHost: api::Server {
     /// Queues a plugin's chunk request to its world (`hybrid.chunks` 1.1 `request`); the
     /// world reports it with `token` to [`crate::PluginHost::chunk_requests_done`] once it
     /// ended.
-    fn request_chunk(&self, _request: crate::ChunkRequest<'_>) -> Result<(), hybrid_abi::Status> {
+    fn request_chunk(
+        &self,
+        _request: crate::ChunkRequest<'_>,
+    ) -> Result<(), hybrid_abi::Status> {
         Err(hybrid_abi::status::UNSUPPORTED)
     }
 }

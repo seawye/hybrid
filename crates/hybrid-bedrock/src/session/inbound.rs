@@ -290,6 +290,7 @@ impl Session {
         if !extra.block_actions.is_empty() {
             self.block_actions(&extra.block_actions);
         }
+        self.mining_tick();
         if let Some(req) = extra.stack_request {
             let resp = self.stack_request(&req);
             self.send(

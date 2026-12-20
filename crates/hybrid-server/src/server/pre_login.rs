@@ -52,13 +52,21 @@ fn run(waiting: &Mutex<Receiver<LoginCheck>>, passed: &Sender<LoginCheck>, plugi
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .recv();
-        let Ok(check) = next else {
+        let Ok(mut check) = next else {
             return;
         };
         let address = check.address.ip().to_string();
         let host = crate::plugins::virtual_host(&check);
-        let outcome =
-            plugins.player_pre_login(check.profile.id.0, &check.profile.name, (&address, &host));
+        let properties = hybrid_net::properties_json(&check.profile.properties);
+        let outcome = plugins.player_pre_login(
+            check.profile.id.0,
+            &check.profile.name,
+            (&address, &host),
+            &properties,
+        );
+        if let Some(json) = outcome.as_ref().and_then(|o| o.profile.as_deref()) {
+            change_profile(&mut check, json);
+        }
         match outcome {
             Some(o) if o.refused => check.refuse(o.message.map_or_else(
                 || Component::translatable("multiplayer.disconnect.generic", vec![]),
@@ -70,6 +78,19 @@ fn run(waiting: &Mutex<Receiver<LoginCheck>>, passed: &Sender<LoginCheck>, plugi
                 }
             }
         }
+    }
+}
+
+/// Paper's `AsyncPlayerPreLoginEvent.setPlayerProfile`: the connection logs in with the
+/// profile a handler set (the player's own client and everyone who sees it get it), unless it
+/// is not one the client accepts.
+fn change_profile(check: &mut LoginCheck, json: &str) {
+    match hybrid_net::changed_profile(json, &check.profile) {
+        Some(profile) => check.profile = profile,
+        None => log::warn!(
+            "A plugin's pre-login profile for {} is not valid; it logs in with its own",
+            check.profile.name
+        ),
     }
 }
 

@@ -5,12 +5,12 @@
 //! (`levelgen.feature.CuboidPlacement`). [`CaveSurface`] and [`parse_heightmap`] are the
 //! placement package's helpers that feature configurations use too.
 
+use serde_json::Value;
 use hybrid_base::jcast;
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Direction};
 use hybrid_chunk::HeightmapKind;
 use hybrid_data::block::{BlockState, ids};
-use serde_json::Value;
 
 use super::predicate::{BlockPredicate, parse_vec3i};
 use super::region::WorldGenRegion;
@@ -626,8 +626,8 @@ fn bool_or(json: &Value, name: &str, default: bool) -> Result<bool, Error> {
 
 #[cfg(test)]
 mod tests {
-    use hybrid_base::random::LegacyRandom;
     use serde_json::json;
+    use hybrid_base::random::LegacyRandom;
 
     use super::*;
 

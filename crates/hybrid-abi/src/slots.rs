@@ -52,6 +52,14 @@ decl! {
             positions: Items<BlockPos>,
             out: ItemsMut<u32>,
         ) -> Status;
+        /// Since 1.10. Writes the column a new world's spawn search starts at to `out`
+        /// (`ChunkGenerator.getOrigin`, the role of Bukkit's `getFixedSpawnLocation`): the
+        /// host searches its chunk first, then the chunks around it, for a column a player can
+        /// spawn on, as Vanilla does around the origin it finds. Only `x` and `z` are used.
+        /// [`status::NOT_FOUND`]: the search starts at chunk 0, 0. Asked once, before the spawn
+        /// search of a new world, on the thread that creates it.
+        pub type GeneratorSpawnFn =
+            unsafe extern "C" fn(instance: *mut c_void, out: *mut BlockPos) -> Status;
         /// Populates a batch of generated chunks: their blocks are filled in, changes are kept.
         pub type PopulateFn = unsafe extern "C" fn(
             user: *mut c_void,
@@ -102,6 +110,48 @@ decl! {
         /// Since 1.2. The server stops: called once after the last write, which the store
         /// answers until then (also after the plugin's `disable`, which comes first).
         pub type PlayerDataCloseFn = unsafe extern "C" fn(user: *mut c_void);
+        /// Since 1.8. Creates the instance of a density function type for one world and writes
+        /// it with its bounds to `out` (`size` set by the host). The world record is valid only
+        /// during the call.
+        pub type DensityCreateFn = unsafe extern "C" fn(
+            user: *mut c_void,
+            world: *const GenWorld,
+            out: *mut DensityInstance,
+        ) -> Status;
+        /// Since 1.8. Destroys a density function instance.
+        pub type DensityDestroyFn = unsafe extern "C" fn(instance: *mut c_void);
+        /// Since 1.8. Writes the values of a density function instance at the points of `grid`
+        /// to `out` (one per point, in the grid's order). Each value is a pure function of the
+        /// position: the same point gives the same value in every call. Called from many world
+        /// generation threads at once; the grid and `out` are valid only during the call.
+        pub type DensitySampleFn = unsafe extern "C" fn(
+            instance: *mut c_void,
+            grid: *const DensityGrid,
+            out: ItemsMut<f32>,
+        ) -> Status;
+        /// Since 1.8. Pushes the named density functions of the built-in generator that plugin
+        /// density functions replace for a generator instance (each [`GenDensity`] is copied
+        /// during the push), asked once after `steps`.
+        pub type GeneratorDensitiesFn =
+            unsafe extern "C" fn(instance: *mut c_void, out: *const ListSink<GenDensity>) -> Status;
+        /// Since 1.9. Pushes the rules the built-in features step of a generator instance
+        /// applies to placed features (each [`GenFeatureRule`] is copied during the push), asked
+        /// once after `steps`.
+        pub type GeneratorFeaturesFn = unsafe extern "C" fn(
+            instance: *mut c_void,
+            out: *const ListSink<GenFeatureRule>,
+        ) -> Status;
+        /// Since 1.11. Writes the per-chunk factors of the feature rules of a generator instance
+        /// ([`GenFeatureRule::factor`]) for decorating chunk (`chunk_x`, `chunk_z`) to `out`
+        /// (one per factor index, prefilled with 1). Each factor is a pure function of the
+        /// chunk. Called from many world generation threads at once; `out` is valid only during
+        /// the call.
+        pub type GeneratorFeatureFactorsFn = unsafe extern "C" fn(
+            instance: *mut c_void,
+            chunk_x: i32,
+            chunk_z: i32,
+            out: ItemsMut<f32>,
+        ) -> Status;
     }
     consts {
         /// When a chunk populator runs ([`PopulatorSpec::stage`]).
@@ -159,6 +209,16 @@ decl! {
             /// compound containing id and absolute integer x, y, z inside that area.
             /// The final block must have the given block entity type.
             BLOCK_ENTITIES = 2,
+        }
+        /// Since 1.8. The axes a density function's value depends on
+        /// ([`DensityInstance::axes`]).
+        pub mod density_axis: u32 {
+            /// Block X.
+            X = 1,
+            /// Block Y.
+            Y = 2,
+            /// Block Z.
+            Z = 4,
         }
     }
     structs {
@@ -221,6 +281,14 @@ decl! {
             /// without a built-in terrain part and in the populate step. Empty when the call
             /// has none.
             pub biomes: ItemsMut<u32>,
+            /// Since 1.12. The boxes of the structure pieces that reach the area in the
+            /// populate step: what the built-in features step places there, also in chunks of
+            /// the area it has not decorated yet (pieces of starts more than 8 chunks from the
+            /// centre are left out). A piece that settles on the ground only when it is placed
+            /// (a temple, an igloo, a shipwreck) reaches over the world's whole height until
+            /// then. Empty in other steps and without built-in `STRUCTURES`. Records that end
+            /// before this field have none.
+            pub structures: Items<BlockBox>,
         }
         /// Since 1.5. An existing block entity belonging to one population area.
         pub struct GenBlockEntity {
@@ -264,6 +332,110 @@ decl! {
             pub populate: Option<GeneratorPopulateFn>,
             /// Since 1.5. Takes precedence over `populate` when present.
             pub populate_with_data: Option<GeneratorPopulateDataFn>,
+            /// Since 1.8. The named density functions plugin density functions replace in the
+            /// built-in parts of an instance; null: none. Only for instances with built-in
+            /// parts.
+            pub densities: Option<GeneratorDensitiesFn>,
+            /// Since 1.9. Rules for the placed features of the built-in features step of an
+            /// instance; null: Vanilla's features. Only for instances with built-in
+            /// `DECORATIONS`.
+            pub features: Option<GeneratorFeaturesFn>,
+            /// Since 1.10. Where the spawn search of a new world starts; null: at chunk 0, 0.
+            /// Records that end before this field have none.
+            pub spawn: Option<GeneratorSpawnFn>,
+            /// Since 1.11. The per-chunk factors of the feature rules that name one; null: they
+            /// are 1.
+            pub feature_factors: Option<GeneratorFeatureFactorsFn>,
+        }
+        /// Since 1.9. How often the built-in features step places the placed features a rule
+        /// names. Rules apply in order: a later rule overrides an earlier one for the features
+        /// both name.
+        pub struct GenFeatureRule {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// A `worldgen/placed_feature` key (`minecraft:ore_diamond`) or a tag of them
+            /// (`#minecraft:...`), as the biomes list them for their decoration steps.
+            pub feature: Str,
+            /// How often each placement happens compared to Vanilla (finite, at least 0): 0 skips
+            /// the features, 1 keeps Vanilla's placements, 0.5 places each of Vanilla's
+            /// placements with probability one half, 2.5 runs the placement twice and a third
+            /// time with probability one half.
+            pub scale: f32,
+            /// Since 1.11. 0: the scale holds everywhere; `n`: in each decorated chunk the scale
+            /// is multiplied by the factor at index `n - 1` of the generator's `feature_factors`
+            /// (`n` at most 64). Records that end before this field have none.
+            pub factor: u32,
+        }
+        /// Since 1.8. A density function type `<plugin>:<name>`: a terrain or climate function
+        /// the built-in generator samples like its own ([`GenDensity`]).
+        pub struct DensityFunctionSpec {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// Its name in the plugin's namespace (lowercase letters, digits, `_`, `-`, `.`,
+            /// `/`).
+            pub name: Str,
+            /// Passed to `create`; never freed.
+            pub user: *mut c_void,
+            /// Creates the instance of a world.
+            pub create: DensityCreateFn,
+            /// Destroys an instance.
+            pub destroy: DensityDestroyFn,
+            /// Samples an instance on a grid of points.
+            pub sample: DensitySampleFn,
+        }
+        /// Since 1.8. The instance of a density function type for one world.
+        pub struct DensityInstance {
+            /// Size of this record in bytes (set by the host).
+            pub size: u32,
+            /// Passed to `sample` and `destroy`.
+            pub instance: *mut c_void,
+            /// The least value it can have (finite).
+            pub min: f32,
+            /// The greatest value it can have (finite, at least `min`). The built-in generator
+            /// skips sampling where the bounds show a result cannot change, so values outside
+            /// them generate wrong terrain.
+            pub max: f32,
+            /// The axes its value depends on ([`density_axis`] bits): along the others it is
+            /// sampled once per column or plane.
+            pub axes: u32,
+        }
+        /// Since 1.8. A regular grid of block positions: `count_x × count_y × count_z` points from
+        /// (`min_x`, `min_y`, `min_z`) in steps of `step_x`, `step_y`, `step_z` blocks. Values are
+        /// in the order Y fastest, then X, then Z: index `(z * count_x + x) * count_y + y`.
+        pub struct DensityGrid {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// X of the first point.
+            pub min_x: i32,
+            /// Y of the first point.
+            pub min_y: i32,
+            /// Z of the first point.
+            pub min_z: i32,
+            /// Blocks between points along X (positive).
+            pub step_x: i32,
+            /// Blocks between points along Y (positive).
+            pub step_y: i32,
+            /// Blocks between points along Z (positive).
+            pub step_z: i32,
+            /// Points along X (at least 1).
+            pub count_x: u32,
+            /// Points along Y (at least 1).
+            pub count_y: u32,
+            /// Points along Z (at least 1).
+            pub count_z: u32,
+        }
+        /// Since 1.8. A named density function of the built-in generator and the plugin density
+        /// function that replaces it.
+        pub struct GenDensity {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// What it replaces: a field of the noise router (`final_density`, `depth`,
+            /// `continents`, ...) or a `worldgen/density_function` entry the noise settings use
+            /// (`minecraft:overworld/offset`), wherever it is used.
+            pub target: Str,
+            /// The density function type (`<plugin>:<name>`, registered with
+            /// `density_function`).
+            pub function: Str,
         }
         /// A chunk populator: runs on generated chunks after a stage of the built-in
         /// generation, from many threads at once.
@@ -309,7 +481,7 @@ decl! {
 
 interface! {
     /// Providers of replaceable systems.
-    pub interface Slots = "hybrid.slots" (1, 6), export hybrid_slots {
+    pub interface Slots = "hybrid.slots" (1, 12), export hybrid_slots {
         /// Adds a chunk generator (`load` only); [`status::ERROR`] when the name or the slot is
         /// taken.
         fn generator(plugin: PluginId, spec: In<GeneratorSpec>) [host];
@@ -324,6 +496,20 @@ interface! {
         fn player_data(plugin: PluginId, spec: In<PlayerDataSpec>) [host];
         /// Since 1.6. Registers a location-aware provider in the same slot as `permissions`.
         fn permissions_with_location(plugin: PluginId, provider: PermissionWithLocationFn, user: Ptr) [host];
+        /// Since 1.7. Marks blocks of a generator call's record for post-processing when their
+        /// chunk becomes full, as Vanilla's generation marks fluids and connecting blocks
+        /// (`ProtoChunk.markPosForPostProcessing`): a marked fluid schedules its tick (a water
+        /// source next to air flows), another marked block takes its shape from its neighbours
+        /// (fences, walls, vines). `chunk` is a record of the `run_step` or `populate` call that
+        /// runs on the calling thread (not in the biome step); `positions` are absolute, those
+        /// outside the record's area (its chunks and height) are ignored. Marks of a failed
+        /// call are dropped. [`status::WRONG_PHASE`] outside such a call,
+        /// [`status::INVALID_ARGUMENT`] for a record of another call.
+        fn mark_post_processing(plugin: PluginId, chunk: In<GenChunk>, positions: Items<BlockPos>) [host];
+        /// Since 1.8. Registers the density function type `<plugin>:<name>` (`load` only), which
+        /// generators use instead of named density functions of the built-in generator
+        /// ([`GeneratorSpec::densities`]); [`status::ERROR`] when the name is taken.
+        fn density_function(plugin: PluginId, spec: In<DensityFunctionSpec>) [host];
     }
 }
 

@@ -103,6 +103,17 @@ fn parallel_checks_match_serial_order() {
         let [a, b] = &outputs;
         assert!(!a.messages.is_empty(), "round {round} sends nothing");
         assert_eq!(format!("{a:?}"), format!("{b:?}"), "round {round}");
+        let resolved = |out: &TrackerOutput, tracker: &ChunkTracker| {
+            out.messages()
+                .iter()
+                .map(|m| out.viewers_of(m, tracker).to_vec())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            resolved(a, &serial),
+            resolved(b, &parallel),
+            "round {round}"
+        );
     }
 }
 
@@ -164,6 +175,69 @@ fn position_sync_flag_sends_absolute_position() {
         !sent.iter().any(|u| matches!(u, EntityUpdate::Sync { .. })),
         "{sent:?}"
     );
+}
+
+/// Movement goes to the tracker's own viewer list of the entity instead of a copy per
+/// update: a crowd's lists, one entry per viewer and entity, are not copied every tick.
+#[test]
+fn movement_shares_the_trackers_viewer_list() {
+    fn step(tracker: &mut ChunkTracker, store: &EntityStore, viewers: &[Viewer]) -> TrackerOutput {
+        let mut out = TrackerOutput::default();
+        let input = TrackerInput {
+            entities: store,
+            viewers,
+            chunk_pending: &|_, _| false,
+            moved_viewers: &[],
+            shown: &|_, _| None,
+            update_scale: 1,
+            threads: 1,
+            fork: &inline_fork,
+        };
+        tracker.update(&input, &mut out);
+        tracker.send_changes(&input, &mut out);
+        out
+    }
+    let settings =
+        TrackerSettings::new(4, 100, &WorldRules::for_profile(Profile::Balanced).tracking);
+    let mut store = EntityStore::new();
+    let players: Vec<EntityId> = (0..3u16)
+        .map(|n| {
+            let pos = Vec3::new(f64::from(n) * 2.0, 64.0, 0.0);
+            let new = NewEntity::new(ids::PLAYER, NetworkId(i32::from(n) + 1), u128::from(n), pos);
+            store.spawn(new, |_| u32::from(n))
+        })
+        .collect();
+    let viewers: Vec<Viewer> = players
+        .iter()
+        .map(|&entity| Viewer {
+            entity,
+            view_center: ChunkPos::new(0, 0),
+            view_distance: 4,
+            sent_radius: 4,
+        })
+        .collect();
+    let mut tracker = ChunkTracker::new(settings);
+    step(&mut tracker, &store, &viewers);
+    let mover = players[0];
+    if let Some(mut e) = store.get_mut(mover) {
+        e.set_pos(Vec3::new(0.5, 64.0, 0.5));
+    }
+    // The update interval of players sends every other tick.
+    let outs = [0; 2].map(|_| step(&mut tracker, &store, &viewers));
+    let (out, movement) = outs
+        .iter()
+        .find_map(|out| {
+            let m = out
+                .messages()
+                .iter()
+                .find(|m| m.entity == mover && matches!(m.update, EntityUpdate::Pos { .. }))?;
+            Some((out, m))
+        })
+        .expect("the move");
+    let viewers = out.viewers_of(movement, &tracker);
+    assert_eq!(viewers.len(), 2);
+    assert!(std::ptr::eq(viewers, tracker.seen_by(mover)));
+    assert!(out.viewers.is_empty(), "copied {:?}", out.viewers);
 }
 
 /// Synched data of an entity no one sees counts as sent (`packDirty` runs without viewers

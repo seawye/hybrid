@@ -19,9 +19,10 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
-use hybrid_base::random::RandomSource;
-pub use hybrid_item::item::slot_group_matches;
 use serde_json::Value;
+use hybrid_base::random::RandomSource;
+use hybrid_data::names;
+pub use hybrid_item::item::slot_group_matches;
 
 use hybrid_item::item::EquipmentSlot;
 
@@ -459,9 +460,9 @@ impl EntityEffect {
             .is_some_and(|b| b == "trigger");
         // The look of a wind charge burst (gusts, no block particles).
         let wind_look = o.get("small_particle").and_then(|p| p.get("type"))
-            == Some(&Value::from("minecraft:gust_emitter_small"))
+            == Some(&Value::from(names::particle_type::GUST_EMITTER_SMALL))
             && o.get("large_particle").and_then(|p| p.get("type"))
-                == Some(&Value::from("minecraft:gust_emitter_large"))
+                == Some(&Value::from(names::particle_type::GUST_EMITTER_LARGE))
             && o.get("block_particles")
                 .is_none_or(|b| b.as_array().is_some_and(Vec::is_empty))
             && o.get("offset").is_none()
@@ -750,7 +751,7 @@ impl Enchantment {
         let effects = v.get("effects").unwrap_or(&empty);
         let get = |k: &str| effects.get(k);
         let values = |k: &str| conditionals(get(k), ValueEffect::parse);
-        let post_attack = get("minecraft:post_attack")
+        let post_attack = get(names::enchantment_effect_component_type::POST_ATTACK)
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
@@ -763,7 +764,7 @@ impl Enchantment {
                 })
             })
             .collect();
-        let equipment_drops = get("minecraft:equipment_drops")
+        let equipment_drops = get(names::enchantment_effect_component_type::EQUIPMENT_DROPS)
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
@@ -776,7 +777,7 @@ impl Enchantment {
                 })
             })
             .collect();
-        let attributes = get("minecraft:attributes")
+        let attributes = get(names::enchantment_effect_component_type::ATTRIBUTES)
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
@@ -801,31 +802,47 @@ impl Enchantment {
         Enchantment {
             id: id.to_owned(),
             slots,
-            damage: values("minecraft:damage"),
-            knockback: values("minecraft:knockback"),
-            damage_protection: values("minecraft:damage_protection"),
-            damage_immunity: conditionals(get("minecraft:damage_immunity"), |_| Some(())),
-            armor_effectiveness: values("minecraft:armor_effectiveness"),
-            smash_damage_per_fallen_block: values("minecraft:smash_damage_per_fallen_block"),
+            damage: values(names::enchantment_effect_component_type::DAMAGE),
+            knockback: values(names::enchantment_effect_component_type::KNOCKBACK),
+            damage_protection: values(names::enchantment_effect_component_type::DAMAGE_PROTECTION),
+            damage_immunity: conditionals(
+                get(names::enchantment_effect_component_type::DAMAGE_IMMUNITY),
+                |_| Some(()),
+            ),
+            armor_effectiveness: values(
+                names::enchantment_effect_component_type::ARMOR_EFFECTIVENESS,
+            ),
+            smash_damage_per_fallen_block: values(
+                names::enchantment_effect_component_type::SMASH_DAMAGE_PER_FALLEN_BLOCK,
+            ),
             post_attack,
-            projectile_spawned: conditionals(get("minecraft:projectile_spawned"), |e| {
-                Some(EntityEffect::parse(e))
-            }),
+            projectile_spawned: conditionals(
+                get(names::enchantment_effect_component_type::PROJECTILE_SPAWNED),
+                |e| Some(EntityEffect::parse(e)),
+            ),
             attributes,
-            crossbow_charge_time: get("minecraft:crossbow_charge_time")
-                .and_then(ValueEffect::parse),
-            crossbow_charging_sounds: get("minecraft:crossbow_charging_sounds")
-                .and_then(Value::as_array)
-                .map(|a| a.iter().filter_map(ChargingSounds::parse).collect())
-                .unwrap_or_default(),
-            projectile_count: values("minecraft:projectile_count"),
-            projectile_spread: values("minecraft:projectile_spread"),
-            projectile_piercing: values("minecraft:projectile_piercing"),
-            ammo_use: values("minecraft:ammo_use"),
-            item_damage: values("minecraft:item_damage"),
-            trident_spin_attack_strength: get("minecraft:trident_spin_attack_strength")
-                .and_then(ValueEffect::parse),
-            trident_sound: get("minecraft:trident_sound")
+            crossbow_charge_time: get(
+                names::enchantment_effect_component_type::CROSSBOW_CHARGE_TIME,
+            )
+            .and_then(ValueEffect::parse),
+            crossbow_charging_sounds: get(
+                names::enchantment_effect_component_type::CROSSBOW_CHARGING_SOUNDS,
+            )
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(ChargingSounds::parse).collect())
+            .unwrap_or_default(),
+            projectile_count: values(names::enchantment_effect_component_type::PROJECTILE_COUNT),
+            projectile_spread: values(names::enchantment_effect_component_type::PROJECTILE_SPREAD),
+            projectile_piercing: values(
+                names::enchantment_effect_component_type::PROJECTILE_PIERCING,
+            ),
+            ammo_use: values(names::enchantment_effect_component_type::AMMO_USE),
+            item_damage: values(names::enchantment_effect_component_type::ITEM_DAMAGE),
+            trident_spin_attack_strength: get(
+                names::enchantment_effect_component_type::TRIDENT_SPIN_ATTACK_STRENGTH,
+            )
+            .and_then(ValueEffect::parse),
+            trident_sound: get(names::enchantment_effect_component_type::TRIDENT_SOUND)
                 .and_then(Value::as_array)
                 .map(|a| {
                     a.iter()
@@ -834,22 +851,41 @@ impl Enchantment {
                         .collect()
                 })
                 .unwrap_or_default(),
-            trident_return_acceleration: values("minecraft:trident_return_acceleration"),
-            fishing_time_reduction: values("minecraft:fishing_time_reduction"),
-            fishing_luck_bonus: values("minecraft:fishing_luck_bonus"),
-            hit_block: conditionals(get("minecraft:hit_block"), |e| Some(EntityEffect::parse(e))),
-            post_piercing_attack: conditionals(get("minecraft:post_piercing_attack"), |e| {
-                Some(EntityEffect::parse(e))
-            }),
-            block_experience: values("minecraft:block_experience"),
-            mob_experience: values("minecraft:mob_experience"),
+            trident_return_acceleration: values(
+                names::enchantment_effect_component_type::TRIDENT_RETURN_ACCELERATION,
+            ),
+            fishing_time_reduction: values(
+                names::enchantment_effect_component_type::FISHING_TIME_REDUCTION,
+            ),
+            fishing_luck_bonus: values(
+                names::enchantment_effect_component_type::FISHING_LUCK_BONUS,
+            ),
+            hit_block: conditionals(
+                get(names::enchantment_effect_component_type::HIT_BLOCK),
+                |e| Some(EntityEffect::parse(e)),
+            ),
+            post_piercing_attack: conditionals(
+                get(names::enchantment_effect_component_type::POST_PIERCING_ATTACK),
+                |e| Some(EntityEffect::parse(e)),
+            ),
+            block_experience: values(names::enchantment_effect_component_type::BLOCK_EXPERIENCE),
+            mob_experience: values(names::enchantment_effect_component_type::MOB_EXPERIENCE),
             equipment_drops,
-            prevent_armor_change: get("minecraft:prevent_armor_change").is_some(),
-            prevent_equipment_drop: get("minecraft:prevent_equipment_drop").is_some(),
-            tick: conditionals(get("minecraft:tick"), |e| Some(EntityEffect::parse(e))),
-            location_changed: conditionals(get("minecraft:location_changed"), |e| {
+            prevent_armor_change: get(
+                names::enchantment_effect_component_type::PREVENT_ARMOR_CHANGE,
+            )
+            .is_some(),
+            prevent_equipment_drop: get(
+                names::enchantment_effect_component_type::PREVENT_EQUIPMENT_DROP,
+            )
+            .is_some(),
+            tick: conditionals(get(names::enchantment_effect_component_type::TICK), |e| {
                 Some(EntityEffect::parse(e))
             }),
+            location_changed: conditionals(
+                get(names::enchantment_effect_component_type::LOCATION_CHANGED),
+                |e| Some(EntityEffect::parse(e)),
+            ),
         }
     }
 

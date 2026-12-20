@@ -244,7 +244,35 @@ pub fn run_coverage(root: &Path, args: &[&str]) -> Result<()> {
         out.join("summary.md").display(),
         out.join("html/index.html").display()
     );
-    Ok(())
+    check_recordings(&json["run"])
+}
+
+fn check_recordings(run: &Value) -> Result<()> {
+    let failures = run["failed"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>();
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "incomplete coverage, failed recordings: {}",
+            failures.join(", ")
+        ))
+    }
+}
+
+#[test]
+fn incomplete_coverage_keeps_failed_scenarios() {
+    let run = json!({"scenarios": 851, "failed": ["mob_928_despawn_outside_simulation.json", "other.json"]});
+    let (report, summary) = summarise("test", &[], &run);
+    assert_eq!(report["run"], run);
+    let error = "incomplete coverage, failed recordings: mob_928_despawn_outside_simulation.json, other.json";
+    assert_eq!(check_recordings(&report["run"]), Err(error.to_owned()));
+    assert!(summary.contains(error));
+    assert!(check_recordings(&json!({"failed": []})).is_ok());
 }
 
 /// One line of the history: date, commit, run, gameplay and per-system percentages.
@@ -991,6 +1019,9 @@ fn summarise(minecraft: &str, classes: &[Class], stats: &Value) -> (Value, Strin
     );
 
     let mut md = String::new();
+    if let Err(message) = check_recordings(stats) {
+        let _ = writeln!(md, "> **{message}**\n");
+    }
     let _ = writeln!(
         md,
         "# Vanilla {minecraft} code exercised by the parity scenarios\n\n\

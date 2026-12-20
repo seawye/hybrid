@@ -17,6 +17,7 @@ pub mod wolf;
 
 use hybrid_base::BlockPos;
 use hybrid_base::random::{LegacyRandom, RandomSource};
+use hybrid_data::names;
 use hybrid_nbt::{Compound, Tag};
 use hybrid_protocol::packets::play::clientbound::SoundSource;
 use hybrid_world::entity::{Dimensions, EntityId};
@@ -108,7 +109,7 @@ pub fn is_horse(kind: Kind) -> bool {
 /// The registry name of a stack's item (`minecraft:bone`).
 pub fn item_name(stack: &ItemStack) -> &'static str {
     if stack.is_empty() {
-        return "minecraft:air";
+        return names::item::AIR;
     }
     item::item_id(stack).name()
 }
@@ -282,9 +283,9 @@ pub fn save_attributes(m: &MobData, out: &mut Compound) {
         list.push(Tag::Compound(c));
     };
     let base = m.base_attrs.as_deref().unwrap_or(&m.attrs);
-    push("minecraft:max_health", base.max_health);
-    push("minecraft:movement_speed", base.movement_speed);
-    push("minecraft:jump_strength", base.jump_strength);
+    push(names::attribute::MAX_HEALTH, base.max_health);
+    push(names::attribute::MOVEMENT_SPEED, base.movement_speed);
+    push(names::attribute::JUMP_STRENGTH, base.jump_strength);
     out.insert("attributes", hybrid_nbt::List(list));
 }
 
@@ -450,16 +451,16 @@ impl FamilyHooks for Hooks {
             k if is_horse(k) => horse::ambient_sound(m),
             Kind::Wolf => wolf::ambient_sound(game_data, m),
             Kind::Cat => feline::cat_ambient_sound(game_data, m),
-            Kind::Ocelot => Some("minecraft:entity.ocelot.ambient"),
-            Kind::Parrot => Some("minecraft:entity.parrot.ambient"),
+            Kind::Ocelot => Some(names::sound_event::ENTITY_OCELOT_AMBIENT),
+            Kind::Parrot => Some(names::sound_event::ENTITY_PARROT_AMBIENT),
             Kind::Fox => fox::ambient_sound(m),
             Kind::Panda => panda::ambient_sound(m),
             Kind::PolarBear => Some(if m.baby {
-                "minecraft:entity.polar_bear.ambient_baby"
+                names::sound_event::ENTITY_POLAR_BEAR_AMBIENT_BABY
             } else {
-                "minecraft:entity.polar_bear.ambient"
+                names::sound_event::ENTITY_POLAR_BEAR_AMBIENT
             }),
-            Kind::Rabbit => Some("minecraft:entity.rabbit.ambient"),
+            Kind::Rabbit => Some(names::sound_event::ENTITY_RABBIT_AMBIENT),
             k => Some(k.default_sound(DefaultSound::Ambient)),
         }
     }
@@ -469,8 +470,8 @@ impl FamilyHooks for Hooks {
             k if is_horse(k) => horse::hurt_sound(m),
             Kind::Wolf => wolf::hurt_sound(game_data, m),
             Kind::Cat => feline::cat_sound(game_data, m, "hurt"),
-            Kind::Parrot => "minecraft:entity.parrot.hurt",
-            Kind::Panda => "minecraft:entity.panda.hurt",
+            Kind::Parrot => names::sound_event::ENTITY_PARROT_HURT,
+            Kind::Panda => names::sound_event::ENTITY_PANDA_HURT,
             k => k.default_sound(DefaultSound::Hurt),
         }
     }

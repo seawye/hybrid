@@ -1,0 +1,111 @@
+{
+  "description": "Axolotls despawn like fish (Axolotl.removeWhenFarAway: not from a bucket and without a custom name): a wild axolotl more than 128 blocks from the player is removed in the first tick; a named axolotl, one from a bucket and a near one stay, and so do tadpoles (Tadpole.fromBucket is always true). Before, wild axolotls never despawned and filled the axolotls cap, so no new ones spawned.",
+  "tier": "fast",
+  "dimensions": true,
+  "view_distance": 10,
+  "scores": true,
+  "difficulty": "normal",
+  "time": 18001,
+  "region": [
+    [
+      -8,
+      -61,
+      -8
+    ],
+    [
+      7,
+      -55,
+      7
+    ]
+  ],
+  "ticks": 10,
+  "entities": [
+    {
+      "name": "steve",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        0.5,
+        -60.0,
+        0.5
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "scoreboard objectives add c dummy"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "summon minecraft:axolotl 40.5 -60 0.5 {NoAI:1b}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "summon minecraft:axolotl 140.5 -60 0.5 {NoAI:1b}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "summon minecraft:axolotl 140.5 -60 8.5 {NoAI:1b,CustomName:\"Ax\"}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "summon minecraft:axolotl 140.5 -60 -8.5 {NoAI:1b,FromBucket:1b}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "summon minecraft:tadpole 140.5 -60 16.5 {NoAI:1b}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "summon minecraft:tadpole 140.5 -60 24.5 {NoAI:1b,CustomName:\"Tad\"}"
+    },
+    {
+      "tick": 2,
+      "op": "command",
+      "command": "execute store result score axolotl c if entity @e[type=minecraft:axolotl]"
+    },
+    {
+      "tick": 2,
+      "op": "command",
+      "command": "execute store result score tadpole c if entity @e[type=minecraft:tadpole]"
+    },
+    {
+      "tick": 3,
+      "op": "command",
+      "command": "execute store result score axolotl c if entity @e[type=minecraft:axolotl]"
+    },
+    {
+      "tick": 3,
+      "op": "command",
+      "command": "execute store result score tadpole c if entity @e[type=minecraft:tadpole]"
+    },
+    {
+      "tick": 5,
+      "op": "command",
+      "command": "execute store result score axolotl c if entity @e[type=minecraft:axolotl]"
+    },
+    {
+      "tick": 5,
+      "op": "command",
+      "command": "execute store result score tadpole c if entity @e[type=minecraft:tadpole]"
+    },
+    {
+      "tick": 10,
+      "op": "command",
+      "command": "execute store result score axolotl c if entity @e[type=minecraft:axolotl]"
+    },
+    {
+      "tick": 10,
+      "op": "command",
+      "command": "execute store result score tadpole c if entity @e[type=minecraft:tadpole]"
+    }
+  ]
+}

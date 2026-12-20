@@ -2,6 +2,7 @@
 //! rebuilds of the generator and, encoded, across server starts.
 
 use hybrid_base::ChunkPos;
+use hybrid_data::names;
 use hybrid_datapack::LoadedPacks;
 
 use super::TerrainGenerator;
@@ -87,12 +88,12 @@ impl TerrainMemo {
 /// biome parameter lists) and the structure sets and structures (placements, preferred and
 /// allowed biomes).
 const MEMO_REGISTRIES: [&str; 6] = [
-    "minecraft:worldgen/noise_settings",
-    "minecraft:worldgen/density_function",
-    "minecraft:worldgen/noise",
-    "minecraft:worldgen/multi_noise_biome_source_parameter_list",
-    "minecraft:worldgen/structure_set",
-    "minecraft:worldgen/structure",
+    names::registry::WORLDGEN_NOISE_SETTINGS,
+    names::registry::WORLDGEN_DENSITY_FUNCTION,
+    names::registry::WORLDGEN_NOISE,
+    names::registry::WORLDGEN_MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST,
+    names::registry::WORLDGEN_STRUCTURE_SET,
+    names::registry::WORLDGEN_STRUCTURE,
 ];
 
 /// The key of a generator's memo ([`TerrainMemo::encode`]): `generator` is the dimension's
@@ -117,12 +118,16 @@ pub fn memo_key(
     put(&min_y.to_le_bytes());
     put(&height.to_le_bytes());
     put(generator.to_string().as_bytes());
-    if let Some(biomes) = packs.registry("minecraft:worldgen/biome") {
+    if let Some(biomes) = packs.registry(names::registry::WORLDGEN_BIOME) {
         for entry in biomes.entries() {
             put(entry.id.as_bytes());
         }
     }
-    for (tag, ids) in packs.tags("minecraft:worldgen/biome").into_iter().flatten() {
+    for (tag, ids) in packs
+        .tags(names::registry::WORLDGEN_BIOME)
+        .into_iter()
+        .flatten()
+    {
         put(tag.as_bytes());
         for id in ids {
             put(id.as_bytes());

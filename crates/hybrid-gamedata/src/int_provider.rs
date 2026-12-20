@@ -1,12 +1,13 @@
 //! The `minecraft:context_int_provider` registry: integers that depend on the block they are
 //! evaluated at (composter layers, furnace burn times).
 
+use hybrid_data::names;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
+use serde_json::Value;
 use hybrid_base::random::RandomSource;
 use hybrid_data::block::{BlockId, BlockState};
-use serde_json::Value;
 
 /// A `minecraft:context_int_provider` as far as compostables use it.
 #[derive(Clone, Debug, PartialEq)]
@@ -46,7 +47,7 @@ impl BlockCondition {
     }
 
     fn parse(v: &Value) -> Option<BlockCondition> {
-        if v["type"].as_str()? != "minecraft:match_block" {
+        if v["type"].as_str()? != names::loot_condition_type::MATCH_BLOCK {
             return None;
         }
         let blocks = match &v["blocks"] {
@@ -123,10 +124,10 @@ impl IntProvider {
             return Some(IntProvider::Constant(i32::try_from(n).ok()?));
         }
         match v["type"].as_str()? {
-            "minecraft:constant" => Some(IntProvider::Constant(
+            names::context_int_provider_type::CONSTANT => Some(IntProvider::Constant(
                 i32::try_from(v["value"].as_i64()?).ok()?,
             )),
-            "minecraft:number_dispatcher" => {
+            names::context_int_provider_type::NUMBER_DISPATCHER => {
                 let cases = v["cases"]
                     .as_array()?
                     .iter()
@@ -146,7 +147,7 @@ impl IntProvider {
                     default: Box::new(default),
                 })
             }
-            "minecraft:weighted_list" => {
+            names::context_int_provider_type::WEIGHTED_LIST => {
                 let entries = v["distribution"]
                     .as_array()?
                     .iter()

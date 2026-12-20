@@ -4,6 +4,7 @@
 //! Like Vanilla, the file is written back on start with every known key, so admins see all
 //! options. Unknown keys are kept.
 
+use hybrid_data::names;
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 
@@ -324,7 +325,7 @@ properties! {
     /// World seed; empty = random.
     level_seed: String = "level-seed", String::new();
     /// World preset of new worlds.
-    level_type: String = "level-type", "minecraft:normal".to_owned();
+    level_type: String = "level-type", names::worldgen::world_preset::NORMAL.to_owned();
     /// Log client IP addresses. `false`: Vanilla's login lines withhold them, and Hybrid
     /// also leaves every other IP address out of the console, `logs/latest.log` and the control
     /// socket (`<ip hidden>`), such as the answers of `ban-ip` and `banlist ips`.
@@ -337,9 +338,8 @@ properties! {
     max_tick_time: i64 = "max-tick-time", 60_000;
     /// Maximum world border radius.
     max_world_size: i32 = "max-world-size", 29_999_984, range = [1, 29_999_984];
-    /// Message of the day in the server list. Hybrid's own default; an existing value in
-    /// `server.properties` is kept as it is.
-    motd: String = "motd", "A Hybrid Server".to_owned();
+    /// Message of the day in the server list.
+    motd: String = "motd", "A Minecraft Server".to_owned();
     /// Packets larger than this many bytes are compressed; -1 disables compression.
     network_compression_threshold: i32 = "network-compression-threshold", 256;
     /// Authenticate players with Mojang.
@@ -533,8 +533,8 @@ fn escape(s: &str, is_key: bool) -> String {
 mod tests {
     use hybrid_platform::fs;
 
-    /// A fresh `server.properties` gets Hybrid's MOTD; a value already in the file, even
-    /// Vanilla's default, is never replaced.
+    /// A fresh `server.properties` gets Vanilla's MOTD; a value already in the file, even
+    /// Hybrid's former default, is never replaced.
     #[test]
     fn default_motd_only_fills_a_missing_key() {
         let dir = std::env::temp_dir().join(format!("hybrid-motd-{}", std::process::id()));
@@ -543,11 +543,11 @@ mod tests {
         let path = dir.join(crate::PROPERTIES_FILE);
 
         let fresh = crate::load_properties(&path, true).unwrap();
-        assert_eq!(fresh.motd, "A Hybrid Server");
+        assert_eq!(fresh.motd, "A Minecraft Server");
         let written = fs::read_to_string(&path).unwrap();
-        assert!(written.contains("\nmotd=A Hybrid Server\n"), "{written}");
+        assert!(written.contains("\nmotd=A Minecraft Server\n"), "{written}");
 
-        for kept in ["A Minecraft Server", "My server"] {
+        for kept in ["A Hybrid Server", "My server"] {
             fs::write(&path, format!("motd={kept}\n")).unwrap();
             let loaded = crate::load_properties(&path, true).unwrap();
             assert_eq!(loaded.motd, kept);

@@ -262,12 +262,17 @@ pub(super) fn full_disk_worker(dir: &Path) -> Result<()> {
         .map_err(|e| e.to_string())?;
     let mnt = dir.join("mnt");
     std::fs::create_dir(&mnt).map_err(|e| e.to_string())?;
-    let used: u64 = super::files(&ctx.base)
-        .iter()
-        .filter_map(|f| std::fs::symlink_metadata(ctx.base.join(f)).ok())
-        .map(|m| m.len())
-        .sum();
-    let size = used / 1024 + 16 * 1024;
+    // Each small cache file occupies a whole page on tmpfs.
+    let page = crate::loadtest::command_output(Command::new("getconf").arg("PAGESIZE"))?
+        .parse::<std::num::NonZeroU64>()
+        .map_err(|e| format!("invalid page size: {e}"))?
+        .get();
+    let mut used = 0;
+    for file in super::files(&ctx.base) {
+        let meta = std::fs::symlink_metadata(ctx.base.join(file)).map_err(|e| e.to_string())?;
+        used += meta.len().div_ceil(page) * page;
+    }
+    let size = used.div_ceil(1024) + 16 * 1024;
     crate::vanilla::run(
         Command::new("mount")
             .args([
@@ -302,17 +307,18 @@ fn full_disk_on(ctx: &Ctx, mnt: &Path, dir: &Path, o: &mut Outcome, size_kib: u6
     let srv = mnt.join("server");
     copy_base(ctx, &srv)?;
     let filler = mnt.join("filler");
-    {
+    let fill_disk = || -> Result<()> {
         use std::io::Read as _;
         let mut f = std::fs::File::create_new(&filler).map_err(|e| e.to_string())?;
         // Bound the write even if the mount limit is wrong. Allow for page rounding.
         let mut zeros = std::io::repeat(0).take((size_kib + 64) * 1024);
         match std::io::copy(&mut zeros, &mut f) {
-            Err(e) if e.kind() == std::io::ErrorKind::StorageFull => {}
-            Err(e) => return Err(format!("writing filler: {e}")),
-            Ok(_) => return Err("tmpfs did not fill".into()),
+            Err(e) if e.kind() == std::io::ErrorKind::StorageFull => Ok(()),
+            Err(e) => Err(format!("writing filler: {e}")),
+            Ok(_) => Err("tmpfs did not fill".into()),
         }
-    }
+    };
+    fill_disk()?;
     let before = top(&srv);
     let mut run = start(ctx, &srv, &dir.join("full.log"), &Opts::default())?;
     expect_start(
@@ -322,20 +328,55 @@ fn full_disk_on(ctx: &Ctx, mnt: &Path, dir: &Path, o: &mut Outcome, size_kib: u6
         "full disk",
         o,
     );
-    if run.started() {
-        let _ = with_player(ctx, &mut run, |run| {
-            run.rc("execute in minecraft:overworld run fill 2 240 2 9 247 9 minecraft:stone")?;
-            run.rc("save-all flush")
-        });
-        if !logged(&run, &["space", "No space", "disk", "write"]) {
-            o.find("full disk: saving failed without a warning or error about it");
+    // A safe refusal to start must still exercise a save on a full disk.
+    let refill = !run.started();
+    if refill {
+        check_run(&run, &srv, &before, "full disk", o);
+        if !run.stop() {
+            return Err("full disk: the server did not stop".into());
+        }
+        std::fs::remove_file(&filler).map_err(|e| e.to_string())?;
+        run = start(ctx, &srv, &dir.join("save.log"), &Opts::default())?;
+        expect_start(&run, Start::Must, &[], "before filling disk", o);
+        if !run.started() {
+            run.stop();
+            return Ok(());
         }
     }
-    check_run(&run, &srv, &before, "full disk", o);
+    let save = with_player(ctx, &mut run, |run| {
+        if refill {
+            fill_disk()?;
+        }
+        let fill =
+            run.rc("execute in minecraft:overworld run fill 2 240 2 9 247 9 minecraft:stone")?;
+        if !fill.contains("Successfully filled 512 ") {
+            o.find(format!("full disk: expected 512 changed blocks: {fill}"));
+        }
+        let reply = run.rc("save-all flush")?;
+        if !reply.contains("Unable to save the game") || reply.contains("Saved the game") {
+            o.find(format!("full disk: expected a failed save: {reply}"));
+        }
+        std::fs::remove_file(&filler).map_err(|e| e.to_string())?;
+        let reply = run.rc("save-all flush")?;
+        if !reply.contains("Saved the game") {
+            o.find(format!("after freeing space: save failed: {reply}"));
+        }
+        // Keep the full-disk logout and shutdown after the acknowledged retry.
+        fill_disk()
+    });
+    if let Err(e) = save {
+        o.find(format!("full disk: save check failed: {e}"));
+    }
+    if !logged(&run, &["space", "No space", "disk", "write"]) {
+        o.find("full disk: saving failed without a warning or error about it");
+    }
     if !run.stop() {
         o.find("full disk: the server did not stop");
     }
-    std::fs::remove_file(&filler).map_err(|e| e.to_string())?;
+    check_run(&run, &srv, &before, "full disk", o);
+    if filler.exists() {
+        std::fs::remove_file(&filler).map_err(|e| e.to_string())?;
+    }
     checked_start(
         ctx,
         &srv,

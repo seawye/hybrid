@@ -6,12 +6,13 @@
 //! data packs (unit tests) the registries are empty: no variant is picked and the callers keep
 //! their defaults, like Vanilla with an empty registry.
 
+use hybrid_data::names;
 use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
+use serde_json::Value;
 use hybrid_base::random::{LegacyRandom, RandomSource};
 use hybrid_data::registry::{HolderSetRef, qualify};
-use serde_json::Value;
 
 /// A variant registry with spawn conditions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,13 +40,13 @@ impl Variant {
     /// The registry id.
     pub fn registry(self) -> &'static str {
         match self {
-            Variant::Cat => "minecraft:cat_variant",
-            Variant::Chicken => "minecraft:chicken_variant",
-            Variant::Cow => "minecraft:cow_variant",
-            Variant::Frog => "minecraft:frog_variant",
-            Variant::Pig => "minecraft:pig_variant",
-            Variant::Wolf => "minecraft:wolf_variant",
-            Variant::ZombieNautilus => "minecraft:zombie_nautilus_variant",
+            Variant::Cat => names::registry::CAT_VARIANT,
+            Variant::Chicken => names::registry::CHICKEN_VARIANT,
+            Variant::Cow => names::registry::COW_VARIANT,
+            Variant::Frog => names::registry::FROG_VARIANT,
+            Variant::Pig => names::registry::PIG_VARIANT,
+            Variant::Wolf => names::registry::WOLF_VARIANT,
+            Variant::ZombieNautilus => names::registry::ZOMBIE_NAUTILUS_VARIANT,
         }
     }
 }
@@ -73,11 +74,11 @@ impl SoundVariant {
     /// The registry id.
     pub fn registry(self) -> &'static str {
         match self {
-            SoundVariant::Cat => "minecraft:cat_sound_variant",
-            SoundVariant::Chicken => "minecraft:chicken_sound_variant",
-            SoundVariant::Cow => "minecraft:cow_sound_variant",
-            SoundVariant::Pig => "minecraft:pig_sound_variant",
-            SoundVariant::Wolf => "minecraft:wolf_sound_variant",
+            SoundVariant::Cat => names::registry::CAT_SOUND_VARIANT,
+            SoundVariant::Chicken => names::registry::CHICKEN_SOUND_VARIANT,
+            SoundVariant::Cow => names::registry::COW_SOUND_VARIANT,
+            SoundVariant::Pig => names::registry::PIG_SOUND_VARIANT,
+            SoundVariant::Wolf => names::registry::WOLF_SOUND_VARIANT,
         }
     }
 

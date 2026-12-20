@@ -3,7 +3,9 @@
 use hybrid_abi::menu_targets::{MenuTarget, menu_owner};
 use hybrid_abi::{BlockPos, Uuid, WorldHandle, status};
 use hybrid_game::menu::{self, Storage};
-use hybrid_plugin_host::api::{Error, MenuTargetsRead, MenuTargetsWrite, Owned, Result, Subject};
+use hybrid_plugin_host::api::{
+    Error, MenuTargetsRead, MenuTargetsWrite, Owned, Result, Subject,
+};
 
 use super::{LevelView, PluginWorld, ReadWorld};
 
@@ -151,6 +153,7 @@ impl hybrid_plugin_host::api::MenuStorageWrite for PluginWorld<'_> {
             return Ok(false);
         }
         hybrid_game::player::send_inventory(&mut level.entities, id);
+        self.link_inventory();
         Ok(true)
     }
 
@@ -167,6 +170,9 @@ impl hybrid_plugin_host::api::MenuStorageWrite for PluginWorld<'_> {
         self.0
             .restore_saved(player.to_u128(), stack, receipt.to_u128())
             .map_err(|e| {
+                if e.kind() == std::io::ErrorKind::WouldBlock {
+                    return Error::new(status::DENIED, "retry after a joint world save");
+                }
                 log::error!("Failed to commit a saved menu return: {e}");
                 Error::new(status::ERROR, "cannot commit menu return")
             })
@@ -194,7 +200,11 @@ impl hybrid_plugin_host::api::MenuStorageWrite for PluginWorld<'_> {
 }
 
 impl hybrid_plugin_host::api::MenuStorageGlobal for super::Services {
-    fn track(&self, _caller: &hybrid_plugin_host::api::Caller<'_>, container: u64) -> Result<()> {
+    fn track(
+        &self,
+        _caller: &hybrid_plugin_host::api::Caller<'_>,
+        container: u64,
+    ) -> Result<()> {
         self.stacks.containers.get(container)?.track();
         Ok(())
     }

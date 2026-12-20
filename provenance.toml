@@ -2,7 +2,7 @@
 # CONTRIBUTING.md, Provenance. Every accepted finding names its reason.
 
 # Copyright lines naming these holders are ours.
-owners = ["Hybrid Contributors", "Hybrid contributors"]
+owners = ["Hannes Thöne", "Hybrid contributors"]
 
 [settings]
 # Clone detection: k-gram length and sampling of the fingerprints, the shortest common token run
@@ -14,7 +14,7 @@ min_tokens = 50
 min_distinct = 15
 max_common = 40
 # Links to source files of these repositories are ours.
-own_urls = ["https://github.com/seawye/"]
+own_urls = ["https://github.com/hthoene/"]
 
 # Allowed SPDX identifiers per path prefix (the longest prefix wins).
 [licences]
@@ -73,6 +73,10 @@ minecraft = "data/vanilla/version.toml"
 path = "scripts/provenance.py"
 rule = "*"
 reason = "The search patterns of this check."
+[[allow]]
+path = "NOTICE"
+rule = "*"
+reason = "The attributions of third-party material, as the licences require."
 [[allow]]
 path = "scripts/release/licenses/*"
 rule = "*"
@@ -163,6 +167,11 @@ reason = "vanilla-data"
 path = "crates/hybrid-protocol/src/packets/play/survival.rs"
 source = "steelmc"
 anchor = "pub override_limiter: bool,"
+reason = "vanilla-data"
+[[clone]]
+path = "crates/hybrid-protocol/src/entity_data_value.rs"
+source = "steelmc"
+anchor = '"optional_living_entity_reference",'
 reason = "vanilla-data"
 [[clone]]
 path = "crates/hybrid-game/src/scoreboard.rs"
@@ -699,3 +708,8 @@ path = "crates/hybrid-game/src/mob/living/travel.rs"
 source = "pumpkin"
 anchor = "let mut bounced = restitution > 0.0 && (x_collision || z_collision);"
 reason = "vanilla-port"
+[[clone]]
+path = "crates/hybrid-game/src/mob/boss/dragon/mod.rs"
+source = "pumpkin"
+anchor = "pub const PARTS: [(f32, f32); 8] = ["
+reason = "vanilla-data"

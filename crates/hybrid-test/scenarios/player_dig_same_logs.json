@@ -1,0 +1,47 @@
+{
+  "description": "Two survival players chop the same six oak logs with diamond axes. Both send stop on the same tick, alternately late enough for an immediate break and early enough for two delayed breaks. Each log must turn into one item shared between the ground and both inventories.",
+  "tier": "fast",
+  "profile": "vanilla",
+  "region": [[5, -61, 4], [11, -54, 10]],
+  "ticks": 91,
+  "dimensions": true,
+  "client_classes": ["dig"],
+  "entities": [
+    {"name": "p", "type": "minecraft:player", "client": true, "pos": [8.5, -60.0, 6.6], "rot": [0.0, 0.0], "inventory": [[0, "minecraft:diamond_axe", 1]]},
+    {"name": "o", "type": "minecraft:player", "client": true, "pos": [8.5, -60.0, 8.4], "rot": [180.0, 0.0], "inventory": [[0, "minecraft:diamond_axe", 1]]}
+  ],
+  "setup": [
+    {"op": "set", "pos": [8, -60, 7], "block": "minecraft:oak_log"},
+    {"op": "set", "pos": [8, -59, 7], "block": "minecraft:oak_log"},
+    {"op": "set", "pos": [8, -58, 7], "block": "minecraft:oak_log"},
+    {"op": "set", "pos": [8, -57, 7], "block": "minecraft:oak_log"},
+    {"op": "set", "pos": [8, -56, 7], "block": "minecraft:oak_log"},
+    {"op": "set", "pos": [8, -55, 7], "block": "minecraft:oak_log"}
+  ],
+  "actions": [
+    {"tick": 5, "op": "packet", "entity": "p", "packet": "player_action", "data": "000000020000007fc40201"},
+    {"tick": 5, "op": "packet", "entity": "o", "packet": "player_action", "data": "000000020000007fc40301"},
+    {"tick": 13, "op": "packet", "entity": "p", "packet": "player_action", "data": "030000020000007fc40202"},
+    {"tick": 13, "op": "packet", "entity": "o", "packet": "player_action", "data": "030000020000007fc40302"},
+    {"tick": 17, "op": "packet", "entity": "p", "packet": "player_action", "data": "000000020000007fc50203"},
+    {"tick": 17, "op": "packet", "entity": "o", "packet": "player_action", "data": "000000020000007fc50303"},
+    {"tick": 20, "op": "packet", "entity": "p", "packet": "player_action", "data": "030000020000007fc50204"},
+    {"tick": 20, "op": "packet", "entity": "o", "packet": "player_action", "data": "030000020000007fc50304"},
+    {"tick": 29, "op": "packet", "entity": "p", "packet": "player_action", "data": "000000020000007fc60205"},
+    {"tick": 29, "op": "packet", "entity": "o", "packet": "player_action", "data": "000000020000007fc60305"},
+    {"tick": 37, "op": "packet", "entity": "p", "packet": "player_action", "data": "030000020000007fc60206"},
+    {"tick": 37, "op": "packet", "entity": "o", "packet": "player_action", "data": "030000020000007fc60306"},
+    {"tick": 41, "op": "packet", "entity": "p", "packet": "player_action", "data": "000000020000007fc70207"},
+    {"tick": 41, "op": "packet", "entity": "o", "packet": "player_action", "data": "000000020000007fc70307"},
+    {"tick": 44, "op": "packet", "entity": "p", "packet": "player_action", "data": "030000020000007fc70208"},
+    {"tick": 44, "op": "packet", "entity": "o", "packet": "player_action", "data": "030000020000007fc70308"},
+    {"tick": 53, "op": "packet", "entity": "p", "packet": "player_action", "data": "000000020000007fc80209"},
+    {"tick": 53, "op": "packet", "entity": "o", "packet": "player_action", "data": "000000020000007fc80309"},
+    {"tick": 61, "op": "packet", "entity": "p", "packet": "player_action", "data": "030000020000007fc8020a"},
+    {"tick": 61, "op": "packet", "entity": "o", "packet": "player_action", "data": "030000020000007fc8030a"},
+    {"tick": 65, "op": "packet", "entity": "p", "packet": "player_action", "data": "000000020000007fc9020b"},
+    {"tick": 65, "op": "packet", "entity": "o", "packet": "player_action", "data": "000000020000007fc9030b"},
+    {"tick": 68, "op": "packet", "entity": "p", "packet": "player_action", "data": "030000020000007fc9020c"},
+    {"tick": 68, "op": "packet", "entity": "o", "packet": "player_action", "data": "030000020000007fc9030c"}
+  ]
+}

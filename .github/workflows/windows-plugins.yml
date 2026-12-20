@@ -27,7 +27,7 @@ on:
         description: Server runs, each with four new plot worlds
         default: "3"
       release:
-        description: Release tag to check instead of building the ref (e.g. v0.1.0-beta.27+mc26.4)
+        description: Release tag to check instead of building the ref (e.g. v0.1.0-beta.27+mc26.4.1)
         default: ""
 
 permissions:

@@ -262,6 +262,7 @@ pub(crate) fn open_offline(dir: &Path) -> Result<Offline, StartError> {
         )));
     }
     let lock = crate::server::lock_world(&level_dir)?;
+    crate::server::recover_world(dir, &level_dir)?;
     let properties = &config.properties;
     let packs = crate::net::load_world_packs(
         &crate::net::VanillaPack::Download,

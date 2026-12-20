@@ -124,7 +124,7 @@ impl GameWorld {
     /// One round of [`GameWorld::handle_clients`]; `resume`: only the packets that waited.
     fn client_round(&mut self, resume: bool) -> Result<(), String> {
         use hybrid_config::{GameMode, Profile, RuleSet, WorldRules};
-        use hybrid_game::player::{ChatContext, Handled, MoveContext, PlayContext};
+        use hybrid_game::player::{ChatContext, Handled, MoveContext, PlayContext, Swing};
         use hybrid_game::survival::Rule;
         let data = self.level.game_data_arc().cloned().ok_or("no game data")?;
         // The scenario world runs the `vanilla` profile.
@@ -188,7 +188,6 @@ impl GameWorld {
                 &player.survival,
                 &player.inventory,
                 0,
-                &self.level.chunks,
             );
             let (aabb, uuid, dims) = (entity.aabb(), entity.uuid(), entity.dims());
             let mut drops = Vec::new();
@@ -245,7 +244,13 @@ impl GameWorld {
                         .handle_packets(&mut state, ctx, chat, &mut play, usize::MAX)
                 };
                 let actor = play.actor;
+                for (_, swing) in swings {
+                    let _ = swing.start(player);
+                }
                 for (i, drop) in drops.into_iter().enumerate() {
+                    if !drop.stack.is_empty() {
+                        let _ = Swing::Drop.start(player);
+                    }
                     hybrid_game::player::throw_item(
                         &mut world,
                         &player.connection.drop_actor(&actor, i),
@@ -389,7 +394,6 @@ impl GameWorld {
                 &player.survival,
                 &player.inventory,
                 0,
-                &self.level.chunks,
             );
             let aabb = entity.aabb();
             {
@@ -463,7 +467,6 @@ impl GameWorld {
                 entities
                     .store
                     .for_each_non_player_in(&reach, |e| near.push(e));
-                let infinite = player.game_mode == hybrid_config::GameMode::Creative;
                 for item_id in near {
                     let Some(item) = entities.item_mut(item_id) else {
                         continue;
@@ -472,13 +475,15 @@ impl GameWorld {
                     if item.pickup_delay != 0 || !target_ok || item.stack.is_empty() {
                         continue;
                     }
-                    let before = item.thrower.map(|t| (t, item.stack.clone()));
-                    if player.inventory.add(None, &mut item.stack, infinite) {
-                        taken.push(item_id);
-                        if let Some((thrower, mut stack)) = before {
-                            if !item.stack.is_empty() {
-                                stack = item.stack.clone();
-                            }
+                    if let Some(pickup) =
+                        item.pick_up(player, self.level.settings.report_partial_pickups, None)
+                    {
+                        if item.stack.is_empty() {
+                            taken.push(item_id);
+                        } else if let Some(mut e) = entities.store.get_mut(item_id) {
+                            e.mark_data_dirty();
+                        }
+                        if let Some((thrower, stack)) = pickup.thrown {
                             thrown.push((id, thrower, stack));
                         }
                     }
@@ -491,9 +496,7 @@ impl GameWorld {
             mob::item_picked_up(level_data.as_deref(), entities, picker, thrower, &stack);
         }
         for item_id in taken {
-            if entities.item(item_id).is_none_or(|i| i.stack.is_empty()) {
-                entities.despawn(item_id);
-            }
+            entities.despawn(item_id);
         }
         // `resetPosition` for the moves of the next tick.
         for &id in &ids {

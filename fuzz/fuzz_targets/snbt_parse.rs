@@ -3,8 +3,8 @@
 
 #![no_main]
 
-use hybrid_nbt::snbt;
 use libfuzzer_sys::fuzz_target;
+use hybrid_nbt::snbt;
 
 fuzz_target!(|data: &[u8]| {
     let Ok(s) = std::str::from_utf8(data) else {

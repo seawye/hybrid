@@ -101,6 +101,8 @@ pub(super) fn ticks_have_room(global: &Global) -> bool {
 impl Guard for Online {
     fn on_owner(&self, candidates: Vec<ChunkPos>, change: Change) -> Option<Vec<ChunkPos>> {
         let (tx, rx) = mpsc::channel();
+        let handle = self.frame.handle.get()?.clone();
+        let journaled = self.frame.global.world.level.writer().journal().is_some();
         let queued = self.frame.run_in_world(self.world, move |w| {
             let margin = w.chunks().settings().view_distance + 2;
             let players = player_chunks(w);
@@ -113,7 +115,20 @@ impl Guard for Online {
                             .all(|p| (p.x - pos.x).abs() > margin || (p.z - pos.z).abs() > margin)
                 })
                 .collect();
-            let _ = tx.send(change(free));
+            let changed = change(free);
+            if journaled && !changed.is_empty() {
+                // Compact or retire undo records only after the on-disk targets
+                // have caught up. Only the background trim caller waits.
+                handle.run_global(move |server| {
+                    server.publish_worlds(Some(Box::new(move |saved| {
+                        if saved {
+                            let _ = tx.send(changed);
+                        }
+                    })));
+                });
+            } else {
+                let _ = tx.send(changed);
+            }
         });
         if !queued {
             return None;

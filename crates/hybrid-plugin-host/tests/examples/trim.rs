@@ -353,17 +353,16 @@ fn wait_for(what: &str, mut step: impl FnMut(), mut done: impl FnMut() -> bool) 
     }
 }
 
-/// The trim plugin (`plugins/hybrid-trim`) loads through the ABI with its `/trim` command,
+/// The trim plugin (`hybrid-trim`) loads through the ABI with its `/trim` command,
 /// reaches the server's world storage once it is enabled (never during `load`, before the
 /// server is connected) and trims a world end to end: `start` scans, `confirm` removes the
 /// chunks the rules do not keep and records the finished trim in its `run.json`.
 #[test]
 fn trim_plugin_trims_through_the_server() {
-    super::build(&["hybrid-trim".to_owned()]);
+    let folder = super::build_external("trim");
     let dir = std::env::temp_dir().join(format!("hybrid-plugin-trim-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let plugins = dir.join("plugins");
-    let folder = super::root().join("plugins/hybrid-trim");
     let library = super::target()
         .join("debug")
         .join(loader::library_file(&super::library_name(&folder)));

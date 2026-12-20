@@ -2,14 +2,15 @@
 
 use hybrid_base::jcast;
 use hybrid_data::block::property::WATERLOGGED;
+use hybrid_data::names;
 use std::sync::Arc;
 
+use serde_json::Value;
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, ChunkPos};
 use hybrid_chunk::HeightmapKind;
 use hybrid_data::block::{BlockId, ids};
 use hybrid_data::fluid::FluidState;
-use serde_json::Value;
 
 use super::nether_fossil::ignore_structure_and_air;
 use hybrid_nbt::Compound;
@@ -40,68 +41,68 @@ pub enum BiomeTemp {
 }
 
 const WARM_RUINS: [&str; 8] = [
-    "minecraft:underwater_ruin/warm_1",
-    "minecraft:underwater_ruin/warm_2",
-    "minecraft:underwater_ruin/warm_3",
-    "minecraft:underwater_ruin/warm_4",
-    "minecraft:underwater_ruin/warm_5",
-    "minecraft:underwater_ruin/warm_6",
-    "minecraft:underwater_ruin/warm_7",
-    "minecraft:underwater_ruin/warm_8",
+    names::structure::UNDERWATER_RUIN_WARM_1,
+    names::structure::UNDERWATER_RUIN_WARM_2,
+    names::structure::UNDERWATER_RUIN_WARM_3,
+    names::structure::UNDERWATER_RUIN_WARM_4,
+    names::structure::UNDERWATER_RUIN_WARM_5,
+    names::structure::UNDERWATER_RUIN_WARM_6,
+    names::structure::UNDERWATER_RUIN_WARM_7,
+    names::structure::UNDERWATER_RUIN_WARM_8,
 ];
 const RUINS_BRICK: [&str; 8] = [
-    "minecraft:underwater_ruin/brick_1",
-    "minecraft:underwater_ruin/brick_2",
-    "minecraft:underwater_ruin/brick_3",
-    "minecraft:underwater_ruin/brick_4",
-    "minecraft:underwater_ruin/brick_5",
-    "minecraft:underwater_ruin/brick_6",
-    "minecraft:underwater_ruin/brick_7",
-    "minecraft:underwater_ruin/brick_8",
+    names::structure::UNDERWATER_RUIN_BRICK_1,
+    names::structure::UNDERWATER_RUIN_BRICK_2,
+    names::structure::UNDERWATER_RUIN_BRICK_3,
+    names::structure::UNDERWATER_RUIN_BRICK_4,
+    names::structure::UNDERWATER_RUIN_BRICK_5,
+    names::structure::UNDERWATER_RUIN_BRICK_6,
+    names::structure::UNDERWATER_RUIN_BRICK_7,
+    names::structure::UNDERWATER_RUIN_BRICK_8,
 ];
 const RUINS_CRACKED: [&str; 8] = [
-    "minecraft:underwater_ruin/cracked_1",
-    "minecraft:underwater_ruin/cracked_2",
-    "minecraft:underwater_ruin/cracked_3",
-    "minecraft:underwater_ruin/cracked_4",
-    "minecraft:underwater_ruin/cracked_5",
-    "minecraft:underwater_ruin/cracked_6",
-    "minecraft:underwater_ruin/cracked_7",
-    "minecraft:underwater_ruin/cracked_8",
+    names::structure::UNDERWATER_RUIN_CRACKED_1,
+    names::structure::UNDERWATER_RUIN_CRACKED_2,
+    names::structure::UNDERWATER_RUIN_CRACKED_3,
+    names::structure::UNDERWATER_RUIN_CRACKED_4,
+    names::structure::UNDERWATER_RUIN_CRACKED_5,
+    names::structure::UNDERWATER_RUIN_CRACKED_6,
+    names::structure::UNDERWATER_RUIN_CRACKED_7,
+    names::structure::UNDERWATER_RUIN_CRACKED_8,
 ];
 const RUINS_MOSSY: [&str; 8] = [
-    "minecraft:underwater_ruin/mossy_1",
-    "minecraft:underwater_ruin/mossy_2",
-    "minecraft:underwater_ruin/mossy_3",
-    "minecraft:underwater_ruin/mossy_4",
-    "minecraft:underwater_ruin/mossy_5",
-    "minecraft:underwater_ruin/mossy_6",
-    "minecraft:underwater_ruin/mossy_7",
-    "minecraft:underwater_ruin/mossy_8",
+    names::structure::UNDERWATER_RUIN_MOSSY_1,
+    names::structure::UNDERWATER_RUIN_MOSSY_2,
+    names::structure::UNDERWATER_RUIN_MOSSY_3,
+    names::structure::UNDERWATER_RUIN_MOSSY_4,
+    names::structure::UNDERWATER_RUIN_MOSSY_5,
+    names::structure::UNDERWATER_RUIN_MOSSY_6,
+    names::structure::UNDERWATER_RUIN_MOSSY_7,
+    names::structure::UNDERWATER_RUIN_MOSSY_8,
 ];
 const BIG_RUINS_BRICK: [&str; 4] = [
-    "minecraft:underwater_ruin/big_brick_1",
-    "minecraft:underwater_ruin/big_brick_2",
-    "minecraft:underwater_ruin/big_brick_3",
-    "minecraft:underwater_ruin/big_brick_8",
+    names::structure::UNDERWATER_RUIN_BIG_BRICK_1,
+    names::structure::UNDERWATER_RUIN_BIG_BRICK_2,
+    names::structure::UNDERWATER_RUIN_BIG_BRICK_3,
+    names::structure::UNDERWATER_RUIN_BIG_BRICK_8,
 ];
 const BIG_RUINS_MOSSY: [&str; 4] = [
-    "minecraft:underwater_ruin/big_mossy_1",
-    "minecraft:underwater_ruin/big_mossy_2",
-    "minecraft:underwater_ruin/big_mossy_3",
-    "minecraft:underwater_ruin/big_mossy_8",
+    names::structure::UNDERWATER_RUIN_BIG_MOSSY_1,
+    names::structure::UNDERWATER_RUIN_BIG_MOSSY_2,
+    names::structure::UNDERWATER_RUIN_BIG_MOSSY_3,
+    names::structure::UNDERWATER_RUIN_BIG_MOSSY_8,
 ];
 const BIG_RUINS_CRACKED: [&str; 4] = [
-    "minecraft:underwater_ruin/big_cracked_1",
-    "minecraft:underwater_ruin/big_cracked_2",
-    "minecraft:underwater_ruin/big_cracked_3",
-    "minecraft:underwater_ruin/big_cracked_8",
+    names::structure::UNDERWATER_RUIN_BIG_CRACKED_1,
+    names::structure::UNDERWATER_RUIN_BIG_CRACKED_2,
+    names::structure::UNDERWATER_RUIN_BIG_CRACKED_3,
+    names::structure::UNDERWATER_RUIN_BIG_CRACKED_8,
 ];
 const BIG_WARM_RUINS: [&str; 4] = [
-    "minecraft:underwater_ruin/big_warm_4",
-    "minecraft:underwater_ruin/big_warm_5",
-    "minecraft:underwater_ruin/big_warm_6",
-    "minecraft:underwater_ruin/big_warm_7",
+    names::structure::UNDERWATER_RUIN_BIG_WARM_4,
+    names::structure::UNDERWATER_RUIN_BIG_WARM_5,
+    names::structure::UNDERWATER_RUIN_BIG_WARM_6,
+    names::structure::UNDERWATER_RUIN_BIG_WARM_7,
 ];
 
 /// A list of ruin templates.
@@ -185,12 +186,12 @@ impl StructureType for OceanRuinStructure {
             BiomeTemp::Cold => archy_rule_processor(
                 ids::GRAVEL,
                 ids::SUSPICIOUS_GRAVEL,
-                "minecraft:archaeology/ocean_ruin_cold",
+                names::loot_table::ARCHAEOLOGY_OCEAN_RUIN_COLD,
             ),
             BiomeTemp::Warm => archy_rule_processor(
                 ids::SAND,
                 ids::SUSPICIOUS_SAND,
-                "minecraft:archaeology/ocean_ruin_warm",
+                names::loot_table::ARCHAEOLOGY_OCEAN_RUIN_WARM,
             ),
         };
         Ok(Self {
@@ -199,7 +200,7 @@ impl StructureType for OceanRuinStructure {
             cluster_probability,
             shared: Arc::new(Shared {
                 temp: biome_temp,
-                ice: parser.block_tag("minecraft:ice"),
+                ice: parser.block_tag(names::block::ICE),
                 suspicious,
             }),
             small,
@@ -365,7 +366,7 @@ impl OceanRuinPiece {
         };
         Self {
             template: TemplatePiece::new(
-                "minecraft:orp",
+                names::worldgen::structure_piece::ORP,
                 0,
                 name.to_owned(),
                 template,
@@ -432,6 +433,11 @@ impl StructurePiece for OceanRuinPiece {
         &mut self.template.base
     }
 
+    /// Every placement moves the piece to the ocean floor.
+    fn height_settled(&self) -> bool {
+        false
+    }
+
     /// `addAdditionalSaveData`.
     fn additional_save_data(&self) -> Option<Compound> {
         let biome_type = match self.shared.temp {
@@ -488,12 +494,15 @@ impl StructurePiece for OceanRuinPiece {
                         ctx.level.set_block(pos, state, 2);
                         if matches!(
                             ctx.level.block_entity_id(pos),
-                            Some("minecraft:chest" | "minecraft:trapped_chest")
+                            Some(
+                                names::block_entity_type::CHEST
+                                    | names::block_entity_type::TRAPPED_CHEST
+                            )
                         ) {
                             let loot = if is_large {
-                                "minecraft:chests/underwater_ruin_big"
+                                names::loot_table::CHESTS_UNDERWATER_RUIN_BIG
                             } else {
-                                "minecraft:chests/underwater_ruin_small"
+                                names::loot_table::CHESTS_UNDERWATER_RUIN_SMALL
                             };
                             let seed = ctx.random.next_long();
                             set_loot_table(ctx.level, pos, loot, seed);
@@ -505,7 +514,7 @@ impl StructurePiece for OceanRuinPiece {
                         // position.
                         ctx.level.add_fresh_entity(
                             entity_tag(
-                                "minecraft:drowned",
+                                names::entity_type::DROWNED,
                                 f64::from(pos.x) + 0.5,
                                 f64::from(pos.y),
                                 f64::from(pos.z) + 0.5,

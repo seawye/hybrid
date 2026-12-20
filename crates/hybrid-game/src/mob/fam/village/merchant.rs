@@ -13,6 +13,7 @@
 )]
 
 use crate::actions::{ExperienceOrbActions, Game, MenuActions};
+use hybrid_data::names;
 
 use hybrid_base::Vec3;
 use hybrid_base::random::{LegacyRandom, RandomSource};
@@ -39,7 +40,7 @@ const LEVEL_XP: [i32; 5] = [0, 10, 70, 150, 250];
 
 /// `addAdditionalSaveData` of `AbstractVillager`: `Offers` and the inventory.
 pub fn save(m: &Merchant, out: &mut Compound) {
-    if let Some(offers) = &m.offers {
+    if let Some(offers) = &*m.offers {
         out.insert(
             "Offers",
             hybrid_gamedata::trading::nbt::offers_to_nbt(offers),
@@ -56,13 +57,13 @@ pub fn save(m: &Merchant, out: &mut Compound) {
 
 /// `readAdditionalSaveData` of `AbstractVillager`.
 pub fn load(m: &mut Merchant, tag: &Compound) {
-    m.offers = match tag.get("Offers") {
+    *m.offers = match tag.get("Offers") {
         Some(Tag::Compound(c)) => Some(hybrid_gamedata::trading::nbt::offers_from_nbt(c)),
         _ => None,
     };
     if let Some(Tag::List(list)) = tag.get("Inventory") {
         // `fromItemList`: cleared, then each stack added.
-        m.inventory = Default::default();
+        m.inventory = crate::state::cut::Tracked::default();
         for c in list.0.iter().filter_map(Tag::as_compound) {
             let stack = hybrid_item::item_nbt::stack_from_nbt(c);
             add_item(m, stack);
@@ -79,7 +80,7 @@ fn slot_max(stack: &ItemStack) -> i32 {
 
 /// `SimpleContainer.addItem`: the rest that did not fit.
 pub fn add_item(m: &mut Merchant, stack: ItemStack) -> ItemStack {
-    container_add(&mut m.inventory, stack)
+    container_add(&mut *m.inventory, stack)
 }
 
 /// `SimpleContainer.addItem` of the container `slots`: the rest that did not fit.
@@ -123,15 +124,15 @@ fn trade_sets(m: &MobData) -> Vec<String> {
     // `WanderingTrader.updateTrades`.
     if m.kind == Kind::WanderingTrader {
         return vec![
-            "minecraft:wandering_trader/buying".into(),
-            "minecraft:wandering_trader/uncommon".into(),
-            "minecraft:wandering_trader/common".into(),
+            names::trade_set::WANDERING_TRADER_BUYING.into(),
+            names::trade_set::WANDERING_TRADER_UNCOMMON.into(),
+            names::trade_set::WANDERING_TRADER_COMMON.into(),
         ];
     }
     let v = &state(m).villager;
     let profession = hybrid_data::registry::VILLAGER_PROFESSION
         .name(v.profession)
-        .unwrap_or("minecraft:none");
+        .unwrap_or(names::villager_profession::NONE);
     let path = profession.strip_prefix("minecraft:").unwrap_or(profession);
     if matches!(path, "none" | "nitwit") || !(1..=5).contains(&v.level) {
         Vec::new()
@@ -335,7 +336,8 @@ fn replenish_offers(level: &Level, ents: &mut Entities, id: EntityId) {
             match villager_trade(&*hooks, world, kind, uuid, type_name, index, &snbt) {
                 None => continue,
                 Some(new) => {
-                    replaced = new.and_then(|n| hybrid_gamedata::trading::nbt::offer_from_snbt(&n));
+                    replaced =
+                        new.and_then(|n| hybrid_gamedata::trading::nbt::offer_from_snbt(&n));
                 }
             }
         }
@@ -375,7 +377,7 @@ pub(crate) fn ensure_offers_in(
     if let Some(m) = ents.mob_mut(id) {
         let villager = m.kind == Kind::Villager;
         let s = state_mut(m);
-        s.merchant.offers = Some(offers);
+        *s.merchant.offers = Some(offers);
         // `Villager.updateTrades`: the special prices of a trading player.
         if villager && s.merchant.trading_player.is_some() {
             update_special_prices(m);
@@ -416,7 +418,7 @@ pub fn set_offers_in_level(level: &mut Level, id: EntityId, offers: MerchantOffe
         return false;
     };
     let s = state_mut(m);
-    s.merchant.offers = Some(offers);
+    *s.merchant.offers = Some(offers);
     if let Some(player) = s.merchant.trading_player
         && let Some(p) = ents.player_mut(player)
         && let Some(menu) = p.inventory.container.as_deref_mut()
@@ -627,7 +629,7 @@ pub fn update_trades(t: &mut Tick<'_, '_>) {
         .take()
         .unwrap_or_default();
     add_trades(t.level, t.ents, id, pos, &mut offers, t.env.random);
-    state_mut(t.mob()).merchant.offers = Some(offers);
+    *state_mut(t.mob()).merchant.offers = Some(offers);
     update_prices_in_tick(t);
 }
 
@@ -691,10 +693,10 @@ fn sound_in_level(level: &mut Level, id: EntityId, sound: &str) {
 /// `getTradeUpdatedSound(valid)`.
 fn trade_updated_sound(kind: Kind, valid: bool) -> &'static str {
     match (kind, valid) {
-        (Kind::WanderingTrader, true) => "minecraft:entity.wandering_trader.yes",
-        (Kind::WanderingTrader, false) => "minecraft:entity.wandering_trader.no",
-        (_, true) => "minecraft:entity.villager.yes",
-        (_, false) => "minecraft:entity.villager.no",
+        (Kind::WanderingTrader, true) => names::sound_event::ENTITY_WANDERING_TRADER_YES,
+        (Kind::WanderingTrader, false) => names::sound_event::ENTITY_WANDERING_TRADER_NO,
+        (_, true) => names::sound_event::ENTITY_VILLAGER_YES,
+        (_, false) => names::sound_event::ENTITY_VILLAGER_NO,
     }
 }
 
@@ -779,7 +781,7 @@ pub fn notify_trade_in_level(
         add_trades(level, &ents, id, pos, &mut offers, &mut random);
         level.restore_random(random);
         if let Some(m) = ents.mob_mut(id) {
-            state_mut(m).merchant.offers = Some(offers);
+            *state_mut(m).merchant.offers = Some(offers);
             resend = update_special_prices(m);
             crate::effect::living::add_to_mob(
                 level.game_data(),
@@ -847,7 +849,7 @@ pub fn set_unhappy(ents: &mut Entities, env: &mut Env<'_>, id: EntityId) {
     if let Some(m) = ents.mob_mut(id) {
         state_mut(m).merchant.unhappy_counter = 40;
     }
-    crate::mob::combat::mob_sound(ents, env, id, "minecraft:entity.villager.no");
+    crate::mob::combat::mob_sound(ents, env, id, names::sound_event::ENTITY_VILLAGER_NO);
 }
 
 /// `Villager.mobInteract` / `WanderingTrader.mobInteract`: opens the trading screen.
@@ -1015,10 +1017,10 @@ pub fn ambient_sound(m: &MobData) -> &'static str {
     let trading =
         state(m).merchant.trading_player.is_some() || state(m).merchant.remote_trade.is_some();
     match (m.kind, trading) {
-        (Kind::WanderingTrader, true) => "minecraft:entity.wandering_trader.trade",
-        (Kind::WanderingTrader, false) => "minecraft:entity.wandering_trader.ambient",
-        (_, true) => "minecraft:entity.villager.trade",
-        (_, false) => "minecraft:entity.villager.ambient",
+        (Kind::WanderingTrader, true) => names::sound_event::ENTITY_WANDERING_TRADER_TRADE,
+        (Kind::WanderingTrader, false) => names::sound_event::ENTITY_WANDERING_TRADER_AMBIENT,
+        (_, true) => names::sound_event::ENTITY_VILLAGER_TRADE,
+        (_, false) => names::sound_event::ENTITY_VILLAGER_AMBIENT,
     }
 }
 

@@ -1,10 +1,10 @@
 //! Login authentication: the server key pair, Minecraft's server hash and the
 //! [`Authenticator`] slot with the session-server implementation (SEC-14).
 
-use hybrid_protocol::types::{GameProfile, Property, Uuid};
 use rsa::PrivateKey;
 use rsa::pkcs8::EncodePublicKey;
 use sha1::{Digest, Sha1};
+use hybrid_protocol::types::{GameProfile, Property, Uuid};
 use std::fmt::Write as _;
 
 /// The RSA key pair of a server run (1024 bits like Vanilla).
@@ -236,7 +236,7 @@ impl Authenticator for SessionServer {
 }
 
 /// Parses the session server's profile JSON with the protocol's limits.
-fn parse_profile(body: &str) -> Option<GameProfile> {
+pub(crate) fn parse_profile(body: &str) -> Option<GameProfile> {
     let v: serde_json::Value = serde_json::from_str(body).ok()?;
     let id = Uuid::parse(v.get("id")?.as_str()?)?;
     let name = v.get("name")?.as_str()?;
@@ -269,8 +269,119 @@ fn parse_profile(body: &str) -> Option<GameProfile> {
     })
 }
 
+/// `properties` as the session server's JSON array (`[{"name":…,"value":…,"signature":…}]`,
+/// no signature when unsigned), as plugins read a profile's properties.
+pub fn properties_json(properties: &[Property]) -> String {
+    let list: Vec<serde_json::Value> = properties
+        .iter()
+        .map(|p| {
+            let mut o = serde_json::Map::new();
+            o.insert("name".into(), p.name.clone().into());
+            o.insert("value".into(), p.value.clone().into());
+            if let Some(s) = &p.signature {
+                o.insert("signature".into(), s.clone().into());
+            }
+            serde_json::Value::Object(o)
+        })
+        .collect();
+    serde_json::Value::Array(list).to_string()
+}
+
+/// The profile a plugin puts in place of `current` (the session server's JSON object): a
+/// missing `id` or `name` keeps `current`'s, missing `properties` leave none. `None` when it is
+/// no such object or breaks what Vanilla's client accepts (a valid player name, at most 16
+/// properties with names of at most 64 and signatures of at most 1024 characters).
+pub fn changed_profile(json: &str, current: &GameProfile) -> Option<GameProfile> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    let v = v.as_object()?;
+    let id = match v.get("id") {
+        None | Some(serde_json::Value::Null) => current.id,
+        Some(id) => Uuid::parse(id.as_str()?)?,
+    };
+    let name = match v.get("name") {
+        None | Some(serde_json::Value::Null) => current.name.clone(),
+        Some(name) => name.as_str()?.to_owned(),
+    };
+    if !is_valid_player_name(&name) {
+        return None;
+    }
+    let list = match v.get("properties") {
+        None | Some(serde_json::Value::Null) => &Vec::new(),
+        Some(list) => list.as_array()?,
+    };
+    if list.len() > 16 {
+        return None;
+    }
+    let properties = list
+        .iter()
+        .map(|p| {
+            let name = p.get("name")?.as_str()?;
+            let value = p.get("value")?.as_str()?;
+            let signature = match p.get("signature") {
+                None | Some(serde_json::Value::Null) => None,
+                Some(s) => Some(s.as_str()?.to_owned()),
+            };
+            let fits = name.chars().count() <= 64
+                && value.chars().count() <= hybrid_protocol::types::MAX_STRING
+                && signature.as_ref().is_none_or(|s| s.chars().count() <= 1024);
+            fits.then(|| Property {
+                name: name.to_owned(),
+                value: value.to_owned(),
+                signature,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(GameProfile {
+        id,
+        name,
+        properties,
+    })
+}
+
 /// Vanilla's `StringUtil.isValidPlayerName`: at most 16 characters, none of them control,
 /// space or non-ASCII.
 pub fn is_valid_player_name(name: &str) -> bool {
     !name.is_empty() && name.chars().count() <= 16 && name.chars().all(|c| ('!'..='~').contains(&c))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_plugin_profile_replaces_the_login_profile_within_the_protocol_limits() {
+        let current = GameProfile {
+            id: Uuid(7),
+            name: "Steve".into(),
+            properties: vec![Property {
+                name: "textures".into(),
+                value: "old".into(),
+                signature: None,
+            }],
+        };
+        let json = properties_json(&current.properties);
+        assert_eq!(json, r#"[{"name":"textures","value":"old"}]"#);
+        let skin = r#"{"properties":[{"name":"textures","value":"new","signature":"sig"}]}"#;
+        let changed = changed_profile(skin, &current).expect("a valid profile");
+        assert_eq!((changed.id, changed.name.as_str()), (current.id, "Steve"));
+        assert_eq!(
+            changed.properties,
+            vec![Property {
+                name: "textures".into(),
+                value: "new".into(),
+                signature: Some("sig".into()),
+            }]
+        );
+        let renamed = r#"{"id":"00000000-0000-0000-0000-000000000009","name":"Alex"}"#;
+        let renamed = changed_profile(renamed, &current).expect("a valid profile");
+        assert_eq!((renamed.id, renamed.name.as_str()), (Uuid(9), "Alex"));
+        assert_eq!(renamed.properties, Vec::<Property>::new());
+        assert!(changed_profile(r#"{"name":"no spaces"}"#, &current).is_none());
+        let long = format!(
+            r#"{{"properties":[{{"name":"t","value":"v","signature":"{}"}}]}}"#,
+            "s".repeat(1025)
+        );
+        assert!(changed_profile(&long, &current).is_none());
+        assert!(changed_profile("not json", &current).is_none());
+    }
 }

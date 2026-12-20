@@ -31,6 +31,12 @@ load.on::<event::BlockBreak>()
 - **Later**: through the C ABI (`events.subscribe`, `hybrid.events` 1.14) a handler can also
   be added while the plugin is enabled, from any thread; the next event of its kind reaches it.
 
+The smaller actions of entities share one record (`ActionEvent`, the kind `GAMEPLAY_ACTION`
+and a few own kinds for frequent ones); `event::action` has one kind per action
+(`load.on::<event::action::HangingPlace>()`, `ArmorStandManipulate`, `EntityPlace`,
+`BucketEntity`, `OpenSign`, ...), whose handler gets only that action. Each says which fields
+of the record it fills; it is generated from the ABI's definition, so new actions get one.
+
 The kinds cover players (join, leave, login, chat, commands, movement, interaction, items,
 deaths, respawns, game modes, advancements, plugin messages, ...), entities (damage, death,
 spawn, drops, targets, explosions, taming, breeding, portals, ...), projectiles, vehicles,
@@ -50,6 +56,36 @@ harvests of berry bushes and cave vines, item frame changes, cookie answers
 (`event::CookieResponse`) and permission changes. Without a handler none of them costs more
 than a bit test. The crate
 documentation of `hybrid_plugin::event` lists every kind with its record.
+
+## Chat
+
+`event::PlayerChat` (events 1.36) carries the online players the message may go to
+(`e.recipients()`, Bukkit's recipients and Paper's viewers) and one flag per player
+(`e.receives()`): clear a flag to hide the message from that player. `e.set_text(..)` replaces
+what players see, `chat_format::CHAT_LINE` the whole line. `e.set_renderer(ctx, render)` sets a
+renderer like Paper's `ChatRenderer`: after the handlers the server calls it once per player who
+sees the message and once for the console, and each line it returns goes to that viewer as the
+whole line. The message stays signed in every case.
+
+```rust
+fn line(_ctx: &Ctx<'_>, msg: &ChatRender<'_>) -> Option<Text> {
+    let to_console = msg.viewer().is_none();
+    Some(Text::plain(format!("[{}] {}", if to_console { "log" } else { "chat" }, msg.name())))
+}
+load.on::<event::PlayerChat>().handle(|_, ctx, e| {
+    e.set_renderer(ctx, line);
+    Ok(())
+})?;
+```
+
+## Click callbacks
+
+`hybrid_plugin::click_callback(uses, ttl_seconds, player, f)` (players 1.22, Paper's
+`ClickEvent.callback`) returns the id of a custom click action; a text whose click event is
+`{"action":"custom","id":<id>}` runs `f` when a player clicks it, on the player's owner. It
+runs at most `uses` times (0: any number), ends after `ttl_seconds` (0: never) and, with a
+`player`, only for that player. Ids cannot be guessed; such clicks fire no
+`event::PlayerCustomClick`.
 
 ## Plugin events
 

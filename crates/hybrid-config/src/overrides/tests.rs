@@ -93,7 +93,10 @@ fn profile_of_the_file_wins_over_keep_and_is_reported() {
     assert_eq!(config.profile, Profile::Vanilla);
     assert_eq!(report, Vec::new());
 
-    let (config, report) = build("profile = \"vanilla\"\n", &[("HYBRID_PROFILE", "balanced")]);
+    let (config, report) = build(
+        "profile = \"vanilla\"\n",
+        &[("HYBRID_PROFILE", "balanced")],
+    );
     assert_eq!(config.profile, Profile::Balanced);
     assert_eq!(report.len(), 1);
     assert_eq!(
@@ -221,5 +224,50 @@ fn voice_section_moves_once_into_the_voice_plugin() {
     Config::load(&dir).unwrap();
     assert_eq!(std::fs::read_to_string(&plugin).unwrap(), "port = 1\n");
     assert!(!std::fs::read_to_string(&file).unwrap().contains("voice"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn former_parallel_chunk_ticks_name_is_read_and_rewritten() {
+    let dir = std::env::temp_dir().join(format!("hybrid-renamed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join(crate::HYBRID_FILE);
+    std::fs::write(
+        &file,
+        "profile = \"balanced\"\n\n# mine\n[performance.region-threading]\nenabled = false\n\
+         tile-size = 24\nentity-lanes = 4\n\n\
+         [worlds.\"minecraft:the_nether\".performance.region-threading]\ntile-size = 8\n\
+         enabled = false\n\
+         [worlds.\"minecraft:the_nether\".performance.parallel-chunk-ticks]\nenabled = true\n",
+    )
+    .unwrap();
+    let config = Config::load(&dir).unwrap();
+    let overworld = config
+        .world_rules("minecraft:overworld")
+        .parallel_chunk_ticks;
+    assert!(!overworld.enabled);
+    assert_eq!(overworld.tile_size, 24);
+    let nether = config
+        .world_rules("minecraft:the_nether")
+        .parallel_chunk_ticks;
+    assert!(nether.enabled);
+    assert_eq!(nether.tile_size, 8);
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(!text.contains("region-threading"), "{text}");
+    assert!(text.contains("# mine\n[performance.parallel-chunk-ticks]\nenabled = false\n"));
+    // The variables' former names still set the rules.
+    let env = EnvOverrides::from_vars([(
+        "HYBRID_PERFORMANCE__REGION_THREADING__TILE_SIZE".to_owned(),
+        "12".to_owned(),
+    )]);
+    let table = "[performance.region-threading]\nenabled = false\n"
+        .parse()
+        .unwrap();
+    let config = Config::from_parts(ServerProperties::default(), table, &env).unwrap();
+    let rules = config
+        .world_rules("minecraft:overworld")
+        .parallel_chunk_ticks;
+    assert_eq!((rules.enabled, rules.tile_size), (false, 12));
     let _ = std::fs::remove_dir_all(&dir);
 }

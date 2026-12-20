@@ -1,4 +1,4 @@
-// Copyright Hybrid Contributors. Licensed under the Apache License, Version 2.0.
+// Copyright Hannes Thöne. Licensed under the Apache License, Version 2.0.
 package dev.hybrid.extractor.golden;
 
 import com.google.gson.JsonArray;
@@ -207,17 +207,11 @@ final class ScenarioEntities {
     this.level = level;
     // Entity ids count from 1 in every scenario, like a fresh Hybrid world: mobs choose
     // goals on ticks of the parity of tickCount + id.
-    try {
-      Field f = ServerLevel.class.getDeclaredField("ENTITY_COUNTER");
-      f.setAccessible(true);
-      ((java.util.concurrent.atomic.AtomicInteger) f.get(null)).set(0);
-    } catch (ReflectiveOperationException ex) {
-      throw new IllegalStateException(ex);
-    }
+    continueIds(0);
   }
 
   /** New entities take the ids after {@code highest} (a snapshot's loaded entities). */
-  void continueIds(int highest) {
+  static void continueIds(int highest) {
     try {
       Field f = ServerLevel.class.getDeclaredField("ENTITY_COUNTER");
       f.setAccessible(true);
@@ -334,6 +328,13 @@ final class ScenarioEntities {
     if (spec.has("food")) {
       player.getFoodData().setFoodLevel(spec.get("food").getAsInt());
     }
+    if (spec.has("health")) {
+      player.setHealth(spec.get("health").getAsFloat());
+    }
+    if (spec.has("container_counter")) {
+      setField(ServerPlayer.class, player, "containerCounter",
+          spec.get("container_counter").getAsInt());
+    }
     if (spec.has("client") && spec.get("client").getAsBoolean()) {
       // The join of a client: the server teleports the player where it stands, the client
       // accepts and reports the world loaded.
@@ -342,14 +343,43 @@ final class ScenarioEntities {
       // A real client accepts after the server's first connection tick, which starts the
       // movement checks from where the player stands (`resetPosition`).
       player.connection.resetPosition();
+      if (spec.has("dig") && spec.get("dig").isJsonObject()) {
+        resumeDig(player, spec.getAsJsonObject("dig"));
+      }
       untrack(player);
     }
   }
 
+  // The start packet preceded the checkpoint. Replaying it here would attack the block twice.
+  // Without "active", "crack" and "delayed" (inferred from the packets) the dig still runs.
+  private static void resumeDig(ServerPlayer player, JsonObject dig) {
+    var mode = player.gameMode;
+    Class<?> c = net.minecraft.server.level.ServerPlayerGameMode.class;
+    int ticks = (int) field(c, mode, "gameTicks");
+    setField(c, mode, "destroyProgressStart", ticks - dig.get("elapsed").getAsInt());
+    setField(c, mode, "destroyPos", blockPos(dig.getAsJsonArray("pos")));
+    setField(c, mode, "destroyDirection",
+        net.minecraft.core.Direction.from3DDataValue(dig.get("face").getAsInt()));
+    setField(c, mode, "isDestroyingBlock", !dig.has("active") || dig.get("active").getAsBoolean());
+    if (dig.has("crack")) {
+      setField(c, mode, "lastSentState", dig.get("crack").getAsInt());
+    }
+    if (dig.has("delayed") && dig.get("delayed").isJsonObject()) {
+      JsonObject delayed = dig.getAsJsonObject("delayed");
+      setField(c, mode, "hasDelayedDestroy", true);
+      setField(c, mode, "delayedDestroyPos", blockPos(delayed.getAsJsonArray("pos")));
+      setField(c, mode, "delayedTickStart", ticks - delayed.get("elapsed").getAsInt());
+    }
+  }
+
+  private static BlockPos blockPos(JsonArray at) {
+    return new BlockPos(at.get(0).getAsInt(), at.get(1).getAsInt(), at.get(2).getAsInt());
+  }
+
   /**
    * The state of the client players as a session checkpoint keeps it (#392): per player its
-   * {@code name}, {@code pos}, {@code rot}, {@code game_mode}, {@code food} and {@code inventory}
-   * (slot, item, count), the fields of its spec.
+   * {@code name}, {@code pos}, {@code rot}, {@code game_mode}, {@code food}, {@code health},
+   * {@code container_counter} and {@code inventory} (slot, item, count), the fields of its spec.
    */
   JsonArray clientStates() {
     JsonArray out = new JsonArray();
@@ -368,6 +398,8 @@ final class ScenarioEntities {
       state.add("rot", rot);
       state.addProperty("game_mode", p.gameMode().getName());
       state.addProperty("food", p.getFoodData().getFoodLevel());
+      state.addProperty("health", p.getHealth());
+      state.addProperty("container_counter", (int) field(ServerPlayer.class, p, "containerCounter"));
       JsonArray inventory = new JsonArray();
       for (int slot = 0; slot < p.getInventory().getContainerSize(); slot++) {
         net.minecraft.world.item.ItemStack stack = p.getInventory().getItem(slot);

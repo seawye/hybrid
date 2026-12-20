@@ -186,6 +186,18 @@ impl RegionStoreProvider {
         level: i32,
         upgrades: Arc<Upgrades>,
     ) -> io::Result<StoragePair> {
+        self.paired_with_writer(world, compression, level, upgrades, None)
+    }
+
+    /// Connect both built-in stores to the same recovery journal.
+    pub fn paired_with_writer(
+        &self,
+        world: &WorldInfo,
+        compression: Compression,
+        level: i32,
+        upgrades: Arc<Upgrades>,
+        writer: Option<&crate::writer::FileWriter>,
+    ) -> io::Result<StoragePair> {
         let routes = if self.format == WorldFormat::Hybrid {
             Routes::scan(&world.dir, true)?
         } else {
@@ -193,13 +205,17 @@ impl RegionStoreProvider {
         };
         let mixed = self.format == WorldFormat::Hybrid && !routes.anvil.is_empty();
         let routes = mixed.then(|| Arc::new(routes));
-        let store = RegionStore::with_routes(
+        let mut store = RegionStore::with_routes(
             world.dir.clone(),
             self.format,
             self.settings,
             self.pool.clone(),
             routes.clone(),
         );
+        if let Some(writer) = writer {
+            store.staging =
+                crate::journal::Staging::new(store.clone(), writer, &world.dir, &world.dimension)?;
+        }
         let dir = world.dir.join("unreadable");
         let blocked = Arc::clone(&store.inner.blocked);
         let anvil = || AnvilCodec::new(world, compression);
@@ -219,7 +235,9 @@ impl RegionStoreProvider {
             (None, WorldFormat::Anvil) => {
                 Arc::new(KeepUnreadable::new(anvil(), dir).guard(blocked))
             }
-            (None, WorldFormat::Hybrid) => Arc::new(KeepUnreadable::new(own(), dir).guard(blocked)),
+            (None, WorldFormat::Hybrid) => {
+                Arc::new(KeepUnreadable::new(own(), dir).guard(blocked))
+            }
         };
         Ok((Arc::new(store), codec))
     }

@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex};
 use hybrid_base::BlockPos;
 use hybrid_data::block::BlockState;
 use hybrid_protocol::SharedPacket;
-use hybrid_protocol::packets::play::serverbound::{MoveFlags, MovePlayerPos, MovePlayerStatusOnly};
+use hybrid_protocol::packets::play::serverbound::{
+    MoveFlags, MovePlayerPos, MovePlayerStatusOnly,
+};
 use hybrid_protocol::sets::ServerboundPlay;
 
 use super::*;
@@ -70,7 +72,7 @@ fn rules() -> MovementRules {
     .movement
 }
 
-fn ctx<'a>(rules: &'a MovementRules, blocks: &'a World) -> MoveContext<'a> {
+fn ctx<'a>(rules: &'a MovementRules, blocks: &'a dyn Blocks) -> MoveContext<'a> {
     MoveContext {
         runs_normally: true,
         rules,
@@ -257,7 +259,8 @@ fn lagging_tick_counts_fast_flight_in_real_time() {
         (Profile::Balanced, 0, false),
     ] {
         let rules =
-            <hybrid_config::WorldRules as hybrid_config::RuleSet>::for_profile(profile).movement;
+            <hybrid_config::WorldRules as hybrid_config::RuleSet>::for_profile(profile)
+                .movement;
         let world = World::default();
         let (mut movement, mut body) = start();
         body.on_ground = false;
@@ -366,6 +369,59 @@ fn only_moves_that_do_not_fall_float() {
             .handle_move(request, &mut body, ctx, &sink)
             .unwrap();
         assert_eq!(movement.floating.player, floating, "y {y}");
+    }
+}
+
+#[test]
+fn floating_waits_for_the_teleport_destination_without_another_move() {
+    use crate::player::float_tick;
+    use hybrid_config::GameMode;
+
+    let rules = rules();
+    let sink = Sink::default();
+    for (x, y, grounded) in [(1101.5, -60.0, true), (1104.1, -58.0, false)] {
+        let mut level = crate::level::tests::flat_level();
+        let pos = Vec3::new(x, y, -1.5);
+        let id = crate::block::spawner_tests::add_player(&mut level, pos, GameMode::Survival);
+        let (mut movement, mut body) = start();
+        movement.teleport(&mut body, pos, 0.0, 0.0, &sink);
+        movement.reset_position(pos);
+        let ack = AcceptTeleportation {
+            id: movement.pending_teleport().unwrap().0,
+            x,
+            y,
+            z: pos.z,
+            y_rot: 0.0,
+            x_rot: 0.0,
+        };
+        let ctx = MoveContext {
+            allow_flight: false,
+            ..ctx(&rules, &level)
+        };
+        movement
+            .accept_teleport(&ack, &mut body, ctx, &sink)
+            .unwrap();
+        let f = &mut movement.floating;
+        assert!(f.active());
+        let target = BlockPos::containing(x, y, pos.z).chunk();
+        if !grounded {
+            // The box still reaches into the missing neighbour.
+            level.load_chunk(target);
+        }
+        for _ in 0..100 {
+            assert!(f.tick(&float_tick(&level, id).unwrap()).is_none());
+        }
+        assert!(f.active());
+        assert_eq!(f.above_ground_ticks, 0);
+        level.load_chunk(BlockPos::new(1101, -60, -2).chunk());
+        for _ in 0..80 {
+            assert!(f.tick(&float_tick(&level, id).unwrap()).is_none());
+        }
+        assert_eq!(f.active(), !grounded);
+        assert_eq!(
+            f.tick(&float_tick(&level, id).unwrap()).is_some(),
+            !grounded
+        );
     }
 }
 
@@ -505,6 +561,27 @@ fn moves_into_unsent_chunks_are_held() {
     assert!(!walk(&rules, &chunks, false, 0.8).1);
 }
 
+#[test]
+fn dimension_change_restarts_only_the_plugins_wait_for_the_client() {
+    let (mut movement, _) = start();
+    assert_eq!(movement.take_loaded_event(), Some(false));
+    // Paper hears of the client loading the new world again; Vanilla's wait stays done.
+    movement.start_changing_dimension();
+    assert!(movement.has_client_loaded());
+    movement.mark_client_loaded();
+    assert_eq!(movement.take_loaded_event(), Some(false));
+    // Without `player_loaded`, the wait ends after the timeout.
+    movement.start_changing_dimension();
+    for _ in 1..CLIENT_LOADED_TIMEOUT {
+        movement.tick_client_load_timeout();
+    }
+    assert_eq!(movement.take_loaded_event(), None);
+    movement.tick_client_load_timeout();
+    assert_eq!(movement.take_loaded_event(), Some(true));
+    movement.mark_client_loaded();
+    assert_eq!(movement.take_loaded_event(), None);
+}
+
 fn start_body() -> Body {
     start().1
 }
@@ -537,13 +614,13 @@ fn elevated_fly_speed_scales_too_fast_limit() {
         .unwrap();
     assert!(
         (body_default.pos.x - 0.5).abs() < 1e-9,
-        "default fly_speed should reject 20-block move"
+        "default fly_speed should rubberband 20-block jump"
     );
 
-    // At elevated fly_speed (0.5, e.g. /flyspeed 5), the same 20-block move is accepted.
+    // At elevated fly_speed (0.25 = 5x Vanilla), limit scales to 100 * 25 = 2500, allowing 20-block move.
     let (mut mv_fast, mut body_fast) = start();
     let fast_ctx = MoveContext {
-        fly_speed: 0.5,
+        fly_speed: 0.25,
         ..base_ctx
     };
     mv_fast

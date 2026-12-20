@@ -1,8 +1,10 @@
 //! The recipe book: the displays of all recipes (`RecipeManager.unpackRecipeInfo`) and the
 //! recipes a player knows (`ServerRecipeBook`).
 
+use hybrid_data::names;
 use std::collections::{HashMap, HashSet};
 
+use serde_json::Value;
 use hybrid_data::item::ids as items;
 use hybrid_data::registry::RECIPE_BOOK_CATEGORY;
 use hybrid_nbt::{Compound, Tag};
@@ -11,7 +13,6 @@ use hybrid_protocol::packets::play::clientbound::{
     RecipeBookAdd, RecipeBookRemove, RecipeBookSettings,
 };
 use hybrid_protocol::recipe_display::{RecipeDisplay, RecipeDisplayEntry, SlotDisplay};
-use serde_json::Value;
 
 use super::{CookingKind, Crafting, Ingredient, Recipes, Smithing};
 use hybrid_item::item::ItemStack;
@@ -282,10 +283,10 @@ impl Book {
         for (i, r) in recipes.crafting.iter().enumerate() {
             let meta = info.get(&r.id).cloned().unwrap_or_default();
             let cat = category(match meta.category.as_deref() {
-                Some("building") => "minecraft:crafting_building_blocks",
-                Some("equipment") => "minecraft:crafting_equipment",
-                Some("redstone") => "minecraft:crafting_redstone",
-                _ => "minecraft:crafting_misc",
+                Some("building") => names::recipe_book_category::CRAFTING_BUILDING_BLOCKS,
+                Some("equipment") => names::recipe_book_category::CRAFTING_EQUIPMENT,
+                Some("redstone") => names::recipe_book_category::CRAFTING_REDSTONE,
+                _ => names::recipe_book_category::CRAFTING_MISC,
             });
             let Some((displays, requirements)) = crafting_displays(&r.kind, &table) else {
                 continue;
@@ -306,21 +307,21 @@ impl Book {
             let (cat, icon) = match r.kind {
                 CookingKind::Smelting => (
                     match c {
-                        Some("blocks") => "minecraft:furnace_blocks",
-                        Some("food") => "minecraft:furnace_food",
-                        _ => "minecraft:furnace_misc",
+                        Some("blocks") => names::recipe_book_category::FURNACE_BLOCKS,
+                        Some("food") => names::recipe_book_category::FURNACE_FOOD,
+                        _ => names::recipe_book_category::FURNACE_MISC,
                     },
                     items::FURNACE,
                 ),
                 CookingKind::Blasting => (
                     match c {
-                        Some("blocks") => "minecraft:blast_furnace_blocks",
-                        _ => "minecraft:blast_furnace_misc",
+                        Some("blocks") => names::recipe_book_category::BLAST_FURNACE_BLOCKS,
+                        _ => names::recipe_book_category::BLAST_FURNACE_MISC,
                     },
                     items::BLAST_FURNACE,
                 ),
-                CookingKind::Smoking => ("minecraft:smoker_food", items::SMOKER),
-                CookingKind::Campfire => ("minecraft:campfire", items::CAMPFIRE),
+                CookingKind::Smoking => (names::recipe_book_category::SMOKER_FOOD, items::SMOKER),
+                CookingKind::Campfire => (names::item::CAMPFIRE, items::CAMPFIRE),
             };
             let display = RecipeDisplay::Furnace {
                 ingredient: tag(&r.ingredient),
@@ -352,12 +353,12 @@ impl Book {
                 RecipeRef::Stonecutting(i),
                 vec![display],
                 &meta,
-                category("minecraft:stonecutter"),
+                category(names::recipe::STONECUTTER),
                 std::slice::from_ref(&r.ingredient),
                 &mut groups,
             );
         }
-        let smithing = category("minecraft:smithing");
+        let smithing = category(names::recipe_book_category::SMITHING);
         for (i, (id, r)) in recipes.smithing.iter().enumerate() {
             let meta = info.get(id).cloned().unwrap_or_default();
             let (display, pattern, req) = smithing_display(r);

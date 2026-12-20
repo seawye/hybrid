@@ -154,11 +154,13 @@ impl Run {
             event.kind()
         );
         self.progress.trigger(event);
-        self.progress.process(
-            data,
-            [],
-            &TriggerContext::new(&world, &player, &self.inventory),
-        );
+        let ctx = TriggerContext::new(&world, &player, &self.inventory);
+        self.progress.process(data, [], &ctx);
+        // The awards stop after each completion for its rewards.
+        while self.progress.has_events() {
+            self.progress.take_completed();
+            self.progress.process(data, [], &ctx);
+        }
         let mut new: Vec<String> = self.done().difference(&before).cloned().collect();
         new.sort();
         new

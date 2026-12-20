@@ -1,0 +1,101 @@
+{
+  "description": "Random parity scenario (#132), seed 20811693: a villager trading with another villager stops once a plank hides it from the sensor (BehaviorUtils.targetIsValid), then shows its trades to the player; the level random counts the draws.",
+  "tier": "fast",
+  "time": 6000,
+  "difficulty": "normal",
+  "region": [
+    [
+      0,
+      -62,
+      0
+    ],
+    [
+      15,
+      -36,
+      15
+    ]
+  ],
+  "ticks": 22,
+  "level_rng": true,
+  "setup": [
+    {
+      "op": "set",
+      "pos": [
+        6,
+        -59,
+        8
+      ],
+      "block": "minecraft:oak_planks"
+    }
+  ],
+  "entities": [
+    {
+      "name": "p",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        5.5,
+        -60.0,
+        11.5
+      ],
+      "rot": [
+        315.0,
+        0.0
+      ],
+      "inventory": [
+        [
+          0,
+          "minecraft:ender_pearl",
+          4
+        ],
+        [
+          1,
+          "minecraft:wooden_axe",
+          1
+        ],
+        [
+          2,
+          "minecraft:lava_bucket",
+          1
+        ],
+        [
+          3,
+          "minecraft:bone_meal",
+          8
+        ]
+      ],
+      "food": 12
+    },
+    {
+      "name": "m0",
+      "type": "minecraft:villager",
+      "pos": [
+        8.5,
+        -60,
+        8.5
+      ],
+      "rot": [
+        0.0,
+        0.0
+      ],
+      "seed": 88827,
+      "finalize": false
+    },
+    {
+      "name": "m1",
+      "type": "minecraft:villager",
+      "pos": [
+        3.5,
+        -60,
+        10.5
+      ],
+      "rot": [
+        180.0,
+        0.0
+      ],
+      "seed": 193691,
+      "finalize": false
+    }
+  ],
+  "actions": []
+}

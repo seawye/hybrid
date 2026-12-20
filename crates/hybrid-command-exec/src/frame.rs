@@ -212,20 +212,6 @@ pub trait CommandFrame: Send + Sync + 'static {
         texts: &[&str],
     ) -> Option<Result<Option<String>, ()>>;
 
-    /// Paper's `AsyncPlayerSendSuggestionsEvent`: `Err` when cancelled, `Ok(Some(json))` when
-    /// a plugin replaced the suggestions (`start` and `length` are UTF-16 offsets and may move).
-    fn async_player_send_suggestions(
-        &self,
-        player: u128,
-        buffer: &str,
-        start: &mut u32,
-        length: &mut u32,
-        entries: &[(&str, Option<&str>)],
-    ) -> Option<Result<Option<String>, ()>> {
-        let _ = (player, buffer, start, length, entries);
-        None
-    }
-
     // --- Diagnostics ---
 
     /// Records a command of the server itself (`origin`: console, server, RCON) in the session
@@ -283,7 +269,7 @@ pub trait CommandFrame: Send + Sync + 'static {
     /// Lets the players' advancement progress follow what a command changed.
     fn settle_advancements(&self, env: &mut Env<'_>, dimension: &str);
 
-    /// The rewards of the advancements player `id` completed.
+    /// The rewards of the advancements player `id` completed and the triggers they fire.
     fn grant_rewards(&self, env: &mut Env<'_>, id: EntityId);
 
     /// The level as data pack loot conditions read it.

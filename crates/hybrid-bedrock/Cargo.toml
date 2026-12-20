@@ -15,6 +15,7 @@ hybrid-base.workspace = true
 hybrid-protocol.workspace = true
 hybrid-net.workspace = true
 hybrid-data.workspace = true
+hybrid-item.workspace = true
 hybrid-nbt.workspace = true
 hybrid-platform.workspace = true
 aes.workspace = true
@@ -24,6 +25,7 @@ flate2.workspace = true
 hmac = "0.13"
 libdeflater.workspace = true
 log.workspace = true
+lz4_flex.workspace = true
 p384 = { version = "0.14", features = ["ecdsa", "ecdh", "getrandom", "pkcs8"] }
 rsa.workspace = true
 rustc-hash.workspace = true

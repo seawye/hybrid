@@ -6,6 +6,7 @@ use hybrid_base::Vec3;
 use hybrid_base::random::RandomSource;
 use hybrid_config::GameMode;
 use hybrid_data::item::ids as items;
+use hybrid_data::names;
 use hybrid_protocol::codec::Reader;
 use hybrid_protocol::components::ids;
 use hybrid_protocol::packets::play::clientbound::{OpenBook, SoundSource};
@@ -34,7 +35,10 @@ pub fn instrument(
         }
         let data = game_data?;
         let id = *data
-            .holder_set("minecraft:instrument", "minecraft:ponder_goat_horn")
+            .holder_set(
+                names::registry::INSTRUMENT,
+                names::instrument::PONDER_GOAT_HORN,
+            )
             .first()?;
         return data.instruments.get(usize::try_from(id).ok()?).cloned();
     };
@@ -135,9 +139,11 @@ pub fn drop_from_player(
         return;
     };
     let velocity = Vec3::new(
-        f64::from(-sin_y * cos_x * 0.3) + hybrid_base::jmath::cos(f64::from(dir)) * f64::from(pow2),
+        f64::from(-sin_y * cos_x * 0.3)
+            + hybrid_base::jmath::cos(f64::from(dir)) * f64::from(pow2),
         f64::from(-sin_x * 0.3 + 0.1 + spread * 0.1),
-        f64::from(cos_y * cos_x * 0.3) + hybrid_base::jmath::sin(f64::from(dir)) * f64::from(pow2),
+        f64::from(cos_y * cos_x * 0.3)
+            + hybrid_base::jmath::sin(f64::from(dir)) * f64::from(pow2),
     );
     if thrown && let Some(p) = ents.player_mut(player) {
         p.stats
@@ -221,7 +227,7 @@ pub fn use_item(
             env.out,
             Some(player),
             pos,
-            "minecraft:item.spyglass.use",
+            names::sound_event::ITEM_SPYGLASS_USE,
             SoundSource::Players,
             1.0,
             1.0,
@@ -322,7 +328,7 @@ fn use_empty_map(
         ents,
         None,
         player,
-        "minecraft:ui.cartography_table.take_result",
+        names::sound_event::UI_CARTOGRAPHY_TABLE_TAKE_RESULT,
         SoundSource::Players,
         1.0,
         1.0,
@@ -455,7 +461,7 @@ pub fn bundle_use_tick(
         env.out,
         Some(player),
         pos,
-        "minecraft:item.bundle.remove_one",
+        names::sound_event::ITEM_BUNDLE_REMOVE_ONE,
         SoundSource::Players,
         0.8,
         pitch,
@@ -473,7 +479,7 @@ pub fn bundle_use_tick(
             f64::from(at.y) + 0.5,
             f64::from(at.z) + 0.5,
         ),
-        "minecraft:item.bundle.drop_contents",
+        names::sound_event::ITEM_BUNDLE_DROP_CONTENTS,
         SoundSource::Players,
         0.8,
         pitch,

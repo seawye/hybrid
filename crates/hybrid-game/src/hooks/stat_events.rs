@@ -1,5 +1,6 @@
 //! The plugin events of the player statistics ([`hybrid_gamedata::stats`]).
 
+use hybrid_data::names;
 use hybrid_gamedata::stats::StatEvents;
 
 use super::{Event, EventKind, GameHooks, HookWorld};
@@ -20,7 +21,7 @@ pub(crate) fn fire_events(events: &mut StatEvents, player: u128, mut fire: impl 
     events.fire_with(|stat, value, extra| {
         let mut ev = Event {
             entity: player,
-            entity_type: "minecraft:player".to_owned(),
+            entity_type: names::entity_type::PLAYER.to_owned(),
             key: stat.name(),
             value,
             extra,

@@ -41,25 +41,28 @@ fn path_arg<'a>(args: &'a Args, name: &str) -> Result<&'a NbtPath, CommandError>
 }
 
 /// A data accessor: where it reads and writes, and how its messages name it.
-struct Accessor {
-    target: DataTarget,
+struct Accessor<'a> {
+    target: DataTarget<'a>,
     kind: &'static str,
     name: Vec<Arg>,
 }
 
-impl Accessor {
-    /// `ArgProvider.access`: a single entity, a loaded block position or a storage id.
+impl<'a> Accessor<'a> {
+    /// `ArgProvider.access`: a single entity, a loaded block position or a storage id. Its
+    /// name for the messages is only made when `named` (a silent source gets none).
     fn of(
-        args: &Args,
+        args: &'a Args,
         name: &str,
         source: &CommandSource,
         env: &Env<'_>,
+        named: bool,
     ) -> Result<Self, CommandError> {
         if let Some(ArgValue::Coordinates(_)) = args.get(name) {
             execute::loaded_block_pos(args, name, source, env)?;
         }
         let target = data::target(args, name, source, env)?;
         let (kind, name) = match &target {
+            DataTarget::Entity { .. } if !named => ("entity", Vec::new()),
             DataTarget::Entity { id, world, .. } => {
                 let display = env
                     .level_ref(*world)
@@ -68,7 +71,8 @@ impl Accessor {
                 ("entity", vec![Arg::from(display)])
             }
             DataTarget::Block(pos) => ("block", vec![pos.x.into(), pos.y.into(), pos.z.into()]),
-            DataTarget::Storage(id) => ("storage", vec![Arg::from(Component::text(id.as_str()))]),
+            DataTarget::Storage(_) if !named => ("storage", Vec::new()),
+            DataTarget::Storage(id) => ("storage", vec![Arg::from(Component::text(&**id))]),
         };
         Ok(Accessor { target, kind, name })
     }
@@ -89,7 +93,7 @@ impl Accessor {
     /// Puts back what [`Self::take`] took when nothing is written (a storage's data).
     fn restore(&self, env: &Env<'_>, data: Compound) {
         if let DataTarget::Storage(id) = &self.target {
-            env.global.systems.game.storage().set(id.clone(), data);
+            env.global.systems.game.storage().set(id, data);
         }
     }
 
@@ -151,7 +155,7 @@ pub fn run_data(
     source: &CommandSource,
     env: &mut Env<'_>,
 ) -> Result<i32, CommandError> {
-    let accessor = Accessor::of(args, "target", source, env)?;
+    let accessor = Accessor::of(args, "target", source, env, !source.silent)?;
     match op {
         DataOp::Merge => {
             let nbt = args.compound("nbt").ok_or_else(|| missing("nbt"))?;
@@ -180,34 +184,31 @@ pub fn run_data(
                 }
                 return Ok(1);
             };
-            let mut found = data::read_path(&accessor.target, path, env)?;
-            if found.len() != 1 {
-                return Err(error("commands.data.get.multiple", vec![]));
-            }
-            let tag = found
-                .pop()
-                .ok_or_else(|| error("commands.data.get.multiple", vec![]))?;
-            if let Some(scale) = args.double("scale") {
-                let Some(value) = number(&tag) else {
-                    return Err(data::not_numeric(path));
-                };
-                let result = floor_int(value * scale);
-                if !source.silent {
-                    source.send_success(env.global, accessor.got(path, *scale, result), false);
+            // The tag is read in place; the message is built while it is at hand.
+            let scale = args.double("scale").copied();
+            let silent = source.silent;
+            let (result, message) = data::with_single_path(&accessor.target, path, env, |tag| {
+                if let Some(scale) = scale {
+                    let Some(value) = number(tag) else {
+                        return Err(data::not_numeric(path));
+                    };
+                    let result = floor_int(value * scale);
+                    return Ok((result, (!silent).then(|| accessor.got(path, scale, result))));
                 }
-                return Ok(result);
-            }
-            let result = match &tag {
-                Tag::Compound(c) => len_int(c.len()),
-                Tag::String(s) => len_int(s.encode_utf16().count()),
-                Tag::List(l) => len_int(l.0.len()),
-                Tag::ByteArray(a) => len_int(a.len()),
-                Tag::IntArray(a) => len_int(a.len()),
-                Tag::LongArray(a) => len_int(a.len()),
-                other => floor_int(number(other).unwrap_or(0.0)),
-            };
-            if !source.silent {
-                source.send_success(env.global, accessor.query(&tag), false);
+                let result = match tag {
+                    Tag::Compound(c) => len_int(c.len()),
+                    Tag::String(s) => len_int(s.encode_utf16().count()),
+                    Tag::List(l) => len_int(l.0.len()),
+                    Tag::ByteArray(a) => len_int(a.len()),
+                    Tag::IntArray(a) => len_int(a.len()),
+                    Tag::LongArray(a) => len_int(a.len()),
+                    other => floor_int(number(other).unwrap_or(0.0)),
+                };
+                Ok((result, (!silent).then(|| accessor.query(tag))))
+            })?
+            .ok_or_else(|| error("commands.data.get.multiple", vec![]))??;
+            if let Some(message) = message {
+                source.send_success(env.global, message, false);
             }
             Ok(result)
         }
@@ -324,7 +325,7 @@ fn modify_source(
     env: &mut Env<'_>,
 ) -> Result<Vec<Tag>, CommandError> {
     let read_source = || -> Result<Vec<Tag>, CommandError> {
-        let accessor = Accessor::of(args, "source", source, env)?;
+        let accessor = Accessor::of(args, "source", source, env, false)?;
         match args.nbt_path("sourcePath") {
             Some(path) => data::read_path(&accessor.target, path, env),
             None => Ok(vec![Tag::Compound(accessor.read(env)?)]),
@@ -513,6 +514,9 @@ pub fn run_tag(
         TagOp::Add | TagOp::Remove => {
             let name = args.string("name").ok_or_else(|| missing("name"))?.clone();
             let add = op == TagOp::Add;
+            // The names are made for the feedback only.
+            let mut tracker = Tracker::<&select::Target>::default();
+            let global = env.global;
             for target in &targets {
                 let changed = match target.entity {
                     Some(id) if add => env.level.entities.add_tag(id, &name),
@@ -532,7 +536,7 @@ pub fn run_tag(
                         true
                     }
                 };
-                tracker.track(&target.display(env.global), i32::from(changed));
+                tracker.track(&target, i32::from(changed));
             }
             let key = if add { "add" } else { "remove" };
             tracker.feedback(
@@ -549,9 +553,9 @@ pub fn run_tag(
                     vec![],
                 )),
                 |one, n, _| match one {
-                    Some(display) => Component::translatable_args(
+                    Some(target) => Component::translatable_args(
                         format!("commands.tag.{key}.success.single"),
-                        vec![Arg::from(name.as_str()), Arg::from(display.clone())],
+                        vec![Arg::from(name.as_str()), Arg::from(target.display(global))],
                     ),
                     None => Component::translatable_args(
                         format!("commands.tag.{key}.success.multiple"),

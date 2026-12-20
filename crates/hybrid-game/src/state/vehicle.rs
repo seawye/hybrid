@@ -24,7 +24,7 @@ pub enum Status {
 }
 
 /// The kind data of a boat.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, hybrid_macros::CutTracked)]
 pub struct BoatData {
     pub kind: BoatKind,
     pub status: Status,
@@ -45,10 +45,10 @@ pub struct BoatData {
     pub custom_name: Option<Box<[u8]>>,
     pub tick_count: i32,
     /// The 27 slots of a chest boat or raft (empty for the others).
-    pub items: Vec<ItemStack>,
+    pub items: crate::state::cut::Tracked<Vec<ItemStack>>,
     /// `LootTable` and `LootTableSeed` of a chest boat until the loot is rolled
     /// ([`crate::block::chest_loot::unpack_entity`]).
-    pub loot_table: Option<(String, i64)>,
+    pub loot_table: crate::state::cut::Tracked<Option<(String, i64)>>,
     /// `paddlePositions`: the paddle angles for the paddle sounds.
     pub paddle_positions: [f32; 2],
     /// The boat's own random (`Entity.random`).
@@ -67,6 +67,10 @@ pub struct BoatData {
     pub in_water: bool,
     pub eye_in_water: bool,
     pub fluid_tracked: bool,
+    /// `isInLava` after the last fluid update.
+    pub in_lava: bool,
+    /// `remainingFireTicks`: the boat burns down like any entity (`Entity.baseTick`).
+    pub fire_ticks: i32,
     /// `Entity.firstTick`: true until the end of the first `baseTick` of this entity object
     /// (also after a load).
     pub first_tick: bool,

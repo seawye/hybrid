@@ -29,6 +29,10 @@
 //! - `vehicles`: every minecart, boat and rideable mob doing every kind of thing a vehicle
 //!   does: tracks, collisions, crowds, falls, riders, menus, chunk borders and portals
 //!   ([`vehicles`]).
+//! - `redstone`: item sorters, piston doors, multi-piston extenders, flying machines, a world
+//!   eater, zero-tick pulses and update-order races in every rotation and mirrored, at chunk
+//!   and section borders, negative and far coordinates and the world's height limits, and
+//!   random connected circuits from a seed ([`redstone`]).
 //!
 //! A family meets content it does not know (a new recipe or loot table type, menu, trigger or
 //! vehicle) with an error, so a new version cannot leave it out unnoticed.
@@ -42,6 +46,7 @@ mod gamemodes;
 mod loot;
 mod menus;
 mod recipes;
+mod redstone;
 mod scoreboard;
 mod vehicles;
 
@@ -62,6 +67,7 @@ pub const FAMILIES: &[&str] = &[
     "scoreboard",
     "gamemodes",
     "vehicles",
+    "redstone",
 ];
 
 /// Blocks no player can have in a world.
@@ -115,6 +121,7 @@ pub fn family(name: &str, shard: Shard) -> Result<Vec<(String, Value)>, String> 
         "scoreboard" => scoreboard::scoreboard()?,
         "gamemodes" => gamemodes::gamemodes()?,
         "vehicles" => vehicles::vehicles_family()?,
+        "redstone" => redstone::redstone(),
         other => {
             return Err(format!(
                 "unknown family {other} (known: {})",

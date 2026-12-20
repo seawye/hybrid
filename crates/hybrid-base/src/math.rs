@@ -248,9 +248,18 @@ pub fn frac(d: f64) -> f64 {
 }
 
 /// `Mth.positiveModulo(int, int)` (`Math.floorMod`). Panics if `m` is 0, like Java throws.
+///
+/// Java's own algorithm: the remainder moves by `m` only when it and `m` differ in sign, so
+/// the sum cannot overflow. `(x % m + m) % m` overflows once `|x % m| + |m|` leaves the `int`
+/// range (a modulus above `i32::MAX / 2`, such as a data pack's gradient range).
 #[inline]
 pub const fn floor_mod(x: i32, m: i32) -> i32 {
-    x.wrapping_rem(m).wrapping_add(m).wrapping_rem(m)
+    let r = x.wrapping_rem(m);
+    if (x ^ m) < 0 && r != 0 {
+        r.wrapping_add(m)
+    } else {
+        r
+    }
 }
 
 /// `Math.floorDiv(int, int)`. Panics if `y` is 0, like Java throws.
@@ -576,6 +585,15 @@ mod tests {
     fn modulo_and_division_match_java() {
         assert_eq!(floor_mod(-1, 16), 15);
         assert_eq!(floor_mod(17, 16), 1);
+        assert_eq!(floor_mod(-16, 16), 0);
+        assert_eq!(floor_mod(5, -3), -1);
+        assert_eq!(floor_mod(-5, -3), -2);
+        // Moduli past `i32::MAX / 2` (Java: `Math.floorMod`).
+        assert_eq!(floor_mod(i32::MAX - 1, i32::MAX), i32::MAX - 1);
+        assert_eq!(floor_mod(-1, i32::MAX), i32::MAX - 1);
+        assert_eq!(floor_mod(i32::MIN, i32::MAX), i32::MAX - 1);
+        assert_eq!(floor_mod(i32::MIN, -1), 0);
+        assert_eq!(floor_mod(1, i32::MIN), i32::MIN + 1);
         assert_eq!(floor_div(-1, 16), -1);
         assert_eq!(floor_div(-16, 16), -1);
         assert_eq!(floor_div(-17, 16), -2);

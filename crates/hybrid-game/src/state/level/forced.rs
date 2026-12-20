@@ -9,6 +9,7 @@
 
 use hybrid_base::ChunkPos;
 use hybrid_base::hash::FxHashMap;
+use hybrid_data::names;
 use hybrid_nbt::{Compound, List, Tag};
 use hybrid_world::chunks::{Chunks, TicketId};
 
@@ -79,9 +80,9 @@ impl ForcedChunks {
 pub const SAVED_DATA: &str = "minecraft:chunk_tickets";
 
 /// `TicketType.FORCED`.
-const FORCED_TYPE: &str = "minecraft:forced";
+const FORCED_TYPE: &str = names::ticket_type::FORCED;
 /// `TicketType.PORTAL`, the other ticket type Vanilla persists.
-const PORTAL_TYPE: &str = "minecraft:portal";
+const PORTAL_TYPE: &str = names::ticket_type::PORTAL;
 
 /// A saved `portal` ticket: it keeps its chunks loaded for `ticks_left` more ticks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -268,5 +269,18 @@ mod tests {
             list.0[0],
             Tag::Compound(ticket(vec![3, -4].into(), FORCED_TYPE, 31))
         );
+    }
+
+    /// `setChunkForced` loads a newly forced chunk right away: a `fill` after
+    /// `/forceload add` in the same tick reaches it (it did not wait for the ticket).
+    #[test]
+    fn forcing_a_chunk_loads_it_at_once() {
+        let mut level = crate::level::tests::flat_level();
+        let far = ChunkPos::new(40, 40);
+        let pos = hybrid_base::BlockPos::new(far.min_block_x(), -60, far.min_block_z());
+        assert!(!level.is_loaded(pos));
+        assert!(level.set_chunk_forced(far, true));
+        assert!(level.is_loaded(pos));
+        assert!(!level.set_chunk_forced(far, true));
     }
 }

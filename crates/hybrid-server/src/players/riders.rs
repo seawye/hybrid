@@ -103,10 +103,10 @@ impl KnownVehicles {
             .filter(|&&(e, i, _)| e == vehicle && i > index)
             .filter_map(|&(_, i, spawn)| {
                 let m = updates.messages().get(i)?;
-                Some((spawn, updates.viewers_of(m)))
+                Some((spawn, updates.viewers_of(m, tracker)))
             });
         knowing(
-            updates.viewers_of(message),
+            updates.viewers_of(message, tracker),
             tracker.seen_by(vehicle),
             &later,
         )

@@ -7,9 +7,12 @@ use super::{
 };
 use crate::global::Global;
 use crate::player_list::Uuid;
+use landing::Landing;
+use placement::{containing, free_position};
 use hybrid_base::{BlockPos, ChunkPos, Vec3};
 use hybrid_block::HorizontalAxis;
 use hybrid_config::GameMode;
+use hybrid_data::names;
 use hybrid_game::level::SavedTickets;
 use hybrid_game::mob;
 use hybrid_game::player::{self, Body, ChunkView, PacketSink, effective_view_distance};
@@ -22,8 +25,6 @@ use hybrid_protocol::packets::play::clientbound::{
 use hybrid_protocol::types::VarIntList;
 use hybrid_world::chunks::FULL_LEVEL;
 use hybrid_world::entity::{EntityFlags, EntityId, Rotation};
-use landing::Landing;
-use placement::{containing, free_position};
 use std::sync::Arc;
 
 impl ServerWorld {
@@ -67,6 +68,22 @@ impl ServerWorld {
         });
         if dead {
             mob::take_owned(&mut self.level.entities, uuid, "");
+        }
+    }
+
+    /// A rocket of another world attached to a player here: the boost while the player
+    /// glides, or the explosion damage in the next entity tick.
+    pub(crate) fn rocket_from_elsewhere(
+        &mut self,
+        rocket: hybrid_game::firework::RocketElsewhere,
+    ) {
+        let Some(id) = hybrid_game::firework::rocket_target(&self.level.entities, &rocket)
+        else {
+            return;
+        };
+        match rocket.hurt {
+            None => hybrid_game::firework::boost_from_elsewhere(&mut self.level.entities, id),
+            Some(hurt) => self.level.output().rocket_hurts.push((id, hurt)),
         }
     }
 
@@ -167,7 +184,9 @@ impl ServerWorld {
         if !target.area_loaded(center, radius) {
             return Err(status::NOT_LOADED);
         }
-        let mut traveller = self.take_player(id, route).ok_or(status::NOT_FOUND)?;
+        let mut traveller = self
+            .take_player(id, route, target.id)
+            .ok_or(status::NOT_FOUND)?;
         traveller.data.connection.movement.floating.reset_ticks();
         traveller.velocity = Vec3::new(0.0, 0.0, 0.0);
         global.roster.players.set_world(Uuid(uuid), target.id);
@@ -511,20 +530,20 @@ impl ServerWorld {
         {
             use hybrid_game::advancements::{Event, TriggerKind};
             let tracking = &mut data.survival.tracking;
-            if from == "minecraft:overworld" && to == "minecraft:the_nether" {
+            if from == names::dimension::OVERWORLD && to == names::dimension::THE_NETHER {
                 tracking.entered_nether = Some(traveller.pos);
             }
             data.advancements
                 .trigger(Event::ChangedDimension(from.to_owned(), to.to_owned()));
-            if from == "minecraft:the_nether"
-                && to == "minecraft:overworld"
+            if from == names::dimension::THE_NETHER
+                && to == names::dimension::OVERWORLD
                 && let Some(entered) = data.survival.tracking.entered_nether
             {
                 let kind = TriggerKind::NETHER_TRAVEL;
                 data.advancements
                     .trigger_with(kind, || Event::Distance(kind, entered));
             }
-            if to != "minecraft:the_nether" {
+            if to != names::dimension::THE_NETHER {
                 data.survival.tracking.entered_nether = None;
             }
         }
@@ -536,8 +555,8 @@ impl ServerWorld {
                 // `handleClientCommand(PERFORM_RESPAWN)` after the credits.
                 data.advancements
                     .trigger(hybrid_game::advancements::Event::ChangedDimension(
-                        "minecraft:the_end".to_owned(),
-                        "minecraft:overworld".to_owned(),
+                        names::dimension::THE_END.to_owned(),
+                        names::dimension::OVERWORLD.to_owned(),
                     ));
             } else {
                 data.restore_after_death(rules.bool(Rule::KEEP_INVENTORY));
@@ -545,6 +564,7 @@ impl ServerWorld {
                 data.survival.update_abilities(data.game_mode);
             }
             // PlayerList.respawn constructs a new ServerPlayer even after the credits.
+            data.connection.presence.respawned();
             // Its UUID comes from the profile and LivingEntity draws the initial yaw.
             let seed = self.level.seeds.entity_seed();
             let _ = self.level.seeds.parity_uuid();
@@ -589,8 +609,7 @@ impl ServerWorld {
         };
         let difficulty = crate::survival::change_difficulty(&global.world.level);
         let missing = hybrid_protocol::packets::play::clientbound::GameEvent {
-            event:
-                hybrid_protocol::packets::play::clientbound::GameEvent::NO_RESPAWN_BLOCK_AVAILABLE,
+            event: hybrid_protocol::packets::play::clientbound::GameEvent::NO_RESPAWN_BLOCK_AVAILABLE,
             param: 0.0,
         };
         if keep_all.is_some() {
@@ -719,7 +738,9 @@ impl ServerWorld {
             .and_then(|p| p.survival.respawn.as_ref())
             .filter(|r| r.dimension == self.dimension)
             .map(|r| r.pos)
-            .filter(|&pos| self.level.block(pos).block() == hybrid_data::block::ids::RESPAWN_ANCHOR)
+            .filter(|&pos| {
+                self.level.block(pos).block() == hybrid_data::block::ids::RESPAWN_ANCHOR
+            })
             .map(|pos| {
                 let seed = hybrid_base::random::RandomSource::next_long(self.level.random());
                 (pos, seed)
@@ -743,7 +764,9 @@ impl ServerWorld {
                 global,
                 frame,
                 &dimension,
-                |_, ents, env, _| hybrid_game::riding::start_riding(ents, env, id, vehicle, true),
+                |_, ents, env, _| {
+                    hybrid_game::riding::start_riding(ents, env, id, vehicle, true)
+                },
             );
         }
         if finish_tick {
@@ -761,6 +784,16 @@ impl ServerWorld {
                 global,
                 frame,
                 &self.dimension,
+            );
+            self.players.touch_after_portal(
+                &mut self.level,
+                global,
+                frame,
+                self.id,
+                &crate::players::WorldBlocks {
+                    tracker: &*self.survival.tracker,
+                },
+                id,
             );
         }
     }
@@ -1068,7 +1101,7 @@ impl ServerWorld {
 fn send_arrival_sounds(sink: &Arc<dyn PacketSink>, anchor: Option<(BlockPos, i64)>, sound: bool) {
     if let Some((pos, seed)) = anchor {
         sink.send(&hybrid_protocol::packets::play::clientbound::Sound::at(
-            hybrid_game::survival::sound_event("minecraft:block.respawn_anchor.deplete"),
+            hybrid_game::survival::sound_event(names::sound_event::BLOCK_RESPAWN_ANCHOR_DEPLETE),
             hybrid_protocol::packets::play::clientbound::SoundSource::Blocks,
             f64::from(pos.x),
             f64::from(pos.y),

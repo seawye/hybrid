@@ -7,6 +7,7 @@
 )]
 
 use crate::actions::{Game, MobActions};
+use hybrid_data::names;
 
 use hybrid_base::{BlockPos, Direction, Vec3};
 use hybrid_block::StateExt;
@@ -145,7 +146,7 @@ pub fn brush(
     let luck = Game::player_attribute(
         &level.entities,
         player,
-        "minecraft:luck",
+        names::mob_effect::LUCK,
         0.0,
         -1024.0,
         1024.0,

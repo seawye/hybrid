@@ -30,7 +30,8 @@ struct Told {
 
 /// A text of these notices: key `hybrid.generator_failed.<key>`, English fallback.
 fn t(key: &str, fallback: &str, args: Vec<Arg>) -> Component {
-    Component::translatable_args(format!("hybrid.generator_failed.{key}"), args).fallback(fallback)
+    Component::translatable_args(format!("hybrid.generator_failed.{key}"), args)
+        .fallback(fallback)
 }
 
 fn name(text: &str) -> Arg {

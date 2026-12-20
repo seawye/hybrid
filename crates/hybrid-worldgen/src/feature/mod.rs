@@ -17,14 +17,16 @@ pub mod region;
 pub mod sorter;
 pub mod state_provider;
 
-use hybrid_base::BlockPos;
-use hybrid_base::jcast;
-use hybrid_base::random::DecorationRandom;
-use hybrid_chunk::BiomeId;
-use hybrid_data::block::BlockState;
-use hybrid_datapack::LoadedPacks;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
+use hybrid_base::BlockPos;
+use hybrid_base::jcast;
+use hybrid_base::random::{DecorationRandom, RandomSource, XoroshiroRandom};
+use hybrid_chunk::BiomeId;
+use hybrid_chunk::slots::{FeatureFactors, FeatureRule};
+use hybrid_data::block::BlockState;
+use hybrid_data::names;
+use hybrid_datapack::LoadedPacks;
 
 use crate::Error;
 use crate::anchor::WorldGenerationContext;
@@ -302,7 +304,7 @@ impl<'a> FeatureParser<'a> {
             if let Some(&id) = self.feature_ids.get(&name) {
                 return Ok(id);
             }
-            let definition = self.registry_json("minecraft:worldgen/feature", &name)?;
+            let definition = self.registry_json(names::registry::WORLDGEN_FEATURE, &name)?;
             let feature = self
                 .parse_feature(&definition)
                 .map_err(|e| Error::new(format!("feature {name}: {e}")))?;
@@ -334,7 +336,7 @@ impl<'a> FeatureParser<'a> {
 
     /// A `HolderSet<Feature>`: a list of holders, one holder or a `#tag`.
     pub fn feature_list(&mut self, json: &Value) -> Result<Vec<FeatureId>, Error> {
-        self.holder_set(json, "minecraft:worldgen/feature", Self::feature)
+        self.holder_set(json, names::registry::WORLDGEN_FEATURE, Self::feature)
     }
 
     /// A `Holder<PlacedFeature>`: a registry id or an inline definition.
@@ -344,7 +346,7 @@ impl<'a> FeatureParser<'a> {
             if let Some(&id) = self.placed_ids.get(&name) {
                 return Ok(id);
             }
-            let definition = self.registry_json("minecraft:worldgen/placed_feature", &name)?;
+            let definition = self.registry_json(names::registry::WORLDGEN_PLACED_FEATURE, &name)?;
             let placed = self
                 .parse_placed(&definition, Some(name.clone()))
                 .map_err(|e| Error::new(format!("placed feature {name}: {e}")))?;
@@ -361,10 +363,13 @@ impl<'a> FeatureParser<'a> {
     fn pool_placed(&mut self, json: &Value) -> Result<(), Error> {
         match json {
             Value::Object(map) => {
-                let feature_element = map
-                    .get("element_type")
-                    .and_then(Value::as_str)
-                    .is_some_and(|t| qualify(t) == "minecraft:feature_pool_element");
+                let feature_element =
+                    map.get("element_type")
+                        .and_then(Value::as_str)
+                        .is_some_and(|t| {
+                            qualify(t)
+                                == names::worldgen::structure_pool_element::FEATURE_POOL_ELEMENT
+                        });
                 if let (true, Some(inline @ Value::Object(_))) =
                     (feature_element, map.get("feature"))
                 {
@@ -403,7 +408,7 @@ impl<'a> FeatureParser<'a> {
 
     /// A `HolderSet<PlacedFeature>`.
     pub fn placed_list(&mut self, json: &Value) -> Result<Vec<PlacedFeatureId>, Error> {
-        self.holder_set(json, "minecraft:worldgen/placed_feature", Self::placed)
+        self.holder_set(json, names::registry::WORLDGEN_PLACED_FEATURE, Self::placed)
     }
 
     /// A list of placement modifiers (missing = empty).
@@ -434,12 +439,12 @@ impl<'a> FeatureParser<'a> {
             }
             let exists = self
                 .packs
-                .registry("minecraft:worldgen/block_state_provider")
+                .registry(names::registry::WORLDGEN_BLOCK_STATE_PROVIDER)
                 .and_then(|r| r.get(&name))
                 .is_some();
             if exists {
                 let definition =
-                    self.registry_json("minecraft:worldgen/block_state_provider", &name)?;
+                    self.registry_json(names::registry::WORLDGEN_BLOCK_STATE_PROVIDER, &name)?;
                 let provider = BlockStateProvider::parse(&definition, self)
                     .map_err(|e| Error::new(format!("block state provider {name}: {e}")))?;
                 self.providers.insert(name, provider.clone());
@@ -461,7 +466,7 @@ impl<'a> FeatureParser<'a> {
 
     /// A `HolderSet<Biome>` resolved to biome ids.
     pub fn biome_set(&self, json: &Value) -> Result<Vec<BiomeId>, Error> {
-        let names = self.resolve_set(json, "minecraft:worldgen/biome")?;
+        let names = self.resolve_set(json, names::registry::WORLDGEN_BIOME)?;
         names.iter().map(|n| self.biomes.require(n)).collect()
     }
 
@@ -603,11 +608,23 @@ pub fn place_placed(
     origin: BlockPos,
     top_feature: Option<PlacedFeatureId>,
 ) -> bool {
+    place_filtered(ctx, id, origin, top_feature, &mut || true)
+}
+
+/// [`place_placed`], placing the feature only at the resulting positions `keep` accepts (asked
+/// once per position, in order).
+fn place_filtered(
+    ctx: &mut FeatureContext<'_, '_>,
+    id: PlacedFeatureId,
+    origin: BlockPos,
+    top_feature: Option<PlacedFeatureId>,
+    keep: &mut dyn FnMut() -> bool,
+) -> bool {
     let env = ctx.env;
     let placed = env.registry.placed(id);
     let feature = env.registry.feature(placed.feature);
     if placed.placement.is_empty() {
-        return feature.place(ctx, origin);
+        return keep() && feature.place(ctx, origin);
     }
     let mut placed_any = false;
     let mut stack: Vec<(BlockPos, usize)> = vec![(origin, 0)];
@@ -627,7 +644,9 @@ pub fn place_placed(
             stack.extend(modified.iter().rev().map(|&p| (p, next)));
         } else {
             for &p in &modified {
-                placed_any |= feature.place(ctx, p);
+                if keep() {
+                    placed_any |= feature.place(ctx, p);
+                }
             }
         }
     }
@@ -682,6 +701,44 @@ pub struct FeatureSet {
     /// `generation.feature-seed`: the seed the features are placed with instead of the world
     /// seed; 0 is the world seed (Vanilla).
     pub feature_seed: std::sync::atomic::AtomicI64,
+    /// How often the decoration steps place a placed feature compared to Vanilla, where not 1
+    /// ([`Self::apply_rules`]).
+    scales: FxHashMap<PlacedFeatureId, Scale>,
+    /// The per-chunk factors of the scales that have one.
+    factors: Option<std::sync::Arc<dyn FeatureFactors>>,
+    /// The number of per-chunk factors: one more than the greatest index a scale names.
+    factor_count: usize,
+}
+
+/// The greatest [`FeatureRule::scale`]: each unit is a full run of the placement.
+pub const MAX_FEATURE_SCALE: f32 = 64.0;
+
+/// The number of per-chunk factors feature rules can name ([`FeatureRule::factor`]).
+pub const MAX_FEATURE_FACTORS: u32 = 64;
+
+/// How often the decoration steps place one placed feature ([`FeatureRule`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Scale {
+    scale: f32,
+    factor: Option<u32>,
+}
+
+impl Scale {
+    /// The scale in a chunk with the per-chunk `factors`.
+    fn at(self, factors: &[f32]) -> f32 {
+        let factor = self
+            .factor
+            .and_then(|i| factors.get(i as usize))
+            .copied()
+            .unwrap_or(1.0);
+        let scale = self.scale * factor;
+        // A factor that is not a number skips the feature.
+        if scale.is_nan() {
+            0.0
+        } else {
+            scale.clamp(0.0, MAX_FEATURE_SCALE)
+        }
+    }
 }
 
 /// `FlatLevelGeneratorSettings.adjustGenerationSettings` for the biome of a flat generator: the
@@ -765,8 +822,8 @@ impl FeatureSet {
             };
             if flat.lakes {
                 for lake in [
-                    "minecraft:lake_lava_underground",
-                    "minecraft:lake_lava_surface",
+                    names::worldgen::placed_feature::LAKE_LAVA_UNDERGROUND,
+                    names::worldgen::placed_feature::LAKE_LAVA_SURFACE,
                 ] {
                     add(LAKES_STEP, parser.placed(&Value::String(lake.to_owned()))?);
                 }
@@ -790,7 +847,7 @@ impl FeatureSet {
                     .collect();
                 let placed = serde_json::json!({
                     "feature": {
-                        "type": "minecraft:fill_layer",
+                        "type": names::worldgen::feature_type::FILL_LAYER,
                         "height": height,
                         "state": {"Name": state.block().name(), "Properties": properties},
                     },
@@ -802,14 +859,14 @@ impl FeatureSet {
         }
         // The placed features no biome lists (placed by other features or structures), so every
         // placed feature of the packs parses and has an id.
-        if let Some(placed) = packs.registry("minecraft:worldgen/placed_feature") {
+        if let Some(placed) = packs.registry(names::registry::WORLDGEN_PLACED_FEATURE) {
             for entry in placed.entries() {
                 parser.placed(&Value::String(entry.id.clone()))?;
             }
         }
         // Inline placed features of jigsaw feature elements (#501), parsed while the registry
         // is open; the structures find them by their JSON.
-        if let Some(pools) = packs.registry("minecraft:worldgen/template_pool") {
+        if let Some(pools) = packs.registry(names::registry::WORLDGEN_TEMPLATE_POOL) {
             for entry in pools.entries() {
                 let json: Value = serde_json::from_str(entry.json.get())
                     .map_err(|e| Error::new(format!("template pool {}: {e}", entry.id)))?;
@@ -850,7 +907,62 @@ impl FeatureSet {
             biome_steps,
             possible_biomes: possible_biomes.iter().copied().collect(),
             feature_seed: std::sync::atomic::AtomicI64::new(0),
+            scales: FxHashMap::default(),
+            factors: None,
+            factor_count: 0,
         })
+    }
+
+    /// Makes the decoration steps place the placed features `rules` name as often as their
+    /// scale says, times the per-chunk factor of `factors` a rule names, a later rule
+    /// overriding an earlier one. An error for an unknown placed feature or tag, a scale that
+    /// is not finite or outside 0 to [`MAX_FEATURE_SCALE`] or a factor index of
+    /// [`MAX_FEATURE_FACTORS`] or more.
+    pub fn apply_rules(
+        &mut self,
+        packs: &LoadedPacks,
+        rules: &[FeatureRule],
+        factors: Option<std::sync::Arc<dyn FeatureFactors>>,
+    ) -> Result<(), Error> {
+        for rule in rules {
+            let err = |what: &str| Error::new(format!("feature rule for {}: {what}", rule.feature));
+            if !(0.0..=MAX_FEATURE_SCALE).contains(&rule.scale) {
+                return Err(err("the scale must be 0 to 64"));
+            }
+            if rule.factor.is_some_and(|i| i >= MAX_FEATURE_FACTORS) {
+                return Err(err("the factor index must be below 64"));
+            }
+            let scale = Scale {
+                scale: rule.scale,
+                factor: rule.factor,
+            };
+            let keys = match HolderSetRef::parse(&rule.feature) {
+                HolderSetRef::Tag(tag) => packs
+                    .tags(names::registry::WORLDGEN_PLACED_FEATURE)
+                    .and_then(|t| t.get(&*tag))
+                    .ok_or_else(|| err("no such placed feature tag"))?
+                    .clone(),
+                HolderSetRef::Id(id) => vec![id.into_owned()],
+            };
+            for key in keys {
+                let id = self
+                    .env
+                    .registry
+                    .placed_id(&key)
+                    .ok_or_else(|| err(&format!("no placed feature {key}")))?;
+                self.scales.insert(id, scale);
+            }
+        }
+        self.scales
+            .retain(|_, scale| scale.scale != 1.0 || scale.factor.is_some());
+        self.factor_count = self
+            .scales
+            .values()
+            .filter_map(|scale| scale.factor)
+            .max()
+            .map_or(0, |i| i as usize + 1);
+        self.factors = factors.filter(|_| self.factor_count > 0);
+        Ok(())
     }
 
     /// `FeaturePlacer.placeWithBiomeCheck` (`biome_check`) or `FeaturePlacer.place`: one placed
@@ -920,6 +1032,9 @@ impl FeatureSet {
             }
         }
 
+        // The per-chunk factors of the feature rules, asked once the first feature needs them.
+        let mut factors = [1.0; MAX_FEATURE_FACTORS as usize];
+        let mut factors_known = self.factors.is_none();
         let mut indices: Vec<i32> = Vec::new();
         let generation_steps = DECORATION_STEPS.max(self.steps.len());
         for step in 0..generation_steps {
@@ -960,8 +1075,22 @@ impl FeatureSet {
                 };
                 // Vanilla stops the server when a feature fails (a data pack feature reaching
                 // outside the region, #607); here the chunk goes on without that feature.
+                let scale = match self.scales.get(&id) {
+                    None => 1.0,
+                    Some(scale) => {
+                        if !factors_known && let Some(source) = &self.factors {
+                            source.factors(center, &mut factors[..self.factor_count]);
+                            factors_known = true;
+                        }
+                        scale.at(&factors)
+                    }
+                };
                 let placed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    place_placed(&mut ctx, id, origin, Some(id));
+                    if scale == 1.0 {
+                        place_placed(&mut ctx, id, origin, Some(id));
+                    } else {
+                        place_scaled(&mut ctx, id, origin, scale, feature_seed, index, step);
+                    }
                 }));
                 if let Err(payload) = placed {
                     log::error!(
@@ -979,6 +1108,35 @@ impl FeatureSet {
                 }
             }
         }
+    }
+}
+
+/// [`place_placed`] of a decoration step `scale` times as often as Vanilla
+/// ([`FeatureSet::apply_rules`]): a full run per whole unit, then one run that places at each
+/// resulting position with the probability of the fraction, drawn from its own random so the
+/// placement's random goes on as in a full run.
+fn place_scaled(
+    ctx: &mut FeatureContext<'_, '_>,
+    id: PlacedFeatureId,
+    origin: BlockPos,
+    scale: f32,
+    feature_seed: i64,
+    index: i32,
+    step: usize,
+) {
+    let runs = scale.trunc();
+    for _ in 0..jcast::f2i(runs) {
+        place_placed(ctx, id, origin, Some(id));
+    }
+    let rest = scale - runs;
+    if rest > 0.0 {
+        // Salted so the draws do not repeat the placement's own random.
+        let seed = feature_seed
+            .wrapping_add(i64::from(index))
+            .wrapping_add(10_000 * i64::from(jcast::len(step)))
+            ^ 0x5EED_F0E5_7A11_0C47;
+        let mut draws = XoroshiroRandom::new(seed);
+        place_filtered(ctx, id, origin, Some(id), &mut || draws.next_float() < rest);
     }
 }
 

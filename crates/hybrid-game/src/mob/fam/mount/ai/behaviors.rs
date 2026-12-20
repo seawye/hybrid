@@ -9,6 +9,7 @@ use crate::mob::brain::{
 };
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Vec3};
+use hybrid_data::names;
 use hybrid_world::entity::{EntityId, Pose};
 
 pub fn behavior_duration(b: &Behavior) -> (i32, i32) {
@@ -179,9 +180,9 @@ pub fn behavior_start(t: &mut Tick<'_, '_>, b: &mut Behavior, now: i64) {
             *velocity = (tp - t.pos()).normalize() * f64::from(*speed);
             if charge_can_still_use(t, *start) {
                 let s = if *zombie {
-                    "minecraft:entity.zombie_nautilus.dash"
+                    names::sound_event::ENTITY_ZOMBIE_NAUTILUS_DASH
                 } else {
-                    "minecraft:entity.nautilus.dash"
+                    names::sound_event::ENTITY_NAUTILUS_DASH
                 };
                 super::super::make_sound(t, s);
             }
@@ -191,7 +192,7 @@ pub fn behavior_start(t: &mut Tick<'_, '_>, b: &mut Behavior, now: i64) {
                 set_pose(t, Pose::Shooting);
             }
             brain::brain(t).set_with_expiry(M::BreezeShootCharging, MemValue::Unit, 15);
-            crate::mob::kinds::play_sound(t, "minecraft:entity.breeze.inhale", 1.0, 1.0);
+            crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_BREEZE_INHALE, 1.0, 1.0);
         }
         Behavior::BreezeLongJump => {
             if !brain_ref(t).has(M::BreezeJumpInhaling) {
@@ -204,7 +205,7 @@ pub fn behavior_start(t: &mut Tick<'_, '_>, b: &mut Behavior, now: i64) {
                 t.ents,
                 None,
                 t.id,
-                "minecraft:entity.breeze.charge",
+                names::sound_event::ENTITY_BREEZE_CHARGE,
                 hybrid_protocol::packets::play::clientbound::SoundSource::Hostile,
                 1.0,
                 1.0,
@@ -325,7 +326,7 @@ fn deposit_target(t: &mut Tick<'_, '_>) -> Option<Tracker> {
     if let Some(pos) = brain_ref(t).pos(M::LikedNoteblockPosition) {
         let fresh = brain_ref(t).has(M::LikedNoteblockCooldownTicks);
         let close = BlockPos::new(pos.x, pos.y, pos.z).dist_sqr(t.block_pos()) < 1024.0 * 1024.0;
-        let note = t.level.block(pos).block().name() == "minecraft:note_block";
+        let note = t.level.block(pos).block().name() == names::block::NOTE_BLOCK;
         if fresh && close && note {
             return Some(Tracker::block(BlockPos::new(pos.x, pos.y + 1, pos.z)));
         }
@@ -402,7 +403,7 @@ fn throw_to(t: &mut Tick<'_, '_>, target: Vec3) {
             t.ents,
             None,
             id,
-            "minecraft:entity.allay.item_thrown",
+            names::sound_event::ENTITY_ALLAY_ITEM_THROWN,
             hybrid_protocol::packets::play::clientbound::SoundSource::Neutral,
             1.0,
             pitch,
@@ -544,7 +545,7 @@ fn breeze_shoot_tick(t: &mut Tick<'_, '_>) {
     let rot = super::super::wind::rotation_of(velocity);
     let data = super::super::wind::new_charge(crate::mob::missile::MissileKind::BreezeWindCharge);
     crate::mob::missile::spawn_shot(t, Vec3::new(p.x, firing, p.z), velocity, rot, data);
-    crate::mob::kinds::play_sound(t, "minecraft:entity.breeze.shoot", 1.5, 1.0);
+    crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_BREEZE_SHOOT, 1.5, 1.0);
 }
 
 /// `Slide.start`: away from a close target, behind it or into the middle ring.
@@ -641,7 +642,7 @@ fn long_jump_can_run(t: &mut Tick<'_, '_>) -> bool {
         return false;
     }
     let here = t.block_pos();
-    if t.level.block(here).block().name() == "minecraft:honey_block" {
+    if t.level.block(here).block().name() == names::block::HONEY_BLOCK {
         return false;
     }
     for i in 1..=4 {
@@ -702,7 +703,7 @@ fn long_jump_tick(t: &mut Tick<'_, '_>) {
         if in_water {
             brain::brain(t).set(M::BreezeLeavingWater, MemValue::Unit);
         }
-        crate::mob::kinds::play_sound(t, "minecraft:entity.breeze.jump", 1.0, 1.0);
+        crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_BREEZE_JUMP, 1.0, 1.0);
         set_pose(t, Pose::LongJumping);
         let body = t.mob_ref().y_body_rot;
         let mut rot = t.core().rot();
@@ -714,7 +715,7 @@ fn long_jump_tick(t: &mut Tick<'_, '_>) {
     }
     let landed_water = in_water && !brain_ref(t).has(M::BreezeLeavingWater);
     if pose == Pose::LongJumping && (t.on_ground() || landed_water) {
-        crate::mob::kinds::play_sound(t, "minecraft:entity.breeze.land", 1.0, 1.0);
+        crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_BREEZE_LAND, 1.0, 1.0);
         set_pose(t, Pose::Standing);
         super::super::breeze::set_discard_friction(t.mob(), false);
         let hurt = brain_ref(t).has(M::HurtBy);

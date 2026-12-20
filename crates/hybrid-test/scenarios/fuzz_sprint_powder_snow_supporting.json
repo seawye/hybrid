@@ -1,0 +1,87 @@
+{
+  "description": "Random parity scenario (#132), seed 20806684, shrunk: minecraft:item: pos. A sprinting player hangs above a floating powder snow block after a fall of more than 2.5 blocks: its server-side travel lands on the powder snow's falling shape every fourth tick, which becomes its supporting block, so the next tick draws the sprint particle from the player's own random; the thrown stack's motion shows the draws.",
+  "tier": "fast",
+  "time": 18000,
+  "difficulty": "hard",
+  "region": [
+    [
+      0,
+      -62,
+      0
+    ],
+    [
+      15,
+      -36,
+      15
+    ]
+  ],
+  "ticks": 30,
+  "player_rng": true,
+  "setup": [
+    {
+      "op": "set",
+      "pos": [
+        2,
+        -58,
+        0
+      ],
+      "block": "minecraft:powder_snow"
+    }
+  ],
+  "entities": [
+    {
+      "name": "p",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        2.5,
+        -52.0,
+        2.5
+      ],
+      "rot": [
+        45.0,
+        0.0
+      ],
+      "inventory": [
+        [
+          0,
+          "minecraft:wheat",
+          8
+        ],
+        [
+          1,
+          "minecraft:diamond_shovel",
+          1
+        ]
+      ],
+      "food": 16
+    }
+  ],
+  "actions": [
+    {
+      "tick": 2,
+      "op": "packet",
+      "entity": "p",
+      "packet": "player_command",
+      "data": "000100",
+      "what": "PlayerCommand { entity_id: 0, action: StartSprinting, data: 0 }",
+      "target": "p"
+    },
+    {
+      "tick": 14,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "40090e7fa083e2a2c04c6c17d9aa50183fd999999999999a02",
+      "what": "MovePlayerPos { x: 3.1320793667076297, y: -56.844477852020816, z: 0.4, flags: MoveFlags { on_ground: false, horizontal_collision: true } }"
+    },
+    {
+      "tick": 30,
+      "op": "packet",
+      "entity": "p",
+      "packet": "player_action",
+      "data": "0400000000000000000000",
+      "what": "PlayerActionPacket { action: DropAllItems, pos: BlockPos { x: 0, y: 0, z: 0 }, direction: 0, sequence: 0 }"
+    }
+  ]
+}

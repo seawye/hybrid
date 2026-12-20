@@ -1,6 +1,7 @@
 //! Default item components the enchantment code reads, from the Vanilla 26.3 `items.json`:
 //! `minecraft:enchantable` and `minecraft:repairable`.
 
+use hybrid_data::names;
 /// Item name (without namespace) → `enchantable` value.
 pub(super) const ENCHANTABLE: &[(&str, u8)] = &[
     ("turtle_helmet", 9),
@@ -84,7 +85,7 @@ pub(super) const ENCHANTABLE: &[(&str, u8)] = &[
 
 /// Item name (without namespace) → `repairable` items (an item id or `#tag`).
 pub(super) const REPAIRABLE: &[(&str, &str)] = &[
-    ("elytra", "minecraft:phantom_membrane"),
+    ("elytra", names::item::PHANTOM_MEMBRANE),
     ("turtle_helmet", "#minecraft:repairs_turtle_helmet"),
     ("wolf_armor", "#minecraft:repairs_wolf_armor"),
     ("wooden_sword", "#minecraft:wooden_tool_materials"),
@@ -150,7 +151,7 @@ pub(super) const REPAIRABLE: &[(&str, &str)] = &[
     ("netherite_chestplate", "#minecraft:repairs_netherite_armor"),
     ("netherite_leggings", "#minecraft:repairs_netherite_armor"),
     ("netherite_boots", "#minecraft:repairs_netherite_armor"),
-    ("mace", "minecraft:breeze_rod"),
+    ("mace", names::item::BREEZE_ROD),
     ("shield", "#minecraft:wooden_tool_materials"),
     ("wooden_spear", "#minecraft:wooden_tool_materials"),
     ("stone_spear", "#minecraft:stone_tool_materials"),
@@ -163,15 +164,15 @@ pub(super) const REPAIRABLE: &[(&str, &str)] = &[
 
 /// Item name (without namespace) → `provides_trim_material` (a trim material id).
 pub(super) const TRIM_MATERIALS: &[(&str, &str)] = &[
-    ("redstone", "minecraft:redstone"),
-    ("diamond", "minecraft:diamond"),
-    ("emerald", "minecraft:emerald"),
-    ("lapis_lazuli", "minecraft:lapis"),
-    ("quartz", "minecraft:quartz"),
-    ("amethyst_shard", "minecraft:amethyst"),
-    ("iron_ingot", "minecraft:iron"),
-    ("copper_ingot", "minecraft:copper"),
-    ("gold_ingot", "minecraft:gold"),
-    ("netherite_ingot", "minecraft:netherite"),
-    ("resin_brick", "minecraft:resin"),
+    ("redstone", names::item::REDSTONE),
+    ("diamond", names::item::DIAMOND),
+    ("emerald", names::item::EMERALD),
+    ("lapis_lazuli", names::trim_material::LAPIS),
+    ("quartz", names::item::QUARTZ),
+    ("amethyst_shard", names::trim_material::AMETHYST),
+    ("iron_ingot", names::trim_material::IRON),
+    ("copper_ingot", hybrid_data::tags::item::COPPER.name()),
+    ("gold_ingot", names::trim_material::GOLD),
+    ("netherite_ingot", names::trim_material::NETHERITE),
+    ("resin_brick", names::trim_material::RESIN),
 ];

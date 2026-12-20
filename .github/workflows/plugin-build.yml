@@ -1,0 +1,196 @@
+name: Build plugin packages
+on:
+  workflow_call:
+    inputs:
+      server:
+        type: string
+        required: true
+      publish:
+        type: boolean
+        default: false
+    outputs:
+      tag:
+        value: ${{ jobs.sources.outputs.tag }}
+      prerelease:
+        value: ${{ jobs.sources.outputs.prerelease }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_NET_RETRY: "10"
+  RUSTUP_MAX_RETRIES: "10"
+
+jobs:
+  sources:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      repo: ${{ steps.source.outputs.repo }}
+      plugins: ${{ steps.source.outputs.plugins }}
+      tag: ${{ steps.meta.outputs.tag }}
+      name: ${{ steps.meta.outputs.name }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+    steps:
+      - id: source
+        env:
+          SERVER: ${{ inputs.server }}
+        run: |
+          [[ "$SERVER" =~ ^[0-9a-f]{40}$ ]]
+          case "$GITHUB_REPOSITORY" in
+            seawye/hybrid-voice|seawye/hybrid-trim|seawye/hybrid-tablist|seawye/hybrid-distant)
+              repo=seawye/hybrid
+              plugins=${GITHUB_REPOSITORY##*-}
+              [[ "$GITHUB_REF" == refs/heads/main ]]
+              # The head of dev or of a release branch release/<version>.
+              git ls-remote "https://github.com/$repo.git" refs/heads/dev 'refs/heads/release/*' \
+                | cut -f1 | grep -qx "$SERVER"
+              ;;
+            *)
+              # The server's release dry run checks all packages together.
+              [[ "$SERVER" == "$GITHUB_SHA" && "${{ inputs.publish }}" == false ]]
+              repo=$GITHUB_REPOSITORY
+              plugins="trim voice tablist distant"
+              ;;
+          esac
+          echo "repo=$repo" >> "$GITHUB_OUTPUT"
+          echo "plugins=$plugins" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ steps.source.outputs.repo }}
+          ref: ${{ inputs.server }}
+          persist-credentials: false
+      - id: meta
+        run: scripts/release/meta.sh | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: inputs.publish
+        with:
+          path: plugin-repo
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check release sources
+        if: inputs.publish
+        env:
+          PLUGIN: ${{ steps.source.outputs.plugins }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          # Only a new server version can acquire plugin releases.
+          tags=$(git ls-remote https://github.com/seawye/hybrid.git "refs/tags/$TAG")
+          [[ -z "$tags" ]]
+          target=$(jq -er --arg name "$PLUGIN" '.[$name].rev' plugins.lock)
+          [[ "$target" =~ ^[0-9a-f]{40}$ ]]
+          # The plugin tag points at main, with the same code as the server pin.
+          git -C plugin-repo diff --exit-code "$target" "$GITHUB_SHA" -- . ':!README.md' ':!.github/workflows'
+
+  build:
+    needs: sources
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, zig: true }
+          - { runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, zig: true }
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc }
+          - { runner: macos-latest, target: aarch64-apple-darwin }
+          - { runner: macos-latest, target: x86_64-apple-darwin }
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ needs.sources.outputs.repo }}
+          ref: ${{ inputs.server }}
+          persist-credentials: false
+      - run: rustup toolchain install --profile minimal && rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: ${{ !inputs.publish }}
+        with:
+          key: plugins-${{ matrix.target }}-${{ hashFiles('plugins.lock') }}
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        if: matrix.zig
+        with:
+          version: 0.14.1
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        if: matrix.zig
+        with:
+          tool: cargo-zigbuild
+      - name: Build native libraries
+        env:
+          PLUGINS: ${{ needs.sources.outputs.plugins }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          python=python3
+          [[ "$RUNNER_OS" == Windows ]] && python=python
+          build=build
+          target=$TARGET
+          if [[ "$RUNNER_OS" == Linux ]]; then build=zigbuild; target+=.2.28; fi
+          for name in $PLUGINS; do
+            src=$("$python" scripts/plugin-source.py "$name")
+            cargo "$build" --release --locked --manifest-path "$src/Cargo.toml" --target-dir target --target "$target"
+            case "$RUNNER_OS" in
+              Windows) lib="hybrid_$name.dll" ;;
+              macOS) lib="libhybrid_$name.dylib" ;;
+              *) lib="libhybrid_$name.so" ;;
+            esac
+            mkdir -p "plugins-out/$name/native/$TARGET"
+            cp "target/$TARGET/release/$lib" "plugins-out/$name/native/$TARGET/"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plugins-${{ matrix.target }}
+          path: plugins-out/
+          if-no-files-found: error
+
+  package:
+    needs: [sources, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ needs.sources.outputs.repo }}
+          ref: ${{ inputs.server }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: plugins-*
+          path: plugins-out
+          merge-multiple: true
+      - run: rustup toolchain install --profile minimal
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-about
+      - name: Package
+        env:
+          PLUGINS: ${{ needs.sources.outputs.plugins }}
+          NAME: ${{ needs.sources.outputs.name }}
+        run: |
+          mkdir dist
+          for name in $PLUGINS; do
+            out="plugins-out/$name"
+            for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-pc-windows-msvc \
+                aarch64-apple-darwin x86_64-apple-darwin; do
+              ls "$out/native/$target/"* > /dev/null
+            done
+            src=$(python3 scripts/plugin-source.py "$name")
+            git rev-parse HEAD > "$out/SERVER-COMMIT"
+            cp "$src/plugin.toml" LICENSE NOTICE "$out/"
+            scripts/release/third-party-licenses.py --crate "hybrid-$name" \
+                --target x86_64-unknown-linux-gnu --target aarch64-unknown-linux-gnu \
+                --target x86_64-pc-windows-msvc --target aarch64-apple-darwin \
+                --target x86_64-apple-darwin --output "$out/THIRD-PARTY-LICENSES"
+            (cd "$out" && zip -X -r -9 "../../dist/$NAME-$name.soul" .)
+            unzip -t "dist/$NAME-$name.soul"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: first-party-plugins
+          path: dist/*.soul
+          if-no-files-found: error

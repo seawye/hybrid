@@ -20,7 +20,8 @@ pub(crate) struct PluginSpawns {
 }
 
 /// Both kinds of mobs spawn.
-const ALL: u32 = hybrid_abi::worlds::spawn_flag::MONSTERS | hybrid_abi::worlds::spawn_flag::ANIMALS;
+const ALL: u32 =
+    hybrid_abi::worlds::spawn_flag::MONSTERS | hybrid_abi::worlds::spawn_flag::ANIMALS;
 
 impl Default for PluginSpawns {
     fn default() -> Self {

@@ -816,7 +816,8 @@ pub fn wet_sponge_on_place(
     }
     level.set_block_and_update(pos, ids::SPONGE.default_state());
     level.level_event(None, 2009, pos, 0);
-    let pitch = (1.0 + hybrid_base::random::RandomSource::next_float(level.random()) * 0.2) * 0.7;
+    let pitch =
+        (1.0 + hybrid_base::random::RandomSource::next_float(level.random()) * 0.2) * 0.7;
     level.play_block_sound(
         None,
         pos,

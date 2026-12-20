@@ -3,6 +3,7 @@
 //! `LookAtPlayerGoal` for mobs) and the vindicator.
 
 use crate::actions::{Game, MenuActions, RaidActions};
+use hybrid_data::names;
 
 use hybrid_base::random::RandomSource;
 use hybrid_base::{Aabb, BlockPos, Vec3};
@@ -108,7 +109,7 @@ const OMINOUS_BANNER_LAYERS: [(&str, i32); 8] = [
 /// patterns the loaded registry lacks are left out) hidden from the tooltip, named "Ominous
 /// Banner", uncommon.
 pub fn ominous_banner(game_data: Option<&hybrid_gamedata::GameData>) -> ItemStack {
-    let mut s = equipment::stack("minecraft:white_banner");
+    let mut s = equipment::stack(names::item::WHITE_BANNER);
     if s.is_empty() {
         return s;
     }
@@ -126,8 +127,8 @@ pub fn ominous_banner(game_data: Option<&hybrid_gamedata::GameData>) -> ItemStac
         }
     }
     if let (Some(display), Some(hidden)) = (
-        reg.id("minecraft:tooltip_display"),
-        reg.id("minecraft:banner_patterns"),
+        reg.id(names::data_component_type::TOOLTIP_DISPLAY),
+        reg.id(names::data_component_type::BANNER_PATTERNS),
     ) {
         // `TooltipDisplay.DEFAULT.withHidden(BANNER_PATTERNS, true)`: split lines, shown
         // tooltip, one hidden component.
@@ -139,12 +140,12 @@ pub fn ominous_banner(game_data: Option<&hybrid_gamedata::GameData>) -> ItemStac
     let mut name = Compound::new();
     name.insert("translate", "block.minecraft.ominous_banner");
     if let (Some(id), Some(value)) = (
-        reg.id("minecraft:item_name"),
+        reg.id(names::data_component_type::ITEM_NAME),
         super::super::super::nbt::tag_component(&Tag::Compound(name)),
     ) {
         s.set_component(id, value);
     }
-    if let Some(id) = reg.id("minecraft:rarity") {
+    if let Some(id) = reg.id(names::data_component_type::RARITY) {
         s.set_component(id, Box::new([1u8]));
     }
     s
@@ -225,7 +226,7 @@ pub fn finalize_vindicator(
     if st(m).raid.is_none() {
         m.equipment.set(
             EquipmentSlot::MainHand,
-            equipment::stack("minecraft:iron_axe"),
+            equipment::stack(names::item::IRON_AXE),
         );
     }
     equipment::populate_default_enchantments(data, m, ctx.special_multiplier);
@@ -730,6 +731,7 @@ pub fn pick_up_item(t: &mut Tick<'_, '_>, item: EntityId) -> bool {
         let banner = ominous_banner(level_data);
         t.mob().equipment.set(EquipmentSlot::Head, banner);
         t.mob().equipment.set_drop_chance(EquipmentSlot::Head, 2.0);
+        equipment::broadcast(t);
         st_mut(t.mob()).patrol_leader = true;
         st_mut(t.mob()).patrolling = true;
         return true;
@@ -1031,12 +1033,12 @@ pub fn celebration_can_use(t: &mut Tick<'_, '_>) -> bool {
 /// `Raider.getCelebrateSound`.
 fn celebrate_sound(kind: Kind) -> &'static str {
     match kind {
-        Kind::Pillager => "minecraft:entity.pillager.celebrate",
-        Kind::Vindicator => "minecraft:entity.vindicator.celebrate",
-        Kind::Evoker => "minecraft:entity.evoker.celebrate",
-        Kind::Illusioner => "minecraft:entity.illusioner.ambient",
-        Kind::Witch => "minecraft:entity.witch.celebrate",
-        _ => "minecraft:entity.ravager.celebrate",
+        Kind::Pillager => names::sound_event::ENTITY_PILLAGER_CELEBRATE,
+        Kind::Vindicator => names::sound_event::ENTITY_VINDICATOR_CELEBRATE,
+        Kind::Evoker => names::sound_event::ENTITY_EVOKER_CELEBRATE,
+        Kind::Illusioner => names::sound_event::ENTITY_ILLUSIONER_AMBIENT,
+        Kind::Witch => names::sound_event::ENTITY_WITCH_CELEBRATE,
+        _ => names::sound_event::ENTITY_RAVAGER_CELEBRATE,
     }
 }
 

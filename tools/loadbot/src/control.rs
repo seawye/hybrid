@@ -4,10 +4,10 @@
 use hybrid_protocol::codec::{Encode, write_str, write_varint};
 use hybrid_protocol::ids;
 use hybrid_protocol::packets::play::serverbound::{
-    Attack, CommandSuggestion, ContainerClick, ContainerClose, ContainerInput, CustomClickAction,
-    DigAction, Hand, HashedStack, Input, Interact, MoveFlags, MovePlayerPosRot, PickItemFromBlock,
-    PlayerAction, PlayerActionPacket, PlayerCommand, PlayerInput, Punch, SetCarriedItem, UseItem,
-    UseItemOn,
+    Attack, ClientTickEnd, CommandSuggestion, ContainerClick, ContainerClose, ContainerInput,
+    CustomClickAction, CustomPayload, DigAction, Hand, HashedStack, Input, Interact, MoveFlags,
+    MovePlayerPosRot, PickItemFromBlock, PlayerAction, PlayerActionPacket, PlayerCommand,
+    PlayerInput, Punch, SetCarriedItem, UseItem, UseItemOn,
 };
 use hybrid_protocol::types::{BlockPos, Identifier, LpVec3, RawBytes, Vec3};
 
@@ -40,8 +40,8 @@ pub(crate) fn log_text(bot: &str, kind: &str, json: &str, name: Option<&str>) {
 /// middle click on the block), a click into the menu
 /// `screen` opened last (`!click <slot> [button]`, `!shift <slot>`, `!close`), a tab completion
 /// request (`!tab <line>`, the answer in the view's effects), a dialog's custom click
-/// (`!customclick <id> [key=value ...]`, see [`click_payload`]), a player action (see
-/// [`player_action`]), a command or chat.
+/// (`!customclick <id> [key=value ...]`, see [`click_payload`]), a plugin message
+/// (`!payload <channel> [hex]`), a player action (see [`player_action`]), a command or chat.
 pub(crate) fn say(conn: &mut Conn, text: &str, sequence: &mut i32, screen: i32) -> BotResult<()> {
     let words: Vec<&str> = text.split_whitespace().collect();
     let num = |i: usize| words.get(i).and_then(|w| w.parse::<i32>().ok());
@@ -134,6 +134,17 @@ pub(crate) fn say(conn: &mut Conn, text: &str, sequence: &mut i32, screen: i32) 
                 conn.queue(&CustomClickAction {
                     id,
                     payload: RawBytes(click_payload(words.get(2..).unwrap_or_default())),
+                })?;
+            }
+        }
+        Some("!payload") => {
+            let data = words.get(2).map_or(Some(Vec::new()), |hex| hex_bytes(hex));
+            if let (Some(channel), Some(data)) =
+                (words.get(1).and_then(|c| Identifier::new(c).ok()), data)
+            {
+                conn.queue(&CustomPayload {
+                    channel,
+                    data: RawBytes(data),
                 })?;
             }
         }
@@ -240,11 +251,25 @@ fn player_action(conn: &mut Conn, words: &[&str], sequence: &mut i32) -> BotResu
                         horizontal_collision: false,
                     },
                 })?;
+                // The move is a client tick of its own: two positions in one client tick (with
+                // the bot's position reminder) are an invalid movement to the server.
+                conn.queue(&ClientTickEnd)?;
             }
         }
         _ => return Ok(false),
     }
     Ok(true)
+}
+
+/// The bytes of a hex string (two digits each); `None` for anything else.
+fn hex_bytes(hex: &str) -> Option<Vec<u8>> {
+    if !hex.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok())
+        .collect()
 }
 
 /// The payload of a custom click as the client sends a dialog's inputs: a network NBT compound

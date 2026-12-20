@@ -2,8 +2,9 @@
 //! and transactions (a ping the client answers in order with its other packets).
 //!
 //! Bodies are raw (the id as a `VarInt`, then the fields) in the server's protocol version;
-//! clients of other versions are translated behind the listeners. Plugins that want typed
-//! packets decode and encode them with the `hybrid-protocol` crate of the repository.
+//! clients of other versions are translated behind the listeners. [`decode`] and [`encode`]
+//! turn bodies into values with field names that stay the same across Minecraft versions, and
+//! [`packets`] builds the common packets.
 
 use std::ffi::c_void;
 
@@ -15,6 +16,7 @@ use hybrid_abi::{self as abi, Status, Uuid, status};
 use crate::ctx::Ctx;
 use crate::entry::{Handover, drop_box, guard, report};
 use crate::error::Result;
+use crate::nbt::Compound;
 use crate::raw;
 
 /// A packet a listener sees.
@@ -94,6 +96,23 @@ impl Packet<'_> {
         crate::error::check(unsafe { (out.insert)(out.state, place, abi::Bytes::new(body)) })
     }
 
+    /// The body as its value ([`decode`]).
+    pub fn value(&self) -> Result<Compound> {
+        decode(self.raw.state, self.is_clientbound(), self.body())
+    }
+
+    /// Replaces the body with a packet of the same id from its value ([`encode`]).
+    pub fn set_value(&mut self, value: &Compound) -> Result<()> {
+        let body = raw::network::encode(
+            self.raw.state,
+            self.raw.direction,
+            self.raw.id,
+            &value.to_bytes(),
+            0,
+        )?;
+        self.set_body(&body)
+    }
+
     /// Puts a transaction before or after this packet; its id.
     pub fn transaction(&mut self, after: bool) -> Result<i32> {
         let out = self.out()?;
@@ -144,6 +163,29 @@ pub fn packet_id(state: u32, clientbound: bool, name: &str) -> Result<i32> {
         packet_direction::SERVERBOUND
     };
     raw::network::packet_id(state, direction, name)
+}
+
+fn direction(clientbound: bool) -> u32 {
+    if clientbound {
+        packet_direction::CLIENTBOUND
+    } else {
+        packet_direction::SERVERBOUND
+    }
+}
+
+/// A packet body (`id` + fields) of a state ([`abi::network::packet_state`]) as its value: a
+/// compound with one entry per field, named as in the server's protocol definition and the same
+/// across Minecraft versions. Works anywhere, also in listeners; costs only when called.
+pub fn decode(state: u32, clientbound: bool, body: &[u8]) -> Result<Compound> {
+    let bytes = raw::network::decode(state, direction(clientbound), body, 0)?;
+    Compound::from_bytes(&bytes)
+}
+
+/// The body of the packet `name` (`minecraft:set_title_text`) from its value, checked with the
+/// server's own decoder.
+pub fn encode(state: u32, clientbound: bool, name: &str, value: &Compound) -> Result<Vec<u8>> {
+    let id = packet_id(state, clientbound, name)?;
+    raw::network::encode(state, direction(clientbound), id, &value.to_bytes(), 0)
 }
 
 type Listener = dyn Fn(&mut Packet<'_>) -> Result<()> + Send + Sync;

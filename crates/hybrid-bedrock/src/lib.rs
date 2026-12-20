@@ -20,9 +20,9 @@
 //! changes (`/fillbiome`) reach a Bedrock player as the whole chunk again, as Bedrock cannot
 //! replace a chunk's biomes; removed recipes as the whole crafting data again, as Bedrock cannot
 //! take single recipes back; the border warning time widens the particle wall of a moving
-//! border. Sounds and particles Bedrock lacks take the closest Bedrock one (ice sounds as glass,
-//! the pufferfish sting as a bee sting, landing drips as falling ones, ...). Forms are offered
-//! to plugins through [`Forms`].
+//! border. Sounds and particles Bedrock lacks take the closest Bedrock one (the pufferfish
+//! sting as a bee sting, landing drips as falling ones, ...). Forms are offered to plugins
+//! through [`Forms`].
 //!
 //! Not translated, for want of a Bedrock counterpart: statistics (Bedrock has no statistics
 //! screen and nothing in its menus to ask for one), custom chat completions (Bedrock completes
@@ -63,10 +63,10 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
+use rustc_hash::FxHashMap;
 use hybrid_net::{VirtualConnection, logged_addr};
 use hybrid_platform::net::{TcpListener, UdpSocket};
 use hybrid_protocol::types::GameProfile;
-use rustc_hash::FxHashMap;
 use tokio::sync::mpsc;
 
 pub use forms::{BedrockPlayer, FormHandler, Forms, SendError};

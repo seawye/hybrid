@@ -2,6 +2,7 @@
 
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Vec3};
+use hybrid_data::names;
 use hybrid_world::entity::EntityId;
 
 use super::{Cond, G, Goal as FamGoal, MeleeKind, SpawnContext, common, fam, guard, st, st_mut};
@@ -115,7 +116,7 @@ pub fn before_tick(t: &mut Tick<'_, '_>) {
                     t.ents,
                     t.env,
                     id,
-                    "minecraft:entity.polar_bear.warning",
+                    names::sound_event::ENTITY_POLAR_BEAR_WARNING,
                 );
                 st_mut(t.mob()).warning_sound_ticks = 40;
             }
@@ -180,7 +181,7 @@ pub fn do_hurt_target(t: &mut Tick<'_, '_>, target: EntityId) -> Option<bool> {
 /// over `#polar_bears_spawnable_on_alternate`, elsewhere the animal rules.
 pub fn spawn_rules(level: &Level, pos: BlockPos, reason: SpawnReason) -> bool {
     let alternate = crate::mob::spawn::biome_at(level, pos)
-        .is_some_and(|b| b.is("minecraft:polar_bears_spawn_on_alternate_blocks"));
+        .is_some_and(|b| b.is(hybrid_data::tags::biome::POLAR_BEARS_SPAWN_ON_ALTERNATE_BLOCKS));
     if alternate {
         super::bright_enough(level, pos, reason)
             && super::below_is(

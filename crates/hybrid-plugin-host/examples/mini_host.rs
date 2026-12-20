@@ -19,8 +19,8 @@ use std::sync::Arc;
 use hybrid_abi::{Status, Vec3, WorldHandle, status};
 use hybrid_plugin_host::api::{self, Owned, Subject};
 use hybrid_plugin_host::{
-    GlobalSnapshot, GlobalWorlds, GlobalWrite, PluginHost, ServerHost, Settings, Snapshot,
-    SnapshotPlayer, SnapshotWorld, WorldCreator,
+    EventWorlds, GlobalSnapshot, GlobalWorlds, GlobalWrite, PluginHost, ServerHost, Settings,
+    Snapshot, SnapshotPlayer, SnapshotWorld, WorldCreator,
 };
 
 /// The one player.
@@ -186,7 +186,12 @@ fn main() {
 
     let mut world = MiniWorld;
     host.enable_all(&mut Worlds(&mut world));
-    if let Some(text) = host.player_join(&mut world, PLAYER, NAME, r#"{"text":"Alex joined"}"#) {
+    if let Some(text) = host.player_join(
+        EventWorlds::Own(Some(&mut world)),
+        PLAYER,
+        NAME,
+        r#"{"text":"Alex joined"}"#,
+    ) {
         println!("join message: {text:?}");
     }
     for tick in 1..=40 {
@@ -198,7 +203,13 @@ fn main() {
         server.take_writes().into_iter().for_each(apply);
         server.publish(snapshot(tick));
     }
-    let chat = host.player_chat(Some(&mut world), PLAYER, NAME, "hello");
+    let chat = host.player_chat(
+        EventWorlds::Own(Some(&mut world)),
+        PLAYER,
+        NAME,
+        "hello",
+        &[PLAYER],
+    );
     println!("chat: {chat:?}");
     host.disable_all(&mut Worlds(&mut world));
     server.take_writes().into_iter().for_each(apply);

@@ -12,6 +12,7 @@
 use hybrid_base::random::{LegacyRandom, RandomSource};
 use hybrid_base::{BlockPos, Vec3};
 use hybrid_data::block::property::{AGE, BERRIES};
+use hybrid_data::names;
 use hybrid_nbt::{Compound, List, Tag};
 use hybrid_world::entity::{EntityFlags, EntityId};
 
@@ -379,7 +380,7 @@ pub fn set_target_goals(m: &mut MobData) {
 /// `finalizeSpawn`: the variant of the biome (`#spawns_snow_foxes`), kits from the third of
 /// a group, the item in the mouth.
 pub fn finalize_spawn(m: &mut MobData, ctx: &mut SpawnContext<'_>) {
-    let variant = i32::from(ctx.biome_is("minecraft:spawns_snow_foxes"));
+    let variant = i32::from(ctx.biome_is(hybrid_data::tags::biome::SPAWNS_SNOW_FOXES));
     m.variant = if let GroupData::Fox(v) = ctx.group {
         v
     } else {
@@ -395,21 +396,21 @@ pub fn finalize_spawn(m: &mut MobData, ctx: &mut SpawnContext<'_>) {
     if m.random.next_float() < 0.2 {
         let odds = m.random.next_float();
         let item = if odds < 0.05 {
-            "minecraft:emerald"
+            names::item::EMERALD
         } else if odds < 0.2 {
-            "minecraft:egg"
+            names::item::EGG
         } else if odds < 0.4 {
             if m.random.next_boolean() {
-                "minecraft:rabbit_foot"
+                names::item::RABBIT_FOOT
             } else {
-                "minecraft:rabbit_hide"
+                names::item::RABBIT_HIDE
             }
         } else if odds < 0.6 {
-            "minecraft:wheat"
+            names::item::WHEAT
         } else if odds < 0.8 {
-            "minecraft:leather"
+            names::item::LEATHER
         } else {
-            "minecraft:feather"
+            names::item::FEATHER
         };
         m.equipment
             .set(EquipmentSlot::MainHand, equipment::stack(item));
@@ -419,9 +420,9 @@ pub fn finalize_spawn(m: &mut MobData, ctx: &mut SpawnContext<'_>) {
 /// `getAmbientSound` without the level (sleeping or the plain ambient sound).
 pub fn ambient_sound(m: &MobData) -> Option<&'static str> {
     Some(if flag_of(m, SLEEPING) {
-        "minecraft:entity.fox.sleep"
+        names::sound_event::ENTITY_FOX_SLEEP
     } else {
-        "minecraft:entity.fox.ambient"
+        names::sound_event::ENTITY_FOX_AMBIENT
     })
 }
 
@@ -429,7 +430,7 @@ pub fn ambient_sound(m: &MobData) -> Option<&'static str> {
 /// within 16 blocks.
 pub fn ambient_sound_at(t: &mut Tick<'_, '_>) -> &'static str {
     if flag_of(t.mob_ref(), SLEEPING) {
-        return "minecraft:entity.fox.sleep";
+        return names::sound_event::ENTITY_FOX_SLEEP;
     }
     if !t.cx.env.is_bright_outside() && t.mob().random.next_float() < 0.1 {
         let area = t.aabb().inflate(16.0, 16.0, 16.0);
@@ -439,10 +440,10 @@ pub fn ambient_sound_at(t: &mut Tick<'_, '_>) -> &'static str {
             near |= ents.player(id).is_some_and(|p| !p.unseen());
         });
         if !near {
-            return "minecraft:entity.fox.screech";
+            return names::sound_event::ENTITY_FOX_SCREECH;
         }
     }
-    "minecraft:entity.fox.ambient"
+    names::sound_event::ENTITY_FOX_AMBIENT
 }
 
 fn is_consumable_food(s: &ItemStack) -> bool {
@@ -471,7 +472,7 @@ pub fn ai_step(t: &mut Tick<'_, '_>) {
                 st_mut(m).ticks_since_eaten = 0;
                 crate::mob::equipment::broadcast(t);
             } else if since > 560 && t.mob().random.next_float() < 0.1 {
-                crate::mob::kinds::play_sound(t, "minecraft:entity.fox.eat", 1.0, 1.0);
+                crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_FOX_EAT, 1.0, 1.0);
                 let id = t.id;
                 crate::mob::living::entity_event(t, id, 45);
             }
@@ -483,7 +484,7 @@ pub fn ai_step(t: &mut Tick<'_, '_>) {
         }
     }
     if flag_of(t.mob_ref(), DEFENDING) && t.mob().random.next_float() < 0.05 {
-        crate::mob::kinds::play_sound(t, "minecraft:entity.fox.aggro", 1.0, 1.0);
+        crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_FOX_AGGRO, 1.0, 1.0);
     }
 }
 
@@ -516,7 +517,7 @@ pub fn custom_server_ai_step(t: &mut Tick<'_, '_>) {
 /// `Fox.doHurtTarget` with the bite sound of its melee goal.
 pub fn do_hurt_target(t: &mut Tick<'_, '_>, target: EntityId) -> Option<bool> {
     let r = crate::mob::combat::base_mob_attack(t.level.game_data(), t, target);
-    crate::mob::kinds::play_sound(t, "minecraft:entity.fox.bite", 1.0, 1.0);
+    crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_FOX_BITE, 1.0, 1.0);
     Some(r)
 }
 
@@ -655,7 +656,7 @@ pub fn pick_up(t: &mut Tick<'_, '_>, item: EntityId) -> bool {
     let old = t.mob_ref().equipment.get(EquipmentSlot::MainHand).clone();
     if !old.is_empty() {
         crate::mob::equipment::spawn_at_location(t, old, 1.0);
-        crate::mob::kinds::play_sound(t, "minecraft:entity.fox.spit", 1.0, 1.0);
+        crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_FOX_SPIT, 1.0, 1.0);
     }
     let m = t.mob();
     m.equipment
@@ -766,8 +767,10 @@ fn hide_pos(t: &mut Tick<'_, '_>) -> Option<Vec3> {
 fn berry_target(t: &Tick<'_, '_>, pos: BlockPos) -> bool {
     let state = t.level.block(pos);
     match state.block().name() {
-        "minecraft:sweet_berry_bush" => state.get(AGE).is_some_and(|a| a >= 2),
-        "minecraft:cave_vines" | "minecraft:cave_vines_plant" => state.get(BERRIES) == Some(true),
+        names::block::SWEET_BERRY_BUSH => state.get(AGE).is_some_and(|a| a >= 2),
+        names::block::CAVE_VINES | names::block::CAVE_VINES_PLANT => {
+            state.get(BERRIES) == Some(true)
+        }
         _ => false,
     }
 }
@@ -1033,7 +1036,7 @@ fn can_defend_trusted(t: &mut Tick<'_, '_>, timestamp: i32, found: &mut Option<E
         let Some(pd) = t.ents.player(id) else {
             continue;
         };
-        let by = pd.survival.last_hurt_by_mob.map(|(id, _)| id);
+        let by = pd.survival.last_hurt_by_mob.and_then(|(id, _)| id);
         let stamp = pd.survival.last_hurt_by_mob.map_or(0, |(_, at)| at);
         *found = by;
         return stamp != timestamp
@@ -1159,7 +1162,7 @@ pub fn start(t: &mut Tick<'_, '_>, g: &mut Goal) {
                     break;
                 }
             }
-            crate::mob::kinds::play_sound(t, "minecraft:entity.fox.aggro", 1.0, 1.0);
+            crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_FOX_AGGRO, 1.0, 1.0);
             set_flag(t, DEFENDING, true);
             set_flag(t, SLEEPING, false);
             state.unseen_ticks = 0;
@@ -1269,7 +1272,7 @@ pub fn tick(t: &mut Tick<'_, '_>, g: &mut Goal) {
             } else if t.core().rot().x_rot > 0.0
                 && t.on_ground()
                 && t.velocity().y != 0.0
-                && t.level.block(t.block_pos()).block().name() == "minecraft:snow"
+                && t.level.block(t.block_pos()).block().name() == names::block::SNOW
             {
                 let mut rot = t.core().rot();
                 rot.x_rot = 60.0;
@@ -1286,7 +1289,7 @@ pub fn tick(t: &mut Tick<'_, '_>, g: &mut Goal) {
                     *waited += 1;
                 }
             } else if t.mob().random.next_float() < 0.05 {
-                crate::mob::kinds::play_sound(t, "minecraft:entity.fox.sniff", 1.0, 1.0);
+                crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_FOX_SNIFF, 1.0, 1.0);
             }
             let target = BlockPos::new(base.block_pos.x, base.block_pos.y + 1, base.block_pos.z);
             base.tick(t, target, 2.0);
@@ -1328,7 +1331,7 @@ fn eat_berries(t: &mut Tick<'_, '_>, pos: BlockPos) {
     }
     let state = t.level.block(pos);
     match state.block().name() {
-        "minecraft:sweet_berry_bush" => {
+        names::block::SWEET_BERRY_BUSH => {
             let age: i32 = state.get(AGE).unwrap_or(0);
             let mut count = 1 + t.mob().random.next_int_bounded(2) + i32::from(age == 3);
             if t.mob_ref()
@@ -1338,18 +1341,18 @@ fn eat_berries(t: &mut Tick<'_, '_>, pos: BlockPos) {
             {
                 t.mob().equipment.set(
                     EquipmentSlot::MainHand,
-                    equipment::stack("minecraft:sweet_berries"),
+                    equipment::stack(names::item::SWEET_BERRIES),
                 );
                 crate::mob::equipment::broadcast(t);
                 count -= 1;
             }
             if count > 0 {
-                let berries = equipment::stack("minecraft:sweet_berries").with_count(count);
+                let berries = equipment::stack(names::item::SWEET_BERRIES).with_count(count);
                 crate::mob::equipment::spawn_at_location(t, berries, 0.0);
             }
             crate::mob::kinds::play_sound(
                 t,
-                "minecraft:block.sweet_berry_bush.pick_berries",
+                names::sound_event::BLOCK_SWEET_BERRY_BUSH_PICK_BERRIES,
                 1.0,
                 1.0,
             );
@@ -1358,11 +1361,16 @@ fn eat_berries(t: &mut Tick<'_, '_>, pos: BlockPos) {
                     .push(crate::mob::WorldAction::SetBlock(pos, s, 2));
             }
         }
-        "minecraft:cave_vines" | "minecraft:cave_vines_plant" => {
+        names::block::CAVE_VINES | names::block::CAVE_VINES_PLANT => {
             // `CaveVines.use`: the glow berries pop out.
-            let berries = equipment::stack("minecraft:glow_berries");
+            let berries = equipment::stack(names::item::GLOW_BERRIES);
             crate::mob::equipment::spawn_at_location(t, berries, 0.0);
-            crate::mob::kinds::play_sound(t, "minecraft:block.cave_vines.pick_berries", 1.0, 1.0);
+            crate::mob::kinds::play_sound(
+                t,
+                names::sound_event::BLOCK_CAVE_VINES_PICK_BERRIES,
+                1.0,
+                1.0,
+            );
             if let Some(s) = state.with(BERRIES, false) {
                 t.cx.actions
                     .push(crate::mob::WorldAction::SetBlock(pos, s, 2));

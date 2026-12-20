@@ -1,10 +1,9 @@
 //! The typed handles of the built-in tags (`tags.rs`).
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use serde_json::Value;
-
-use super::{HEADER, const_name};
+use super::{HEADER, names};
 use crate::Result;
 
 /// Tags Vanilla's code names (`BlockTags`, ...) that its data pack does not define: empty
@@ -17,24 +16,49 @@ const CODE_ONLY_TAGS: &[(&str, &str)] = &[
     ("minecraft:block", "minecraft:drop_down"),
 ];
 
-/// The typed handles of the built-in tags of the registries code tests: one constant per tag,
-/// numbered in name order, and the names by number.
-pub(super) fn generate(t: &Value) -> Result<String> {
+/// The module of a registry's tags: the last segment of its path (`minecraft:worldgen/biome`
+/// is `biome`).
+fn module(registry: &str) -> String {
+    names::module_path(registry).pop().unwrap_or_default()
+}
+
+/// The handle type of a registry's tags (`biome` is `BiomeTag`).
+fn type_name(module: &str) -> String {
+    let mut s: String = module
+        .trim_end_matches('_')
+        .split('_')
+        .map(|w| {
+            let mut c = w.chars();
+            c.next()
+                .map(|f| f.to_ascii_uppercase().to_string() + c.as_str())
+                .unwrap_or_default()
+        })
+        .collect();
+    s.push_str("Tag");
+    s
+}
+
+/// The typed handles of the built-in tags of every registry with tags: one constant per tag,
+/// numbered in name order, the names by number, and `for_each_registry!`, which
+/// `hybrid_data::tags` calls to define the handle types.
+pub(super) fn generate(tags: &BTreeMap<String, Vec<String>>) -> Result<String> {
     let mut o = String::from(HEADER);
-    for (registry, module, ty) in [
-        ("minecraft:item", "item", "ItemTag"),
-        ("minecraft:block", "block", "BlockTag"),
-        ("minecraft:entity_type", "entity_type", "EntityTypeTag"),
-    ] {
-        let tags = t[registry]
-            .as_object()
-            .ok_or_else(|| format!("tags.json: no {registry} tags"))?;
-        let mut names: Vec<&str> = tags.keys().map(String::as_str).collect();
+    let mut registries = Vec::new();
+    let mut modules = BTreeMap::new();
+    for (registry, tags) in tags {
+        let module = module(registry);
+        if let Some(other) = modules.insert(module.clone(), registry) {
+            return Err(format!(
+                "{other} and {registry} both have tag module {module}"
+            ));
+        }
+        let ty = type_name(&module);
+        let mut names: Vec<String> = tags.clone();
         names.extend(
             CODE_ONLY_TAGS
                 .iter()
                 .filter(|(r, _)| *r == registry)
-                .map(|(_, t)| *t),
+                .map(|(_, t)| (*t).to_owned()),
         );
         names.sort_unstable();
         names.dedup();
@@ -45,11 +69,10 @@ pub(super) fn generate(t: &Value) -> Result<String> {
             o,
             "\n/// The built-in `{registry}` tags.\npub mod {module} {{\n    use crate::tags::{ty};"
         );
-        for (i, name) in names.iter().enumerate() {
+        for (i, (c, name)) in names::constants(registry, &names)?.into_iter().enumerate() {
             let _ = writeln!(
                 o,
-                "    /// `#{name}`.\n    pub const {}: {ty} = {ty}({i});",
-                const_name(name)
+                "    /// `#{name}`.\n    pub const {c}: {ty} = {ty}({i});"
             );
         }
         let _ = writeln!(
@@ -61,6 +84,14 @@ pub(super) fn generate(t: &Value) -> Result<String> {
             let _ = writeln!(o, "        {n:?},");
         }
         o.push_str("    ];\n}\n");
+        registries.push(format!("        $m!({ty}, {module}, {registry:?});"));
     }
+    let _ = writeln!(
+        o,
+        "\n/// Calls `$m!(Type, module, \"registry\")` for every registry with tags.\n\
+         macro_rules! for_each_registry {{\n    ($m:ident) => {{\n{}\n    }};\n}}\n\
+         pub(crate) use for_each_registry;",
+        registries.join("\n")
+    );
     Ok(o)
 }

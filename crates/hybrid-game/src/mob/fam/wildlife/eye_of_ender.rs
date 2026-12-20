@@ -6,6 +6,7 @@
 //! it survives (`surviveAfterDeath`).
 
 use crate::actions::{Game, PlayerActions, PlayerUse};
+use hybrid_data::names;
 
 use hybrid_base::random::{LegacyRandom, RandomSource};
 use hybrid_base::{BlockPos, Vec3};
@@ -51,7 +52,9 @@ pub fn use_item(
     });
     let view = missile::direction_from_rotation(rot.x_rot, rot.y_rot, 0.0);
     if let Some((b, _)) = physics::clip(level as &dyn Blocks, eye, eye + view * range)
-        && level.block(b).is(hybrid_data::block::ids::END_PORTAL_FRAME)
+        && level
+            .block(b)
+            .is(hybrid_data::block::ids::END_PORTAL_FRAME)
     {
         return Used::Pass;
     }
@@ -65,7 +68,7 @@ pub fn use_item(
     let uuid = crate::seeds::new_uuid(env.seeds);
     let start = Vec3::new(pos.x, pos.y + f64::from(height) * 0.5, pos.z);
     let mut data = MissileData::new(MissileKind::EyeOfEnder);
-    data.item = stack.with_count(1);
+    *data.item = stack.with_count(1);
     // `signalTo(Vec3.atLowerCornerOf(target))`.
     let to = Vec3::new(
         f64::from(target.x),
@@ -90,7 +93,7 @@ pub fn use_item(
         env.out,
         None,
         pos,
-        "minecraft:entity.ender_eye.launch",
+        names::sound_event::ENTITY_ENDER_EYE_LAUNCH,
         SoundSource::Neutral,
         1.0,
         pitch,
@@ -168,7 +171,7 @@ fn nearest_stronghold(level: &Level, ents: &Entities, pos: Vec3) -> Option<Block
     crate::level::locate::nearest_named(
         level,
         crate::hooks::HookWorld::split(level, ents),
-        &["minecraft:stronghold"],
+        &[names::worldgen::structure::STRONGHOLD],
         BlockPos::containing(pos.x, pos.y, pos.z),
         crate::level::locate::MAX_STRUCTURE_SEARCH_RADIUS,
     )
@@ -198,7 +201,7 @@ pub(super) fn tick(t: &mut MissileTick<'_, '_>) {
         t.env.out,
         None,
         new_pos,
-        "minecraft:entity.ender_eye.death",
+        names::sound_event::ENTITY_ENDER_EYE_DEATH,
         SoundSource::Neutral,
         1.0,
         1.0,

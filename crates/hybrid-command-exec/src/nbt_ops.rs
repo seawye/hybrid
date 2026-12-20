@@ -227,6 +227,31 @@ pub fn get_in(path: &NbtPath, root: &Compound) -> Result<Vec<Tag>, CommandError>
         .map_err(|n| not_found(path, n.saturating_add(1)))
 }
 
+/// The number of tags `path` selects in `root` ([`get_in`] without copying them).
+pub fn count_in(path: &NbtPath, root: &Compound) -> Result<usize, CommandError> {
+    walk(path, Found::Root(root))
+        .map(|found| found.len())
+        .map_err(|n| not_found(path, n.saturating_add(1)))
+}
+
+/// [`get_in`] read in place: `f` gets the one tag `path` selects in `root`; `None` when it
+/// selects several.
+pub fn with_single_in<R>(
+    path: &NbtPath,
+    root: &Compound,
+    f: impl FnOnce(&Tag) -> R,
+) -> Result<Option<R>, CommandError> {
+    let found = walk(path, Found::Root(root)).map_err(|n| not_found(path, n.saturating_add(1)))?;
+    let [only] = found.as_slice() else {
+        return Ok(None);
+    };
+    Ok(Some(match only {
+        Found::Ref(t) => f(t),
+        Found::Owned(t) => f(t),
+        Found::Root(_) => f(&only.to_tag()),
+    }))
+}
+
 /// The one tag `path` selects in `root` if it is numeric (`StoredNumberAccess.getNumericTag`:
 /// nothing for no or several matches).
 pub fn single_numeric(path: &NbtPath, root: &Compound) -> Option<Tag> {

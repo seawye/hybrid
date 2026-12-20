@@ -19,8 +19,8 @@ mod settings;
 use std::io::{BufRead as _, Write as _};
 use std::process::ExitCode;
 
-use hybrid_server::{ServerBuilder, StartError};
 use log::{LevelFilter, Log, Metadata, Record};
+use hybrid_server::{ServerBuilder, StartError};
 
 /// The log as the console shows it: `[hh:mm:ss] [thread/LEVEL]: message` on standard output.
 struct Console;

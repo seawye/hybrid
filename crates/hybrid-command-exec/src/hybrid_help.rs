@@ -174,7 +174,7 @@ const SUBS: [Sub; 21] = [
 const PER_PAGE: usize = 8;
 
 /// The labels of the command.
-const LABELS: [&str; 4] = ["hybrid", "hyb", "hybrid:hybrid", "hybrid:hyb"];
+const LABELS: [&str; 4] = ["hybrid", "soul", "hybrid:hybrid", "hybrid:soul"];
 
 /// The subcommands `source` may use, with their permission node; those the server left out
 /// (`session` without its setting) are not there.
@@ -356,7 +356,7 @@ mod tests {
             format!("--- Hybrid commands ({pages}/{pages}) ---")
         );
         assert!(last[rest].starts_with(&format!("/hybrid {} ", SUBS[SUBS.len() - 1].name)));
-        let hint: Vec<String> = usage_hint(&all(), "hyb debug")
+        let hint: Vec<String> = usage_hint(&all(), "soul debug")
             .iter()
             .map(english)
             .collect();

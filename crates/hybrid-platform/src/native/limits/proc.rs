@@ -77,35 +77,62 @@ pub(super) fn steal_share() -> f64 {
 
 /// `MADV_PAGEOUT` on every read-only file mapping of `/proc/self/maps`.
 pub(super) fn page_out_program() {
-    let Ok(maps) = std::fs::read_to_string("/proc/self/maps") else {
-        return;
-    };
-    for line in maps.lines() {
-        // `start-end perms offset dev inode path`
-        let mut fields = line.split_ascii_whitespace();
-        let (Some(range), Some(perms)) = (fields.next(), fields.next()) else {
-            continue;
-        };
-        let inode = fields.nth(2);
-        if !matches!(perms, "r-xp" | "r--p") || matches!(inode, None | Some("0")) {
+    for (start, end, _) in program_mappings() {
+        advise(start, end - start, libc::MADV_PAGEOUT);
+    }
+}
+
+/// `madvise` on a range of the program's read-only file mappings with an advice that keeps
+/// what the pages contain. A failure changes nothing.
+fn advise(start: usize, len: usize, advice: libc::c_int) {
+    // SAFETY: the range lies in a read-only file mapping of this process; `MADV_PAGEOUT` only
+    // reclaims its pages and `MADV_NOHUGEPAGE` only marks them, both keep what they contain.
+    unsafe {
+        libc::madvise(start as *mut libc::c_void, len, advice);
+    }
+}
+
+/// Bytes of the program's code one page fault reads from the file at most after
+/// [`small_program_reads`]: the code the tick runs is spread over the whole program, and with
+/// a read-ahead of megabytes every fault would bring in megabytes around it.
+const PROGRAM_PIECE: usize = 64 << 10;
+
+/// Splits every executable file mapping into mappings of [`PROGRAM_PIECE`]: Linux (6.17 on)
+/// reads code from the faulting page on, but not past the end of its mapping. Neighbouring
+/// pieces differ only in `MADV_NOHUGEPAGE`, which changes nothing for mappings far below a huge
+/// page; `MADV_RANDOM` would bound the read as well, but reclaim then ignores the accesses and
+/// drops the code the program runs first.
+pub(super) fn small_program_reads() {
+    for (start, end, exec) in program_mappings() {
+        if !exec {
             continue;
         }
-        let Some((Ok(start), Ok(end))) = range
-            .split_once('-')
-            .map(|(s, e)| (usize::from_str_radix(s, 16), usize::from_str_radix(e, 16)))
-        else {
-            continue;
-        };
-        // SAFETY: the range is a mapping of this process; `MADV_PAGEOUT` only reclaims its
-        // pages and keeps what they contain. A failure changes nothing.
-        unsafe {
-            libc::madvise(
-                start as *mut libc::c_void,
-                end.saturating_sub(start),
-                libc::MADV_PAGEOUT,
-            );
+        for piece in (start + PROGRAM_PIECE..end).step_by(2 * PROGRAM_PIECE) {
+            advise(piece, PROGRAM_PIECE.min(end - piece), libc::MADV_NOHUGEPAGE);
         }
     }
+}
+
+/// The read-only file mappings of `/proc/self/maps`: start, end and whether they are code.
+fn program_mappings() -> Vec<(usize, usize, bool)> {
+    let Ok(maps) = std::fs::read_to_string("/proc/self/maps") else {
+        return Vec::new();
+    };
+    maps.lines()
+        .filter_map(|line| {
+            // `start-end perms offset dev inode path`
+            let mut fields = line.split_ascii_whitespace();
+            let (range, perms) = (fields.next()?, fields.next()?);
+            let inode = fields.nth(2);
+            if !matches!(perms, "r-xp" | "r--p") || matches!(inode, None | Some("0")) {
+                return None;
+            }
+            let (start, end) = range.split_once('-')?;
+            let start = usize::from_str_radix(start, 16).ok()?;
+            let end = usize::from_str_radix(end, 16).ok()?;
+            (end > start).then_some((start, end, perms == "r-xp"))
+        })
+        .collect()
 }
 
 #[cfg(test)]

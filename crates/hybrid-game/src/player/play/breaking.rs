@@ -457,7 +457,10 @@ impl crate::hooks::LentPlay for PlayLoan<'_, '_> {
         });
         entity.set_old_pos();
         entity.set_velocity(body.velocity);
-        entity.set_flags(hybrid_world::entity::EntityFlags::ON_GROUND, body.on_ground);
+        entity.set_flags(
+            hybrid_world::entity::EntityFlags::ON_GROUND,
+            body.on_ground,
+        );
         true
     }
 
@@ -763,7 +766,7 @@ fn player_will_destroy(
         && !crate::block::break_hooks::has_enchantment_tag(
             Some(ctx.data),
             tool,
-            "minecraft:prevents_decorated_pot_shattering",
+            hybrid_data::tags::enchantment::PREVENTS_DECORATED_POT_SHATTERING.name(),
         ) {
         let cracked = state.set(hybrid_data::block::property::CRACKED, true);
         ctx.level.set_block(

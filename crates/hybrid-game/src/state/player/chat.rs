@@ -1,6 +1,6 @@
+use rsa::PublicKey;
 use hybrid_protocol::chat::{ChatSessionData, MessageSignature};
 use hybrid_protocol::packets::common::ChatVisibility;
-use rsa::PublicKey;
 use std::collections::VecDeque;
 
 /// A chat session with a validated profile key (`RemoteChatSession`).

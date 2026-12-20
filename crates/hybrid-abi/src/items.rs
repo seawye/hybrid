@@ -12,7 +12,7 @@ use super::prelude::*;
 
 interface! {
     /// Item stacks.
-    pub interface Items = "hybrid.items" (1, 2), export hybrid_items {
+    pub interface Items = "hybrid.items" (1, 3), export hybrid_items {
         /// A new stack of an item type; [`status::NOT_FOUND`] for an unknown item.
         fn create(plugin: PluginId, kind: Key, count: u32) -> ItemStack [global];
         /// A stack from SNBT as `/give` writes it (`{id:"minecraft:stone",count:3}`); checked
@@ -78,6 +78,15 @@ interface! {
         /// Since 1.2. Puts a component back to its item type's default (set or removed
         /// before); `set_component` with an empty text removes it instead.
         fn reset_component(plugin: PluginId, stack: ItemStack, name: Str) [global];
+        /// Since 1.3. The length in bytes of the stack at the start of `wire` in the network
+        /// form the server sends (`ItemStack.OPTIONAL_STREAM_CODEC`: count, item, component
+        /// patch); [`status::INVALID`] when `wire` starts with no such stack.
+        fn wire_len(plugin: PluginId, wire: Bytes) -> u32 [global];
+        /// Since 1.3. A stack from its network form (`wire` holds exactly one stack, as
+        /// `wire_len` measures it); the empty stack for count 0.
+        fn from_wire(plugin: PluginId, wire: Bytes) -> ItemStack [global];
+        /// Since 1.3. A stack in the network form the server sends.
+        fn to_wire(plugin: PluginId, stack: ItemStack) -> Bytes [global];
     }
 }
 

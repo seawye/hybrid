@@ -69,8 +69,6 @@ pub use events::{EventSink, ServerEvent, ServerStats, TunnelStatus};
 pub use frame::Frame;
 pub use global::Global;
 pub use host::Host;
-pub use hybrid_game::player::player_actor;
-pub use hybrid_net::{Inherited, SleepHandover, VirtualConnection, VirtualOpener};
 pub use level::{load_block_facts, load_damage_types};
 pub use mobs::{player_entity_action, player_vehicle_input};
 pub use net::VanillaPack;
@@ -83,6 +81,8 @@ pub use session_recording::{
     FORMAT as SESSION_FORMAT, Untracked, bedrock_players, dimension_folder,
 };
 pub use slot::{Origin, Slot, SlotError};
+pub use hybrid_game::player::player_actor;
+pub use hybrid_net::{Inherited, SleepHandover, VirtualConnection, VirtualOpener};
 pub use systems::{CommandStorage, swap_command_storage};
 pub use tick_rate::TickRateManager;
 pub use updates::{PluginBuild, plugin_build};

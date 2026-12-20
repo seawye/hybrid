@@ -19,6 +19,7 @@ use hybrid_block::{PosExt, StateExt};
 use hybrid_data::block::property::{CHEST_TYPE, HAS_RECORD, PLAYLIST_MODE};
 use hybrid_data::block::values::ChestType;
 use hybrid_data::block::{BlockId, BlockState, ids};
+use hybrid_data::names;
 use hybrid_nbt::{Compound, Tag};
 
 use super::{BlockBehaviour, Interaction, ItemInteraction, UseContext};
@@ -410,7 +411,7 @@ fn song_tick(level: &mut Level, pos: BlockPos, state: BlockState) {
             f64::from(pos.z) + 0.5,
         );
         level.send_particles(
-            crate::particles::simple("minecraft:note"),
+            crate::particles::simple(names::particle_type::NOTE),
             at,
             0,
             Vec3::new(f64::from(color), 0.0, 0.0),

@@ -241,25 +241,33 @@ pub(super) fn player_set(
             return Ok(());
         }
         prop::MAX_HEALTH => return Err(status::INVALID_ARGUMENT),
-        prop::PLAYER_WALK_SPEED => {
-            // CraftBukkit's `setWalkSpeed`: the walking speed is the movement speed base too.
-            let speed = float(value, -1.0..=1.0)?;
-            let entities = w.0.entities_mut();
-            let p = entities.player_mut(id).ok_or(status::NOT_FOUND)?;
-            p.survival.abilities.walking_speed = speed;
-            hybrid_game::player::send_abilities(p.connection.sink.as_ref(), &p.survival);
-            return hybrid_game::effect::attribute_map::set_base(
-                entities,
-                id,
-                hybrid_game::effect::attribute::Attribute::MOVEMENT_SPEED,
-                f64::from(speed),
-                false,
-            )
-            .map_err(|_| status::ERROR);
-        }
         _ => {}
     }
     set_live_player(w.0.entities_mut(), id, key, value)
+}
+
+/// Whether [`set_live_player`] sets the property from the player's own data; the others need
+/// its whole world (game mode, time, weather, death) or are entity properties.
+pub(super) fn live_player_key(key: u32) -> bool {
+    matches!(
+        key,
+        prop::HEALTH
+            | prop::PLAYER_FOOD
+            | prop::PLAYER_SATURATION
+            | prop::PLAYER_EXHAUSTION
+            | prop::PLAYER_XP_LEVEL
+            | prop::PLAYER_XP_PROGRESS
+            | prop::PLAYER_XP_TOTAL
+            | prop::PLAYER_FLYING
+            | prop::PLAYER_MAY_FLY
+            | prop::PLAYER_FLY_SPEED
+            | prop::PLAYER_WALK_SPEED
+            | prop::PLAYER_SELECTED_SLOT
+            | prop::AIR
+            | prop::FIRE_TICKS
+            | prop::PLAYER_SLEEPING_IGNORED
+            | prop::NO_DAMAGE_TICKS
+    )
 }
 
 pub(super) fn set_live_player(
@@ -300,6 +308,20 @@ pub(super) fn set_live_player(
         prop::PLAYER_FLY_SPEED => {
             s.abilities.flying_speed = float(value, -1.0..=1.0)?;
             hybrid_game::player::send_abilities(p.connection.sink.as_ref(), s);
+        }
+        prop::PLAYER_WALK_SPEED => {
+            // CraftBukkit's `setWalkSpeed`: the walking speed is the movement speed base too.
+            let speed = float(value, -1.0..=1.0)?;
+            s.abilities.walking_speed = speed;
+            hybrid_game::player::send_abilities(p.connection.sink.as_ref(), s);
+            return hybrid_game::effect::attribute_map::set_base(
+                entities,
+                id,
+                hybrid_game::effect::attribute::Attribute::MOVEMENT_SPEED,
+                f64::from(speed),
+                false,
+            )
+            .map_err(|_| status::ERROR);
         }
         prop::PLAYER_SELECTED_SLOT => {
             let slot = whole(value, 0..=8)?;
@@ -370,8 +392,8 @@ fn set_game_mode(w: &mut PluginWorld<'_>, id: EntityId, value: f64) -> Result<()
         Ok(game_mode::SPECTATOR) => GameMode::Spectator,
         _ => return Err(status::INVALID_ARGUMENT),
     };
-    let target =
-        hybrid_command_exec::local_target(w.0.entities(), w.0.id(), id).ok_or(status::NOT_FOUND)?;
+    let target = hybrid_command_exec::local_target(w.0.entities(), w.0.id(), id)
+        .ok_or(status::NOT_FOUND)?;
     if target.game_mode == mode {
         return Ok(());
     }

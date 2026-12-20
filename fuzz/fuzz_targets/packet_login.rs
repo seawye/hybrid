@@ -3,8 +3,8 @@
 
 #![no_main]
 
-use hybrid_protocol::sets::ServerboundLogin;
 use libfuzzer_sys::fuzz_target;
+use hybrid_protocol::sets::ServerboundLogin;
 
 fuzz_target!(|data: &[u8]| {
     if let Ok(packet) = ServerboundLogin::decode(data) {

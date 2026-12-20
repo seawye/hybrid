@@ -142,3 +142,43 @@ impl Packet for ChunksBiomes {
     const COST: u16 = 1;
     const BUCKET: crate::Bucket = crate::Bucket::Default;
 }
+
+/// `block_event` (`ClientboundBlockEventPacket`): a block action such as a chest lid, a note or a
+/// piston move.
+#[derive(Debug, Clone, PartialEq, Eq, Packet)]
+#[packet(state = Play, dir = Clientbound, name = "block_event")]
+pub struct BlockEvent {
+    pub pos: crate::types::BlockPos,
+    /// The event id (`Block.triggerEvent`'s `b0`).
+    pub event: u8,
+    /// Its parameter (`b1`).
+    pub param: u8,
+    #[field(varint, registry = hybrid_data::names::registry::BLOCK)]
+    pub block: i32,
+}
+
+/// `light_update`: the light of one chunk column; `data` is `ClientboundLightUpdatePacketData`
+/// as encoded by `hybrid-chunk`.
+#[derive(Debug, Clone, PartialEq, Eq, Packet)]
+#[packet(state = Play, dir = Clientbound, name = "light_update")]
+pub struct LightUpdate {
+    #[field(varint)]
+    pub x: i32,
+    #[field(varint)]
+    pub z: i32,
+    #[field(rest, max_len = 2_097_152)]
+    pub data: crate::types::RawBytes,
+}
+
+/// `explode` (`ClientboundExplodePacket`): the centre, radius and block count, then the
+/// particles and sound in `effects` (particle options have type-specific lengths only the game
+/// layer's particle codecs know).
+#[derive(Debug, Clone, PartialEq, Packet)]
+#[packet(state = Play, dir = Clientbound, name = "explode")]
+pub struct Explode {
+    pub center: crate::types::Vec3,
+    pub radius: f32,
+    pub block_count: i32,
+    #[field(rest, max_len = 2_097_152)]
+    pub effects: crate::types::RawBytes,
+}

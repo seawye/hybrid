@@ -63,6 +63,30 @@ pub enum ArgValue {
     Raw(u32, String),
     /// A value of an argument type plugins get as an integer ([`arg`] kind and value).
     Int(u32, i64),
+    /// A value of the argument types since commands 1.8, as the plugin gets it.
+    Typed(Box<TypedArg>),
+}
+
+/// The fields of a [`cmd::CommandArg`] an argument type since commands 1.8 fills (the others
+/// stay zero).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TypedArg {
+    /// One of [`arg`].
+    pub kind: u32,
+    /// [`cmd::CommandArg::integer`].
+    pub integer: i64,
+    /// [`cmd::CommandArg::number`].
+    pub number: f64,
+    /// [`cmd::CommandArg::text`].
+    pub text: String,
+    /// [`cmd::CommandArg::pos`].
+    pub pos: [i32; 3],
+    /// [`cmd::CommandArg::vec`].
+    pub vec: [f64; 3],
+    /// [`cmd::CommandArg::entities`].
+    pub entities: Vec<u128>,
+    /// A world index: [`cmd::CommandArg::integer`] becomes its handle.
+    pub world: Option<u32>,
 }
 
 /// A parsed argument.
@@ -86,6 +110,8 @@ struct Node {
     permission: Option<String>,
     executes: u32,
     suggests: u32,
+    /// The registry of `RESOURCE` and `RESOURCE_KEY` arguments.
+    registry: Option<String>,
 }
 
 /// The callbacks of a tree.
@@ -120,14 +146,28 @@ pub(crate) struct Commands {
 }
 
 /// The nodes of a spec.
-fn copy_nodes(nodes: &[cmd::CommandNode]) -> Result<Vec<Node>, String> {
+fn copy_nodes(
+    nodes: &[cmd::CommandNode],
+    registries: &[Option<&str>],
+) -> Result<Vec<Node>, String> {
     if nodes.is_empty() || nodes.len() > MAX_NODES {
         return Err("a command needs 1 to 4096 nodes".into());
     }
     nodes
         .iter()
         .enumerate()
-        .map(|(i, n)| copy_node(i, n))
+        .map(|(i, n)| {
+            let mut node = copy_node(i, n)?;
+            if !node.literal && matches!(node.arg_type, arg::RESOURCE | arg::RESOURCE_KEY) {
+                match registries.get(i).copied().flatten() {
+                    Some(r) if !r.is_empty() && r.len() <= 256 => {
+                        node.registry = Some(r.to_owned());
+                    }
+                    _ => return Err(format!("the argument {} needs a registry", node.name)),
+                }
+            }
+            Ok(node)
+        })
         .collect()
 }
 
@@ -148,7 +188,7 @@ fn copy_node(i: usize, raw: &cmd::CommandNode) -> Result<Node, String> {
     if parent.is_some_and(|p| p >= i) || (i > 0 && parent.is_none()) {
         return Err("node parents must come first, with one root".into());
     }
-    if raw.kind == node::ARGUMENT && raw.arg_type > arg::UUID {
+    if raw.kind == node::ARGUMENT && raw.arg_type > arg::STYLE {
         return Err(format!("unknown argument type {}", raw.arg_type));
     }
     if raw.executes > 0xffff || raw.suggests > 0xffff {
@@ -165,6 +205,7 @@ fn copy_node(i: usize, raw: &cmd::CommandNode) -> Result<Node, String> {
         permission: (!permission.is_empty()).then(|| permission.to_owned()),
         executes: raw.executes,
         suggests: raw.suggests,
+        registry: None,
     })
 }
 
@@ -180,7 +221,7 @@ impl Commands {
         if (spec.size as usize) < std::mem::offset_of!(cmd::CommandSpec, flags) {
             return Err(Error::invalid("the command spec is too small"));
         }
-        let flags = if (spec.size as usize) >= size_of::<cmd::CommandSpec>() {
+        let flags = if (spec.size as usize) >= std::mem::offset_of!(cmd::CommandSpec, flags) + 4 {
             spec.flags
         } else {
             0
@@ -188,9 +229,24 @@ impl Commands {
         if flags & !cmd::command_flag::ASYNC_SUGGEST != 0 {
             return Err(Error::invalid("unknown command flags"));
         }
-        // SAFETY: the plugin passes nodes valid for the call.
-        let nodes = unsafe { spec.nodes.as_slice() };
-        let nodes = copy_nodes(nodes).map_err(|e| {
+        // The registries since 1.8.
+        let has_registries = (spec.size as usize)
+            >= std::mem::offset_of!(cmd::CommandSpec, registries)
+                + size_of::<abi::Items<abi::Str>>();
+        // SAFETY: the plugin passes nodes and strings valid for the call.
+        let (nodes, registries): (&[cmd::CommandNode], Vec<Option<&str>>) = unsafe {
+            let registries = if has_registries {
+                spec.registries.as_slice()
+            } else {
+                &[]
+            };
+            (
+                spec.nodes.as_slice(),
+                registries.iter().map(|r| r.to_str()).collect(),
+            )
+        };
+        let registries = registries.as_slice();
+        let nodes = copy_nodes(nodes, registries).map_err(|e| {
             log::error!("[{}] Invalid command: {e}", plugin.id());
             Error::invalid(e)
         })?;
@@ -337,6 +393,8 @@ pub struct CommandNode {
     pub executes: Option<u32>,
     /// The suggestion provider of an argument, for [`PluginHost::suggest`].
     pub suggests: Option<String>,
+    /// The registry of a `RESOURCE` or `RESOURCE_KEY` argument, as the plugin named it.
+    pub registry: Option<String>,
     /// The nodes that follow.
     pub children: Vec<CommandNode>,
 }
@@ -377,7 +435,10 @@ impl PluginHost {
     /// serialize the calls (the server under the lock of its command tree).
     pub fn late_command_trees(&self) -> Option<Vec<CommandTree>> {
         let commands = &self.inner.commands;
-        if !commands.late.swap(false, Ordering::AcqRel) {
+        // A tree was removed: the rebuild that follows takes the late trees too (appending
+        // one of a removed name now would rename the removed command).
+        if commands.rebuild.load(Ordering::Acquire) || !commands.late.swap(false, Ordering::AcqRel)
+        {
             return None;
         }
         let trees = commands
@@ -457,7 +518,7 @@ impl PluginHost {
         };
         let mut result = 0;
         let mut ctx = CallCtx::new(world, &plugin);
-        let (raw_args, _entities) = encode_args(args);
+        let (raw_args, _entities) = encode_args(&self.inner, args);
         let raw_sender = encode_sender(&self.inner, sender);
         let invocation = cmd::CommandInvocation {
             size: hybrid_abi::size_of::<cmd::CommandInvocation>(),
@@ -484,9 +545,12 @@ impl PluginHost {
         remaining: &str,
     ) -> Vec<String> {
         self.suggest_with_rotation(provider, sender, args, remaining, None)
+            .1
     }
 
-    /// Like [`Self::suggest`], with yaw and pitch from the same source as the sender.
+    /// Like [`Self::suggest`], with yaw and pitch from the same source as the sender, and
+    /// the byte offset into `remaining` where the suggestions begin (0 unless the provider set
+    /// a valid one).
     pub fn suggest_with_rotation(
         &self,
         provider: &str,
@@ -494,13 +558,13 @@ impl PluginHost {
         args: &[Arg],
         remaining: &str,
         rotation: Option<(f32, f32)>,
-    ) -> Vec<String> {
+    ) -> (usize, Vec<String>) {
         let Some((tree_index, number)) = provider
             .strip_prefix(SUGGEST_PREFIX)
             .and_then(|rest| rest.split_once(':'))
             .and_then(|(t, n)| Some((t.parse::<usize>().ok()?, n.parse::<u32>().ok()?)))
         else {
-            return Vec::new();
+            return (0, Vec::new());
         };
         // Copied out as in `execute_command`.
         let found = {
@@ -515,12 +579,13 @@ impl PluginHost {
                 .and_then(|tree| Some((tree.callbacks, self.inner.plugin(tree.plugin)?, tree.user)))
         };
         let Some((callbacks, plugin, user)) = found else {
-            return Vec::new();
+            return (0, Vec::new());
         };
         let mut out: Vec<String> = Vec::new();
+        let mut start = 0u32;
         let mut ctx = CallCtx::new(None, &plugin);
         if let Some(suggest) = callbacks.suggest {
-            let (raw_args, _entities) = encode_args(args);
+            let (raw_args, _entities) = encode_args(&self.inner, args);
             let raw_sender = encode_sender(&self.inner, sender);
             let (yaw, pitch) = rotation.unwrap_or_default();
             let request = cmd::SuggestRequest {
@@ -532,6 +597,7 @@ impl PluginHost {
                 has_rotation: u32::from(rotation.is_some()),
                 yaw,
                 pitch,
+                start: &raw mut start,
             };
             let sink = abi::ListSink::<abi::Str> {
                 size: hybrid_abi::size_of::<abi::ListSink<abi::Str>>(),
@@ -543,7 +609,11 @@ impl PluginHost {
                 unsafe { suggest(user.0, ctx.as_raw(), &raw const request, &raw const sink) }
             });
         }
-        out
+        let start = usize::try_from(start)
+            .ok()
+            .filter(|&s| remaining.is_char_boundary(s))
+            .unwrap_or(0);
+        (start, out)
     }
 }
 
@@ -578,6 +648,7 @@ fn export_node(tree: &Tree, index: usize, tree_index: u32) -> CommandNode {
             permission: None,
             executes: None,
             suggests: None,
+            registry: None,
             children: Vec::new(),
         };
     };
@@ -591,6 +662,7 @@ fn export_node(tree: &Tree, index: usize, tree_index: u32) -> CommandNode {
         executes: (node.executes != 0).then_some((tree_index << 16) | node.executes),
         suggests: (node.suggests != 0 && !node.literal)
             .then(|| format!("{SUGGEST_PREFIX}{tree_index}:{}", node.suggests)),
+        registry: node.registry.clone(),
         children: tree
             .nodes
             .iter()
@@ -625,13 +697,18 @@ pub(crate) fn encode_sender(inner: &Inner, sender: &Sender) -> cmd::Sender {
 }
 
 /// The records of `args` and the entity arrays they point to (keep both alive).
-fn encode_args(args: &[Arg]) -> (Vec<cmd::CommandArg>, Vec<Vec<abi::Uuid>>) {
+fn encode_args(inner: &Inner, args: &[Arg]) -> (Vec<cmd::CommandArg>, Vec<Vec<abi::Uuid>>) {
     let entities: Vec<Vec<abi::Uuid>> = args
         .iter()
         .map(|a| match &a.value {
             ArgValue::Players(p) | ArgValue::Entities(p) => {
                 p.iter().map(|u| abi::Uuid::from_u128(*u)).collect()
             }
+            ArgValue::Typed(t) => t
+                .entities
+                .iter()
+                .map(|u| abi::Uuid::from_u128(*u))
+                .collect(),
             _ => Vec::new(),
         })
         .collect();
@@ -685,6 +762,26 @@ fn encode_args(args: &[Arg]) -> (Vec<cmd::CommandArg>, Vec<Vec<abi::Uuid>>) {
                 }
                 ArgValue::Raw(kind, s) => (r.kind, r.text) = (*kind, abi::Str::new(s)),
                 ArgValue::Int(kind, v) => (r.kind, r.integer) = (*kind, *v),
+                ArgValue::Typed(t) => {
+                    r.kind = t.kind;
+                    r.integer = match (t.world, inner.server()) {
+                        (Some(index), Some(server)) => {
+                            let h = crate::api::world_handle(server.api(), index);
+                            i64::from(h.index) | (i64::from(h.generation) << 32)
+                        }
+                        (Some(_), None) => {
+                            let h = abi::WorldHandle::NONE;
+                            i64::from(h.index) | (i64::from(h.generation) << 32)
+                        }
+                        (None, _) => t.integer,
+                    };
+                    r.number = t.number;
+                    r.text = abi::Str::new(&t.text);
+                    let [x, y, z] = t.pos;
+                    r.pos = abi::BlockPos { x, y, z };
+                    let [x, y, z] = t.vec;
+                    r.vec = abi::Vec3 { x, y, z };
+                }
                 ArgValue::Pos([x, y, z]) => {
                     (r.kind, r.pos) = (
                         arg::BLOCK_POS,
@@ -727,6 +824,7 @@ mod tests {
             permission: None,
             executes: 1,
             suggests: 0,
+            registry: None,
         }
     }
 
@@ -779,7 +877,30 @@ mod tests {
     fn invalid_trees_change_nothing() {
         let host = PluginHost::empty();
         assert_eq!(host.command_trees().len(), 0);
-        assert!(copy_nodes(&[]).is_err());
+        assert!(copy_nodes(&[], &[]).is_err());
+        // A resource argument needs its registry.
+        let raw = |parent, kind, name: &'static str| cmd::CommandNode {
+            parent,
+            kind,
+            name: abi::Str::new(name),
+            arg_type: arg::RESOURCE,
+            has_min: 0,
+            min: 0.0,
+            has_max: 0,
+            max: 0.0,
+            level: 0,
+            permission: abi::Str::EMPTY,
+            executes: 1,
+            suggests: 0,
+        };
+        let nodes = [
+            raw(cmd::node_index::ROOT, node::LITERAL, "enchant"),
+            raw(0, node::ARGUMENT, "enchantment"),
+        ];
+        assert!(copy_nodes(&nodes, &[]).is_err());
+        let registries = [None, Some("test:registry")];
+        let copied = copy_nodes(&nodes, &registries).expect("valid tree");
+        assert_eq!(copied[1].registry.as_deref(), Some("test:registry"));
         assert!(!host.inner.commands.late.load(Ordering::Acquire));
         assert!(host.late_command_trees().is_none());
     }

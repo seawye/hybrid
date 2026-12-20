@@ -92,7 +92,7 @@ impl CommandsGlobal for Services {
         data.positive_zeros();
         let global = self.frame.upgrade().ok_or_else(Error::wrong_phase)?;
         log::debug!("[{}] sets the command storage {id}", caller.id());
-        global.parts().systems.game.storage().set(id, data);
+        global.parts().systems.game.storage().set(&id, data);
         Ok(())
     }
 
@@ -187,7 +187,7 @@ impl CommandsWrite for LevelView<'_> {
             world,
             pos,
             (yaw, pitch),
-            Some(target.source_entity(&parts)),
+            Some(target.source_entity()),
         );
         let command = line.trim();
         let command = command.strip_prefix('/').unwrap_or(command);

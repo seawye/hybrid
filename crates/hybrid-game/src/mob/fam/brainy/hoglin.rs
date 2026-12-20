@@ -10,6 +10,7 @@
 
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Vec3};
+use hybrid_data::names;
 use hybrid_nbt::Compound;
 use hybrid_world::entity::{EntityFlags, EntityId};
 
@@ -243,7 +244,7 @@ fn near_repellent(m: &MobData, pos: BlockPos) -> bool {
 /// [`crate::mob::kinds::mob_walk_target_value`]).
 pub fn walk_target_value(level: &Level, pos: BlockPos) -> f64 {
     let below = level.block(BlockPos::new(pos.x, pos.y - 1, pos.z));
-    if below.block().name() == "minecraft:crimson_nylium" {
+    if below.block().name() == names::block::CRIMSON_NYLIUM {
         10.0
     } else {
         0.0
@@ -309,7 +310,7 @@ pub fn update_activity(t: &mut Tick<'_, '_>) {
     let attacking = brain_ref(t).has(M::AttackTarget);
     if t.mob_ref().kind == Kind::Zoglin {
         if new == Some(Activity::Fight) && old != Some(Activity::Fight) {
-            make_sound(t, "minecraft:entity.zoglin.angry");
+            make_sound(t, names::sound_event::ENTITY_ZOGLIN_ANGRY);
         }
         super::set_aggressive(t, attacking);
         return;
@@ -324,7 +325,7 @@ pub fn update_activity(t: &mut Tick<'_, '_>) {
         let s = state_mut(t.mob());
         s.time_in_overworld += 1;
         if s.time_in_overworld > 300 {
-            make_sound(t, "minecraft:entity.hoglin.converted_to_zombified");
+            make_sound(t, names::sound_event::ENTITY_HOGLIN_CONVERTED_TO_ZOMBIFIED);
             if let Some(z) = convert_to(
                 t,
                 Kind::Zoglin,
@@ -359,22 +360,22 @@ pub fn ambient_sound(m: &MobData) -> Option<&'static str> {
     let b = m.brain.as_deref()?;
     let activity = b.active_non_core()?;
     Some(if activity == Activity::Avoid {
-        "minecraft:entity.hoglin.retreat"
+        names::sound_event::ENTITY_HOGLIN_RETREAT
     } else if activity == Activity::Fight {
-        "minecraft:entity.hoglin.angry"
+        names::sound_event::ENTITY_HOGLIN_ANGRY
     } else if b.has(M::NearestRepellent) {
-        "minecraft:entity.hoglin.retreat"
+        names::sound_event::ENTITY_HOGLIN_RETREAT
     } else {
-        "minecraft:entity.hoglin.ambient"
+        names::sound_event::ENTITY_HOGLIN_AMBIENT
     })
 }
 
 /// `Zoglin.getAmbientSound`.
 pub fn zoglin_ambient_sound(m: &MobData) -> &'static str {
     if m.brain.as_deref().is_some_and(|b| b.has(M::AttackTarget)) {
-        "minecraft:entity.zoglin.angry"
+        names::sound_event::ENTITY_ZOGLIN_ANGRY
     } else {
-        "minecraft:entity.zoglin.ambient"
+        names::sound_event::ENTITY_ZOGLIN_AMBIENT
     }
 }
 
@@ -387,7 +388,8 @@ pub fn ai_step(t: &mut Tick<'_, '_>) {
     let m = t.mob();
     let expected = if m.baby { 0.5 } else { 6.0 };
     #[allow(clippy::float_cmp, reason = "Vanilla compares these floats exactly")]
-    if m.attrs.attack_damage != expected && !m.effects.has(hybrid_item::effect::MobEffect::STRENGTH)
+    if m.attrs.attack_damage != expected
+        && !m.effects.has(hybrid_item::effect::MobEffect::STRENGTH)
     {
         age_boundary(m);
     }
@@ -400,10 +402,10 @@ pub fn do_hurt_target(t: &mut Tick<'_, '_>, target: EntityId) -> bool {
     crate::mob::living::entity_event(t, id, 4);
     let kind = t.mob_ref().kind;
     if kind == Kind::Hoglin {
-        make_sound(t, "minecraft:entity.hoglin.attack");
+        make_sound(t, names::sound_event::ENTITY_HOGLIN_ATTACK);
         on_hit_target(t, target);
     } else {
-        make_sound(t, "minecraft:entity.zoglin.attack");
+        make_sound(t, names::sound_event::ENTITY_ZOGLIN_ATTACK);
     }
     hurt_and_throw(t, target)
 }

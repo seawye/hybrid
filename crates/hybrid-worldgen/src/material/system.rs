@@ -2,6 +2,7 @@
 //! column, plus the eroded badlands pillars and frozen ocean icebergs.
 
 use hybrid_base::jcast;
+use hybrid_data::names;
 use std::sync::{Arc, Mutex};
 
 use rustc_hash::FxHashMap;
@@ -294,16 +295,16 @@ impl MaterialSystem {
             generator_min_y: settings.min_y,
             generator_height: settings.height,
             preliminary_surface,
-            clay_bands_offset_noise: noise("minecraft:clay_bands_offset"),
+            clay_bands_offset_noise: noise(names::worldgen::noise::CLAY_BANDS_OFFSET),
             clay_bands: generate_bands(&mut noise_random.with_hash_of("minecraft:clay_bands")),
-            surface_noise: noise("minecraft:surface"),
-            surface_secondary_noise: noise("minecraft:surface_secondary"),
-            badlands_pillar_noise: noise("minecraft:badlands_pillar"),
-            badlands_pillar_roof_noise: noise("minecraft:badlands_pillar_roof"),
-            badlands_surface_noise: noise("minecraft:badlands_surface"),
-            iceberg_pillar_noise: noise("minecraft:iceberg_pillar"),
-            iceberg_pillar_roof_noise: noise("minecraft:iceberg_pillar_roof"),
-            iceberg_surface_noise: noise("minecraft:iceberg_surface"),
+            surface_noise: noise(names::worldgen::noise::SURFACE),
+            surface_secondary_noise: noise(names::worldgen::noise::SURFACE_SECONDARY),
+            badlands_pillar_noise: noise(names::worldgen::noise::BADLANDS_PILLAR),
+            badlands_pillar_roof_noise: noise(names::worldgen::noise::BADLANDS_PILLAR_ROOF),
+            badlands_surface_noise: noise(names::worldgen::noise::BADLANDS_SURFACE),
+            iceberg_pillar_noise: noise(names::worldgen::noise::ICEBERG_PILLAR),
+            iceberg_pillar_roof_noise: noise(names::worldgen::noise::ICEBERG_PILLAR_ROOF),
+            iceberg_surface_noise: noise(names::worldgen::noise::ICEBERG_SURFACE),
             noise_random,
             noises: rules.noises.iter().map(|key| noise(&key.id)).collect(),
             gradient_randoms: rules
@@ -314,16 +315,16 @@ impl MaterialSystem {
             ore_vein_fns,
             ore_y_period,
             ore_cells_private,
-            ore_random: random_state.random_factory("minecraft:ore"),
+            ore_random: random_state.random_factory(names::worldgen::feature_type::ORE),
             unfolded: FoldedRules::new(&rules, &rules.biome_folds(None), None),
             no_biome_folds: rules.biome_folds(None),
             rules,
-            eroded_badlands: biomes.id_of("minecraft:eroded_badlands"),
-            frozen_ocean: biomes.id_of("minecraft:frozen_ocean"),
-            deep_frozen_ocean: biomes.id_of("minecraft:deep_frozen_ocean"),
+            eroded_badlands: biomes.id_of(names::worldgen::biome::ERODED_BADLANDS),
+            frozen_ocean: biomes.id_of(names::worldgen::biome::FROZEN_OCEAN),
+            deep_frozen_ocean: biomes.id_of(names::worldgen::biome::DEEP_FROZEN_OCEAN),
             water: hybrid_data::block::ids::WATER,
-            snow_block: default_state("minecraft:snow_block"),
-            packed_ice: default_state("minecraft:packed_ice"),
+            snow_block: default_state(names::block::SNOW_BLOCK),
+            packed_ice: default_state(names::block::PACKED_ICE),
             fold_cache: Mutex::default(),
         })
     }
@@ -926,11 +927,11 @@ impl MaterialSystem {
 
 /// `generateBands(random)`: the 192 terracotta bands of the badlands.
 pub fn generate_bands(random: &mut impl RandomSource) -> [BlockState; CLAY_BAND_COUNT] {
-    let terracotta = default_state("minecraft:terracotta");
+    let terracotta = default_state(names::block::TERRACOTTA);
     let mut bands = [terracotta; CLAY_BAND_COUNT];
     let len = jcast::len(CLAY_BAND_COUNT);
 
-    let orange = default_state("minecraft:orange_terracotta");
+    let orange = default_state(names::block::ORANGE_TERRACOTTA);
     let mut i = 0;
     while i < len {
         i += random.next_int_bounded(5) + 1;
@@ -944,23 +945,23 @@ pub fn generate_bands(random: &mut impl RandomSource) -> [BlockState; CLAY_BAND_
         random,
         &mut bands,
         1,
-        default_state("minecraft:yellow_terracotta"),
+        default_state(names::block::YELLOW_TERRACOTTA),
     );
     make_bands(
         random,
         &mut bands,
         2,
-        default_state("minecraft:brown_terracotta"),
+        default_state(names::block::BROWN_TERRACOTTA),
     );
     make_bands(
         random,
         &mut bands,
         1,
-        default_state("minecraft:red_terracotta"),
+        default_state(names::block::RED_TERRACOTTA),
     );
 
-    let white = default_state("minecraft:white_terracotta");
-    let light_gray = default_state("minecraft:light_gray_terracotta");
+    let white = default_state(names::block::WHITE_TERRACOTTA);
+    let light_gray = default_state(names::block::LIGHT_GRAY_TERRACOTTA);
     let white_band_count = random.next_int_between_inclusive(9, 15);
     let mut count = 0;
     let mut start = 0;

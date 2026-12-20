@@ -188,37 +188,23 @@ impl ContainerView<'_> {
         };
         let guarded = (self.menu.session != 0 || self.menu.shared.is_some())
             && hooks.wants(
-                if input == hybrid_protocol::packets::play::serverbound::ContainerInput::QuickCraft
+                if input
+                    == hybrid_protocol::packets::play::serverbound::ContainerInput::QuickCraft
                 {
                     crate::hooks::EventKind::InventoryDrag
                 } else {
                     crate::hooks::EventKind::InventoryClick
                 },
             );
-        let before = guarded.then(|| {
-            (
-                self.menu.state.carried.clone(),
-                (0..self.menu.slot_count())
-                    .map(|i| slot_item(self.menu, self.inv, self.level, i).clone())
-                    .collect::<Vec<_>>(),
-            )
-        });
         let allowed = super::click_event(self, hooks, info, slot, button, input);
-        if let Some((cursor, items)) = before {
+        // As Paper, the click runs on the slots and cursor as the handlers left them (it reads
+        // them live), not on a copy from before the event; only a menu whose block storage
+        // changed under it is skipped.
+        if guarded {
             if detached::changed(self.menu, self.level) {
                 return false;
             }
-            let version = self.menu.shared_version;
             plugin::pull(self.menu);
-            if version != self.menu.shared_version
-                || cursor != self.menu.state.carried
-                || items
-                    .iter()
-                    .enumerate()
-                    .any(|(i, s)| s != slot_item(self.menu, self.inv, self.level, i))
-            {
-                return false;
-            }
         }
         if !allowed {
             return false;
@@ -661,11 +647,13 @@ pub fn open(
 /// `ServerPlayer.openMenu` without a menu for a spectator: `container.spectatorCantOpen`.
 fn spectator_cant_open(sink: &dyn PacketSink) {
     use hybrid_protocol::text::{Color, NamedColor};
-    sink.send(&hybrid_protocol::packets::play::clientbound::SystemChat {
-        content: Component::translatable("container.spectatorCantOpen", Vec::new())
-            .color(Color::Named(NamedColor::Red)),
-        overlay: true,
-    });
+    sink.send(
+        &hybrid_protocol::packets::play::clientbound::SystemChat {
+            content: Component::translatable("container.spectatorCantOpen", Vec::new())
+                .color(Color::Named(NamedColor::Red)),
+            overlay: true,
+        },
+    );
 }
 
 /// `BaseContainerBlockEntity.sendChestLockedNotifications`: the `container.isLocked` overlay
@@ -676,10 +664,12 @@ fn send_chest_locked(
     title: &Component,
     sink: &dyn PacketSink,
 ) {
-    sink.send(&hybrid_protocol::packets::play::clientbound::SystemChat {
-        content: Component::translatable("container.isLocked", vec![title.clone()]),
-        overlay: true,
-    });
+    sink.send(
+        &hybrid_protocol::packets::play::clientbound::SystemChat {
+            content: Component::translatable("container.isLocked", vec![title.clone()]),
+            overlay: true,
+        },
+    );
     let center = |p: BlockPos| {
         (
             f64::from(p.x) + 0.5,
@@ -793,7 +783,13 @@ fn open_with(
             extra: i64::from(request.block != hybrid_data::block::ids::AIR),
             ..crate::hooks::Event::new(crate::hooks::EventKind::InventoryOpen)
         };
-        hooks.event(crate::hooks::HookWorld::of(level), &mut ev);
+        // The opener's inventory is out of the level while its packets are handled: its
+        // handlers read the main hand (`BlockLockCheckEvent.getKeyItem`) from here.
+        let world = crate::hooks::HookWorld {
+            player: (player != 0).then_some((player, &*inv)),
+            ..crate::hooks::HookWorld::of(level)
+        };
+        hooks.event(world, &mut ev);
         if ev.cancelled {
             return;
         }
@@ -1147,6 +1143,35 @@ pub fn close(
     });
 }
 
+/// Only items returned or dropped on close. A result preview and the contents
+/// of the backing container never belong to the player's recovery record.
+pub fn save_menu_items(inv: &PlayerInventory, out: &mut hybrid_nbt::Compound) {
+    use hybrid_nbt::{List, Tag};
+    let mut list = List::new();
+    let mut add = |stack: &ItemStack| {
+        if !stack.is_empty() {
+            list.0
+                .push(Tag::Compound(crate::inventory::stack_to_nbt(stack)));
+        }
+    };
+    add(inv.carried());
+    inv.craft.iter().for_each(&mut add);
+    if let Some(menu) = inv.container.as_ref() {
+        let inputs = match menu.kind {
+            MenuKind::Crafting => menu.local.get(1..),
+            MenuKind::Enchantment | MenuKind::Merchant => menu.local.get(..2),
+            MenuKind::Beacon => Some(menu.local.as_slice()),
+            kind => super::workstation::result_slot(kind).and_then(|n| menu.local.get(..n)),
+        };
+        if let Some(inputs) = inputs {
+            inputs.iter().for_each(add);
+        }
+    }
+    if !list.0.is_empty() {
+        out.insert("hybrid:menu_items", list);
+    }
+}
+
 /// An event of `kind` about an open menu: `entity` the player, `key` the menu type, `value`
 /// the container id, `flags` [`crate::hooks::codes::menu_flag::PLUGIN`] for plugin menus.
 pub fn menu_event(menu: &ContainerMenu, kind: crate::hooks::EventKind) -> crate::hooks::Event {
@@ -1242,7 +1267,8 @@ pub fn menu_still_valid(
         return true;
     }
     let in_range = |pos| !menu.reachable || in_range(pos);
-    let in_entity_range = |bounds: &hybrid_base::Aabb| !menu.reachable || in_entity_range(bounds);
+    let in_entity_range =
+        |bounds: &hybrid_base::Aabb| !menu.reachable || in_entity_range(bounds);
     // `getBlockEntity(pos) == this`: still the block entity it was opened on.
     let same = |pos: BlockPos, half: usize| {
         let id = level.block_entity_identity(pos);

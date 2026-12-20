@@ -180,9 +180,11 @@ fn archive_path(logs: &Path, date: &str) -> PathBuf {
         .unwrap_or_else(|| logs.join(format!("{date}.log.gz")))
 }
 
-/// `yyyy-MM-dd` of `time` in UTC.
+/// `yyyy-MM-dd` of `time` in the local time zone.
 fn date(time: SystemTime) -> String {
-    let secs = time.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let secs = hybrid_base::date::local_secs(
+        time.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
+    );
     let (y, m, d) = civil(secs / 86_400);
     format!("{y:04}-{m:02}-{d:02}")
 }

@@ -3,12 +3,12 @@ use crate::state::MobData;
 use crate::state::mob::common::CommonGoal;
 use crate::state::mob::goals;
 use crate::state::mob::goals::TargetState;
+use skeletons::SkeletonState;
 use hybrid_base::{BlockPos, Vec3};
 use hybrid_world::entity::EntityId;
-use skeletons::SkeletonState;
 
 /// The kind state of the family's mobs (in [`super::Ext::Undead`]).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, hybrid_macros::CutTracked)]
 pub enum State {
     #[default]
     None,
@@ -113,7 +113,7 @@ pub enum Goal {
 }
 pub(crate) mod arthropods {
     /// The state of a silverfish or endermite.
-    #[derive(Clone, Debug, Default)]
+    #[derive(Clone, Debug, Default, hybrid_macros::CutTracked)]
     pub struct ArthropodState {
         /// `SilverfishWakeUpFriendsGoal.lookForFriends`.
         pub look_for_friends: i32,
@@ -126,7 +126,7 @@ pub(crate) mod cubes {
     use crate::item::ItemStack;
 
     /// The state of a cube mob.
-    #[derive(Clone, Debug)]
+    #[derive(Clone, Debug, hybrid_macros::CutTracked)]
     pub struct CubeState {
         /// `ID_SIZE` (1–127).
         pub size: i32,
@@ -158,7 +158,7 @@ pub(crate) mod cubes {
     /// The effects of the archetypes of a sulfur cube's swallowed block (`floatsInLiquids`,
     /// `explosionData`, `contactDamages`, `knockbackModifier`, `soundSettings` and the
     /// bounciness attribute).
-    #[derive(Clone, Debug, PartialEq)]
+    #[derive(Clone, Debug, PartialEq, hybrid_macros::CutTracked)]
     pub struct Traits {
         pub floats: bool,
         /// Power, causes fire, fuse.
@@ -186,7 +186,7 @@ pub(crate) mod phantom {
     }
 
     /// The state of a phantom.
-    #[derive(Clone, Debug)]
+    #[derive(Clone, Debug, hybrid_macros::CutTracked)]
     pub struct PhantomState {
         /// `ID_SIZE` (0–64).
         pub size: i32,
@@ -200,7 +200,7 @@ pub(crate) mod phantom {
 
 pub(crate) mod skeletons {
     /// The state of a skeleton.
-    #[derive(Clone, Debug, Default)]
+    #[derive(Clone, Debug, Default, hybrid_macros::CutTracked)]
     pub struct SkeletonState {
         /// The powder snow conversion of the classic skeleton (`FreezingTime`,
         /// `StrayConversionTime`, `DATA_STRAY_CONVERSION_ID`).
@@ -208,7 +208,7 @@ pub(crate) mod skeletons {
         pub conversion_time: i32,
         pub converting: bool,
         /// `Bogged.isSheared`.
-        pub sheared: bool,
+        pub sheared: crate::state::cut::Tracked<bool>,
         /// `reassessWeaponGoal` is due (after loading or picking up a weapon).
         pub reassess: bool,
     }
@@ -219,7 +219,7 @@ pub(crate) mod zombies {
     use hybrid_base::BlockPos;
 
     /// The state of a zombie (any `Zombie` subclass, the classic one included).
-    #[derive(Clone, Debug, Default)]
+    #[derive(Clone, Debug, Default, hybrid_macros::CutTracked)]
     pub struct ZombieState {
         /// `SPAWN_REINFORCEMENTS_CHANCE` with its modifiers.
         pub reinforcement: f64,
@@ -251,7 +251,7 @@ pub(crate) mod zombies {
         pub villager_xp: i32,
         /// `ZombieVillager.gossips` and `tradeOffers` of the villager it was.
         pub gossips: Option<crate::state::mob::fam::village::gossip::Gossips>,
-        pub offers: Option<hybrid_gamedata::trading::MerchantOffers>,
+        pub offers: crate::state::cut::Tracked<Option<hybrid_gamedata::trading::MerchantOffers>>,
         /// `ZombifiedPiglin`: the first anger sound, the alert interval and whether the
         /// attacking speed bonus is on.
         pub first_anger_sound_in: i32,
@@ -270,7 +270,7 @@ pub(crate) mod zombies {
     }
 
     /// The state of `MoveThroughVillageGoal`.
-    #[derive(Clone, Debug, Default)]
+    #[derive(Clone, Debug, Default, hybrid_macros::CutTracked)]
     pub struct VillageWalk {
         pub visited: Vec<BlockPos>,
         pub path: Option<crate::state::mob::path::Path>,

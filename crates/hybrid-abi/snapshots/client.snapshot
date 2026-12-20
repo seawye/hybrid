@@ -1,4 +1,4 @@
-abi 1.1
+abi 1.2
 const animation::SWING_MAIN_HAND: u32 = 0
 const animation::SWING_OFF_HAND: u32 = 1
 const animation::WAKE_UP: u32 = 2
@@ -43,6 +43,7 @@ const client_limits::MAX_HANDLES: u32 = 4096
 const client_limits::MAX_COOKIE: u32 = 5120
 const client_limits::MAX_LINKS: u32 = 64
 const client_limits::MAX_NAMES: u32 = 4096
+const client_limits::MAX_ENTITY_VIEWS: u32 = 1024
 struct BarSpec size=48 align=8
   size: u32 @0
   name: Text @8
@@ -146,7 +147,7 @@ struct ServerLink size=48 align=8
   kind: u32 @0
   label: Text @8
   url: Str @32
-struct Client size=352 align=8
+struct Client size=360 align=8
   bar_create(plugin:PluginId,spec:In<BarSpec>)->u64 [global] @8
   bar_set(plugin:PluginId,bar:u64,spec:In<BarSpec>) [global] @16
   bar_show(plugin:PluginId,bar:u64,viewers:Items<Uuid>,shown:Bool) [global] @24
@@ -190,3 +191,4 @@ struct Client size=352 align=8
   server_links(plugin:PluginId,player:Uuid,links:Items<ServerLink>) [global] @328
   chat_completions(plugin:PluginId,player:Uuid,action:u32,entries:Items<Str>) [global] @336
   request_cookie(plugin:PluginId,player:Uuid,key:Str) [global] @344
+  entity_view(plugin:PluginId,viewer:Uuid,entity:i32,nbt:Bytes) [global] @352

@@ -7,6 +7,7 @@
 )]
 
 use crate::actions::{Game, RidingActions};
+use hybrid_data::names;
 
 use hybrid_base::random::RandomSource;
 use hybrid_base::{Aabb, BlockPos, Direction, Vec3};
@@ -123,7 +124,11 @@ fn next_deflated(b: &Aabb) -> Aabb {
     )
 }
 
-fn shape_boxes(state: hybrid_data::block::BlockState, pos: BlockPos, collision: bool) -> Vec<Aabb> {
+fn shape_boxes(
+    state: hybrid_data::block::BlockState,
+    pos: BlockPos,
+    collision: bool,
+) -> Vec<Aabb> {
     let shape = if collision {
         state.collision_shape()
     } else {
@@ -357,7 +362,7 @@ pub fn use_on(
             entity_pos.x,
             entity_pos.y,
             entity_pos.z,
-            super::hanging::sound_id("minecraft:entity.cushion.break"),
+            super::hanging::sound_id(names::sound_event::ENTITY_CUSHION_BREAK),
             crate::output::SOUND_NEUTRAL,
             1.0,
             1.0,
@@ -374,7 +379,7 @@ pub fn use_on(
         entity_pos.x,
         entity_pos.y,
         entity_pos.z,
-        super::hanging::sound_id("minecraft:entity.cushion.place"),
+        super::hanging::sound_id(names::sound_event::ENTITY_CUSHION_PLACE),
         crate::output::SOUND_BLOCKS,
         0.75,
         0.8,
@@ -413,7 +418,14 @@ pub fn interact(
         return Interaction::Pass;
     }
     if Game::start_riding(ents, env, player, id, false) {
-        super::play_sound(ents, env, id, "minecraft:entity.cushion.sit", 1.0, 1.0);
+        super::play_sound(
+            ents,
+            env,
+            id,
+            names::sound_event::ENTITY_CUSHION_SIT,
+            1.0,
+            1.0,
+        );
         return Interaction::Success;
     }
     Interaction::Consume
@@ -422,7 +434,14 @@ pub fn interact(
 /// `removePassenger` of a cushion that stays: the get-up sound.
 pub fn passenger_left(ents: &Entities, env: &mut Env<'_>, id: EntityId) {
     if ents.store.get(id).is_some_and(|e| e.kind() == ids::CUSHION) {
-        super::play_sound(ents, env, id, "minecraft:entity.cushion.get_up", 1.0, 1.0);
+        super::play_sound(
+            ents,
+            env,
+            id,
+            names::sound_event::ENTITY_CUSHION_GET_UP,
+            1.0,
+            1.0,
+        );
     }
 }
 
@@ -492,7 +511,14 @@ pub fn drop_item(ents: &Entities, env: &mut Env<'_>, id: EntityId, caused_by: Op
         return;
     };
     let color = c.color;
-    super::play_sound(ents, env, id, "minecraft:entity.cushion.break", 1.0, 1.0);
+    super::play_sound(
+        ents,
+        env,
+        id,
+        names::sound_event::ENTITY_CUSHION_BREAK,
+        1.0,
+        1.0,
+    );
     if let Some(e) = ents.store.get(id) {
         let pos = e.pos();
         let dims = e.dims();
@@ -502,7 +528,7 @@ pub fn drop_item(ents: &Entities, env: &mut Env<'_>, id: EntityId, caused_by: Op
         ))
         .map_or(0, |b| i32::from(b.default_state().0));
         let kind = hybrid_data::registry::PARTICLE_TYPE
-            .id("minecraft:block")
+            .id(names::registry::BLOCK)
             .map_or(0, i32::from);
         let mut options = Vec::new();
         hybrid_protocol::codec::write_varint(&mut options, wool);

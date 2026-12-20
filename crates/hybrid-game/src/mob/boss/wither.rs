@@ -13,6 +13,7 @@
 )]
 
 use crate::actions::{ArmorStand, Game};
+use hybrid_data::names;
 
 use std::sync::OnceLock;
 
@@ -84,23 +85,23 @@ pub fn is_wither_friend(
     static IDS: OnceLock<Vec<u16>> = OnceLock::new();
     // Without data packs: Vanilla's tag.
     const FRIENDS: [&str; 17] = [
-        "minecraft:skeleton",
-        "minecraft:stray",
-        "minecraft:wither_skeleton",
-        "minecraft:skeleton_horse",
-        "minecraft:bogged",
-        "minecraft:parched",
-        "minecraft:zombie_horse",
-        "minecraft:camel_husk",
-        "minecraft:zombie",
-        "minecraft:zombie_villager",
-        "minecraft:zombified_piglin",
-        "minecraft:zoglin",
-        "minecraft:drowned",
-        "minecraft:husk",
-        "minecraft:zombie_nautilus",
-        "minecraft:wither",
-        "minecraft:phantom",
+        names::entity_type::SKELETON,
+        names::entity_type::STRAY,
+        names::entity_type::WITHER_SKELETON,
+        names::entity_type::SKELETON_HORSE,
+        names::entity_type::BOGGED,
+        names::entity_type::PARCHED,
+        names::entity_type::ZOMBIE_HORSE,
+        names::entity_type::CAMEL_HUSK,
+        names::entity_type::ZOMBIE,
+        names::entity_type::ZOMBIE_VILLAGER,
+        names::entity_type::ZOMBIFIED_PIGLIN,
+        names::entity_type::ZOGLIN,
+        names::entity_type::DROWNED,
+        names::entity_type::HUSK,
+        names::entity_type::ZOMBIE_NAUTILUS,
+        names::entity_type::WITHER,
+        names::entity_type::PHANTOM,
     ];
     if let Some(b) = crate::tags::entity_known(
         game_data,
@@ -1194,7 +1195,7 @@ pub fn on_death(
     let Some(pos) = ents.store.get(target).map(|e| e.pos()) else {
         return;
     };
-    let Some(item) = hybrid_data::registry::ITEM.id("minecraft:nether_star") else {
+    let Some(item) = hybrid_data::registry::ITEM.id(names::item::NETHER_STAR) else {
         return;
     };
     // `spawnAtLocation`: `new ItemEntity(level, x, y, z, stack)` draws from its own random.

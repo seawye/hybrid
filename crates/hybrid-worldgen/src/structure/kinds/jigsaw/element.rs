@@ -4,15 +4,16 @@
 
 use hybrid_base::jcast;
 use hybrid_data::block::property::ORIENTATION;
+use hybrid_data::names;
 use std::cmp::Reverse;
 use std::sync::Arc;
 
+use serde_json::Value;
 use hybrid_base::math::get_seed;
 use hybrid_base::random::{LegacyRandom, RandomSource};
 use hybrid_base::{BlockPos, Direction};
 use hybrid_data::block::{BlockState, ids};
 use hybrid_nbt::{Compound, List, Tag};
-use serde_json::Value;
 
 use super::pools::{PoolId, PoolsBuilder, Symbol};
 use crate::Error;
@@ -116,22 +117,14 @@ impl PoolElement {
             Ok(projection_override.unwrap_or(own))
         };
         Ok(match kind.as_ref() {
-            "minecraft:empty_pool_element" => Self::Empty,
-            "minecraft:single_pool_element" => Self::Single(SinglePoolElement::parse(
-                json,
-                false,
-                projection()?,
-                parser,
-                pools,
-            )?),
-            "minecraft:legacy_single_pool_element" => Self::Single(SinglePoolElement::parse(
-                json,
-                true,
-                projection()?,
-                parser,
-                pools,
-            )?),
-            "minecraft:feature_pool_element" => {
+            names::worldgen::structure_pool_element::EMPTY_POOL_ELEMENT => Self::Empty,
+            names::worldgen::structure_pool_element::SINGLE_POOL_ELEMENT => Self::Single(
+                SinglePoolElement::parse(json, false, projection()?, parser, pools)?,
+            ),
+            names::worldgen::structure_pool_element::LEGACY_SINGLE_POOL_ELEMENT => Self::Single(
+                SinglePoolElement::parse(json, true, projection()?, parser, pools)?,
+            ),
+            names::worldgen::structure_pool_element::FEATURE_POOL_ELEMENT => {
                 let feature = field(json, "feature")?;
                 let registry = &parser.features().env.registry;
                 // A registry id or an inline placed feature (#501), saved as given.
@@ -166,7 +159,7 @@ impl PoolElement {
                     },
                 })
             }
-            "minecraft:list_pool_element" => {
+            names::worldgen::structure_pool_element::LIST_POOL_ELEMENT => {
                 let projection = projection()?;
                 let elements = field(json, "elements")?
                     .as_array()
@@ -193,11 +186,13 @@ impl PoolElement {
     /// `getType()` as its registry id.
     pub fn element_type(&self) -> &'static str {
         match self {
-            Self::Single(single) if single.legacy => "minecraft:legacy_single_pool_element",
-            Self::Single(_) => "minecraft:single_pool_element",
-            Self::List(_) => "minecraft:list_pool_element",
-            Self::Feature(_) => "minecraft:feature_pool_element",
-            Self::Empty => "minecraft:empty_pool_element",
+            Self::Single(single) if single.legacy => {
+                names::worldgen::structure_pool_element::LEGACY_SINGLE_POOL_ELEMENT
+            }
+            Self::Single(_) => names::worldgen::structure_pool_element::SINGLE_POOL_ELEMENT,
+            Self::List(_) => names::worldgen::structure_pool_element::LIST_POOL_ELEMENT,
+            Self::Feature(_) => names::worldgen::structure_pool_element::FEATURE_POOL_ELEMENT,
+            Self::Empty => names::worldgen::structure_pool_element::EMPTY_POOL_ELEMENT,
         }
     }
 
@@ -350,7 +345,7 @@ impl PoolElement {
 }
 
 /// `JigsawBlockEntity.EMPTY_ID` (and `Pools.EMPTY`).
-pub const EMPTY_ID: &str = "minecraft:empty";
+pub const EMPTY_ID: &str = names::fluid::EMPTY;
 
 /// `SinglePoolElement` (`legacy`: `LegacySinglePoolElement`).
 #[derive(Debug)]

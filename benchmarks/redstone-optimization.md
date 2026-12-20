@@ -90,9 +90,11 @@ run these updates in the same order and can only make each one cheaper.
 ## `alternate-current`
 
 `performance.redstone.implementation = "alternate-current"` already existed; the `paper` profile (now `balanced`)
-set it when these runs were made. Since this branch only the `performance` profile does. Final
-wire powers match Vanilla, **the order of neighbour and shape updates does not**; some piston
-and observer builds can behave differently.
+set it when these runs were made, later only the `performance` profile did. Final wire powers
+match Vanilla, **the order of neighbour and shape updates does not**; some piston and observer
+builds can behave differently. Since 2026-12-18 no profile sets it: in the generated redstone
+parity scenarios (`cargo xtask parity fuzz --generate redstone`) it changed the end state of 2x2
+piston doors, a comparator circuit and the update-order races, so it is opt-in only.
 
 | Server scenario, branch | mean | p50 | p95 | p99 | max |
 |---|---:|---:|---:|---:|---:|

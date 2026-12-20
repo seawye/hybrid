@@ -21,6 +21,9 @@ pub struct Container {
     /// A plugin keeps the lid open (Paper's `openersCounter.opened`; not saved): it counts
     /// as one more viewer.
     pub plugin_open: bool,
+    /// A plugin's `Inventory.setMaxStackSize` (Paper's `maxStack`; not saved): the most
+    /// items of one slot instead of 99.
+    pub max_stack: Option<u32>,
 }
 
 /// `ShulkerBoxBlockEntity.AnimationStatus`.

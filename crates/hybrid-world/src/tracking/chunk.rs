@@ -16,17 +16,18 @@ mod visible;
 
 use std::sync::{Mutex, PoisonError};
 
+use rustc_hash::FxHashMap;
 use hybrid_base::java_int_map::JavaIntMap;
 use hybrid_base::math::pack_degrees;
 use hybrid_base::slot_map::SlotKey;
 use hybrid_base::{ChunkPos, SectionPos, Vec3};
 use hybrid_data::entity::EntityTypeId;
-use rustc_hash::FxHashMap;
 
 use super::{
     EntityTracker, EntityTrackerProvider, EntityUpdate, TrackerInput, TrackerOutput,
     TrackerSettings, Viewer, ViewerSpan,
 };
+use crate::entity::push_grown;
 use crate::entity::{CoreColumns, EntityFlags, EntityId, EntityStore, LevelChange, NetworkId};
 use crowd::Crowd;
 use square::{cell_of, for_square, in_square, move_square, remove_from, remove_unordered};
@@ -1326,7 +1327,7 @@ impl Pairing<'_, '_> {
             if visible {
                 state.viewing.insert(i);
                 entry.seen_slots.insert(slot);
-                entry.seen_by.push(state.entity);
+                push_grown(&mut entry.seen_by, state.entity);
                 self.added.push(state.entity);
             } else {
                 state.viewing.remove(i);
@@ -1388,10 +1389,10 @@ impl Target {
     }
 }
 
-/// Lazily stored viewer lists of one entity for one tick.
+/// Lazily stored viewer lists of one entity for one tick; the entity's own viewers are shared
+/// with the tracker ([`TrackerOutput::seen_by_span`]).
 #[derive(Default)]
 struct Spans {
-    seen: Option<ViewerSpan>,
     moves: Option<ViewerSpan>,
     with_self: Option<ViewerSpan>,
 }
@@ -1405,18 +1406,11 @@ impl Spans {
         movers: Option<&[EntityId]>,
     ) -> ViewerSpan {
         match movers {
-            None => self.seen(out, seen_by),
+            None => TrackerOutput::seen_by_span(seen_by),
             Some(movers) => *self
                 .moves
                 .get_or_insert_with(|| out.push_viewer_list(movers, None)),
         }
-    }
-
-    /// `broadcast`: the viewers.
-    fn seen(&mut self, out: &mut TrackerOutput, seen_by: &[EntityId]) -> ViewerSpan {
-        *self
-            .seen
-            .get_or_insert_with(|| out.push_viewer_list(seen_by, None))
     }
 
     /// `broadcastAndSend`: the viewers and, for players, the entity itself.
@@ -1428,7 +1422,7 @@ impl Spans {
         is_viewer: bool,
     ) -> ViewerSpan {
         if !is_viewer {
-            return self.seen(out, seen_by);
+            return TrackerOutput::seen_by_span(seen_by);
         }
         *self
             .with_self

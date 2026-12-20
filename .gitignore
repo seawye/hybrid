@@ -1,4 +1,5 @@
 /target
+/.plugin-sources
 **/*.rs.bk
 /run
 # Vanilla data extracted from Mojang's server jars is never committed (#213): only the pins.

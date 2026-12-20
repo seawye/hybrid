@@ -4,7 +4,6 @@ use super::WorldPlayers;
 use super::arrival::{load_motion, load_post_effects, load_tags};
 use hybrid_base::Vec3;
 use hybrid_game::entities::PERSISTENT_DATA;
-use hybrid_game::item::ItemStack;
 use hybrid_game::level::Level;
 use hybrid_nbt::Tag;
 use hybrid_world::entity::{EntityFlags, EntityId, Rotation};
@@ -28,7 +27,7 @@ impl WorldPlayers {
         let Some(uuid) = entities.store.get(id).map(|e| e.uuid()) else {
             return Ok(None);
         };
-        let Some(saved) = self.store.load(uuid)? else {
+        let Some(saved) = self.store.load_for_reload(uuid)? else {
             return Ok(None);
         };
         let data = &saved.other;
@@ -36,9 +35,10 @@ impl WorldPlayers {
             return Ok(None);
         };
         player.survival.reload(data);
+        // The equipment compares with what it was before, as `detectEquipmentUpdates` does after
+        // Vanilla's load: only a slot whose stack differs fires EntityEquipmentChangedEvent and
+        // goes to the viewers. The modifiers follow through `equipment_dirty`.
         player.inventory.reload(data);
-        // The equipment is looked at again as after a join: viewers and modifiers follow.
-        player.last_equipment = std::array::from_fn(|_| ItemStack::EMPTY);
         player.post_effects = load_post_effects(data);
         if let (Some(Tag::Compound(book)), Some(game)) =
             (data.get("recipeBook"), level_data.as_deref())

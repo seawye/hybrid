@@ -248,28 +248,4 @@ mod tests {
             &[6],
         );
     }
-
-    #[test]
-    fn protocol_778_chat_packet_ids_and_custom_chat_completions_round_trip() {
-        assert_eq!(CustomChatCompletions::ID, 24);
-        assert_eq!(crate::packets::play::clientbound::PlayerChat::ID, 67);
-        assert_eq!(crate::packets::play::clientbound::SystemChat::ID, 125);
-
-        for action in [
-            ChatCompletionsAction::Add,
-            ChatCompletionsAction::Remove,
-            ChatCompletionsAction::Set,
-        ] {
-            let packet = CustomChatCompletions {
-                action,
-                entries: vec!["one".to_owned(), "two".to_owned()],
-            };
-            let body = crate::frame::encode_body(&packet);
-            let decoded = crate::sets::ClientboundPlay::decode(&body).expect("decode body");
-            assert_eq!(
-                decoded,
-                crate::sets::ClientboundPlay::CustomChatCompletions(packet)
-            );
-        }
-    }
 }

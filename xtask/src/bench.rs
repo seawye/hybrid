@@ -184,6 +184,19 @@ const SCENARIOS: &[Scenario] = &[
         },
     },
     Scenario {
+        name: "cramming",
+        title: "Entity cramming: 1 000 pigs in a 1 × 2 pit",
+        what: "1 000 pigs summoned into a closed 1 × 2 stone pit three blocks high, the \
+               max_entity_cramming game rule 0 so none die (every pig pushes and is pushed by \
+               all the others in its box each tick, collisions, tracking for one player).",
+        servers: WORLD_SERVERS,
+        headline: ("mean MSPT", "ms", Better::Lower),
+        kind: Kind::Built {
+            setup: cramming,
+            cycle: None,
+        },
+    },
+    Scenario {
         name: "villagers",
         title: "Village: 400 villagers with beds and job sites",
         what: "400 villagers on a walled 96 × 96 platform, each with a bed and a job site \
@@ -966,7 +979,7 @@ fn pregen(ctx: &mut Ctx, target: Target) -> Result<Value> {
                 threads = ctx.limits["cpus"].as_u64().unwrap_or(4).to_string();
                 bench_cmd(&ctx.host, &["chunky", "on", &threads])?;
                 let run = (|| -> Result<(f64, f64)> {
-                    let started = bench_json(&ctx.host, &["start", "paper"])?;
+                    let started = measure::start(ctx, target, None)?;
                     if let Some(v) = started["version"].as_str() {
                         ctx.versions.insert("paper".into(), v.to_owned());
                     }
@@ -1038,7 +1051,7 @@ fn pregen_forceload(ctx: &mut Ctx, target: Target, radius: u32, reps: usize) -> 
         let profile = ctx.profile.clone();
         reset(ctx, name, &profile)?;
         let run = (|| -> Result<(f64, f64)> {
-            let started = bench_json(&ctx.host, &["start", name])?;
+            let started = measure::start(ctx, target, None)?;
             if let Some(v) = started["version"].as_str() {
                 ctx.versions.insert(name.into(), v.to_owned());
             }
@@ -1162,7 +1175,16 @@ fn headline(scenario: &Scenario, r: &Value) -> Value {
     }
 }
 
+fn java_heap(profile: &str) -> &'static str {
+    if profile == "1c1g" {
+        "-Xms256M -Xmx640M"
+    } else {
+        "-Xms1G -Xmx6G"
+    }
+}
+
 fn environment(ctx: &Ctx) -> Value {
+    let heap = java_heap(&ctx.profile);
     let hw = &ctx.hardware;
     let host = if hw.is_object() {
         format!(
@@ -1182,7 +1204,7 @@ fn environment(ctx: &Ctx) -> Value {
          Ryzen 9 5950X, 10 GiB RAM, no fixed limits)"
             .to_owned()
     };
-    json!({
+    let mut env = json!({
         "host": host,
         "limits": "every server (and the proxy's backend) runs in a cgroup pinned to the first 4 CPUs of the test server with a CPU quota of 400 % and 8 GiB memory, no swap (profile 4c8g; the weak scenario: 1 CPU, 1 GiB), so numbers stay comparable when the test server gets more cores or RAM",
         "load": "host load per CPU during each server's run (mean of the 1-minute load averages at its start and end and the 5-minute one at its end); above 1 the run is marked unreliable (⚠) and not used as the base of comparisons",
@@ -1205,15 +1227,22 @@ fn environment(ctx: &Ctx) -> Value {
         "servers": {
             "hybrid": format!("Hybrid dev {}, release-fast build, rule profile vanilla (game behaviour like Vanilla)", ctx.versions.get("hybrid").map_or("", String::as_str)),
             "hybrid-paper": "the same Hybrid build with the rule profile balanced (faster than Vanilla without changes players notice: activation range, spawning and the like)",
-            "paper": format!("{}, default configuration (Paper's own optimisations on), Java 25, -Xms1G -Xmx6G", paper_build(ctx)),
-            "vanilla": format!("Mojang's server.jar {}, Java 25, -Xms1G -Xmx6G", ctx.jars.get("vanilla").and_then(|j| j["version"].as_str()).or_else(|| ctx.versions.get("vanilla").map(String::as_str)).unwrap_or("(version not recorded)")),
+            "paper": format!("{}, default configuration (Paper's own optimisations on), Java 25, {heap}", paper_build(ctx)),
+            "vanilla": format!("Mojang's server.jar {}, Java 25, {heap}", ctx.jars.get("vanilla").and_then(|j| j["version"].as_str()).or_else(|| ctx.versions.get("vanilla").map(String::as_str)).unwrap_or("(version not recorded)")),
             "velocity": "Velocity 4.4.1 build 1, Java 25, -Xms512M -Xmx2G, modern forwarding",
             "hybrid-proxy": "hybrid-proxy from the same commit, modern forwarding",
         },
         "reference_jars": ctx.jars,
         "mspt": "Hybrid: every tick (tick log). Paper and Vanilla: `/tick query` every 5 s (P50/P95/P99/mean of the last 100 ticks), averaged over the window; max is the highest P99 window.",
         "noise": NOISE,
-    })
+    });
+    if ctx.profile == "1c1g" {
+        env["series"] = json!("1c1g-java-640m");
+        env["limits"] = json!(
+            "1c1g, Java heap series starting at 256 MiB and capped at 640 MiB: one CPU, 100 % quota, 1 GiB total memory per server, no swap"
+        );
+    }
+    env
 }
 
 /// Paper's exact build as measured: version, build number, release channel and jar.

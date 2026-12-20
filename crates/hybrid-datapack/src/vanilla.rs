@@ -13,48 +13,47 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
-use hybrid_data::version::{SERVER_INNER_JAR_SHA256, SERVER_JAR_SHA1, SERVER_JAR_URL, VERSION_ID};
 use sha1::{Digest, Sha1};
+use hybrid_data::version::{
+    SERVER_INNER_JAR_SHA256, SERVER_JAR_SHA1, SERVER_JAR_URL, VERSION_ID,
+};
 
-use crate::{Error, io_err};
+use crate::{COMPLETE, Error, begin_extraction, io_err};
 
 mod partial;
 mod sink;
 
 use sink::Sink;
 
-/// Marks a completely extracted pack.
-const COMPLETE: &str = ".complete";
 /// The fewest threads that extract the pack, also on one core: they mostly wait for the file
 /// system.
 const EXTRACT_THREADS: usize = 4;
 /// Vanilla's English translations inside the pack directory (`Language.loadDefault`).
 pub const LANGUAGE_FILE: &str = "assets/minecraft/lang/en_us.json";
+/// Vanilla's removed and renamed translation keys, applied to [`LANGUAGE_FILE`]
+/// (`DeprecatedTranslationsInfo.loadFromDefaultResource`).
+pub const DEPRECATED_LANGUAGE_FILE: &str = "assets/minecraft/lang/deprecated.json";
 
 /// Returns the directory of the extracted Vanilla data pack (it contains `data/minecraft/`),
 /// extracting it first if needed.
 ///
 /// `local_jar` is used instead of a download when given; it must be the pinned jar too.
 ///
-/// Safe to call from several processes and threads at once (e.g. tests run in parallel): each
-/// call works in its own temporary files, and the first complete pack to be renamed into place
-/// wins.
+/// Parallel callers share one extraction per jar and cache directory.
 pub fn ensure_vanilla_pack(cache_dir: &Path, local_jar: Option<&Path>) -> Result<PathBuf, Error> {
     static CALLS: AtomicU64 = AtomicU64::new(0);
     let root = cache_dir.join("vanilla");
     let pack = root.join(SERVER_JAR_SHA1);
-    if pack.join(COMPLETE).exists() {
+    let Some(_lock) = begin_extraction(&root, SERVER_JAR_SHA1, &pack)? else {
         crate::files::mount_pack(&pack, false);
         return Ok(pack);
-    }
+    };
     // Unique per process and call, so parallel callers never share a temporary file.
     let unique = format!(
         "{}-{}",
         hybrid_platform::process::id(),
         CALLS.fetch_add(1, Ordering::Relaxed)
     );
-    hybrid_platform::fs::create_dir_all(&root).map_err(io_err(&root))?;
-
     let tmp = root.join(format!("{SERVER_JAR_SHA1}.{unique}.tmp"));
     let started = hybrid_platform::time::now();
     log::info!(
@@ -104,7 +103,7 @@ fn inner_jar_name() -> String {
 
 /// Whether the pack takes the entry `name` of the inner server jar.
 fn wanted(name: &str) -> bool {
-    name.starts_with("data/") || name == LANGUAGE_FILE
+    name.starts_with("data/") || name == LANGUAGE_FILE || name == DEPRECATED_LANGUAGE_FILE
 }
 
 /// Threads that write the pack's files.
@@ -234,13 +233,32 @@ fn check_jar(jar: &Path, downloaded: bool) -> Result<(), Error> {
     Ok(())
 }
 
-/// Returns Vanilla's `en_us.json` of the extracted pack at `pack`, extracting it from the
-/// server jar first if a pack of an older Hybrid lacks it (`local_jar` or a download).
-pub fn ensure_language(pack: &Path, local_jar: Option<&Path>) -> Result<PathBuf, Error> {
-    let file = pack.join(LANGUAGE_FILE);
-    if file.exists() {
-        return Ok(file);
+/// Returns Vanilla's `en_us.json` and `deprecated.json` of the extracted pack at `pack`,
+/// extracting them from the server jar first if a pack of an older Hybrid lacks them
+/// (`local_jar` or a download).
+pub fn ensure_language(pack: &Path, local_jar: Option<&Path>) -> Result<(PathBuf, PathBuf), Error> {
+    let files = [LANGUAGE_FILE, DEPRECATED_LANGUAGE_FILE].map(|name| (name, pack.join(name)));
+    let paths = || (files[0].1.clone(), files[1].1.clone());
+    if files.iter().all(|(_, file)| file.exists()) {
+        return Ok(paths());
     }
+    match extract_language(pack, local_jar, &files) {
+        Ok(()) => Ok(paths()),
+        // A pack of an older Hybrid keeps its `en_us.json` without the renames.
+        Err(e) if files[0].1.exists() => {
+            log::warn!("Vanilla's deprecated translation keys unavailable: {e}");
+            Ok(paths())
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Extracts the missing `files` of [`ensure_language`] from the server jar.
+fn extract_language(
+    pack: &Path,
+    local_jar: Option<&Path>,
+    files: &[(&str, PathBuf)],
+) -> Result<(), Error> {
     let root = pack.parent().unwrap_or(pack);
     let kept = kept_jar(root);
     let (jar, downloaded) = match local_jar {
@@ -266,17 +284,25 @@ pub fn ensure_language(pack: &Path, local_jar: Option<&Path>) -> Result<PathBuf,
         let _ = hybrid_platform::fs::remove_file(&jar);
     }
     copied?;
+    let extracted = files
+        .iter()
+        .filter(|(_, file)| !file.exists())
+        .try_for_each(|(name, file)| extract_into(&inner, name, file));
+    let _ = hybrid_platform::fs::remove_file(&inner);
+    extracted?;
+    // The pack's bundle lacks the new files; the next start builds it again.
+    crate::files::unmount_pack(pack);
+    Ok(())
+}
+
+/// Copies the entry `name` of `jar` to `file` through a temporary file.
+fn extract_into(jar: &Path, name: &str, file: &Path) -> Result<(), Error> {
     let tmp = file.with_extension(format!("{}.tmp", hybrid_platform::process::id()));
     if let Some(parent) = file.parent() {
         hybrid_platform::fs::create_dir_all(parent).map_err(io_err(parent))?;
     }
-    let extracted = copy_entry(&inner, LANGUAGE_FILE, &tmp);
-    let _ = hybrid_platform::fs::remove_file(&inner);
-    extracted?;
-    hybrid_platform::fs::rename(&tmp, &file).map_err(io_err(&file))?;
-    // The pack's bundle lacks the new file; the next start builds it again.
-    crate::files::unmount_pack(pack);
-    Ok(file)
+    copy_entry(jar, name, &tmp)?;
+    hybrid_platform::fs::rename(&tmp, file).map_err(io_err(file))
 }
 
 pub(crate) fn open_zip(jar: &Path) -> Result<zip::ZipArchive<File>, Error> {
@@ -385,10 +411,11 @@ fn sha1_hex(path: &Path) -> Result<String, Error> {
 #[cfg(feature = "fetch")]
 fn download(url: &str, to: &Path) -> Result<(), Error> {
     let part = to.with_extension("part");
-    let response = hybrid_platform::http::Client::new(&hybrid_platform::http::Config::default())
-        .get(url)
-        .call()
-        .map_err(|e| Error::Download(format!("{url}: {e}")))?;
+    let response =
+        hybrid_platform::http::Client::new(&hybrid_platform::http::Config::default())
+            .get(url)
+            .call()
+            .map_err(|e| Error::Download(format!("{url}: {e}")))?;
     let total = response
         .header("content-length")
         .and_then(|v| v.parse().ok());

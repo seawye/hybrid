@@ -2,8 +2,8 @@
 id = "packet-bench"
 name = "Packet bench"
 version = "0.1.0"
-authors = ["Hybrid Contributors"]
-website = "https://github.com/seawye/hybrid"
+authors = ["Hannes Thöne"]
+website = "https://hybrid.local"
 api = "1.0"
 library = "hybrid_packet_bench"
 threading = "concurrent"

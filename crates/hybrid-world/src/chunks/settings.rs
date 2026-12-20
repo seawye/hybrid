@@ -52,13 +52,29 @@ pub enum PlayerArea {
     #[default]
     Square,
     /// The chunks the client sees (the view circle, `ChunkTrackingView`) plus `rings` rings
-    /// are full; chunks tick entities two and blocks one ring inside that, so ticking never
-    /// needs a chunk outside it.
+    /// are full, and Vanilla's square of the simulation distance plus two rings, so every
+    /// chunk Vanilla ticks ticks the same here; chunks tick entities two and blocks one ring
+    /// inside that, so ticking never needs a chunk outside it. Only chunks beyond the
+    /// simulation distance that the client merely sees are saved.
     Circle {
         /// Rings beyond the client view: 1 where chunks are sent only once their neighbours
         /// are full (Vanilla's sending), 0 where they go out once full.
         rings: u8,
     },
+}
+
+impl PlayerArea {
+    /// The area of `performance.chunks.full-ring-shape`: a circle gets the ring around the
+    /// client view only where a chunk is sent once its neighbours are full (`fast-view-fill`
+    /// off).
+    pub fn of(rules: &hybrid_config::ChunkRules) -> PlayerArea {
+        match rules.full_ring_shape {
+            hybrid_config::FullRingShape::Square => PlayerArea::Square,
+            hybrid_config::FullRingShape::Circle => PlayerArea::Circle {
+                rings: u8::from(!rules.fast_view_fill),
+            },
+        }
+    }
 }
 
 /// Tuning of saving (`storage.*`).

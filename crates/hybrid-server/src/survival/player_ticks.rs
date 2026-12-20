@@ -317,6 +317,7 @@ fn tick_player(
             lent(env, |entities, env| {
                 hybrid_game::player::using::tick(entities, env, id);
                 survival::server_step_solids(entities, id, solids);
+                survival::note_vehicle_movement(entities, id);
             });
             let result = survival::with_player(env, id, |entity, data, env| {
                 survival::do_tick_ai(entity, data, env, result, solids)

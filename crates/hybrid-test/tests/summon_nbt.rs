@@ -352,7 +352,7 @@ fn enderman_carries_its_block() {
     let id = reload(&mut world, id);
     let carried = |world: &mut GameWorld| {
         let m = world.level().entities.mob(id).unwrap();
-        hybrid_game::mob::enderman(m).carried
+        *hybrid_game::mob::enderman(m).carried
     };
     assert_eq!(
         carried(&mut world),

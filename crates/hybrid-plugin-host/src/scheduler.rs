@@ -2,6 +2,8 @@
 //!
 //! - global: the server thread between ticks, without worlds (`GLOBAL`);
 //! - exclusive: the same with every world lent, while no world ticks (`EXCLUSIVE`); logged when it is slow;
+//! - either of those as soon as the server is between ticks (`task_flag::BETWEEN_TICKS`), on
+//!   queues of their own that the server drains in its wait for the next tick;
 //! - a world: worlds, regions (the world of a block today) and entities (the world the entity
 //!   is in, following players to other worlds);
 //! - background threads.
@@ -13,8 +15,8 @@ use crate::lockcheck::{CheckedMutex, CheckedRwLock};
 use hybrid_platform::time::{Duration, Instant};
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock, PoisonError};
 
 use hybrid_abi::{self as abi, Status, status};
 
@@ -40,6 +42,11 @@ thread_local! {
     static SAME_TICK_WORLD_TASKS: Cell<u64> = const { Cell::new(0) };
 }
 
+/// Whether a background task runs on this thread.
+pub(crate) fn in_background() -> bool {
+    IN_BACKGROUND.get()
+}
+
 /// How many world tasks due at once this thread scheduled so far ([`SAME_TICK_WORLD_TASKS`]).
 pub(crate) fn same_tick_world_tasks() -> u64 {
     SAME_TICK_WORLD_TASKS.with(Cell::get)
@@ -52,6 +59,10 @@ enum Queue {
     Global,
     /// The exclusive owner: every world lent.
     Exclusive,
+    /// The global owner as soon as the server is between ticks (`BETWEEN_TICKS`).
+    GlobalBetween,
+    /// The exclusive owner as soon as the server is between ticks (`BETWEEN_TICKS`).
+    ExclusiveBetween,
     /// A world (by index).
     World(u32),
 }
@@ -113,9 +124,44 @@ pub(crate) struct Request {
 
 impl Request {
     /// The request of a spec.
-    pub(crate) fn new(inner: &Inner, spec: &abi::scheduler::TaskSpec) -> crate::api::Result<Self> {
+    pub(crate) fn new(
+        inner: &Inner,
+        spec: &abi::scheduler::TaskSpec,
+        flags: u32,
+    ) -> crate::api::Result<Self> {
         let owner = &spec.owner;
         let entity = (owner.kind == abi::owner::ENTITY).then(|| owner.entity.to_u128());
+        if flags & !abi::scheduler::task_flag::BETWEEN_TICKS != 0 {
+            return Err(Error::invalid("unknown task flags"));
+        }
+        if flags & abi::scheduler::task_flag::BETWEEN_TICKS != 0 {
+            if spec.delay_ticks != 0 || spec.period_ticks != 0 {
+                return Err(Error::invalid(
+                    "a task between ticks runs once at once (no delay, no period)",
+                ));
+            }
+            let queue = match owner.kind {
+                abi::owner::GLOBAL => Queue::GlobalBetween,
+                abi::owner::EXCLUSIVE => Queue::ExclusiveBetween,
+                _ => {
+                    return Err(Error::invalid(
+                        "a task between ticks runs on the global or exclusive owner",
+                    ));
+                }
+            };
+            return Ok(Request {
+                queue,
+                generation: None,
+                entity: None,
+                background: false,
+                delay: 0,
+                period: 0,
+                run: spec.run,
+                retired: None,
+                drop: spec.drop,
+                user: spec.user,
+            });
+        }
         let queue = match owner.kind {
             abi::owner::GLOBAL | abi::owner::BACKGROUND => Queue::Global,
             abi::owner::EXCLUSIVE => Queue::Exclusive,
@@ -232,6 +278,19 @@ pub(crate) struct Tasks {
     chunk_requests: CheckedMutex<HashMap<u64, Task>>,
     /// Slow stop-the-world tasks per plugin id since its last warning ([`SLOW_REPORT`]).
     slow: CheckedMutex<HashMap<String, SlowTasks>>,
+    /// Tasks wait on the queues between ticks and the server was woken for them.
+    between_pending: AtomicBool,
+    /// Wakes the server thread for the tasks between ticks ([`Tasks::run_between`]).
+    between_waker: OnceLock<BetweenWaker>,
+}
+
+/// Wakes the server thread for the tasks between ticks.
+pub(crate) struct BetweenWaker(pub(crate) Box<dyn Fn() + Send + Sync>);
+
+impl std::fmt::Debug for BetweenWaker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("BetweenWaker")
+    }
 }
 
 /// A plugin's slow stop-the-world tasks since its last warning.
@@ -268,6 +327,22 @@ impl Drop for Closing {
 }
 
 impl crate::PluginHost {
+    /// Wakes the server thread for [`Self::run_between_ticks`] (`task_flag::BETWEEN_TICKS`).
+    pub fn set_between_ticks_waker(&self, wake: Box<dyn Fn() + Send + Sync>) {
+        self.inner.tasks.set_between_waker(wake);
+    }
+
+    /// Whether tasks wait to run between ticks ([`Self::run_between_ticks`]).
+    #[inline]
+    pub fn between_ticks_pending(&self) -> bool {
+        self.inner.tasks.between_pending()
+    }
+
+    /// Runs the between-tick tasks: in the wait for the next tick and before a tick's globals.
+    pub fn run_between_ticks(&self, worlds: &mut dyn GlobalWorlds) {
+        self.inner.tasks.run_between(&self.inner, worlds);
+    }
+
     /// Reserve an empty world queue for unloading without holding a lock across plugin calls.
     pub fn close_world_queue(&self, index: u32) -> Result<impl Drop + use<>, Status> {
         let queue = self.inner.tasks.queue(Queue::World(index));
@@ -366,8 +441,53 @@ impl Tasks {
         if request.delay == 0 && matches!(request.queue, Queue::World(_)) {
             SAME_TICK_WORLD_TASKS.with(|c| c.set(c.get().wrapping_add(1)));
         }
+        if matches!(
+            request.queue,
+            Queue::GlobalBetween | Queue::ExclusiveBetween
+        ) {
+            drop(waiting);
+            self.push_between(request.queue, task);
+            return Ok(id);
+        }
         waiting.push(now.saturating_add(request.delay), task);
         Ok(id)
+    }
+
+    /// Queues a task between ticks and wakes the server once for all that wait.
+    fn push_between(&self, queue: Queue, task: Task) {
+        // Due at once; queued before the flag is set, so the run the wake causes sees it.
+        self.push(queue, 0, task);
+        if !self.between_pending.swap(true, Ordering::AcqRel)
+            && let Some(wake) = self.between_waker.get()
+        {
+            (wake.0)();
+        }
+    }
+
+    /// Sets how the server thread is woken for the tasks between ticks (once).
+    pub(crate) fn set_between_waker(&self, wake: Box<dyn Fn() + Send + Sync>) {
+        let _ = self.between_waker.set(BetweenWaker(wake));
+    }
+
+    /// Whether tasks wait to run between ticks.
+    pub(crate) fn between_pending(&self) -> bool {
+        self.between_pending.load(Ordering::Acquire)
+    }
+
+    /// Runs the tasks waiting to run between ticks: the global ones, then the exclusive ones
+    /// with every world lent (only when there are any). Tasks they schedule wake the server
+    /// again.
+    pub(crate) fn run_between(&self, inner: &Inner, worlds: &mut dyn GlobalWorlds) {
+        if !self.between_pending.swap(false, Ordering::AcqRel) {
+            return;
+        }
+        let tick = inner.tick.load(Ordering::Acquire);
+        for task in self.take_due(Queue::GlobalBetween, u64::MAX) {
+            let ran = run_with(inner, &task, task.run, None);
+            self.finish(inner, task, Queue::GlobalBetween, tick, ran);
+        }
+        let due = self.take_due(Queue::ExclusiveBetween, u64::MAX);
+        self.run_exclusive(inner, due, Queue::ExclusiveBetween, tick, worlds);
     }
 
     pub(crate) fn cancel(&self, inner: &Inner, plugin: u32, id: u64) -> Status {
@@ -444,54 +564,55 @@ impl Tasks {
             self.finish(inner, task, Queue::Global, tick, ran);
         }
         self.report_slow(false);
+        let due = self.take_due(Queue::Exclusive, tick);
+        self.run_exclusive(inner, due, Queue::Exclusive, tick, worlds);
+    }
+
+    /// Runs exclusive tasks, with every world lent before the first of them runs.
+    fn run_exclusive(
+        &self,
+        inner: &Inner,
+        due: Vec<Task>,
+        queue: Queue,
+        tick: u64,
+        worlds: &mut dyn GlobalWorlds,
+    ) {
         let mut lent = false;
-        let sequential = worlds.is_sequential();
         let exclusive_start = hybrid_platform::time::now();
         let mut ran_any = false;
-        let mut due = self.take_due(Queue::Exclusive, tick).into_iter();
+        let mut due = due.into_iter();
         while let Some(task) = due.next() {
             if ran_any && exclusive_start.elapsed() >= EXCLUSIVE_TICK_BUDGET {
                 let next_tick = tick.saturating_add(1);
-                self.push(Queue::Exclusive, next_tick, task);
+                self.push(queue, next_tick, task);
                 for rest in due {
-                    self.push(Queue::Exclusive, next_tick, rest);
+                    self.push(queue, next_tick, rest);
                 }
                 break;
             }
+            if !lent {
+                worlds.lend();
+                lent = true;
+            }
             let ran = match inner.plugin(task.plugin) {
                 Some(plugin) => {
-                    if !lent {
-                        worlds.lend();
-                        lent = true;
-                    }
                     let start = hybrid_platform::time::now();
                     let mut ctx = CallCtx::global(worlds, &plugin);
                     let ran = call_task(&plugin, &task, task.run, &mut ctx);
-                    self.log_exclusive(&plugin, start.elapsed(), sequential);
+                    self.log_exclusive(&plugin, start.elapsed());
                     ran
                 }
                 None => status::NOT_FOUND,
             };
             ran_any = true;
-            self.finish(inner, task, Queue::Exclusive, tick, ran);
+            self.finish(inner, task, queue, tick, ran);
         }
     }
 
     /// Logs a slow stop-the-world task: a plugin's first at once, its further ones within
     /// [`SLOW_REPORT`] as one line when that ends, so a plugin that stalls the server often
-    /// does not flood the console. Suppressed when `sequential` is true because all worlds
-    /// share the main thread and no separate world threads are paused.
-    fn log_exclusive(&self, plugin: &Plugin, took: Duration, sequential: bool) {
-        if sequential {
-            if took >= SLOW_EXCLUSIVE {
-                log::trace!(
-                    "Plugin {} ran an exclusive task for {} ms (sequential worlds)",
-                    plugin.id(),
-                    took.as_millis()
-                );
-            }
-            return;
-        }
+    /// does not flood the console.
+    fn log_exclusive(&self, plugin: &Plugin, took: Duration) {
         if took < SLOW_EXCLUSIVE {
             log::trace!(
                 "Plugin {} stopped every world for {} µs (an exclusive task)",
@@ -768,5 +889,151 @@ impl Inner {
             .unwrap_or_else(PoisonError::into_inner)
             .get(usize::from(self.index))?
             .upgrade()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    extern "C" fn no_task(_: *mut std::ffi::c_void, _: abi::Ctx) -> Status {
+        status::OK
+    }
+
+    fn spec(kind: u32, delay: u64, period: u64) -> abi::scheduler::TaskSpec {
+        abi::scheduler::TaskSpec {
+            size: abi::size_of::<abi::scheduler::TaskSpec>(),
+            owner: abi::Owner {
+                kind,
+                world: abi::WorldHandle::NONE,
+                pos: abi::BlockPos { x: 0, y: 0, z: 0 },
+                entity: abi::Uuid::from_u128(0),
+            },
+            delay_ticks: delay,
+            period_ticks: period,
+            run: no_task,
+            drop: None,
+            user: std::ptr::null_mut(),
+            retired: None,
+            flags: abi::scheduler::task_flag::BETWEEN_TICKS,
+        }
+    }
+
+    fn task(id: u64) -> Task {
+        Task {
+            id,
+            plugin: u32::MAX,
+            period: 0,
+            entity: None,
+            background: false,
+            run: no_task,
+            retired: None,
+            drop: None,
+            user: Shared(std::ptr::null_mut()),
+        }
+    }
+
+    #[derive(Default)]
+    struct Lends(u32);
+
+    impl GlobalWorlds for Lends {
+        fn lend(&mut self) {
+            self.0 += 1;
+        }
+
+        fn with_world(
+            &mut self,
+            _world: u32,
+            _f: &mut dyn FnMut(&mut dyn crate::api::World) -> Status,
+        ) -> Status {
+            status::NOT_FOUND
+        }
+
+        fn open_world(
+            &mut self,
+            _creator: &crate::WorldCreator<'_>,
+            _create: bool,
+        ) -> Result<u32, Status> {
+            Err(status::UNSUPPORTED)
+        }
+
+        fn entity_world(&mut self, _entity: u128) -> Option<u32> {
+            None
+        }
+    }
+
+    /// `BETWEEN_TICKS` is only for a task that runs once at once on the global or exclusive
+    /// owner, and unknown flags are refused.
+    #[test]
+    fn tasks_between_ticks_are_checked() {
+        let host = crate::PluginHost::empty();
+        let inner = &host.inner;
+        let between = abi::scheduler::task_flag::BETWEEN_TICKS;
+        let queue =
+            |s: &abi::scheduler::TaskSpec, flags| Request::new(inner, s, flags).map(|r| r.queue);
+        assert_eq!(
+            queue(&spec(abi::owner::GLOBAL, 0, 0), between).ok(),
+            Some(Queue::GlobalBetween)
+        );
+        assert_eq!(
+            queue(&spec(abi::owner::EXCLUSIVE, 0, 0), between).ok(),
+            Some(Queue::ExclusiveBetween)
+        );
+        assert_eq!(
+            queue(&spec(abi::owner::EXCLUSIVE, 0, 0), 0).ok(),
+            Some(Queue::Exclusive)
+        );
+        assert!(queue(&spec(abi::owner::EXCLUSIVE, 1, 0), between).is_err());
+        assert!(queue(&spec(abi::owner::GLOBAL, 0, 1), between).is_err());
+        assert!(queue(&spec(abi::owner::WORLD, 0, 0), between).is_err());
+        assert!(queue(&spec(abi::owner::BACKGROUND, 0, 0), between).is_err());
+        assert!(queue(&spec(abi::owner::GLOBAL, 0, 0), 2).is_err());
+    }
+
+    /// Tasks between ticks wake the server once for all of them, and a run takes them all,
+    /// lending the worlds only when exclusive ones wait.
+    #[test]
+    fn tasks_between_ticks_wake_once_and_run_together() {
+        let host = crate::PluginHost::empty();
+        let inner = &host.inner;
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&wakes);
+        inner.tasks.set_between_waker(Box::new(move || {
+            counted.fetch_add(1, Ordering::Relaxed);
+        }));
+        let mut worlds = Lends::default();
+        inner.tasks.run_between(inner, &mut worlds);
+        assert_eq!(worlds.0, 0, "nothing waits: no world is lent");
+
+        inner.tasks.push_between(Queue::ExclusiveBetween, task(1));
+        inner.tasks.push_between(Queue::ExclusiveBetween, task(2));
+        inner.tasks.push_between(Queue::GlobalBetween, task(3));
+        assert_eq!(
+            wakes.load(Ordering::Relaxed),
+            1,
+            "one wake for every waiting task"
+        );
+        assert!(inner.tasks.between_pending());
+        inner.tasks.run_between(inner, &mut worlds);
+        assert_eq!(
+            worlds.0, 1,
+            "the worlds are lent once for the exclusive tasks"
+        );
+        assert!(!inner.tasks.between_pending());
+        for queue in [Queue::GlobalBetween, Queue::ExclusiveBetween] {
+            assert!(
+                inner.tasks.take_due(queue, u64::MAX).is_empty(),
+                "every task ran"
+            );
+        }
+
+        inner.tasks.push_between(Queue::GlobalBetween, task(4));
+        assert_eq!(
+            wakes.load(Ordering::Relaxed),
+            2,
+            "the next task wakes the server again"
+        );
+        inner.tasks.run_between(inner, &mut worlds);
+        assert_eq!(worlds.0, 1, "global tasks alone lend no world");
     }
 }

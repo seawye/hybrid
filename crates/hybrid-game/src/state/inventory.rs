@@ -65,8 +65,8 @@ pub struct PlayerInventory {
     pub bundle_selection: Option<(u64, i32)>,
     /// Statistics and triggers menus awarded since the server last took them.
     pub awards: Vec<crate::state::advancements::award::Award>,
-    /// `ArmorSlot.setByPlayer` since the player handlers last took them: the slot, the old
-    /// and the new stack (`onEquipItem` needs the level).
+    /// Armour and offhand changes from `Slot.setByPlayer` awaiting `onEquipItem` at the level.
+    /// Each entry holds the slot, the old stack and the new stack.
     pub equips: Vec<(EquipmentSlot, ItemStack, ItemStack)>,
 }
 
@@ -147,7 +147,12 @@ pub trait MenuSlots {
     }
     /// What a container does when one of its slots changed outside `set_item` (a crafting
     /// grid recomputes its result).
-    fn slot_contents_changed(&mut self, _data: Option<&hybrid_gamedata::GameData>, _slot: usize) {}
+    fn slot_contents_changed(
+        &mut self,
+        _data: Option<&hybrid_gamedata::GameData>,
+        _slot: usize,
+    ) {
+    }
     /// `Slot.onTake`.
     fn on_take(
         &mut self,

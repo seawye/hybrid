@@ -132,7 +132,7 @@ impl Limits for Wasi {
     }
 
     #[inline]
-    fn limited_memory() -> Option<u64> {
+    fn limited_memory() -> Option<crate::limits::HeldMemory> {
         None
     }
 
@@ -188,6 +188,9 @@ impl Limits for Wasi {
 
     #[inline]
     fn page_out_program() {}
+
+    #[inline]
+    fn small_program_reads() {}
 
     #[inline]
     fn huge_pages_always() -> bool {
@@ -290,6 +293,10 @@ impl Files for Wasi {
 
     /// WASI has no file locks: the host gives the server folder to one server (the browser's
     /// host holds each open file's exclusive access handle).
+    fn lock(_file: &File) -> io::Result<()> {
+        Ok(())
+    }
+
     fn try_lock(_file: &File) -> Result<(), TryLockError> {
         Ok(())
     }

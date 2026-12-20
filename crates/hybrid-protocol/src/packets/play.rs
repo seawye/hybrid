@@ -768,7 +768,7 @@ mod entities {
         pub entity_id: i32,
         pub uuid: Uuid,
         /// Network id in the `entity_type` registry.
-        #[field(varint)]
+        #[field(varint, registry = hybrid_data::names::registry::ENTITY_TYPE)]
         pub entity_type: i32,
         pub position: Vec3,
         pub movement: LpVec3,
@@ -1037,7 +1037,7 @@ mod entities {
     pub struct SetEntityData {
         #[field(varint)]
         pub entity_id: i32,
-        #[field(rest, max_len = 2_097_152)]
+        #[field(rest, max_len = 2_097_152, form = "crate::entity_data_value")]
         pub items: RawBytes,
     }
 

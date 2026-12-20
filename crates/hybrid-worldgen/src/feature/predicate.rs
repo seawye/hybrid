@@ -4,12 +4,13 @@
 //! Every type of `BlockPredicateType` is ported. Offsets (`offset`, `Vec3i.offsetCodec(16)`) are
 //! part of the predicates that have one and are applied before the state is read.
 
+use serde_json::Value;
 use hybrid_base::{BlockPos, Direction};
 use hybrid_chunk::{BiomeId, HeightmapKind};
 use hybrid_data::block::BlockState;
 use hybrid_data::fluid::FluidState;
+use hybrid_data::names;
 use hybrid_data::registry::FLUID;
-use serde_json::Value;
 
 use super::FeatureParser;
 use super::placement::parse_heightmap;
@@ -92,7 +93,7 @@ impl FluidSet {
     /// Parses a `HolderSet<Fluid>`: an id, a list of ids or a `#tag`.
     pub fn parse(json: &Value, parser: &FeatureParser<'_>) -> Result<Self, Error> {
         let mut bits = 0u64;
-        for name in parser.resolve_set(json, "minecraft:fluid")? {
+        for name in parser.resolve_set(json, names::registry::FLUID)? {
             let id = FLUID
                 .id(&name)
                 .filter(|&id| id < 64)
@@ -335,7 +336,7 @@ pub fn parse_direction(json: &Value) -> Result<Direction, Error> {
 /// duplicates; tags are in tag order), for the types that pick one of them by index.
 pub fn ordered_blocks(json: &Value, parser: &FeatureParser<'_>) -> Result<Vec<BlockState>, Error> {
     parser
-        .resolve_set(json, "minecraft:block")?
+        .resolve_set(json, names::registry::BLOCK)?
         .iter()
         .map(|name| {
             hybrid_data::block::BlockId::by_name(name)

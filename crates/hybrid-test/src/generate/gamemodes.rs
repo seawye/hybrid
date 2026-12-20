@@ -20,6 +20,7 @@
 //! and the options screen's packets as an operator) and `gamemode` (`/gamemode` to every mode
 //! and back, and the F3+F4 switcher as an operator).
 
+use serde_json::{Value, json};
 use hybrid_config::GameMode;
 use hybrid_protocol::item::ItemStack;
 use hybrid_protocol::packets::play::serverbound::{
@@ -29,7 +30,6 @@ use hybrid_protocol::packets::play::serverbound::{
     SpectatorAction, TeleportToEntity, UseItem,
 };
 use hybrid_protocol::types::{BlockPos as WirePos, LpVec3, Vec3};
-use serde_json::{Value, json};
 
 use super::client::{PLAYER, STATION, Script};
 

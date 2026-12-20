@@ -6,6 +6,7 @@ use hybrid_base::{BlockPos, Direction};
 use hybrid_block::StateExt;
 pub use hybrid_block::read_block_state;
 use hybrid_data::block::BlockState;
+use hybrid_data::names;
 use hybrid_nbt::{Compound, Tag};
 
 /// `BlockEntity.loadWithComponents`: the live block entity of `state` from its stored data.
@@ -132,11 +133,11 @@ pub fn save_full(
 
 pub(super) fn save(entity: &BlockEntity, state: BlockState, pos: BlockPos) -> Compound {
     let kind = if let BlockEntity::MovingPiston(_) = entity {
-        "minecraft:piston"
+        names::block_entity_type::PISTON
     } else {
         hybrid_data::registry::BLOCK_ENTITY_TYPE
             .name(state.block().info().block_entity)
-            .unwrap_or("minecraft:empty")
+            .unwrap_or(names::fluid::EMPTY)
     };
     let mut nbt = Compound::new();
     nbt.insert("id", Tag::String(kind.to_owned()));

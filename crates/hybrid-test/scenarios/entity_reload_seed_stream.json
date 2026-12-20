@@ -1,0 +1,138 @@
+{
+  "description": "Stored entities take no seed from the entity seed stream when their chunks load again (#1756, fluid fuzz seed 20805757): a falling block mid-fall, a floating arrow and an item frame are saved when every chunk unloads and loaded when they are forced again; the torch broken afterwards drops its item with the stream's next seed, so its motion shows any extra draw of the loads.",
+  "tier": "fast",
+  "region": [
+    [
+      0,
+      -61,
+      0
+    ],
+    [
+      3,
+      -40,
+      1
+    ]
+  ],
+  "ticks": 40,
+  "actions": [
+    {
+      "tick": 1,
+      "op": "place",
+      "pos": [
+        1,
+        -42,
+        0
+      ],
+      "block": "minecraft:sand"
+    },
+    {
+      "tick": 1,
+      "op": "place",
+      "pos": [
+        0,
+        -60,
+        0
+      ],
+      "block": "minecraft:torch"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "summon arrow 3.5 -55 0.5 {NoGravity:1b}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "summon item_frame 2 -60 1 {Facing:1b}"
+    },
+    {
+      "tick": 10,
+      "op": "unforce",
+      "chunks": [
+        [
+          -1,
+          -1
+        ],
+        [
+          -1,
+          0
+        ],
+        [
+          -1,
+          1
+        ],
+        [
+          0,
+          -1
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          -1
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "tick": 13,
+      "op": "force",
+      "chunks": [
+        [
+          -1,
+          -1
+        ],
+        [
+          -1,
+          0
+        ],
+        [
+          -1,
+          1
+        ],
+        [
+          0,
+          -1
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          -1
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "tick": 20,
+      "op": "command",
+      "command": "setblock 0 -60 0 air destroy"
+    }
+  ]
+}

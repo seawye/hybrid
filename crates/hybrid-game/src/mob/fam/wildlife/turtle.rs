@@ -9,6 +9,7 @@
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Vec3};
 use hybrid_data::block::property::EGGS;
+use hybrid_data::names;
 use hybrid_world::entity::Rotation;
 
 use super::{Goal, block_tags, bright_enough, closer_to_center, rotlerp, st, st_mut};
@@ -131,7 +132,7 @@ pub(super) fn ai_step(t: &mut Tick<'_, '_>, grown: bool) {
         }
     }
     if grown && t.env.rules.bool(Rule::MOB_DROPS) {
-        let scute = crate::mob::equipment::stack("minecraft:turtle_scute");
+        let scute = crate::mob::equipment::stack(names::item::TURTLE_SCUTE);
         crate::mob::equipment::spawn_at_location(t, scute, 0.0);
     }
 }
@@ -468,7 +469,7 @@ pub(super) fn tick(t: &mut Tick<'_, '_>, g: &mut Goal) {
                     t.env.out,
                     None,
                     pos,
-                    "minecraft:entity.turtle.lay_egg",
+                    names::sound_event::ENTITY_TURTLE_LAY_EGG,
                     hybrid_protocol::packets::play::clientbound::SoundSource::Blocks,
                     0.3,
                     pitch,
@@ -545,7 +546,10 @@ pub(super) fn tick(t: &mut Tick<'_, '_>, g: &mut Goal) {
             let mut next = randompos::default_pos_towards(t, 16, 3, target, pi10)
                 .or_else(|| randompos::default_pos_towards(t, 8, 7, target, randompos::half_pi()));
             if let Some(n) = next {
-                let (xc, zc) = (hybrid_base::math::floor(n.x), hybrid_base::math::floor(n.z));
+                let (xc, zc) = (
+                    hybrid_base::math::floor(n.x),
+                    hybrid_base::math::floor(n.z),
+                );
                 let loaded = [(-34, -34), (34, -34), (-34, 34), (34, 34)]
                     .iter()
                     .all(|&(dx, dz)| t.level.is_loaded(BlockPos::new(xc + dx, 0, zc + dz)));

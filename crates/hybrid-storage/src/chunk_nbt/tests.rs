@@ -2,7 +2,8 @@ use super::*;
 
 /// Chunks written by Vanilla 26.4: a full chunk with block entities and ticks, a full chunk
 /// with an all-zero block light array (a 26.3 chunk upgraded by Vanilla) and a proto chunk
-/// (`terrain`) with noise biomes.
+/// (`terrain`) with noise biomes. They are read as data of the current version: the only
+/// later fix (26.4.1) drops their already primed heightmaps.
 const GOLDEN: [((i32, i32), &[u8]); 3] = [
     (
         (-32, -24),
@@ -37,6 +38,14 @@ const GOLDEN_26_3: [((i32, i32), &[u8]); 3] = [
 
 pub(crate) fn golden() -> Vec<(ChunkPos, Vec<u8>, Compound)> {
     decode_golden(&GOLDEN)
+        .into_iter()
+        .map(|(pos, _, mut root)| {
+            root.insert("DataVersion", hybrid_data::version::DATA_VERSION);
+            let mut bytes = Vec::new();
+            hybrid_nbt::write::write_named("", &root, &mut bytes).unwrap();
+            (pos, bytes, root)
+        })
+        .collect()
 }
 
 pub(crate) fn golden_26_3() -> Vec<(ChunkPos, Vec<u8>, Compound)> {
@@ -48,8 +57,8 @@ fn decode_golden(chunks: &[((i32, i32), &[u8])]) -> Vec<(ChunkPos, Vec<u8>, Comp
         .iter()
         .map(|&((x, z), data)| {
             let bytes = crate::Compression::Deflate.decompress(data).unwrap();
-            let root =
-                hybrid_nbt::read::read_named(&mut bytes.as_slice(), &mut Budget::file()).unwrap();
+            let root = hybrid_nbt::read::read_named(&mut bytes.as_slice(), &mut Budget::file())
+                .unwrap();
             (ChunkPos::new(x, z), bytes, root)
         })
         .collect()

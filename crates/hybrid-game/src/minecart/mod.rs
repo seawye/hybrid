@@ -10,11 +10,13 @@
 //! Command block minecarts run their command on a powered activator rail; spawner minecarts
 //! tick their spawner like a spawner block.
 
+pub(crate) mod fire;
 pub(crate) mod hooks;
 mod improved;
 mod movement;
 
 use crate::actions::{Game, VehicleActions};
+use hybrid_data::names;
 
 use hybrid_base::random::{LegacyRandom, RandomSource};
 use hybrid_base::{BlockPos, Direction, Vec3};
@@ -166,12 +168,13 @@ impl MinecartData {
             in_lava: false,
             fluid_tracked: false,
             fall_distance: 0.0,
+            fire_ticks: 0,
             stuck: Vec3::ZERO,
             custom_name: None,
             tick_count: 0,
             random: LegacyRandom::new(seed),
-            items: vec![ItemStack::EMPTY; kind.container_size()],
-            loot_table: None,
+            items: crate::state::cut::Tracked::new(vec![ItemStack::EMPTY; kind.container_size()]),
+            loot_table: None.into(),
             enabled: true,
             consumed_item: false,
             fuel: 0,
@@ -183,7 +186,7 @@ impl MinecartData {
             ignited_by: None,
             command: crate::block::technical::command_block::BaseCommandBlock::default(),
             last_activated: 0,
-            extra: Compound::new(),
+            extra: crate::state::cut::Tracked::new(Compound::new()),
             spawner: (kind == MinecartKind::Spawner).then(Box::default),
             lerp_steps: Vec::new(),
         }
@@ -257,9 +260,9 @@ impl Entities {
     #[inline]
     pub fn container_loot_mut(&mut self, id: EntityId) -> Option<&mut Option<(String, i64)>> {
         if self.minecart(id).is_some() {
-            return self.minecart_mut(id).map(|m| &mut m.loot_table);
+            return self.minecart_mut(id).map(|m| &mut *m.loot_table);
         }
-        self.boat_mut(id).map(|b| &mut b.loot_table)
+        self.boat_mut(id).map(|b| &mut *b.loot_table)
     }
 
     /// The slots of a container entity, mutably.
@@ -328,7 +331,10 @@ pub fn tick(
     }
     update_fluids(level, ents, env, id);
     if ents.minecart(id).is_some_and(|m| m.in_lava) {
-        // `lavaIgnite` (minecarts never burn: they do not tick fire), `lavaHurt`.
+        // `lavaIgnite` (the fire stays: minecarts do not tick it down), `lavaHurt`.
+        if let Some(m) = ents.minecart_mut(id) {
+            fire::ignite(&mut m.fire_ticks, fire::Ignite::Lava);
+        }
         let source = DamageSource::of(env.types.lava);
         hurt(ents, env, cx, id, source, 4.0);
     }
@@ -386,7 +392,7 @@ fn update_fluids(level: &Level, ents: &mut Entities, env: &mut Env<'_>, id: Enti
             env.out,
             None,
             pos,
-            "minecraft:entity.generic.splash",
+            names::sound_event::ENTITY_GENERIC_SPLASH,
             SoundSource::Neutral,
             volume,
             pitch,
@@ -581,7 +587,7 @@ fn prime_fuse(ents: &mut Entities, env: &mut Env<'_>, id: EntityId, cause: Optio
         env.out,
         None,
         pos,
-        "minecraft:entity.tnt.primed",
+        names::sound_event::ENTITY_TNT_PRIMED,
         SoundSource::Blocks,
         1.0,
         1.0,
@@ -994,8 +1000,10 @@ pub fn interact(
             // the minecart away from the player.
             let stack = crate::mob::animal::held(ents, player, hand);
             let fuel = env.data.is_some_and(|d| {
-                d.tags
-                    .item(stack.item, hybrid_data::tags::item::FURNACE_MINECART_FUEL)
+                d.tags.item(
+                    stack.item,
+                    hybrid_data::tags::item::FURNACE_MINECART_FUEL,
+                )
             });
             let ppos = ents.store.get(player).map(|e| e.pos());
             let mpos = ents.store.get(target).map(|e| e.pos());

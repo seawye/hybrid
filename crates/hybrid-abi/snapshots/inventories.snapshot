@@ -1,4 +1,4 @@
-abi 1.6
+abi 1.8
 const holder::ENTITY: u32 = 1
 const holder::BLOCK: u32 = 2
 const holder::BLOCK_ENTITY: u32 = 3
@@ -26,6 +26,10 @@ struct MerchantOffer size=56 align=8
 struct SlotItem size=16 align=8
   slot: u32 @0
   stack: ItemStack @8
+struct SlotContent size=16 align=8
+  item: u32 @0
+  count: i32 @4
+  stack: ItemStack @8
 struct MenuSpec size=104 align=8
   size: u32 @0
   menu_type: Str @8
@@ -44,7 +48,7 @@ struct AnvilState size=16 align=4
   repair_item_count_cost: i32 @4
   maximum_repair_cost: i32 @8
   bypass_enchantment_level_restriction: Bool @12
-struct Inventories size=264 align=8
+struct Inventories size=296 align=8
   slot(ctx:Ctx,holder:Uuid,slot:Str)->ItemStack [read(holder)] @8
   set_slot(ctx:Ctx,holder:Uuid,slot:Str,stack:ItemStack) [write(holder)] @16
   give(ctx:Ctx,player:Uuid,stack:ItemStack) [write(player)] @24
@@ -77,3 +81,7 @@ struct Inventories size=264 align=8
   set_slots(ctx:Ctx,holder:In<Holder>,first:u32,stacks:Items<ItemStack>) [write(holder)] @240
   offers(ctx:Ctx,holder:In<Holder>)->Each<MerchantOffer> [read(holder)] @248
   set_offers(ctx:Ctx,holder:In<Holder>,offers:Items<MerchantOffer>) [write(holder)] @256
+  holder_max_stack(ctx:Ctx,holder:In<Holder>)->u32 [read(holder)] @264
+  set_holder_max_stack(ctx:Ctx,holder:In<Holder>,max:u32) [write(holder)] @272
+  slot_contents(ctx:Ctx,holder:In<Holder>,first:u32,out:ItemsMut<SlotContent>) [read(holder)] @280
+  set_slot_contents(ctx:Ctx,holder:In<Holder>,first:u32,contents:Items<SlotContent>) [write(holder)] @288

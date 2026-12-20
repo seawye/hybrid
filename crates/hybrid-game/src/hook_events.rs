@@ -7,6 +7,7 @@ use crate::hooks::EventKind;
 pub use crate::hooks::codes::{combust_cause, regain_reason};
 use hybrid_base::BlockPos;
 use hybrid_data::block::BlockState;
+use hybrid_data::names;
 
 use crate::hooks::{Event, GameHooks, HookWorld, item_snbt};
 use crate::item::ItemStack;
@@ -31,7 +32,7 @@ pub fn food_level(
     }
     let mut ev = Event {
         entity: player,
-        entity_type: "minecraft:player".to_owned(),
+        entity_type: names::entity_type::PLAYER.to_owned(),
         value: i64::from(level),
         item: item.map(item_snbt).unwrap_or_default(),
         ..Event::new(EventKind::PlayerFoodLevelChange)
@@ -202,7 +203,7 @@ pub struct BowShot<'a> {
     pub bow: &'a ItemStack,
     /// The ammunition.
     pub consumable: &'a ItemStack,
-    /// The projectile (not in the world yet) and its type.
+    /// The arrow or firework rocket and its type before spawning.
     pub projectile: (u128, &'a str),
     /// `crate::hooks::codes::hand`.
     pub hand: u32,
@@ -215,8 +216,8 @@ pub fn wants_shoot_bow(hooks: &dyn GameHooks) -> bool {
     hooks.wants(EventKind::EntityShootBow)
 }
 
-/// `EntityShootBowEvent`: whether the shot goes on (`false`: no projectile, the ammunition
-/// stays).
+/// `EntityShootBowEvent`: cancellation stops this projectile and the rest of the volley.
+/// A crossbow keeps its charge only if no projectile has fired.
 pub fn shoot_bow(hooks: &dyn GameHooks, world: HookWorld<'_>, shot: &BowShot<'_>) -> bool {
     if !wants_shoot_bow(hooks) {
         return true;
@@ -452,7 +453,7 @@ pub fn entity_drop_item(
         entity: dropper,
         entity_type: kind.name().to_owned(),
         other: item,
-        other_type: "minecraft:item".to_owned(),
+        other_type: names::entity_type::ITEM.to_owned(),
         key: stack.name().to_owned(),
         ..Event::new(EventKind::EntityDropItem)
     };

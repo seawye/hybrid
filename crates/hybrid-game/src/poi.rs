@@ -12,8 +12,8 @@
 //! - Queries visit the records in Vanilla's order (`getInSquare`: chunks x first, then z;
 //!   sections bottom up; per section the types, then each type's `HashSet` in Java's hash
 //!   order), so `findFirst`, `min` ties and shuffles pick the same records.
-//! - Vanilla loads the POI of chunks that are not loaded from disk on demand; here only the
-//!   live chunks have POI.
+//! - A villager looking for a bed also checks stored POI in the surrounding chunk holders.
+//!   Only live chunks can grant tickets.
 //! - The village distance (`sectionsToVillage`) is the Chebyshev distance in sections to the
 //!   nearest section with an occupied village POI, at most 7 (what the fixed point of
 //!   `DistanceTracker` computes).
@@ -573,6 +573,49 @@ impl PoiManager {
         out
     }
 
+    /// Bed searches can extend three chunks beyond the ticking area. Their holders already
+    /// have the stored records. Keep the same column and section order as `in_range`.
+    pub(crate) fn available_beds(
+        &self,
+        chunks: &hybrid_world::chunks::Chunks,
+        center: BlockPos,
+    ) -> Vec<PoiRecord> {
+        let home = |ty| ty == PoiType::Home;
+        let c = center.chunk();
+        let mut out = Vec::new();
+        for z in c.z - 3..=c.z + 3 {
+            for x in c.x - 3..=c.x + 3 {
+                let chunk = ChunkPos::new(x, z);
+                if self.is_loaded(chunk) {
+                    self.in_chunk(&home, chunk, Occupancy::HasSpace, &mut out);
+                    continue;
+                }
+                let Some(bytes) = chunks.structure_chunk(chunk).and_then(|c| c.poi.as_deref())
+                else {
+                    continue;
+                };
+                let Some(root) = decode(chunk, bytes) else {
+                    continue;
+                };
+                let Some(Tag::Compound(sections)) = root.get("Sections") else {
+                    continue;
+                };
+                let mut column: Vec<_> = sections
+                    .iter()
+                    .filter_map(|(key, tag)| Some((key.parse::<i32>().ok()?, tag.as_compound()?)))
+                    .collect();
+                column.sort_unstable_by_key(|&(y, _)| y);
+                for (y, data) in column {
+                    if (center.y >> 4).abs_diff(y) <= 3 {
+                        unpack_section(chunk, y, data).visit(&home, Occupancy::HasSpace, &mut out);
+                    }
+                }
+            }
+        }
+        out.retain(|r| r.pos.dist_sqr(center) <= 48.0 * 48.0);
+        out
+    }
+
     /// `getCountInRange`.
     pub fn count_in_range(
         &self,
@@ -904,6 +947,18 @@ fn scan(
                 }
             }
         }
+    }
+}
+
+pub(crate) fn decode(chunk: ChunkPos, bytes: &[u8]) -> Option<Compound> {
+    let mut budget = hybrid_nbt::Budget::record(bytes.len());
+    if let Ok(Some(Tag::Compound(root))) =
+        hybrid_nbt::read::read_network(&mut &bytes[..], &mut budget)
+    {
+        Some(root)
+    } else {
+        log::warn!("Unreadable POI of chunk {}, {}", chunk.x, chunk.z);
+        None
     }
 }
 

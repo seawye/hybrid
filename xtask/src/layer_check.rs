@@ -22,6 +22,7 @@ const CRATE_LAYERS: [(&str, &[&str]); 7] = [
             "hybrid-abi",
             "hybrid-base",
             "hybrid-datagen",
+            "hybrid-keys",
             "hybrid-macros",
             "hybrid-nbt",
             "hybrid-platform",
@@ -44,7 +45,10 @@ const CRATE_LAYERS: [(&str, &[&str]); 7] = [
             "hybrid-world",
         ],
     ),
-    ("rules", &["hybrid-block", "hybrid-item", "hybrid-worldgen"]),
+    (
+        "rules",
+        &["hybrid-block", "hybrid-item", "hybrid-worldgen"],
+    ),
     ("game data", &["hybrid-gamedata"]),
     ("simulation", &["hybrid-game"]),
     (
@@ -148,6 +152,7 @@ const GAME_LAYERS: &[(&str, &[&str])] = &[
             "effect",
             "elytra",
             "enchant",
+            "entity_view",
             "experience_orb",
             "firework",
             "fishing",

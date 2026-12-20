@@ -18,6 +18,7 @@ pub mod wind;
 
 use hybrid_base::random::LegacyRandom;
 use hybrid_base::{BlockPos, Vec3};
+use hybrid_data::names;
 use hybrid_nbt::{Compound, Tag};
 use hybrid_protocol::packets::play::clientbound::SoundSource;
 use hybrid_world::entity::{Dimensions, EntityId};
@@ -250,8 +251,8 @@ impl FamilyHooks for Hooks {
 
     fn hurt_sound(_data: Option<&hybrid_gamedata::GameData>, m: &MobData) -> &'static str {
         match m.kind {
-            Kind::Camel => "minecraft:entity.camel.hurt",
-            Kind::CamelHusk => "minecraft:entity.camel_husk.hurt",
+            Kind::Camel => names::sound_event::ENTITY_CAMEL_HURT,
+            Kind::CamelHusk => names::sound_event::ENTITY_CAMEL_HUSK_HURT,
             Kind::HappyGhast => ghast::hurt_sound(m),
             Kind::Nautilus | Kind::ZombieNautilus => nautilus::sound(m, "hurt"),
             Kind::CopperGolem => copper_golem::sound(m, "hurt"),
@@ -262,8 +263,8 @@ impl FamilyHooks for Hooks {
 
     fn death_sound(_data: Option<&hybrid_gamedata::GameData>, m: &MobData) -> &'static str {
         match m.kind {
-            Kind::Camel => "minecraft:entity.camel.death",
-            Kind::CamelHusk => "minecraft:entity.camel_husk.death",
+            Kind::Camel => names::sound_event::ENTITY_CAMEL_DEATH,
+            Kind::CamelHusk => names::sound_event::ENTITY_CAMEL_HUSK_DEATH,
             Kind::HappyGhast => ghast::death_sound(m),
             Kind::Nautilus | Kind::ZombieNautilus => nautilus::sound(m, "death"),
             Kind::CopperGolem => copper_golem::sound(m, "death"),
@@ -471,7 +472,7 @@ impl FamilyHooks for Hooks {
 
     fn on_fall_damage(t: &mut Tick<'_, '_>, distance: f64) {
         if t.mob_ref().kind == Kind::Breeze && distance > 3.0 {
-            crate::mob::kinds::play_sound(t, "minecraft:entity.breeze.land", 1.0, 1.0);
+            crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_BREEZE_LAND, 1.0, 1.0);
         }
     }
 

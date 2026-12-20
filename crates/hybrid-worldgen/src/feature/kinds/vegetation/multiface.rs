@@ -2,11 +2,12 @@
 //! `MultifaceSpreader` placement logic it needs, plus `MultifaceBlock.canAttachTo`, which vines
 //! and pale moss carpets share.
 
+use serde_json::Value;
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Direction};
 use hybrid_data::block::property::WATERLOGGED;
 use hybrid_data::block::{BlockId, BlockState, Shape, flags as block_flags, ids};
-use serde_json::Value;
+use hybrid_data::names;
 
 use super::util::{axis, dist_manhattan, is_water_fluid, is_water_source, shuffle};
 use crate::Error;
@@ -373,7 +374,7 @@ impl FeatureType for MultifaceGrowthFeature {
             block: SpreadableBlock {
                 block,
                 kind,
-                fire: parser.block_tag("minecraft:fire"),
+                fire: parser.block_tag(names::block::FIRE),
             },
             search_range,
             chance_of_spreading,

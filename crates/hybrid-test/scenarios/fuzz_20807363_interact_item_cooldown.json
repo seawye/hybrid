@@ -1,0 +1,101 @@
+{
+  "description": "Random parity scenario (#132), seed 20807363: a player holding an ender pearl on cooldown does not get into a minecart (Player.interactOn).",
+  "tier": "fast",
+  "time": 6000,
+  "difficulty": "hard",
+  "region": [
+    [
+      0,
+      -62,
+      0
+    ],
+    [
+      15,
+      -36,
+      15
+    ]
+  ],
+  "ticks": 23,
+  "setup": [],
+  "entities": [
+    {
+      "name": "p",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        10.5,
+        -60.0,
+        10.5
+      ],
+      "rot": [
+        0.0,
+        0.0
+      ],
+      "inventory": [
+        [
+          0,
+          "minecraft:stone_pickaxe",
+          1
+        ],
+        [
+          1,
+          "minecraft:ender_pearl",
+          4
+        ],
+        [
+          2,
+          "minecraft:bone_meal",
+          8
+        ],
+        [
+          25,
+          "minecraft:ender_pearl",
+          4
+        ],
+        [
+          28,
+          "minecraft:rail",
+          8
+        ]
+      ],
+      "food": 19
+    },
+    {
+      "name": "cart",
+      "type": "minecraft:minecart",
+      "pos": [
+        12.0,
+        -60.0,
+        10.5
+      ],
+      "seed": 1
+    }
+  ],
+  "actions": [
+    {
+      "tick": 16,
+      "op": "packet",
+      "entity": "p",
+      "packet": "set_carried_item",
+      "data": "0001",
+      "what": "SetCarriedItem { slot: 1 }"
+    },
+    {
+      "tick": 16,
+      "op": "packet",
+      "entity": "p",
+      "packet": "use_item",
+      "data": "00014334000041f00000",
+      "what": "UseItem { hand: MainHand, sequence: 1, y_rot: 180.0, x_rot: 30.0 }"
+    },
+    {
+      "tick": 23,
+      "op": "packet",
+      "entity": "p",
+      "packet": "interact",
+      "data": "0000f9ff7fff7ffd00",
+      "what": "Interact { entity_id: 0, hand: MainHand, location: LpVec3(Vec3 { x: 0.0, y: 0.5, z: 0.0 }), using_secondary_action: false }",
+      "target": "cart"
+    }
+  ]
+}

@@ -17,10 +17,6 @@ regression_percent = 8
 # Largest spread of repeated runs (deviation from their median), in percent.
 max_spread_percent = 20
 
-# Errors that are normal, as `<scenario>/<server>@<hardware profile>`: PaperMC cannot run these
-# command-built scenarios on 1 CPU and 1 GiB.
-known_errors = ["farm/paper@1c1g", "redstone/paper@1c1g"]
-
 # Scenarios whose reference servers scatter more from night to night on the benchmark machine
 # (Vanilla's tnt and save moved by 25-55 % between unchanged runs).
 [band_percent_by_scenario]
@@ -57,3 +53,24 @@ pregen_chunks_per_s_1 = 4
 flight_load_chunks_per_s = 15
 teleport_full_view_ms = 15
 teleport_first_chunk_ms = 60
+
+# Known limits of a server in a scenario (decision for Beta.35, 12/2026): exactly these findings
+# do not make a run red. The gate still prints each of them with its value and reason ("known
+# limit, excepted"); every other finding of the same result stays red. Never add an entry to make
+# a red run pass without that decision. `finding`:
+# - `spread`: the repeated runs spread more than `max_spread_percent`.
+# - `failed-as-published`: the ramp failed (the server stopped) at the same step as in the
+#   published run; failing at an earlier step and every step before it are still gated.
+[[known_limit]]
+scenario = "weak"
+server = "hybrid-paper"
+profile = "1c1g"
+finding = "spread"
+reason = "weak hardware with plugins scatters by up to ~37 % between runs of unchanged code"
+
+[[known_limit]]
+scenario = "dense"
+server = "hybrid"
+profile = "1c1g"
+finding = "failed-as-published"
+reason = "2500 players do not fit 1 core / 1 GiB: the server is killed for memory at that step"

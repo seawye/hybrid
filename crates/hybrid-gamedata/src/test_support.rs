@@ -5,6 +5,7 @@
     reason = "test support: tests fail on a missing Vanilla data pack"
 )]
 
+use hybrid_data::names;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
@@ -25,7 +26,7 @@ pub fn vanilla_data() -> std::sync::Arc<GameData> {
             .expect("Vanilla data pack (set HYBRID_SERVER_JAR for an offline copy)");
         let packs = hybrid_datapack::load(&[pack.as_path()]).expect("load Vanilla data pack");
         let tag = |t: &str| -> Option<Vec<u16>> {
-            packs.tag_ids("minecraft:item", t).ok().map(|ids| {
+            packs.tag_ids(names::registry::ITEM, t).ok().map(|ids| {
                 ids.into_iter()
                     .filter_map(|i| u16::try_from(i).ok())
                     .collect()
@@ -48,27 +49,27 @@ pub fn vanilla_data() -> std::sync::Arc<GameData> {
                 })
                 .unwrap_or_default()
         };
-        let entries = registry("minecraft:enchantment");
+        let entries = registry(names::registry::ENCHANTMENT);
         let mut enchanting =
             crate::enchant::Enchanting::load(&entries, &|t| tag(t).unwrap_or_default(), &|t| {
                 packs
-                    .tag_ids("minecraft:enchantment", t)
+                    .tag_ids(names::registry::ENCHANTMENT, t)
                     .unwrap_or_default()
             });
         let names = |r: &str| registry(r).into_iter().map(|(n, _)| n).collect::<Vec<_>>();
         enchanting.set_trims(
-            &names("minecraft:trim_material"),
-            &names("minecraft:trim_pattern"),
+            &names(names::registry::TRIM_MATERIAL),
+            &names(names::registry::TRIM_PATTERN),
         );
         let banner_patterns = crate::banner::BannerPatterns {
-            names: names("minecraft:banner_pattern"),
+            names: names(names::registry::BANNER_PATTERN),
             tags: packs
-                .tags("minecraft:banner_pattern")
+                .tags(names::registry::BANNER_PATTERN)
                 .map(|tags| {
                     tags.keys()
                         .map(|t| {
                             let ids = packs
-                                .tag_ids("minecraft:banner_pattern", t)
+                                .tag_ids(names::registry::BANNER_PATTERN, t)
                                 .unwrap_or_default();
                             (t.clone(), ids)
                         })
@@ -91,16 +92,16 @@ pub fn vanilla_data() -> std::sync::Arc<GameData> {
             })
             .collect();
         let trades = crate::trading::data::TradeData::load(
-            &registry("minecraft:villager_trade"),
-            &registry("minecraft:trade_set"),
+            &registry(names::registry::VILLAGER_TRADE),
+            &registry(names::registry::TRADE_SET),
             &|t| {
                 packs
-                    .tag_ids("minecraft:villager_trade", t)
+                    .tag_ids(names::registry::VILLAGER_TRADE, t)
                     .unwrap_or_default()
             },
             &|id| {
                 packs
-                    .registry("minecraft:villager_trade")
+                    .registry(names::registry::VILLAGER_TRADE)
                     .and_then(|r| r.id_of(id))
                     .and_then(|i| u32::try_from(i).ok())
             },

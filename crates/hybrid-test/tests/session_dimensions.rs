@@ -352,6 +352,8 @@ fn check_respawn(setup: &Path) {
     )
     .unwrap();
     assert_eq!(state["players"][0]["pos"], respawn["pos"]);
+    assert_eq!(state["players"][0]["health"], 20.0);
+    assert_eq!(state["players"][0]["container_counter"], 0);
 }
 
 #[test]
@@ -405,6 +407,9 @@ fn sessions_across_dimensions_are_recorded_and_replay() {
     drop(p);
     let setup = wait_session_end(&dir, 0);
     check_respawn(&setup);
+    let data = dir.join("world/dimensions/minecraft/overworld/data");
+    std::fs::write(data.join("snapshot.dat"), b"published").unwrap();
+    std::fs::write(data.join("snapshot.tmp"), b"pending").unwrap();
 
     // Overworld → Nether → overworld; then the console sends the player into the End, which
     // the recording marks untracked.
@@ -424,6 +429,12 @@ fn sessions_across_dimensions_are_recorded_and_replay() {
     p.fly(5, 0.0);
     drop(p);
     let nether = wait_session_end(&dir, 1);
+    let copy = nether.join("world/data");
+    assert_eq!(
+        std::fs::read(copy.join("snapshot.dat")).unwrap(),
+        b"published"
+    );
+    assert!(!copy.join("snapshot.tmp").exists());
 
     // The next session starts with the player in the End, where it left.
     let mut p = Player::join(&opener);
@@ -439,6 +450,7 @@ fn sessions_across_dimensions_are_recorded_and_replay() {
     let joins: Vec<_> = e.iter().filter(|e| e["join"].is_string()).collect();
     assert_eq!(joins.len(), 1, "{joins:?}");
     assert_eq!(joins[0]["dimension"], "minecraft:overworld");
+    assert_eq!(joins[0]["health"], 20.0);
     let changes: Vec<(&str, &str)> = e
         .iter()
         .filter(|e| e["player"] == "p0" && e["dimension"].is_string())

@@ -6,7 +6,7 @@
 //! `setItem` per slot, then one `setChanged`. Every write replaces stacks with the plugin's
 //! copies; no item moves between holders, so no state between two steps can copy or lose one.
 
-use hybrid_abi::inventories::{Holder, MerchantOffer, holder};
+use hybrid_abi::inventories::{Holder, MerchantOffer, SlotContent, holder};
 use hybrid_abi::{ItemStack as Handle, Uuid, item_stack};
 use hybrid_game::block::{ContainerRef, container_items as block_items};
 use hybrid_game::item::ItemStack;
@@ -87,18 +87,12 @@ pub(super) fn size(level: &Level, stacks: &Stacks, h: &Holder) -> Result<usize> 
     })
 }
 
-/// The slots `first..first + len` of a holder; [`Error::invalid`] beyond it.
-fn range(
-    level: &Level,
-    stacks: &Stacks,
-    h: &Holder,
-    first: u32,
-    len: usize,
-) -> Result<std::ops::Range<usize>> {
+/// The slots `first..first + len` of a holder with `size` slots; [`Error::invalid`] beyond it.
+fn range(size: usize, first: u32, len: usize) -> Result<std::ops::Range<usize>> {
     let first = first as usize;
     let end = first
         .checked_add(len)
-        .filter(|&end| end <= size(level, stacks, h).unwrap_or(0))
+        .filter(|&end| end <= size)
         .ok_or_else(|| Error::invalid("the slots go beyond the holder"))?;
     Ok(first..end)
 }
@@ -112,8 +106,7 @@ pub(super) fn read(
     count: usize,
 ) -> Result<Vec<ItemStack>> {
     // The holder's existence first: a missing one is `NOT_FOUND`, not a range error.
-    size(level, stacks, h)?;
-    let slots = range(level, stacks, h, first, count)?;
+    let slots = range(size(level, stacks, h)?, first, count)?;
     Ok(match h.kind {
         holder::ENTITY => match entity(level, h.entity)? {
             EntityHolder::Player(id) => slots
@@ -123,7 +116,12 @@ pub(super) fn read(
                 .map(|i| ContainerRef::Entity(id).get(level, i))
                 .collect(),
         },
-        holder::BLOCK | holder::BLOCK_ENTITY => {
+        // One block entity, its slots read at once.
+        holder::BLOCK_ENTITY => block_items(level, at(h))
+            .and_then(|items| items.get(slots))
+            .map(<[ItemStack]>::to_vec)
+            .ok_or_else(|| Error::not_found("no loaded container block there"))?,
+        holder::BLOCK => {
             let c = block(level, h)?;
             slots.map(|i| c.get(level, i)).collect()
         }
@@ -163,20 +161,87 @@ pub(super) fn deliver(stacks: &Stacks, items: Vec<ItemStack>, out: &mut [Handle]
     Ok(())
 }
 
-/// Writes copies of the stacks into the slots from `first` on.
+/// Hands stacks to the plugin as slot records: a stack without component changes by item and
+/// count, any other as a new handle; none stays held when one fails.
+pub(super) fn deliver_contents(
+    stacks: &Stacks,
+    items: Vec<ItemStack>,
+    out: &mut [SlotContent],
+) -> Result<()> {
+    let mut items = items.into_iter();
+    for i in 0..out.len() {
+        let stack = items.next().unwrap_or_default();
+        let mut content = SlotContent {
+            item: 0,
+            count: 0,
+            stack: item_stack::EMPTY,
+        };
+        if !stack.is_empty() {
+            content.item = u32::from(stack.item);
+            content.count = stack.count;
+            if stack.patch().is_some() {
+                match stacks.insert(stack) {
+                    Ok(handle) => content.stack = handle,
+                    Err(e) => {
+                        for held in out.iter_mut().take(i) {
+                            let _ = stacks.release(held.stack);
+                            held.stack = item_stack::EMPTY;
+                        }
+                        return Err(e);
+                    }
+                }
+            }
+        }
+        if let Some(slot) = out.get_mut(i) {
+            *slot = content;
+        }
+    }
+    Ok(())
+}
+
+/// The stacks slot records name: copies of their handles' stacks, else their item and count.
+pub(super) fn content_stacks(stacks: &Stacks, contents: &[SlotContent]) -> Result<Vec<ItemStack>> {
+    contents
+        .iter()
+        .map(|c| {
+            if c.stack != item_stack::EMPTY {
+                return stacks.get(c.stack);
+            }
+            if c.item == 0 || c.count <= 0 {
+                return Ok(ItemStack::EMPTY);
+            }
+            let item = u16::try_from(c.item)
+                .ok()
+                .filter(|&id| hybrid_data::registry::ITEM.name(id).is_some())
+                .ok_or_else(|| Error::invalid("unknown item"))?;
+            Ok(ItemStack::new(item, c.count.min(MAX_NBT_COUNT)))
+        })
+        .collect()
+}
+
+/// The most items of a stack read from NBT (`item_nbt::stack_from_nbt`).
+const MAX_NBT_COUNT: i32 = 99;
+
+/// The stacks of handles, copied.
+pub(super) fn handle_stacks(stacks: &Stacks, handles: &[Handle]) -> Result<Vec<ItemStack>> {
+    handles.iter().map(|&s| stacks.get(s)).collect()
+}
+
+/// Writes the stacks into the slots from `first` on.
 pub(super) fn write(
     w: &mut PluginWorld<'_>,
     h: &Holder,
     first: u32,
-    handles: &[Handle],
+    new: Vec<ItemStack>,
 ) -> Result<()> {
+    if matches!(h.kind, holder::BLOCK | holder::BLOCK_ENTITY) {
+        return write_block(w, h, first, new);
+    }
     let stacks = &w.1.plugin().item_stacks;
-    let new = handles
-        .iter()
-        .map(|&s| stacks.get(s))
-        .collect::<Result<Vec<_>>>()?;
-    size(w.0.level(), stacks, h)?;
-    let slots = range(w.0.level(), stacks, h, first, new.len())?;
+    let slots = range(size(w.0.level(), stacks, h)?, first, new.len())?;
+    if !slots.is_empty() && h.kind == holder::ENTITY {
+        w.link_inventory();
+    }
     match h.kind {
         holder::ENTITY => match entity(w.0.level(), h.entity)? {
             EntityHolder::Player(id) => {
@@ -190,9 +255,6 @@ pub(super) fn write(
                 ContainerRef::Entity(id).set_slots(w.0.level_mut(), slots.start, new);
             }
         },
-        holder::BLOCK | holder::BLOCK_ENTITY => {
-            write_block(w, h, first, new)?;
-        }
         holder::CONTAINER => {
             let shared = stacks.containers.get(h.container)?;
             for (i, stack) in slots.zip(new) {
@@ -218,9 +280,11 @@ pub(super) fn write_block(
     new: Vec<ItemStack>,
 ) -> Result<()> {
     let level = w.level()?;
-    size(level, w.stacks(), h)?;
-    let slots = range(level, w.stacks(), h, first, new.len())?;
     let c = block(level, h)?;
+    let slots = range(c.size(level), first, new.len())?;
+    if !slots.is_empty() {
+        w.stacks().link_inventory(w.world_id());
+    }
     c.set_slots(w.level_mut()?, slots.start, new);
     Ok(())
 }
@@ -344,4 +408,76 @@ pub(super) fn set_offers(
         }
         _ => Err(Error::invalid("only entities and menus trade")),
     }
+}
+
+/// The container block of a holder whose slot size a plugin sets: `UNSUPPORTED` for other
+/// holders and blocks without the setting.
+fn sized(level: &Level, h: &Holder) -> Result<ContainerRef> {
+    match h.kind {
+        holder::BLOCK | holder::BLOCK_ENTITY => block(level, h),
+        _ => Err(Error::unsupported()),
+    }
+}
+
+/// Bukkit's `Inventory.getMaxStackSize` of a container block (`holder_max_stack`).
+pub(super) fn max_stack(level: &Level, h: &Holder) -> Result<u32> {
+    sized(level, h)?
+        .plugin_max_stack(level)
+        .ok_or_else(Error::unsupported)
+}
+
+/// Bukkit's `Inventory.setMaxStackSize` of a container block (`set_holder_max_stack`): kept
+/// in memory with its block entity; no stack changes.
+pub(super) fn set_max_stack(w: &mut impl super::LevelWrite, h: &Holder, max: u32) -> Result<()> {
+    let c = sized(w.level()?, h)?;
+    if c.set_plugin_max_stack(w.level_mut()?, max) {
+        Ok(())
+    } else {
+        Err(Error::unsupported())
+    }
+}
+
+#[test]
+fn slot_contents_carry_plain_stacks_without_handles() {
+    let stacks = Stacks::default();
+    let stone = hybrid_data::registry::ITEM
+        .id(hybrid_data::names::item::STONE)
+        .expect("stone");
+    let mut named = ItemStack::new(stone, 2);
+    named.patch_mut().set(0, vec![1].into_boxed_slice());
+    let read = vec![ItemStack::new(stone, 5), ItemStack::EMPTY, named.clone()];
+    let mut out = [SlotContent {
+        item: 7,
+        count: 7,
+        stack: item_stack::EMPTY,
+    }; 4];
+    deliver_contents(&stacks, read, &mut out).expect("delivered");
+    assert_eq!((out[0].item, out[0].count), (u32::from(stone), 5));
+    assert_eq!(out[0].stack, item_stack::EMPTY);
+    assert_eq!(
+        (out[1].item, out[1].count, out[1].stack),
+        (0, 0, item_stack::EMPTY)
+    );
+    assert_eq!(
+        (out[3].item, out[3].count, out[3].stack),
+        (0, 0, item_stack::EMPTY)
+    );
+    assert_ne!(out[2].stack, item_stack::EMPTY);
+    // Written back: the same stacks; a count beyond 99 as NBT reads it.
+    out[1] = SlotContent {
+        item: u32::from(stone),
+        count: 500,
+        stack: item_stack::EMPTY,
+    };
+    let back = content_stacks(&stacks, &out).expect("written");
+    assert_eq!(back[0], ItemStack::new(stone, 5));
+    assert_eq!(back[1], ItemStack::new(stone, 99));
+    assert_eq!(back[2], named);
+    assert!(back[3].is_empty());
+    let unknown = SlotContent {
+        item: u32::from(u16::MAX),
+        count: 1,
+        stack: item_stack::EMPTY,
+    };
+    assert!(content_stacks(&stacks, &[unknown]).is_err());
 }

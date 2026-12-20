@@ -16,10 +16,10 @@ mod chat;
 mod data;
 mod entities;
 mod execute;
-mod hybrid_op;
 mod items;
 mod players;
 mod server;
+mod hybrid_op;
 mod sound;
 mod system;
 mod world;
@@ -97,11 +97,13 @@ pub mod suggest {
     /// Available data packs that are not selected (`DataPackCommand.UNSELECTED_PACKS`).
     pub const UNSELECTED_PACKS: &str = "datapack.unselected";
     /// Entity types `summon` may create; the client answers it itself.
-    pub const SUMMONABLE_ENTITIES: &str = "minecraft:summonable_entities";
+    pub const SUMMONABLE_ENTITIES: &str =
+        hybrid_data::names::command_suggestion_type::SUMMONABLE_ENTITIES;
     /// Sound event ids; the client answers it itself.
-    pub const AVAILABLE_SOUNDS: &str = "minecraft:available_sounds";
+    pub const AVAILABLE_SOUNDS: &str =
+        hybrid_data::names::command_suggestion_type::AVAILABLE_SOUNDS;
     /// Post effect ids; the client answers it itself.
-    pub const POST_EFFECTS: &str = "minecraft:post_effects";
+    pub const POST_EFFECTS: &str = hybrid_data::names::command_suggestion_type::POST_EFFECTS;
     /// The criteria of the `advancement` argument (`/advancement ... only <advancement>`).
     pub const ADVANCEMENT_CRITERIA: &str = "advancement.criteria";
     /// Names of the server's plugins (`/version <plugin>`).
@@ -927,7 +929,7 @@ pub enum CommandId {
     BukkitVersion,
     /// `paper <version|dumpplugins|entity list|chunkinfo|mobcaps>` (Paper admin commands).
     Paper(PaperOp),
-    /// Hybrid's own `hybrid ...` (`hyb`), also `tps` and `mspt`.
+    /// Hybrid's own `hybrid ...` (`soul`), also `tps` and `mspt`.
     Hybrid(HybridOp),
     /// `spectate [<target> [<player>]]`.
     Spectate,
@@ -1022,7 +1024,7 @@ pub struct ServerCommands {
 }
 
 /// Registers the commands of a server: Vanilla's, Paper's `plugins` (`pl`) and Hybrid's
-/// `hybrid` (`hyb`, also as `hybrid:hybrid`, `hybrid:hyb`, `hybrid:tps` and
+/// `hybrid` (`soul`, also as `hybrid:hybrid`, `hybrid:soul`, `hybrid:tps` and
 /// `hybrid:mspt`). With `options.bukkit` `version`, `ver` and `about` are Bukkit's and
 /// Vanilla's `version` is `minecraft:version`, as on Paper, and `tps` and `mspt` are there
 /// without a namespace.

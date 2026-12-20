@@ -7,6 +7,7 @@
 //! existing world, unless `generation.switch` is on (with a warning about the border between
 //! the old and the new chunks). A world whose plugin generator is missing does not start.
 
+use hybrid_data::names;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -82,9 +83,9 @@ pub(crate) fn bukkit_yml(server_dir: &Path, world: &str) -> Option<String> {
 /// `<level>_<namespace>_<path>`, as Paper names it (the worlds of a `WorldCreator` key).
 pub(crate) fn bukkit_world_name(level_name: &str, dimension: &str) -> Option<String> {
     match dimension {
-        "minecraft:overworld" => Some(level_name.to_owned()),
-        "minecraft:the_nether" => Some(format!("{level_name}_nether")),
-        "minecraft:the_end" => Some(format!("{level_name}_the_end")),
+        names::dimension::OVERWORLD => Some(level_name.to_owned()),
+        names::dimension::THE_NETHER => Some(format!("{level_name}_nether")),
+        names::dimension::THE_END => Some(format!("{level_name}_the_end")),
         other => match other.split_once(':') {
             Some((namespace, path)) if namespace != "minecraft" => Some(format!(
                 "{level_name}_{namespace}_{}",

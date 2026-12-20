@@ -402,10 +402,11 @@ fn get_range(url: &str, start: u64, end: u64) -> Result<Vec<u8>, Error> {
 /// The size of the file at `url` (`Content-Length` of a `HEAD` request).
 #[cfg(feature = "fetch")]
 fn file_size(url: &str) -> Result<u64, Error> {
-    let response = hybrid_platform::http::Client::new(&hybrid_platform::http::Config::default())
-        .head(url)
-        .call()
-        .map_err(|e| Error::Download(format!("{url} (HEAD): {e}")))?;
+    let response =
+        hybrid_platform::http::Client::new(&hybrid_platform::http::Config::default())
+            .head(url)
+            .call()
+            .map_err(|e| Error::Download(format!("{url} (HEAD): {e}")))?;
     if response.status() != 200 {
         return Err(Error::Download(format!(
             "{url} (HEAD): status {}",
@@ -431,7 +432,8 @@ fn file_size(url: &str) -> Result<u64, Error> {
 fn open_range(url: &str, start: u64, end: u64) -> Result<impl Read + use<>, Error> {
     let range = format!("bytes={start}-{}", end.saturating_sub(1));
     let fail = |e: String| Error::Download(format!("{url} ({range}): {e}"));
-    let client = hybrid_platform::http::Client::new(&hybrid_platform::http::Config::default());
+    let client =
+        hybrid_platform::http::Client::new(&hybrid_platform::http::Config::default());
     let response = client
         .get(url)
         .header("Range", &range)

@@ -70,9 +70,13 @@ pub(super) fn host_of(relay: &str) -> &str {
 
 /// The certificate name a relay reports, if it may be used for `host`: the host itself or a
 /// name under the host's parent domain (`eu1.relays.example.org` for `tunnel.example.org`).
-/// Anything else is ignored, so a forged probe answer cannot point the check elsewhere.
+/// Anything else (also a name that is no valid host name) is ignored, so a forged probe answer
+/// cannot point the check elsewhere or make the connection fail before it starts.
 pub(super) fn tls_name(host: &str, reported: &str) -> String {
     let reported = reported.trim().trim_end_matches('.').to_ascii_lowercase();
+    if !is_host_name(&reported) {
+        return host.to_owned();
+    }
     let parent = host
         .split_once('.')
         .map(|(_, p)| p)
@@ -81,6 +85,21 @@ pub(super) fn tls_name(host: &str, reported: &str) -> String {
         && (reported.eq_ignore_ascii_case(host)
             || parent.is_some_and(|p| reported.ends_with(&format!(".{}", p.to_ascii_lowercase()))));
     if ok { reported } else { host.to_owned() }
+}
+
+/// A DNS host name: dot-separated labels of 1 to 63 letters, digits and hyphens (none at a
+/// label's start or end), 253 characters at most.
+fn is_host_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 253
+        && name.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
 }
 
 /// Probes one relay: time to the answer and what it reports.
@@ -282,6 +301,17 @@ mod tests {
         assert_eq!(tls_name(host, "evil.example.com"), host);
         assert_eq!(tls_name(host, "example.org.evil.net"), host);
         assert_eq!(tls_name("relay.org", "x.org"), "relay.org");
+        // A forged probe answer with a name that is no host name falls back to the host.
+        for bad in [
+            "a b.example.org",
+            "-a.example.org",
+            "a..example.org",
+            "a_b.example.org",
+        ] {
+            assert_eq!(tls_name(host, bad), host);
+        }
+        let long = format!("{}.example.org", "a".repeat(64));
+        assert_eq!(tls_name(host, &long), host);
         assert_eq!(host_of("[2001:db8::1]:25580"), "2001:db8::1");
     }
 }

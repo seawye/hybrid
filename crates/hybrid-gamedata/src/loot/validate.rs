@@ -12,6 +12,7 @@ use super::{
     IntProvider, IntRange, LootTables, NbtSource, Pool, ScoreTarget, Table, TableRef,
 };
 use serde_json::Value;
+use hybrid_data::names;
 
 /// A `ContextKeySet`'s allowed parameters (required and optional), as bits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,13 +52,13 @@ impl ParamSet {
     /// The command key sets by registry name (`minecraft:chest`, …).
     pub fn by_name(name: &str) -> Option<ParamSet> {
         Some(match name {
-            "minecraft:chest" => Self::CHEST,
-            "minecraft:fishing" => Self::FISHING,
-            "minecraft:command_predicate" => Self::COMMAND_PREDICATE,
-            "minecraft:command_modifier" => Self::COMMAND_MODIFIER,
-            "minecraft:command_compute_default" => Self::COMPUTE_DEFAULT,
-            "minecraft:command_compute_position" => Self::COMPUTE_POSITION,
-            "minecraft:command_compute_entity" => Self::COMPUTE_ENTITY,
+            names::context_key_set::CHEST => Self::CHEST,
+            names::context_key_set::FISHING => Self::FISHING,
+            names::context_key_set::COMMAND_PREDICATE => Self::COMMAND_PREDICATE,
+            names::context_key_set::COMMAND_MODIFIER => Self::COMMAND_MODIFIER,
+            names::context_key_set::COMMAND_COMPUTE_DEFAULT => Self::COMPUTE_DEFAULT,
+            names::context_key_set::COMMAND_COMPUTE_POSITION => Self::COMPUTE_POSITION,
+            names::context_key_set::COMMAND_COMPUTE_ENTITY => Self::COMPUTE_ENTITY,
             _ => return None,
         })
     }

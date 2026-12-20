@@ -33,5 +33,5 @@ pub struct VibrationData {
 /// they belong to: `VibrationInfo` keeps its `source` and `projectile_owner` UUIDs and finds
 /// the entities when it is used (`getEntity(level)`), so entities that load after the block
 /// (or never) keep them across saves.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, hybrid_macros::CutTracked)]
 pub struct LoadedUuids(pub(crate) Vec<(Vibration, [Option<u128>; 2])>);

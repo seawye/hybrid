@@ -141,6 +141,14 @@ impl Path {
         self.next >= self.nodes.len()
     }
 
+    pub(crate) fn previous_and_next(&self) -> Option<(BlockPos, BlockPos)> {
+        let previous = self.next.checked_sub(1)?;
+        Some((
+            self.nodes.get(previous)?.pos(),
+            self.nodes.get(self.next)?.pos(),
+        ))
+    }
+
     /// `getEntityPosAtNode`.
     pub fn entity_pos_at(&self, width: f32, index: usize) -> Vec3 {
         let Some(n) = self.nodes.get(index) else {

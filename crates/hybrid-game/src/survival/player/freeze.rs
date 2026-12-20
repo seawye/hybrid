@@ -1,13 +1,14 @@
 //! Players freezing in powder snow (`LivingEntity.canFreeze` and `aiStep`'s freezing).
 
 use hybrid_config::GameMode;
+use hybrid_data::names;
 use hybrid_world::entity::EntityMut;
 
 use super::{DamageSource, Env, hurt};
 use crate::state::PlayerData;
 
 /// `SPEED_MODIFIER_POWDER_SNOW_ID`.
-const POWDER_SNOW_SPEED: &str = "minecraft:powder_snow";
+const POWDER_SNOW_SPEED: &str = names::block::POWDER_SNOW;
 
 /// `LivingEntity.canFreeze` of a player: not a spectator, not on fire, no leather armor.
 pub(super) fn player_can_freeze(
@@ -36,8 +37,12 @@ pub(super) fn player_can_freeze(
     .into_iter()
     .any(|slot| {
         let id = crate::item::item_id(player.inventory.equipment(slot));
-        crate::tags::item_known(data, id.0, hybrid_data::tags::item::FREEZE_IMMUNE_WEARABLES)
-            .unwrap_or_else(|| leather.contains(&id))
+        crate::tags::item_known(
+            data,
+            id.0,
+            hybrid_data::tags::item::FREEZE_IMMUNE_WEARABLES,
+        )
+        .unwrap_or_else(|| leather.contains(&id))
     })
 }
 

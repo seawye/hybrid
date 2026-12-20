@@ -3,6 +3,7 @@
 //! a call runs on owns the entity (the host checked it); the logic lives in
 //! [`super::world_api`] and [`super::entity_api`].
 
+use hybrid_data::names;
 use std::sync::OnceLock;
 
 use hybrid_abi::entities::{
@@ -167,7 +168,7 @@ fn prop_tag(p: u32) -> u32 {
     clippy::cast_possible_truncation,
     reason = "integer properties are whole numbers far inside i64"
 )]
-fn tagged(p: u32, v: f64) -> Value {
+pub(super) fn tagged(p: u32, v: f64) -> Value {
     let tag = prop_tag(p);
     Value {
         tag,
@@ -184,17 +185,22 @@ fn tagged(p: u32, v: f64) -> Value {
     }
 }
 
-/// A tagged value as the number properties take.
+/// A tagged value as the number properties take, also Infinity or NaN.
 #[allow(
     clippy::cast_precision_loss,
     reason = "property values are far inside f64's exact integers"
 )]
-fn number(value: &Value) -> Result<f64> {
-    let v = match value.tag {
+fn any_number(value: &Value) -> Result<f64> {
+    Ok(match value.tag {
         value_tag::BOOL | value_tag::INT => value.i as f64,
         value_tag::FLOAT => value.f,
         _ => return Err(Error::invalid("a property takes a bool or a number")),
-    };
+    })
+}
+
+/// [`any_number`], finite.
+fn number(value: &Value) -> Result<f64> {
+    let v = any_number(value)?;
     if v.is_finite() {
         Ok(v)
     } else {
@@ -266,16 +272,19 @@ impl LevelView<'_> {
 
     pub(super) fn event_entities(&mut self) -> Result<&mut Entities> {
         if let Some(level) = self.peers.as_deref_mut() {
-            return Ok(&mut level.entities);
+            return Ok(&mut *level.entities);
+        }
+        if let Some(entities) = self.lent_entities.as_deref_mut() {
+            return Ok(entities);
         }
         match &mut self.damage {
             Some(DamageWorld::Split(_, entities)) => Ok(entities),
-            Some(DamageWorld::Level(level)) => Ok(&mut level.entities),
+            Some(DamageWorld::Level(level)) => Ok(&mut *level.entities),
             _ => self
                 .play
                 .as_deref_mut()
                 .and_then(|play| play.level_mut())
-                .map(|level| &mut level.entities)
+                .map(|level| &mut *level.entities)
                 .ok_or_else(Error::wrong_owner),
         }
     }
@@ -380,15 +389,43 @@ fn in_box(
         return Err(Error::invalid("the box is out of range"));
     }
     entity_ops::entities_in_box(w.entities()?, min, max, opt_name(kind)?, &mut |e| {
-        out(&EntityInfo {
-            uuid: Uuid::from_u128(e.uuid),
-            pos: to_vec3(e.pos),
-            yaw: e.yaw,
-            pitch: e.pitch,
-            kind: type_key(e.kind),
-        });
+        out(&info(&e));
     });
     Ok(())
+}
+
+fn info(e: &entity_ops::EntityInfo) -> EntityInfo {
+    EntityInfo {
+        uuid: Uuid::from_u128(e.uuid),
+        pos: to_vec3(e.pos),
+        yaw: e.yaw,
+        pitch: e.pitch,
+        kind: type_key(e.kind),
+    }
+}
+
+/// A query into `out`: the first entities it finds and how many it found.
+fn found_into(
+    out: &mut [EntityInfo],
+    query: impl FnOnce(&mut dyn FnMut(&EntityInfo)) -> Result<()>,
+) -> Result<u32> {
+    let mut n = 0usize;
+    query(&mut |e| {
+        if let Some(slot) = out.get_mut(n) {
+            *slot = *e;
+        }
+        n += 1;
+    })?;
+    u32::try_from(n).map_err(|_| Error::invalid("too many entities"))
+}
+
+fn all_into(w: &impl ReadWorld, kind: Key, out: &mut [EntityInfo]) -> Result<u32> {
+    let entities = w.entities()?;
+    let kind = opt_name(kind)?;
+    found_into(out, |f| {
+        entity_ops::all_entities(entities, kind, &mut |e| f(&info(&e)));
+        Ok(())
+    })
 }
 
 /// `get` of several properties; one the entity does not have reads as [`value_tag::NONE`].
@@ -538,6 +575,25 @@ macro_rules! entities_read {
                 in_box(self, area, kind, out)
             }
 
+            fn in_box_into(
+                &self,
+                _world: WorldHandle,
+                area: Aabb,
+                kind: Key,
+                out: &mut [EntityInfo],
+            ) -> Result<u32> {
+                found_into(out, |f| in_box(self, area, kind, f))
+            }
+
+            fn all_into(
+                &self,
+                _world: WorldHandle,
+                kind: Key,
+                out: &mut [EntityInfo],
+            ) -> Result<u32> {
+                all_into(self, kind, out)
+            }
+
             fn get(&self, entity: Uuid, p: u32) -> Result<Value> {
                 get(self, entity, p)
             }
@@ -614,6 +670,14 @@ entities_read!(PluginWorld<'_>);
 entities_read!(LevelView<'_>);
 
 /// The yaw and pitch of a spawn as the `Rotation` of its data, unless the data has one.
+/// Whether a spawn brings entity data beyond its UUID and rotation (a copy, a snapshot, summon
+/// data): Vanilla's `/summon` finalizes only a mob summoned without data, and Paper spawns a
+/// copy or snapshot without `finalizeSpawn`.
+fn carries_data(nbt: &Compound) -> bool {
+    nbt.iter()
+        .any(|(key, _)| key != "UUID" && key != "Rotation")
+}
+
 fn with_rotation(mut nbt: Compound, yaw: f32, pitch: f32) -> Result<Compound> {
     if !yaw.is_finite() || !pitch.is_finite() {
         return Err(Error::invalid("the rotation is not finite"));
@@ -698,7 +762,7 @@ fn spawn_data(spec: &SpawnSpec) -> Result<(&'static str, [f64; 3], Compound)> {
 
 fn drop_data(spec: &SpawnSpec) -> Result<([f64; 3], Compound)> {
     let (kind, pos, nbt) = spawn_data(spec)?;
-    if kind != "minecraft:item" || nbt.get("Passengers").is_some() {
+    if kind != names::entity_type::ITEM || nbt.get("Passengers").is_some() {
         return Err(Error::invalid("a drop must be a single item entity"));
     }
     Ok((pos, nbt))
@@ -717,6 +781,17 @@ fn effect_instance(effect: &EffectSpec) -> Result<hybrid_game::effect::EffectIns
         .map_err(err)
 }
 
+/// A plugin's velocity, at most [`MAX_VELOCITY`] per axis.
+fn checked_velocity(velocity: Vec3) -> Result<[f64; 3]> {
+    let v = vec3(velocity);
+    if v.iter().any(|c| !c.is_finite() || c.abs() > MAX_VELOCITY) {
+        return Err(Error::invalid(
+            "a velocity is above 10 blocks per tick per axis",
+        ));
+    }
+    Ok(v)
+}
+
 impl EntitiesWrite for PluginWorld<'_> {
     fn teleport(&mut self, entity: Uuid, to: &Location) -> Result<()> {
         let pos = vec3(to.pos);
@@ -733,18 +808,13 @@ impl EntitiesWrite for PluginWorld<'_> {
     }
 
     fn set_velocity(&mut self, entity: Uuid, velocity: Vec3) -> Result<()> {
-        let v = vec3(velocity);
-        if v.iter().any(|c| !c.is_finite() || c.abs() > MAX_VELOCITY) {
-            return Err(Error::invalid(
-                "a velocity is above 10 blocks per tick per axis",
-            ));
-        }
+        let v = checked_velocity(velocity)?;
         entity_ops::set_velocity(self, entity.to_u128(), v).map_err(err)
     }
 
     fn spawn(&mut self, _world: WorldHandle, spec: &SpawnSpec) -> Result<Uuid> {
         let (kind, pos, nbt) = spawn_data(spec)?;
-        entity_ops::spawn_entity(self, kind, pos, &nbt)
+        entity_ops::spawn_entity(self, kind, pos, &nbt, !carries_data(&nbt))
             .map(Uuid::from_u128)
             .map_err(err)
     }
@@ -804,7 +874,12 @@ impl EntitiesWrite for PluginWorld<'_> {
         if let Some(r) = super::object_state_props::set(self, entity.to_u128(), p, value) {
             return r.map_err(err);
         }
-        let v = number(value)?;
+        // Paper's setLastDamage keeps any value, Infinity and NaN included.
+        let v = if p == prop::LAST_DAMAGE {
+            any_number(value)?
+        } else {
+            number(value)?
+        };
         if player_prop(p) {
             player_props::player_set(self, entity.to_u128(), p, v)
         } else {
@@ -993,10 +1068,15 @@ fn modifier_change(
 impl EntitiesWrite for LevelView<'_> {
     fn remove(&mut self, entity: Uuid) -> Result<()> {
         let entities = self
-            .death_entities
+            .lent_entities
             .as_deref_mut()
             .ok_or_else(Error::wrong_owner)?;
         entity_ops::remove_entity(entities, entity.to_u128()).map_err(err)
+    }
+
+    fn set_velocity(&mut self, entity: Uuid, velocity: Vec3) -> Result<()> {
+        let v = checked_velocity(velocity)?;
+        entity_ops::set_entity_velocity(self.event_entities()?, entity.to_u128(), v).map_err(err)
     }
 
     fn set_attribute_base(&mut self, entity: Uuid, attribute: Key, base: f64) -> Result<()> {
@@ -1066,8 +1146,8 @@ impl EntitiesWrite for LevelView<'_> {
         use hybrid_data::entity::ids;
         let (kind, pos, nbt) = spawn_data(spec)?;
         let kind = match kind {
-            "minecraft:item" => ids::ITEM,
-            "minecraft:armor_stand" => ids::ARMOR_STAND,
+            names::entity_type::ITEM => ids::ITEM,
+            names::entity_type::ARMOR_STAND => ids::ARMOR_STAND,
             _ => return Err(err(hybrid_abi::status::WRONG_OWNER)),
         };
         let level = self.event_level()?;
@@ -1130,6 +1210,11 @@ impl EntitiesWrite for LevelView<'_> {
             let id = player_props::any_entity(entities, uuid).map_err(err)?;
             let value = number(value)?;
             if entities.player(id).is_some() {
+                // A player that is not acting (its quit event): what its own data holds is set
+                // live and saved with it; the rest needs its whole world.
+                if !player_props::live_player_key(p) {
+                    return Err(Error::wrong_owner());
+                }
                 return player_props::set_live_player(entities, id, p, value).map_err(err);
             }
             if entities.mob(id).is_none() || (p == prop::HEALTH && value == 0.0) {
@@ -1263,11 +1348,9 @@ fn spawn_event_lends_persistent_data_only_for_the_new_entity() {
             let stacks = crate::items::Stacks::default();
             let uuid = event.entity;
             let mut view = LevelView::new(world, 0, 0, &stacks).with_entity_data(uuid, data);
-            assert!(
-                view.owns(&hybrid_plugin_host::api::Subject::Entity(Uuid::from_u128(
-                    uuid
-                )))
-            );
+            assert!(view.owns(&hybrid_plugin_host::api::Subject::Entity(
+                Uuid::from_u128(uuid)
+            )));
             assert_eq!(view.persistent_mut(1), Err(Error::wrong_owner()));
             let values = view.persistent_mut(uuid).expect("spawn data");
             assert_eq!(values.remove("test:old"), Some(Tag::Int(7)));
@@ -1282,9 +1365,12 @@ fn spawn_event_lends_persistent_data_only_for_the_new_entity() {
 
     let mut level = crate::test_level::flat_level();
     let pig = |uuid| {
-        parse_snbt(r#"{id:"minecraft:pig",Pos:[0.5d,-59.0d,0.5d],BukkitValues:{"test:old":7}}"#)
-            .expect("pig")
-            .with("UUID", Tag::uuid(uuid))
+        parse_snbt(&format!(
+            r#"{{id:"{}",Pos:[0.5d,-59.0d,0.5d],BukkitValues:{{"test:old":7}}}}"#,
+            names::entity_type::PIG
+        ))
+        .expect("pig")
+        .with("UUID", Tag::uuid(uuid))
     };
     assert!(level.load_entity(pig(1)));
     level.set_hooks(std::sync::Arc::new(Listener));
@@ -1307,4 +1393,100 @@ fn spawn_event_lends_persistent_data_only_for_the_new_entity() {
         level.entities.persistent_data(replacement),
         Some(&Compound::new().with("test:old", Tag::Int(7)))
     );
+}
+
+#[test]
+fn quit_listeners_set_the_players_own_data_and_refuse_world_changes() {
+    use hybrid_game::hooks::HookWorld;
+    use hybrid_game::player::PlayerData;
+    use hybrid_world::entity::Rotation;
+
+    let mut level = crate::test_level::flat_level();
+    let ids = std::sync::Arc::clone(level.network_ids_arc());
+    let id = level.entities.spawn_player(
+        &ids,
+        1,
+        hybrid_base::Vec3::ZERO,
+        Rotation::default(),
+        PlayerData::placeholder(),
+    );
+    let stacks = crate::items::Stacks::default();
+    let player = Uuid::from_u128(1);
+    {
+        // AuthMe restores the walking speed in PlayerQuitEvent: saved with the player after it.
+        let mut view = LevelView::new(HookWorld::NONE, 0, 0, &stacks);
+        view.peers = Some(&mut level);
+        let speed = super::entity_gaps::float(0.3);
+        view.set(player, prop::PLAYER_WALK_SPEED, &speed)
+            .expect("walk speed");
+        let game_mode = super::entity_gaps::float(1.0);
+        assert_eq!(
+            view.set(player, prop::PLAYER_GAME_MODE, &game_mode),
+            Err(Error::wrong_owner())
+        );
+    }
+    let p = level.entities.player(id).expect("player");
+    assert!((p.survival.abilities.walking_speed - 0.3).abs() < f32::EPSILON);
+}
+
+#[test]
+fn plugin_teleports_a_player_to_an_unloaded_chunk() {
+    use hybrid_game::player::PlayerData;
+
+    let mut level = crate::test_level::flat_level();
+    let ids = std::sync::Arc::clone(level.network_ids_arc());
+    let id = level.entities.spawn_player(
+        &ids,
+        1,
+        hybrid_base::Vec3::ZERO,
+        hybrid_world::entity::Rotation::default(),
+        PlayerData::placeholder(),
+    );
+    // Paper's `Player.teleport` succeeds there too; the chunks load around the player after it.
+    let to = hybrid_base::Vec3::new(10_000.5, -60.0, 0.5);
+    assert!(!level.is_loaded(hybrid_base::BlockPos::containing(to.x, to.y, to.z)));
+    assert!(hybrid_command_exec::exec::teleport_local_player(
+        &mut level, id, to, 0.0, 0.0
+    ));
+    assert_eq!(level.entities.store.get(id).expect("player").pos(), to);
+}
+
+/// A copy's data keeps `finalizeSpawn` away (no second, random chicken of a jockey); a plain
+/// spawn with only the UUID and rotation the layer adds is finalized as `/summon` is.
+#[test]
+fn only_a_spawn_without_data_is_finalized() {
+    let parse = |s: &str| hybrid_nbt::snbt::parse_compound(s).expect("snbt");
+    assert!(!carries_data(&Compound::new()));
+    assert!(!carries_data(&parse(
+        "{UUID:[I;1,2,3,4],Rotation:[90.0f,0.0f]}"
+    )));
+    assert!(carries_data(&parse(
+        "{UUID:[I;1,2,3,4],IsBaby:0b,Health:20.0f}"
+    )));
+}
+
+/// Inside another player's event (a `BlockBreakEvent`'s listener), `ArmorStand.setJumping` keeps
+/// the flag as outside events.
+#[test]
+fn event_listeners_set_a_mob_flag_of_an_armor_stand() {
+    use hybrid_game::hooks::HookWorld;
+
+    let mut level = crate::test_level::flat_level();
+    let stand = parse_snbt(&format!(
+        r#"{{id:"{}",Pos:[0.5d,-59.0d,0.5d]}}"#,
+        names::entity_type::ARMOR_STAND
+    ))
+    .expect("armor stand")
+    .with("UUID", Tag::uuid(5));
+    assert!(level.load_entity(stand));
+    let stacks = crate::items::Stacks::default();
+    {
+        let mut view = LevelView::new(HookWorld::NONE, 0, 0, &stacks);
+        view.peers = Some(&mut level);
+        let on = super::entity_gaps::float(1.0);
+        view.set(Uuid::from_u128(5), prop::JUMPING, &on)
+            .expect("jumping");
+    }
+    let id = level.entities.store.by_uuid(5).expect("stand");
+    assert!(level.entities.mob(id).expect("a mob").jumping);
 }

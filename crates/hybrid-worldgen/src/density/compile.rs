@@ -5,13 +5,13 @@
 use hybrid_base::jcast;
 use std::sync::Arc;
 
+use rustc_hash::FxHashMap;
 use hybrid_base::math::f2i;
 use hybrid_base::random::RandomSource;
-use rustc_hash::FxHashMap;
 
 use super::function::{
-    ALL_AXES, AXIS_X, AXIS_Y, AXIS_Z, Axis, BinaryOp, DensityFunction, F32, F64, Kind, NoiseRef,
-    RoundMode, ShiftKind, SimpleKind, TilingMode, UnaryOp,
+    ALL_AXES, AXIS_X, AXIS_Y, AXIS_Z, Axis, BinaryOp, DensityFunction, F32, F64, Holder, Kind,
+    NoiseRef, RoundMode, ShiftKind, SimpleKind, TilingMode, UnaryOp,
 };
 use super::program::{
     ContextField, DomainWarp, GradientTiling, IntervalSelectTable, Op, OpIndex, Program,
@@ -39,6 +39,9 @@ pub struct DensityCompiler<'a> {
     compiled: FxHashMap<DensityFunction, OpIndex>,
     /// Noise instances by identity.
     noise_indices: FxHashMap<*const Noise, u32>,
+    /// Functions compiled instead of `worldgen/density_function` entries, by id
+    /// ([`Self::replacing`]).
+    replacements: FxHashMap<Arc<str>, DensityFunction>,
     program: Program,
 }
 
@@ -60,8 +63,30 @@ impl<'a> DensityCompiler<'a> {
             prepared_caches: FxHashMap::default(),
             compiled: FxHashMap::default(),
             noise_indices: FxHashMap::default(),
+            replacements: FxHashMap::default(),
             program: Program::default(),
         }
+    }
+
+    /// This compiler, compiling each function of `replacements` wherever a function references
+    /// the `worldgen/density_function` entry it is paired with (a namespaced id), instead of
+    /// the entry.
+    #[must_use]
+    pub fn replacing(mut self, replacements: &[(String, DensityFunction)]) -> Self {
+        self.replacements.extend(
+            replacements
+                .iter()
+                .map(|(id, function)| (Arc::from(id.as_str()), function.clone())),
+        );
+        self
+    }
+
+    /// The value of a reference: its entry's, or the one [`Self::replacing`] gave for it.
+    fn referenced(&self, holder: &Holder) -> DensityFunction {
+        self.replacements
+            .get(&holder.id)
+            .unwrap_or(&holder.value)
+            .clone()
     }
 
     /// `getSampler(function)`: compiles `function` once; equal functions share one id.
@@ -97,7 +122,7 @@ impl<'a> DensityCompiler<'a> {
     /// everything else is rewritten recursively.
     fn inline_and_prepare_caches(&mut self, function: &DensityFunction) -> DensityFunction {
         let function = match function.kind() {
-            Kind::Reference(holder) => holder.value.clone(),
+            Kind::Reference(holder) => self.referenced(holder),
             _ => function.clone(),
         };
         if let Kind::Cache(input) = function.kind() {
@@ -181,6 +206,11 @@ impl<'a> DensityCompiler<'a> {
                 let noise = Noise::simplex(&mut AnyRandom::Legacy(random), true);
                 let noise = self.noise_index(Arc::new(noise));
                 self.push(Op::EndIslands { noise })
+            }
+            Kind::External(external) => {
+                let index = table_index(&self.program.externals);
+                self.program.externals.push(Arc::clone(&external.sampler));
+                self.push(Op::External { external: index })
             }
             Kind::DistanceToPoint { point, metric } => self.push(Op::DistanceToPoint {
                 x: point[0],
@@ -285,7 +315,10 @@ impl<'a> DensityCompiler<'a> {
             ),
             // A reference that survived rewriting (its value did not change): Vanilla's
             // `HolderHolder.compileSampler` compiles the value.
-            Kind::Reference(holder) => self.compile_node(&holder.value),
+            Kind::Reference(holder) => {
+                let value = self.referenced(holder);
+                self.compile_node(&value)
+            }
         }
     }
 

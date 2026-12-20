@@ -41,6 +41,7 @@ use crate::vanilla::{download, http_json, java_tool, remove_dir, run, sha256_fil
 mod diff;
 mod moddata;
 mod old;
+mod settle;
 use diff::{Groups, diff_worlds, render};
 
 /// The name the load bot's first player gets.
@@ -66,7 +67,10 @@ const LEGS: &[(&str, &str)] = &[
         "made-own",
         "world made by Hybrid (own format) -> export -> Vanilla",
     ),
-    ("paper", "Paper world -> Hybrid (balanced profile) -> Paper"),
+    (
+        "paper",
+        "Paper world -> Hybrid (balanced profile) -> Paper",
+    ),
     (
         "spigot",
         "Spigot world (world_nether, world_the_end) -> Hybrid (spigot profile) -> Spigot",
@@ -786,7 +790,9 @@ fn hybrid_tool(ctx: &Ctx, name: &str, args: &[&str]) -> Result<()> {
     let dir = ctx.out.join(name);
     let mut cmd = Command::new(&ctx.hybrid);
     clean_env(&mut cmd);
-    cmd.current_dir(&dir).env("HYBRID_EULA", "true").args(args);
+    cmd.current_dir(&dir)
+        .env("HYBRID_EULA", "true")
+        .args(args);
     let out = cmd.output().map_err(|e| format!("hybrid: {e}"))?;
     let log = dir.join(format!("{}.log", args[0]));
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -807,7 +813,7 @@ fn hybrid_tool(ctx: &Ctx, name: &str, args: &[&str]) -> Result<()> {
 pub(crate) fn clean_env(cmd: &mut Command) {
     for (k, _) in std::env::vars_os() {
         let k_text = k.to_string_lossy();
-        if k_text.starts_with("HYBRID_") || k_text.starts_with("HYBRID_") {
+        if k_text.starts_with("HYBRID_") || k_text.starts_with("VANILLITE_") {
             cmd.env_remove(k);
         }
     }
@@ -1123,14 +1129,17 @@ fn session(
         server
             .wait_for(JOINED, Duration::from_secs(60))
             .map_err(|e| format!("{PLAYER} did not join ({e}); see bot.log and the server log"))?;
+        let joined_at = Instant::now();
+        settle::wait_generated(server, dir);
+        let rest = |secs| Duration::from_secs(secs).saturating_sub(joined_at.elapsed());
         if phase == Phase::Seed {
-            server.pause(Duration::from_secs(3));
+            server.pause(rest(3));
             for c in &player {
                 rc(server, c)?;
             }
             server.pause(Duration::from_secs(3));
         } else {
-            server.pause(Duration::from_secs(6));
+            server.pause(rest(6).max(Duration::from_secs(1)));
         }
         Ok(())
     })();

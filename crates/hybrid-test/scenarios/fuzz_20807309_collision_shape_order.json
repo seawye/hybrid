@@ -1,0 +1,114 @@
+{
+  "description": "Random parity scenario (#132), seed 20807309: a pig 1e-8 off the face of fallen gravel moves onto it, as BlockCollisions yields the shapes in Z, Y, X order and Shapes.collide stops below its epsilon only before a later shape.",
+  "tier": "fast",
+  "time": 18000,
+  "difficulty": "normal",
+  "region": [
+    [
+      0,
+      -62,
+      0
+    ],
+    [
+      15,
+      -36,
+      15
+    ]
+  ],
+  "ticks": 21,
+  "setup": [
+    {
+      "op": "set",
+      "pos": [
+        9,
+        -54,
+        6
+      ],
+      "block": "minecraft:gravel"
+    }
+  ],
+  "entities": [
+    {
+      "name": "p",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        9.5,
+        -60.0,
+        9.5
+      ],
+      "rot": [
+        90.0,
+        0.0
+      ],
+      "inventory": [
+        [
+          0,
+          "minecraft:iron_pickaxe",
+          1
+        ],
+        [
+          1,
+          "minecraft:rail",
+          8
+        ],
+        [
+          2,
+          "minecraft:cobblestone",
+          32
+        ],
+        [
+          3,
+          "minecraft:oak_planks",
+          16
+        ],
+        [
+          4,
+          "minecraft:shears",
+          1
+        ],
+        [
+          5,
+          "minecraft:oak_log",
+          8
+        ],
+        [
+          20,
+          "minecraft:diamond_shovel",
+          1
+        ]
+      ]
+    },
+    {
+      "name": "m0",
+      "type": "minecraft:pig",
+      "pos": [
+        10.5,
+        -60,
+        6.5
+      ],
+      "rot": [
+        270.0,
+        0.0
+      ],
+      "seed": 775418,
+      "finalize": false
+    },
+    {
+      "name": "m1",
+      "type": "minecraft:spider",
+      "pos": [
+        12.5,
+        -60,
+        5.5
+      ],
+      "rot": [
+        180.0,
+        0.0
+      ],
+      "seed": 108719,
+      "finalize": false
+    }
+  ],
+  "actions": []
+}

@@ -35,7 +35,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use tokio_rustls::rustls;
 use tokio_rustls::rustls::client::danger::{
     HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier,
@@ -70,6 +70,10 @@ const AUTH_CONTEXT: &[u8] = b"hybrid-relay auth v1\0";
 const PROXY_SIGNATURE: &[u8; 12] = b"\r\n\r\n\0\r\nQUIT\n";
 /// Connecting, the TLS handshake, the authentication and opening a stream each get this.
 const STEP_TIMEOUT: Duration = Duration::from_secs(10);
+/// Player streams being opened at once at most: more open requests of the relay are dropped
+/// (each holds a socket for up to [`STEP_TIMEOUT`]), so a relay cannot use up the server's
+/// descriptors.
+const MAX_OPENING: usize = 256;
 /// Keep-alive interval; the connection is given up after three without a frame.
 const KEEPALIVE: Duration = Duration::from_secs(15);
 /// Longest wait between attempts.
@@ -203,6 +207,7 @@ impl Tunnel {
             key,
             state: Arc::clone(&state),
             joins: Arc::clone(&joins),
+            opening: Arc::new(Semaphore::new(MAX_OPENING)),
             previous: Mutex::new(String::new()),
             version: AtomicU16::new(VERSION_MOVE),
             conns: AtomicU32::new(0),
@@ -436,6 +441,8 @@ struct Task {
     key: Arc<Ed25519KeyPair>,
     state: Arc<Mutex<TunnelState>>,
     joins: Arc<AtomicU64>,
+    /// Player streams being opened ([`MAX_OPENING`]).
+    opening: Arc<Semaphore>,
     /// Id of the relay used last.
     previous: Mutex<String>,
     /// The control protocol version of the hello ([`VERSION`] after a relay refused the newer,
@@ -644,8 +651,9 @@ impl Task {
     ) -> End {
         let next = |e: String| End::Next(e, Duration::ZERO);
         let addr = relay.addr;
+        // A bad name (from a probe answer) fails this relay only, never the whole tunnel.
         let Ok(server_name) = ServerName::try_from(relay.tls_name.clone()) else {
-            return End::Stop(0, format!("{} is not a host name", relay.tls_name));
+            return next(format!("{} is not a host name", relay.tls_name));
         };
         let connected = tokio::time::timeout(STEP_TIMEOUT, async {
             let socket = hybrid_platform::net::connect(addr).await?;
@@ -811,12 +819,17 @@ impl Task {
                         else {
                             return End::Retry("bad message from the relay".into(), Duration::ZERO);
                         };
+                        let Some(permit) = opening_permit(&self.opening) else {
+                            log::debug!("Tunnel: {MAX_OPENING} streams opening, one dropped");
+                            continue;
+                        };
                         self.joins.fetch_add(1, Ordering::Relaxed);
                         let acceptor = self.acceptor.clone();
                         tokio::spawn(async move {
                             if let Err(e) = open_stream(&acceptor, relay, token, conn).await {
                                 log::debug!("Tunnel stream failed: {e}");
                             }
+                            drop(permit);
                         });
                     }
                     Some(0x85) => {
@@ -914,6 +927,11 @@ fn refused(r: &mut Reader<'_>) -> End {
 }
 
 /// Opens the stream of `token` and hands it to the network with the player's address.
+/// A place for one more player stream being opened, if fewer than [`MAX_OPENING`] are.
+fn opening_permit(opening: &Arc<Semaphore>) -> Option<OwnedSemaphorePermit> {
+    Arc::clone(opening).try_acquire_owned().ok()
+}
+
 async fn open_stream(
     acceptor: &StreamAcceptor,
     relay: SocketAddr,
@@ -1133,6 +1151,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stream_opens_are_bounded() {
+        let opening = Arc::new(Semaphore::new(MAX_OPENING));
+        let held: Vec<_> = (0..MAX_OPENING)
+            .map_while(|_| opening_permit(&opening))
+            .collect();
+        assert_eq!(held.len(), MAX_OPENING);
+        assert!(opening_permit(&opening).is_none());
+        drop(held);
+        assert!(opening_permit(&opening).is_some());
+    }
+
+    #[test]
     fn proxy_headers() {
         let mut v4 = [0u8; 16];
         v4[..12].copy_from_slice(PROXY_SIGNATURE);
@@ -1196,7 +1226,8 @@ mod tests {
 
     #[test]
     fn the_pass_is_kept_per_relay_until_it_expires() {
-        let dir = std::env::temp_dir().join(format!("hybrid-tunnel-pass-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("hybrid-tunnel-pass-{}", std::process::id()));
         hybrid_platform::fs::create_dir_all(&dir).unwrap();
         assert_eq!(load_pass(&dir, "relay:25580", 10), None);
         store_pass(&dir, "relay:25580", "00aa", 100).unwrap();

@@ -1,0 +1,28 @@
+{
+  "description": "In rain, fire on exposed stone survives 600 ticks before going out. A single roof block still lets rain reach the second fire from the side. Netherrack, soul fire and a lit campfire stay lit.",
+  "tier": "fast",
+  "world": {"seed": 5302},
+  "rules": {"fire_spread_radius_around_player": "-1"},
+  "weather": "rain",
+  "time": 1000,
+  "level_rng": true,
+  "region": [[1501, -61, 0], [1509, -58, 0]],
+  "ticks": 672,
+  "setup": [
+    {"op": "fill", "from": [1498, -61, -3], "to": [1510, -50, 6], "block": "minecraft:air"},
+    {"op": "fill", "from": [1498, -62, -3], "to": [1510, -62, 6], "block": "minecraft:stone"},
+    {"op": "set", "pos": [1501, -61, 0], "block": "minecraft:netherrack"},
+    {"op": "set", "pos": [1503, -61, 0], "block": "minecraft:soul_soil"},
+    {"op": "set", "pos": [1505, -61, 0], "block": "minecraft:stone"},
+    {"op": "set", "pos": [1507, -61, 0], "block": "minecraft:stone"},
+    {"op": "set", "pos": [1507, -58, 0], "block": "minecraft:stone"},
+    {"op": "set", "pos": [1509, -61, 0], "block": "minecraft:campfire[lit=false]"}
+  ],
+  "actions": [
+    {"op": "place", "tick": 1, "pos": [1501, -60, 0], "block": "minecraft:fire"},
+    {"op": "place", "tick": 9, "pos": [1503, -60, 0], "block": "minecraft:soul_fire"},
+    {"op": "place", "tick": 17, "pos": [1505, -60, 0], "block": "minecraft:fire"},
+    {"op": "place", "tick": 30, "pos": [1507, -60, 0], "block": "minecraft:fire"},
+    {"op": "place", "tick": 38, "pos": [1509, -61, 0], "block": "minecraft:campfire[lit=true]"}
+  ]
+}

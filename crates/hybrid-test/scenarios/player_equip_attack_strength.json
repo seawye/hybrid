@@ -1,0 +1,80 @@
+{
+  "description": "Equipping a chestplate from another slot leaves the main hand empty as before. The use swing resets attack strength, so a punch four ticks later deals 0.848 damage.",
+  "tier": "fast",
+  "time": 1000,
+  "difficulty": "normal",
+  "region": [
+    [
+      8,
+      -61,
+      5
+    ],
+    [
+      15,
+      -56,
+      10
+    ]
+  ],
+  "ticks": 10,
+  "entities": [
+    {
+      "name": "p",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        10.5,
+        -60.0,
+        7.5
+      ],
+      "rot": [
+        -90.0,
+        0.0
+      ],
+      "inventory": [
+        [
+          2,
+          "minecraft:iron_chestplate",
+          1
+        ]
+      ]
+    },
+    {
+      "name": "cow",
+      "type": "minecraft:cow",
+      "pos": [
+        12.5,
+        -60.0,
+        7.5
+      ],
+      "rot": [
+        90.0,
+        0.0
+      ],
+      "seed": 412008
+    }
+  ],
+  "actions": [
+    {
+      "tick": 6,
+      "op": "packet",
+      "entity": "p",
+      "packet": "set_carried_item",
+      "data": "0002"
+    },
+    {
+      "tick": 6,
+      "op": "packet",
+      "entity": "p",
+      "packet": "use_item",
+      "data": "0001c2b4000000000000"
+    },
+    {
+      "tick": 10,
+      "op": "packet",
+      "entity": "p",
+      "packet": "attack",
+      "data": "00",
+      "target": "cow"
+    }
+  ]
+}

@@ -19,6 +19,7 @@ use hybrid_block::{HorizontalAxis, StateExt, relative_n};
 use hybrid_chunk::HeightmapKind;
 use hybrid_data::block::property::{AXIS, FACING};
 use hybrid_data::block::{BlockState, ids};
+use hybrid_data::names;
 use hybrid_nbt::{Compound, Tag};
 
 use hybrid_data::entity::ids as entity_ids;
@@ -264,26 +265,61 @@ pub fn ready(
 }
 
 /// `INSIDE_BLOCK` (Paper's `EntityInsideBlockEvent`), then `ENTITY_PORTAL_ENTER` (Bukkit's
-/// `EntityPortalEnterEvent`) of a player inside `portals`: the cancelled ones are dropped (the
-/// portal ignores the player).
+/// `EntityPortalEnterEvent`) of a player inside `portals`, once for each of its portal blocks
+/// of a kind (`each`: nether, End, gateway; empty for the first block alone): a kind whose
+/// events were all cancelled is dropped (the portal ignores the player).
 pub fn entered(
     hooks: &dyn crate::hooks::GameHooks,
     world: crate::hooks::HookWorld<'_>,
     entity: u128,
     at: Vec3,
     portals: &mut crate::survival::blocks::InsidePortals,
+    each: &[Vec<BlockPos>; 3],
 ) {
-    crate::gameplay_actions::veto_portals(hooks, world, entity, "minecraft:player", portals);
+    crate::gameplay_actions::veto_portals(
+        hooks,
+        world,
+        entity,
+        names::entity_type::PLAYER,
+        portals,
+    );
     let slot = crate::hooks::EventKind::EntityPortalEnter;
     if !hooks.wants(slot) {
         return;
     }
-    let allowed = |kind, pos: Option<BlockPos>| {
-        pos.filter(|&p| portal_event(hooks, world, slot, entity, kind, p, at))
+    let [nether, end, gateway] = each;
+    let allowed = |kind, pos: Option<BlockPos>, all: &[BlockPos]| {
+        enter_each(pos, all, |p| {
+            portal_event(hooks, world, slot, entity, kind, p, at)
+        })
     };
-    portals.nether = allowed(PortalKind::Nether, portals.nether);
-    portals.end = allowed(PortalKind::End, portals.end);
-    portals.gateway = allowed(PortalKind::Gateway, portals.gateway);
+    portals.nether = allowed(PortalKind::Nether, portals.nether, nether);
+    portals.end = allowed(PortalKind::End, portals.end, end);
+    portals.gateway = allowed(PortalKind::Gateway, portals.gateway, gateway);
+}
+
+/// `ENTITY_PORTAL_ENTER` for every portal block of a kind an entity touches (`all`, else
+/// `first` alone), as `entityInside` runs for each: the first block plugins let it enter,
+/// `None` without `first` (no such portal, or `INSIDE_BLOCK` cancelled) or when all were
+/// cancelled.
+fn enter_each(
+    first: Option<BlockPos>,
+    all: &[BlockPos],
+    mut allowed: impl FnMut(BlockPos) -> bool,
+) -> Option<BlockPos> {
+    let first = first?;
+    let all = if all.is_empty() {
+        std::slice::from_ref(&first)
+    } else {
+        all
+    };
+    let mut entered = None;
+    for &pos in all {
+        if allowed(pos) && entered.is_none() {
+            entered = Some(pos);
+        }
+    }
+    entered
 }
 
 /// [`portal_event`] for an entity of `ents`.
@@ -337,20 +373,26 @@ pub fn enter_portals(level: &Level, ents: &mut Entities, id: EntityId, taken: &m
     if inside != crate::survival::blocks::InsidePortals::default() {
         crate::gameplay_actions::veto_portals_of(level, ents, id, &mut inside);
     }
+    let enter = crate::hooks::EventKind::EntityPortalEnter;
+    let listens =
+        (inside.nether.is_some() || inside.end.is_some()) && ents.hooks_for(enter).is_some();
+    let each = |kind, first: Option<BlockPos>| {
+        if listens && first.is_some() {
+            crate::survival::blocks::portal_blocks(&LevelBlocks(level), swept, kind)
+        } else {
+            Vec::new()
+        }
+    };
     for (kind, pos) in [
         (PortalKind::Nether, inside.nether),
         (PortalKind::End, inside.end),
     ] {
+        let all = each(kind, pos);
         if let Some(pos) = pos
             && can_use_portal(ents, id)
-            && entity_portal_event(
-                level,
-                ents,
-                crate::hooks::EventKind::EntityPortalEnter,
-                id,
-                kind,
-                pos,
-            )
+            && let Some(pos) = enter_each(Some(pos), &all, |p| {
+                entity_portal_event(level, ents, enter, id, kind, p)
+            })
             && let Some(kinds) = ents.kinds_of_mut(id)
         {
             kinds
@@ -370,14 +412,7 @@ pub fn enter_portals(level: &Level, ents: &mut Entities, id: EntityId, taken: &m
         && !taken.contains(&pos);
     if !ready
         || !can_use_portal(ents, id)
-        || !entity_portal_event(
-            level,
-            ents,
-            crate::hooks::EventKind::EntityPortalEnter,
-            id,
-            PortalKind::Gateway,
-            pos,
-        )
+        || !entity_portal_event(level, ents, enter, id, PortalKind::Gateway, pos)
     {
         return;
     }

@@ -7,11 +7,12 @@
 //! (Gson). Decoding is depth-limited (SEC-04). Text that comes from players is only ever wrapped
 //! as a literal (SEC-09); nothing here interprets player input as rich text.
 
+use hybrid_data::names;
 use std::fmt;
 
 use crate::codec::Encode;
-use hybrid_nbt::{Compound, List, Tag};
 use serde_json::Value;
+use hybrid_nbt::{Compound, List, Tag};
 
 mod render;
 pub mod style;
@@ -449,7 +450,7 @@ pub enum ObjectInfo {
 }
 
 /// The default atlas of atlas objects.
-const DEFAULT_ATLAS: &str = "minecraft:blocks";
+const DEFAULT_ATLAS: &str = names::jukebox_song::BLOCKS;
 
 /// What a component shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -794,6 +795,38 @@ impl Language {
         Ok(map.into_iter().collect())
     }
 
+    /// The table of a language file with Vanilla's `deprecated.json` applied
+    /// (`DeprecatedTranslationsInfo.applyToMap`): the `removed` keys are dropped, then the text
+    /// of each `renamed` key moves to its new key; a missing old key drops the new one too.
+    pub fn from_json_with_deprecated(
+        json: &str,
+        deprecated: &str,
+    ) -> std::result::Result<Self, serde_json::Error> {
+        let mut map: std::collections::BTreeMap<String, String> = serde_json::from_str(json)?;
+        let deprecated: serde_json::Value = serde_json::from_str(deprecated)?;
+        let removed = deprecated
+            .get("removed")
+            .and_then(serde_json::Value::as_array);
+        for key in removed.into_iter().flatten().filter_map(|k| k.as_str()) {
+            map.remove(key);
+        }
+        let renamed = deprecated
+            .get("renamed")
+            .and_then(serde_json::Value::as_object);
+        for (from, to) in renamed.into_iter().flatten() {
+            let Some(to) = to.as_str() else { continue };
+            match map.remove(from) {
+                Some(text) => {
+                    map.insert(to.to_owned(), text);
+                }
+                None => {
+                    map.remove(to);
+                }
+            }
+        }
+        Ok(map.into_iter().collect())
+    }
+
     /// The text of `key`.
     pub fn get(&self, key: &str) -> Option<&str> {
         let i = self
@@ -838,5 +871,36 @@ impl FromIterator<(String, String)> for Language {
             text: text.into_boxed_str(),
             entries: entries.into_boxed_slice(),
         }
+    }
+}
+
+#[cfg(test)]
+mod language_tests {
+    use super::Language;
+
+    #[test]
+    fn deprecated_renames_and_removals_apply_like_vanilla() {
+        let en_us = r#"{
+            "commands.setworldspawn.success": "Set the world spawn point to %s, %s, %s [%s]",
+            "commands.setworldspawn.success.new": "Set the world spawn point to %s, %s, %s [%s, %s] in %s",
+            "gone": "x",
+            "kept": "y"
+        }"#;
+        let deprecated = r#"{
+            "removed": ["gone"],
+            "renamed": {
+                "commands.setworldspawn.success.new": "commands.setworldspawn.success",
+                "missing.old": "kept"
+            }
+        }"#;
+        let language = Language::from_json_with_deprecated(en_us, deprecated).expect("valid");
+        assert_eq!(
+            language.get("commands.setworldspawn.success"),
+            Some("Set the world spawn point to %s, %s, %s [%s, %s] in %s")
+        );
+        assert_eq!(language.get("commands.setworldspawn.success.new"), None);
+        assert_eq!(language.get("gone"), None);
+        assert_eq!(language.get("kept"), None);
+        assert_eq!(language.len(), 1);
     }
 }

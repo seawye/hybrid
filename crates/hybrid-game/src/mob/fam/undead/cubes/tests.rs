@@ -68,3 +68,41 @@ fn sulfur_cubes_are_size_two_adults() {
     assert!(!m.baby);
     assert_eq!(m.health, 8.0);
 }
+
+/// A block put into a sulfur cube (here by a dispenser; players, plugins and shears change it
+/// the same way) reaches the players tracking the cube on its next tick
+/// (`detectEquipmentUpdates`), once.
+#[test]
+fn swallowed_block_goes_out_to_trackers() {
+    use crate::output::Effect;
+    let mut level = crate::level::tests::flat_level();
+    let mut m = MobData::new(Kind::SulfurCube, 3);
+    m.persistent = true;
+    let id = crate::mob::spawn::add_mob(
+        &mut level,
+        m,
+        Vec3::new(0.5, -60.0, 0.5),
+        0.0,
+        SpawnReason::Command,
+    );
+    let sends_equipment = |level: &mut Level| {
+        crate::level::mob_env::with_mob_env(level, |level, ents, env, cx| {
+            crate::mob::tick(level, ents, env, cx, id);
+            let Some(Effect::Tracking { packet: now, .. }) =
+                crate::mob::equipment::tracking_update(ents, id)
+            else {
+                return false;
+            };
+            env.out.iter().any(|e| {
+                matches!(e, Effect::Tracking { entity, packet, .. }
+                    if *entity == id && packet.body() == now.body())
+            })
+        })
+    };
+    assert!(!sends_equipment(&mut level), "nothing changed yet");
+    let mut stack = ItemStack::new(hybrid_data::item::ids::STONE.0, 1);
+    let at = hybrid_base::BlockPos::new(0, -60, 0);
+    assert!(dispense_swallow(&mut level, at, &mut stack));
+    assert!(sends_equipment(&mut level), "the swallowed block goes out");
+    assert!(!sends_equipment(&mut level), "only once");
+}

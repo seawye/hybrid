@@ -10,6 +10,7 @@
 )]
 
 use crate::actions::{Game, SpearActions};
+use hybrid_data::names;
 
 use hybrid_base::Vec3;
 use hybrid_data::entity::{EntityTypeId, ids};
@@ -151,11 +152,12 @@ impl MissileData {
             touching_water: false,
             fluid_tracked: false,
             has_been_shot: false,
-            item: ItemStack::default(),
+            item: crate::state::cut::Tracked::new(ItemStack::default()),
             acceleration: 0.1,
             explosion_power: 1,
             target: None,
             target_uuid: None,
+            target_lives: 0,
             ints: [0; 4],
             vec: Vec3::ZERO,
             in_ground: false,
@@ -484,7 +486,7 @@ pub fn reverse(
         ents,
         None,
         deflector,
-        "minecraft:entity.breeze.deflect",
+        names::sound_event::ENTITY_BREEZE_DEFLECT,
         hybrid_protocol::packets::play::clientbound::SoundSource::Hostile,
         1.0,
         1.0,
@@ -703,7 +705,7 @@ fn read(
     d.owner_uuid = tag.get_uuid("Owner");
     d.left_owner = tag.get_bool_or("LeftOwner", false);
     d.has_been_shot = tag.get_bool_or("HasBeenShot", false);
-    d.item = match tag.get("Item") {
+    *d.item = match tag.get("Item") {
         Some(Tag::Compound(c)) => crate::inventory::stack_from_nbt(c),
         _ => default_item(d.kind).map_or_else(ItemStack::default, super::equipment::stack),
     };
@@ -714,14 +716,14 @@ fn read(
 /// `EyeOfEnder`).
 fn default_item(kind: MissileKind) -> Option<&'static str> {
     Some(match kind {
-        MissileKind::Snowball => "minecraft:snowball",
-        MissileKind::IceBall => "minecraft:ice_ball",
-        MissileKind::EnderPearl => "minecraft:ender_pearl",
-        MissileKind::Egg => "minecraft:egg",
-        MissileKind::ExperienceBottle => "minecraft:experience_bottle",
-        MissileKind::EyeOfEnder => "minecraft:ender_eye",
-        MissileKind::SplashPotion => "minecraft:splash_potion",
-        MissileKind::LingeringPotion => "minecraft:lingering_potion",
+        MissileKind::Snowball => names::entity_type::SNOWBALL,
+        MissileKind::IceBall => names::entity_type::ICE_BALL,
+        MissileKind::EnderPearl => names::entity_type::ENDER_PEARL,
+        MissileKind::Egg => names::entity_type::EGG,
+        MissileKind::ExperienceBottle => names::entity_type::EXPERIENCE_BOTTLE,
+        MissileKind::EyeOfEnder => names::item::ENDER_EYE,
+        MissileKind::SplashPotion => names::entity_type::SPLASH_POTION,
+        MissileKind::LingeringPotion => names::entity_type::LINGERING_POTION,
         _ => return None,
     })
 }

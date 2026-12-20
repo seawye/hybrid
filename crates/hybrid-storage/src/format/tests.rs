@@ -68,7 +68,8 @@ fn assert_same_as_vanilla(
             .unwrap();
         let (compression, data) = file.read(*pos).unwrap().unwrap();
         let nbt = compression.decompress(&data).unwrap();
-        let read = hybrid_nbt::read::read_named(&mut nbt.as_slice(), &mut Budget::file()).unwrap();
+        let read =
+            hybrid_nbt::read::read_named(&mut nbt.as_slice(), &mut Budget::file()).unwrap();
         let full = anvil.read(*pos, &read).unwrap().status == ChunkStatus::Full;
         let ignored: &[&str] = if full {
             &["DataVersion"]
@@ -144,7 +145,10 @@ fn convert_and_export_keep_every_chunk() {
     .unwrap();
     assert!(export.join("world/level.dat").exists());
     assert!(!marker_path(&export.join("world")).exists());
-    assert_eq!(count_files(&export.join("world"), WorldFormat::Hybrid), 0);
+    assert_eq!(
+        count_files(&export.join("world"), WorldFormat::Hybrid),
+        0
+    );
     assert_same_as_vanilla(&export.join("world"), &chunks, &info);
 
     convert_world(
@@ -246,8 +250,8 @@ fn paper_world_round_trip() {
     let mut all = Vec::new();
     for dim in dims {
         for (pos, bytes) in anvil_records(&dim_dir(source, dim).join("region")) {
-            let root =
-                hybrid_nbt::read::read_named(&mut bytes.as_slice(), &mut Budget::file()).unwrap();
+            let root = hybrid_nbt::read::read_named(&mut bytes.as_slice(), &mut Budget::file())
+                .unwrap();
             all.push((ChunkPos::new(pos.0, pos.1), bytes, root));
         }
     }
@@ -540,47 +544,64 @@ fn generated_world_converts_both_ways() {
     fs::remove_dir_all(server).unwrap();
 }
 
-/// A chunk that cannot be read stops the conversion; the world stays Anvil, untouched.
+/// Every file below `dir` with its bytes.
+fn snapshot(dir: &Path, out: &mut std::collections::BTreeMap<PathBuf, Vec<u8>>) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            snapshot(&path, out);
+        } else {
+            out.insert(path.clone(), fs::read(&path).unwrap());
+        }
+    }
+}
+
+/// A record that cannot be read stops the conversion after the other files were verified:
+/// they are removed again, so the world stays Anvil alone, untouched, and converts once the
+/// cause is gone.
 #[test]
 fn a_failed_conversion_keeps_the_original() {
     let server = temp("failed");
     let level = server.join("world");
     let (info, chunks) = anvil_world(&level);
-    let path = region_path(&level, "region", chunks[0].0, "mca");
-    let mut file = RegionFile::open(&path, false).unwrap().unwrap();
-    file.write(
-        ChunkPos::new(chunks[0].0.x + 1, chunks[0].0.z),
-        Compression::Deflate,
-        b"garbage",
-    )
-    .unwrap();
+    let bad = ChunkPos::new(chunks[0].0.x + 32 * 8, chunks[0].0.z);
+    let path = region_path(&level, "entities", bad, "mca");
+    let mut file = RegionFile::open(&path, true).unwrap().unwrap();
+    file.write(bad, Compression::Deflate, b"garbage").unwrap();
     drop(file);
-    let before = fs::read(&path).unwrap();
+    // One thread converts the larger files first: they are verified before it fails.
+    let size = |path: &Path| fs::metadata(path).unwrap().len();
+    assert!(size(&region_path(&level, "region", chunks[0].0, "mca")) > size(&path));
+    let mut before = std::collections::BTreeMap::new();
+    snapshot(&level, &mut before);
     let error = convert_world(
         &server,
         &level,
         std::slice::from_ref(&info),
         WorldFormat::Hybrid,
-        &settings(Some(server.join("backup"))),
+        &ConvertSettings {
+            threads: 1,
+            ..settings(Some(server.join("backup")))
+        },
     )
     .unwrap_err();
-    assert!(error.to_string().contains("chunk"), "{error}");
+    assert!(error.to_string().contains("were removed"), "{error}");
     assert_eq!(
         detect(&level, std::slice::from_ref(&level)).unwrap(),
         Some(WorldFormat::Anvil)
     );
-    assert!(!path.with_extension("vwr").exists());
-    assert_eq!(fs::read(&path).unwrap(), before);
+    let mut after = std::collections::BTreeMap::new();
+    snapshot(&level, &mut after);
+    assert_eq!(after, before);
+    assert!(read_journal(&level).unwrap().is_none());
     assert!(!server.join("backup").exists());
-    // Verified files are kept for the next run, which resumes: it converts only the rest.
-    let journal = read_journal(&level).unwrap().unwrap();
     assert_eq!(
-        journal.verified.len(),
-        count_files(&level, WorldFormat::Hybrid)
+        finish_interrupted(&server, &level, std::slice::from_ref(&level), None).unwrap(),
+        Interrupted::None
     );
+    // Without the record the file is only a header: an empty region, as in Vanilla.
     let mut file = RegionFile::open(&path, false).unwrap().unwrap();
-    file.delete(ChunkPos::new(chunks[0].0.x + 1, chunks[0].0.z))
-        .unwrap();
+    file.delete(bad).unwrap();
     drop(file);
     let stats = convert_world(
         &server,
@@ -590,7 +611,130 @@ fn a_failed_conversion_keeps_the_original() {
         &settings(None),
     )
     .unwrap();
-    assert_eq!(stats.files as usize, 4 - journal.verified.len());
+    assert_eq!(stats.files, 5);
+    assert_eq!(
+        detect(&level, std::slice::from_ref(&level)).unwrap(),
+        Some(WorldFormat::Hybrid)
+    );
+    assert_eq!(count_files(&level, WorldFormat::Anvil), 0);
+    assert_eq!(count_files(&level, WorldFormat::Hybrid), 5);
+    assert!(!journal_path(&level).exists());
+    fs::remove_dir_all(server).unwrap();
+}
+
+/// Paper leaves empty `.mca` files in `entities` and `poi`; Vanilla reads them as empty
+/// regions. They convert both ways, and the originals are never written: opening one for
+/// writing would pad it to a header and break its verified hash.
+#[test]
+fn empty_region_files_convert_like_vanilla() {
+    let server = temp("empty");
+    let level = server.join("world");
+    let (info, _) = anvil_world(&level);
+    let empty = [
+        level.join("entities").join("r.0.5.mca"),
+        level.join("poi").join("r.-1.2.mca"),
+        level.join("region").join("r.3.3.mca"),
+    ];
+    for path in &empty {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, b"").unwrap();
+    }
+    let header = level.join("poi").join("r.4.4.mca");
+    fs::write(&header, [0; 8192]).unwrap();
+    assert_eq!(
+        journal::stamp(&empty[0], (0, 5)).unwrap(),
+        journal::stamp(&header, (4, 4)).unwrap()
+    );
+    let backup = server.join("backup");
+    let dims = std::slice::from_ref(&info);
+    let stats = convert_world(
+        &server,
+        &level,
+        dims,
+        WorldFormat::Hybrid,
+        &settings(Some(backup.clone())),
+    )
+    .unwrap();
+    assert_eq!(stats.files, 8);
+    assert_eq!(
+        detect(&level, std::slice::from_ref(&level)).unwrap(),
+        Some(WorldFormat::Hybrid)
+    );
+    assert_eq!(count_files(&level, WorldFormat::Anvil), 0);
+    for path in &empty {
+        let moved = backup.join(path.strip_prefix(&server).unwrap());
+        assert_eq!(fs::metadata(moved).unwrap().len(), 0);
+    }
+    convert_world(&server, &level, dims, WorldFormat::Anvil, &settings(None)).unwrap();
+    assert_eq!(
+        detect(&level, std::slice::from_ref(&level)).unwrap(),
+        Some(WorldFormat::Anvil)
+    );
+    assert_eq!(count_files(&level, WorldFormat::Hybrid), 0);
+    assert_eq!(count_files(&level, WorldFormat::Anvil), 8);
+    assert!(!journal_path(&level).exists());
+    fs::remove_dir_all(server).unwrap();
+}
+
+/// A killed conversion resumes: verified files are kept, a target an interrupted roll back
+/// already removed and a staged copy left behind are converted again.
+#[test]
+fn a_killed_conversion_resumes() {
+    let server = temp("killed");
+    let level = server.join("world");
+    let (info, _) = anvil_world(&level);
+    let dims = std::slice::from_ref(&info);
+    let backup = server.join("backup");
+    convert_world(
+        &server,
+        &level,
+        dims,
+        WorldFormat::Hybrid,
+        &settings(Some(backup.clone())),
+    )
+    .unwrap();
+    // Back to the state of a kill: the originals, one verified target, the journal.
+    fs::remove_file(marker_path(&level)).unwrap();
+    let mut text = String::from("to=hybrid\n");
+    for (index, (target, region)) in ["region", "entities"]
+        .iter()
+        .flat_map(|folder| region_files(&level.join(folder), WorldFormat::Hybrid).unwrap())
+        .enumerate()
+    {
+        let source = target.with_extension("mca");
+        fs::rename(backup.join(source.strip_prefix(&server).unwrap()), &source).unwrap();
+        if index < 2 {
+            text.push_str(
+                &serde_json::to_string(&(
+                    target.strip_prefix(&server).unwrap(),
+                    journal::stamp(&source, region).unwrap(),
+                    journal::stamp(&target, region).unwrap(),
+                ))
+                .unwrap(),
+            );
+            text.push('\n');
+        }
+        if index > 0 {
+            fs::remove_file(&target).unwrap();
+        }
+        if index == 2 {
+            fs::create_dir(crate::files::with_suffix(&target, ".convert.tmp")).unwrap();
+        }
+    }
+    fs::write(journal_path(&level), text).unwrap();
+    assert_eq!(
+        finish_interrupted(&server, &level, std::slice::from_ref(&level), None).unwrap(),
+        Interrupted::Pending(WorldFormat::Hybrid)
+    );
+    let stats = convert_world(
+        &server,
+        &level,
+        dims,
+        WorldFormat::Hybrid,
+        &settings(None),
+    )
+    .unwrap();
+    assert_eq!(stats.files, 3);
     assert_eq!(
         detect(&level, std::slice::from_ref(&level)).unwrap(),
         Some(WorldFormat::Hybrid)

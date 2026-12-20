@@ -5,6 +5,7 @@
 use hybrid_base::BlockPos;
 use hybrid_data::block::property::{BITES, LIT};
 use hybrid_data::block::{BlockId, BlockKind, BlockState, ids};
+use hybrid_data::names;
 use hybrid_world::entity::EntityId;
 
 use super::{BlockBehaviour, Interaction, ItemInteraction, PlayerEffect, UseContext, sound_id};
@@ -94,7 +95,7 @@ fn eat(level: &mut Level, pos: BlockPos, state: BlockState, ctx: &UseContext) ->
     }
     level.award_stat(
         ctx.player,
-        Stat::custom_named("minecraft:eat_cake_slice"),
+        Stat::custom_named(names::custom_stat::EAT_CAKE_SLICE),
         1,
     );
     // `FoodData.eat(2, 0.1F)`: saturation `nutrition * modifier * 2`.
@@ -119,7 +120,9 @@ fn candle_cake_use_item_on(
     stack: &mut ItemStack,
 ) -> ItemInteraction {
     let id = item::item_id(stack);
-    if id == hybrid_data::item::ids::FLINT_AND_STEEL || id == hybrid_data::item::ids::FIRE_CHARGE {
+    if id == hybrid_data::item::ids::FLINT_AND_STEEL
+        || id == hybrid_data::item::ids::FIRE_CHARGE
+    {
         return ItemInteraction::Pass;
     }
     // `candleHit`: above half the block.

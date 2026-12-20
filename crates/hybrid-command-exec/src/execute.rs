@@ -7,6 +7,7 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
+use hybrid_data::names;
 use std::sync::Arc;
 
 use crate::syntax::{
@@ -43,7 +44,7 @@ pub enum StoreKind {
     },
     /// A number at a path.
     Data {
-        target: DataTarget,
+        target: DataTarget<'static>,
         path: NbtPath,
         ty: NumType,
         scale: f64,
@@ -58,6 +59,34 @@ pub struct Store {
     kind: StoreKind,
     /// `result` (else `success`).
     result: bool,
+}
+
+/// The callback of `execute store result|success score` for one holder by name.
+pub fn score_store(holder: &str, objective: &str, result: bool) -> Callback {
+    Callback::Store(Arc::new(Store {
+        kind: StoreKind::Score {
+            holders: vec![holder.to_owned()],
+            objective: objective.to_owned(),
+        },
+        result,
+    }))
+}
+
+/// The callback of `execute store result|success storage <id> <path> <type> <scale>`: a
+/// storage target needs nothing of the run, so a function line makes it once.
+pub fn storage_store(args: &Args, ty: NumType, result: bool) -> Option<Callback> {
+    let Some(hybrid_command::ArgValue::Identifier(id)) = args.get("target") else {
+        return None;
+    };
+    Some(Callback::Store(Arc::new(Store {
+        kind: StoreKind::Data {
+            target: DataTarget::Storage(std::borrow::Cow::Owned(id.clone())),
+            path: args.nbt_path("path")?.clone(),
+            ty,
+            scale: args.double("scale").copied().unwrap_or(1.0),
+        },
+        result,
+    })))
 }
 
 /// `onResult` of a store callback.
@@ -125,7 +154,7 @@ fn selector<'a>(
 /// `CommandSourceStack.withEntity`.
 fn with_entity(source: &CommandSource, target: &Target) -> CommandSource {
     let mut out = source.clone();
-    out.entity = Some(Arc::new(target.source_entity(&source.global())));
+    out.entity = Some(Arc::new(target.source_entity()));
     out
 }
 
@@ -247,7 +276,12 @@ pub fn block_matches(
     let name = state.block().name();
     let block_ok = match &pred.block {
         ResourceOrTag::Resource(id) => id == name,
-        ResourceOrTag::Tag(tag) => env.global.systems.game.in_tag("minecraft:block", tag, name),
+        ResourceOrTag::Tag(tag) => {
+            env.global
+                .systems
+                .game
+                .in_tag(names::registry::BLOCK, tag, name)
+        }
     };
     block_ok
         && pred
@@ -270,12 +304,12 @@ fn holder_names(
 ) -> Result<Vec<String>, CommandError> {
     Ok(scores::holders(args, name, source, env, true)?
         .into_iter()
-        .map(|h| h.name)
+        .map(|h| h.name.into_owned())
         .collect())
 }
 
 /// `ObjectiveArgument.getObjective`.
-fn objective(env: &Env<'_>, args: &Args, name: &str) -> Result<String, CommandError> {
+fn objective<'a>(env: &Env<'_>, args: &'a Args, name: &str) -> Result<&'a String, CommandError> {
     scores::objective(env, args, name)
 }
 
@@ -457,7 +491,7 @@ fn on_relation(relation: Relation, source: &CommandSource, env: &Env<'_>) -> Vec
                 .or_else(|| {
                     ents.player(own)
                         .and_then(|p| p.survival.last_hurt_by_mob)
-                        .map(|(id, _)| id)
+                        .and_then(|(id, _)| id)
                 })
                 .or_else(|| hybrid_game::decoration::last_attacker(ents, own))
                 .into_iter()
@@ -500,7 +534,7 @@ fn store_modifier(
     let kind = match target {
         StoreTarget::Score => StoreKind::Score {
             holders: holder_names(args, "targets", source, env)?,
-            objective: objective(env, args, "objective")?,
+            objective: objective(env, args, "objective")?.clone(),
         },
         StoreTarget::BossbarValue | StoreTarget::BossbarMax => {
             let id = args.identifier("id").ok_or_else(|| missing("id"))?;
@@ -516,7 +550,7 @@ fn store_modifier(
             }
         }
         StoreTarget::Data(_, ty) => StoreKind::Data {
-            target: data::target(args, "target", source, env)?,
+            target: data::target(args, "target", source, env)?.into_owned(),
             path: args
                 .nbt_path("path")
                 .ok_or_else(|| missing("path"))?
@@ -714,11 +748,9 @@ fn summon_one(
     if source.world != env.world || kind == ids::PLAYER {
         return Err(failed());
     }
-    // Decorations, armor stands, mannequins and mobs take their seed when their data is
-    // created.
-    let decor = hybrid_game::decoration::is_decor_kind(kind)
-        || hybrid_game::mob::Kind::by_name(id)
-            .is_some_and(|k| k.family() == hybrid_game::mob::Family::Decor);
+    // Armor stands, mannequins and mobs take their seed when their data is created.
+    let decor = hybrid_game::mob::Kind::by_name(id)
+        .is_some_and(|k| k.family() == hybrid_game::mob::Family::Decor);
     let own_seed = decor || hybrid_game::mob::Kind::by_name(id).is_some();
     // The seed a fresh UUID's new entity took (its own random).
     let mut fresh_seed = None;
@@ -935,9 +967,11 @@ fn summon_with_data(
         ]),
     );
     full.insert("UUID", Tag::uuid(uuid));
-    // A projectile's own random starts from the seed its constructor took.
+    // A projectile's or decoration's own random starts from the seed its constructor took.
     let seed = fresh_seed.filter(|_| {
-        hybrid_game::mob::is_arrow_kind(kind) || hybrid_game::mob::is_missile_kind(kind)
+        hybrid_game::mob::is_arrow_kind(kind)
+            || hybrid_game::mob::is_missile_kind(kind)
+            || hybrid_game::decoration::is_decor_kind(kind)
     });
     if !env.level.load_entity_seeded(full, seed) {
         return Err(failed());
@@ -1012,7 +1046,10 @@ fn load_plain(
         entities.spawn_item(network_id, uuid, pos, Vec3::new(0.0, 0.0, 0.0), 0.0, data)
     } else if kind == ids::FALLING_BLOCK {
         let mut data = FallingBlockData::new(
-            block_state("BlockState", hybrid_data::block::ids::SAND.default_state()),
+            block_state(
+                "BlockState",
+                hybrid_data::block::ids::SAND.default_state(),
+            ),
             nbt.get_bool_or("DropItem", true),
             BlockPos::new(0, 0, 0),
             // The seed the fresh UUID's entity took: one draw of the seed stream per entity.
@@ -1034,7 +1071,7 @@ fn load_plain(
         }
         data.cancel_drop = nbt.get_bool_or("CancelDrop", false);
         if let Some(Tag::Compound(c)) = nbt.get("TileEntityData") {
-            data.block_data = Some(Box::new(c.clone()));
+            *data.block_data = Some(Box::new(c.clone()));
         }
         entities.spawn_falling_block(new, data)
     } else if kind == ids::TNT {
@@ -1044,7 +1081,10 @@ fn load_plain(
         };
         let data = PrimedTntData {
             fuse: short("fuse", 80),
-            state: block_state("block_state", hybrid_data::block::ids::TNT.default_state()),
+            state: block_state(
+                "block_state",
+                hybrid_data::block::ids::TNT.default_state(),
+            ),
             owner: None,
             explosion_power: power,
             fluid_tracked: false,
@@ -1149,7 +1189,8 @@ pub(super) fn test(
         ExecuteCondition::Biome => {
             let pos = loaded_block_pos(args, "pos", source, env)?;
             let biome = env.level.biome(pos);
-            let biomes = env.global.world.registries.get("minecraft:worldgen/biome");
+            let registries = &env.global.world.registries;
+            let biomes = registries.get(names::registry::WORLDGEN_BIOME);
             let name = biomes
                 .and_then(|b| b.get(usize::from(biome)))
                 .cloned()
@@ -1163,7 +1204,7 @@ pub(super) fn test(
                     env.global
                         .systems
                         .game
-                        .in_tag("minecraft:worldgen/biome", tag, &name)
+                        .in_tag(names::registry::WORLDGEN_BIOME, tag, &name)
                 }
             })
         }
@@ -1175,7 +1216,7 @@ pub(super) fn test(
             }
             let loaded = source.world == env.world
                 && env.level.is_loaded(pos)
-                && env.level.is_block_ticking(pos.chunk());
+                && env.level.chunks.is_entity_ticking_loaded(pos.chunk());
             i32::from(loaded)
         }
         ExecuteCondition::Dimension => {
@@ -1194,8 +1235,8 @@ pub(super) fn test(
             let target_objective = objective(env, args, "targetObjective")?;
             let other = scores::single_holder(args, "source", source, env)?;
             let source_objective = objective(env, args, "sourceObjective")?;
-            let a = board_check(&target, &target_objective);
-            let b = board_check(&other, &source_objective);
+            let a = board_check(&target, target_objective);
+            let b = board_check(&other, source_objective);
             i32::from(match (a, b) {
                 (Some(a), Some(b)) => match op {
                     CompareOp::Eq => a == b,
@@ -1216,7 +1257,7 @@ pub(super) fn test(
                 .systems
                 .game
                 .scoreboard()
-                .score(&target, &target_objective)
+                .score(&target, target_objective)
                 .map(|s| s.value);
             i32::from(value.is_some_and(|v| range.matches(v)))
         }
@@ -1232,22 +1273,20 @@ pub(super) fn test(
                 .and_then(|e| e.id);
             let level = &mut *env.level;
             let weather = (level.is_raining(), level.is_thundering());
-            let entities = std::mem::take(&mut level.entities);
             let mut random = level.lend_random();
             let result = super::loot_cmd::test_predicate(
                 level.game_data(),
-                &entities,
+                &level.entities,
                 Some(&*level),
                 env.global,
                 env.frame.loot(),
                 this,
                 source.pos,
                 weather,
-                &predicate,
+                (predicate.0.as_deref(), predicate.1.as_ref()),
                 &mut random,
             );
             level.restore_random(random);
-            level.entities = entities;
             i32::from(
                 result.map_err(|e| CommandError::new("command.exception", vec![ErrArg::Str(e)]))?,
             )
@@ -1271,7 +1310,7 @@ pub(super) fn test(
         ExecuteCondition::Data(_) => {
             let target = data::target(args, "source", source, env)?;
             let path = args.nbt_path("path").ok_or_else(|| missing("path"))?;
-            count(data::read_path(&target, path, env).map_or(0, |found| found.len()))
+            count(data::count_path(&target, path, env).unwrap_or(0))
         }
         // `countItems`: the count of the matching stacks.
         ExecuteCondition::Items(kind) => {

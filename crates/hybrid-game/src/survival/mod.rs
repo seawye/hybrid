@@ -23,15 +23,17 @@ pub(crate) use crate::state::survival::weather;
 pub use blocks::{BlockAccess, BlockFacts};
 pub use clock::{Clock, Clocks, MoveResult, TimeMarker, TimelineInfo};
 pub use combat::{CombatEntry, CombatTracker, FallLocation, SourceNames, fall_location};
-pub use damage::{DamageSource, DamageType, DamageTypes, DeathMessageType, Effects, Scaling, tag};
+pub use damage::{
+    DamageSource, DamageType, DamageTypes, DeathMessageType, Effects, RemoteCause, Scaling, tag,
+};
 pub use food::MAX_FOOD;
-pub use player::client_travel::server_step_solids;
-pub use player::velocity::dying_velocity;
+pub use player::client_travel::{note_vehicle_movement, server_step_solids};
+pub use player::velocity::{dying_velocity, velocity_events};
 pub use player::{
-    AheadWorld, Env, LendSpares, MAX_AIR, PlayerAhead, PlayerHurt, PlayerLend, PlayerTime,
-    RespawnConfig, Survival, TickResult, apply_moves, base_tick_after_portal, do_tick_ai,
-    do_tick_base, do_tick_end, event_world, forget_last_hurt_by_mob, kill_credit, lend_player,
-    start_swing, tick_entity, with_player,
+    AheadWorld, Env, KillCredit, LendSpares, MAX_AIR, PlayerAhead, PlayerHurt, PlayerLend,
+    PlayerTime, RespawnConfig, Survival, TickResult, apply_moves, base_tick_after_portal,
+    do_tick_ai, do_tick_base, do_tick_end, event_world, forget_last_hurt_by_mob, kill_credit,
+    kill_credit_at, kill_credit_name, lend_player, start_swing, tick_entity, with_player,
 };
 pub use respawn::{find_respawn_and_use_spawn_block, find_spawn, spawn_pos_in_chunk};
 pub use rules::{Difficulty, GameRules, RULES, Rule, RuleType};

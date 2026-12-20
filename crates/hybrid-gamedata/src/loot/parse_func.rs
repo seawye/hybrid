@@ -6,22 +6,23 @@ use super::{
     ListOperation, NbtMerge, NbtSource, Parser, Res, ScoreTarget, StoredNumber, Unary,
     WeightedEntries, block_id, compact_list, field, float, int, item_id, object, string, type_of,
 };
+use serde_json::{Map, Value};
 use hybrid_data::block::{BlockId, PROPERTIES};
+use hybrid_data::names;
 use hybrid_data::registry::{HolderSetRef, qualify, qualify_entry};
 use hybrid_protocol::components::ids;
 use hybrid_protocol::item::ItemStack;
-use serde_json::{Map, Value};
 
 impl Parser<'_> {
     pub(super) fn func_typed(&mut self, o: &Map<String, Value>) -> Res<Func> {
         let ty = type_of(o)?;
         let condition = self.opt_cond(o)?;
         let kind = match ty.as_str() {
-            "minecraft:set_count" => FuncKind::SetCount {
+            names::loot_function_type::SET_COUNT => FuncKind::SetCount {
                 count: self.int_provider(field(o, "count")?)?,
                 add: o.get("add").and_then(Value::as_bool).unwrap_or(false),
             },
-            "minecraft:apply_bonus" => {
+            names::loot_function_type::APPLY_BONUS => {
                 let formula = qualify(string(field(o, "formula")?)?);
                 let parameters = o.get("parameters").map(object).transpose()?;
                 let param = |key: &str| -> Res<&Value> {
@@ -45,15 +46,15 @@ impl Parser<'_> {
                     formula,
                 }
             }
-            "minecraft:explosion_decay" => FuncKind::ExplosionDecay,
-            "minecraft:limit_count" => {
+            names::loot_function_type::EXPLOSION_DECAY => FuncKind::ExplosionDecay,
+            names::loot_function_type::LIMIT_COUNT => {
                 let limit = object(field(o, "limit")?)?;
                 FuncKind::LimitCount {
                     min: limit.get("min").map(|m| self.int_provider(m)).transpose()?,
                     max: limit.get("max").map(|m| self.int_provider(m)).transpose()?,
                 }
             }
-            "minecraft:copy_state" => {
+            names::loot_function_type::COPY_STATE => {
                 let block = block_id(string(field(o, "block")?)?)?;
                 let names = field(o, "properties")?
                     .as_array()
@@ -69,15 +70,19 @@ impl Parser<'_> {
                     .collect();
                 FuncKind::CopyState { properties }
             }
-            "minecraft:sequence" => FuncKind::Sequence(self.func_list(field(o, "functions")?)?),
-            "minecraft:discard" => FuncKind::Discard,
-            "minecraft:enchanted_count_increase" => FuncKind::EnchantedCountIncrease {
-                enchantment: qualify(string(field(o, "enchantment")?)?).into(),
-                count: self.float_provider(field(o, "count")?)?,
-                limit: o.get("limit").map(int).transpose()?.unwrap_or(0),
-            },
-            "minecraft:furnace_smelt" => FuncKind::FurnaceSmelt,
-            "minecraft:copy_components" => {
+            names::loot_function_type::SEQUENCE => {
+                FuncKind::Sequence(self.func_list(field(o, "functions")?)?)
+            }
+            names::loot_function_type::DISCARD => FuncKind::Discard,
+            names::loot_function_type::ENCHANTED_COUNT_INCREASE => {
+                FuncKind::EnchantedCountIncrease {
+                    enchantment: qualify(string(field(o, "enchantment")?)?).into(),
+                    count: self.float_provider(field(o, "count")?)?,
+                    limit: o.get("limit").map(int).transpose()?.unwrap_or(0),
+                }
+            }
+            names::loot_function_type::FURNACE_SMELT => FuncKind::FurnaceSmelt,
+            names::loot_function_type::COPY_COMPONENTS => {
                 let types = |k: &str| -> Res<Option<Box<[u16]>>> {
                     o.get(k)
                         .map(|v| {
@@ -99,7 +104,7 @@ impl Parser<'_> {
                     exclude: types("exclude")?.unwrap_or_default(),
                 }
             }
-            "minecraft:copy_name" => {
+            names::loot_function_type::COPY_NAME => {
                 FuncKind::CopyName(copy_source(string(field(o, "source")?)?, false)?)
             }
             _ => self.func_kind_enchant(o, &ty)?,
@@ -111,8 +116,8 @@ impl Parser<'_> {
     /// modifiers of [`Self::func_typed`].
     fn func_kind_enchant(&mut self, o: &Map<String, Value>, ty: &str) -> Res<FuncKind> {
         Ok(match ty {
-            "minecraft:copy_custom_data" => copy_custom_data_kind(o)?,
-            "minecraft:enchant_randomly" => FuncKind::EnchantRandomly {
+            names::loot_function_type::COPY_CUSTOM_DATA => copy_custom_data_kind(o)?,
+            names::loot_function_type::ENCHANT_RANDOMLY => FuncKind::EnchantRandomly {
                 options: o.get("options").map(holder_entries).transpose()?,
                 only_compatible: o
                     .get("only_compatible")
@@ -123,7 +128,7 @@ impl Parser<'_> {
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
             },
-            "minecraft:enchant_with_levels" => FuncKind::EnchantWithLevels {
+            names::loot_function_type::ENCHANT_WITH_LEVELS => FuncKind::EnchantWithLevels {
                 levels: self.int_provider(field(o, "levels")?)?,
                 options: o.get("options").map(holder_entries).transpose()?,
                 additional_cost: o
@@ -131,13 +136,13 @@ impl Parser<'_> {
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
             },
-            "minecraft:set_random_dyes" => {
+            names::loot_function_type::SET_RANDOM_DYES => {
                 FuncKind::SetRandomDyes(self.int_provider(field(o, "number_of_dyes")?)?)
             }
-            "minecraft:set_random_potion" => {
+            names::loot_function_type::SET_RANDOM_POTION => {
                 FuncKind::SetRandomPotion(o.get("options").map(holder_entries).transpose()?)
             }
-            "minecraft:set_enchantments" => {
+            names::loot_function_type::SET_ENCHANTMENTS => {
                 let mut enchantments = Vec::new();
                 if let Some(map) = o.get("enchantments") {
                     for (id, level) in object(map)? {
@@ -149,11 +154,11 @@ impl Parser<'_> {
                     add: o.get("add").and_then(Value::as_bool).unwrap_or(false),
                 }
             }
-            "minecraft:set_damage" => FuncKind::SetDamage {
+            names::loot_function_type::SET_DAMAGE => FuncKind::SetDamage {
                 damage: self.float_provider(field(o, "damage")?)?,
                 add: o.get("add").and_then(Value::as_bool).unwrap_or(false),
             },
-            "minecraft:set_name" => {
+            names::loot_function_type::SET_NAME => {
                 let target = match o.get("target").and_then(Value::as_str) {
                     None | Some("custom_name") => ids::CUSTOM_NAME,
                     Some("item_name") => ids::ITEM_NAME,
@@ -177,14 +182,14 @@ impl Parser<'_> {
                     entity,
                 }
             }
-            "minecraft:set_potion" => {
+            names::loot_function_type::SET_POTION => {
                 let name = qualify(string(field(o, "id")?)?);
                 let id = hybrid_data::registry::POTION
                     .id(&name)
                     .ok_or_else(|| format!("unknown potion {name}"))?;
                 FuncKind::SetPotion(u32::from(id))
             }
-            "minecraft:set_stew_effect" => {
+            names::loot_function_type::SET_STEW_EFFECT => {
                 let mut effects = Vec::new();
                 for e in o
                     .get("effects")
@@ -200,9 +205,9 @@ impl Parser<'_> {
                     // `MobEffect.isInstantaneous`: `InstantenousMobEffect` subclasses.
                     let instantaneous = matches!(
                         name.as_ref(),
-                        "minecraft:instant_health"
-                            | "minecraft:instant_damage"
-                            | "minecraft:saturation"
+                        names::mob_effect::INSTANT_HEALTH
+                            | names::mob_effect::INSTANT_DAMAGE
+                            | names::mob_effect::SATURATION
                     );
                     effects.push((
                         u32::from(id),
@@ -212,10 +217,10 @@ impl Parser<'_> {
                 }
                 FuncKind::SetStewEffect(effects.into())
             }
-            "minecraft:set_instrument" => {
+            names::loot_function_type::SET_INSTRUMENT => {
                 FuncKind::SetInstrument(holder_entries(field(o, "options")?)?)
             }
-            "minecraft:set_ominous_bottle_amplifier" => {
+            names::loot_function_type::SET_OMINOUS_BOTTLE_AMPLIFIER => {
                 FuncKind::SetOminousBottleAmplifier(self.int_provider(field(o, "amplifier")?)?)
             }
             _ => self.func_kind_contents(o, ty)?,
@@ -226,7 +231,7 @@ impl Parser<'_> {
     /// and player head modifiers of [`Self::func_typed`].
     fn func_kind_contents(&mut self, o: &Map<String, Value>, ty: &str) -> Res<FuncKind> {
         Ok(match ty {
-            "minecraft:filtered" => {
+            names::loot_function_type::FILTERED => {
                 let mark = self.unsupported.len();
                 let filter_json = field(o, "item_filter")?;
                 let filter = self.item_predicate(filter_json)?.map(Box::new);
@@ -247,8 +252,8 @@ impl Parser<'_> {
                     on_fail: on_fail.map(Box::new),
                 }
             }
-            "minecraft:exploration_map" => exploration_map_kind(o)?,
-            "minecraft:set_components" => {
+            names::loot_function_type::EXPLORATION_MAP => exploration_map_kind(o)?,
+            names::loot_function_type::SET_COMPONENTS => {
                 let mut components = Vec::new();
                 for (key, value) in object(field(o, "components")?)? {
                     let (name, removed) = match key.strip_prefix('!') {
@@ -257,13 +262,13 @@ impl Parser<'_> {
                     };
                     let id = hybrid_protocol::components_nbt::type_by_name(name)
                         .ok_or_else(|| format!("unknown component {name}"))?;
-                    let value =
-                        (!removed).then(|| hybrid_item::item_nbt::component_json_to_nbt(id, value));
+                    let value = (!removed)
+                        .then(|| hybrid_item::item_nbt::component_json_to_nbt(id, value));
                     components.push((id, value));
                 }
                 FuncKind::SetComponents(components.into())
             }
-            "minecraft:set_custom_data" => {
+            names::loot_function_type::SET_CUSTOM_DATA => {
                 let tag = match field(o, "tag")? {
                     Value::String(snbt) => {
                         hybrid_nbt::snbt::parse_compound(snbt).map_err(|e| e.to_string())?
@@ -275,7 +280,7 @@ impl Parser<'_> {
                 };
                 FuncKind::SetCustomData(Box::new(tag))
             }
-            "minecraft:set_lore" => {
+            names::loot_function_type::SET_LORE => {
                 let lore = field(o, "lore")?
                     .as_array()
                     .ok_or("`lore` is not a list")?
@@ -292,8 +297,10 @@ impl Parser<'_> {
                     entity,
                 }
             }
-            "minecraft:set_item" => FuncKind::SetItem(item_id(string(field(o, "item")?)?)?),
-            "minecraft:set_attributes" => {
+            names::loot_function_type::SET_ITEM => {
+                FuncKind::SetItem(item_id(string(field(o, "item")?)?)?)
+            }
+            names::loot_function_type::SET_ATTRIBUTES => {
                 let modifiers = list(field(o, "modifiers")?)?
                     .iter()
                     .map(|m| {
@@ -319,7 +326,7 @@ impl Parser<'_> {
                     replace: o.get("replace").and_then(Value::as_bool).unwrap_or(true),
                 }
             }
-            "minecraft:set_contents" => FuncKind::SetContents {
+            names::loot_function_type::SET_CONTENTS => FuncKind::SetContents {
                 component: container_component(field(o, "component")?)?,
                 entries: list(field(o, "entries")?)?
                     .iter()
@@ -327,11 +334,11 @@ impl Parser<'_> {
                     .map(|(i, e)| self.entry(e).map_err(|e| format!("entries[{i}]: {e}")))
                     .collect::<Res<Box<[_]>>>()?,
             },
-            "minecraft:modify_contents" => FuncKind::ModifyContents {
+            names::loot_function_type::MODIFY_CONTENTS => FuncKind::ModifyContents {
                 component: container_component(field(o, "component")?)?,
                 modifier: Box::new(self.func(field(o, "modifier")?)?),
             },
-            "minecraft:set_loot_table" => {
+            names::loot_function_type::SET_LOOT_TABLE => {
                 let id = string(field(o, "loot_table_id")?)?;
                 if id.starts_with('#') {
                     return Err("Only tag names supported".into());
@@ -344,7 +351,7 @@ impl Parser<'_> {
                 }
                 FuncKind::SetLootTable(Box::new(hybrid_nbt::Tag::Compound(c)))
             }
-            "minecraft:fill_player_head" => {
+            names::loot_function_type::FILL_PLAYER_HEAD => {
                 FuncKind::FillPlayerHead(entity_target(string(field(o, "entity")?)?)?)
             }
             _ => self.func_kind_components(o, ty)?,
@@ -355,7 +362,7 @@ impl Parser<'_> {
     /// tooltip and custom model data), and the unknown ones.
     fn func_kind_components(&mut self, o: &Map<String, Value>, ty: &str) -> Res<FuncKind> {
         Ok(match ty {
-            "minecraft:set_book_cover" => {
+            names::loot_function_type::SET_BOOK_COVER => {
                 let mut fields = hybrid_nbt::Compound::new();
                 for key in ["title", "author", "generation"] {
                     if let Some(v) = o.get(key) {
@@ -363,12 +370,13 @@ impl Parser<'_> {
                     }
                 }
                 component_edit(
-                    "minecraft:written_book_content",
+                    names::data_component_type::WRITTEN_BOOK_CONTENT,
                     ComponentEdit::Fields(fields),
                 )?
             }
-            "minecraft:set_written_book_pages" | "minecraft:set_writable_book_pages" => {
-                let written = ty == "minecraft:set_written_book_pages";
+            names::loot_function_type::SET_WRITTEN_BOOK_PAGES
+            | names::loot_function_type::SET_WRITABLE_BOOK_PAGES => {
+                let written = ty == names::loot_function_type::SET_WRITTEN_BOOK_PAGES;
                 let mut fields = hybrid_nbt::Compound::new();
                 if written {
                     // `withReplacedPages`: the pages are no longer resolved.
@@ -376,9 +384,9 @@ impl Parser<'_> {
                 }
                 component_edit(
                     if written {
-                        "minecraft:written_book_content"
+                        names::data_component_type::WRITTEN_BOOK_CONTENT
                     } else {
-                        "minecraft:writable_book_content"
+                        names::data_component_type::WRITABLE_BOOK_CONTENT
                     },
                     ComponentEdit::List {
                         key: "pages",
@@ -389,7 +397,7 @@ impl Parser<'_> {
                     },
                 )?
             }
-            "minecraft:set_fireworks" => {
+            names::loot_function_type::SET_FIREWORKS => {
                 let mut fields = hybrid_nbt::Compound::new();
                 if let Some(d) = o.get("flight_duration") {
                     // `ExtraCodecs.UNSIGNED_BYTE`, kept as a byte.
@@ -403,7 +411,7 @@ impl Parser<'_> {
                     Some(e) => {
                         let e = object(e)?;
                         component_edit(
-                            "minecraft:fireworks",
+                            names::data_component_type::FIREWORKS,
                             ComponentEdit::List {
                                 key: "explosions",
                                 values: nbt_list(field(e, "values")?)?,
@@ -413,10 +421,13 @@ impl Parser<'_> {
                             },
                         )?
                     }
-                    None => component_edit("minecraft:fireworks", ComponentEdit::Fields(fields))?,
+                    None => component_edit(
+                        names::data_component_type::FIREWORKS,
+                        ComponentEdit::Fields(fields),
+                    )?,
                 }
             }
-            "minecraft:set_firework_explosion" => {
+            names::loot_function_type::SET_FIREWORK_EXPLOSION => {
                 let mut fields = hybrid_nbt::Compound::new();
                 if let Some(v) = o.get("shape") {
                     fields.insert("shape", string(v)?);
@@ -436,12 +447,12 @@ impl Parser<'_> {
                     }
                 }
                 component_edit(
-                    "minecraft:firework_explosion",
+                    names::data_component_type::FIREWORK_EXPLOSION,
                     ComponentEdit::Fields(fields),
                 )?
             }
-            "minecraft:set_banner_pattern" => component_edit(
-                "minecraft:banner_patterns",
+            names::loot_function_type::SET_BANNER_PATTERN => component_edit(
+                names::data_component_type::BANNER_PATTERNS,
                 ComponentEdit::Layers {
                     patterns: nbt_list(field(o, "patterns")?)?,
                     append: field(o, "append")?
@@ -449,7 +460,7 @@ impl Parser<'_> {
                         .ok_or("`append` is not a boolean")?,
                 },
             )?,
-            "minecraft:toggle_tooltips" => {
+            names::loot_function_type::TOGGLE_TOOLTIPS => {
                 let toggles = object(field(o, "toggles")?)?
                     .iter()
                     .map(|(k, v)| {
@@ -461,11 +472,11 @@ impl Parser<'_> {
                     })
                     .collect::<Res<Box<[_]>>>()?;
                 component_edit(
-                    "minecraft:tooltip_display",
+                    names::data_component_type::TOOLTIP_DISPLAY,
                     ComponentEdit::Tooltips(toggles),
                 )?
             }
-            "minecraft:set_custom_model_data" => self.custom_model_data_kind(o)?,
+            names::loot_function_type::SET_CUSTOM_MODEL_DATA => self.custom_model_data_kind(o)?,
             other => {
                 self.unsupported(format!("modifier {other} (does nothing)"));
                 FuncKind::Noop
@@ -531,7 +542,7 @@ impl Parser<'_> {
             None => None,
         };
         component_edit(
-            "minecraft:custom_model_data",
+            names::data_component_type::CUSTOM_MODEL_DATA,
             ComponentEdit::ModelData {
                 floats,
                 flags,
@@ -568,55 +579,76 @@ impl Parser<'_> {
             None => Ok(IntProvider::Const(0)),
         };
         Ok(match type_of(o)?.as_str() {
-            "minecraft:constant" => IntProvider::Const(int(field(o, "value")?)?),
-            "minecraft:uniform" => IntProvider::Uniform(two(self, "min", "max")?),
-            "minecraft:binomial" => IntProvider::Binomial(Box::new((
+            names::context_float_provider_type::CONSTANT => {
+                IntProvider::Const(int(field(o, "value")?)?)
+            }
+            names::context_float_provider_type::UNIFORM => {
+                IntProvider::Uniform(two(self, "min", "max")?)
+            }
+            names::context_int_provider_type::BINOMIAL => IntProvider::Binomial(Box::new((
                 self.int_provider(field(o, "n")?)?,
                 self.float_provider(field(o, "p")?)?,
             ))),
-            ty @ ("minecraft:add" | "minecraft:mul" | "minecraft:avg" | "minecraft:max"
-            | "minecraft:min") => {
+            ty @ (names::context_float_provider_type::ADD
+            | names::context_float_provider_type::MUL
+            | names::context_float_provider_type::AVG
+            | names::context_float_provider_type::MAX
+            | names::context_float_provider_type::MIN) => {
                 let op = match ty {
-                    "minecraft:add" => Aggregate::Sum,
-                    "minecraft:mul" => Aggregate::Product,
-                    "minecraft:avg" => Aggregate::Average,
-                    "minecraft:max" => Aggregate::Max,
+                    names::context_float_provider_type::ADD => Aggregate::Sum,
+                    names::context_float_provider_type::MUL => Aggregate::Product,
+                    names::context_float_provider_type::AVG => Aggregate::Average,
+                    names::context_float_provider_type::MAX => Aggregate::Max,
                     _ => Aggregate::Min,
                 };
                 IntProvider::Aggregate(op, self.int_inputs(field(o, "inputs")?)?)
             }
-            "minecraft:abs" => IntProvider::Unary(Unary::Abs, one(self, "input")?),
-            "minecraft:negate" => IntProvider::Unary(Unary::Negate, one(self, "input")?),
-            "minecraft:sub" => IntProvider::Binary(Binary::Sub, two(self, "left", "right")?),
-            "minecraft:div" => IntProvider::Binary(Binary::Div, two(self, "left", "right")?),
-            "minecraft:mod" => IntProvider::Binary(Binary::Mod, two(self, "left", "right")?),
-            "minecraft:floor_div" => {
+            names::context_float_provider_type::ABS => {
+                IntProvider::Unary(Unary::Abs, one(self, "input")?)
+            }
+            names::context_float_provider_type::NEGATE => {
+                IntProvider::Unary(Unary::Negate, one(self, "input")?)
+            }
+            names::context_float_provider_type::SUB => {
+                IntProvider::Binary(Binary::Sub, two(self, "left", "right")?)
+            }
+            names::context_float_provider_type::DIV => {
+                IntProvider::Binary(Binary::Div, two(self, "left", "right")?)
+            }
+            names::context_float_provider_type::MOD => {
+                IntProvider::Binary(Binary::Mod, two(self, "left", "right")?)
+            }
+            names::context_int_provider_type::FLOOR_DIV => {
                 IntProvider::Binary(Binary::FloorDiv, two(self, "left", "right")?)
             }
-            "minecraft:floor_mod" => {
+            names::context_int_provider_type::FLOOR_MOD => {
                 IntProvider::Binary(Binary::FloorMod, two(self, "left", "right")?)
             }
-            "minecraft:pow" => IntProvider::Binary(Binary::Pow, two(self, "base", "exponent")?),
-            "minecraft:from_float" => {
+            names::context_float_provider_type::POW => {
+                IntProvider::Binary(Binary::Pow, two(self, "base", "exponent")?)
+            }
+            names::context_int_provider_type::FROM_FLOAT => {
                 IntProvider::FromFloat(Box::new(self.float_provider(field(o, "input")?)?))
             }
-            "minecraft:score" => IntProvider::Score(Box::new((
+            names::context_int_provider_type::SCORE => IntProvider::Score(Box::new((
                 score_target(field(o, "target")?)?,
                 string(field(o, "score")?)?.into(),
                 fallback(self)?,
             ))),
-            "minecraft:storage" => {
+            names::context_float_provider_type::STORAGE => {
                 IntProvider::Storage(Box::new((stored_number(o)?, fallback(self)?)))
             }
-            "minecraft:conditional" => IntProvider::Conditional(Box::new((
-                self.cond(field(o, "condition")?)?,
-                self.int_provider(field(o, "on_true")?)?,
-                match o.get("on_false") {
-                    Some(f) => self.int_provider(f)?,
-                    None => IntProvider::Const(0),
-                },
-            ))),
-            "minecraft:number_dispatcher" => {
+            names::context_float_provider_type::CONDITIONAL => {
+                IntProvider::Conditional(Box::new((
+                    self.cond(field(o, "condition")?)?,
+                    self.int_provider(field(o, "on_true")?)?,
+                    match o.get("on_false") {
+                        Some(f) => self.int_provider(f)?,
+                        None => IntProvider::Const(0),
+                    },
+                )))
+            }
+            names::context_float_provider_type::NUMBER_DISPATCHER => {
                 let cases = list(field(o, "cases")?)?
                     .iter()
                     .map(|c| {
@@ -633,13 +665,13 @@ impl Parser<'_> {
                 };
                 IntProvider::Dispatcher(Box::new((cases, default)))
             }
-            "minecraft:weighted_list" => {
+            names::context_float_provider_type::WEIGHTED_LIST => {
                 let (entries, total) =
                     weighted(field(o, "distribution")?, |v| self.int_provider(v))?;
                 IntProvider::Weighted(entries, total)
             }
             // No environment attribute converts to an int (`AttributeType.toInt`).
-            "minecraft:environment_attribute" => {
+            names::context_float_provider_type::ENVIRONMENT_ATTRIBUTE => {
                 let attribute = string(field(o, "attribute")?)?;
                 return Err(format!("{attribute} cannot be converted to an int"));
             }
@@ -700,52 +732,70 @@ impl Parser<'_> {
         let mut unary =
             |op| -> Res<FloatProvider> { Ok(FloatProvider::Unary(op, one(self, "input")?)) };
         Ok(match type_of(o)?.as_str() {
-            "minecraft:constant" => FloatProvider::Const(float(field(o, "value")?)?),
-            "minecraft:uniform" => FloatProvider::Uniform(two(self, "min", "max")?),
-            ty @ ("minecraft:add" | "minecraft:mul" | "minecraft:avg" | "minecraft:max"
-            | "minecraft:min" | "minecraft:length") => {
+            names::context_float_provider_type::CONSTANT => {
+                FloatProvider::Const(float(field(o, "value")?)?)
+            }
+            names::context_float_provider_type::UNIFORM => {
+                FloatProvider::Uniform(two(self, "min", "max")?)
+            }
+            ty @ (names::context_float_provider_type::ADD
+            | names::context_float_provider_type::MUL
+            | names::context_float_provider_type::AVG
+            | names::context_float_provider_type::MAX
+            | names::context_float_provider_type::MIN
+            | names::context_float_provider_type::LENGTH) => {
                 let op = match ty {
-                    "minecraft:add" => Aggregate::Sum,
-                    "minecraft:mul" => Aggregate::Product,
-                    "minecraft:avg" => Aggregate::Average,
-                    "minecraft:max" => Aggregate::Max,
-                    "minecraft:min" => Aggregate::Min,
+                    names::context_float_provider_type::ADD => Aggregate::Sum,
+                    names::context_float_provider_type::MUL => Aggregate::Product,
+                    names::context_float_provider_type::AVG => Aggregate::Average,
+                    names::context_float_provider_type::MAX => Aggregate::Max,
+                    names::context_float_provider_type::MIN => Aggregate::Min,
                     _ => Aggregate::Length,
                 };
                 FloatProvider::Aggregate(op, self.float_inputs(field(o, "inputs")?)?)
             }
-            "minecraft:abs" => unary(Unary::Abs)?,
-            "minecraft:negate" => unary(Unary::Negate)?,
-            "minecraft:ceil" => unary(Unary::Ceil)?,
-            "minecraft:floor" => unary(Unary::Floor)?,
-            "minecraft:round" => unary(Unary::Round)?,
-            "minecraft:truncate" => unary(Unary::Truncate)?,
-            "minecraft:sin" => unary(Unary::Sin)?,
-            "minecraft:cos" => unary(Unary::Cos)?,
-            "minecraft:sqrt" => unary(Unary::Sqrt)?,
-            "minecraft:sub" => FloatProvider::Binary(Binary::Sub, two(self, "left", "right")?),
-            "minecraft:div" => FloatProvider::Binary(Binary::Div, two(self, "left", "right")?),
-            "minecraft:mod" => FloatProvider::Binary(Binary::Mod, two(self, "left", "right")?),
-            "minecraft:pow" => FloatProvider::Binary(Binary::Pow, two(self, "base", "exponent")?),
-            "minecraft:from_int" => {
+            names::context_float_provider_type::ABS => unary(Unary::Abs)?,
+            names::context_float_provider_type::NEGATE => unary(Unary::Negate)?,
+            names::context_float_provider_type::CEIL => unary(Unary::Ceil)?,
+            names::context_float_provider_type::FLOOR => unary(Unary::Floor)?,
+            names::context_float_provider_type::ROUND => unary(Unary::Round)?,
+            names::context_float_provider_type::TRUNCATE => unary(Unary::Truncate)?,
+            names::context_float_provider_type::SIN => unary(Unary::Sin)?,
+            names::context_float_provider_type::COS => unary(Unary::Cos)?,
+            names::context_float_provider_type::SQRT => unary(Unary::Sqrt)?,
+            names::context_float_provider_type::SUB => {
+                FloatProvider::Binary(Binary::Sub, two(self, "left", "right")?)
+            }
+            names::context_float_provider_type::DIV => {
+                FloatProvider::Binary(Binary::Div, two(self, "left", "right")?)
+            }
+            names::context_float_provider_type::MOD => {
+                FloatProvider::Binary(Binary::Mod, two(self, "left", "right")?)
+            }
+            names::context_float_provider_type::POW => {
+                FloatProvider::Binary(Binary::Pow, two(self, "base", "exponent")?)
+            }
+            names::context_float_provider_type::FROM_INT => {
                 FloatProvider::FromInt(Box::new(self.int_provider(field(o, "input")?)?))
             }
-            "minecraft:storage" => FloatProvider::Storage(Box::new((
+            names::context_float_provider_type::STORAGE => FloatProvider::Storage(Box::new((
                 stored_number(o)?,
                 match o.get("fallback") {
                     Some(f) => self.float_provider(f)?,
                     None => FloatProvider::Const(0.0),
                 },
             ))),
-            "minecraft:conditional" => FloatProvider::Conditional(Box::new((
-                self.cond(field(o, "condition")?)?,
-                self.float_provider(field(o, "on_true")?)?,
-                match o.get("on_false") {
-                    Some(f) => self.float_provider(f)?,
-                    None => FloatProvider::Const(0.0),
-                },
-            ))),
-            "minecraft:number_dispatcher" => {
+            names::context_float_provider_type::CONDITIONAL => {
+                FloatProvider::Conditional(Box::new((
+                    self.cond(field(o, "condition")?)?,
+                    self.float_provider(field(o, "on_true")?)?,
+                    match o.get("on_false") {
+                        Some(f) => self.float_provider(f)?,
+                        None => FloatProvider::Const(0.0),
+                    },
+                )))
+            }
+            names::context_float_provider_type::NUMBER_DISPATCHER => {
                 let cases = list(field(o, "cases")?)?
                     .iter()
                     .map(|c| {
@@ -762,16 +812,18 @@ impl Parser<'_> {
                 };
                 FloatProvider::Dispatcher(Box::new((cases, default)))
             }
-            "minecraft:weighted_list" => {
+            names::context_float_provider_type::WEIGHTED_LIST => {
                 let (entries, total) =
                     weighted(field(o, "distribution")?, |v| self.float_provider(v))?;
                 FloatProvider::Weighted(entries, total)
             }
-            "minecraft:enchantment_level" => FloatProvider::EnchantmentLevel(Box::new(
-                crate::enchant::LevelBased::parse(field(o, "amount")?)
-                    .ok_or_else(|| format!("invalid level based value {}", o["amount"]))?,
-            )),
-            "minecraft:environment_attribute" => {
+            names::context_float_provider_type::ENCHANTMENT_LEVEL => {
+                FloatProvider::EnchantmentLevel(Box::new(
+                    crate::enchant::LevelBased::parse(field(o, "amount")?)
+                        .ok_or_else(|| format!("invalid level based value {}", o["amount"]))?,
+                ))
+            }
+            names::context_float_provider_type::ENVIRONMENT_ATTRIBUTE => {
                 let attribute = string(field(o, "attribute")?)?;
                 FloatProvider::Environment(
                     crate::environment::float_attribute(attribute)
@@ -812,8 +864,10 @@ fn copy_custom_data_kind(o: &Map<String, Value>) -> Res<FuncKind> {
         other => {
             let s = object(other)?;
             match type_of(s)?.as_str() {
-                "minecraft:context" => nbt_context(string(field(s, "target")?)?)?,
-                "minecraft:storage" => {
+                names::loot_nbt_provider_type::CONTEXT => {
+                    nbt_context(string(field(s, "target")?)?)?
+                }
+                names::context_float_provider_type::STORAGE => {
                     NbtSource::Storage(qualify(string(field(s, "source")?)?).into())
                 }
                 other => return Err(format!("unknown nbt provider {other}")),
@@ -823,8 +877,11 @@ fn copy_custom_data_kind(o: &Map<String, Value>) -> Res<FuncKind> {
     let path = |v: &Value| -> Res<hybrid_command::nbt_path::NbtPath> {
         let text = string(v)?;
         let mut reader = hybrid_command::reader::StringReader::new(text);
-        hybrid_command::nbt_path::parse(&mut reader, &hybrid_command::limits::Limits::default())
-            .map_err(|e| format!("invalid path {text}: {e:?}"))
+        hybrid_command::nbt_path::parse(
+            &mut reader,
+            &hybrid_command::limits::Limits::default(),
+        )
+        .map_err(|e| format!("invalid path {text}: {e:?}"))
     };
     let ops = list(field(o, "ops")?)?
         .iter()
@@ -855,7 +912,7 @@ fn exploration_map_kind(o: &Map<String, Value>) -> Res<FuncKind> {
         _ => return Err("exploration_map without destination".into()),
     };
     let decoration = o.get("decoration").and_then(Value::as_str).map_or_else(
-        || "minecraft:mansion".to_owned(),
+        || names::map_decoration_type::MANSION.to_owned(),
         |s| qualify(s).into_owned(),
     );
     let zoom = o
@@ -938,21 +995,30 @@ pub fn container_contents(stack: &ItemStack, component: u16) -> Option<Vec<ItemS
     Some(items)
 }
 
-/// `ContainerComponentManipulator.setContents`: `copyWithContents` of the component.
-pub fn set_container_contents(stack: &mut ItemStack, component: u16, contents: Vec<ItemStack>) {
+/// The error of a loot evaluation that failed where Vanilla throws an `ArithmeticException`:
+/// a bundle's weight overflowed its 32-bit fraction.
+pub const CONTENTS_OVERFLOW: &str = "Excessive total bundle weight";
+
+/// `ContainerComponentManipulator.setContents`: `copyWithContents` of the component. A bundle
+/// whose weight overflows fails ([`CONTENTS_OVERFLOW`]) and keeps its contents.
+pub fn set_container_contents(
+    stack: &mut ItemStack,
+    component: u16,
+    contents: Vec<ItemStack>,
+) -> Result<(), hybrid_item::bundle::Overflow> {
     if component == ids::BUNDLE_CONTENTS {
         // `BundleContents.Mutable.tryInsert` of each stack.
         let mut bundle = hybrid_item::bundle::Contents::empty();
         for mut s in contents {
-            bundle.try_insert(&mut s);
+            bundle.try_insert_checked(&mut s)?;
         }
         bundle.store(stack);
-        return;
+        return Ok(());
     }
     if component == ids::CHARGED_PROJECTILES {
         let loaded: Vec<ItemStack> = contents.into_iter().filter(|s| !s.is_empty()).collect();
         hybrid_item::components::set_charged(stack, &loaded);
-        return;
+        return Ok(());
     }
     // `ItemContainerContents.fromItems`: the first 256 slots.
     let slots: Vec<hybrid_nbt::Tag> = contents
@@ -973,6 +1039,7 @@ pub fn set_container_contents(stack: &mut ItemStack, component: u16, contents: V
         component,
         &hybrid_nbt::Tag::List(hybrid_nbt::List(slots)),
     );
+    Ok(())
 }
 
 /// The `source` of `copy_components` (`tool` allowed) and `copy_name`.
@@ -1024,9 +1091,9 @@ fn entity_target(name: &str) -> Res<EntityTarget> {
 /// `charged_projectiles`.
 pub fn container_component(v: &Value) -> Res<u16> {
     match qualify(string(v)?).as_ref() {
-        "minecraft:container" => Ok(ids::CONTAINER),
-        "minecraft:bundle_contents" => Ok(ids::BUNDLE_CONTENTS),
-        "minecraft:charged_projectiles" => Ok(ids::CHARGED_PROJECTILES),
+        names::data_component_type::CONTAINER => Ok(ids::CONTAINER),
+        names::data_component_type::BUNDLE_CONTENTS => Ok(ids::BUNDLE_CONTENTS),
+        names::data_component_type::CHARGED_PROJECTILES => Ok(ids::CHARGED_PROJECTILES),
         _ => Err("No items in component".into()),
     }
 }
@@ -1047,7 +1114,7 @@ fn component_edit(name: &str, edit: ComponentEdit) -> Res<FuncKind> {
         .ok_or_else(|| format!("unknown component {name}"))?;
     let default = match name {
         // `WrittenBookContent.EMPTY`.
-        "minecraft:written_book_content" => Tag::Compound(
+        names::data_component_type::WRITTEN_BOOK_CONTENT => Tag::Compound(
             Compound::new()
                 .with("title", Compound::new().with("raw", ""))
                 .with("author", "")
@@ -1056,13 +1123,13 @@ fn component_edit(name: &str, edit: ComponentEdit) -> Res<FuncKind> {
                 .with("resolved", Tag::Byte(1)),
         ),
         // `SetFireworksFunction.DEFAULT_VALUE`.
-        "minecraft:fireworks" => Tag::Compound(
+        names::data_component_type::FIREWORKS => Tag::Compound(
             Compound::new()
                 .with("flight_duration", Tag::Byte(0))
                 .with("explosions", Tag::List(List(Vec::new()))),
         ),
         // `SetFireworkExplosionFunction.DEFAULT_VALUE`.
-        "minecraft:firework_explosion" => Tag::Compound(
+        names::data_component_type::FIREWORK_EXPLOSION => Tag::Compound(
             Compound::new()
                 .with("shape", "small_ball")
                 .with("colors", Tag::IntArray(Vec::new()))
@@ -1070,7 +1137,7 @@ fn component_edit(name: &str, edit: ComponentEdit) -> Res<FuncKind> {
                 .with("has_trail", Tag::Byte(0))
                 .with("has_twinkle", Tag::Byte(0)),
         ),
-        "minecraft:banner_patterns" => Tag::List(List(Vec::new())),
+        names::data_component_type::BANNER_PATTERNS => Tag::List(List(Vec::new())),
         _ => Tag::Compound(Compound::new()),
     };
     Ok(FuncKind::Edit {
@@ -1109,8 +1176,10 @@ fn score_target(v: &Value) -> Res<ScoreTarget> {
     }
     let o = object(v)?;
     match type_of(o)?.as_str() {
-        "minecraft:fixed" => Ok(ScoreTarget::Fixed(string(field(o, "name")?)?.into())),
-        "minecraft:context" => target(string(field(o, "target")?)?),
+        names::loot_score_provider_type::FIXED => {
+            Ok(ScoreTarget::Fixed(string(field(o, "name")?)?.into()))
+        }
+        names::loot_nbt_provider_type::CONTEXT => target(string(field(o, "target")?)?),
         other => Err(format!("unknown score provider {other}")),
     }
 }
@@ -1120,9 +1189,11 @@ fn stored_number(o: &Map<String, Value>) -> Res<StoredNumber> {
     let storage = qualify(string(field(o, "storage")?)?);
     let text = string(field(o, "path")?)?;
     let mut reader = hybrid_command::reader::StringReader::new(text);
-    let path =
-        hybrid_command::nbt_path::parse(&mut reader, &hybrid_command::limits::Limits::default())
-            .map_err(|e| format!("invalid path {text}: {e:?}"))?;
+    let path = hybrid_command::nbt_path::parse(
+        &mut reader,
+        &hybrid_command::limits::Limits::default(),
+    )
+    .map_err(|e| format!("invalid path {text}: {e:?}"))?;
     Ok(StoredNumber {
         storage: storage.into(),
         path,
@@ -1154,21 +1225,21 @@ fn weighted<T>(v: &Value, mut parse: impl FnMut(&Value) -> Res<T>) -> Res<Weight
 /// The types of `minecraft:data_component_predicate_type` (component predicates with fields;
 /// other component type names are `AnyValue` checks).
 pub(super) const COMPONENT_PREDICATE_TYPES: [&str; 15] = [
-    "minecraft:damage",
-    "minecraft:enchantments",
-    "minecraft:stored_enchantments",
-    "minecraft:potion_contents",
-    "minecraft:custom_data",
-    "minecraft:container",
-    "minecraft:bundle_contents",
-    "minecraft:firework_explosion",
-    "minecraft:fireworks",
-    "minecraft:writable_book_content",
-    "minecraft:written_book_content",
-    "minecraft:attribute_modifiers",
-    "minecraft:trim",
-    "minecraft:jukebox_playable",
-    "minecraft:villager/variant",
+    names::data_component_type::DAMAGE,
+    names::data_component_type::ENCHANTMENTS,
+    names::data_component_type::STORED_ENCHANTMENTS,
+    names::data_component_type::POTION_CONTENTS,
+    names::data_component_type::CUSTOM_DATA,
+    names::data_component_type::CONTAINER,
+    names::data_component_type::BUNDLE_CONTENTS,
+    names::data_component_type::FIREWORK_EXPLOSION,
+    names::data_component_type::FIREWORKS,
+    names::data_component_type::WRITABLE_BOOK_CONTENT,
+    names::data_component_type::WRITTEN_BOOK_CONTENT,
+    names::data_component_type::ATTRIBUTE_MODIFIERS,
+    names::data_component_type::TRIM,
+    names::data_component_type::JUKEBOX_PLAYABLE,
+    names::data_component_type::VILLAGER_VARIANT,
 ];
 
 /// A holder set (`RegistryCodecs.holderSet`): `"id"`, `"#tag"` or a list of ids, qualified.

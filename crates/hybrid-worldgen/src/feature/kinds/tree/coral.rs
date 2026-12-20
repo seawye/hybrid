@@ -3,10 +3,10 @@
 //! In 26.3 both shape features place a placed feature (the coral block with its decorations) at
 //! every block of the shape; there is no shared coral base class any more.
 
+use serde_json::Value;
 use hybrid_base::jcast;
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Direction};
-use serde_json::Value;
 
 use super::{HORIZONTAL, clockwise, counter_clockwise, random_horizontal, shuffle};
 use crate::Error;

@@ -1,6 +1,7 @@
 //! The source of a command (Vanilla's `CommandSourceStack`): who runs it, where, with which
 //! permission level, and where its feedback goes.
 
+use hybrid_data::names;
 use std::sync::Arc;
 
 use hybrid_base::Vec3;
@@ -172,8 +173,10 @@ pub struct SourceEntity {
     pub kind: EntityTypeId,
     /// `getScoreboardName`/`getName`: the player name, else the custom name or the type name.
     pub name: String,
-    /// Its display name.
-    pub display: Component,
+    /// `getCustomName` (no players).
+    pub custom: Option<Box<Component>>,
+    /// The translation key of `getTypeName` when it is not the type's.
+    pub type_key: Option<Box<str>>,
     /// Eye height above the feet.
     pub eye_height: f64,
 }
@@ -182,6 +185,18 @@ impl SourceEntity {
     /// Whether it is a player.
     pub fn is_player(&self) -> bool {
         self.kind == hybrid_data::entity::ids::PLAYER
+    }
+
+    /// `getDisplayName`, made when asked for.
+    pub fn display(&self, global: &crate::Parts<'_>) -> Component {
+        crate::select::entity_display(
+            global,
+            self.kind,
+            &self.name,
+            self.uuid,
+            self.custom.as_deref(),
+            self.type_key.as_deref(),
+        )
     }
 }
 
@@ -194,7 +209,9 @@ impl SourceEntity {
 fn plugin_sender_kind(kind: &SourceKind, entity: Option<&SourceEntity>) -> (u32, Option<u128>) {
     match (kind, entity) {
         (SourceKind::CommandBlock(_), _) => (hybrid_abi::commands::sender::COMMAND_BLOCK, None),
-        (SourceKind::Player { uuid, .. }, _) => (hybrid_abi::commands::sender::PLAYER, Some(*uuid)),
+        (SourceKind::Player { uuid, .. }, _) => {
+            (hybrid_abi::commands::sender::PLAYER, Some(*uuid))
+        }
         (SourceKind::Console | SourceKind::Rcon(_) | SourceKind::Server, Some(e)) => {
             (hybrid_abi::commands::sender::ENTITY, Some(e.uuid))
         }
@@ -259,7 +276,11 @@ impl hybrid_command::Source for CommandSource {
         self.level
     }
 
-    fn check_item_component(&self, component: &str, value: &hybrid_nbt::Tag) -> Result<(), String> {
+    fn check_item_component(
+        &self,
+        component: &str,
+        value: &hybrid_nbt::Tag,
+    ) -> Result<(), String> {
         super::items::encode_component(component, value, &self.global()).map(|_| ())
     }
 
@@ -407,11 +428,11 @@ impl hybrid_command::Source for CommandSource {
         };
         let inline = json.as_ref();
         let what = match registry {
-            "minecraft:loot_table" => Validated::Table(id, inline),
-            "minecraft:predicate" => Validated::Predicate(id, inline),
-            "minecraft:item_modifier" => Validated::Modifier(id, inline),
-            "minecraft:context_int_provider" => Validated::Int(id, inline),
-            "minecraft:context_float_provider" => Validated::Float(id, inline),
+            names::registry::LOOT_TABLE => Validated::Table(id, inline),
+            names::registry::PREDICATE => Validated::Predicate(id, inline),
+            names::registry::ITEM_MODIFIER => Validated::Modifier(id, inline),
+            names::registry::CONTEXT_INT_PROVIDER => Validated::Int(id, inline),
+            names::registry::CONTEXT_FLOAT_PROVIDER => Validated::Float(id, inline),
             _ => return true,
         };
         game.loot.validates(what, set)
@@ -424,13 +445,13 @@ impl hybrid_command::Source for CommandSource {
             .clone()
             .unwrap_or_else(|| self.global().world.game());
         match registry {
-            "minecraft:loot_table" => return game.loot.contains(id),
-            "minecraft:predicate" => return game.loot.has_predicate(id),
-            "minecraft:item_modifier" => return game.loot.has_modifier(id),
-            "minecraft:context_int_provider" => return game.loot.has_int_provider(id),
-            "minecraft:context_float_provider" => return game.loot.has_float_provider(id),
-            "minecraft:slot_source" => return game.loot.slot_source(id).is_some(),
-            "minecraft:advancement" => {
+            names::registry::LOOT_TABLE => return game.loot.contains(id),
+            names::registry::PREDICATE => return game.loot.has_predicate(id),
+            names::registry::ITEM_MODIFIER => return game.loot.has_modifier(id),
+            names::registry::CONTEXT_INT_PROVIDER => return game.loot.has_int_provider(id),
+            names::registry::CONTEXT_FLOAT_PROVIDER => return game.loot.has_float_provider(id),
+            names::registry::SLOT_SOURCE => return game.loot.slot_source(id).is_some(),
+            names::registry::ADVANCEMENT => {
                 return self.advancements().index(id).is_some();
             }
             _ => {}
@@ -443,7 +464,7 @@ impl hybrid_command::Source for CommandSource {
     }
 
     fn registry_tags(&self, registry: &str) -> Vec<String> {
-        if registry == "minecraft:function" {
+        if registry == names::command_argument_type::FUNCTION {
             return self
                 .global()
                 .systems
@@ -488,7 +509,7 @@ impl hybrid_command::Source for CommandSource {
     }
 
     fn registry_entries(&self, registry: &str) -> Vec<String> {
-        if registry == "minecraft:advancement" {
+        if registry == names::registry::ADVANCEMENT {
             let set = self.advancements();
             return set.iter().map(|(_, a)| a.id.clone()).collect();
         }
@@ -558,7 +579,7 @@ impl CommandSource {
             }
             suggest::TEST_INSTANCES => {
                 builder.suggest_resource_ids(
-                    self.registry_entries("minecraft:test_instance")
+                    self.registry_entries(names::registry::TEST_INSTANCE)
                         .iter()
                         .map(String::as_str),
                 );
@@ -602,7 +623,7 @@ impl CommandSource {
             }
             suggest::TIMELINES => {
                 builder.suggest_resource_ids(
-                    self.registry_entries("minecraft:timeline")
+                    self.registry_entries(names::registry::TIMELINE)
                         .iter()
                         .map(String::as_str),
                 );
@@ -711,9 +732,9 @@ impl CommandSource {
     }
 
     /// `getDisplayName`: the entity's display name, the player's, or `Server`.
-    pub fn display_name(&self) -> Component {
+    pub fn display_name(&self, global: &crate::Parts<'_>) -> Component {
         if let Some(e) = &self.entity {
-            return e.display.clone();
+            return e.display(global);
         }
         match &self.kind {
             SourceKind::Player { uuid, name, .. } => display_name(name, *uuid),
@@ -739,7 +760,7 @@ impl CommandSource {
                     .players
                     .chat_name(crate::player_list::Uuid(uuid))
             })
-            .unwrap_or_else(|| self.display_name())
+            .unwrap_or_else(|| self.display_name(global))
     }
 
     /// `getTextName`.
@@ -850,7 +871,7 @@ impl CommandSource {
             return;
         }
         let broadcast =
-            Component::translatable("chat.type.admin", vec![self.display_name(), message])
+            Component::translatable("chat.type.admin", vec![self.display_name(global), message])
                 .color(Color::Named(NamedColor::Gray))
                 .italic(true);
         let (feedback, log_admin) = {
@@ -948,7 +969,8 @@ mod tests {
             id: None,
             kind,
             name: String::new(),
-            display: Component::text(""),
+            custom: None,
+            type_key: None,
             eye_height: 1.62,
         }
     }

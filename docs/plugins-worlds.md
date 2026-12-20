@@ -27,9 +27,27 @@ if w.block(pos)? == BlockState::parse("minecraft:dirt")? {
 - `block_entity` and `merge_block_entity` read and change a block entity's data as SNBT.
   Since `hybrid.blocks` 1.10 `entity_nbt_bytes` and `merge_entity_nbt_bytes` do the same with
   binary NBT, without formatting and parsing text.
-- Since `hybrid.blocks` 1.10 block entities have persistent data as entities and items do
-  (`data`, `set_data`, `remove_data`, `data_keys`), saved in `PublicBukkitValues` as Bukkit
-  servers save it.
+- Since `hybrid.blocks` 1.10 block entities have persistent data as entities and items do,
+  saved in `PublicBukkitValues` as Bukkit servers save it: `block_entity_at(pos)` gives the
+  block entity as a `DataHolder`.
+- Persistent data is the same everywhere: entities, item stacks, block entities
+  (`block_entity_at(pos)`), the world (`world_data()`) and loaded chunks (`chunk_data(x, z)`)
+  are each a `DataHolder` (in the prelude) with typed values: `get_data::<i32>("kills")`,
+  `put_data("kills", 3)`, `has_data`, `remove_data`, `data_keys`, for `i8` to `i64`, `f32`,
+  `f64`, `bool`, `String` and `Vec<u8>`/`Vec<i32>`/`Vec<i64>`. Keys without a namespace are the
+  plugin's. The world's and chunks' data is Paper's `BukkitValues` and `ChunkBukkitValues`,
+  shared with every plugin; its lists and compounds are reached through
+  `raw::worlds::plugin_data`.
+- `block_entity_at(pos)` also has typed views of the common block entities: `sign_side(front)`
+  and `set_sign_side` (lines as `Text`, colour, glow), `sign_waxed`, `contents` and
+  `set_contents` of containers (one half of a double chest), `spawner`/`set_spawner` and
+  `set_spawned_type` of monster spawners, `skull_profile`/`set_skull_profile` of player heads,
+  `banner_patterns`/`set_banner_patterns` and `custom_name`. Each property of
+  `abi::blocks::block_prop` is a method (`lid_open`, `set_furnace_cook_speed`, ...) and each
+  action of `abi::blocks::block_action` a `BlockAction` for `act`
+  (`act(&BlockAction::jukebox_start())`).
+- A `BlockState`'s properties: `properties()`, `property("axis")` and
+  `with_property("axis", "x")` for the same block with one value changed.
 - Since `hybrid.blocks` 1.10 `heights` reads one of Vanilla's four heightmaps
   (`heightmap::WORLD_SURFACE`, `OCEAN_FLOOR`, `MOTION_BLOCKING`, `MOTION_BLOCKING_NO_LEAVES`)
   of a loaded chunk in one call: 256 heights, the first Y above the highest matching block.
@@ -42,6 +60,11 @@ if w.block(pos)? == BlockState::parse("minecraft:dirt")? {
 `chunk_state`, `is_chunk_loaded`, `load_chunk` (loads or generates a chunk now),
 `set_force_loaded`. Whole chunk sections are read and written in bulk with
 `raw::chunks::read` and `write`, on the owner or queued from the plugin's own threads.
+
+`World::request_chunk(x, z, generate, f)` loads a chunk without waiting, from any thread: the
+world's parallel chunk pipeline loads it (with `generate` also generates and later saves one that
+never was, as Vanilla does) after the chunks its players need, and `f` runs once on the chunk's
+owner while the chunk is held loaded (`chunk_state` tells whether it could be loaded).
 
 ### Reading chunks on other threads
 
@@ -71,9 +94,19 @@ up to date. Without a handler the world does not track them.
 ## Entities
 
 `ctx.entity(uuid)` on the entity's owner: `location`, `kind`, `teleport`, `set_velocity`,
-`remove`, properties (`get(prop::HEALTH)`, `set(prop::GLOWING, &Value::Bool(true))`), names,
-passengers, attributes and modifiers, effects, persistent data, equipment slots, and SNBT for
-import and export. `ctx.world(world).spawn(kind, pos, yaw, pitch, nbt)` spawns one;
+`remove`, properties, names, passengers, attributes and modifiers, effects, persistent data,
+equipment slots, and SNBT for import and export.
+
+Every property of `entities::prop` has a named, typed method (`health()`, `set_glowing(true)`,
+`set_fire_ticks(100)`): `bool` for flags, `i64` for counts and ticks, `f64` for other numbers,
+`Option<Uuid>` and `Option<Vec3>` for entities and positions. The `PLAYER_*` properties are on
+`ctx.player(uuid)` without the prefix (`food()`, `set_may_fly(true)`, `set_walk_speed(0.2)`),
+which has every entity method too. The world properties of `worlds::world_prop` are on
+`ctx.world(world)` (`set_void_damage(false)`, `difficulty()`). The methods are generated from
+the ABI's definition, so each new property gets one; `get(prop::X)` and `set(prop::X, &value)`
+stay for codes the SDK does not know yet. Entity actions take an `Action` named after the
+action, with what it takes: `ctx.entity(goat).act(&Action::goat_ram().target(victim))`.
+`damage(amount, &Damage::of(kind).by(attacker))` hurts an entity as any damage does. `ctx.world(world).spawn(kind, pos, yaw, pitch, nbt)` spawns one;
 `entities_near` and `entities_in` find them.
 
 Since `hybrid.entities` 1.17 `get_many` reads several properties in one call, and
@@ -119,7 +152,7 @@ colours of its own for that map, and the plugin sends its pixels and cursors wit
 ## Trimming chunks
 
 `raw::trim` (`hybrid.trim` 1.0) is the world storage side of removing barely visited
-chunks; the trim plugin (`plugins/hybrid-trim`) is its user. A plugin never writes region
+chunks; the trim plugin (`hybrid-trim`) is its user. A plugin never writes region
 files: `scan_region` judges the stored chunks of a region (time players spent near them, block
 entities and entities of players, unknown or unreadable data) and gives each a fingerprint of
 its records; `places` and `poi_places` name the chunks that stay around places of players, the

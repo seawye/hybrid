@@ -1,11 +1,11 @@
 use crate::state::Level;
 pub use crate::state::block::bed::{BedRule, PlayerBlockUse, When};
+use serde_json::Value;
 use hybrid_base::{BlockPos, Direction};
 use hybrid_data::block::property::{FACING, PART};
 use hybrid_data::block::values::BedPart;
 use hybrid_data::block::{BlockKind, BlockState};
 use hybrid_protocol::text::Component;
-use serde_json::Value;
 
 impl When {
     fn parse(v: Option<&Value>) -> Option<When> {

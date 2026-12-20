@@ -374,49 +374,54 @@ impl ChunkBiomeZoom {
 }
 
 /// [`ChunkBiomeZoom::biome`] for the blocks of one cell, whose blocks share the eight corner
-/// quarts: the squared jittered distances per corner and axis offset, summed per block in the
+/// quarts: the squared jittered distances per axis, offset and corner, summed per block in the
 /// same order.
 struct CellZoom {
-    /// Per corner (`i & 4`: +X, `i & 2`: +Y, `i & 1`: +Z) and offset `(block - 2) & 3`.
-    squares: [[[f64; 4]; 3]; 8],
+    /// Per axis, offset `(block - 2) & 3` and corner (`i & 4`: +X, `i & 2`: +Y, `i & 1`: +Z):
+    /// the eight corners of one offset side by side, so a block sums three rows.
+    squares: [[[f64; 8]; 4]; 3],
     biomes: [BiomeId; 8],
 }
 
 impl CellZoom {
     /// The cell whose lower corner quart is `parent` (area indices).
     fn new(zoom: &ChunkBiomeZoom, parent: [i32; 3]) -> Self {
-        let mut squares = [[[0.0; 4]; 3]; 8];
+        let mut squares = [[[0.0; 8]; 4]; 3];
         let mut biomes = [0; 8];
-        for (i, (squares, biome)) in squares.iter_mut().zip(&mut biomes).enumerate() {
+        for (i, biome) in biomes.iter_mut().enumerate() {
             let odd = [i & 4 != 0, i & 2 != 0, i & 1 != 0];
             let corner: [i32; 3] = std::array::from_fn(|axis| parent[axis] + i32::from(odd[axis]));
             let fiddle = zoom.fiddle_at(corner[0], corner[1], corner[2]);
             *biome = zoom.noise_at(corner[0], corner[1], corner[2]);
-            for axis in 0..3 {
-                for (offset, square_at) in squares[axis].iter_mut().enumerate() {
+            for (axis, rows) in squares.iter_mut().enumerate() {
+                for (offset, row) in rows.iter_mut().enumerate() {
                     let fract = offset as f64 / 4.0;
                     let d = if odd[axis] { fract - 1.0 } else { fract };
-                    *square_at = square(d + fiddle[axis]);
+                    row[i] = square(d + fiddle[axis]);
                 }
             }
         }
         Self { squares, biomes }
     }
 
-    /// The biome of the block at chunk-local `(x, z)` and section-local `y` of the cell.
+    /// The biome of the block at chunk-local `(x, z)` and section-local `y` of the cell: that of
+    /// the first corner with the smallest distance (distances are never NaN).
     #[inline]
     fn biome(&self, x: i32, y: i32, z: i32) -> BiomeId {
-        let offset = [(x - 2) & 3, (y - 2) & 3, (z - 2) & 3].map(|o| o as usize);
-        let mut min_i = 0;
-        let mut min_distance = f64::INFINITY;
-        for (i, squares) in self.squares.iter().enumerate() {
-            let next = squares[0][offset[0]] + squares[1][offset[1]] + squares[2][offset[2]];
-            if min_distance > next {
-                min_i = i;
-                min_distance = next;
-            }
-        }
-        self.biomes[min_i]
+        let [x, y, z] = [(x - 2) & 3, (y - 2) & 3, (z - 2) & 3].map(|o| o as usize);
+        let (dx, dy, dz) = (
+            &self.squares[0][x],
+            &self.squares[1][y],
+            &self.squares[2][z],
+        );
+        let distances: [f64; 8] = std::array::from_fn(|i| dx[i] + dy[i] + dz[i]);
+        let lower = |a: f64, b: f64| if b < a { b } else { a };
+        let half: [f64; 4] = std::array::from_fn(|i| lower(distances[i], distances[i + 4]));
+        let min = lower(lower(half[0], half[2]), lower(half[1], half[3]));
+        let at_min = (0..8).fold(0_u32, |bits, i| {
+            bits | (u32::from(distances[i] == min) << i)
+        });
+        self.biomes[at_min.trailing_zeros() as usize & 7]
     }
 }
 
@@ -652,6 +657,27 @@ mod tests {
             hex(sha256(b"abc")),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+
+    #[test]
+    fn sections_match_block_zoom() {
+        // Three biomes in patches of a few quarts, so most sections mix them.
+        let zoom = ChunkBiomeZoom::new((5, -3), -4, 24, 1_234_567, |x, y, z| {
+            ((x / 2 + y / 3 * 3 + z / 2 * 7).rem_euclid(3)) as BiomeId
+        });
+        for section_y in -4..20 {
+            let biomes = zoom.section(section_y);
+            for (x, y, z) in
+                (0..16).flat_map(|x| (0..16).flat_map(move |y| (0..16).map(move |z| (x, y, z))))
+            {
+                let expected = zoom.biome(5 * 16 + x, section_y * 16 + y, -3 * 16 + z);
+                assert_eq!(
+                    biomes.get_at(x as u32, y as u32, z as u32),
+                    expected,
+                    "{x} {y} {z} in {section_y}"
+                );
+            }
+        }
     }
 
     #[test]

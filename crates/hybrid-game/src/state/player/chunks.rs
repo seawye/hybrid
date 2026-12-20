@@ -40,6 +40,8 @@ pub struct PlayerChunks {
     /// `performance.chunks.min-chunks-per-tick`: the least chunks per tick, whatever the
     /// client's estimate.
     pub(crate) min_rate: f32,
+    /// How much of `min_rate` holds: as much as the connection carries without a queue.
+    pub(crate) floor: crate::state::player::chunk_floor::ChunkFloor,
     /// `performance.chunks.player-max-send-rate` in chunks per tick: the most a moving view
     /// gets; 0 = no limit.
     pub(crate) max_moving_rate: f32,

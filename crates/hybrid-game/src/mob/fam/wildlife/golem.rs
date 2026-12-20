@@ -11,6 +11,7 @@
 )]
 
 use crate::actions::{Game, RaidActions};
+use hybrid_data::names;
 
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Vec3};
@@ -182,12 +183,12 @@ pub(super) fn snow_ranged_attack(t: &mut Tick<'_, '_>, target: EntityId) {
     let (velocity, rot) =
         super::snowball::shoot(&mut own, Vec3::new(xd, yd + yo - start.y, zd), 1.6, 12.0);
     let mut data = MissileData::new(MissileKind::Snowball);
-    data.item = crate::mob::equipment::stack("minecraft:snowball");
+    *data.item = crate::mob::equipment::stack(names::entity_type::SNOWBALL);
     crate::mob::missile::spawn_shot(t, start, velocity, rot, data);
     let r = t.mob().random.next_float();
     kinds::play_sound(
         t,
-        "minecraft:entity.snow_golem.shoot",
+        names::sound_event::ENTITY_SNOW_GOLEM_SHOOT,
         1.0,
         0.4 / (r * 0.4 + 0.8),
     );
@@ -195,10 +196,10 @@ pub(super) fn snow_ranged_attack(t: &mut Tick<'_, '_>, target: EntityId) {
 
 /// `SnowGolem.mobInteract`: shears take the pumpkin off.
 pub(super) fn snow_interact(ix: &mut Interact<'_, '_>) -> Interaction {
-    if crate::item::item_id(ix.stack).name() != "minecraft:shears" {
+    if crate::item::item_id(ix.stack).name() != names::item::SHEARS {
         return Interaction::Pass;
     }
-    if !ix.ents.mob(ix.target).is_some_and(|m| st(m).pumpkin)
+    if !ix.ents.mob(ix.target).is_some_and(|m| *st(m).pumpkin)
         || !crate::gameplay_actions::shear_ok(ix)
     {
         return Interaction::Pass;
@@ -238,20 +239,20 @@ pub(crate) fn snow_shear(
         ents,
         None,
         target,
-        "minecraft:entity.snow_golem.shear",
+        names::sound_event::ENTITY_SNOW_GOLEM_SHEAR,
         source,
         1.0,
         1.0,
     );
     let eye = ents.mob(target).map_or(1.7, crate::mob::eye_height);
     if let Some(m) = ents.mob_mut(target) {
-        st_mut(m).pumpkin = false;
+        *st_mut(m).pumpkin = false;
     }
     if let Some(mut e) = ents.store.get_mut(target) {
         e.mark_data_dirty();
     }
     let params = crate::mob::fam::brainy::InteractionParams::Shearing(tool);
-    let table = "minecraft:shearing/snow_golem";
+    let table = names::loot_table::SHEARING_SNOW_GOLEM;
     let drops = crate::mob::fam::brainy::interaction_loot(
         level, ents, env.types, env.random, target, table, &params,
     );
@@ -307,7 +308,7 @@ pub(super) fn iron_hurt_target(t: &mut Tick<'_, '_>, target: EntityId) -> bool {
         crate::mob::attack::post_attack_effects(t.level, t.ents, t.env, t.cx, target, &source);
     }
     if t.exists() {
-        kinds::play_sound(t, "minecraft:entity.iron_golem.attack", 1.0, 1.0);
+        kinds::play_sound(t, names::sound_event::ENTITY_IRON_GOLEM_ATTACK, 1.0, 1.0);
     }
     hurt
 }
@@ -342,7 +343,7 @@ pub(super) fn iron_after_hurt(h: &mut Hurt<'_, '_>, amount: f32) {
             h.ents,
             h.env,
             h.target,
-            "minecraft:entity.iron_golem.damage",
+            names::sound_event::ENTITY_IRON_GOLEM_DAMAGE,
             SoundSource::Neutral,
             1.0,
         );
@@ -351,7 +352,7 @@ pub(super) fn iron_after_hurt(h: &mut Hurt<'_, '_>, amount: f32) {
 
 /// `IronGolem.mobInteract`: an iron ingot heals 25.
 pub(super) fn iron_interact(ix: &mut Interact<'_, '_>) -> Interaction {
-    if crate::item::item_id(ix.stack).name() != "minecraft:iron_ingot" {
+    if crate::item::item_id(ix.stack).name() != names::item::IRON_INGOT {
         return Interaction::Pass;
     }
     let Some(m) = ix.ents.mob_mut(ix.target) else {
@@ -371,7 +372,7 @@ pub(super) fn iron_interact(ix: &mut Interact<'_, '_>) -> Interaction {
         ix.ents,
         ix.env,
         ix.target,
-        "minecraft:entity.iron_golem.repair",
+        names::sound_event::ENTITY_IRON_GOLEM_REPAIR,
         SoundSource::Neutral,
         pitch,
     );
@@ -715,7 +716,7 @@ fn give_flower(t: &mut Tick<'_, '_>, id: EntityId) {
     }
     m.equipment.set(
         crate::item::EquipmentSlot::Saddle,
-        crate::mob::equipment::stack("minecraft:poppy"),
+        crate::mob::equipment::stack(names::item::POPPY),
     );
     m.equipment
         .set_guaranteed_drop(crate::item::EquipmentSlot::Saddle);

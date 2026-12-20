@@ -30,6 +30,7 @@
 mod bounds;
 mod compile;
 mod exec;
+mod external;
 mod function;
 pub mod kernel;
 mod parse;
@@ -49,6 +50,7 @@ pub use exec::{
     BlendSampler, CORNER_CACHE_COLUMNS, ContextSampler, CornerCache, SHARED_CORNER_NOISES,
     SamplerContext,
 };
+pub use external::{External, ExternalDensity};
 pub use function::{Axis, DensityFunction, DistanceMetric, RoundMode};
 pub use parse::{DensityParser, DensityRegistries};
 pub use program::{ContextField, GradientTiling, IntervalSelectTable, Op, OpIndex, Program};

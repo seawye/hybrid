@@ -13,6 +13,7 @@ mod dialog;
 mod heads;
 mod hud;
 mod inventory;
+mod mining;
 mod piston;
 mod play;
 mod predict;
@@ -25,12 +26,12 @@ use hybrid_platform::time::{Duration, Instant};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
+use rustc_hash::{FxHashMap, FxHashSet};
 use hybrid_platform::net::UdpSocket;
 use hybrid_protocol::Packet;
 use hybrid_protocol::frame::encode_body;
 use hybrid_protocol::packets::play::clientbound::{self as pcb, GameMode, relative};
 use hybrid_protocol::packets::play::serverbound as psb;
-use rustc_hash::{FxHashMap, FxHashSet};
 use tokio::sync::mpsc;
 
 use crate::batch::{self, Codec};
@@ -223,8 +224,6 @@ struct World {
     /// Block being broken.
     breaking: Option<[i32; 3]>,
     dead: bool,
-    /// Block cracking of others: Java breaker id -> progress.
-    cracking: FxHashMap<i32, u8>,
     /// Last sent `dodaylightcycle`.
     daylight: Option<bool>,
     /// The overworld clock runs (`set_time`) and `/tick freeze` holds the level.
@@ -308,7 +307,10 @@ fn lectern_with_book(actor: &[u8]) -> Option<[i32; 3]> {
 }
 
 /// English text of Java disconnect keys a Bedrock client cannot translate.
-fn reason_text(c: &hybrid_protocol::text::Component, language: &crate::text::Language) -> String {
+fn reason_text(
+    c: &hybrid_protocol::text::Component,
+    language: &crate::text::Language,
+) -> String {
     let text = crate::text::render(c, language);
     match text.as_str() {
         "multiplayer.disconnect.not_whitelisted" => {
@@ -404,6 +406,10 @@ pub(crate) struct Session {
     pistons: piston::Pistons,
     /// Blocks the client predicted broken and the block actors sent.
     predictions: predict::Predictions,
+    /// The Java blocks of the loaded chunks.
+    blocks: mining::BlockView,
+    /// The own dig and the cracks of others.
+    mining: mining::Mining,
     /// Player heads shown as entities with their skins.
     heads: heads::Heads,
     next_head: u64,
@@ -528,6 +534,8 @@ impl Session {
             border: hud::Border::default(),
             pistons: piston::Pistons::default(),
             predictions: predict::Predictions::default(),
+            blocks: mining::BlockView::default(),
+            mining: mining::Mining::default(),
             records: FxHashMap::default(),
             probes: Vec::new(),
             taking_book: false,
@@ -757,7 +765,8 @@ impl Session {
         }
         self.resync_inventory(now);
         self.flush_book(now);
-        // Chunk flow control: acknowledge a batch once RakNet has sent most of it.
+        // Chunk flow control: acknowledge a batch once RakNet has sent most of it. The rate is
+        // the most Java grants (a fast Java client's): the backlog check paces slow links.
         let backlog_ok = backlog < self.shared.config.chunk_backlog;
         if let Some(w) = &mut self.world
             && w.batch_ack_due
@@ -765,7 +774,7 @@ impl Session {
         {
             w.batch_ack_due = false;
             self.java_send(&psb::ChunkBatchReceived {
-                desired_chunks_per_tick: 16.0,
+                desired_chunks_per_tick: 64.0,
             });
         }
     }
@@ -774,6 +783,7 @@ impl Session {
 
     fn block_update(&mut self, pos: [i32; 3], java_state: u32) {
         self.predictions.block_sent(pos);
+        self.blocks.set(pos, java_state);
         if self.piston_block_update(pos, java_state) {
             return;
         }
@@ -912,7 +922,6 @@ impl Session {
             sequence: 0,
             breaking: None,
             dead: false,
-            cracking: FxHashMap::default(),
             daylight: None,
             day_clock: true,
             frozen: false,
@@ -1145,7 +1154,15 @@ impl Session {
             w.biome_key,
             &self.shared.cache,
         ) {
-            Ok((body, actors, heads, near_pistons)) => {
+            Ok(chunk::ChunkOut {
+                body,
+                actors,
+                heads,
+                near_pistons,
+                sections,
+            }) => {
+                let min_section = w.layout.java_min_section;
+                self.blocks.insert(x, z, min_section, sections);
                 self.send(id::LEVEL_CHUNK, &body);
                 self.pistons.remember_chunk(&near_pistons);
                 for h in &heads {

@@ -6,7 +6,7 @@ pub(crate) mod command_block {
     use hybrid_world::entity::EntityId;
 
     /// `BaseCommandBlock`: the command, its last result and output.
-    #[derive(Clone, Debug, PartialEq)]
+    #[derive(Clone, Debug, PartialEq, hybrid_macros::CutTracked)]
     pub struct BaseCommandBlock {
         /// `command`.
         pub command: String,
@@ -81,6 +81,20 @@ pub(crate) mod command_block {
         ) -> Option<hybrid_protocol::text::Component> {
             let _ = (level, component, pos);
             None
+        }
+
+        /// [`resolve`](Self::resolve) twice in a row, as a sign line and its filtered copy.
+        fn resolve_twice(
+            &self,
+            level: &mut C::Level,
+            component: &hybrid_protocol::text::Component,
+            pos: Vec3,
+        ) -> (
+            Option<hybrid_protocol::text::Component>,
+            Option<hybrid_protocol::text::Component>,
+        ) {
+            let first = self.resolve(level, component, pos);
+            (first, self.resolve(level, component, pos))
         }
 
         /// `ServerFunctionManager.execute` of the function `id` as the enchantment effect

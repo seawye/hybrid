@@ -34,6 +34,11 @@ pub mod clientbound {
 
     crate::common_clientbound!(Configuration);
 
+    /// `commands`: the command tree during configuration.
+    #[derive(Debug, Clone, PartialEq, Packet)]
+    #[packet(state = Configuration, dir = Clientbound, name = "commands")]
+    pub struct Commands(pub crate::commands::CommandTree);
+
     /// `finish_configuration`.
     #[derive(Debug, Clone, PartialEq, Eq, Packet)]
     #[packet(state = Configuration, dir = Clientbound, name = "finish_configuration")]

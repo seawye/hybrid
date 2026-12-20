@@ -66,6 +66,7 @@ impl Conn {
         self.enter(State::Play, None);
         if self.joined.is_none() {
             self.shared.in_play.fetch_add(1, Ordering::AcqRel);
+            self.ending = Some(self.shared.ending.enter());
         }
         self.joined = Some((Instant::now(), profile.name.clone()));
         self.joined_with = Some(Box::new((profile.clone(), client_info.clone())));

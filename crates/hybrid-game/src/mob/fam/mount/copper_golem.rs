@@ -7,6 +7,7 @@ use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Direction};
 use hybrid_data::block::property::{COPPER_GOLEM_POSE, FACING};
 use hybrid_data::block::values::CopperGolemPose;
+use hybrid_data::names;
 use hybrid_nbt::{Compound, Tag};
 use hybrid_protocol::packets::play::clientbound::SoundSource;
 use hybrid_world::entity::EntityId;
@@ -136,15 +137,15 @@ pub fn init(m: &mut MobData) {
 /// The sounds by oxidation (`CopperGolemOxidationLevels`).
 pub fn sound(m: &MobData, what: &str) -> &'static str {
     match (golem(m).weather, what) {
-        (Weather::Weathered, "hurt") => "minecraft:entity.copper_golem_weathered.hurt",
-        (Weather::Weathered, "death") => "minecraft:entity.copper_golem_weathered.death",
-        (Weather::Weathered, _) => "minecraft:entity.copper_golem_weathered.step",
-        (Weather::Oxidized, "hurt") => "minecraft:entity.copper_golem_oxidized.hurt",
-        (Weather::Oxidized, "death") => "minecraft:entity.copper_golem_oxidized.death",
-        (Weather::Oxidized, _) => "minecraft:entity.copper_golem_oxidized.step",
-        (_, "hurt") => "minecraft:entity.copper_golem.hurt",
-        (_, "death") => "minecraft:entity.copper_golem.death",
-        _ => "minecraft:entity.copper_golem.step",
+        (Weather::Weathered, "hurt") => names::sound_event::ENTITY_COPPER_GOLEM_WEATHERED_HURT,
+        (Weather::Weathered, "death") => names::sound_event::ENTITY_COPPER_GOLEM_WEATHERED_DEATH,
+        (Weather::Weathered, _) => names::sound_event::ENTITY_COPPER_GOLEM_WEATHERED_STEP,
+        (Weather::Oxidized, "hurt") => names::sound_event::ENTITY_COPPER_GOLEM_OXIDIZED_HURT,
+        (Weather::Oxidized, "death") => names::sound_event::ENTITY_COPPER_GOLEM_OXIDIZED_DEATH,
+        (Weather::Oxidized, _) => names::sound_event::ENTITY_COPPER_GOLEM_OXIDIZED_STEP,
+        (_, "hurt") => names::sound_event::ENTITY_COPPER_GOLEM_HURT,
+        (_, "death") => names::sound_event::ENTITY_COPPER_GOLEM_DEATH,
+        _ => names::sound_event::ENTITY_COPPER_GOLEM_STEP,
     }
 }
 
@@ -202,7 +203,8 @@ fn can_turn_to_statue(t: &mut Tick<'_, '_>) -> bool {
 /// name; the golem is gone.
 fn turn_to_statue(t: &mut Tick<'_, '_>) {
     let pos = t.block_pos();
-    let Some(block) = hybrid_data::registry::BLOCK.id("minecraft:oxidized_copper_golem_statue")
+    let Some(block) =
+        hybrid_data::registry::BLOCK.id(names::block::OXIDIZED_COPPER_GOLEM_STATUE)
     else {
         return;
     };
@@ -230,7 +232,7 @@ fn turn_to_statue(t: &mut Tick<'_, '_>) {
         }
     }
     let _ = pos_v;
-    super::make_sound(t, "minecraft:entity.copper_golem_become_statue");
+    super::make_sound(t, names::sound_event::ENTITY_COPPER_GOLEM_BECOME_STATUE);
     let m = t.mob();
     m.removed = true;
     m.dead = true;
@@ -301,7 +303,7 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
             .is_some_and(|d| d.tags.item(ix.stack.item, tag))
     };
     let block = hybrid_base::BlockPos::containing(pos.x, pos.y, pos.z);
-    if name == "minecraft:shears"
+    if name == names::item::SHEARS
         && ready_for_shearing(ix.level.game_data(), m)
         && crate::gameplay_actions::shear_ok(ix)
     {
@@ -316,9 +318,9 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
         animal::hurt_held(ix.ents, ix.env, ix.player, ix.hand, 1);
         return Interaction::Success;
     }
-    if name == "minecraft:honeycomb" && g.next_weathering_tick != WAXED {
+    if name == names::item::HONEYCOMB && g.next_weathering_tick != WAXED {
         level_event(ix, 3003, block);
-        block_sound(ix, block, "minecraft:item.honeycomb.wax_on");
+        block_sound(ix, block, names::sound_event::ITEM_HONEYCOMB_WAX_ON);
         if let Some(m) = ix.ents.mob_mut(ix.target) {
             golem_mut(m).next_weathering_tick = WAXED;
         }
@@ -332,7 +334,7 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
             ix.ents,
             None,
             ix.target,
-            "minecraft:item.axe.scrape",
+            names::sound_event::ITEM_AXE_SCRAPE,
             SoundSource::Neutral,
             1.0,
             1.0,
@@ -351,7 +353,7 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
             ix.ents,
             None,
             ix.target,
-            "minecraft:item.axe.scrape",
+            names::sound_event::ITEM_AXE_SCRAPE,
             SoundSource::Neutral,
             1.0,
             1.0,
@@ -384,7 +386,7 @@ pub(crate) fn shear(
         ents,
         None,
         target,
-        "minecraft:entity.copper_golem.shear",
+        names::sound_event::ENTITY_COPPER_GOLEM_SHEAR,
         source,
         1.0,
         1.0,
@@ -409,12 +411,18 @@ pub(crate) fn ready_for_shearing(data: Option<&hybrid_gamedata::GameData>, m: &M
     let s = m.equipment.get(EquipmentSlot::Saddle);
     !s.is_empty()
         && data.is_some_and(|d| {
-            d.tags
-                .item(s.item, hybrid_data::tags::item::SHEARABLE_FROM_COPPER_GOLEM)
+            d.tags.item(
+                s.item,
+                hybrid_data::tags::item::SHEARABLE_FROM_COPPER_GOLEM,
+            )
         })
 }
 
-fn drop_above(env: &mut crate::state::context::Env<'_>, pos: hybrid_base::Vec3, stack: ItemStack) {
+fn drop_above(
+    env: &mut crate::state::context::Env<'_>,
+    pos: hybrid_base::Vec3,
+    stack: ItemStack,
+) {
     if stack.is_empty() {
         return;
     }

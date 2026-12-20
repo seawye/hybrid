@@ -3,8 +3,8 @@
 
 #![no_main]
 
-use hybrid_protocol::sets::ServerboundHandshake;
 use libfuzzer_sys::fuzz_target;
+use hybrid_protocol::sets::ServerboundHandshake;
 
 fuzz_target!(|data: &[u8]| {
     if let Ok(packet) = ServerboundHandshake::decode(data) {

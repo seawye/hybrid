@@ -5,6 +5,7 @@ pub(crate) mod block;
 pub(crate) mod callback;
 pub(crate) mod context;
 pub(crate) mod crossbow;
+pub(crate) mod cut;
 pub(crate) mod damage;
 pub(crate) mod decoration;
 pub(crate) mod effect;

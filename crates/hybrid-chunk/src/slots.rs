@@ -7,6 +7,7 @@
 //! shaped and run on the compute pool, so implementations are `Send + Sync` and shared per world.
 //! The storage slot is the asynchronous record store of [`crate::store`].
 
+use hybrid_data::names;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
@@ -78,16 +79,16 @@ impl ChunkStatus {
     /// The registry name, e.g. `minecraft:terrain`.
     pub const fn name(self) -> &'static str {
         match self {
-            Self::Empty => "minecraft:empty",
-            Self::StructureStarts => "minecraft:structure_starts",
-            Self::StructureReferences => "minecraft:structure_references",
-            Self::Biomes => "minecraft:noise_biomes",
-            Self::Terrain => "minecraft:terrain",
-            Self::Features => "minecraft:features",
-            Self::InitializeLight => "minecraft:initialize_light",
-            Self::Light => "minecraft:light",
-            Self::Spawn => "minecraft:spawn",
-            Self::Full => "minecraft:full",
+            Self::Empty => names::chunk_status::EMPTY,
+            Self::StructureStarts => names::chunk_status::STRUCTURE_STARTS,
+            Self::StructureReferences => names::chunk_status::STRUCTURE_REFERENCES,
+            Self::Biomes => names::chunk_status::NOISE_BIOMES,
+            Self::Terrain => names::chunk_status::TERRAIN,
+            Self::Features => names::chunk_status::FEATURES,
+            Self::InitializeLight => names::chunk_status::INITIALIZE_LIGHT,
+            Self::Light => names::chunk_status::LIGHT,
+            Self::Spawn => names::chunk_status::SPAWN,
+            Self::Full => names::chunk_status::FULL,
         }
     }
 
@@ -563,6 +564,8 @@ pub trait TerrainChunk {
     fn write_blocks(&mut self, blocks: &[u32]);
     /// Copies the noise biome ids out (`4 * 4 * height / 4` entries).
     fn read_biomes(&self, out: &mut [u32]);
+    /// Marks a block of the chunk for post-processing (`ProtoChunk.markPosForPostProcessing`).
+    fn mark_post_processing(&mut self, pos: BlockPos);
 }
 
 /// What [`ChunkGenerator::generate_terrain_steps`] calls after each part of the terrain step.
@@ -608,6 +611,10 @@ impl TerrainChunk for ProtoChunk {
             }
         }
     }
+
+    fn mark_post_processing(&mut self, pos: BlockPos) {
+        self.post_processing.push(pos);
+    }
 }
 
 /// The `chunk-generator` slot: produces the generation statuses up to `Features`.
@@ -628,8 +635,8 @@ pub trait ChunkGenerator: Send + Sync {
     );
 
     /// Precomputes what the first steps would otherwise compute on demand (Vanilla's
-    /// `ensureStructuresGenerated` when a level loads). Runs once as a background job when the
-    /// world starts; `generate` must work without it.
+    /// `ensureStructuresGenerated` when a level loads). Runs as a job when players are about to
+    /// need the generator (after the start, a login); `generate` must work without it.
     fn prepare(&self) {}
 
     /// Frees what the generator can make again when it is needed (tables, caches). Called
@@ -658,6 +665,13 @@ pub trait ChunkGenerator: Send + Sync {
     /// disable mob generation; flat and debug worlds do not.
     fn spawns_original_mobs(&self) -> bool {
         true
+    }
+
+    /// The column a new world's spawn search starts at, when the generator chooses it
+    /// (`ChunkGenerator.getOrigin`): its chunk is searched first, then the chunks around it.
+    /// `None` leaves the origin to the server. Asked once, before the search.
+    fn spawn_origin(&self) -> Option<BlockPos> {
+        None
     }
 
     /// Whether [`Self::generate`] takes a group of targets that lie within each other's
@@ -715,6 +729,23 @@ pub trait ChunkGenerator: Send + Sync {
     /// Gives the generator the plugins' structure hook of its world, once when the world
     /// starts; generators without structures (and wrappers that pass it on) keep the default.
     fn set_structure_hook(&self, _hook: Arc<dyn StructureHook>) {}
+
+    /// Pushes the box (lowest and highest block) of every structure piece that reaches the
+    /// chunks within `radius` of `center` to `out`: what the features step places there, also
+    /// in those chunks it has not decorated yet; a piece that settles on the ground only when it
+    /// is placed (a temple, an igloo) reaches over the world's whole height until then. For a
+    /// step past [`ChunkStatus::StructureReferences`]; `targets` and `neighbours` are the
+    /// step's, and the pieces of starts in chunks outside them are left out. Generators without
+    /// structures keep the default (none).
+    fn structure_pieces(
+        &self,
+        _center: ChunkPos,
+        _radius: u32,
+        _targets: &[ProtoChunk],
+        _neighbours: &Neighbours<'_>,
+        _out: &mut Vec<(BlockPos, BlockPos)>,
+    ) {
+    }
 
     /// Makes `biomes` the generator's biome source where it asks one beyond a chunk's own
     /// biomes (structure biome checks, carvers, `/locate biome`): Bukkit's custom biome source
@@ -805,6 +836,93 @@ pub trait StructureHook: Send + Sync + std::fmt::Debug {
 pub trait ChunkGeneratorProvider: Send + Sync {
     /// The generator of one world.
     fn create(&self, world: &WorldInfo) -> Result<Arc<dyn ChunkGenerator>, String>;
+
+    /// The generator of one world with a plugin's `changes` to its built-in parts (the built-in
+    /// parts of a plugin generator). The default takes none.
+    fn create_with(
+        &self,
+        world: &WorldInfo,
+        changes: &BuiltInChanges,
+    ) -> Result<Arc<dyn ChunkGenerator>, String> {
+        if changes.is_empty() {
+            self.create(world)
+        } else {
+            Err(format!(
+                "the generator of {} cannot take a plugin's changes",
+                world.dimension
+            ))
+        }
+    }
+}
+
+/// What a plugin generator changes in the built-in parts of its world's generator
+/// ([`ChunkGeneratorProvider::create_with`]).
+#[derive(Clone, Debug, Default)]
+pub struct BuiltInChanges {
+    /// Density functions sampled instead of the named density functions they replace.
+    pub densities: Vec<PluginDensity>,
+    /// Rules for the placed features of the features step, in order.
+    pub features: Vec<FeatureRule>,
+    /// The per-chunk factors of the feature rules that have one ([`FeatureRule::factor`]).
+    pub feature_factors: Option<Arc<dyn FeatureFactors>>,
+}
+
+impl BuiltInChanges {
+    /// Whether it changes nothing.
+    pub fn is_empty(&self) -> bool {
+        self.densities.is_empty() && self.features.is_empty()
+    }
+}
+
+/// How often the features step places the placed features a key or tag names
+/// ([`BuiltInChanges::features`]); a later rule overrides an earlier one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FeatureRule {
+    /// A `worldgen/placed_feature` key or `#` and a tag of them.
+    pub feature: String,
+    /// Placements compared to Vanilla: 0 none, 1 Vanilla's, 0.5 each with probability one
+    /// half, 2.5 two runs and a third with probability one half.
+    pub scale: f32,
+    /// The index of the per-chunk factor ([`FeatureFactors`]) the scale is multiplied by in
+    /// each decorated chunk; `None`: the scale holds everywhere.
+    pub factor: Option<u32>,
+}
+
+/// What computes the per-chunk factors of feature rules ([`BuiltInChanges::feature_factors`]),
+/// from many generator threads at once.
+pub trait FeatureFactors: Send + Sync + std::fmt::Debug {
+    /// Writes the factors for decorating the chunk `chunk` to `out` (one per index, prefilled
+    /// with 1). Each factor is a pure function of the chunk. When the plugin fails, `out` holds
+    /// anything and its world's generator fails ([`ChunkGenerator::failed`]).
+    fn factors(&self, chunk: ChunkPos, out: &mut [f32]);
+}
+
+/// A density function a plugin computes for a world's built-in generator in place of a named
+/// density function of its noise settings ([`BuiltInChanges::densities`]).
+#[derive(Clone, Debug)]
+pub struct PluginDensity {
+    /// What it replaces: a noise router field (`final_density`, `depth`, ...) or a
+    /// `worldgen/density_function` key (`minecraft:overworld/offset`).
+    pub target: String,
+    /// Its type, `<plugin>:<name>`.
+    pub function: String,
+    /// The least value it can have.
+    pub min: f32,
+    /// The greatest value it can have.
+    pub max: f32,
+    /// The axes its value depends on: bit 1 X, 2 Y, 4 Z.
+    pub axes: u8,
+    /// Computes its values.
+    pub source: Arc<dyn DensitySource>,
+}
+
+/// What computes a [`PluginDensity`], from many generator threads at once.
+pub trait DensitySource: Send + Sync + std::fmt::Debug {
+    /// Writes the values at `count` points per axis (X, Y, Z) from the block `min` in steps of
+    /// `step` blocks to `out`, Y fastest, then X, then Z. Each value is a pure function of its
+    /// position. When the plugin fails, `out` holds anything and its world's generator fails
+    /// ([`ChunkGenerator::failed`]).
+    fn sample(&self, min: [i32; 3], step: [i32; 3], count: [i32; 3], out: &mut [f32]);
 }
 
 /// The built-in stand-in generator until Vanilla's noise generator fills the slot: flat

@@ -3,13 +3,13 @@
 
 mod common;
 
+use serde_json::json;
 use hybrid_base::ChunkPos;
 use hybrid_base::jcast;
 use hybrid_worldgen::{
     DimensionSpec, FlatSettings, NeighbourBiomes, ProtoChunk, ReferencedStarts, TerrainGenerator,
     TerrainJob,
 };
-use serde_json::json;
 
 fn generator(
     noise_settings: &str,

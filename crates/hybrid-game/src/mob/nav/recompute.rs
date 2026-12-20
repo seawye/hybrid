@@ -4,6 +4,7 @@
 use hybrid_base::{BlockPos, Vec3};
 use hybrid_world::entity::EntityId;
 
+use crate::mob::brain::{MemValue, MemoryType};
 use crate::state::Entities;
 use crate::state::Level;
 
@@ -19,8 +20,16 @@ pub(super) fn recompute_path(t: &mut Tick<'_, '_>) {
     let Some(target) = t.mob_ref().nav.target_pos else {
         return;
     };
-    let reach = t.mob_ref().nav.reach_range;
-    t.mob().nav.path = None;
+    // Navigation runs before the brain. InteractWithDoor still sees the remembered path
+    // even if the replacement advances to its first node in this tick.
+    let mob = t.mob();
+    let reach = mob.nav.reach_range;
+    let old = mob.nav.path.take();
+    if let Some(brain) = mob.brain.as_deref_mut()
+        && let Some(value @ MemValue::Unit) = brain.get_mut(MemoryType::Path)
+    {
+        *value = MemValue::ReplacedPath(old.as_ref().and_then(Path::previous_and_next));
+    }
     let path = create_path_to_here(t, target, reach, Want::Inline).path();
     set_path(t, path);
     let nav = &mut t.mob().nav;
@@ -116,6 +125,27 @@ impl PathBatch {
 }
 
 impl Level {
+    /// Block changes can trigger `Mob.getMaxFallDistance` while players are lent out.
+    pub fn begin_path_target_loan(&mut self) {
+        self.lent_path_exclusions = Some(hybrid_base::hash::FxHashSet::default());
+    }
+
+    /// Keep target eligibility for the existing player rows until packet handling ends.
+    pub fn update_lent_path_target(&mut self, id: EntityId, player: &crate::state::PlayerData) {
+        if let Some(excluded) = &mut self.lent_path_exclusions {
+            if crate::mob::goals::player_targetable(player) {
+                excluded.remove(&id);
+            } else {
+                excluded.insert(id);
+            }
+        }
+    }
+
+    /// Player data is back in the level.
+    pub fn end_path_target_loan(&mut self) {
+        self.lent_path_exclusions = None;
+    }
+
     /// Runs `f`, whose block changes form one batch: nothing in it moves an entity or ticks a
     /// mob (one `fill`, `clone` or `place`, the blocks of one explosion). The navigating mobs
     /// are then read once for all its shape changes ([`block_shape_changed`]), with the same

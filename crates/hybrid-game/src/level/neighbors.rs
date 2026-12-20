@@ -24,6 +24,7 @@ pub const UPDATE_ORDER: [Direction; 6] = [
     Direction::South,
 ];
 
+use crate::state::level::neighbors::FaceReads;
 pub use crate::state::level::neighbors::NeighborUpdater;
 pub(super) use crate::state::level::neighbors::Update;
 
@@ -78,6 +79,7 @@ impl NeighborUpdater {
             stack: Vec::new(),
             added_this_layer: Vec::new(),
             count: 0,
+            faces: FaceReads::NONE,
         }
     }
 
@@ -93,6 +95,26 @@ impl Level {
         {
             return;
         }
+        self.queue_and_run(new);
+    }
+
+    /// [`Level::add_and_run`] of `Update::Shape { direction, pos, neighbour_pos, .. }` without
+    /// building the update when its idle step ([`Level::run_idle_steps`]) is all it does;
+    /// whether it was (`false`: the caller adds the update with [`Level::queue_and_run`]).
+    #[inline]
+    pub(super) fn shape_idle(
+        &mut self,
+        direction: Direction,
+        pos: BlockPos,
+        neighbour_pos: BlockPos,
+    ) -> bool {
+        self.updater.count == 0
+            && self.updater.max_chained != 0
+            && self.idle_shape_step(direction, pos, neighbour_pos)
+    }
+
+    /// The rest of [`Level::add_and_run`] once no idle step ran `new` to its end.
+    pub(super) fn queue_and_run(&mut self, new: Update) {
         let updater = &mut self.updater;
         let running = updater.count > 0;
         let too_many = updater.max_chained >= 0 && updater.count >= updater.max_chained;
@@ -121,12 +143,12 @@ impl Level {
     /// would run it. Whether nothing is left to run.
     fn run_idle_steps(&mut self, update: &mut Update) -> bool {
         match update {
-            Update::Shape { pos, .. } => {
-                let done = is_plain(self.block_loading(*pos));
-                #[cfg(test)]
-                count_steps(u64::from(done));
-                done
-            }
+            Update::Shape {
+                direction,
+                pos,
+                neighbour_pos,
+                ..
+            } => self.idle_shape_step(*direction, *pos, *neighbour_pos),
             // Wire's own updates go through its neighbour mask (`next_live_step`); with a
             // physics listener the step fires the event.
             Update::Multi {
@@ -141,7 +163,11 @@ impl Level {
                     .is_some_and(|h| h.wants(crate::hooks::EventKind::BlockPhysics)) =>
             {
                 while *index < UPDATE_ORDER.len() {
-                    let state = self.block_loading(source_pos.relative(UPDATE_ORDER[*index]));
+                    let direction = UPDATE_ORDER[*index];
+                    let state = match self.read_face(*source_pos, direction) {
+                        Some(state) => state,
+                        None => self.block_loading(source_pos.relative(direction)),
+                    };
                     if self
                         .behaviours
                         .get(state.block())
@@ -161,6 +187,93 @@ impl Level {
             }
             _ => false,
         }
+    }
+
+    /// The idle step of a shape update of the block at `pos` (its neighbour at `neighbour_pos`
+    /// towards `direction` changed): its block read; whether that was all of it.
+    #[inline]
+    fn idle_shape_step(
+        &mut self,
+        direction: Direction,
+        pos: BlockPos,
+        neighbour_pos: BlockPos,
+    ) -> bool {
+        let state = match self.known_face(neighbour_pos, direction.opposite(), pos) {
+            Some(state) => state,
+            None => self.block_loading(pos),
+        };
+        let done = is_plain(state);
+        #[cfg(test)]
+        count_steps(u64::from(done));
+        done
+    }
+
+    /// The block beside `center` towards `direction` if a pure read gives it
+    /// ([`Chunks::loaded_now_block`](hybrid_world::chunks::Chunks::loaded_now_block): its
+    /// chunk needs no load, inside the build height), noted in [`FaceReads`]; `None` otherwise.
+    #[inline]
+    fn read_face(&mut self, center: BlockPos, direction: Direction) -> Option<BlockState> {
+        let pos = center.relative(direction);
+        if !self.in_height(pos.y) {
+            return None;
+        }
+        let state = BlockState(self.chunks.loaded_now_block(pos)?);
+        let key = self.chunks.view().read_key();
+        let faces = &mut self.updater.faces;
+        if faces.key != key || faces.center != center {
+            *faces = FaceReads {
+                key,
+                center,
+                ..FaceReads::NONE
+            };
+        }
+        faces.known |= 1 << direction as u8;
+        faces.states[direction as usize] = state;
+        Some(state)
+    }
+
+    /// Notes the pure reads `read` (its states and `known`) of the blocks beside `center` in
+    /// [`FaceReads`], made under the read key now.
+    fn note_faces(&mut self, center: BlockPos, read: &FaceReads) {
+        let key = self.chunks.view().read_key();
+        let faces = &mut self.updater.faces;
+        if faces.key != key || faces.center != center {
+            *faces = FaceReads {
+                key,
+                center,
+                ..*read
+            };
+            return;
+        }
+        for direction in UPDATE_ORDER {
+            if read.known & (1 << direction as u8) != 0 {
+                faces.states[direction as usize] = read.states[direction as usize];
+            }
+        }
+        faces.known |= read.known;
+    }
+
+    /// The block at `pos`, beside `center` towards `direction`, from [`FaceReads`] if it was
+    /// read there under the read key now and reads are still pure: what
+    /// [`Level::block_loading`] would read, without its (then empty) side effects.
+    #[inline]
+    fn known_face(
+        &self,
+        center: BlockPos,
+        direction: Direction,
+        pos: BlockPos,
+    ) -> Option<BlockState> {
+        let faces = &self.updater.faces;
+        (faces.known & (1 << direction as u8) != 0
+            && faces.center == center
+            && center.relative(direction) == pos
+            && faces.key == self.chunks.view().read_key()
+            && self.chunks.reads_are_pure())
+        .then(|| {
+            let state = faces.states[direction as usize];
+            debug_assert_eq!(Some(state.0), self.chunks.loaded_now_block(pos), "{pos:?}");
+            state
+        })
     }
 
     /// `runUpdates()`.
@@ -236,19 +349,31 @@ impl Level {
         if source == ids::REDSTONE_WIRE {
             return None;
         }
-        let hooks = self.hooks_for(crate::hooks::EventKind::BlockPhysics)?;
+        if !self
+            .hooks
+            .as_ref()
+            .is_some_and(|h| h.wants(crate::hooks::EventKind::BlockPhysics))
+        {
+            return None;
+        }
         let mut entries = [PhysicsEntry {
             pos: source_pos,
             state: BlockState::AIR,
             cancelled: false,
         }; UPDATE_ORDER.len()];
         let (mut n, mut next, mut live) = (0, index, false);
+        let mut read = FaceReads::NONE;
         while next < UPDATE_ORDER.len() {
-            let pos = source_pos.relative(UPDATE_ORDER[next]);
+            let direction = UPDATE_ORDER[next];
+            let pos = source_pos.relative(direction);
             let state = if self.in_height(pos.y) {
                 // A chunk that is not loaded now is loaded by the neighbour's own step.
                 match self.chunks.loaded_now_block(pos) {
-                    Some(state) => BlockState(state),
+                    Some(state) => {
+                        read.known |= 1 << direction as u8;
+                        read.states[direction as usize] = BlockState(state);
+                        BlockState(state)
+                    }
                     None => break,
                 }
             } else {
@@ -274,7 +399,10 @@ impl Level {
                 break;
             }
         }
+        self.note_faces(source_pos, &read);
         let batch = entries.get_mut(..n).filter(|b| b.len() >= 2)?;
+        // Borrowed, not cloned like `hooks_for`: handlers get the level read-only.
+        let hooks = self.hooks.as_ref()?;
         if !hooks.physics_batch(
             crate::hooks::HookWorld::of(self),
             source.default_state(),

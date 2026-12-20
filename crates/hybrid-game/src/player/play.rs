@@ -3,6 +3,7 @@
 
 use hybrid_base::jcast;
 use hybrid_data::block::property::{EYE, LIT, WATERLOGGED};
+use hybrid_data::names;
 
 use hybrid_base::{Aabb, BlockPos, Direction, Vec3};
 use hybrid_config::GameMode;
@@ -90,9 +91,9 @@ pub struct Actor {
 
 /// The mining attributes [`destroy_progress`] reads, in the order of [`OwnMining`].
 pub(super) const MINING_ATTRIBUTES: [&str; 3] = [
-    "minecraft:mining_efficiency",
-    "minecraft:block_break_speed",
-    "minecraft:submerged_mining_speed",
+    names::attribute::MINING_EFFICIENCY,
+    names::attribute::BLOCK_BREAK_SPEED,
+    names::attribute::SUBMERGED_MINING_SPEED,
 ];
 
 /// Per mining attribute (`mining_efficiency`, `block_break_speed`, `submerged_mining_speed`):
@@ -150,8 +151,8 @@ pub fn interaction_ranges(
         item::attribute_value(base, &modifiers, 0.0, 64.0)
     };
     (
-        range("minecraft:block_interaction_range", 4.5, 0.5),
-        range("minecraft:entity_interaction_range", 3.0, 2.0),
+        range(names::attribute::BLOCK_INTERACTION_RANGE, 4.5, 0.5),
+        range(names::attribute::ENTITY_INTERACTION_RANGE, 3.0, 2.0),
     )
 }
 
@@ -262,7 +263,7 @@ impl<'a> PlayContext<'a> {
         }
         let mut event = crate::hooks::Event {
             entity: self.actor.uuid,
-            entity_type: "minecraft:player".to_owned(),
+            entity_type: names::entity_type::PLAYER.to_owned(),
             ..crate::hooks::Event::new(kind)
         };
         fill(self, &mut event);
@@ -285,7 +286,6 @@ impl<'a> PlayContext<'a> {
 
     fn allow_place(
         &mut self,
-        hand: Hand,
         target: BlockPos,
         state: BlockState,
         placed: &crate::hooks::BlockPlaced<'_>,
@@ -293,25 +293,9 @@ impl<'a> PlayContext<'a> {
         if !self.hooks.wants(crate::hooks::EventKind::BlockPlace) {
             return true;
         }
-        let before = self.level.block(target);
         let player = self.actor.uuid;
         let hooks = self.hooks;
         hooks.block_place(&mut self.loan(), player, target, state, placed)
-            && self.placement_unchanged(hand, target, before, placed.item)
-    }
-
-    fn placement_unchanged(
-        &self,
-        hand: Hand,
-        target: BlockPos,
-        before: BlockState,
-        item: &ItemStack,
-    ) -> bool {
-        let current = match hand {
-            Hand::MainHand => self.inventory.selected_item(),
-            Hand::OffHand => &self.inventory.offhand,
-        };
-        current == item && self.level.block(target) == before
     }
 
     pub(super) fn event_play(&mut self, event: &mut crate::hooks::Event, motion: PacketMotion<'_>) {
@@ -513,11 +497,13 @@ fn build_limit_message(sink: &dyn PacketSink, too_high: bool, limit: i32) {
     } else {
         "build.tooLow"
     };
-    sink.send(&hybrid_protocol::packets::play::clientbound::SystemChat {
-        content: Component::translatable_args(key, vec![Arg::Int(limit)])
-            .color(Color::Named(NamedColor::Red)),
-        overlay: true,
-    });
+    sink.send(
+        &hybrid_protocol::packets::play::clientbound::SystemChat {
+            content: Component::translatable_args(key, vec![Arg::Int(limit)])
+                .color(Color::Named(NamedColor::Red)),
+            overlay: true,
+        },
+    );
 }
 
 pub(crate) fn block_update(sink: &dyn PacketSink, level: &dyn PlayLevel, pos: BlockPos) {
@@ -614,8 +600,29 @@ pub enum Swing {
     /// A use whose result swings on the server only (`SUCCESS_SERVER`): the player sees it
     /// too (`sendToTrackingPlayersAndSelf`).
     UseServer,
+    /// Dropping an item swings the main hand without resetting attack strength.
+    Drop,
     /// A punch with the main hand's `attack_animation`.
     Attack,
+}
+
+impl Swing {
+    /// Start a packet swing and return the animation to send if it started.
+    pub fn start(self, player: &mut super::PlayerData) -> Option<(i32, i32)> {
+        let animation = if self == Self::Attack {
+            item::attack_animation(player.inventory.selected_item())
+        } else {
+            (1, 6)
+        };
+        if !crate::survival::start_swing(&mut player.survival, animation.1) {
+            return None;
+        }
+        // ServerPlayer.swingAndResetAttackStrength only resets for a swing that starts.
+        if matches!(self, Self::Use | Self::UseServer) {
+            player.survival.attack_ticker = 0;
+        }
+        Some(animation)
+    }
 }
 
 pub use crate::state::player::play::Digging;
@@ -644,6 +651,25 @@ pub fn equipment_attribute(
     attribute.map_or(value, |a| a.sanitize(value))
 }
 
+/// A player's dig between two ticks, relative to its game ticks: the target of the last start,
+/// its face, the ticks since that start, whether it still runs (no stop or abort yet), the
+/// crack stage last sent, and a delayed destroy with the ticks since its dig started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DigState {
+    /// `destroyPos`.
+    pub pos: BlockPos,
+    /// `destroyDirection`.
+    pub face: u8,
+    /// `gameTicks - destroyProgressStart`.
+    pub elapsed: i32,
+    /// `isDestroyingBlock`.
+    pub active: bool,
+    /// `lastSentState`.
+    pub crack: i32,
+    /// `delayedDestroyPos` and `gameTicks - delayedTickStart` while `hasDelayedDestroy`.
+    pub delayed: Option<(BlockPos, i32)>,
+}
+
 /// Ticks beyond the dig time seen so far within which a delayed destroy must complete under
 /// the fast-break check (network jitter between the start and the stop packet).
 const FAST_BREAK_GRACE_TICKS: i32 = 20;
@@ -670,6 +696,40 @@ impl Digging {
             ack_up_to: -1,
             last_sent_state: -1,
             ..Digging::default()
+        }
+    }
+
+    /// The dig a session checkpoint keeps: the last start's target and its delayed destroy,
+    /// if any.
+    pub fn dig_state(&self) -> Option<DigState> {
+        let pos = self.destroy_pos?;
+        Some(DigState {
+            pos,
+            face: self.destroy_direction,
+            elapsed: self.game_ticks.wrapping_sub(self.destroy_progress_start),
+            active: self.is_destroying,
+            crack: self.last_sent_state,
+            delayed: self.has_delayed_destroy.then(|| {
+                (
+                    self.delayed_destroy_pos,
+                    self.game_ticks.wrapping_sub(self.delayed_tick_start),
+                )
+            }),
+        })
+    }
+
+    /// Resume a session dig without repeating the hit, its effects or the packet ack.
+    #[cfg(feature = "test-support")]
+    pub fn resume_dig(&mut self, dig: &DigState) {
+        self.is_destroying = dig.active;
+        self.destroy_pos = Some(dig.pos);
+        self.destroy_direction = dig.face % 6;
+        self.destroy_progress_start = self.game_ticks.wrapping_sub(dig.elapsed);
+        self.last_sent_state = dig.crack;
+        if let Some((pos, elapsed)) = dig.delayed {
+            self.has_delayed_destroy = true;
+            self.delayed_destroy_pos = pos;
+            self.delayed_tick_start = self.game_ticks.wrapping_sub(elapsed);
         }
     }
 
@@ -815,7 +875,9 @@ fn can_light(state: BlockState) -> bool {
 /// `EnderEyeItem.useOn`: an eye into an empty End portal frame.
 fn use_ender_eye(ctx: &mut PlayContext<'_>, hand: Hand, pos: BlockPos) -> bool {
     let state = ctx.level.block(pos);
-    if state.block() != hybrid_data::block::ids::END_PORTAL_FRAME || state.get(EYE) != Some(false) {
+    if state.block() != hybrid_data::block::ids::END_PORTAL_FRAME
+        || state.get(EYE) != Some(false)
+    {
         return false;
     }
     let filled = state.with(EYE, true).unwrap_or(state);

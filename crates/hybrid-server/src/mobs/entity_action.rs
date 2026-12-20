@@ -2,6 +2,7 @@
 
 #[allow(clippy::wildcard_imports, reason = "moved out of the parent module")]
 use super::*;
+use hybrid_data::names;
 use hybrid_game::advancements;
 use hybrid_world::entity::Rotation;
 
@@ -58,6 +59,14 @@ fn with_held<R>(
     }
     swap(ents);
     r
+}
+
+/// A player's attack or interaction may change what the target holds or may drop next
+/// (shearing, feeding, trading, a name tag): its record goes into the next journal cut.
+fn cut_mark_target(ents: &mut Entities, network_id: i32) {
+    if let Some(&target) = ents.by_network_id.get(&network_id) {
+        ents.cut_mark(target);
+    }
 }
 
 fn entity_action(
@@ -235,6 +244,7 @@ fn attack(
     network_id: i32,
     pose: &hybrid_game::player::AttackPose,
 ) {
+    cut_mark_target(ents, network_id);
     // `handleAttack` runs when the packet arrives: the attacker as it was then.
     hybrid_game::mob::with_attack_pose(ents, player, pose, |ents| {
         if let Some(target) = begin_attack(level, ents, env, player, network_id) {
@@ -251,7 +261,7 @@ fn begin_attack(
     network_id: i32,
 ) -> Option<EntityId> {
     let target = attack_target(level, ents, player, network_id)?;
-    if player_entity_event(env.hooks, ents, player, target, None) {
+    if player_entity_event(env.hooks, level, ents, player, target, None) {
         return None;
     }
     // The part the player hit takes the damage (`EnderDragon.hurt(part)`).
@@ -303,10 +313,18 @@ fn interact(
         Vec3,
     ),
 ) {
+    cut_mark_target(ents, entity);
     let Some(target) = in_reach_bordered(level, ents, player, entity) else {
         return;
     };
-    if player_entity_event(env.hooks, ents, player, target, Some((hand, location))) {
+    if player_entity_event(
+        env.hooks,
+        level,
+        ents,
+        player,
+        target,
+        Some((hand, location)),
+    ) {
         return;
     }
     // `handleInteract`: the stack before the interaction for
@@ -328,7 +346,10 @@ fn interact(
         .store
         .get(target)
         .is_some_and(|e| e.kind() == ids::LEASH_KNOT);
-    let r = if spectator && (knot || ents.decor(target).is_some()) {
+    // `Player.interactOn`: a held item on cooldown (a thrown ender pearl's) does nothing.
+    let cooling =
+        !spectator && player::is_on_cooldown(ents, player, &mob::held(ents, player, hand));
+    let r = if cooling || spectator && (knot || ents.decor(target).is_some()) {
         mob::Interaction::Pass
     } else if knot {
         mob::knot_interact(ents, env, &mut cx.discarded, player, target, hand, sneaking)
@@ -421,9 +442,10 @@ fn entity_or_part(ents: &Entities, player: EntityId, network_id: i32) -> Option<
 /// `getEyePosition` of a player.
 fn eye_of(ents: &Entities, player: EntityId) -> Option<Vec3> {
     let pe = ents.store.get(player)?;
+    // `getEyePosition()`: the pose's eye height (crouching 1.27, not 1.5 / 1.8 * 1.62).
     Some(Vec3::new(
         pe.pos().x,
-        pe.pos().y + f64::from(pe.kind().info().eye_height) * f64::from(pe.dims().height / 1.8),
+        pe.pos().y + hybrid_game::player::player_eye_height(ents, player),
         pe.pos().z,
     ))
 }
@@ -541,11 +563,11 @@ fn pick_result(ents: &Entities, target: EntityId) -> Option<ItemStack> {
     }
     let name = kind.name();
     let item = match name.strip_prefix("minecraft:").unwrap_or(name) {
-        "end_crystal" => "minecraft:end_crystal".to_owned(),
-        "leash_knot" => "minecraft:lead".to_owned(),
-        "painting" => "minecraft:painting".to_owned(),
-        "armor_stand" => "minecraft:armor_stand".to_owned(),
-        "spawner_minecart" => "minecraft:minecart".to_owned(),
+        "end_crystal" => names::item::END_CRYSTAL.to_owned(),
+        "leash_knot" => names::item::LEAD.to_owned(),
+        "painting" => names::item::PAINTING.to_owned(),
+        "armor_stand" => names::item::ARMOR_STAND.to_owned(),
+        "spawner_minecart" => names::entity_type::MINECART.to_owned(),
         "item_frame" | "glow_item_frame" => name.to_owned(),
         other => {
             let egg = format!("minecraft:{other}_spawn_egg");
@@ -762,7 +784,9 @@ impl WorldMobs {
                 }
                 for (player, action) in pending.by_ref() {
                     if let EntityAction::Attack { entity, pose } = action
-                        && env.hooks.wants(hybrid_game::hooks::EventKind::EntityDamage)
+                        && env
+                            .hooks
+                            .wants(hybrid_game::hooks::EventKind::EntityDamage)
                     {
                         unknown_entity_event(env.hooks, &ents, player, &action);
                         if ents.player(player).is_some_and(|p| {

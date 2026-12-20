@@ -455,8 +455,13 @@ pub struct Message {
     /// What changed.
     pub update: EntityUpdate,
     viewers_start: u32,
+    /// [`SEEN_BY`]: the viewers are the tracker's list of the entity.
     viewers_len: u32,
 }
+
+/// The length of a [`ViewerSpan`] for the tracker's own viewer list of the message's entity
+/// ([`TrackerOutput::seen_by_span`]).
+const SEEN_BY: u32 = u32::MAX;
 
 impl Message {
     /// A message without viewers, for code that sends it itself (a plugin's respawn of an
@@ -582,6 +587,20 @@ impl TrackerOutput {
         }
     }
 
+    /// The viewers of an entity as the tracker keeps them (`seen_by`), shared instead of
+    /// copied: [`Self::viewers_of`] reads them from the tracker. Only for output that is sent
+    /// before the tracker's lists change again ([`EntityTracker::send_changes`]).
+    pub fn seen_by_span(seen_by: &[EntityId]) -> ViewerSpan {
+        if seen_by.is_empty() {
+            ViewerSpan::default()
+        } else {
+            ViewerSpan {
+                start: 0,
+                len: SEEN_BY,
+            }
+        }
+    }
+
     /// Adds a message for the viewers of `span`. Messages without viewers are dropped.
     pub fn push(
         &mut self,
@@ -607,28 +626,18 @@ impl TrackerOutput {
         &self.messages
     }
 
-    /// The viewers of a message.
-    pub fn viewers_of(&self, message: &Message) -> &[EntityId] {
+    /// The viewers of a message; `tracker` is the one whose update this is.
+    pub fn viewers_of<'a>(
+        &'a self,
+        message: &Message,
+        tracker: &'a dyn EntityTracker,
+    ) -> &'a [EntityId] {
+        if message.viewers_len == SEEN_BY {
+            return tracker.seen_by(message.entity);
+        }
         let start = message.viewers_start as usize;
         self.viewers
             .get(start..start + message.viewers_len as usize)
             .unwrap_or(&[])
-    }
-
-    /// Encode once, fan out: encodes every message exactly once with `encode` and passes the
-    /// result to `send` for each of its viewers. Each viewer gets its packets in message order.
-    /// `encode` returns `None` to skip a message.
-    pub fn fan_out<P>(
-        &self,
-        mut encode: impl FnMut(&Message) -> Option<P>,
-        mut send: impl FnMut(EntityId, &P),
-    ) {
-        for message in &self.messages {
-            if let Some(packet) = encode(message) {
-                for &viewer in self.viewers_of(message) {
-                    send(viewer, &packet);
-                }
-            }
-        }
     }
 }

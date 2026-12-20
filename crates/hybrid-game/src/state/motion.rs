@@ -31,6 +31,8 @@ pub struct Cell {
     pub state: BlockState,
     /// Inside the block (`getEntityInsideCollisionShape`): `entityInside` of the block runs.
     pub in_block: bool,
+    /// The position segment on the first visit clips the full block (Entity.onInsideBlock).
+    pub(crate) clips_block: bool,
     /// Inside the fluid of the block: `entityInside` of the fluid runs.
     pub in_fluid: bool,
     /// The step of the walk (`advanceStep`): effects collected in a step apply together.

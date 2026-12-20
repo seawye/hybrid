@@ -245,6 +245,12 @@ impl Cx<'_, '_> {
                         .set_input(out.get(at..).unwrap_or_default());
                 }
             }
+            // Before 1.21.2 both arrive as `container_set_slot` (`converted`).
+            Cb::SetCursorItem => self.items().stack(r, out)?,
+            Cb::SetPlayerInventory => {
+                io::varint(r, out)?;
+                self.items().stack(r, out)?;
+            }
             Cb::ContainerClose
             | Cb::ContainerSetData
             | Cb::HorseScreenOpen

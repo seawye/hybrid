@@ -1,6 +1,7 @@
 //! Witches: drinking potions to protect themselves, throwing splash potions, resisting magic.
 
 use crate::actions::{Game, PlayerActions, RaidActions};
+use hybrid_data::names;
 
 use hybrid_base::Vec3;
 use hybrid_base::random::RandomSource;
@@ -79,7 +80,7 @@ pub fn ai_step_start(t: &mut Tick<'_, '_>) {
                 .set(EquipmentSlot::MainHand, crate::item::ItemStack::default());
             super::super::super::equipment::broadcast(t);
             if let Some(p) = potion::of_stack(&held)
-                && crate::item::item_id(&held).name() == "minecraft:potion"
+                && crate::item::item_id(&held).name() == names::item::POTION
             {
                 for e in p.effects() {
                     crate::effect::living::add_to_mob(t.level.game_data(), t.mob(), e);
@@ -128,7 +129,7 @@ pub fn ai_step_start(t: &mut Tick<'_, '_>) {
         }
         if let Some(p) = chosen {
             // `getUseDuration` of a potion: 32 ticks.
-            start_drinking(t, potion::stack("minecraft:potion", p), 32);
+            start_drinking(t, potion::stack(names::item::POTION, p), 32);
         }
     }
     if t.mob().random.next_float() < 7.5e-4 {
@@ -148,7 +149,7 @@ fn start_drinking(t: &mut Tick<'_, '_>, stack: crate::item::ItemStack, duration:
     dirty(t);
     if !t.mob_ref().silent {
         let pitch = 0.8 + t.mob().random.next_float() * 0.4;
-        sound(t, "minecraft:entity.witch.drink", 1.0, pitch);
+        sound(t, names::sound_event::ENTITY_WITCH_DRINK, 1.0, pitch);
     }
     // The drinking speed modifier (-0.25 `ADD_VALUE`).
     let m = t.mob();
@@ -243,14 +244,14 @@ pub fn perform_ranged_attack(t: &mut Tick<'_, '_>, target: EntityId) {
     }
     // `spawnProjectileUsingShoot(ThrownSplashPotion::new, ...)`: a thrown potion (with its
     // splash effects), its spread from its own random.
-    let stack = potion::stack("minecraft:splash_potion", chosen);
+    let stack = potion::stack(names::item::SPLASH_POTION, chosen);
     let start = Vec3::new(p.x, t.eye_y() - f64::from(0.1_f32), p.z);
     let power = if dist <= 2.0 { 0.45 } else { 0.75 };
     let mut own = missile::new_projectile_random(&t.level.seeds);
     let (velocity, rot) =
         projectile::shoot(&mut own, Vec3::new(xd, yd + dist * 0.2, zd), power, 8.0);
-    let kind =
-        crate::effect::thrown::kind_of(&stack).unwrap_or(hybrid_data::entity::ids::SPLASH_POTION);
+    let kind = crate::effect::thrown::kind_of(&stack)
+        .unwrap_or(hybrid_data::entity::ids::SPLASH_POTION);
     let mut new = NewEntity::new(
         kind,
         t.level.network_ids().next(),
@@ -267,7 +268,7 @@ pub fn perform_ranged_attack(t: &mut Tick<'_, '_>, target: EntityId) {
             crate::effect::thrown::ThrownPotion {
                 owner: Some(owner),
                 owner_uuid: Some(owner_uuid),
-                stack,
+                stack: stack.into(),
                 left_owner: false,
                 tick_count: 0,
                 has_been_shot: false,
@@ -277,6 +278,6 @@ pub fn perform_ranged_attack(t: &mut Tick<'_, '_>, target: EntityId) {
     t.ents.launched(Some(t.level), potion, Some(owner));
     if !t.mob_ref().silent {
         let pitch = 0.8 + t.mob().random.next_float() * 0.4;
-        sound(t, "minecraft:entity.witch.throw", 1.0, pitch);
+        sound(t, names::sound_event::ENTITY_WITCH_THROW, 1.0, pitch);
     }
 }

@@ -1,11 +1,11 @@
 //! `vegetation_patch` and `waterlogged_vegetation_patch`: a patch of ground blocks on a floor or
 //! ceiling with vegetation on top.
 
+use serde_json::Value;
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Direction};
 use hybrid_data::block::property::WATERLOGGED;
 use hybrid_data::block::{BlockState, ids};
-use serde_json::Value;
 
 use crate::Error;
 use crate::blocks::BlockSet;

@@ -1,6 +1,7 @@
 //! Syntax of the entity commands: bossbar, damage, effect, swing, ride, rotate, summon.
 
 use hybrid_command::{ArgumentType, Builder, Dispatcher, argument, literal};
+use hybrid_data::names;
 
 use super::{BossbarOp, CommandId, level, suggest};
 
@@ -142,7 +143,7 @@ pub(super) fn register_damage(d: &mut Dispatcher<CommandId>) {
                     argument(
                         "damageType",
                         ArgumentType::Resource {
-                            registry: "minecraft:damage_type",
+                            registry: names::registry::DAMAGE_TYPE,
                         },
                     )
                     .executes(id)
@@ -179,7 +180,7 @@ pub(super) fn register_effect(d: &mut Dispatcher<CommandId>) {
         argument(
             "effect",
             ArgumentType::ResourceOrTag {
-                registry: "minecraft:mob_effect",
+                registry: names::registry::MOB_EFFECT,
             },
         )
     };
@@ -290,7 +291,7 @@ pub(super) fn register_summon(d: &mut Dispatcher<CommandId>) {
             argument(
                 "entity",
                 ArgumentType::Resource {
-                    registry: "minecraft:entity_type",
+                    registry: names::registry::ENTITY_TYPE,
                 },
             )
             .suggests(suggest::SUMMONABLE_ENTITIES)

@@ -11,6 +11,7 @@
 use hybrid_base::random::{LegacyRandom, RandomSource};
 use hybrid_base::{Aabb, BlockPos, Direction, Vec3};
 use hybrid_data::entity::{EntityTypeId, ids};
+use hybrid_data::names;
 use hybrid_nbt::{Compound, Tag};
 use hybrid_protocol::packets::play::serverbound::Hand;
 use hybrid_world::entity::{EntityId, Rotation};
@@ -47,7 +48,7 @@ impl Frame {
                 direction,
                 checks: 0,
             },
-            item: ItemStack::EMPTY,
+            item: crate::state::cut::Tracked::new(ItemStack::EMPTY),
             rotation: 0,
             drop_chance: 1.0,
             fixed: false,
@@ -393,11 +394,11 @@ pub fn use_on(
         .map_or(center_of(at), |e| e.pos());
     // `playPlacementSound`, `gameEvent(ENTITY_PLACE)`.
     let sound = if kind == ids::PAINTING {
-        "minecraft:entity.painting.place"
+        names::sound_event::ENTITY_PAINTING_PLACE
     } else if kind == ids::GLOW_ITEM_FRAME {
-        "minecraft:entity.glow_item_frame.place"
+        names::sound_event::ENTITY_GLOW_ITEM_FRAME_PLACE
     } else {
-        "minecraft:entity.item_frame.place"
+        names::sound_event::ENTITY_ITEM_FRAME_PLACE
     };
     let silent = level.entities.decor(id).is_some_and(|d| d.silent);
     if !silent {
@@ -430,7 +431,8 @@ pub(crate) fn sound_id(name: &str) -> u16 {
 
 /// The `painting/variant` component of an item: a registry variant.
 fn item_variant(stack: &ItemStack) -> Option<u32> {
-    let ty = hybrid_data::registry::DATA_COMPONENT_TYPE.id("minecraft:painting/variant")?;
+    let ty = hybrid_data::registry::DATA_COMPONENT_TYPE
+        .id(names::data_component_type::PAINTING_VARIANT)?;
     let value = stack.component(ty)?;
     let mut r = hybrid_protocol::codec::Reader::new(value);
     let id = r.varint().ok()?;
@@ -447,8 +449,8 @@ fn create_painting(
     let data = level.game_data()?;
     let placeable: Vec<u32> = data
         .registry_tags
-        .get("minecraft:painting_variant")
-        .and_then(|t| t.get("minecraft:placeable"))
+        .get(names::registry::PAINTING_VARIANT)
+        .and_then(|t| t.get(hybrid_data::tags::painting_variant::PLACEABLE.name()))
         .cloned()
         .unwrap_or_default();
     if placeable.is_empty() {
@@ -492,9 +494,9 @@ fn create_painting(
 /// The item of an empty frame (`getFrameItemStack`).
 pub fn frame_item(kind: EntityTypeId) -> ItemStack {
     let name = if kind == ids::GLOW_ITEM_FRAME {
-        "minecraft:glow_item_frame"
+        names::item::GLOW_ITEM_FRAME
     } else {
-        "minecraft:item_frame"
+        names::item::ITEM_FRAME
     };
     super::stack_of(name).unwrap_or_default()
 }
@@ -564,7 +566,7 @@ fn set_item(
         stack.with_count(1)
     };
     let added = !stack.is_empty();
-    f.item = stack;
+    *f.item = stack;
     let pos = f.attached.pos;
     if let Some(mut e) = ents.store.get_mut(id) {
         e.mark_data_dirty();
@@ -595,7 +597,7 @@ pub fn set_frame_item(
     let Some(DecorData::Frame(f)) = ents.decor_mut(id).map(|d| &mut d.data) else {
         return false;
     };
-    f.item = if stack.is_empty() {
+    *f.item = if stack.is_empty() {
         ItemStack::EMPTY
     } else {
         stack.with_count(1)
@@ -623,10 +625,17 @@ pub fn drop_item(
         if !env.rules.bool(crate::rules::Rule::ENTITY_DROPS) {
             return;
         }
-        super::play_sound(ents, env, id, "minecraft:entity.painting.break", 1.0, 1.0);
+        super::play_sound(
+            ents,
+            env,
+            id,
+            names::sound_event::ENTITY_PAINTING_BREAK,
+            1.0,
+            1.0,
+        );
         if !super::creative(ents, caused_by) {
             let name = ents.decor(id).and_then(|d| d.name.clone());
-            if let Some(stack) = super::stack_of("minecraft:painting") {
+            if let Some(stack) = super::stack_of(names::item::PAINTING) {
                 spawn_at_location(ents, env, id, super::with_name(stack, name.as_deref()));
             }
         }
@@ -758,7 +767,7 @@ pub fn hurt_frame(
             return false;
         };
         if let Some(DecorData::Frame(f)) = ents.decor(id).map(|d| &d.data)
-            && dropped != f.item
+            && dropped != *f.item
         {
             let old = f.item.clone();
             remove_framed_map(level, ents, id, &old);
@@ -1006,7 +1015,7 @@ pub fn save_frame(f: &Frame, invisible: bool, out: &mut Compound) {
 pub fn load_frame(tag: &Compound, pos: Vec3) -> (Frame, bool) {
     let direction = super::int(tag, "Facing").map_or(Direction::Down, from_3d);
     let mut f = Frame::new(attached_pos(tag, pos), direction);
-    f.item = match tag.get("Item") {
+    *f.item = match tag.get("Item") {
         Some(Tag::Compound(c)) => {
             let s = crate::inventory::stack_from_nbt(c);
             if s.is_empty() { s } else { s.with_count(1) }
@@ -1035,7 +1044,7 @@ pub fn save_painting(p: &Painting, out: &mut Compound) {
     out.insert("facing", data_2d(p.attached.direction) as i8);
     out.insert("block_pos", super::block_pos_tag(p.attached.pos));
     if let Some(name) = hybrid_protocol::item::InstalledRegistries
-        .entry_name("minecraft:painting_variant", p.variant as usize)
+        .entry_name(names::registry::PAINTING_VARIANT, p.variant as usize)
     {
         out.insert("variant", name.into_owned());
     }
@@ -1050,7 +1059,7 @@ pub fn load_painting(tag: &Compound, pos: Vec3) -> Painting {
         .and_then(Tag::as_str)
         .and_then(|n| {
             hybrid_protocol::item::InstalledRegistries.entry_id(
-                "minecraft:painting_variant",
+                names::registry::PAINTING_VARIANT,
                 &hybrid_data::registry::qualify(n),
             )
         })

@@ -60,6 +60,7 @@ mod random_ticking;
 mod ready;
 #[cfg(test)]
 mod refused_tests;
+mod revisits;
 mod save;
 mod save_pipeline;
 mod scheduled;
@@ -71,6 +72,8 @@ mod stall_tests;
 #[cfg(test)]
 mod step_tests;
 mod system;
+#[cfg(test)]
+mod ticking_area_tests;
 mod view;
 mod waste;
 pub use view::ChunkView;
@@ -87,11 +90,12 @@ use std::collections::VecDeque;
 
 use cold::{Slot, ThawLog};
 use holders::Holders;
-use hybrid_platform::time::Duration;
 pub use light_change::LightChange;
 use order::{NOT_URGENT, job_priority};
 pub use ready::ReadyChanges;
+pub use save_pipeline::SaveFence;
 pub use settings::{ChunkSettings, PREGEN_GROUP_SIDE, PlayerArea, SaveSettings};
+use hybrid_platform::time::Duration;
 use std::fmt;
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -457,10 +461,22 @@ pub struct Chunks {
     /// Only the pregeneration tickets, including the steps their full chunks depend on.
     /// This index never changes a chunk's level or keeps one loaded.
     pregen: TicketLevels,
-    player_tickets: usize,
+    /// The chunks of the players' load tickets, one entry per ticket.
+    player_centers: Vec<ChunkPos>,
+    /// While a pregeneration runs: the ticks a chunk that leaves the loaded levels waits before
+    /// it unloads while no player ticket is in the world ([`Chunks::set_pregen_hold`]).
+    pregen_hold: Option<u64>,
+    /// Whether plugins' chunk requests are open ([`Chunks::set_requests_open`]).
+    requests_open: bool,
+    /// While they are open (and one unload delay after) and no player ticket is in the world:
+    /// how long the chunks they release are held.
+    revisits: revisits::Revisits,
     /// The shape of the players' load tickets ([`ChunkSettings::player_area`] at the view
-    /// distance).
+    /// and simulation distance).
     player_shape: TicketShape,
+    /// The shape of the lead tickets ahead of fast players: the circle without the
+    /// simulation distance's square ([`Chunks::add_lead_ticket`]).
+    lead_shape: TicketShape,
     /// Levels of the generation tickets, up to [`MAX_LEVEL`]; a chunk's level is the lower of both.
     generation: TicketLevels,
     /// The generation ticket of each chunk with a ticket that is being generated.
@@ -687,8 +703,12 @@ impl Chunks {
             levels: TicketLevels::with_max(MAX_TICKET_LEVEL),
             tickets: FxHashMap::default(),
             pregen: TicketLevels::default(),
-            player_tickets: 0,
-            player_shape: player_shape(&settings),
+            player_centers: Vec::new(),
+            pregen_hold: None,
+            requests_open: false,
+            revisits: revisits::Revisits::default(),
+            player_shape: player_shape(&settings, true),
+            lead_shape: player_shape(&settings, false),
             generation: TicketLevels::default(),
             generation_tickets: FxHashMap::default(),
             next_ticket: 0,
@@ -749,6 +769,13 @@ impl Chunks {
     /// calls are ignored). Without a waker, finished jobs are applied in [`Chunks::tick`].
     pub fn set_waker(&mut self, waker: Waker) {
         let _ = self.done_tx.wake.waker.set(waker);
+    }
+
+    /// A waker for another inbox of the owner (its own store lookups): a posted result asks
+    /// for [`Chunks::pump`] like a finished job, batched by the same pending wake.
+    pub fn inbox_waker(&self) -> hybrid_chunk::slots::InboxWaker {
+        let wake = Arc::clone(&self.done_tx.wake);
+        Arc::new(move || wake.wake())
     }
 
     /// Runs `f` with the chunk system and the world as its port ([`system::LivePort`]).
@@ -840,7 +867,8 @@ impl Chunks {
     /// players' tickets.
     pub fn set_view_distance(&mut self, distance: i32) {
         self.settings.view_distance = distance.clamp(2, 32);
-        self.player_shape = player_shape(&self.settings);
+        self.player_shape = player_shape(&self.settings, true);
+        self.lead_shape = player_shape(&self.settings, false);
     }
 
     /// Changes the shape of the players' load tickets
@@ -848,14 +876,51 @@ impl Chunks {
     /// players' tickets.
     pub fn set_player_area(&mut self, area: PlayerArea) {
         self.settings.player_area = area;
-        self.player_shape = player_shape(&self.settings);
+        self.player_shape = player_shape(&self.settings, true);
+        self.lead_shape = player_shape(&self.settings, false);
     }
 
     /// Sets the simulation distance (2 to 32 chunks) for the simulation tickets added from now
-    /// on ([`Self::player_simulation_level`]); the caller moves the players' tickets to the new
-    /// level (`DistanceManager.updateSimulationDistance`).
+    /// on ([`Self::player_simulation_level`]) and the players' load tickets (the circle keeps
+    /// the simulation distance's square full); the caller moves the players' tickets to the
+    /// new levels (`DistanceManager.updateSimulationDistance`).
     pub fn set_simulation_distance(&mut self, distance: i32) {
         self.settings.simulation_distance = distance.clamp(2, 32);
+        self.player_shape = player_shape(&self.settings, true);
+    }
+
+    /// While a pregeneration runs (`None` when it ends): chunks that leave the loaded levels
+    /// while no player ticket is in the world unload after `ticks` instead of the unload delay
+    /// (at most that, at least one tick): the pregeneration releases them faster than players
+    /// do, and holds them only until its order comes back to their neighbours. Their saves are
+    /// encoded before generation then.
+    pub fn set_pregen_hold(&mut self, ticks: Option<u64>) {
+        self.pregen_hold = ticks;
+    }
+
+    /// Whether plugins' chunk requests are open (a plugin's pregeneration), set every tick:
+    /// while no player ticket is in the world, the saves of unloaded chunks are encoded before
+    /// generation, as during a pregeneration, so they do not pile up in memory behind the
+    /// requested work, and the chunks the requests release are held only as long as the
+    /// requests take to come back to them ([`revisits`]).
+    pub fn set_requests_open(&mut self, open: bool) {
+        self.requests_open = open;
+        self.revisits
+            .requests(open, self.tick, self.settings.unload_delay);
+    }
+
+    /// The tick a chunk that leaves the loaded levels now unloads at.
+    pub(super) fn unload_at(&self) -> u64 {
+        let mut delay = self.settings.unload_delay;
+        if self.player_centers.is_empty() {
+            if let Some(hold) = self.pregen_hold {
+                delay = delay.min(hold);
+            }
+            if let Some(hold) = self.revisits.hold() {
+                delay = delay.min(hold);
+            }
+        }
+        self.tick + delay.max(1)
     }
 
     /// The settings.
@@ -876,6 +941,12 @@ impl Chunks {
     /// Whether the world generator's tables are in memory (`/hybrid memory`).
     pub fn generator_in_memory(&self) -> bool {
         self.slots.generator.tables_in_memory()
+    }
+
+    /// The column the generator starts a new world's spawn search at, when it chooses one
+    /// ([`hybrid_chunk::slots::ChunkGenerator::spawn_origin`]).
+    pub fn generator_spawn_origin(&self) -> Option<hybrid_base::BlockPos> {
+        self.slots.generator.spawn_origin()
     }
 
     /// The generator's jobs running now and the heap bytes of the chunk copies they work on
@@ -947,20 +1018,36 @@ impl Chunks {
     /// Applies finished jobs and ticket changes, starts new jobs and unloads unneeded chunks.
     /// With an inline executor this runs until nothing can make progress.
     pub fn tick(&mut self) {
-        self.tick_runtime(true);
+        Self::tick_runtime(self, |chunks| chunks, true, |_, _| {});
     }
 
     /// [`Chunks::tick`] while the server prepares its levels (`prepareLevels`, before the first
     /// tick): chunks load and become full, but start ticking only with the first tick, like
     /// Vanilla's ticking chunks, so their stored ticks join the queues at its game time.
     pub fn prepare_tick(&mut self) {
-        self.tick_runtime(false);
+        Self::tick_runtime(self, |chunks| chunks, false, |_, _| {});
     }
 
-    fn tick_runtime(&mut self, start_ticking: bool) {
-        self.tick += 1;
-        self.generated_full.clear();
-        self.with_system(|system, world| {
+    /// Like [`Chunks::tick`], lending the owning level read-only while the chunks selected
+    /// for removal are still live. The callback sees the same batch the runtime removes.
+    pub fn tick_with_unloads<L>(
+        level: &mut L,
+        chunks: fn(&mut L) -> &mut Self,
+        before_unload: impl FnOnce(&L, &[ChunkPos]),
+    ) {
+        Self::tick_runtime(level, chunks, true, before_unload);
+    }
+
+    fn tick_runtime<L>(
+        level: &mut L,
+        chunks: fn(&mut L) -> &mut Self,
+        start_ticking: bool,
+        before_unload: impl FnOnce(&L, &[ChunkPos]),
+    ) {
+        let runtime = chunks(level);
+        runtime.tick += 1;
+        runtime.generated_full.clear();
+        let batch = runtime.with_system(|system, world| {
             // Everything waiting goes live now.
             system.start_tick(world);
             for _ in 0..1024 {
@@ -976,13 +1063,20 @@ impl Chunks {
             }
             // What changed since the last tick ended (tasks between ticks).
             system.start_relights(world);
-            world.unload(system);
+            world.ready_to_unload(system)
         });
-        self.check_visibility(false);
-        self.note_cooled();
-        self.run_cold();
-        self.trim_when_idle();
-        self.free_dead();
+        if let Some(Some((save_allowed, ready))) = batch {
+            if !ready.is_empty() {
+                before_unload(level, &ready);
+            }
+            chunks(level).with_system(|system, world| world.unload(system, save_allowed, ready));
+        }
+        let runtime = chunks(level);
+        runtime.check_visibility(false);
+        runtime.note_cooled();
+        runtime.run_cold();
+        runtime.trim_when_idle();
+        runtime.free_dead();
     }
 
     /// The visibility of a chunk (`ChunkMap.onFullChunkStatusChange`): hidden unless it is
@@ -1079,19 +1173,27 @@ impl Chunks {
     }
 }
 
-/// [`Chunks::is_block_ticking`] over the fields, for use while the tick queues are borrowed.
 /// The shape of the players' load tickets: the one place that decides which chunks around a
-/// player are loaded fully and how far they tick ([`ChunkSettings::player_area`]).
-fn player_shape(settings: &ChunkSettings) -> TicketShape {
+/// player are loaded fully and how far they tick ([`ChunkSettings::player_area`]). Without
+/// `ticking`, the circle alone (lead tickets, which never tick).
+fn player_shape(settings: &ChunkSettings, ticking: bool) -> TicketShape {
     match settings.player_area {
         PlayerArea::Square => TicketShape::Square,
+        // Vanilla's chunks tick entities within the simulation distance, and only where the
+        // load ticket of the view distance makes them entity ticking.
         PlayerArea::Circle { rings } => TicketShape::Area(Arc::new(TicketArea::view(
             settings.view_distance,
             i32::from(rings),
+            if ticking {
+                settings.simulation_distance.min(settings.view_distance)
+            } else {
+                0
+            },
         ))),
     }
 }
 
+/// [`Chunks::is_block_ticking`] over the fields, for use while the tick queues are borrowed.
 fn tick_check(
     holders: &FxHashMap<ChunkPos, Holder>,
     simulation: &SimulationLevels,

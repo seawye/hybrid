@@ -15,6 +15,7 @@ pub(crate) mod stand;
 
 pub use display::{last_attacker, target as display_target};
 pub use hanging::{held_item, set_frame_item};
+use hybrid_data::names;
 pub use stand::{can_use_slot, interact as stand_interact, is_stand, state_mut as stand_state_mut};
 
 use hybrid_base::jcast;
@@ -46,7 +47,7 @@ impl Decor {
             silent: false,
             invulnerable: false,
             tick_count: 0,
-            extra: Compound::new(),
+            extra: crate::state::cut::Tracked::new(Compound::new()),
             random: hybrid_base::random::LegacyRandom::new(crate::seeds::new_entity_seed(seeds)),
         }
     }
@@ -62,7 +63,7 @@ impl Decor {
             silent: false,
             invulnerable: false,
             tick_count: 0,
-            extra: Compound::new(),
+            extra: crate::state::cut::Tracked::new(Compound::new()),
             random: hybrid_base::random::LegacyRandom::new(0),
         }
     }
@@ -126,10 +127,20 @@ pub fn spawn(
     rot: Rotation,
     decor: Decor,
 ) -> EntityId {
+    // Pairing records the initial position as the movement base. Moving from the block
+    // center to the wall after insertion would send that offset on top of the spawn anchor.
+    let hanging_box = hanging::bounding_box(data, kind, &decor.data);
+    let pos = hanging_box.map_or(pos, |aabb| aabb.center());
     let mut new = NewEntity::new(kind, network_ids.next(), uuid, pos);
     new.rot = rot;
     let id = ents.spawn_decor(new, decor);
-    refresh_box(data, ents, id);
+    if let Some(aabb) = hanging_box {
+        if let Some(mut entity) = ents.store.get_mut(id) {
+            entity.set_aabb(aabb);
+        }
+    } else {
+        refresh_box(data, ents, id);
+    }
     id
 }
 
@@ -507,7 +518,7 @@ pub fn pick_result(ents: &Entities, id: EntityId) -> Option<ItemStack> {
         } else {
             f.item.clone()
         }),
-        DecorData::Painting(_) => stack_of("minecraft:painting"),
+        DecorData::Painting(_) => stack_of(names::item::PAINTING),
         DecorData::Cushion(c) => stack_of(&cushion::item_name(c.color)),
         _ => None,
     }
@@ -523,7 +534,10 @@ pub(crate) fn stack_of(name: &str) -> Option<ItemStack> {
 /// `item.set(CUSTOM_NAME, getCustomName())` of a dropped item.
 pub(crate) fn with_name(mut stack: ItemStack, name: Option<&[u8]>) -> ItemStack {
     if let Some(name) = name {
-        stack.set_component(hybrid_protocol::components::ids::CUSTOM_NAME, name.into());
+        stack.set_component(
+            hybrid_protocol::components::ids::CUSTOM_NAME,
+            name.into(),
+        );
     }
     stack
 }
@@ -662,10 +676,13 @@ pub fn save(ents: &Entities, id: EntityId) -> Option<Compound> {
     Some(out)
 }
 
-/// `EntityType.create` + `load` of stored decoration data; `None` for other kinds.
+/// `EntityType.create` + `load` of stored decoration data; `None` for other kinds. Its random
+/// starts from `seed` (the seed its constructor took, or the stored entity's), else from a new
+/// entity seed.
 pub fn load(
     seeds: &crate::seeds::Seeds,
     tag: &Compound,
+    seed: Option<i64>,
 ) -> Option<(
     EntityTypeId,
     crate::mob::nbt::LoadedEntity,
@@ -679,9 +696,15 @@ pub fn load(
     let base = crate::mob::nbt::load_entity_base(tag)?;
     let mut flags = EntityFlags::EMPTY;
     let data = read_data(kind, tag, base.pos, &mut flags)?;
-    let mut d = Decor::new(seeds, data);
+    let mut d = match seed {
+        Some(seed) => Decor {
+            random: hybrid_base::random::LegacyRandom::new(seed),
+            ..Decor::new_without_seed(data)
+        },
+        None => Decor::new(seeds, data),
+    };
     read_base(&mut d, tag, &mut flags);
-    d.extra = tag.clone();
+    *d.extra = tag.clone();
     for k in BASE_KEYS.iter().chain(kind_keys(kind)) {
         d.extra.remove(k);
     }
@@ -790,12 +813,13 @@ pub fn apply_nbt(
     };
     read_base(&mut fresh, tag, &mut flags);
     fresh.tick_count = tick;
-    fresh.extra = tag.clone();
+    *fresh.extra = tag.clone();
     for k in BASE_KEYS.iter().chain(kind_keys(kind)) {
         fresh.extra.remove(k);
     }
     fresh.extra.remove("Tags");
     // Interaction records survive a load that does not name them.
+    let display = matches!(fresh.data, DecorData::Display(_));
     *d = fresh;
     let _ = old_frame_item;
     let rot = match ents.decor(id).map(|d| &d.data) {
@@ -816,6 +840,9 @@ pub fn apply_nbt(
             e.set_rot(rot);
         }
         e.mark_data_dirty();
+        if display {
+            e.force_data_item(display::START_INTERPOLATION_ITEM);
+        }
     }
     refresh_box(game_data, ents, id);
     true
@@ -937,22 +964,22 @@ pub fn break_in_level(level: &mut Level, id: EntityId) {
                 items.push(f.item.clone());
             }
             let s = if kind == ids::GLOW_ITEM_FRAME {
-                "minecraft:entity.glow_item_frame.break"
+                names::sound_event::ENTITY_GLOW_ITEM_FRAME_BREAK
             } else {
-                "minecraft:entity.item_frame.break"
+                names::sound_event::ENTITY_ITEM_FRAME_BREAK
             };
             (s, items, Some(f.attached.direction))
         }
         DecorData::Painting(p) => (
-            "minecraft:entity.painting.break",
-            stack_of("minecraft:painting")
+            names::sound_event::ENTITY_PAINTING_BREAK,
+            stack_of(names::item::PAINTING)
                 .map(|s| with_name(s, name.as_deref()))
                 .into_iter()
                 .collect(),
             Some(p.attached.direction),
         ),
         DecorData::Cushion(c) => (
-            "minecraft:entity.cushion.break",
+            names::sound_event::ENTITY_CUSHION_BREAK,
             stack_of(&cushion::item_name(c.color))
                 .map(|s| with_name(s, name.as_deref()))
                 .into_iter()
@@ -1019,8 +1046,50 @@ pub fn break_in_level(level: &mut Level, id: EntityId) {
 }
 
 #[cfg(test)]
-mod flag_tests {
+mod tests {
     use super::*;
+
+    #[test]
+    fn frames_spawn_flush_without_a_first_move() {
+        use hybrid_base::Aabb;
+        use hybrid_data::block::ids as blocks;
+        use hybrid_world::tracking::{EntityUpdate, spawn_of};
+
+        let mut level = crate::level::tests::flat_level();
+        let mut support = BlockPos::new(-8, 64, -1);
+        for block in [blocks::CHEST, blocks::STONE] {
+            for kind in [ids::ITEM_FRAME, ids::GLOW_ITEM_FRAME] {
+                assert!(level.set_block(support, block.default_state(), crate::level::update::ALL));
+                let wall = Aabb::of_block(support);
+                for face in Direction::ALL {
+                    let mut stack = hanging::frame_item(kind);
+                    assert_eq!(
+                        hanging::use_on(
+                            &mut level, kind, support, face, &mut stack, None, true, false, 0
+                        ),
+                        hanging::Placed::Success
+                    );
+                    assert!(stack.is_empty());
+                    let ents = &level.entities;
+                    let id = *ents.store.columns().id.last().expect("placed frame");
+                    let frame = ents.store.get(id).expect("live frame");
+                    let anchor = block_vec(support.relative(face));
+                    assert_eq!(
+                        add_entity_packet(ents, id),
+                        Some((i32::from(face as u8), anchor))
+                    );
+                    let [x, y, z] = face.normal().map(f64::from);
+                    let center = wall.center() + Vec3::new(x, y, z) * (0.5 + 1.0 / 32.0);
+                    assert_eq!(frame.pos(), center);
+                    assert!(!frame.aabb().intersects(&wall));
+                    assert!(
+                        matches!(spawn_of(&frame), EntityUpdate::Spawn { pos, .. } if pos == center)
+                    );
+                }
+                support = support.offset(4, 0, 0);
+            }
+        }
+    }
 
     /// Entity flags read like `getBooleanOr`: `byteValue() != 0`, so `256` is `false`.
     #[test]

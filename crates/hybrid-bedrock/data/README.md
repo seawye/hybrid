@@ -6,18 +6,18 @@ Minecraft: Bedrock Edition releases (`src/version.rs`). Formats are described in
 - `26_40/`: Bedrock 1.26.40-1.26.45 (network protocols 2168 and 2169)
 - `26_50/`: Bedrock 1.26.50-1.26.52 (protocol 2193)
 - `26_60/`: Bedrock 1.26.60-1.26.66 (protocol 2225)
-- `26_70/`: Bedrock 1.26.70 (protocol 2259)
+- `26_70/`: Bedrock 1.26.70-1.26.71 (protocol 2259)
 - top level: biomes, sounds, particles and entity identifiers, shared by all releases
 
 Sources (MIT licence, Copyright (c) 2019-2026 GeyserMC, http://geysermc.org):
 
-- https://github.com/GeyserMC/mappings at 56debdbc2ecf77e5f853d3e4465ff3313b43de76
+- https://github.com/GeyserMC/mappings at 5a3f12822e0b11c3446fc80aad0fb6225667f682
   (`blocks.nbt`, `biomes.json`, `items.json`, `sounds.json`, `particles.json`)
 - https://github.com/GeyserMC/Geyser at bb458b1457301cb526038cd907304e5476e001e0:
   `core/src/main/resources/bedrock` (`block_palette.<v>.nbt`, `data_driven_blocks.<v>.nbt`,
   `runtime_item_states.<v>.json`, `item_components.<v>.nbt`, `creative_items.<v>.json`,
   `stripped_biome_definitions.json`, `entity_identifiers.dat`)
-- https://github.com/GeyserMC/Geyser at ff8cd2428e6438eed96bcf093ef701d4f548294a: the fallback
+- https://github.com/GeyserMC/Geyser at cbb743151237520be86615ed8f1f80c3e5cc762a: the fallback
   tables `Bedrock26_*.java` of
   `core/src/main/java/org/geysermc/geyser/registry/populator/conversion` (replacement blocks and
   items for releases that lack them)

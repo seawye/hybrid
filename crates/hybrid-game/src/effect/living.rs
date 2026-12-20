@@ -11,6 +11,7 @@
 use crate::actions::{
     ArmorStand, CrossbowActions, Game, MobActions, MobCombat, MobKinds, MobLiving, MobUndead, Spawn,
 };
+use hybrid_data::names;
 
 use hybrid_base::random::{LegacyRandom, RandomSource};
 use hybrid_base::{BlockPos, Vec3};
@@ -87,9 +88,9 @@ impl EffectHost for PlayerHost<'_, '_, '_> {
         if !wants(self.env.hooks, action::EFFECT_TICK) {
             return true;
         }
-        let uuid = self.entity.as_ref().uuid();
+        let (uuid, kind) = (self.entity.as_ref().uuid(), names::entity_type::PLAYER);
         player::event_world(self.env, self.entity, self.player, |hooks, world| {
-            effect_tick(hooks, world, uuid, "minecraft:player", effect, amplifier)
+            effect_tick(hooks, world, uuid, kind, effect, amplifier)
         })
     }
     fn effect_change(
@@ -100,9 +101,9 @@ impl EffectHost for PlayerHost<'_, '_, '_> {
         if !self.wants_effect_changes() {
             return active::EffectVerdict::Go { replace: true };
         }
-        let uuid = self.entity.as_ref().uuid();
+        let (uuid, kind) = (self.entity.as_ref().uuid(), names::entity_type::PLAYER);
         player::event_world(self.env, self.entity, self.player, |hooks, world| {
-            crate::gameplay_actions::effect_change(hooks, world, uuid, "minecraft:player", change)
+            crate::gameplay_actions::effect_change(hooks, world, uuid, kind, change)
         })
     }
     fn health(&self) -> f32 {
@@ -130,11 +131,16 @@ impl EffectHost for PlayerHost<'_, '_, '_> {
         // `resolvePlayerResponsibleForDamage`: a causing player.
         source.responsible_player = source
             .cause
-            .filter(|c| self.players.iter().any(|(p, _)| p == c));
+            .filter(|c| self.players.iter().any(|(p, _, _)| p == c));
+        source.cause_creative_player = source.cause.is_some_and(|c| {
+            self.players
+                .iter()
+                .any(|&(p, _, creative)| p == c && creative)
+        });
         // `ServerPlayer.hurtServer`: `canHarmPlayer` of a causing player (the pvp rule).
         if !self.env.rules.bool(crate::rules::Rule::PVP)
             && let Some(cause) = source.cause
-            && self.players.iter().any(|&(p, _)| p == cause)
+            && self.players.iter().any(|&(p, _, _)| p == cause)
         {
             return false;
         }
@@ -142,7 +148,12 @@ impl EffectHost for PlayerHost<'_, '_, '_> {
         // entities are not at hand here).
         let attackers = if player::wants_attackers(self.env.hooks) {
             let uuid_of = |id: Option<EntityId>| {
-                id.and_then(|id| self.players.iter().find(|(p, _)| *p == id).map(|(_, u)| *u))
+                id.and_then(|id| {
+                    self.players
+                        .iter()
+                        .find(|(p, _, _)| *p == id)
+                        .map(|(_, u, _)| *u)
+                })
             };
             (uuid_of(source.cause), uuid_of(source.direct))
         } else {
@@ -163,9 +174,9 @@ impl EffectHost for PlayerHost<'_, '_, '_> {
             })
         };
         let names = SourceNames {
-            cause: name(source.cause),
-            direct: name(source.direct).map(|a| a.name),
-            responsible: name(source.responsible_player).map(|a| a.name),
+            cause: name(source.cause).map(Box::new),
+            direct: name(source.direct).map(|a| Box::new(a.name)),
+            responsible: name(source.responsible_player).map(|a| Box::new(a.name)),
             ..SourceNames::default()
         };
         player::hurt_with(
@@ -1158,8 +1169,9 @@ pub fn with_host_from<R>(
             if let Some(n) = Game::attacker_name(ents, env, id) {
                 names.push((id, n, e.pos()));
             }
-            if ents.player(id).is_some() {
-                players.push((id, e.uuid()));
+            if let Some(p) = ents.player(id) {
+                let creative = p.game_mode == hybrid_config::GameMode::Creative;
+                players.push((id, e.uuid(), creative));
             }
         }
     }
@@ -1286,7 +1298,7 @@ pub fn on_mob_killed(t: &mut Tick<'_, '_>) {
 /// The knockback multiplier of a Wind Charged burst (`AbstractWindCharge.EXPLOSION_DAMAGE_CALCULATOR`).
 pub const WIND_CHARGED_KNOCKBACK: f64 = 1.22;
 /// The sound of a Wind Charged burst (`SoundEvents.BREEZE_WIND_CHARGE_BURST`).
-pub const WIND_CHARGED_SOUND: &str = "minecraft:entity.breeze.wind_burst";
+pub const WIND_CHARGED_SOUND: &str = names::sound_event::ENTITY_BREEZE_WIND_BURST;
 
 /// The centre (half the entity's height up) and strength (3 to 5, from the entity's random)
 /// of a Wind Charged burst (`WindChargedMobEffect.onMobRemoved`).
@@ -1314,7 +1326,10 @@ fn spread_cobwebs(t: &mut Tick<'_, '_>, pos: Vec3) {
         let below = BlockPos::new(p.x, p.y - 1, p.z);
         if !chosen.contains(&p)
             && crate::block_types::can_be_replaced(t.level.block(p))
-            && crate::block_types::is_face_sturdy(t.level.block(below), hybrid_base::Direction::Up)
+            && crate::block_types::is_face_sturdy(
+                t.level.block(below),
+                hybrid_base::Direction::Up,
+            )
         {
             chosen.push(p);
             if i32::try_from(chosen.len()).unwrap_or(i32::MAX) >= max {
@@ -1378,7 +1393,7 @@ pub fn on_hurt(
             out,
             None,
             at,
-            "minecraft:entity.silverfish.hurt",
+            names::sound_event::ENTITY_SILVERFISH_HURT,
             hybrid_protocol::packets::play::clientbound::SoundSource::Hostile,
             1.0,
             1.0,

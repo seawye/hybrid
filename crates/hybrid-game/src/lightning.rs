@@ -11,6 +11,7 @@ use hybrid_base::{Aabb, BlockPos, ChunkPos, Vec3};
 use hybrid_block::PosExt;
 use hybrid_chunk::HeightmapKind;
 use hybrid_data::entity::ids;
+use hybrid_data::names;
 use hybrid_world::entity::{EntityId, NewEntity};
 
 use crate::block::redstone::{is_lightning_rod, strike_lightning_rod};
@@ -752,9 +753,9 @@ fn pig_struck(
         |z| {
             // `populateDefaultEquipmentSlots(pig.getRandom(), ...)`.
             let item = if random.next_int_bounded(20) == 0 {
-                "minecraft:golden_spear"
+                names::item::GOLDEN_SPEAR
             } else {
-                "minecraft:golden_sword"
+                names::item::GOLDEN_SWORD
             };
             z.equipment.set(
                 crate::item::EquipmentSlot::MainHand,

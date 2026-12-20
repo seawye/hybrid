@@ -1040,7 +1040,7 @@ output_by_pointer!(AttributeValue);
 
 interface! {
     /// Entities on their owner.
-    pub interface Entities = "hybrid.entities" (1, 20), export hybrid_entities {
+    pub interface Entities = "hybrid.entities" (1, 21), export hybrid_entities {
         /// Where the entity is.
         fn location(ctx: Ctx, entity: Uuid) -> Location [read(entity)];
         /// Its type.
@@ -1169,6 +1169,14 @@ interface! {
         fn set_prepared_slot(plugin: PluginId, draft: u64, slot: u32, stack: ItemStack) [global];
         /// Since 1.20. Prepared fields as an SNBT compound for an entity snapshot.
         fn prepared_data(plugin: PluginId, draft: u64) -> Str [global];
+        /// Since 1.21. `in_box` into `found` instead of one push per entity: writes the first
+        /// entities into `found` and how many there are, more than `found` holds when it was
+        /// too short (the caller asks again with room for all).
+        fn in_box_into(ctx: Ctx, world: WorldHandle, area: Aabb, kind: Key, found: ItemsMut<EntityInfo>) -> u32 [read(world)];
+        /// Since 1.21. Every entity of the world (`ServerLevel.getAllEntities`, without the
+        /// ones being moved between worlds) of one type ([`key::NONE`]: any), as
+        /// `in_box_into` writes them.
+        fn all_into(ctx: Ctx, world: WorldHandle, kind: Key, found: ItemsMut<EntityInfo>) -> u32 [read(world)];
     }
 }
 

@@ -126,7 +126,7 @@ impl ChunkStructures {
     }
 }
 
-/// A cache of parsed chunk structure data (per world, or per tile in tile region mode).
+/// A cache of parsed chunk structure data (per world, or per tile with parallel chunk ticks).
 ///
 /// Entries are keyed by the chunk's stored data, so a reloaded chunk is parsed again. When the
 /// cache reaches its sweep size, entries of chunks that are no longer loaded (or were reloaded)
@@ -157,8 +157,11 @@ fn parse_chunk(chunk: &ProtoChunk) -> ChunkStructures {
         .extra
         .as_ref()
         .and_then(|bytes| {
-            hybrid_nbt::read::read_network(&mut &bytes[..], &mut hybrid_nbt::read::Budget::file())
-                .ok()
+            hybrid_nbt::read::read_network(
+                &mut &bytes[..],
+                &mut hybrid_nbt::read::Budget::file(),
+            )
+            .ok()
         })
         .and_then(|t| match t {
             Some(Tag::Compound(c)) => Some(c),

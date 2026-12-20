@@ -139,6 +139,49 @@ impl NetworkHost for HostCall<'_> {
         self.inner.register_channel(self.plugin, channel)
     }
 
+    fn decode(&self, state: u32, direction: u32, body: &[u8], flags: u32) -> Result<Vec<u8>> {
+        let protocol = self.inner.packets.protocol().map_err(Error::code)?;
+        let value = protocol
+            .decode_value(state, direction, body)
+            .map_err(|(s, m)| Error::new(s, m))?;
+        if flags & packet_value::SNBT != 0 {
+            let text = hybrid_nbt::snbt::to_string(&hybrid_nbt::Tag::Compound(value));
+            return Ok(text.into_bytes());
+        }
+        let mut out = Vec::new();
+        hybrid_nbt::write::write_named("", &value, &mut out)
+            .map_err(|e| Error::new(status::ERROR, format!("NBT: {e}")))?;
+        Ok(out)
+    }
+
+    fn encode(
+        &self,
+        state: u32,
+        direction: u32,
+        id: i32,
+        value: &[u8],
+        flags: u32,
+    ) -> Result<Vec<u8>> {
+        let protocol = self.inner.packets.protocol().map_err(Error::code)?;
+        let value = if flags & packet_value::SNBT != 0 {
+            let text =
+                std::str::from_utf8(value).map_err(|_| Error::invalid("the SNBT is not UTF-8"))?;
+            hybrid_nbt::snbt::parse_compound(text)
+                .map_err(|e| Error::invalid(format!("SNBT: {e}")))?
+        } else {
+            let mut input = value;
+            let mut budget = hybrid_nbt::Budget::new(
+                u64::from(network_limits::MAX_BODY),
+                hybrid_nbt::read::MAX_DEPTH,
+            );
+            hybrid_nbt::read::read_named(&mut input, &mut budget)
+                .map_err(|e| Error::invalid(format!("NBT: {e}")))?
+        };
+        protocol
+            .encode_value(state, direction, id, &value)
+            .map_err(|(s, m)| Error::new(s, m))
+    }
+
     fn subscribe_transactions(&self, spec: &TransactionSpec) -> Result<u64> {
         if (spec.size as usize) < size_of::<TransactionSpec>() {
             Err(Error::invalid("the transaction spec is too small"))

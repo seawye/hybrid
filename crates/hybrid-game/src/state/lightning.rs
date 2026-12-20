@@ -2,7 +2,7 @@ use hybrid_base::random::LegacyRandom;
 use hybrid_world::entity::EntityId;
 
 /// The kind data of a `lightning_bolt` (`LightningBolt`).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, hybrid_macros::CutTracked)]
 pub struct LightningData {
     /// Ticks of the current flash left (`life`).
     pub life: i32,

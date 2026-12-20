@@ -11,6 +11,7 @@ publish = false
 
 [dependencies]
 flate2.workspace = true
+memchr.workspace = true
 # The platform check of `cargo xtask lints` reads the sources as Rust.
 proc-macro2.workspace = true
 serde = { workspace = true, features = ["derive"] }

@@ -3,6 +3,7 @@
 //! (nautiluses), zombie variants by biome; their brain is in [`super::ai`].
 
 use crate::actions::{Game, RidingActions};
+use hybrid_data::names;
 
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Vec3};
@@ -66,41 +67,51 @@ pub fn init(m: &mut MobData) {
 pub fn sound(m: &MobData, what: &str) -> &'static str {
     let under = m.fluids.eye_in_water;
     match (m.kind, m.baby, what, under) {
-        (Kind::ZombieNautilus, _, "ambient", true) => "minecraft:entity.zombie_nautilus.ambient",
-        (Kind::ZombieNautilus, _, "ambient", false) => {
-            "minecraft:entity.zombie_nautilus.ambient_land"
+        (Kind::ZombieNautilus, _, "ambient", true) => {
+            names::sound_event::ENTITY_ZOMBIE_NAUTILUS_AMBIENT
         }
-        (Kind::ZombieNautilus, _, "hurt", true) => "minecraft:entity.zombie_nautilus.hurt",
-        (Kind::ZombieNautilus, _, "hurt", false) => "minecraft:entity.zombie_nautilus.hurt_land",
-        (Kind::ZombieNautilus, _, "death", true) => "minecraft:entity.zombie_nautilus.death",
-        (Kind::ZombieNautilus, _, "death", false) => "minecraft:entity.zombie_nautilus.death_land",
-        (Kind::ZombieNautilus, _, "dash", true) => "minecraft:entity.zombie_nautilus.dash",
-        (Kind::ZombieNautilus, _, "dash", false) => "minecraft:entity.zombie_nautilus.dash_land",
+        (Kind::ZombieNautilus, _, "ambient", false) => {
+            names::sound_event::ENTITY_ZOMBIE_NAUTILUS_AMBIENT_LAND
+        }
+        (Kind::ZombieNautilus, _, "hurt", true) => names::sound_event::ENTITY_ZOMBIE_NAUTILUS_HURT,
+        (Kind::ZombieNautilus, _, "hurt", false) => {
+            names::sound_event::ENTITY_ZOMBIE_NAUTILUS_HURT_LAND
+        }
+        (Kind::ZombieNautilus, _, "death", true) => {
+            names::sound_event::ENTITY_ZOMBIE_NAUTILUS_DEATH
+        }
+        (Kind::ZombieNautilus, _, "death", false) => {
+            names::sound_event::ENTITY_ZOMBIE_NAUTILUS_DEATH_LAND
+        }
+        (Kind::ZombieNautilus, _, "dash", true) => names::sound_event::ENTITY_ZOMBIE_NAUTILUS_DASH,
+        (Kind::ZombieNautilus, _, "dash", false) => {
+            names::sound_event::ENTITY_ZOMBIE_NAUTILUS_DASH_LAND
+        }
         (Kind::ZombieNautilus, _, "dash_ready", true) => {
-            "minecraft:entity.zombie_nautilus.dash_ready"
+            names::sound_event::ENTITY_ZOMBIE_NAUTILUS_DASH_READY
         }
         (Kind::ZombieNautilus, _, "dash_ready", false) => {
-            "minecraft:entity.zombie_nautilus.dash_ready_land"
+            names::sound_event::ENTITY_ZOMBIE_NAUTILUS_DASH_READY_LAND
         }
-        (Kind::ZombieNautilus, _, _, _) => "minecraft:entity.zombie_nautilus.eat",
-        (_, true, "ambient", true) => "minecraft:entity.baby_nautilus.ambient",
-        (_, true, "ambient", false) => "minecraft:entity.baby_nautilus.ambient_land",
-        (_, true, "hurt", true) => "minecraft:entity.baby_nautilus.hurt",
-        (_, true, "hurt", false) => "minecraft:entity.baby_nautilus.hurt_land",
-        (_, true, "death", true) => "minecraft:entity.baby_nautilus.death",
-        (_, true, "death", false) => "minecraft:entity.baby_nautilus.death_land",
-        (_, true, "eat", _) => "minecraft:entity.baby_nautilus.eat",
-        (_, _, "ambient", true) => "minecraft:entity.nautilus.ambient",
-        (_, _, "ambient", false) => "minecraft:entity.nautilus.ambient_land",
-        (_, _, "hurt", true) => "minecraft:entity.nautilus.hurt",
-        (_, _, "hurt", false) => "minecraft:entity.nautilus.hurt_land",
-        (_, _, "death", true) => "minecraft:entity.nautilus.death",
-        (_, _, "death", false) => "minecraft:entity.nautilus.death_land",
-        (_, _, "dash", true) => "minecraft:entity.nautilus.dash",
-        (_, _, "dash", false) => "minecraft:entity.nautilus.dash_land",
-        (_, _, "dash_ready", true) => "minecraft:entity.nautilus.dash_ready",
-        (_, _, "dash_ready", false) => "minecraft:entity.nautilus.dash_ready_land",
-        _ => "minecraft:entity.nautilus.eat",
+        (Kind::ZombieNautilus, _, _, _) => names::sound_event::ENTITY_ZOMBIE_NAUTILUS_EAT,
+        (_, true, "ambient", true) => names::sound_event::ENTITY_BABY_NAUTILUS_AMBIENT,
+        (_, true, "ambient", false) => names::sound_event::ENTITY_BABY_NAUTILUS_AMBIENT_LAND,
+        (_, true, "hurt", true) => names::sound_event::ENTITY_BABY_NAUTILUS_HURT,
+        (_, true, "hurt", false) => names::sound_event::ENTITY_BABY_NAUTILUS_HURT_LAND,
+        (_, true, "death", true) => names::sound_event::ENTITY_BABY_NAUTILUS_DEATH,
+        (_, true, "death", false) => names::sound_event::ENTITY_BABY_NAUTILUS_DEATH_LAND,
+        (_, true, "eat", _) => names::sound_event::ENTITY_BABY_NAUTILUS_EAT,
+        (_, _, "ambient", true) => names::sound_event::ENTITY_NAUTILUS_AMBIENT,
+        (_, _, "ambient", false) => names::sound_event::ENTITY_NAUTILUS_AMBIENT_LAND,
+        (_, _, "hurt", true) => names::sound_event::ENTITY_NAUTILUS_HURT,
+        (_, _, "hurt", false) => names::sound_event::ENTITY_NAUTILUS_HURT_LAND,
+        (_, _, "death", true) => names::sound_event::ENTITY_NAUTILUS_DEATH,
+        (_, _, "death", false) => names::sound_event::ENTITY_NAUTILUS_DEATH_LAND,
+        (_, _, "dash", true) => names::sound_event::ENTITY_NAUTILUS_DASH,
+        (_, _, "dash", false) => names::sound_event::ENTITY_NAUTILUS_DASH_LAND,
+        (_, _, "dash_ready", true) => names::sound_event::ENTITY_NAUTILUS_DASH_READY,
+        (_, _, "dash_ready", false) => names::sound_event::ENTITY_NAUTILUS_DASH_READY_LAND,
+        _ => names::sound_event::ENTITY_NAUTILUS_EAT,
     }
 }
 
@@ -117,7 +128,11 @@ pub fn check_spawn_rules(level: &Level, env: &Environment, pos: BlockPos) -> boo
 }
 
 /// `finalizeSpawn`: the attack cooldown memory and the zombie variant by biome.
-pub fn finalize(data: Option<&hybrid_gamedata::GameData>, m: &mut MobData, ctx: &SpawnContext<'_>) {
+pub fn finalize(
+    data: Option<&hybrid_gamedata::GameData>,
+    m: &mut MobData,
+    ctx: &SpawnContext<'_>,
+) {
     if m.kind == Kind::ZombieNautilus
         && let Some(v) = crate::mob::variants::pick(
             data,
@@ -222,7 +237,7 @@ pub fn ai_step(t: &mut Tick<'_, '_>) {
         t.mob().air -= 1;
         if t.mob_ref().air <= -20 {
             t.mob().air = 0;
-            let kind = t.env.types.named("minecraft:dry_out");
+            let kind = t.env.types.named(names::damage_type::DRY_OUT);
             let id = t.id;
             crate::mob::combat::hurt(
                 t.level,
@@ -362,11 +377,13 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
 /// `usePlayerItem`: bucket food leaves a water bucket.
 fn use_food(ix: &mut Interact<'_, '_>) {
     let bucket = ix.level.game_data().is_some_and(|d| {
-        d.tags
-            .item(ix.stack.item, hybrid_data::tags::item::NAUTILUS_BUCKET_FOOD)
+        d.tags.item(
+            ix.stack.item,
+            hybrid_data::tags::item::NAUTILUS_BUCKET_FOOD,
+        )
     });
     if bucket {
-        if let Some(water) = hybrid_data::registry::ITEM.id("minecraft:water_bucket") {
+        if let Some(water) = hybrid_data::registry::ITEM.id(names::item::WATER_BUCKET) {
             animal::fill_held(
                 ix.ents,
                 ix.env,
@@ -424,14 +441,15 @@ pub fn save(m: &MobData, out: &mut Compound) {
     save_ageable(m, out, m.kind == Kind::Nautilus);
     if m.kind == Kind::ZombieNautilus {
         let id = nautilus(m).variant;
-        let v = crate::mob::variants::entry_name("minecraft:zombie_nautilus_variant", id, || {
-            if id == 1 {
-                "minecraft:warm"
-            } else {
-                "minecraft:temperate"
-            }
-            .to_owned()
-        });
+        let v =
+            crate::mob::variants::entry_name(names::registry::ZOMBIE_NAUTILUS_VARIANT, id, || {
+                if id == 1 {
+                    names::chicken_variant::WARM
+                } else {
+                    names::chicken_variant::TEMPERATE
+                }
+                .to_owned()
+            });
         out.insert("variant", v);
     }
     super::ai::save_brain(m, out);
@@ -442,7 +460,7 @@ pub fn load(m: &mut MobData, tag: &Compound) {
     if m.kind == Kind::ZombieNautilus {
         let name = tag.get("variant").and_then(hybrid_nbt::Tag::as_str);
         let id = name.and_then(|v| {
-            crate::mob::variants::entry_id("minecraft:zombie_nautilus_variant", v, |v| {
+            crate::mob::variants::entry_id(names::registry::ZOMBIE_NAUTILUS_VARIANT, v, |v| {
                 Some(usize::from(v == "warm"))
             })
         });

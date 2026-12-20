@@ -7,7 +7,7 @@
 
 use std::collections::VecDeque;
 use std::io;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use hybrid_base::ChunkPos;
@@ -31,6 +31,60 @@ struct Submitted {
     poi: AtomicU64,
 }
 
+/// Orders the records of a joint save point ahead of later ones while the point completes in
+/// the background (one per server, shared by its worlds). The global owner captures the point
+/// between ticks and holds the fence; until the storage writer took every record of the jobs
+/// already running and releases it, the worlds keep their new encode jobs back.
+#[derive(Debug, Default)]
+pub struct SaveFence {
+    holding: AtomicBool,
+    in_flight: AtomicUsize,
+    failed: AtomicBool,
+}
+
+impl SaveFence {
+    /// Keeps new encode jobs back from now on.
+    pub fn hold(&self) {
+        self.holding.store(true, Ordering::Release);
+    }
+
+    /// Lets the worlds start their kept jobs again (after their records may go to the next point).
+    pub fn release(&self) {
+        self.holding.store(false, Ordering::Release);
+    }
+
+    /// Whether new encode jobs are kept back.
+    pub fn holding(&self) -> bool {
+        self.holding.load(Ordering::Acquire)
+    }
+
+    /// Whether every started encode job has submitted its records.
+    pub fn drained(&self) -> bool {
+        self.in_flight.load(Ordering::Acquire) == 0
+    }
+
+    /// Whether an encode job failed since the last call: a point must not be published then.
+    pub fn take_failed(&self) -> bool {
+        self.failed.swap(false, Ordering::AcqRel)
+    }
+}
+
+/// A started encode job, counted until it ends (also when it is dropped unrun).
+struct InFlight(Arc<SaveFence>);
+
+impl InFlight {
+    fn new(fence: &Arc<SaveFence>) -> Self {
+        fence.in_flight.fetch_add(1, Ordering::AcqRel);
+        InFlight(Arc::clone(fence))
+    }
+}
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        self.0.in_flight.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 /// A save round: chunks changed before it started, captured from the ticks' remaining time.
 #[derive(Default)]
 struct SaveRound {
@@ -48,9 +102,13 @@ pub(super) struct SavePipeline {
     inbox_tx: CompletionTarget,
     /// The source of store tokens, shared with the world's loads.
     tokens: Arc<AtomicU64>,
-    /// Snapshots being encoded; a load of such a chunk takes this version. Once submitted,
-    /// the store answers loads from the pending write.
-    encoding: FxHashMap<ChunkPos, (Arc<ProtoChunk>, Arc<Submitted>)>,
+    /// The newest snapshot of each chunk with encode jobs whose records are not submitted
+    /// yet, and how many: a load of such a chunk takes this version. The entry stays until
+    /// the last of them submitted, also when a newer one went first: an older job may still
+    /// hold a record of a kind the newer one does not write (its blocks while the newer one
+    /// writes only entities), and a load from the store in between would find the chunk's
+    /// records torn. Once submitted, the store answers loads from the pending writes.
+    encoding: FxHashMap<ChunkPos, (Arc<ProtoChunk>, Arc<Submitted>, usize)>,
     /// Held by encode jobs while they check [`Submitted`] and submit.
     submit_order: Arc<Mutex<()>>,
     /// Encode jobs whose records are not submitted yet.
@@ -79,6 +137,10 @@ pub(super) struct SavePipeline {
     uncommitted: bool,
     /// Tick of the last commit.
     last_commit: u64,
+    /// See [`SaveFence`].
+    fence: Arc<SaveFence>,
+    /// Encode jobs kept back by the fence, in the order they were queued.
+    held: Vec<(u32, EncodeJob)>,
 }
 
 impl SavePipeline {
@@ -114,12 +176,46 @@ impl SavePipeline {
             committing: false,
             uncommitted: false,
             last_commit: 0,
+            fence: Arc::default(),
+            held: Vec::new(),
         }
+    }
+
+    /// Shares the server's [`SaveFence`] (before the first save).
+    pub(super) fn share_fence(&mut self, fence: Arc<SaveFence>) {
+        self.release_held();
+        self.fence = fence;
+    }
+
+    /// Whether the fence keeps this world's new encode jobs back.
+    pub(super) fn fenced(&self) -> bool {
+        self.fence.holding()
+    }
+
+    /// Starts the jobs the fence kept back once it is released.
+    pub(super) fn release_held(&mut self) {
+        if self.held.is_empty() || self.fence.holding() {
+            return;
+        }
+        for (priority, job) in std::mem::take(&mut self.held) {
+            self.start(priority, job);
+        }
+    }
+
+    fn start(&self, priority: u32, job: EncodeJob) {
+        let counted = InFlight::new(&self.fence);
+        self.slots.executor.spawn(
+            priority,
+            Box::new(move || {
+                job.run();
+                drop(counted);
+            }),
+        );
     }
 
     /// The version of a chunk being saved, which a load must take.
     pub(super) fn encoding(&self, pos: ChunkPos) -> Option<Arc<ProtoChunk>> {
-        self.encoding.get(&pos).map(|(chunk, _)| Arc::clone(chunk))
+        self.encoding.get(&pos).map(|(chunk, ..)| Arc::clone(chunk))
     }
 
     /// The latest commit that has not succeeded, if any.
@@ -134,6 +230,10 @@ impl SavePipeline {
             || self.uncommitted
             || self.encode_failed
             || !self.unsaved_unloaded.is_empty()
+    }
+
+    pub(super) fn group_ready(&self) -> bool {
+        !self.encode_failed && self.unsaved_unloaded.is_empty()
     }
 
     /// Whether no encode job is running.
@@ -180,6 +280,21 @@ impl SavePipeline {
         std::mem::take(&mut self.unsaved_unloaded)
     }
 
+    /// [`SavePipeline::start_round`] whose `first` chunks are captured ahead of those the
+    /// running round still holds.
+    pub(super) fn start_round_first(
+        &mut self,
+        first: Vec<ChunkPos>,
+        rest: impl IntoIterator<Item = ChunkPos>,
+    ) -> Vec<Snapshot> {
+        let round = self.round.get_or_insert_with(SaveRound::default);
+        for pos in first.into_iter().rev() {
+            round.pending.push_front(pos);
+        }
+        round.pending.extend(rest);
+        std::mem::take(&mut self.unsaved_unloaded)
+    }
+
     /// The next chunk of the running round to capture.
     pub(super) fn next_in_round(&mut self) -> Option<ChunkPos> {
         self.round.as_mut()?.pending.pop_front()
@@ -205,6 +320,7 @@ impl SavePipeline {
     /// Seals and commits the round once every chunk is captured and submitted; else commits
     /// the saves of unloaded chunks every commit interval.
     pub(super) fn seal(&mut self, tick: u64) {
+        self.release_held();
         let sealed =
             self.round.as_ref().is_some_and(|r| r.pending.is_empty()) && self.round_jobs == 0;
         if sealed {
@@ -287,12 +403,11 @@ impl SavePipeline {
             if !round {
                 self.unloaded_bytes = self.unloaded_bytes.saturating_sub(chunk.chunk.heap_bytes());
             }
-            if self
-                .encoding
-                .get(&chunk.pos)
-                .is_some_and(|(encoding, _)| Arc::ptr_eq(encoding, &chunk))
-            {
-                self.encoding.remove(&chunk.pos);
+            if let Some((_, _, jobs)) = self.encoding.get_mut(&chunk.pos) {
+                *jobs = jobs.saturating_sub(1);
+                if *jobs == 0 {
+                    self.encoding.remove(&chunk.pos);
+                }
             }
             dead.chunk(chunk);
         }
@@ -303,13 +418,29 @@ impl SavePipeline {
     pub(super) fn keep_unloaded(&mut self, snapshot: Snapshot) {
         self.encoding
             .entry(snapshot.chunk.pos)
-            .or_insert_with(|| (Arc::clone(&snapshot.chunk), Arc::default()));
+            .or_insert_with(|| (Arc::clone(&snapshot.chunk), Arc::default(), 0));
         self.unsaved_unloaded.push(snapshot);
     }
 
     /// Encodes snapshots on the pool in jobs of about 1 ms; each job submits its records.
     /// `round`: captured by a save round, else the last version of unloaded chunks.
     pub(super) fn submit(&mut self, chunks: &[Snapshot], round: bool) {
+        self.encode(chunks, round, false, true);
+    }
+
+    /// [`SavePipeline::submit`] of unloaded chunks; `first`: their encode jobs run before
+    /// generation at once, not only above [`SaveSettings::max_unsaved_unloaded`].
+    pub(super) fn submit_unloaded(&mut self, chunks: &[Snapshot], first: bool) {
+        self.encode(chunks, false, first, true);
+    }
+
+    /// [`SavePipeline::submit`] of a joint save point's last changes: before generation, in
+    /// jobs of a fixed number of chunks (sizing them would read every chunk on the tick).
+    pub(super) fn submit_group(&mut self, chunks: &[Snapshot]) {
+        self.encode(chunks, true, true, false);
+    }
+
+    fn encode(&mut self, chunks: &[Snapshot], round: bool, first: bool, sized: bool) {
         if chunks.is_empty() {
             return;
         }
@@ -319,32 +450,35 @@ impl SavePipeline {
             saved.extend(chunks.iter().filter(|s| s.blocks).map(|s| s.chunk.pos));
         }
         for snapshot in chunks {
-            let shared = self
+            let (newest, shared, jobs) = self
                 .encoding
-                .get(&snapshot.chunk.pos)
-                .map_or_else(Arc::default, |(_, s)| Arc::clone(s));
-            self.encoding.insert(
-                snapshot.chunk.pos,
-                (Arc::clone(&snapshot.chunk), Arc::clone(&shared)),
-            );
-            submitted.push(shared);
+                .entry(snapshot.chunk.pos)
+                .or_insert_with(|| (Arc::clone(&snapshot.chunk), Arc::default(), 0));
+            *newest = Arc::clone(&snapshot.chunk);
+            *jobs += 1;
+            submitted.push(Arc::clone(shared));
             if !round {
                 self.unloaded_bytes += snapshot.chunk.chunk.heap_bytes();
             }
         }
         // Saving is due anyway; above the limit it goes first, so memory stays bounded.
-        let urgent = !round && self.unloaded_bytes > self.settings.max_unsaved_unloaded;
+        let urgent = first || (!round && self.unloaded_bytes > self.settings.max_unsaved_unloaded);
         let per_job = self.slots.codec.chunks_per_job().max(1);
         let priority = if urgent {
             job_priority(0, 0, 0)
         } else {
             job_priority(MAX_LEVEL + 1 + NOT_URGENT, MAX_LEVEL + 1, 0)
         };
+        self.release_held();
         let mut start = 0;
         while start < chunks.len() {
             let mut end = start;
             let mut bytes = 0;
             while end < chunks.len() && end - start < per_job {
+                if !sized {
+                    end += 1;
+                    continue;
+                }
                 let chunk = &chunks[end].chunk;
                 let size = chunk.chunk.heap_bytes()
                     + chunk.extra.as_ref().map_or(0, |b| b.len())
@@ -375,12 +509,15 @@ impl SavePipeline {
                 tx: self.done_tx.clone(),
                 inbox: self.inbox_tx.clone(),
                 token: Token(self.tokens.fetch_add(1, Ordering::Relaxed) + 1),
+                fence: Arc::clone(&self.fence),
             };
             self.encode_jobs += 1;
             self.round_jobs += usize::from(round);
-            self.slots
-                .executor
-                .spawn(priority, Box::new(move || job.run()));
+            if self.fence.holding() {
+                self.held.push((priority, job));
+            } else {
+                self.start(priority, job);
+            }
         }
     }
 }
@@ -397,6 +534,7 @@ struct EncodeJob {
     tx: DoneSender,
     inbox: CompletionTarget,
     token: Token,
+    fence: Arc<SaveFence>,
 }
 
 impl EncodeJob {
@@ -412,6 +550,7 @@ impl EncodeJob {
             tx,
             inbox,
             token,
+            fence,
         } = self;
         let seq = token.0;
         let newer = |written: &AtomicU64| written.load(Ordering::Relaxed) > seq;
@@ -427,7 +566,7 @@ impl EncodeJob {
                 poi: false,
             };
             if snapshot.blocks && !newer(&written.blocks) {
-                match codec.encode(chunk) {
+                match codec.encode(&packed(chunk)) {
                     Ok((meta, bytes)) => ops.push((
                         &written.blocks,
                         StoreOp::Put {
@@ -495,6 +634,9 @@ impl EncodeJob {
                 store.submit(token, ops, Priority::Background, inbox);
             }
         }
+        if !errors.is_empty() {
+            fence.failed.store(true, Ordering::Release);
+        }
         tx.send(Done::Encoded {
             round,
             chunks: batch,
@@ -502,4 +644,15 @@ impl EncodeJob {
             failed,
         });
     }
+}
+
+/// Storage sees packed blocks only: a dense chunk captured from a live one is packed here, on
+/// the pool, into a copy (the live chunk stays as it is).
+pub(super) fn packed(chunk: &Arc<ProtoChunk>) -> std::borrow::Cow<'_, Arc<ProtoChunk>> {
+    if !chunk.chunk.is_dense() {
+        return std::borrow::Cow::Borrowed(chunk);
+    }
+    let mut copy = ProtoChunk::clone(chunk);
+    copy.chunk.pack_blocks();
+    std::borrow::Cow::Owned(Arc::new(copy))
 }

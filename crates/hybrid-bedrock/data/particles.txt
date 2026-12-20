@@ -39,6 +39,7 @@ minecraft:firefly minecraft:firefly_particle
 minecraft:firework minecraft:sparkler_emitter
 minecraft:fishing minecraft:water_wake_particle
 minecraft:flame minecraft:basic_flame_particle
+minecraft:freezing minecraft:freezing_ambient
 minecraft:glow minecraft:glow_particle
 minecraft:glow_squid_ink minecraft:squid_ink_bubble
 minecraft:gust minecraft:wind_charged_emitter

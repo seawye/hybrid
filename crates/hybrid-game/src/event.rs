@@ -259,7 +259,9 @@ pub fn parse_items(snbt: &str) -> Option<Vec<crate::item::ItemStack>> {
             list.0
                 .iter()
                 .filter_map(|t| match t {
-                    hybrid_nbt::Tag::Compound(c) => Some(hybrid_item::item_nbt::stack_from_nbt(c)),
+                    hybrid_nbt::Tag::Compound(c) => {
+                        Some(hybrid_item::item_nbt::stack_from_nbt(c))
+                    }
                     _ => None,
                 })
                 .filter(|s| !s.is_empty())

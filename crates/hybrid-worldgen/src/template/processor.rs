@@ -4,15 +4,16 @@
 use hybrid_base::{Direction, jcast};
 use hybrid_data::block::property::{FACING, HALF};
 use hybrid_data::block::values::Half;
+use hybrid_data::names;
 use std::sync::Arc;
 
+use rustc_hash::FxHashMap;
+use serde_json::Value;
 use hybrid_base::BlockPos;
 use hybrid_base::random::{LegacyRandom, PositionalRandomFactory, RandomSource};
 use hybrid_chunk::HeightmapKind;
 use hybrid_data::block::{BlockId, BlockState, ids};
 use hybrid_datapack::LoadedPacks;
-use rustc_hash::FxHashMap;
-use serde_json::Value;
 
 use super::rule::ProcessorRule;
 use super::settings::{StructurePlaceSettings, TemplateRandom};
@@ -93,14 +94,14 @@ impl StructureProcessor {
     pub fn parse(packs: &LoadedPacks, json: &Value) -> Result<Self, Error> {
         let kind = qualified_str(json, "processor_type")?;
         Ok(match kind.as_str() {
-            "minecraft:blackstone_replace" => Self::BlackstoneReplace,
-            "minecraft:block_age" => Self::BlockAge {
+            names::worldgen::structure_processor::BLACKSTONE_REPLACE => Self::BlackstoneReplace,
+            names::worldgen::structure_processor::BLOCK_AGE => Self::BlockAge {
                 mossiness: crate::feature::float_field(json, "mossiness")?,
-                stairs: BlockSet::from_tag(packs, "minecraft:stairs"),
-                slabs: BlockSet::from_tag(packs, "minecraft:slabs"),
-                walls: BlockSet::from_tag(packs, "minecraft:walls"),
+                stairs: BlockSet::from_tag(packs, hybrid_data::tags::block::STAIRS.name()),
+                slabs: BlockSet::from_tag(packs, hybrid_data::tags::block::SLABS.name()),
+                walls: BlockSet::from_tag(packs, hybrid_data::tags::block::WALLS.name()),
             },
-            "minecraft:block_ignore" => Self::BlockIgnore(
+            names::worldgen::structure_processor::BLOCK_IGNORE => Self::BlockIgnore(
                 field(json, "blocks")?
                     .as_array()
                     .ok_or_else(|| Error::new("block_ignore blocks is not a list"))?
@@ -108,7 +109,7 @@ impl StructureProcessor {
                     .map(|s| parse_block_state(s).map(BlockState::block))
                     .collect::<Result<_, _>>()?,
             ),
-            "minecraft:block_rot" => {
+            names::worldgen::structure_processor::BLOCK_ROT => {
                 let integrity = crate::feature::float_field(json, "integrity")?;
                 if !(0.0..=1.0).contains(&integrity) {
                     return Err(Error::new(format!("integrity {integrity} outside [0, 1]")));
@@ -121,24 +122,24 @@ impl StructureProcessor {
                     integrity,
                 }
             }
-            "minecraft:capped" => Self::Capped {
+            names::worldgen::structure_processor::CAPPED => Self::Capped {
                 delegate: Box::new(Self::parse(packs, field(json, "delegate")?)?),
                 limit: IntProvider::from_json_in_range(field(json, "limit")?, 1, i32::MAX)?,
             },
-            "minecraft:gravity" => Self::Gravity {
+            names::worldgen::structure_processor::GRAVITY => Self::Gravity {
                 heightmap: match json.get("heightmap").and_then(Value::as_str) {
                     Some(name) => heightmap_by_name(name)?,
                     None => HeightmapKind::WorldSurfaceWg,
                 },
                 offset: crate::feature::int_or(json, "offset", 0),
             },
-            "minecraft:jigsaw_replacement" => Self::JigsawReplacement,
-            "minecraft:lava_submerged_block" => Self::LavaSubmergedBlock,
-            "minecraft:nop" => Self::Nop,
-            "minecraft:protected_blocks" => {
+            names::worldgen::structure_processor::JIGSAW_REPLACEMENT => Self::JigsawReplacement,
+            names::worldgen::structure_processor::LAVA_SUBMERGED_BLOCK => Self::LavaSubmergedBlock,
+            names::worldgen::structure_processor::NOP => Self::Nop,
+            names::worldgen::structure_processor::PROTECTED_BLOCKS => {
                 Self::ProtectedBlocks(parse_block_set(packs, field(json, "value")?)?)
             }
-            "minecraft:rule" => Self::Rule(
+            names::worldgen::structure_processor::RULE => Self::Rule(
                 field(json, "rules")?
                     .as_array()
                     .ok_or_else(|| Error::new("rule processor rules is not a list"))?
@@ -240,7 +241,7 @@ impl StructureProcessor {
                 };
                 let final_state = match nbt.get("final_state") {
                     Some(hybrid_nbt::Tag::String(s)) => s.as_str(),
-                    _ => "minecraft:air",
+                    _ => names::block::AIR,
                 };
                 let state = parse_state_string(final_state)?;
                 (state.block() != ids::STRUCTURE_VOID).then_some(StructureBlockInfo {
@@ -502,7 +503,7 @@ impl ProcessorLists {
             return Ok(Arc::clone(list));
         }
         let entry = packs
-            .registry("minecraft:worldgen/processor_list")
+            .registry(names::registry::WORLDGEN_PROCESSOR_LIST)
             .and_then(|r| r.get(&name))
             .ok_or_else(|| Error::new(format!("unknown processor list {name}")))?;
         let definition: Value = serde_json::from_str(entry.json.get())

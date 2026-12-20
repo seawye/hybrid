@@ -10,8 +10,8 @@ use super::CommandDispatcher;
 /// The permission level of blocked commands and of the control socket's `admin` source.
 pub const BLOCKED_LEVEL: u8 = 5;
 
-/// `hybrid` and `hyb` are trees of their own: an entry for one is meant for both.
-const HYBRID: [&str; 2] = ["hybrid", "hyb"];
+/// `hybrid` and `soul` are trees of their own: an entry for one is meant for both.
+const HYBRID: [&str; 2] = ["hybrid", "soul"];
 
 /// A command's name without its namespace (`minecraft:stop` → `stop`).
 fn base_name(name: &str) -> &str {
@@ -86,7 +86,7 @@ mod tests {
     }
 
     fn entries() -> Vec<String> {
-        ["stop", "save-off", "hybrid backup", "hyb pregen"]
+        ["stop", "save-off", "hybrid backup", "soul pregen"]
             .map(str::to_owned)
             .to_vec()
     }
@@ -113,7 +113,7 @@ mod tests {
             "minecraft:stop",
             "save-off",
             "hybrid backup",
-            "hyb backup",
+            "soul backup",
             "hybrid pregen status",
         ] {
             assert!(d.parse_command(line, &console).is_err(), "{line} runs");
@@ -128,7 +128,7 @@ mod tests {
             "save-on",
             "time set day",
             "hybrid status",
-            "hyb session mark odd",
+            "soul session mark odd",
         ] {
             assert!(d.parse_command(line, &console).is_ok(), "{line} blocked");
         }
@@ -142,12 +142,12 @@ mod tests {
         let entries = entries();
         assert_eq!(blocked_by("/minecraft:stop", &entries), Some("stop"));
         assert_eq!(
-            blocked_by("hyb backup list", &entries),
+            blocked_by("soul backup list", &entries),
             Some("hybrid backup")
         );
         assert_eq!(
             blocked_by("hybrid pregen start", &entries),
-            Some("hyb pregen")
+            Some("soul pregen")
         );
         assert_eq!(blocked_by("hybrid status", &entries), None);
         assert_eq!(blocked_by("stopwatch create a", &entries), None);

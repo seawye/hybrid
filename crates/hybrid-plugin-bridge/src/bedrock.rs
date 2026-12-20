@@ -49,7 +49,9 @@ impl BedrockGlobal for Services {
                 hybrid_bedrock::SendError::Invalid => {
                     Error::invalid("the form is no valid form JSON")
                 }
-                hybrid_bedrock::SendError::Full => Error::new(status::ERROR, "too many open forms"),
+                hybrid_bedrock::SendError::Full => {
+                    Error::new(status::ERROR, "too many open forms")
+                }
             })
     }
 }

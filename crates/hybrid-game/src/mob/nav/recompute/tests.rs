@@ -280,3 +280,46 @@ fn an_explosion_changes_the_paths_like_its_blocks_one_by_one() {
         "a path recomputed"
     );
 }
+
+#[test]
+fn path_fall_distance_keeps_the_player_target_during_packet_handling() {
+    let mut level = crate::level::tests::flat_level();
+    level.spawner_env.difficulty = crate::rules::Difficulty::Easy;
+    let pos = Vec3::new(1.5, f64::from(Y), 1.5);
+    let network_ids = std::sync::Arc::clone(level.network_ids_arc());
+    let player = level.entities.spawn_player(
+        &network_ids,
+        123,
+        pos,
+        hybrid_world::entity::Rotation::default(),
+        crate::state::PlayerData::placeholder(),
+    );
+    let mut husk = MobData::new(Kind::Husk, 1);
+    husk.health = 19.0;
+    husk.target = Some(player);
+    let id = crate::mob::spawn::add_mob(&mut level, husk, pos, 0.0, SpawnReason::Natural);
+    let distance = |level: &mut Level| {
+        crate::level::mob_env::with_mob_env(level, |level, ents, env, cx| {
+            crate::mob::living::max_fall_distance(&Tick {
+                level,
+                ents,
+                env,
+                cx,
+                id,
+            })
+        })
+    };
+    assert_eq!(distance(&mut level), 7);
+    let mut players = level.entities.lend_players();
+    let data = players.get_mut(0).expect("player");
+    level.begin_path_target_loan();
+    level.update_lent_path_target(player, data);
+    assert_eq!(distance(&mut level), 7);
+    data.game_mode = hybrid_config::GameMode::Creative;
+    level.update_lent_path_target(player, data);
+    assert_eq!(distance(&mut level), 3);
+    data.game_mode = hybrid_config::GameMode::Survival;
+    level.entities.restore_players(players);
+    assert_eq!(distance(&mut level), 7);
+    level.end_path_target_loan();
+}

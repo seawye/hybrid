@@ -198,7 +198,17 @@ pub fn env_override(path: &KeyPath) -> Option<(String, String)> {
             info.value.ty == ValueType::Bool || !info.value.choices.is_empty(),
         ),
     };
-    let value = crate::variable(&name)?;
+    let (name, value) = match crate::variable(&name).filter(|v| !v.is_empty()) {
+        Some(value) => (name, value),
+        None => match path.entry {
+            Entry::Rule { info, .. } => {
+                let former = crate::former_env_name(info.key)?;
+                let value = crate::variable(&former)?;
+                (former, value)
+            }
+            Entry::Profile => return None,
+        },
+    };
     // Like `EnvOverrides`: empty is ignored, so is `default` for a fixed set of values.
     (!(value.is_empty() || fixed && value == "default")).then_some((name, value))
 }
@@ -482,6 +492,47 @@ pub(crate) fn drop_in_text(text: &str, parts: &[String]) -> Result<Option<String
         return Ok(None);
     }
     remove(text, parts).map(Some)
+}
+
+/// The file text with the table `old` inside the table at `parent` renamed to `new`; its
+/// comments and place stay. A key set under both names keeps the value under `new`. `None` if
+/// the file does not set `old`.
+pub(crate) fn rename_in_text(
+    text: &str,
+    parent: &[String],
+    old: &str,
+    new: &str,
+) -> Result<Option<String>, String> {
+    let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e| format!("{e}"))?;
+    let mut table: &mut dyn toml_edit::TableLike = doc.as_table_mut();
+    for part in parent {
+        let Some(inner) = table
+            .get_mut(part)
+            .and_then(toml_edit::Item::as_table_like_mut)
+        else {
+            return Ok(None);
+        };
+        table = inner;
+    }
+    let Some(item) = table.remove(old) else {
+        return Ok(None);
+    };
+    if let Some(target) = table.get_mut(new) {
+        let target = target
+            .as_table_like_mut()
+            .ok_or_else(|| format!("{new} is not a table"))?;
+        let source = item
+            .as_table_like()
+            .ok_or_else(|| format!("{old} is not a table"))?;
+        for (key, value) in source.iter() {
+            if !target.contains_key(key) {
+                target.insert(key, value.clone());
+            }
+        }
+    } else {
+        table.insert(new, item);
+    }
+    Ok(Some(doc.to_string()))
 }
 
 /// The span of the value at `path` in the parsed document.

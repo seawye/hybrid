@@ -1,14 +1,14 @@
 # Golden keys, written by `cargo xtask golden regen`. Do not edit.
-minecraft = "26.4"
-jar_sha1 = "61082a6d523bb729ae1e775a0c3c74bdee576c27"
+minecraft = "26.4.1"
+jar_sha1 = "20079a472e74225dc17f924ae69eb7710b372f58"
 harness = 2
 
 [entries]
-block_states = "37a845a821fdacf5a9eadd4972ffc135412a4ce6"
-component_hashes = "ef0555429ddce837dcfd387ec82e2648b3ec148b"
-component_wire = "ee466e2cb08db870fc70424724e4b0d0cf0ec124"
-data_pack = "8ba6cd55ac5d2f0d1f8eecb98bb9ab4a9870a7c0"
-items = "09c843eaabed0958442ef610d845196eccbc08a0"
-packets = "70c215aa9a89ea675a22b4260fda7c7cd9c2d86f"
-predicate_checks = "a12b46cad0d4f187cfecfe430ed336b2b055bdbb"
-registries = "b37a5d6e0f844b77ef6b8d9179853a8e12a6bd88"
+block_states = "a41154ef6bdef914eb23b03814baf1589e6c52c4"
+component_hashes = "c2bb34f01a14a7f4b6f2909d2d09ab0b87dd6526"
+component_wire = "0f8cb529915e478049af66cfc298a910d382bf79"
+data_pack = "7dc732ef980d3a6fb742bf5590b5c2e17441363a"
+items = "6333347e7fbf9b6d536bf3c2f44c018175451efc"
+packets = "2b56ac23a398573253d5ae67db94ed4bb8ecf2dc"
+predicate_checks = "9ef2a5ee10c54cfe43af424adda016dd8ea30d5c"
+registries = "d908e46cf3aab752e501a7e895106ee9184b4728"

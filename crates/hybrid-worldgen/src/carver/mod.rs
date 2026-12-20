@@ -15,8 +15,11 @@ mod mask;
 pub mod providers;
 
 use hybrid_base::jcast;
+use hybrid_data::names;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use rustc_hash::FxHashMap;
+use serde_json::Value;
 use hybrid_base::ChunkPos;
 use hybrid_base::math::floor;
 use hybrid_base::random::{
@@ -24,8 +27,6 @@ use hybrid_base::random::{
 };
 use hybrid_data::registry::qualify;
 use hybrid_datapack::LoadedPacks;
-use rustc_hash::FxHashMap;
-use serde_json::Value;
 
 use crate::Error;
 use crate::random::WorldgenRandom;
@@ -468,7 +469,7 @@ impl CarverRegistry {
     /// Reads `minecraft:worldgen/carver` of `packs`.
     pub fn load(packs: &LoadedPacks) -> Result<Self, Error> {
         let mut registry = Self::default();
-        if let Some(entries) = packs.registry("minecraft:worldgen/carver") {
+        if let Some(entries) = packs.registry(names::registry::WORLDGEN_CARVER) {
             for entry in entries.entries() {
                 let json: Value = serde_json::from_str(entry.json.get())
                     .map_err(|e| Error::new(format!("carver {}: {e}", entry.id)))?;

@@ -15,15 +15,23 @@ use super::{Chunks, Holder, LightChange, finished};
 
 impl LivePort for Chunks {
     fn pregen(&self) -> Option<&super::TicketLevels> {
-        (self.player_tickets == 0 && !self.pregen.is_empty()).then_some(&self.pregen)
+        (self.player_centers.is_empty() && !self.pregen.is_empty()).then_some(&self.pregen)
     }
 
     fn tick(&self) -> u64 {
         self.tick
     }
 
+    fn unload_at(&self) -> u64 {
+        Chunks::unload_at(self)
+    }
+
     fn level(&self, pos: ChunkPos) -> u8 {
         self.levels.level(pos).min(self.generation.level(pos))
+    }
+
+    fn player_centers(&self) -> &[ChunkPos] {
+        &self.player_centers
     }
 
     fn add_generation_ticket(&mut self, pos: ChunkPos) {

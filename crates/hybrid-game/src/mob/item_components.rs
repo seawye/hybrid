@@ -3,6 +3,7 @@
 //! sound variants, collars, colours) and then its `entity_data` (`updateCustomEntityTag`).
 
 use crate::actions::{ArmorStand, DecorationActions, Game};
+use hybrid_data::names;
 
 use hybrid_nbt::Tag;
 use hybrid_world::entity::EntityId;
@@ -27,7 +28,8 @@ pub fn apply_spawn_item(
 /// the setters of the components, nothing else of the mob changes.
 pub fn apply_components(ents: &mut Entities, id: EntityId, stack: &ItemStack) {
     // `Entity.applyImplicitComponents`: `custom_data` of any entity.
-    if let Some(t) = hybrid_protocol::components_nbt::type_by_name("minecraft:custom_data")
+    if let Some(t) =
+        hybrid_protocol::components_nbt::type_by_name(names::data_component_type::CUSTOM_DATA)
         && let Some(wire) = stack.component(t)
         && let Some(hybrid_nbt::Tag::Compound(data)) =
             hybrid_item::item_nbt::component_to_nbt(t, wire)
@@ -55,41 +57,47 @@ pub fn apply_components(ents: &mut Entities, id: EntityId, stack: &ItemStack) {
 /// The components `applyImplicitComponents` of the kind's class reads, in its order.
 fn components(kind: Kind) -> &'static [&'static str] {
     match kind {
-        Kind::Pig => &["minecraft:pig/variant", "minecraft:pig/sound_variant"],
-        Kind::Cow => &["minecraft:cow/variant", "minecraft:cow/sound_variant"],
+        Kind::Pig => &[
+            names::data_component_type::PIG_VARIANT,
+            names::data_component_type::PIG_SOUND_VARIANT,
+        ],
+        Kind::Cow => &[
+            names::data_component_type::COW_VARIANT,
+            names::data_component_type::COW_SOUND_VARIANT,
+        ],
         Kind::Chicken => &[
-            "minecraft:chicken/variant",
-            "minecraft:chicken/sound_variant",
+            names::data_component_type::CHICKEN_VARIANT,
+            names::data_component_type::CHICKEN_SOUND_VARIANT,
         ],
         Kind::Cat => &[
-            "minecraft:cat/variant",
-            "minecraft:cat/sound_variant",
-            "minecraft:cat/collar",
+            names::data_component_type::CAT_VARIANT,
+            names::data_component_type::CAT_SOUND_VARIANT,
+            names::data_component_type::CAT_COLLAR,
         ],
         Kind::Wolf => &[
-            "minecraft:wolf/variant",
-            "minecraft:wolf/sound_variant",
-            "minecraft:wolf/collar",
+            names::data_component_type::WOLF_VARIANT,
+            names::data_component_type::WOLF_SOUND_VARIANT,
+            names::data_component_type::WOLF_COLLAR,
         ],
-        Kind::Frog => &["minecraft:frog/variant"],
-        Kind::ZombieNautilus => &["minecraft:zombie_nautilus/variant"],
-        Kind::Horse => &["minecraft:horse/variant"],
-        Kind::Llama | Kind::TraderLlama => &["minecraft:llama/variant"],
-        Kind::Axolotl => &["minecraft:axolotl/variant"],
-        Kind::Parrot => &["minecraft:parrot/variant"],
-        Kind::Rabbit => &["minecraft:rabbit/variant"],
-        Kind::Fox => &["minecraft:fox/variant"],
-        Kind::Mooshroom => &["minecraft:mooshroom/variant"],
-        Kind::Salmon => &["minecraft:salmon/size"],
+        Kind::Frog => &[names::data_component_type::FROG_VARIANT],
+        Kind::ZombieNautilus => &[names::data_component_type::ZOMBIE_NAUTILUS_VARIANT],
+        Kind::Horse => &[names::data_component_type::HORSE_VARIANT],
+        Kind::Llama | Kind::TraderLlama => &[names::data_component_type::LLAMA_VARIANT],
+        Kind::Axolotl => &[names::data_component_type::AXOLOTL_VARIANT],
+        Kind::Parrot => &[names::data_component_type::PARROT_VARIANT],
+        Kind::Rabbit => &[names::data_component_type::RABBIT_VARIANT],
+        Kind::Fox => &[names::data_component_type::FOX_VARIANT],
+        Kind::Mooshroom => &[names::data_component_type::MOOSHROOM_VARIANT],
+        Kind::Salmon => &[names::data_component_type::SALMON_SIZE],
         Kind::TropicalFish => &[
-            "minecraft:tropical_fish/pattern",
-            "minecraft:tropical_fish/base_color",
-            "minecraft:tropical_fish/pattern_color",
+            names::data_component_type::TROPICAL_FISH_PATTERN,
+            names::data_component_type::TROPICAL_FISH_BASE_COLOR,
+            names::data_component_type::TROPICAL_FISH_PATTERN_COLOR,
         ],
-        Kind::Villager | Kind::ZombieVillager => &["minecraft:villager/variant"],
-        Kind::Sheep => &["minecraft:sheep/color"],
-        Kind::Shulker => &["minecraft:shulker/color"],
-        Kind::SulfurCube => &["minecraft:sulfur_cube_content"],
+        Kind::Villager | Kind::ZombieVillager => &[names::data_component_type::VILLAGER_VARIANT],
+        Kind::Sheep => &[names::data_component_type::SHEEP_COLOR],
+        Kind::Shulker => &[names::data_component_type::SHULKER_COLOR],
+        Kind::SulfurCube => &[names::data_component_type::SULFUR_CUBE_CONTENT],
         _ => &[],
     }
 }
@@ -248,7 +256,9 @@ pub fn entity_component(ents: &Entities, id: EntityId, cid: u16) -> Option<Box<[
             .or_else(|| ents.minecart(id).and_then(|m| m.custom_name.as_deref()))
             .map(Box::from);
     }
-    if hybrid_protocol::components_nbt::type_by_name("minecraft:custom_data") == Some(cid) {
+    if hybrid_protocol::components_nbt::type_by_name(names::data_component_type::CUSTOM_DATA)
+        == Some(cid)
+    {
         let data = ents.custom_data(id)?;
         return hybrid_item::item_nbt::component_from_nbt(cid, &Tag::Compound(data.clone()));
     }

@@ -3,6 +3,7 @@
 //!
 //! [`TrackerOutput::fan_out`]: hybrid_world::tracking::TrackerOutput::fan_out
 
+use hybrid_data::names;
 use std::sync::Arc;
 
 use hybrid_base::Vec3;
@@ -200,6 +201,7 @@ pub(crate) fn entity_data(
         .decor(entity.id())
         .map(|d| d.silent)
         .or_else(|| entities.mob(entity.id()).map(|m| m.silent))
+        .or_else(|| entities.player(entity.id()).map(|p| p.survival.silent))
         .unwrap_or(false);
     if all || silent {
         item(&mut out, 4, serializer::BOOLEAN, |o| {
@@ -501,12 +503,12 @@ fn cloud_data(out: &mut Vec<u8>, cloud: &crate::effect::cloud::CloudData, all: b
     let color = cloud.particle_color();
     if cloud.dragon_breath {
         item(out, 10, serializer::PARTICLE, |o| {
-            write_varint(o, particle_id("minecraft:dragon_breath"));
+            write_varint(o, particle_id(names::particle_type::DRAGON_BREATH));
             o.extend_from_slice(&1.0_f32.to_be_bytes());
         });
     } else if all || color != -1 {
         item(out, 10, serializer::PARTICLE, |o| {
-            write_varint(o, particle_id("minecraft:entity_effect"));
+            write_varint(o, particle_id(names::particle_type::ENTITY_EFFECT));
             o.extend_from_slice(&color.to_be_bytes());
         });
     }
@@ -535,7 +537,10 @@ fn tnt_data(out: &mut Vec<u8>, tnt: &crate::state::entities::PrimedTntData, all:
 
 /// Every synched data item of an entity, as a `set_entity_data` of all values sends them
 /// (ending with the `0xFF` terminator); `None` for an unknown entity.
-pub fn all_entity_data(entities: &Entities, id: hybrid_world::entity::EntityId) -> Option<Vec<u8>> {
+pub fn all_entity_data(
+    entities: &Entities,
+    id: hybrid_world::entity::EntityId,
+) -> Option<Vec<u8>> {
     entity_data(&entities.store.get(id)?, entities, true)
 }
 
@@ -543,12 +548,12 @@ pub fn all_entity_data(entities: &Entities, id: hybrid_world::entity::EntityId) 
 fn arrow_count(out: &mut Vec<u8>, stuck: crate::mob::projectile::StuckArrows, all: bool) {
     if all || stuck.count != 0 {
         item(out, 12, serializer::INT, |o| {
-            write_varint(o, i32::from(stuck.count));
+            write_varint(o, stuck.count);
         });
     }
     if all || stuck.stingers != 0 {
         item(out, 13, serializer::INT, |o| {
-            write_varint(o, i32::from(stuck.stingers));
+            write_varint(o, stuck.stingers);
         });
     }
 }
@@ -684,7 +689,7 @@ fn mob_data(
             match mob.kind {
                 Kind::Sheep => {
                     let color = crate::mob::fam::classic::sheep(mob).color;
-                    let wool = (color & 0x0F) | if mob.sheared { 0x10 } else { 0 };
+                    let wool = (color & 0x0F) | if *mob.sheared { 0x10 } else { 0 };
                     if all || wool != 0 {
                         item(out, data_id::KIND_18, serializer::BYTE, |o| o.push(wool));
                     }
@@ -1141,7 +1146,10 @@ pub(crate) mod layout_tests {
             // An item entity without an item is discarded at once.
             if name == "minecraft:item" {
                 let mut stack = hybrid_nbt::Compound::new();
-                stack.insert("id", hybrid_nbt::Tag::String("minecraft:stone".to_owned()));
+                stack.insert(
+                    "id",
+                    hybrid_nbt::Tag::String("minecraft:stone".to_owned()),
+                );
                 stack.insert("count", hybrid_nbt::Tag::Int(1));
                 nbt.insert("Item", hybrid_nbt::Tag::Compound(stack));
             }

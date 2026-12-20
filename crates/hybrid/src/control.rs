@@ -34,8 +34,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::Duration;
 
-use hybrid_server::ServerHandle;
 use serde_json::{Value, json};
+use hybrid_server::ServerHandle;
 
 /// The listening socket's descriptor, handed over across `exec` (sleep and wake).
 pub const LISTENER_FD: &str = "HYBRID_CONTROL_FD";
@@ -539,7 +539,9 @@ pub enum AsleepWake {
 
 impl Asleep {
     /// The inherited control socket of a sleeping process.
-    pub fn adopt(inheritance: &hybrid_platform::process::inherit::Inheritance) -> Option<Asleep> {
+    pub fn adopt(
+        inheritance: &hybrid_platform::process::inherit::Inheritance,
+    ) -> Option<Asleep> {
         let fd = inheritance.take_var(LISTENER_FD)?.parse().ok()?;
         let listener = UnixListener::from(inheritance.take_fd(fd)?);
         listener.set_nonblocking(true).ok()?;

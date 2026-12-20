@@ -260,13 +260,23 @@ impl Server {
 
     /// Sets what the players of each world are told of its generator (`isFlat` of the world
     /// data, the level's `getSeaLevel`) for worlds whose chunks come from generators the
-    /// world settings do not describe.
+    /// world settings do not describe; the mobs' spawn rules read the same sea level.
     pub fn set_generator_info(&mut self, flat: bool, sea_level: impl Fn(&str) -> i32) {
         if let Worlds::Sequential(worlds) = &mut self.worlds {
             for world in worlds.iter_mut().flatten() {
                 let level = &mut world.players.level;
                 level.is_flat = flat;
-                level.sea_level = sea_level(level.dimension.as_str());
+                let sea = sea_level(level.dimension.as_str());
+                level.sea_level = sea;
+                let game = world.level_mut();
+                if let Some(c) = game.climate().filter(|c| c.sea_level != sea) {
+                    let climate = hybrid_game::block::Climate {
+                        biomes: std::sync::Arc::clone(&c.biomes),
+                        manager: c.manager,
+                        sea_level: sea,
+                    };
+                    game.set_climate(std::sync::Arc::new(climate));
+                }
             }
         }
     }

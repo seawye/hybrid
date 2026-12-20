@@ -20,7 +20,9 @@ use hybrid_game::survival::Rule;
 fn missing(name: &str) -> CommandError {
     CommandError::new(
         "command.exception",
-        vec![hybrid_command::Arg::Str(format!("missing argument {name}"))],
+        vec![hybrid_command::Arg::Str(format!(
+            "missing argument {name}"
+        ))],
     )
 }
 
@@ -53,6 +55,15 @@ pub fn profiles(
         .args
         .game_profile("targets")
         .ok_or_else(|| missing("targets"))?;
+    profiles_of(env, source, arg)
+}
+
+/// The profiles of a game profile argument ([`profiles`]).
+pub fn profiles_of(
+    env: &Env<'_>,
+    source: &CommandSource,
+    arg: &GameProfileArg,
+) -> Result<Vec<Profile>, CommandError> {
     match arg {
         GameProfileArg::Selector(selector) => Ok(targets(env, source, selector, true)?
             .into_iter()
@@ -660,10 +671,17 @@ pub fn plugin_args(
             Some(NodeKind::Argument { ty, .. }) => Some(ty),
             _ => None,
         };
-        let raw = |kind: u32| {
-            let text = input.get(a.range.start..a.range.end).unwrap_or_default();
-            ArgValue::Raw(kind, text.to_owned())
-        };
+        let typed_text = input.get(a.range.start..a.range.end).unwrap_or_default();
+        let raw = |kind: u32| ArgValue::Raw(kind, typed_text.to_owned());
+        if let Some(ty) = ty
+            && let Some(typed) = typed_arg(env, source, &a.value, ty, typed_text)?
+        {
+            out.push(Arg {
+                name: a.name.clone(),
+                value: ArgValue::Typed(Box::new(typed)),
+            });
+            continue;
+        }
         let value = match (&a.value, ty) {
             (V::Bool(b), _) => ArgValue::Bool(*b),
             (V::Int(v), _) => ArgValue::Integer(i64::from(*v)),
@@ -729,6 +747,148 @@ pub fn plugin_args(
         });
     }
     Ok(out)
+}
+
+/// The value of an argument type plugins declare since commands 1.8 (`typed`: the input as
+/// typed); `None` for the older ones and for selectors without an `env` (suggestions).
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "Vanilla's `Vec2Argument` holds floats"
+)]
+fn typed_arg(
+    env: Option<&Env<'_>>,
+    source: &CommandSource,
+    value: &hybrid_command::ArgValue,
+    ty: &hybrid_command::ArgumentType,
+    typed: &str,
+) -> Result<Option<hybrid_plugin_host::TypedArg>, CommandError> {
+    use hybrid_abi::commands::arg;
+    use hybrid_command::{ArgValue as V, ArgumentType as T, GameValue as G};
+    use hybrid_plugin_host::TypedArg;
+    let with = |kind: u32, integer: i64| TypedArg {
+        kind,
+        integer,
+        text: typed.to_owned(),
+        ..TypedArg::default()
+    };
+    let range = |kind: u32, min: Option<f64>, max: Option<f64>| TypedArg {
+        vec: [
+            min.unwrap_or(f64::NEG_INFINITY),
+            max.unwrap_or(f64::INFINITY),
+            0.0,
+        ],
+        ..with(kind, 0)
+    };
+    Ok(Some(match (ty, value) {
+        (T::Dimension, V::Identifier(id)) => {
+            let world = source.global().world.dimensions.world(id).ok_or_else(|| {
+                CommandError::new(
+                    "argument.dimension.invalid",
+                    vec![hybrid_command::Arg::from(id.as_str())],
+                )
+            })?;
+            TypedArg {
+                world: Some(u32::from(world.0)),
+                text: id.clone(),
+                ..with(arg::WORLD, 0)
+            }
+        }
+        (T::Vec3 { center: false }, V::Coordinates(c)) => {
+            let pos = exec::resolve_position(source, c);
+            TypedArg {
+                vec: [pos.x, pos.y, pos.z],
+                ..with(arg::FINE_POSITION, 0)
+            }
+        }
+        (T::Vec2 { .. }, V::Coordinates(c)) => {
+            let pos = exec::resolve_position(source, c);
+            TypedArg {
+                vec: [f64::from(pos.x as f32), 0.0, f64::from(pos.z as f32)],
+                ..with(arg::COLUMN_FINE_POSITION, 0)
+            }
+        }
+        (T::ColumnPos, V::Coordinates(c)) => {
+            let pos = exec::resolve_position(source, c);
+            let floor = hybrid_base::math::floor;
+            TypedArg {
+                pos: [floor(pos.x), 0, floor(pos.z)],
+                ..with(arg::COLUMN_BLOCK_POS, 0)
+            }
+        }
+        (T::Resource { .. }, V::Identifier(id)) => TypedArg {
+            text: id.clone(),
+            ..with(arg::RESOURCE, 0)
+        },
+        (T::ResourceKey { .. }, V::Identifier(id)) => TypedArg {
+            text: id.clone(),
+            ..with(arg::RESOURCE_KEY, 0)
+        },
+        (_, V::Game(G::TeamColor(c))) => with(arg::NAMED_COLOR, i64::from(*c)),
+        (_, V::Game(G::HexColor(rgb))) => with(arg::HEX_COLOR, i64::from(*rgb & 0x00ff_ffff)),
+        (T::ItemPredicate, _) => with(arg::ITEM_PREDICATE, 0),
+        (T::BlockPredicate, _) => with(arg::BLOCK_PREDICATE, 0),
+        (_, V::IntRange(b)) => range(
+            arg::INTEGER_RANGE,
+            b.min.map(f64::from),
+            b.max.map(f64::from),
+        ),
+        (_, V::FloatRange(b)) => range(arg::DOUBLE_RANGE, b.min, b.max),
+        (_, V::Message(m)) => {
+            let Some(env) = env else { return Ok(None) };
+            TypedArg {
+                text: resolve_message(env, source, m)?.to_json_string(),
+                ..with(arg::SIGNED_MESSAGE, 0)
+            }
+        }
+        (_, V::Game(G::DisplaySlot(slot))) => {
+            with(arg::SCOREBOARD_DISPLAY_SLOT, i64::from(slot.id()))
+        }
+        (T::ObjectiveCriteria, _) => with(arg::OBJECTIVE_CRITERIA, 0),
+        (_, V::Game(G::Angle(a))) => {
+            // `AngleArgument.SingleAngle.getAngle`.
+            let angle = if a.relative {
+                a.angle + source.rot.0
+            } else {
+                a.angle
+            };
+            TypedArg {
+                number: f64::from(hybrid_base::math::wrap_degrees_f(angle)),
+                ..with(arg::ANGLE, 0)
+            }
+        }
+        (_, V::Game(G::Swizzle(axes))) => with(
+            arg::AXES,
+            i64::from(axes.x) | i64::from(axes.y) << 1 | i64::from(axes.z) << 2,
+        ),
+        (_, V::GameProfile(profile)) => {
+            let Some(env) = env else { return Ok(None) };
+            TypedArg {
+                entities: profiles_of(env, source, profile)?
+                    .into_iter()
+                    .map(|p| p.uuid)
+                    .collect(),
+                ..with(arg::PLAYER_PROFILES, 0)
+            }
+        }
+        (T::TemplateMirror, _) => with(arg::TEMPLATE_MIRROR, enum_index(&MIRRORS, typed)),
+        (T::TemplateRotation, _) => with(arg::TEMPLATE_ROTATION, enum_index(&ROTATIONS, typed)),
+        (T::Heightmap, _) => with(arg::HEIGHTMAP, 0),
+        (_, V::Anchor(anchor)) => with(arg::ENTITY_ANCHOR, i64::from(*anchor == Anchor::Eyes)),
+        (T::Style, _) => with(arg::STYLE, 0),
+        _ => return Ok(None),
+    }))
+}
+
+/// The names of `TemplateMirror` and `TemplateRotation` in the plugins' numbering.
+const MIRRORS: [&str; 3] = ["none", "left_right", "front_back"];
+const ROTATIONS: [&str; 4] = ["none", "clockwise_90", "180", "counterclockwise_90"];
+
+fn enum_index(names: &[&str], name: &str) -> i64 {
+    names
+        .iter()
+        .position(|n| *n == name)
+        .and_then(|i| i64::try_from(i).ok())
+        .unwrap_or(0)
 }
 
 /// Runs a plugin's command with a read-only view of the world the execution owns (writes go

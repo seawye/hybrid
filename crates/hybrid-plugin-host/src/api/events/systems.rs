@@ -108,22 +108,6 @@ pub(crate) fn fire(
         | s::SERVER_RESTART_CANCEL
         | s::SERVER_BACKUP_START
         | s::SERVER_BACKUP_FINISH => server(e, kind, c, conv, h),
-        s::PLAYER_PRE_LOGIN => {
-            record!(
-                h,
-                c,
-                kind,
-                ev::LoginEvent {
-                    player: u(e.player),
-                    name: hybrid_abi::Str::new(e.key),
-                    address: hybrid_abi::Str::new(e.text),
-                    reason: hybrid_abi::events::login_reason::ALLOWED,
-                    message: hybrid_abi::Str::new(""),
-                    message_out: text.out(),
-                    hostname: hybrid_abi::Str::new(e.state)
-                }
-            );
-        }
         _ => return block(e, kind, text, c, conv, h) || block_more(e, kind, c, conv, h),
     }
     true

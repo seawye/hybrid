@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 use rustc_hash::FxHashMap;
 
 use crate::items::Items;
+use crate::version::Version;
 
 static BIOMES: &str = include_str!("../data/biomes.txt");
 static SOUNDS: &str = include_str!("../data/sounds.txt");
@@ -311,19 +312,7 @@ const CLOSEST_SOUNDS: &[(&str, &str)] = &[
         "minecraft:entity.boat.paddle_water",
         "minecraft:entity.generic.swim",
     ),
-    (
-        "minecraft:entity.chicken_picky.step",
-        "minecraft:entity.chicken.step",
-    ),
     ("minecraft:entity.cod.ambient", "minecraft:entity.fish.swim"),
-    (
-        "minecraft:entity.salmon.ambient",
-        "minecraft:entity.fish.swim",
-    ),
-    (
-        "minecraft:entity.tropical_fish.ambient",
-        "minecraft:entity.fish.swim",
-    ),
     (
         "minecraft:entity.drowned.converted_to_zombie",
         "minecraft:entity.zombie.converted_to_drowned",
@@ -353,10 +342,6 @@ const CLOSEST_SOUNDS: &[(&str, &str)] = &[
         "minecraft:entity.stray.step",
     ),
     (
-        "minecraft:entity.frostbite.throw",
-        "minecraft:entity.snowball.throw",
-    ),
-    (
         "minecraft:entity.parrot.imitate.frostbite",
         "minecraft:entity.parrot.imitate.stray",
     ),
@@ -367,6 +352,14 @@ const CLOSEST_SOUNDS: &[(&str, &str)] = &[
     (
         "minecraft:entity.ice_ball.throw",
         "minecraft:entity.snowball.throw",
+    ),
+    (
+        "minecraft:entity.salmon.ambient",
+        "minecraft:entity.fish.swim",
+    ),
+    (
+        "minecraft:entity.tropical_fish.ambient",
+        "minecraft:entity.fish.swim",
     ),
     (
         "minecraft:entity.illusioner.mirror_move",
@@ -474,15 +467,38 @@ const CLOSEST_PARTICLES: &[(&str, &str)] = &[
     ("minecraft:noxious_gas_cloud", "minecraft:noxious_gas"),
 ];
 
-/// A generated `<java> <bedrock>` table with the closest counterparts of `closest` added for
-/// Java names it lacks.
+/// Bedrock sounds and particle effects (name prefixes) that came with 1.26.70: older releases
+/// play nothing for them and get the closest older one ([`CLOSEST_SOUNDS`], [`SOUND_LIKE_BLOCK`],
+/// [`CLOSEST_PARTICLES`]) instead.
+const SINCE_26_70: &[&str] = &[
+    "block.ice.",
+    "block.packed_ice.",
+    "block.blue_ice.",
+    "block.frosted_ice.",
+    "block.brittle_ice.",
+    "block.ice_crystal.",
+    "block.icicle.",
+    "block.chiseled_hybrid.",
+    "entity.ice_ball.",
+    "mob.frostbite.",
+    "mob.drowned.converted_to_zombie",
+    "mob.zombie.converted_to_frostbite",
+    "mob.imitate.frostbite",
+    "record.flurry",
+    "minecraft:freezing_ambient",
+];
+
+/// A generated `<java> <bedrock>` table (without the Bedrock names `older` releases lack) with
+/// the closest counterparts of `closest` added for Java names it lacks.
 fn table_with_closest(
     table: &'static str,
+    older: bool,
     closest: impl Iterator<Item = (String, String)>,
 ) -> FxHashMap<Box<str>, &'static str> {
     let mut map: FxHashMap<Box<str>, &'static str> = table
         .lines()
         .filter_map(|l| l.split_once(' '))
+        .filter(|(_, bedrock)| !older || !SINCE_26_70.iter().any(|p| bedrock.starts_with(p)))
         .map(|(java, bedrock)| (java.into(), bedrock))
         .collect();
     for (java, like) in closest {
@@ -494,40 +510,47 @@ fn table_with_closest(
 }
 
 /// Bedrock sound name of a Java sound event (the closest one where Bedrock lacks it).
-pub fn sound_name(java: &str) -> Option<&'static str> {
-    static MAP: OnceLock<FxHashMap<Box<str>, &'static str>> = OnceLock::new();
-    MAP.get_or_init(|| {
-        let blocks = SOUND_LIKE_BLOCK.iter().flat_map(|(block, like)| {
-            BLOCK_SOUND_ACTIONS.iter().map(move |(action, as_action)| {
-                (
-                    format!("minecraft:block.{block}.{action}"),
-                    format!("minecraft:block.{like}.{as_action}"),
-                )
-            })
-        });
-        let named = CLOSEST_SOUNDS
-            .iter()
-            .map(|(java, like)| ((*java).to_owned(), (*like).to_owned()));
-        table_with_closest(SOUNDS, blocks.chain(named))
-    })
-    .get(java)
-    .copied()
+pub fn sound_name(java: &str, v: &Version) -> Option<&'static str> {
+    static NEWEST: OnceLock<FxHashMap<Box<str>, &'static str>> = OnceLock::new();
+    static OLDER: OnceLock<FxHashMap<Box<str>, &'static str>> = OnceLock::new();
+    let older = v.before_26_70();
+    if older { &OLDER } else { &NEWEST }
+        .get_or_init(|| {
+            let blocks = SOUND_LIKE_BLOCK.iter().flat_map(|(block, like)| {
+                BLOCK_SOUND_ACTIONS.iter().map(move |(action, as_action)| {
+                    (
+                        format!("minecraft:block.{block}.{action}"),
+                        format!("minecraft:block.{like}.{as_action}"),
+                    )
+                })
+            });
+            let named = CLOSEST_SOUNDS
+                .iter()
+                .map(|(java, like)| ((*java).to_owned(), (*like).to_owned()));
+            table_with_closest(SOUNDS, older, blocks.chain(named))
+        })
+        .get(java)
+        .copied()
 }
 
 /// The Bedrock particle effect of a Java particle type, if Bedrock has a vanilla one (or a
 /// close one).
-pub fn particle_name(java: &str) -> Option<&'static str> {
-    static MAP: OnceLock<FxHashMap<Box<str>, &'static str>> = OnceLock::new();
-    MAP.get_or_init(|| {
-        table_with_closest(
-            PARTICLES,
-            CLOSEST_PARTICLES
-                .iter()
-                .map(|(java, like)| ((*java).to_owned(), (*like).to_owned())),
-        )
-    })
-    .get(java)
-    .copied()
+pub fn particle_name(java: &str, v: &Version) -> Option<&'static str> {
+    static NEWEST: OnceLock<FxHashMap<Box<str>, &'static str>> = OnceLock::new();
+    static OLDER: OnceLock<FxHashMap<Box<str>, &'static str>> = OnceLock::new();
+    let older = v.before_26_70();
+    if older { &OLDER } else { &NEWEST }
+        .get_or_init(|| {
+            table_with_closest(
+                PARTICLES,
+                older,
+                CLOSEST_PARTICLES
+                    .iter()
+                    .map(|(java, like)| ((*java).to_owned(), (*like).to_owned())),
+            )
+        })
+        .get(java)
+        .copied()
 }
 
 #[cfg(test)]
@@ -536,35 +559,59 @@ mod tests {
 
     #[test]
     fn sounds_and_particles_without_counterpart_take_the_closest() {
+        let (old, new) = (Version::oldest(), Version::latest());
+        let sound = |java: &str| sound_name(java, new);
         for (java, like) in CLOSEST_SOUNDS {
             assert!(
-                sound_name(like).is_some(),
+                sound_name(like, old).is_some(),
                 "{java}: {like} has no Bedrock sound"
             );
-            assert_eq!(sound_name(java), sound_name(like), "{java}");
+            assert_eq!(sound_name(java, old), sound_name(like, old), "{java}");
         }
         for (java, like) in CLOSEST_PARTICLES {
             assert!(
-                particle_name(like).is_some(),
+                particle_name(like, old).is_some(),
                 "{java}: {like} has no Bedrock effect"
             );
-            assert_eq!(particle_name(java), particle_name(like), "{java}");
+            assert_eq!(particle_name(java, old), particle_name(like, old), "{java}");
         }
         assert_eq!(
-            sound_name("minecraft:entity.puffer_fish.sting"),
+            sound("minecraft:entity.puffer_fish.sting"),
             Some("mob.bee.sting")
         );
+        // Bedrock has ice sounds of its own since 1.26.70; older releases play glass.
         assert_eq!(
-            sound_name("minecraft:block.packed_ice.break"),
+            sound("minecraft:block.packed_ice.break"),
+            Some("block.packed_ice.break")
+        );
+        assert_eq!(
+            sound_name("minecraft:block.packed_ice.break", old),
             Some("random.glass")
         );
         assert_eq!(
-            sound_name("minecraft:block.icicle.land"),
-            sound_name("minecraft:block.glass.fall")
+            sound("minecraft:block.icicle.land"),
+            Some("block.icicle.land")
         );
-        assert_eq!(sound_name("minecraft:block.ice.ambient"), None);
+        assert_eq!(
+            sound_name("minecraft:block.icicle.land", old),
+            sound_name("minecraft:block.glass.fall", old)
+        );
+        assert_eq!(
+            sound_name("minecraft:entity.frostbite.hurt", old),
+            sound_name("minecraft:entity.stray.hurt", old)
+        );
+        assert_eq!(
+            particle_name("minecraft:freezing", new),
+            Some("minecraft:freezing_ambient")
+        );
+        // Older releases have no Bedrock name of 1.26.70.
+        for (java, _) in SOUNDS.lines().filter_map(|l| l.split_once(' ')) {
+            if let Some(name) = sound_name(java, old) {
+                assert!(!SINCE_26_70.iter().any(|p| name.starts_with(p)), "{java}");
+            }
+        }
         // The generated table wins.
-        assert_eq!(sound_name("minecraft:block.stone.break"), Some("dig.stone"));
+        assert_eq!(sound("minecraft:block.stone.break"), Some("dig.stone"));
     }
 
     /// The tables are generated per Java version (`tools/bedrock-data/generate.py`): after a
@@ -603,7 +650,7 @@ mod tests {
         assert_ne!(b.entry(u32::from(wet.0)) & WATERLOGGED, 0);
         assert_eq!(b.entry(u32::from(dry.0)) & WATERLOGGED, 0);
         assert_eq!(biome_id("minecraft:plains"), 1);
-        assert!(sound_name("minecraft:block.stone.break").is_some());
+        assert!(sound_name("minecraft:block.stone.break", Version::latest()).is_some());
         assert_eq!(
             biome_id("minecraft:the_void"),
             biome_id("minecraft:the_void")
@@ -615,7 +662,9 @@ mod tests {
     #[test]
     fn creative_content_parses() {
         use crate::io::Reader;
-        let shield_java = hybrid_data::registry::ITEM.id("minecraft:shield").unwrap();
+        let shield_java = hybrid_data::registry::ITEM
+            .id("minecraft:shield")
+            .unwrap();
         for p in [&V26_40, &V26_50, &V26_60, &V26_70] {
             let shield = p.items().bedrock(shield_java).0;
             let mut r = Reader::new(p.creative);

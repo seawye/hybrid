@@ -4,6 +4,7 @@
 //! Owner: the server's game data cell; each level holds an `Arc<GameData>` and code gets it as
 //! an argument, never through a thread binding.
 
+use hybrid_data::names;
 use std::collections::HashMap;
 
 use hybrid_item::item::{self, ItemStack, ToolTable};
@@ -187,7 +188,7 @@ impl GameData {
             }
             hybrid_data::registry::HolderSetRef::Id(id) => id,
         };
-        if registry == "minecraft:enchantment" {
+        if registry == names::registry::ENCHANTMENT {
             return self.enchantment_id(&entry).into_iter().collect();
         }
         if let Some(r) = hybrid_data::registry::Registry::by_name(registry) {

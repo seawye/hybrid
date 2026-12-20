@@ -1,4 +1,4 @@
-abi 1.6
+abi 1.8
 type CommandFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,invocation:*constCommandInvocation,result:*muti32,)->Status
 type SuggestFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,request:*constSuggestRequest,sink:*constListSink<Str>,)->Status
 const node::LITERAL: u32 = 0
@@ -27,6 +27,29 @@ const arg::NBT_COMPOUND: u32 = 19
 const arg::GAME_MODE: u32 = 20
 const arg::TIME: u32 = 21
 const arg::UUID: u32 = 22
+const arg::WORLD: u32 = 23
+const arg::FINE_POSITION: u32 = 24
+const arg::RESOURCE: u32 = 25
+const arg::RESOURCE_KEY: u32 = 26
+const arg::NAMED_COLOR: u32 = 27
+const arg::HEX_COLOR: u32 = 28
+const arg::ITEM_PREDICATE: u32 = 29
+const arg::BLOCK_PREDICATE: u32 = 30
+const arg::INTEGER_RANGE: u32 = 31
+const arg::DOUBLE_RANGE: u32 = 32
+const arg::SIGNED_MESSAGE: u32 = 33
+const arg::SCOREBOARD_DISPLAY_SLOT: u32 = 34
+const arg::OBJECTIVE_CRITERIA: u32 = 35
+const arg::ANGLE: u32 = 36
+const arg::AXES: u32 = 37
+const arg::COLUMN_BLOCK_POS: u32 = 38
+const arg::COLUMN_FINE_POSITION: u32 = 39
+const arg::PLAYER_PROFILES: u32 = 40
+const arg::TEMPLATE_MIRROR: u32 = 41
+const arg::TEMPLATE_ROTATION: u32 = 42
+const arg::HEIGHTMAP: u32 = 43
+const arg::ENTITY_ANCHOR: u32 = 44
+const arg::STYLE: u32 = 45
 const sender::CONSOLE: u32 = 0
 const sender::PLAYER: u32 = 1
 const sender::COMMAND_BLOCK: u32 = 2
@@ -52,13 +75,14 @@ struct CommandNode size=88 align=8
   permission: Str @64
   executes: u32 @80
   suggests: u32 @84
-struct CommandSpec size=56 align=8
+struct CommandSpec size=72 align=8
   size: u32 @0
   nodes: Items<CommandNode> @8
   execute: CommandFn @24
   suggest: Option<SuggestFn> @32
   user: *mutc_void @40
   flags: u32 @48
+  registries: Items<Str> @56
 struct Sender size=56 align=8
   size: u32 @0
   kind: u32 @4
@@ -92,7 +116,7 @@ struct ServerCommand size=48 align=8
   permission: Str @24
   level: u32 @40
   alias: Bool @44
-struct SuggestRequest size=64 align=8
+struct SuggestRequest size=72 align=8
   size: u32 @0
   provider: u32 @4
   sender: *constSender @8
@@ -101,6 +125,7 @@ struct SuggestRequest size=64 align=8
   has_rotation: Bool @48
   yaw: f32 @52
   pitch: f32 @56
+  start: *mutu32 @64
 struct Commands size=112 align=8
   add(plugin:PluginId,spec:In<CommandSpec>) [host] @8
   run_console(plugin:PluginId,line:Str) [global] @16

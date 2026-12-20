@@ -18,7 +18,7 @@
 //! ```
 //!
 //! `--generate` writes the scenarios of a generated family ([`hybrid_test::generate`]:
-//! `blocks`, `items`, `mobs`, `vehicles`, and the game systems `recipes`, `menus`, `loot`,
+//! `blocks`, `items`, `mobs`, `vehicles`, `redstone`, and the game systems `recipes`, `menus`, `loot`,
 //! `advancements`, `scoreboard`; `--shard k/n` a part of each) to `<out>/generated/` and compares them like
 //! `--replay` ones; `--replay` also takes a folder (its `*.json`). Vanilla rejecting a
 //! generated scenario fails the run like a side that does not run: its generator is broken.
@@ -41,6 +41,12 @@
 //! equals one recording exactly (#406). The names of the scenarios that equal Vanilla in every
 //! profile go to `<out>/equal.txt`.
 //!
+//! A scenario with `"expect"` ([`hybrid_test::expect`]) is first checked on Vanilla's
+//! trace: a build that does not do what it expects there is not compared and fails the run
+//! (a broken test, not a Hybrid bug). `<out>/function.txt` has a line per such scenario:
+//! whether it works in Vanilla and what the run showed; a divergence also says whether the
+//! build works in Hybrid.
+//!
 //! `--coverage` weights the generated scenarios towards the behaviours, mobs, items and blocks
 //! whose Vanilla code the parity scenarios exercise least (`cargo xtask parity coverage`, #257).
 //!
@@ -56,8 +62,10 @@
 //! the rest of the segment replays from that state in both (up to N times per segment); what
 //! diverges after a resync says so. One JSON line per replayed scenario goes to
 //! `<out>/sessions.jsonl` (`session`, `scenario`, `segment`, `start`, `end`, `resyncs`,
-//! `result`: equal, diverges, vanilla-error, hybrid-error, bedrock-only or not-comparable
-//! (it starts at an untracked change), `divergence_tick`, `signature`, `text`, `diff`: the first
+//! `result`: equal, diverges, vanilla-error, hybrid-error, bedrock-only, not-comparable
+//! (it starts at an untracked change) or version-mismatch (recorded under another Minecraft
+//! version without a registered adapter, [`hybrid_test::recorded_version`]; not replayed,
+//! the run fails), `divergence_tick`, `signature`, `text`, `diff`: the first
 //! lines of the divergence, `bedrock_players`, `not_comparable`: the ticks it leaves out from
 //! an untracked change on, see [`hybrid_test::session::NotComparable::json`], or null).
 //! `--progress <file>` makes a long replay resumable: the `sessions.jsonl` lines so far go to the
@@ -102,23 +110,27 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use serde_json::Value;
 use hybrid_test::fluid_fuzz;
 use hybrid_test::fuzz;
+use hybrid_test::recorded_version::Check;
 use hybrid_test::runner;
 use hybrid_test::scenario::Scenario;
 use hybrid_test::session::NotComparable;
 use hybrid_test::trace::Trace;
 use hybrid_test::vanilla_cache::VanillaCache;
 use hybrid_test::world::Execution;
-use serde_json::Value;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+mod checks;
 mod determinism;
 mod progress;
 mod recorder;
+mod skipped;
 mod stall;
 mod verdict;
 
+use checks::{stray, with_stray, works};
 use recorder::{Recorders, record_vanilla, vanilla_trace};
 use verdict::{Tally, summary_head, verdict};
 
@@ -390,6 +402,9 @@ enum Outcome {
     /// A replayed player did not follow its recorded moves in Vanilla
     /// ([`hybrid_test::follow`]): the replay is no longer the session.
     Strays(String),
+    /// The scenario's build does not do what it `expect`s in Vanilla
+    /// ([`hybrid_test::expect`]): a broken test, not a Hybrid bug.
+    BuildFails(String),
 }
 
 impl Outcome {
@@ -494,9 +509,13 @@ fn evaluate(
                                 }
                                 let mut runs = Runs::new(&args.profiles, unordered);
                                 let stray = stray(&texts[i], &expected);
+                                let works = works(args, name, &texts[i], &expected);
                                 let expected = vec![expected];
                                 let watch = stall::watch(name, stall::SCENARIO_LIMIT, "Hybrid");
-                                let outcome = compare(&mut runs, &expected, name, &texts[i]);
+                                let outcome = match works {
+                                    Some(broken) => Outcome::BuildFails(broken),
+                                    None => compare(&mut runs, &expected, name, &texts[i]),
+                                };
                                 drop(watch);
                                 let outcome = with_stray(outcome, stray);
                                 Stats::add(&args.stats.hybrid_ms, runs.spent.as_millis() as u64);
@@ -583,35 +602,6 @@ fn evaluate(
     outcomes.into_iter().map(|o| o.1).collect()
 }
 
-/// Where a replayed player of the scenario `text` stops following its recorded moves in
-/// Vanilla's trace `expected`.
-fn stray(text: &str, expected: &Trace) -> Option<(u32, String)> {
-    let scenario: Value = serde_json::from_str(text).ok()?;
-    let moves = hybrid_test::follow::stray(&scenario, expected).map(|s| (s.tick, s.to_string()));
-    moves
-        .into_iter()
-        .chain(hybrid_test::follow::encounter_mismatch(&scenario, expected))
-        .min_by_key(|s| s.0)
-}
-
-/// `outcome` for a replay whose player strays: a divergence or a Hybrid failure before the
-/// stray stays, anything after it compares a session that did not happen.
-fn with_stray(outcome: Outcome, stray: Option<(u32, String)>) -> Outcome {
-    let Some(stray) = stray else {
-        return outcome;
-    };
-    let before = match &outcome {
-        Outcome::Diverges(t, ..) => *t < stray.0,
-        Outcome::HybridError(_) => true,
-        _ => false,
-    };
-    if before {
-        outcome
-    } else {
-        Outcome::Strays(stray.1)
-    }
-}
-
 /// Vanilla recordings of a fresh site at most (#406).
 const FRESH_RECORDINGS: usize = 5;
 /// Equal first recordings after which a fresh site counts as deterministic in Vanilla: two
@@ -683,7 +673,16 @@ fn compare(runs: &mut Runs, expected: &[Trace], name: &str, text: &str) -> Outco
             .rev()
             .max_by_key(|(_, t)| *t)
             .expect("at least one recording");
-        let diff = e.diff(actual, DIFF_LIMIT);
+        let mut diff = e.diff(actual, DIFF_LIMIT);
+        let scenario: Value = serde_json::from_str(text).unwrap_or_default();
+        if let Some(r) = hybrid_test::expect::check(&scenario, actual) {
+            let works = if r.works() {
+                "works".to_owned()
+            } else {
+                format!("does not work: {}", r.failures.join("; "))
+            };
+            diff.push(format!("the build in Hybrid {works}"));
+        }
         return Outcome::Diverges(t, tag(fuzz::signature(&diff)), diff);
     }
     Outcome::Same
@@ -935,30 +934,26 @@ fn queue_session(
         .unwrap_or("session");
     let base = format!("session_{}", slug(stem));
     let bedrock = hybrid_test::session::bedrock_players(dir);
-    if !bedrock.is_empty() && hybrid_test::session::players(dir).is_empty() {
-        let text = format!(
-            "not replayed: only Bedrock players ({}), not compared with Java \
-             Vanilla",
-            bedrock.join(", ")
-        );
+    let skip = match hybrid_test::recorded_version::check(dir) {
+        Check::Mismatch(why) => Some(("version-mismatch", format!("not replayed: {why}"))),
+        Check::Adapter(note) => {
+            println!("{base}: {note}");
+            sessions.push((format!("{base} (version)"), note));
+            None
+        }
+        Check::Same => None,
+    }
+    .or_else(|| {
+        let only = !bedrock.is_empty() && hybrid_test::session::players(dir).is_empty();
+        only.then(|| ("bedrock-only", skipped::bedrock_text(&bedrock)))
+    });
+    if let Some((result, text)) = skip {
         println!("{base}: {text}");
-        results.push_str(
-            &serde_json::json!({
-                "session": dir.display().to_string(),
-                "scenario": base,
-                "segment": 0,
-                "start": 0,
-                "end": null,
-                "resyncs": 0,
-                "result": "bedrock-only",
-                "divergence_tick": null,
-                "signature": null,
-                "text": text,
-                "bedrock_players": bedrock,
-            })
-            .to_string(),
-        );
+        results.push_str(&skipped::line(dir, &base, result, &text, &bedrock));
         results.push('\n');
+        if result == "version-mismatch" {
+            Stats::add(&args.stats.skipped_inputs, 1);
+        }
         sessions.push((base, text));
         return;
     }
@@ -1070,6 +1065,7 @@ fn session_text(outcome: &Outcome, segment: &Segment, marks: Option<&String>) ->
             format!("Hybrid fails: {}", e.lines().next().unwrap_or(""))
         }
         Outcome::Strays(e) => format!("not compared, the replay strays: {e}"),
+        Outcome::BuildFails(e) => format!("not compared, the build does not work in Vanilla: {e}"),
     };
     if segment.resyncs > 0 {
         result = format!(
@@ -1126,12 +1122,14 @@ fn session_line(name: &str, segment: &Segment, outcome: &Outcome, result: &str) 
     let (kind, tick, signature, diff) = match &outcome {
         Outcome::Same => ("equal", None, None, &[][..]),
         // A replay that strays did not run as the session did: readers count it as failed.
-        Outcome::VanillaError(_) | Outcome::Strays(_) => ("vanilla-error", None, None, &[][..]),
+        Outcome::VanillaError(_) | Outcome::Strays(_) | Outcome::BuildFails(_) => {
+            ("vanilla-error", None, None, &[][..])
+        }
         Outcome::RecorderError(_) => ("recorder-error", None, None, &[][..]),
-        Outcome::Diverges(t, sig, diff) => (
+        Outcome::Diverges(t, _, diff) => (
             "diverges",
             Some(offset + u64::from(*t)),
-            Some(sig.clone()),
+            verdict::finding_key(name, outcome),
             &diff[..diff.len().min(SESSION_DIFF_LINES)],
         ),
         Outcome::HybridError(_) => ("hybrid-error", None, outcome.signature(), &[][..]),
@@ -1185,11 +1183,18 @@ fn count_outcome(name: &str, outcome: &Outcome, tally: &mut Tally, equal: &mut V
         }
         Outcome::HybridError(e) => {
             tally.hybrid_errors += 1;
-            println!("{name}: Hybrid fails: {}", e.lines().next().unwrap_or(""));
+            println!(
+                "{name}: Hybrid fails: {}",
+                e.lines().next().unwrap_or("")
+            );
         }
         Outcome::Strays(e) => {
             tally.strays += 1;
             println!("{name}: not compared, the replay strays: {e}");
+        }
+        Outcome::BuildFails(e) => {
+            tally.build_errors += 1;
+            println!("{name}: not compared, the build does not work in Vanilla: {e}");
         }
     }
 }
@@ -1289,7 +1294,7 @@ fn main() -> std::process::ExitCode {
     let deadline = args.minutes.map(|m| started + Duration::from_secs(m * 60));
     let work = args.out.join("work");
     let found_dir = args.out.join("found");
-    let _ = std::fs::create_dir_all(&found_dir);
+    checks::prepare(&args.out, &found_dir);
     let mut seed = args.seed;
     let mut ran = 0u64;
     let mut tally = Tally::default();
@@ -1391,7 +1396,7 @@ fn main() -> std::process::ExitCode {
                 }
             }
             count_outcome(&name, &outcome, &mut tally, &mut equal);
-            let Some(sig) = outcome.signature() else {
+            let Some(sig) = verdict::finding_key(&name, &outcome) else {
                 continue;
             };
             if let Some(known) = found.get(&sig)

@@ -1,5 +1,6 @@
 //! `AngerManagement` and `AngerLevel` of the warden.
 
+use hybrid_data::names;
 use hybrid_nbt::{Compound, List, Tag};
 use hybrid_world::entity::EntityId;
 
@@ -43,17 +44,17 @@ impl AngerLevel {
     /// `getAmbientSound`.
     pub fn ambient_sound(self) -> &'static str {
         match self {
-            AngerLevel::Calm => "minecraft:entity.warden.ambient",
-            AngerLevel::Agitated => "minecraft:entity.warden.agitated",
-            AngerLevel::Angry => "minecraft:entity.warden.angry",
+            AngerLevel::Calm => names::sound_event::ENTITY_WARDEN_AMBIENT,
+            AngerLevel::Agitated => names::sound_event::ENTITY_WARDEN_AGITATED,
+            AngerLevel::Angry => names::sound_event::ENTITY_WARDEN_ANGRY,
         }
     }
 
     /// `getListeningSound`.
     pub fn listening_sound(self) -> &'static str {
         match self {
-            AngerLevel::Calm => "minecraft:entity.warden.listening",
-            _ => "minecraft:entity.warden.listening_angry",
+            AngerLevel::Calm => names::sound_event::ENTITY_WARDEN_LISTENING,
+            _ => names::sound_event::ENTITY_WARDEN_LISTENING_ANGRY,
         }
     }
 }

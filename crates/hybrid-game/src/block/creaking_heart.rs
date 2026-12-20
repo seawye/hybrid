@@ -16,6 +16,7 @@
 )]
 
 use crate::actions::{Game, MobFamily, MobKinds, MobMount, Spawn};
+use hybrid_data::names;
 
 use hybrid_data::block::property::{AXIS, CREAKING_HEART_STATE, LEVEL, NATURAL, WATERLOGGED};
 use hybrid_data::block::values::CreakingHeartState;
@@ -191,24 +192,44 @@ fn find_creaking(level: &Level, pos: BlockPos, uuid: u128) -> Option<EntityId> {
     let area = Aabb::new(c.x - r, c.y - r, c.z - r, c.x + r, c.y + r, c.z + r);
     let mut found = None;
     level.entities.store.for_each_in(&area, false, |id| {
-        if found.is_none() && live_creaking(level, id, uuid) {
+        if found.is_none() && live_creaking(level, id, uuid, pos) {
             found = Some(id);
         }
     });
     found
 }
 
-/// Whether `id` is the creaking with `uuid` and not removed.
-fn live_creaking(level: &Level, id: EntityId, uuid: u128) -> bool {
+/// Whether `id` is the creaking with `uuid`, not removed and not bound to another heart.
+fn live_creaking(level: &Level, id: EntityId, uuid: u128, pos: BlockPos) -> bool {
     level
         .entities
         .store
         .get(id)
         .is_some_and(|e| e.uuid() == uuid)
-        && level
-            .entities
-            .mob(id)
-            .is_some_and(|m| m.kind == Kind::Creaking && !m.removed)
+        && level.entities.mob(id).is_some_and(|m| {
+            m.kind == Kind::Creaking && !m.removed && home_of(m).is_none_or(|h| h == pos)
+        })
+}
+
+/// The heart a creaking is bound to (`getHomePos`).
+fn home_of(m: &crate::state::mob::MobData) -> Option<BlockPos> {
+    use crate::state::mob::fam::{Ext, mount::State};
+    match &m.ext {
+        Ext::Mount(State::Creaking(c)) => c.home,
+        _ => None,
+    }
+}
+
+/// Whether the creaking with `uuid` is loaded and bound to a heart other than `pos`: a stale
+/// link a rebinding left behind.
+fn bound_elsewhere(level: &Level, pos: BlockPos, uuid: u128) -> bool {
+    level
+        .entities
+        .store
+        .by_uuid(uuid)
+        .and_then(|id| level.entities.mob(id))
+        .and_then(home_of)
+        .is_some_and(|h| h != pos)
 }
 
 /// `getCreakingProtector`: the creaking, resolving its UUID; an unresolved UUID is forgotten
@@ -216,7 +237,7 @@ fn live_creaking(level: &Level, id: EntityId, uuid: u128) -> bool {
 fn protector(level: &mut Level, pos: BlockPos) -> Option<EntityId> {
     let link = heart(level, pos)?.creaking?;
     if let Some(id) = link.entity {
-        if live_creaking(level, id, link.uuid) {
+        if live_creaking(level, id, link.uuid, pos) {
             return Some(id);
         }
         heart_mut(level, pos)?.set_uuid(link.uuid);
@@ -348,7 +369,7 @@ fn bind_spawned(level: &mut Level, pos: BlockPos, id: EntityId) {
         });
     }
     level.block_entities.touch(pos.chunk());
-    creaking_sound(level, id, "minecraft:entity.creaking.spawn");
+    creaking_sound(level, id, names::sound_event::ENTITY_CREAKING_SPAWN);
     level.play_block_sound(
         None,
         pos,
@@ -362,7 +383,11 @@ fn bind_spawned(level: &mut Level, pos: BlockPos, id: EntityId) {
 /// The UUID of the creaking the heart at `pos` knows (`creakingInfo`); `None` for a block
 /// that is no creaking heart.
 pub fn creaking_of(level: &Level, pos: BlockPos) -> Option<Option<u128>> {
-    heart(level, pos).map(|h| h.creaking.map(|l| l.uuid))
+    heart(level, pos).map(|h| {
+        h.creaking
+            .map(|l| l.uuid)
+            .filter(|&u| !bound_elsewhere(level, pos, u))
+    })
 }
 
 /// Binds the creaking `id` to the heart at `pos` (Paper's `setCreaking`: `setCreakingInfo`,
@@ -380,8 +405,16 @@ pub fn set_creaking(level: &mut Level, pos: BlockPos, id: Option<EntityId>) -> b
             if m.kind != Kind::Creaking {
                 return false;
             }
+            let old_home = home_of(m).filter(|&h| h != pos);
             Game::set_transient(m, pos);
             let uuid = level.entities.store.get(id).map_or(0, |e| e.uuid());
+            if let Some(old) = old_home
+                && is_protector(level, old, uuid)
+                && let Some(h) = heart_mut(level, old)
+            {
+                h.creaking = None;
+                level.block_entities.touch(old.chunk());
+            }
             Some(Link {
                 uuid,
                 entity: Some(id),
@@ -753,7 +786,7 @@ fn emit_particles(level: &mut Level, pos: BlockPos, count: i32, towards_creaking
         let particle = crate::particles::Particle {
             kind: i32::from(
                 hybrid_data::registry::PARTICLE_TYPE
-                    .id("minecraft:trail")
+                    .id(names::particle_type::TRAIL)
                     .unwrap_or(0),
             ),
             options,
@@ -885,5 +918,44 @@ pub fn on_explosion_hit(
     if let Some(player) = indirect.and_then(|i| level.entities.player(i)) {
         let prevents = player.game_mode == hybrid_config::GameMode::Creative;
         try_award_experience(level, state, pos, prevents);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rebinding_a_creaking_releases_its_old_heart() {
+        let mut level = crate::level::tests::flat_level();
+        let (a, b) = (BlockPos::new(2, -60, 2), BlockPos::new(6, -60, 2));
+        for p in [a, b] {
+            let heart = ids::CREAKING_HEART.default_state();
+            assert!(level.set_block(p, heart, crate::level::update::ALL));
+        }
+        let id = crate::mob::spawn::add_mob(
+            &mut level,
+            crate::mob::MobData::new(Kind::Creaking, 1),
+            Vec3::new(4.5, -60.0, 4.5),
+            0.0,
+            crate::mob::fam::SpawnReason::Command,
+        );
+        let uuid = level
+            .entities
+            .store
+            .get(id)
+            .map(|e| e.uuid())
+            .expect("creaking");
+        assert!(set_creaking(&mut level, a, Some(id)));
+        assert!(set_creaking(&mut level, b, Some(id)));
+        assert_eq!(creaking_of(&level, a), Some(None));
+        assert_eq!(creaking_of(&level, b), Some(Some(uuid)));
+        // A stale link as saved before: the old heart neither reports nor removes it.
+        heart_mut(&mut level, a).expect("heart").creaking = Some(Link { uuid, entity: None });
+        assert_eq!(creaking_of(&level, a), Some(None));
+        remove_protector(&mut level, a, None);
+        assert!(level.entities.mob(id).is_some_and(|m| !m.removed));
+        assert!(is_protector(&level, b, uuid));
+        assert_eq!(protector(&mut level, b), Some(id));
     }
 }

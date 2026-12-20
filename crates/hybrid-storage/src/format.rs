@@ -17,9 +17,11 @@
 //!
 //! An in-place conversion keeps a journal, `hybrid/convert` (#167): the target format, one
 //! line per verified file with the SHA-256 hashes of both files, and `committed`
-//! once every file is verified. A conversion that stopped (killed, disk full, an unreadable
-//! chunk) is resumed by running it again: verified files whose source did not change since are
-//! kept, conflicting copies block the conversion. A committed one is finished ([`finish_interrupted`])
+//! once every file is verified. A conversion that fails (disk full, an unreadable chunk) removes
+//! its verified files and the journal again, so the world stays in its format alone. One that
+//! was killed is resumed by running it again: verified files whose source did not change since
+//! are kept, conflicting copies block the conversion. Sources are only read; an empty Anvil
+//! file is an empty region, as in Vanilla. A committed one is finished ([`finish_interrupted`])
 //! before the world is opened. Dimension folders that are not among the converted dimensions
 //! (those of a removed data pack) stop a conversion instead of being left behind.
 
@@ -41,7 +43,7 @@ use hybrid_data::version::DATA_VERSION;
 
 use crate::compression::{Compression, zstd_compress, zstd_decompress};
 use crate::own_codec::OwnCodec;
-use crate::region::RecordRead;
+use crate::region::{RecordRead, RegionFile};
 use crate::service::OpenFile;
 use crate::upgrade::{Upgrades, id_table_path, id_table_text};
 use crate::{AnvilCodec, files};
@@ -254,9 +256,9 @@ fn unknown_dimensions(
 }
 
 /// Renames the own format's folder of a world written before the project was renamed (#480),
-/// `<level>/hybrid/`, to `<level>/hybrid/`.
+/// `<level>/vanillite/`, to `<level>/hybrid/`.
 fn adopt_legacy_dir(level_dir: &Path) -> io::Result<()> {
-    let legacy = level_dir.join("hybrid");
+    let legacy = level_dir.join("vanillite");
     let own = level_dir.join("hybrid");
     if legacy.is_dir() && !own.exists() {
         fs::rename(&legacy, &own)?;
@@ -507,7 +509,7 @@ world is generated anew. To open it in another server, first make a Vanilla (Anv
     hybrid export <folder>
 
 or convert this world in place with `hybrid convert --to anvil`.
-More: https://github.com/seawye/hybrid#readme/guides/move-a-world
+More: https://docs.hybrid.local/guides/move-a-world
 
 Hybrid writes this file itself and removes it when the world is stored in the Anvil format.
 ";
@@ -671,6 +673,7 @@ pub fn convert_world(
     let mut verified = journal.map(|j| j.verified).unwrap_or_default();
     let mut jobs = Vec::new();
     let mut resumed = 0;
+    let (mut kept, mut dropped) = (Vec::new(), false);
     for (index, info) in dimensions.iter().enumerate() {
         for (stream, folder) in STREAMS {
             let dir = info.dir.join(folder);
@@ -680,13 +683,18 @@ pub fn convert_world(
                     .strip_prefix(server_dir)
                     .map_err(|_| journal::conflict(&target))?;
                 if let Some((before, after)) = verified.remove(relative) {
-                    if journal::stamp(&source, region)? != before
+                    // Removed by an interrupted roll back: converted again.
+                    if !target.try_exists()? {
+                        dropped = true;
+                    } else if journal::stamp(&source, region)? != before
                         || journal::stamp(&target, region)? != after
                     {
                         return Err(journal::conflict(&target));
+                    } else {
+                        kept.push((relative.to_path_buf(), before, after));
+                        resumed += 1;
+                        continue;
                     }
-                    resumed += 1;
-                    continue;
                 }
                 if target.try_exists()? {
                     return Err(journal::conflict(&target));
@@ -723,17 +731,23 @@ pub fn convert_world(
     };
     let journal_file = {
         let path = journal_path(level_dir);
-        if !path.try_exists()? {
-            files::write_atomic(&path, format!("to={}\n", to.name()).as_bytes(), false)?;
+        if dropped || !path.try_exists()? {
+            let mut text = format!("to={}\n", to.name());
+            for line in &kept {
+                text.push_str(&serde_json::to_string(line)?);
+                text.push('\n');
+            }
+            files::write_atomic(&path, text.as_bytes(), false)?;
             files::sync_parent(&path)?;
         }
         Mutex::new(fs::OpenOptions::new().append(true).open(&path)?)
     };
     let journal = Some((&journal_file, server_dir));
-    let stats = run_jobs(&jobs, dimensions, from, to, settings, &upgrades, journal)?;
     // The commit point: every file is verified.
-    append_journal(&journal_file, "committed")?;
+    let stats = run_jobs(&jobs, dimensions, from, to, settings, &upgrades, journal)
+        .and_then(|stats| append_journal(&journal_file, "committed").map(|()| stats));
     drop(journal_file);
+    let stats = stats.map_err(|e| journal::roll_back(server_dir, level_dir, &e))?;
     finish(
         server_dir,
         level_dir,
@@ -1241,7 +1255,14 @@ fn convert_file(
     to: WorldFormat,
     settings: &ConvertSettings,
 ) -> io::Result<ConvertStats> {
-    let Some(source) = OpenFile::open(from, &job.source, false)? else {
+    // Only read: opening an Anvil file for writing pads an empty one to its header.
+    let source = match from {
+        WorldFormat::Anvil => {
+            RegionFile::open_read_only(&job.source)?.map(|f| OpenFile::Anvil(Box::new(f)))
+        }
+        WorldFormat::Hybrid => OpenFile::open(from, &job.source, false)?,
+    };
+    let Some(source) = source else {
         return Err(journal::conflict(&job.source));
     };
     if job.target.try_exists()? {

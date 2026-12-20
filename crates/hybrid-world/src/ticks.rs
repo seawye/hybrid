@@ -169,6 +169,13 @@ impl ChunkTicks {
     fn poll(&mut self) -> Option<ScheduledTick> {
         let Reverse(queued) = self.queue.pop()?;
         self.unique.remove(&queued.unique());
+        if self.queue.is_empty() && self.queue.capacity() > KEEP_PER_CHUNK {
+            // Drained after a burst (water, redstone, the ticks a chunk was generated or
+            // stored with): the room would stay while the chunk is loaded. Only above the
+            // room steady ticking needs, so it is given back once per burst, not every tick.
+            self.queue.shrink_to(KEEP_PER_CHUNK);
+            self.unique.shrink_to(KEEP_PER_CHUNK);
+        }
         Some(queued.unpack(self.origin))
     }
 
@@ -235,6 +242,14 @@ impl ChunkTicks {
     }
 }
 
+/// Ticks a chunk's container keeps room for once it ran empty.
+const KEEP_PER_CHUNK: usize = 32;
+/// Collected ticks [`LevelTicks::to_run`] keeps room for after [`QUIET_TICKS`] game ticks
+/// that collected at most a quarter of it.
+const KEEP_TO_RUN: usize = 1024;
+/// Game ticks of quiet before [`LevelTicks::to_run`] gives back the room of a burst.
+const QUIET_TICKS: u16 = 1200;
+
 /// A container in the drain queue, ordered by its next tick's `INTRA_TICK_DRAIN_ORDER`.
 #[derive(Debug, PartialEq, Eq)]
 struct Candidate {
@@ -265,6 +280,8 @@ pub struct LevelTicks {
     to_run: VecDeque<ScheduledTick>,
     /// `toRunThisTickSet`, built on demand.
     to_run_set: FxHashSet<(u16, BlockPos)>,
+    /// Game ticks in a row that collected at most a quarter of [`KEEP_TO_RUN`].
+    quiet: u16,
 }
 
 impl LevelTicks {
@@ -470,6 +487,11 @@ impl LevelTicks {
     ) {
         self.to_run.clear();
         self.to_run_set.clear();
+        if self.to_run.capacity() > KEEP_TO_RUN && self.quiet >= QUIET_TICKS {
+            self.to_run.shrink_to(KEEP_TO_RUN);
+            self.to_run_set.shrink_to(KEEP_TO_RUN);
+            self.quiet = 0;
+        }
         // `sortContainersToTick`.
         let mut heap: java::PriorityQueue<Candidate> = java::PriorityQueue::new();
         let containers = &self.containers;
@@ -531,6 +553,11 @@ impl LevelTicks {
                 }
             }
         }
+        self.quiet = if self.to_run.len() <= KEEP_TO_RUN / 4 {
+            self.quiet.saturating_add(1)
+        } else {
+            0
+        };
         // `rescheduleLeftoverContainers`.
         for left in heap.into_vec() {
             if let Some(next) = self.containers.get(&left.chunk).and_then(ChunkTicks::peek) {
@@ -587,6 +614,27 @@ mod tests {
         assert_eq!(run(&mut ticks, 5, 100), [18, 1, 17, 2]);
         assert!(!ticks.has_scheduled(BlockPos::new(2, 0, 0), 1));
         assert_eq!(run(&mut ticks, 6, 100), [3]);
+    }
+
+    #[test]
+    fn drained_bursts_give_back_their_room() {
+        let mut ticks = LevelTicks::default();
+        let chunk = ChunkPos::new(0, 0);
+        ticks.add_container(chunk, Vec::new());
+        for i in 0..4000 {
+            ticks.schedule(ScheduledTick {
+                pos: BlockPos::new(i % 16, i / 256, (i / 16) % 16),
+                ..tick(1, 0, 1, 0, i64::from(i))
+            });
+        }
+        assert_eq!(run(&mut ticks, 1, 65536).len(), 4000);
+        let container = &ticks.containers[&chunk];
+        assert!(container.queue.capacity() <= KEEP_PER_CHUNK);
+        assert!(container.unique.capacity() <= 2 * KEEP_PER_CHUNK);
+        for now in 2..=i64::from(QUIET_TICKS) + 2 {
+            run(&mut ticks, now, 65536);
+        }
+        assert!(ticks.to_run.capacity() <= 2 * KEEP_TO_RUN);
     }
 
     #[test]

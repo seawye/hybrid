@@ -6,6 +6,7 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
+use hybrid_data::names;
 use hybrid_nbt::{Compound, List, Tag};
 use hybrid_protocol::packets::play::clientbound::{TradeCost, TradeOffer};
 
@@ -19,7 +20,7 @@ fn cost_to_nbt(cost: &ItemCost) -> Compound {
         "id",
         hybrid_data::registry::ITEM
             .name(cost.item)
-            .unwrap_or("minecraft:air"),
+            .unwrap_or(names::item::AIR),
     );
     c.insert("count", cost.count);
     if !cost.components.is_empty() {

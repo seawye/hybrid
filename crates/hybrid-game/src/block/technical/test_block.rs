@@ -4,6 +4,7 @@ use hybrid_base::{BlockPos, Direction};
 use hybrid_data::block::property::TEST_BLOCK_MODE;
 use hybrid_data::block::values::TestBlockMode;
 use hybrid_data::block::{BlockId, BlockState, ids};
+use hybrid_data::names;
 use hybrid_nbt::{Compound, Tag};
 use hybrid_protocol::packets::play::serverbound::SetTestBlock;
 
@@ -302,7 +303,7 @@ impl BlockBasedTest {
             Some(_) => {
                 let kind = hybrid_data::registry::BLOCK_ENTITY_TYPE
                     .name(level.block(abs).block().info().block_entity)
-                    .unwrap_or("minecraft:empty");
+                    .unwrap_or(names::fluid::EMPTY);
                 Err(Failure {
                     message: Box::new(hybrid_protocol::text::Component::translatable_args(
                         "test.error.wrong_block_entity",
@@ -321,10 +322,12 @@ impl BlockBasedTest {
             return Err(Self::missing(Mode::Start));
         };
         if starts.len() != 1 {
-            return Err(Self::fail(hybrid_protocol::text::Component::translatable(
-                "test_block.error.too_many",
-                vec![Mode::Start.display_name()],
-            )));
+            return Err(Self::fail(
+                hybrid_protocol::text::Component::translatable(
+                    "test_block.error.too_many",
+                    vec![Mode::Start.display_name()],
+                ),
+            ));
         }
         self.block(level, start)?;
         trigger(level, self.absolute(start));

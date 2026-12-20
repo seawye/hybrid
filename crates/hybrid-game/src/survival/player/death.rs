@@ -73,13 +73,11 @@ pub(super) fn die_start(
         message: env.rules.bool(Rule::SHOW_DEATH_MESSAGES).then(|| {
             let name = (env.display_name)(&player.profile.name, uuid);
             // `getKillCredit`: the player that hurt it last, else the last attacker.
-            let s = &player.survival;
-            let credit = match (s.last_hurt_by_player, s.last_hurt_by_mob) {
-                (Some(_), _) => s.last_hurt_by_names.1.clone(),
-                (None, Some(_)) => s.last_hurt_by_names.0.clone(),
-                (None, None) => None,
-            };
-            s.combat.death_message(env.types, name, credit)
+            let credit = super::kill_credit_name(&player.survival);
+            player
+                .survival
+                .combat
+                .death_message(env.types, name, credit)
         }),
         keep_inventory: env.rules.bool(Rule::KEEP_INVENTORY),
     };
@@ -203,19 +201,30 @@ pub(super) fn die_end(
             crate::gameplay_events::player_death_orbs(env, pos, amount, dead, source.cause);
         }
     }
-    // `getKillCredit`: `ENTITY_KILLED_BY`, `awardKillScore` (`entity_killed_player`).
-    let credit = kill_credit(&player.survival).filter(|&k| k != id);
-    if let Some(killer) = credit {
-        player
-            .advancements
-            .combat
-            .push(crate::advancements::view::PendingCombat::Died { source, killer });
-    }
+    // `getKillCredit`: `ENTITY_KILLED_BY`, `awardKillScore` (`entity_killed_player`); a
+    // player in another world gets its part there.
+    let (credit, killer_kind) = match super::kill_credit_at(&player.survival) {
+        Some(super::KillCredit::Here(killer)) if killer != id => {
+            let combat = crate::advancements::view::PendingCombat::Died { source, killer };
+            player.advancements.combat.push(combat);
+            (Some(killer), None)
+        }
+        Some(super::KillCredit::Elsewhere(killer, world)) => {
+            let combat = crate::advancements::view::PendingCombat::DiedElsewhere {
+                source,
+                killer,
+                world,
+            };
+            player.advancements.combat.push(combat);
+            (None, Some(hybrid_data::entity::ids::PLAYER))
+        }
+        _ => (None, None),
+    };
     env.out.push(Effect::Died {
         victim: id,
         removed_victim: None,
         killer: credit,
-        killer_kind: None,
+        killer_kind,
         message: broadcast,
     });
     env.out.push(Effect::Tracking {

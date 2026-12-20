@@ -7,6 +7,7 @@
 )]
 
 use crate::actions::{DecorationActions, Game, RidingActions};
+use hybrid_data::names;
 
 use hybrid_base::random::RandomSource;
 use hybrid_base::{Aabb, BlockPos, Vec3};
@@ -146,7 +147,7 @@ fn can_stay_at(
 ) -> bool {
     let state = level.block(pos);
     let blocked =
-        !state.is_air() && !(state.block().name() == "minecraft:moving_piston" && pos == own);
+        !state.is_air() && !(state.block().name() == names::block::MOVING_PISTON && pos == own);
     if blocked {
         return false;
     }
@@ -317,10 +318,10 @@ pub fn set_raw_peek(t: &mut Tick<'_, '_>, amount: u8) {
             .modifiers
             .set(Attribute::ARMOR, COVERED_ARMOR, 20.0, Operation::AddValue);
         changed = true;
-        super::sound(t, "minecraft:entity.shulker.close", 1.0, 1.0);
+        super::sound(t, names::sound_event::ENTITY_SHULKER_CLOSE, 1.0, 1.0);
         crate::mob::living::post_game_event(t, events.container_close, at, None);
     } else {
-        super::sound(t, "minecraft:entity.shulker.open", 1.0, 1.0);
+        super::sound(t, names::sound_event::ENTITY_SHULKER_OPEN, 1.0, 1.0);
         crate::mob::living::post_game_event(t, events.container_open, at, None);
     }
     if changed {
@@ -359,7 +360,7 @@ pub fn attack_tick(t: &mut Tick<'_, '_>, attack_time: &mut i32) {
             shoot_bullet(t, target, face_axis);
             let r = &mut t.mob().random;
             let pitch = (r.next_float() - r.next_float()) * 0.2 + 1.0;
-            super::sound(t, "minecraft:entity.shulker.shoot", 2.0, pitch);
+            super::sound(t, names::sound_event::ENTITY_SHULKER_SHOOT, 2.0, pitch);
         }
     } else {
         t.mob().target = None;
@@ -548,7 +549,7 @@ pub fn teleport_somewhere(
                 ents,
                 env,
                 id,
-                "minecraft:entity.shulker.teleport",
+                names::sound_event::ENTITY_SHULKER_TELEPORT,
                 source,
                 1.0,
             );

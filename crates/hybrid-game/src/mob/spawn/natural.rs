@@ -1,6 +1,7 @@
 //! The natural spawn round: chunk selection, mob picking and placement per category.
 
 use crate::actions::{Game, LightningActions};
+use hybrid_data::names;
 
 use super::super::MobData;
 use super::super::fam::{ExtraMob, GroupData, Relation, SpawnReason};
@@ -279,7 +280,8 @@ fn create_state(
     // charges of the mobs with a spawn cost. The checks only read and run as a parallel
     // phase; the counts and charges are added in the mobs' order.
     let level: &Level = level;
-    let mobs: Vec<(hybrid_world::entity::EntityId, &MobData)> = level.entities.all_mobs().collect();
+    let mobs: Vec<(hybrid_world::entity::EntityId, &MobData)> =
+        level.entities.all_mobs().collect();
     let counted = phases.map(&mobs, PHASE_PART, |part, out| {
         for &(id, m) in part {
             if !counts_for_caps(level, id, m) {
@@ -327,7 +329,7 @@ fn spawn_categories(state: &SpawnState, input: &SpawnInput<'_>) -> Vec<Category>
 /// The most chunks within [`RADIUS`] of one player.
 const NEARBY_CHUNKS: usize = ((2 * RADIUS + 1) * (2 * RADIUS + 1)) as usize;
 
-/// [`tick`] in tile region mode ([`crate::level::tiles`]): the spawning chunks are grouped by
+/// [`tick`] with parallel chunk ticks ([`crate::level::tiles`]): the spawning chunks are grouped by
 /// tile; every tile shuffles its chunks and runs its spawn attempts in parallel on the level
 /// as it is at the start of the round, with its own random; then the tiles' chunks tick
 /// (inhabited time, thunder) and their mobs are added, tile by tile. Falls back to [`tick`]'s
@@ -855,10 +857,11 @@ pub(super) fn mobs_at<'t>(
             .get(name)
             .is_some_and(|o| o[category.index()].is_some())
     };
-    let wanted = |name: &str| (monster && name == "minecraft:fortress") || overrides(name);
+    let wanted =
+        |name: &str| (monster && name == names::worldgen::structure::FORTRESS) || overrides(name);
     if monster || table.any_override(category) {
         index.structures_at_of(level, pos, near, wanted, |name, in_piece, in_box| {
-            if monster && in_box && name == "minecraft:fortress" && below_bricks() {
+            if monster && in_box && name == names::worldgen::structure::FORTRESS && below_bricks() {
                 fortress = true;
             }
             if overridden.is_none()
@@ -1096,7 +1099,7 @@ fn random_spawn_mob_at<'t, R: Round>(
     if category == Category::WaterAmbient
         && table
             .biome(round.level().biome(pos))
-            .is_some_and(|b| b.is("minecraft:reduced_water_ambient_spawns"))
+            .is_some_and(|b| b.is(hybrid_data::tags::biome::REDUCE_WATER_AMBIENT_SPAWNS))
         && round.random().next_float() < 0.98
     {
         return None;

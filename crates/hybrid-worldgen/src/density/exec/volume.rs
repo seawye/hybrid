@@ -164,6 +164,7 @@ impl Program {
                 }
                 ctx.release(buffer);
             }
+            Op::External { external } => self.externals[external as usize].sample_volume(out, v),
             Op::EndIslands { noise } => {
                 let noise = self.noise(noise);
                 let size_y = jcast::index(v.size_y);
@@ -741,7 +742,7 @@ impl Program {
             // Every other instruction is handled by the dispatchers before this one.
             Op::Constant { .. } | Op::ContextBound { .. } | Op::Noise { .. } => unreachable!(),
             Op::ShiftedNoiseXz { .. } | Op::ShiftedNoiseXyz { .. } => unreachable!(),
-            Op::ShiftB { .. } | Op::EndIslands { .. } => unreachable!(),
+            Op::ShiftB { .. } | Op::EndIslands { .. } | Op::External { .. } => unreachable!(),
             Op::DistanceToPoint { .. } | Op::Gradient { .. } | Op::Add { .. } => unreachable!(),
             Op::Sub { .. } | Op::Mul { .. } | Op::Div { .. } | Op::Min { .. } => unreachable!(),
             Op::Max { .. } | Op::ConstAdd { .. } | Op::ConstSub { .. } => unreachable!(),

@@ -6,6 +6,7 @@
 //! give out until they `release` them; [`item_stack::EMPTY`] is the empty stack and needs no
 //! release.
 
+use hybrid_data::names;
 use hybrid_plugin_host::lockcheck::CheckedMutex;
 use std::cell::Cell;
 use std::sync::PoisonError;
@@ -32,6 +33,7 @@ pub const MAX_COUNT: u32 = 9900;
 /// The item stacks plugins hold, by handle.
 #[derive(Debug)]
 pub struct Stacks {
+    journal: Option<std::sync::Arc<hybrid_storage::journal::Journal>>,
     shards: [CheckedMutex<Shard>; SHARDS],
     next_shard: AtomicUsize,
     /// The containers of plugin menus (`inventories.create_container`).
@@ -55,7 +57,16 @@ struct Slot {
 
 impl Default for Stacks {
     fn default() -> Self {
+        Self::new(None)
+    }
+}
+
+impl Stacks {
+    pub(super) fn new(
+        journal: Option<std::sync::Arc<hybrid_storage::journal::Journal>>,
+    ) -> Self {
         Stacks {
+            journal,
             shards: std::array::from_fn(|_| CheckedMutex::new("items.shard", Shard::default())),
             next_shard: AtomicUsize::new(0),
             containers: super::inventories::Containers::default(),
@@ -71,6 +82,16 @@ thread_local! {
 }
 
 impl Stacks {
+    // A plugin can debit and credit in separate calls, even with freshly created handles.
+    // Keep each side out of local saves from its first write through the joint cut.
+    pub(super) fn link_inventory(&self, world: u32) {
+        if let Some(journal) = &self.journal
+            && let Ok(id) = u16::try_from(world)
+        {
+            journal.link(id);
+        }
+    }
+
     fn home(&self) -> usize {
         HOME.get().unwrap_or_else(|| {
             let shard = self.next_shard.fetch_add(1, Ordering::Relaxed) % SHARDS;
@@ -79,7 +100,10 @@ impl Stacks {
         })
     }
 
-    fn shard(&self, index: usize) -> hybrid_plugin_host::lockcheck::CheckedMutexGuard<'_, Shard> {
+    fn shard(
+        &self,
+        index: usize,
+    ) -> hybrid_plugin_host::lockcheck::CheckedMutexGuard<'_, Shard> {
         self.shards[index % SHARDS]
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -170,7 +194,7 @@ fn parts(handle: Handle) -> (usize, usize, u32) {
 /// A stack from its compound as `/give` and Vanilla's codec write it (`{}` and air: the empty
 /// stack); [`status::INVALID_ARGUMENT`] for an unknown item.
 pub fn stack_of(item: &Compound) -> Result<ItemStack> {
-    if item.is_empty() || item.get("id").and_then(Tag::as_str) == Some("minecraft:air") {
+    if item.is_empty() || item.get("id").and_then(Tag::as_str) == Some(names::item::AIR) {
         return Ok(ItemStack::EMPTY);
     }
     let stack = hybrid_game::inventory::stack_from_nbt(item);
@@ -191,7 +215,7 @@ pub fn compound_of(stack: &ItemStack) -> Compound {
 
 /// The persistent data of an item as Paper stores it: `components."minecraft:custom_data"
 /// .PublicBukkitValues`.
-const CUSTOM_DATA: &str = "minecraft:custom_data";
+const CUSTOM_DATA: &str = names::data_component_type::CUSTOM_DATA;
 const PUBLIC_VALUES: &str = "PublicBukkitValues";
 
 fn item_values(item: &Compound) -> Option<&Compound> {
@@ -396,7 +420,10 @@ impl ItemsGlobal for Services {
         let value = if snbt.trim().is_empty() {
             None
         } else {
-            Some(hybrid_nbt::snbt::parse(snbt).map_err(|e| Error::invalid(format!("SNBT: {e}")))?)
+            Some(
+                hybrid_nbt::snbt::parse(snbt)
+                    .map_err(|e| Error::invalid(format!("SNBT: {e}")))?,
+            )
         };
         self.stacks.with(stack, |s| {
             if s.is_empty() {
@@ -584,6 +611,28 @@ impl ItemsGlobal for Services {
             Ok(())
         })?
     }
+
+    fn wire_len(&self, _caller: &Caller<'_>, wire: &[u8]) -> Result<u32> {
+        let mut r = hybrid_protocol::codec::Reader::new(wire);
+        ItemStack::decode_plain(&mut r).map_err(|e| Error::invalid(format!("item stack: {e}")))?;
+        u32::try_from(wire.len() - r.remaining()).map_err(|_| Error::invalid("item stack too long"))
+    }
+
+    fn from_wire(&self, _caller: &Caller<'_>, wire: &[u8]) -> Result<Handle> {
+        let mut r = hybrid_protocol::codec::Reader::new(wire);
+        let stack = ItemStack::decode_plain(&mut r)
+            .map_err(|e| Error::invalid(format!("item stack: {e}")))?;
+        if r.remaining() != 0 {
+            return Err(Error::invalid("bytes after the item stack"));
+        }
+        self.stacks.insert(stack)
+    }
+
+    fn to_wire(&self, _caller: &Caller<'_>, stack: Handle) -> Result<Vec<u8>> {
+        let mut out = Vec::new();
+        hybrid_protocol::codec::Encode::encode(&self.stacks.get(stack)?, &mut out);
+        Ok(out)
+    }
 }
 
 /// A compound as uncompressed binary NBT with an empty name.
@@ -603,7 +652,9 @@ pub(super) fn read_nbt(nbt: &[u8]) -> Result<Compound> {
 }
 
 /// A persistent component patch (`DataComponentPatch.CODEC`) every entry of which reads.
-pub(super) fn strict_patch(components: &Compound) -> Result<hybrid_protocol::item::ComponentPatch> {
+pub(super) fn strict_patch(
+    components: &Compound,
+) -> Result<hybrid_protocol::item::ComponentPatch> {
     for (key, value) in components.iter() {
         let name = key.strip_prefix('!').unwrap_or(key);
         let type_id = component_type(name)?;

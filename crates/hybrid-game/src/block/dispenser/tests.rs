@@ -264,9 +264,10 @@ fn shulker_box_is_placed_with_its_name() {
     let name = hybrid_protocol::text::Component::text("Loot");
     let mut bytes = Vec::new();
     hybrid_protocol::codec::Encode::encode(&name, &mut bytes);
-    boxed
-        .patch_mut()
-        .set(hybrid_protocol::components::ids::CUSTOM_NAME, bytes.into());
+    boxed.patch_mut().set(
+        hybrid_protocol::components::ids::CUSTOM_NAME,
+        bytes.into(),
+    );
     let mut level = level_with(&[boxed]);
     fire(&mut level);
     let placed = level.block(TARGET);
@@ -290,7 +291,9 @@ fn shulker_box_is_placed_with_its_name() {
 #[test]
 fn water_potion_makes_mud() {
     let mut potion = stack(items::POTION, 1);
-    let water = hybrid_data::registry::POTION.id("minecraft:water").unwrap();
+    let water = hybrid_data::registry::POTION
+        .id("minecraft:water")
+        .unwrap();
     potion.patch_mut().set(
         hybrid_protocol::components::ids::POTION_CONTENTS,
         crate::recipe::potion_contents(water),
@@ -316,4 +319,50 @@ fn copper_chests_keep_their_contents_when_waxed() {
         stack(items::DIAMOND, 3)
     );
     assert_eq!(items_on_ground(&level), 0);
+}
+
+/// A `BLOCK_DISPENSE` handler that runs `write` on the lent level, counting it as a plugin
+/// write (as the server's write path does).
+struct OnDispense(fn(&mut Level));
+
+impl crate::hooks::GameHooks for OnDispense {
+    fn wants(&self, kind: crate::hooks::EventKind) -> bool {
+        kind == crate::hooks::EventKind::BlockDispense
+    }
+
+    fn event_level(&self, lent: &mut crate::hooks::LentLevel<'_>, _: &mut crate::hooks::Event) {
+        (self.0)(lent.level);
+        lent.level.note_plugin_write();
+    }
+}
+
+/// A handler that takes the stack out of the dispenser: nothing is dispensed from the copy read
+/// before the event, and the slot stays as the handler left it.
+#[test]
+fn dispense_handler_that_takes_the_stack_dispenses_nothing() {
+    let mut level = level_with(&[stack(items::STONE, 5)]);
+    level.set_hooks(std::sync::Arc::new(OnDispense(|level| {
+        if let Some(slot) = container::items_mut(level, DISPENSER).and_then(|s| s.first_mut()) {
+            *slot = ItemStack::EMPTY;
+        }
+    })));
+    fire(&mut level);
+    assert_eq!(contents(&level), Vec::new());
+    assert_eq!(items_on_ground(&level), 0);
+}
+
+/// A handler that writes a block elsewhere: the dispense goes on as without the write.
+#[test]
+fn dispense_handler_that_writes_elsewhere_dispenses() {
+    let mut level = level_with(&[stack(items::STONE, 5)]);
+    level.set_hooks(std::sync::Arc::new(OnDispense(|level| {
+        level.set_block(
+            BlockPos::new(5, -60, 5),
+            ids::STONE.default_state(),
+            update::ALL,
+        );
+    })));
+    fire(&mut level);
+    assert_eq!(contents(&level), vec![stack(items::STONE, 4)]);
+    assert_eq!(items_on_ground(&level), 1);
 }

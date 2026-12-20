@@ -80,7 +80,10 @@ fn unaware_mob_thinks_nothing_but_falls() {
     let y = level.entities.store.get(id).expect("zombie").pos().y;
     assert!(y < -59.0, "fell to the ground: {y}");
     let saved = level.save_entity(id).expect("saved");
-    assert_eq!(saved.get(super::AWARE_KEY), Some(&hybrid_nbt::Tag::Byte(0)));
+    assert_eq!(
+        saved.get(super::AWARE_KEY),
+        Some(&hybrid_nbt::Tag::Byte(0))
+    );
     assert!(level.entities.set_aware(id, true));
     assert!(level.entities.paper(id).is_none());
     let loaded = load(
@@ -293,6 +296,60 @@ fn spawn_reason_and_origin_round_trip() {
     );
 }
 
+/// Per spawn event: the spawn reason the event's entity reads (Paper's
+/// `getEntitySpawnReason`), as the event's cause and as recorded on the entity.
+#[derive(Default)]
+struct SpawnReasons(std::sync::Mutex<Vec<(u32, Option<u8>)>>);
+
+impl crate::hooks::GameHooks for SpawnReasons {
+    fn wants(&self, kind: crate::hooks::EventKind) -> bool {
+        kind == crate::hooks::EventKind::EntitySpawn
+    }
+
+    fn event(&self, world: crate::hooks::HookWorld<'_>, event: &mut crate::hooks::Event) {
+        let entities = world.entities.or(world.level.map(|l| &*l.entities));
+        let recorded = entities.and_then(|e| {
+            let id = e.store.by_uuid(event.entity)?;
+            e.spawn_info(id).map(|i| i.reason)
+        });
+        self.0.lock().unwrap().push((event.cause, recorded));
+    }
+}
+
+/// As on Paper, a plugin's spawn reads its reason (`PLUGIN`, Bukkit's `CUSTOM`) in its
+/// spawn event already, and keeps it after.
+#[test]
+fn spawn_reason_is_readable_in_the_spawn_event() {
+    use crate::hooks::codes::spawn_reason;
+    let mut level = flat_level();
+    let hooks = std::sync::Arc::new(SpawnReasons::default());
+    level.set_hooks(hooks.clone());
+    let at = Vec3::new(0.5, -59.0, 0.5);
+    let mob = crate::mob::prepare_mob(
+        &mut level,
+        None,
+        crate::mob::Kind::Zombie,
+        at,
+        crate::survival::Difficulty::Normal,
+        true,
+        None,
+    );
+    let id = mob.spawn(&mut level, at, spawn_reason::PLUGIN, |_, _| {});
+    crate::block::tnt::spawn_primed(&mut level, at, None, Some(|_| 80));
+    let plugin = u8::try_from(spawn_reason::PLUGIN).unwrap();
+    assert_eq!(
+        *hooks.0.lock().unwrap(),
+        vec![
+            (spawn_reason::PLUGIN, Some(plugin)),
+            (spawn_reason::DEFAULT, Some(0))
+        ]
+    );
+    assert_eq!(
+        level.entities.spawn_info(id).map(|i| i.reason),
+        Some(plugin)
+    );
+}
+
 /// An entity a plugin made not persistent (`Entity.setPersistent(false)`) is left out when its
 /// chunk's entities are written; the others stay.
 #[test]
@@ -413,4 +470,102 @@ fn death_listener_can_remove_the_falling_mob_during_its_tick() {
     assert_eq!(xp, 7);
     assert!(!level.entities.store.contains(id));
     assert_eq!(level.entities.take_destroyed(), vec![uuid]);
+}
+
+#[test]
+fn dismount_listener_removes_seat_once() {
+    use crate::hooks::{Event, EventKind, GameHooks};
+    use crate::state::Entities;
+    use hybrid_world::entity::EntityFlags;
+
+    struct Listener;
+    impl GameHooks for Listener {
+        fn wants(&self, kind: EventKind) -> bool {
+            kind == EventKind::VehicleExit
+        }
+
+        fn event_entities(&self, _: Option<&Level>, entities: &mut Entities, event: &mut Event) {
+            let seat = entities.store.by_uuid(event.other).expect("seat");
+            let rider = entities.store.by_uuid(event.entity).expect("rider");
+            assert_eq!(entities.vehicle_of(rider), Some(seat));
+            assert!(entities.remove_by_plugin(seat));
+            assert!(!entities.remove_by_plugin(seat));
+        }
+    }
+
+    let mut level = flat_level();
+    let seat = load(
+        &mut level,
+        r#"{id:"minecraft:armor_stand",Pos:[4.5d,0d,4.5d]}"#,
+    );
+    let uuid = level.entities.store.get(seat).expect("seat").uuid();
+    let rider = crate::block::spawner_tests::add_player(
+        &mut level,
+        Vec3::new(4.5, 0.0, 4.5),
+        hybrid_config::GameMode::Survival,
+    );
+    level.set_hooks(std::sync::Arc::new(Listener));
+    with_tick(&mut level, rider, 0, |t| {
+        assert!(crate::riding::start_riding(
+            t.ents, t.env, rider, seat, true
+        ));
+        assert_eq!(crate::riding::stop_riding(t.ents, t.env, rider), Some(seat));
+        assert_eq!(crate::riding::stop_riding(t.ents, t.env, rider), None);
+        assert!(!t.ents.store.contains(seat));
+        assert_eq!(t.ents.take_destroyed(), vec![uuid]);
+        assert!(
+            !t.ents
+                .player(rider)
+                .expect("player")
+                .connection
+                .movement
+                .passenger
+        );
+        assert!(
+            !t.ents
+                .store
+                .get(rider)
+                .expect("rider")
+                .flags()
+                .contains(EntityFlags::PASSENGER)
+        );
+    });
+}
+
+/// A pickup listener that removes the item (a plugin that takes it itself): the mob gets
+/// nothing, so the item exists nowhere twice.
+#[test]
+fn pickup_listener_that_removes_the_item_leaves_the_mob_empty_handed() {
+    use crate::hooks::{Event, EventKind, GameHooks};
+    use crate::state::Entities;
+
+    struct Listener;
+    impl GameHooks for Listener {
+        fn wants(&self, kind: EventKind) -> bool {
+            kind == EventKind::EntityPickupItem
+        }
+
+        fn event_entities(&self, _: Option<&Level>, entities: &mut Entities, event: &mut Event) {
+            let item = entities.store.by_uuid(event.other).expect("item");
+            assert!(entities.remove_by_plugin(item));
+        }
+    }
+
+    let mut level = flat_level();
+    let zombie = load(
+        &mut level,
+        r#"{id:"minecraft:zombie",Pos:[4.5d,0d,4.5d],CanPickUpLoot:1b}"#,
+    );
+    let item = load(
+        &mut level,
+        r#"{id:"minecraft:item",Pos:[4.5d,0d,4.5d],PickupDelay:0s,Item:{id:"minecraft:iron_sword",count:1}}"#,
+    );
+    level.set_hooks(std::sync::Arc::new(Listener));
+    with_tick(&mut level, zombie, 0, |t| {
+        let rules = crate::mob::equipment::PickupRules::default();
+        crate::mob::equipment::pick_up_items(t, &rules, None, (1.0, 0.0, 1.0));
+    });
+    assert!(!level.entities.store.contains(item));
+    let held = &level.entities.mob(zombie).expect("zombie").equipment.items;
+    assert!(held.iter().all(crate::item::ItemStack::is_empty));
 }

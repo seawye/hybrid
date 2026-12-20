@@ -2,6 +2,7 @@
 //! dropped on the ground carry only what changes their look. Off by default; then stacks go out
 //! unchanged like in Vanilla, at no cost.
 
+use hybrid_data::names;
 use std::borrow::Cow;
 use std::sync::OnceLock;
 
@@ -10,17 +11,17 @@ use hybrid_protocol::item::{ComponentPatch, ItemStack};
 /// Components that change how an item looks on a player or on the ground: kept by
 /// `hide-item-meta`.
 const VISUAL: [&str; 11] = [
-    "minecraft:dyed_color",
-    "minecraft:trim",
-    "minecraft:banner_patterns",
-    "minecraft:base_color",
-    "minecraft:profile",
-    "minecraft:item_model",
-    "minecraft:custom_model_data",
-    "minecraft:equippable",
-    "minecraft:enchantment_glint_override",
-    "minecraft:charged_projectiles",
-    "minecraft:pot_decorations",
+    names::data_component_type::DYED_COLOR,
+    names::data_component_type::TRIM,
+    names::data_component_type::BANNER_PATTERNS,
+    names::data_component_type::BASE_COLOR,
+    names::data_component_type::PROFILE,
+    names::data_component_type::ITEM_MODEL,
+    names::data_component_type::CUSTOM_MODEL_DATA,
+    names::data_component_type::EQUIPPABLE,
+    names::data_component_type::ENCHANTMENT_GLINT_OVERRIDE,
+    names::data_component_type::CHARGED_PROJECTILES,
+    names::data_component_type::POT_DECORATIONS,
 ];
 
 /// The component type ids the obfuscation needs, resolved from the registry once.
@@ -39,9 +40,9 @@ fn ids() -> &'static Ids {
         visual.sort_unstable();
         Ids {
             visual,
-            damage: id("minecraft:damage"),
-            enchantments: id("minecraft:enchantments"),
-            glint: id("minecraft:enchantment_glint_override"),
+            damage: id(names::data_component_type::DAMAGE),
+            enchantments: id(names::data_component_type::ENCHANTMENTS),
+            glint: id(names::data_component_type::ENCHANTMENT_GLINT_OVERRIDE),
         }
     })
 }

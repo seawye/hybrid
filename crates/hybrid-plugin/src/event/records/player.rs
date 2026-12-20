@@ -130,6 +130,23 @@ impl<'a> LoginEvent<'a> {
     pub fn hostname(&self) -> &'a str {
         self.lent.str(self.raw.hostname)
     }
+
+    ///  Since 1.35. `PLAYER_PRE_LOGIN`: the properties of the profile the player logs in
+    ///  with (its skin and cape), as the session server's JSON array
+    ///  (`[{"name":…,"value":…,"signature":…}]`). Empty on `PLAYER_LOGIN`.
+    pub fn properties(&self) -> &'a str {
+        self.lent.str(self.raw.properties)
+    }
+
+    ///  Since 1.35. `PLAYER_PRE_LOGIN` only (null on `PLAYER_LOGIN`): replaces the profile
+    ///  this connection logs in with, as the session server's JSON object
+    ///  (`{"id":…,"name":…,"properties":[…]}`, any text format). The player, its own
+    ///  client and everyone who sees it get that profile; it is not stored. A missing
+    ///  `id` or `name` keeps the player's; a profile with an invalid name or more than
+    ///  the protocol allows is ignored.
+    pub fn set_profile(&mut self, text: &crate::Text) {
+        self.lent.set_text(self.raw.profile_out, text);
+    }
 }
 
 ///  `PLAYER_CHAT` and `PLAYER_COMMAND`.
@@ -183,6 +200,19 @@ impl<'a> PlayerTextEvent<'a> {
     ///  whole line), for commands the command line that runs (plain).
     pub fn set_text(&mut self, text: &crate::Text) {
         self.lent.set_text(self.raw.text_out, text);
+    }
+
+    ///  Since 1.36. `PLAYER_CHAT`: the online players the message may go to (Bukkit's
+    ///  recipients, Paper's viewers); empty for commands.
+    pub fn recipients(&self) -> &'a [abi::Uuid] {
+        self.lent.items(self.raw.recipients)
+    }
+
+    ///  Since 1.36. One entry per entry of `recipients`: non-zero when that player sees
+    ///  the message (all at first). Handlers clear an entry to hide the message from the
+    ///  player, or set it again. The signature stays as it is.
+    pub fn receives(&mut self) -> &mut [abi::Bool] {
+        self.lent.items_mut(self.raw.receives)
     }
 }
 

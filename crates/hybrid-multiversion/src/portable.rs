@@ -387,42 +387,6 @@ impl Items<'_> {
         Ok(())
     }
 
-    /// A `HashedStack` (1.21.5) for a newer version: item and component type ids follow.
-    pub(crate) fn hashed_stack(&self, r: &mut Reader<'_>, out: &mut Vec<u8>) -> Result<()> {
-        if !io::boolean(r, out)? {
-            return Ok(());
-        }
-        let item = r.varint()?;
-        write_varint(out, self.id("minecraft:item", item).unwrap_or(1));
-        io::varint(r, out)?;
-        let added = io::len(r, 256, 5)?;
-        let mut body = Vec::new();
-        let mut kept = 0usize;
-        for _ in 0..added {
-            let t = r.varint()?;
-            let hash = r.take(4)?;
-            if let Some(t) = self.component_type(t) {
-                write_varint(&mut body, t);
-                body.extend_from_slice(hash);
-                kept = kept.saturating_add(1);
-            }
-        }
-        io::write_len(out, kept);
-        out.extend_from_slice(&body);
-        let removed = io::len(r, 256, 1)?;
-        let mut body = Vec::new();
-        let mut kept = 0usize;
-        for _ in 0..removed {
-            if let Some(t) = self.component_type(r.varint()?) {
-                write_varint(&mut body, t);
-                kept = kept.saturating_add(1);
-            }
-        }
-        io::write_len(out, kept);
-        out.extend_from_slice(&body);
-        Ok(())
-    }
-
     /// `potion_contents`: potion, color, custom effects and (1.21.2) custom name.
     #[inline]
     fn potion_contents(

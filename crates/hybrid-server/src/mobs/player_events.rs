@@ -1,6 +1,7 @@
 //! Plugin events of a player's attacks and interactions with entities.
 
 use hybrid_base::Vec3;
+use hybrid_data::names;
 use hybrid_game::entities::Entities;
 use hybrid_game::player::EntityAction;
 use hybrid_protocol::packets::play::serverbound::Hand;
@@ -8,10 +9,13 @@ use hybrid_world::entity::EntityId;
 
 /// Bukkit's `PlayerInteractEntityEvent` (with the hand and the packet's offset from the
 /// target; the event gets the point clicked in the world) or, without, the attack of `target`
-/// (`PLAYER_ATTACK_ENTITY`); `true` when a plugin cancelled it.
+/// (`PLAYER_ATTACK_ENTITY`); `true` when a plugin cancelled it or removed the target. The
+/// handlers get the world's entities writable, as on Paper (moving, removing or tagging the
+/// target, changing the player's inventory).
 pub(super) fn player_entity_event(
     hooks: &dyn hybrid_game::hooks::GameHooks,
-    ents: &Entities,
+    level: &hybrid_game::level::Level,
+    ents: &mut Entities,
     player: EntityId,
     target: EntityId,
     interact: Option<(Hand, Vec3)>,
@@ -31,7 +35,7 @@ pub(super) fn player_entity_event(
     let stack = hybrid_game::mob::held(ents, player, hand);
     let mut ev = hybrid_game::hooks::Event {
         entity: pe.uuid(),
-        entity_type: "minecraft:player".to_owned(),
+        entity_type: names::entity_type::PLAYER.to_owned(),
         other: te.uuid(),
         other_type: te.kind().name().to_owned(),
         key: hybrid_game::item::item_id(&stack).name().to_owned(),
@@ -45,8 +49,9 @@ pub(super) fn player_entity_event(
         };
         ev.to = hybrid_game::hooks::Place::at(te.pos() + at);
     }
-    hooks.event(hybrid_game::hooks::HookWorld::entities(ents), &mut ev);
-    ev.cancelled
+    hooks.event_entities(Some(level), ents, &mut ev);
+    // A target a handler removed (e.g. picked up into an item) is not used or attacked.
+    ev.cancelled || ents.store.get(target).is_none()
 }
 
 /// Paper's `PlayerUseUnknownEntityEvent`: the player attacked or used an entity id no entity
@@ -76,7 +81,7 @@ pub(super) fn unknown_entity_event(
     };
     let mut ev = hybrid_game::hooks::Event {
         entity: uuid,
-        entity_type: "minecraft:player".to_owned(),
+        entity_type: names::entity_type::PLAYER.to_owned(),
         value: i64::from(network_id),
         flags: u32::from(attack),
         cause: match hand {

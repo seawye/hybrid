@@ -52,6 +52,14 @@ impl Owned for PluginWorld<'_> {
     fn owns(&self, subject: &Subject) -> bool {
         owns(self, self.handle(), subject)
     }
+
+    fn last_tick(
+        &self,
+        subject: &Subject,
+        visitor: &mut dyn FnMut(&mut dyn hybrid_plugin_host::api::World),
+    ) {
+        crate::last_tick::visit(self.0.entities(), subject, visitor);
+    }
 }
 
 impl ReadWorld for LevelView<'_> {
@@ -81,10 +89,10 @@ impl ReadWorld for LevelView<'_> {
         self.damage
             .as_ref()
             .and_then(|d| d.read().entities)
-            .or(self.death_entities.as_deref())
+            .or(self.lent_entities.as_deref())
             .or(world.entities)
-            .or(world.level.map(|l| &l.entities))
-            .or(self.lent_level().map(|l| &l.entities))
+            .or(world.level.map(|l| &*l.entities))
+            .or(self.lent_level().map(|l| &*l.entities))
             .ok_or(hybrid_abi::status::WRONG_OWNER)
     }
 
@@ -117,6 +125,16 @@ impl Owned for LevelView<'_> {
         // The acting player lent with its inventory (an event without its level) is its own.
         matches!(*subject, Subject::Entity(uuid) if self.player_inventory(uuid.to_u128()).is_some())
             || owns(self, self.handle(), subject)
+    }
+
+    fn last_tick(
+        &self,
+        subject: &Subject,
+        visitor: &mut dyn FnMut(&mut dyn hybrid_plugin_host::api::World),
+    ) {
+        if let Ok(entities) = self.entities() {
+            crate::last_tick::visit(entities, subject, visitor);
+        }
     }
 }
 

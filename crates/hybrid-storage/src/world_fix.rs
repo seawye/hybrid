@@ -20,6 +20,7 @@
 //! Worlds older than 1.20 ([`OLDEST_DATA_VERSION`]) are refused before anything changes: their
 //! chunks are not upgraded by this server.
 
+use hybrid_data::names;
 use hybrid_platform::fs;
 use std::collections::BTreeSet;
 use std::io;
@@ -511,10 +512,14 @@ fn hardcore_spectators(world: &Path, data: &Compound) -> io::Result<()> {
         return Ok(());
     }
     let path = world.join("data/minecraft/game_rules.dat");
-    let Some(mut rules) = crate::saved_data::read_saved_data(world, "minecraft:game_rules")? else {
+    let Some(mut rules) = crate::saved_data::read_saved_data(
+        world,
+        names::test_environment_definition_type::GAME_RULES,
+    )?
+    else {
         return Ok(());
     };
-    rules.insert("minecraft:spectators_generate_chunks", true);
+    rules.insert(names::game_rule::SPECTATORS_GENERATE_CHUNKS, true);
     write_saved(&path, Tag::Compound(rules), HARDCORE_SPECTATORS_VERSION)
 }
 

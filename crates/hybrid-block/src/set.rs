@@ -1,6 +1,7 @@
 //! Sets of blocks: resolved block tags, one bit per block id.
 
 use hybrid_data::block::{BlockId, BlockState};
+use hybrid_data::names;
 use hybrid_data::registry::qualify;
 use hybrid_datapack::LoadedPacks;
 
@@ -16,7 +17,10 @@ impl BlockSet {
     pub fn from_tag(packs: &LoadedPacks, tag: &str) -> Self {
         let tag = qualify(tag.trim_start_matches('#'));
         let mut set = Self::default();
-        if let Some(entries) = packs.tags("minecraft:block").and_then(|t| t.get(&*tag)) {
+        if let Some(entries) = packs
+            .tags(names::registry::BLOCK)
+            .and_then(|t| t.get(&*tag))
+        {
             for entry in entries {
                 if let Some(block) = BlockId::by_name(entry) {
                     set.insert(block);

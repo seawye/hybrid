@@ -49,7 +49,7 @@ impl Chicken {
 
 impl Enderman {
     const NEW: Enderman = Enderman {
-        carried: None,
+        carried: crate::state::cut::Tracked::new(None),
         creepy: false,
         stared_at: false,
         target_change_time: 0,

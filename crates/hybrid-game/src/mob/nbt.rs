@@ -11,6 +11,7 @@
 use hybrid_base::Vec3;
 use hybrid_base::random::LegacyRandom;
 use hybrid_data::entity::{EntityTypeId, ids};
+use hybrid_data::names;
 use hybrid_data::registry::qualify;
 use hybrid_nbt::{Compound, List, Tag};
 use hybrid_world::entity::{EntityFlags, EntityRef, Rotation};
@@ -242,7 +243,7 @@ pub fn save_mob(
             }
             if m.kind == Kind::Sheep {
                 out.insert("Color", super::fam::classic::sheep(m).color as i8);
-                out.insert("Sheared", m.sheared);
+                out.insert("Sheared", *m.sheared);
             } else {
                 let (variants, sounds) = super::kinds::farm_registries(m.kind);
                 let v = super::variants::entry_name(variants, m.variant, || {
@@ -266,7 +267,7 @@ pub fn save_mob(
         }
         Kind::Skeleton => super::fam::undead::skeletons::save_conversion(m, &mut out),
         Kind::Enderman => {
-            if let Some(state) = super::fam::classic::enderman(m).carried {
+            if let Some(state) = *super::fam::classic::enderman(m).carried {
                 out.insert(
                     "carriedBlockState",
                     crate::level::block_entity::write_state_codec(state),
@@ -336,7 +337,7 @@ fn created_attributes(m: &MobData) -> Vec<Tag> {
         bonus.insert("amount", m.spawn_bonus);
         bonus.insert("operation", "add_multiplied_base");
         let mut c = Compound::new();
-        c.insert("id", "minecraft:follow_range");
+        c.insert("id", names::attribute::FOLLOW_RANGE);
         c.insert("base", super::Attrs::of(m.kind.type_id()).follow_range);
         c.insert("modifiers", hybrid_nbt::List(vec![Tag::Compound(bonus)]));
         list.push(Tag::Compound(c));
@@ -354,9 +355,12 @@ fn created_attributes(m: &MobData) -> Vec<Tag> {
         modifier.insert("amount", x.amount);
         modifier.insert("operation", "add_value");
         let mut c = Compound::new();
-        c.insert("id", "minecraft:armor");
+        c.insert("id", names::attribute::ARMOR);
         c.insert("base", super::Attrs::of(m.kind.type_id()).armor);
-        c.insert("modifiers", hybrid_nbt::List(vec![Tag::Compound(modifier)]));
+        c.insert(
+            "modifiers",
+            hybrid_nbt::List(vec![Tag::Compound(modifier)]),
+        );
         list.push(Tag::Compound(c));
     }
     if m.tick_count > 0 {
@@ -366,7 +370,7 @@ fn created_attributes(m: &MobData) -> Vec<Tag> {
         );
         if let Some(base) = base {
             let mut c = Compound::new();
-            c.insert("id", "minecraft:movement_speed");
+            c.insert("id", names::attribute::MOVEMENT_SPEED);
             c.insert("base", base);
             list.push(Tag::Compound(c));
         }
@@ -376,9 +380,9 @@ fn created_attributes(m: &MobData) -> Vec<Tag> {
 
 fn variant_name(v: i32) -> &'static str {
     match v {
-        0 => "minecraft:cold",
-        2 => "minecraft:warm",
-        _ => "minecraft:temperate",
+        0 => names::chicken_variant::COLD,
+        2 => names::chicken_variant::WARM,
+        _ => names::chicken_variant::TEMPERATE,
     }
 }
 
@@ -514,7 +518,7 @@ fn read_mob(m: &mut MobData, tag: &Compound) {
             if kind == Kind::Sheep {
                 super::fam::classic::sheep_mut(m).color =
                     u8::try_from(int(tag, "Color").unwrap_or(0) & 15).unwrap_or(0);
-                m.sheared = tag.get_bool_or("Sheared", false);
+                *m.sheared = tag.get_bool_or("Sheared", false);
             } else {
                 let (variants, sounds) = super::kinds::farm_registries(kind);
                 let id = |name: &str| {
@@ -558,7 +562,7 @@ fn read_mob(m: &mut MobData, tag: &Compound) {
                 .get("carriedBlockState")
                 .and_then(crate::level::block_entity::read_state_codec)
                 .filter(|s| !s.is_air());
-            super::fam::classic::enderman_mut(m).carried = carried;
+            *super::fam::classic::enderman_mut(m).carried = carried;
             super::common::load_anger(m, tag, 0);
         }
         Kind::Spider => {}
@@ -708,9 +712,9 @@ pub fn save_arrow(
 /// The sound an arrow makes when it hits (`soundEvent`).
 fn hit_sound(a: &super::projectile::ArrowData) -> &'static str {
     if a.crossbow_sound {
-        "minecraft:item.crossbow.hit"
+        names::sound_event::ITEM_CROSSBOW_HIT
     } else {
-        "minecraft:entity.arrow.hit"
+        names::sound_event::ENTITY_ARROW_HIT
     }
 }
 
@@ -747,7 +751,7 @@ pub fn load_arrow(
             fire: int(tag, "Fire").unwrap_or(0).max(0),
             touching_water: false,
             fluid_tracked: false,
-            item,
+            item: crate::state::cut::Tracked::new(item),
             in_ground_time: 0,
             spectral_duration: int(tag, "Duration").unwrap_or(200),
             has_been_shot: tag.get_bool_or("HasBeenShot", false),
@@ -757,12 +761,12 @@ pub fn load_arrow(
             pierced_killed: Vec::new(),
             crossbow_sound: matches!(
                 tag.get("SoundEvent"),
-                Some(Tag::String(s)) if s.as_str() == "minecraft:item.crossbow.hit"
+                Some(Tag::String(s)) if s.as_str() == names::sound_event::ITEM_CROSSBOW_HIT
             ),
-            weapon: match tag.get("weapon") {
+            weapon: crate::state::cut::Tracked::new(match tag.get("weapon") {
                 Some(Tag::Compound(c)) => Some(hybrid_item::item_nbt::stack_from_nbt(c)),
                 _ => None,
-            },
+            }),
             last_deflected: None,
         },
     ))
@@ -778,9 +782,9 @@ fn arrow_item(kind: EntityTypeId, tag: &Compound) -> crate::item::ItemStack {
         return item;
     }
     let name = if kind == ids::SPECTRAL_ARROW {
-        "minecraft:spectral_arrow"
+        names::item::SPECTRAL_ARROW
     } else {
-        "minecraft:arrow"
+        names::item::ARROW
     };
     crate::item::ItemStack::new(hybrid_data::registry::ITEM.id(name).unwrap_or(0), 1)
 }
@@ -802,15 +806,15 @@ pub fn apply_arrow(a: &mut super::projectile::ArrowData, kind: EntityTypeId, tag
     a.left_owner = tag.get_bool_or("LeftOwner", false);
     a.pickup = u8::try_from(int(tag, "pickup").unwrap_or(0).clamp(0, 2)).unwrap_or(0);
     a.fire = int(tag, "Fire").unwrap_or(0).max(0);
-    a.item = arrow_item(kind, tag);
+    *a.item = arrow_item(kind, tag);
     a.spectral_duration = int(tag, "Duration").unwrap_or(200);
     a.has_been_shot = tag.get_bool_or("HasBeenShot", false);
     a.pierce_level = u8::try_from(int(tag, "PierceLevel").unwrap_or(0).clamp(0, 127)).unwrap_or(0);
     a.crossbow_sound = matches!(
         tag.get("SoundEvent"),
-        Some(Tag::String(s)) if s.as_str() == "minecraft:item.crossbow.hit"
+        Some(Tag::String(s)) if s.as_str() == names::sound_event::ITEM_CROSSBOW_HIT
     );
-    a.weapon = match tag.get("weapon") {
+    *a.weapon = match tag.get("weapon") {
         Some(Tag::Compound(c)) => Some(hybrid_item::item_nbt::stack_from_nbt(c)),
         _ => None,
     };
@@ -825,7 +829,7 @@ pub fn save_boat(
     let mut out = Compound::new();
     save_entity(core, &mut out);
     out.insert("fall_distance", b.fall_distance);
-    out.insert("Fire", 0_i16);
+    out.insert("Fire", b.fire_ticks.clamp(-32768, 32767) as i16);
     out.insert("Air", 300_i16);
     if let Some(name) = b.custom_name.as_deref()
         && let Some(tag) = component_tag(name)
@@ -867,9 +871,10 @@ pub fn load_boat(
     let e = load_entity(tag)?;
     let mut b = crate::state::vehicle::BoatData::new(kind, seed);
     b.custom_name = tag.get("CustomName").and_then(tag_component);
+    b.fire_ticks = int(tag, "Fire").unwrap_or(0);
     b.pending_leash = leash_ref(tag);
     if kind.chest {
-        b.loot_table = load_chest_vehicle(tag, &mut b.items);
+        *b.loot_table = load_chest_vehicle(tag, &mut b.items);
     }
     Some((e, b))
 }
@@ -877,11 +882,12 @@ pub fn load_boat(
 /// `Entity.load` on a boat (`/data`, `entity_data`): its name and chest contents from `tag`.
 pub fn apply_boat(b: &mut crate::state::vehicle::BoatData, tag: &Compound) {
     b.custom_name = tag.get("CustomName").and_then(tag_component);
+    b.fire_ticks = int(tag, "Fire").unwrap_or(0);
     if b.kind.chest {
         b.items
             .iter_mut()
             .for_each(|s| *s = crate::item::ItemStack::EMPTY);
-        b.loot_table = load_chest_vehicle(tag, &mut b.items);
+        *b.loot_table = load_chest_vehicle(tag, &mut b.items);
     }
 }
 
@@ -921,7 +927,7 @@ pub fn save_minecart(core: &EntityRef<'_>, m: &crate::state::minecart::MinecartD
     let mut out = Compound::new();
     save_entity(core, &mut out);
     out.insert("fall_distance", m.fall_distance);
-    out.insert("Fire", 0_i16);
+    out.insert("Fire", m.fire_ticks.clamp(-32768, 32767) as i16);
     out.insert("Air", 300_i16);
     if let Some(name) = m.custom_name.as_deref()
         && let Some(tag) = component_tag(name)
@@ -1002,6 +1008,7 @@ pub fn apply_minecart(m: &mut crate::state::minecart::MinecartData, tag: &Compou
     let kind = m.kind;
     m.custom_name = tag.get("CustomName").and_then(tag_component);
     m.fall_distance = double(tag, "fall_distance").unwrap_or(0.0);
+    m.fire_ticks = int(tag, "Fire").unwrap_or(0);
     if let Some(state) = tag
         .get("DisplayState")
         .and_then(crate::level::block_entity::read_state_codec)
@@ -1013,7 +1020,7 @@ pub fn apply_minecart(m: &mut crate::state::minecart::MinecartData, tag: &Compou
     m.first_tick = tag.get_bool_or("HasTicked", false);
     match kind {
         MinecartKind::Chest | MinecartKind::Hopper => {
-            m.loot_table = load_chest_vehicle(tag, &mut m.items);
+            *m.loot_table = load_chest_vehicle(tag, &mut m.items);
             if kind == MinecartKind::Hopper {
                 m.enabled = tag.get_bool_or("Enabled", true);
             }

@@ -359,8 +359,59 @@ impl ContainerRef {
         (0..self.size(level)).collect()
     }
 
-    /// `getMaxStackSize()`: 1 for a jukebox and a chiseled bookshelf, else 99.
+    /// The block entity whose slot size a plugin may set (Paper's `maxStack`, not saved):
+    /// chests, barrels, shulker boxes, dispensers and droppers; a double chest's first half,
+    /// as Bukkit's `CompoundContainer` reads it.
+    fn sized(self, level: &Level) -> Option<&crate::state::block::container::Container> {
+        let (ContainerRef::Block(pos) | ContainerRef::Double(pos, _)) = self else {
+            return None;
+        };
+        match level.block_entity(pos) {
+            Some(BlockEntity::Container(c)) => Some(c),
+            _ => None,
+        }
+    }
+
+    /// Bukkit's `Inventory.getMaxStackSize` of a container block with that setting: what a
+    /// plugin set, else 99. `None` for other holders (entities, hoppers, furnaces, ...).
+    pub fn plugin_max_stack(self, level: &Level) -> Option<u32> {
+        self.sized(level).map(|c| {
+            c.max_stack
+                .unwrap_or(crate::state::menu::CONTAINER_MAX.unsigned_abs())
+        })
+    }
+
+    /// Bukkit's `Inventory.setMaxStackSize` (both halves of a double chest). Lowering it
+    /// shortens no stack: only what is put in later is cut. `false` for holders without it.
+    pub fn set_plugin_max_stack(self, level: &mut Level, max: u32) -> bool {
+        if self.sized(level).is_none() {
+            return false;
+        }
+        let halves = match self {
+            ContainerRef::Double(a, b) => [Some(a), Some(b)],
+            ContainerRef::Block(p) => [Some(p), None],
+            _ => [None, None],
+        };
+        for pos in halves.into_iter().flatten() {
+            if let Some(BlockEntity::Container(c)) = level.block_entity_mut(pos) {
+                c.max_stack = Some(max);
+            }
+        }
+        true
+    }
+
+    /// `Container.getMaxStackSize()` where a plugin set it: `None` otherwise.
+    pub fn max_stack_override(self, level: &Level) -> Option<i32> {
+        self.sized(level)
+            .and_then(|c| c.max_stack)
+            .map(|max| i32::try_from(max).unwrap_or(i32::MAX))
+    }
+
+    /// `getMaxStackSize()`: what a plugin set, 1 for a jukebox and a chiseled bookshelf, else 99.
     fn max_stack(self, level: &Level, slot: usize) -> i32 {
+        if let Some(max) = self.max_stack_override(level) {
+            return max;
+        }
         match self
             .locate(level, slot)
             .and_then(|(p, _)| level.block_entity(p))

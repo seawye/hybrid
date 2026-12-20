@@ -119,3 +119,80 @@ fn dropper_keeps_what_the_handler_left() {
     assert!(crate::block::dispenser::dispense_from(&mut level, HOPPER));
     assert_eq!((count(&level, HOPPER), count(&level, BELOW)), (0, 0));
 }
+
+#[test]
+fn partial_pickup_by_hoppers_syncs_the_remainder_even_in_vanilla() {
+    use crate::block::container::ContainerRef;
+    use crate::hooks::HookWorld;
+    use crate::item_entity::ItemData;
+    use crate::minecart::{self, MinecartData, MinecartKind};
+    use hybrid_base::Vec3;
+    use hybrid_world::entity::{EntityFlags, NetworkIds, Rotation};
+
+    struct Cancel(bool);
+
+    impl GameHooks for Cancel {
+        fn wants(&self, kind: EventKind) -> bool {
+            kind == EventKind::InventoryPickupItem
+        }
+        fn event(&self, _: HookWorld<'_>, event: &mut Event) {
+            event.cancelled = self.0;
+        }
+    }
+
+    let mut level = flat_level();
+    place(&mut level, HOPPER, ids::HOPPER);
+    let net = NetworkIds::new();
+    let pos = Vec3::new(4.5, -58.0, 4.5);
+    let cart = minecart::spawn(
+        &mut level.entities,
+        &net,
+        1,
+        pos,
+        Rotation::default(),
+        MinecartData::new(MinecartKind::Hopper, 0),
+    );
+    let logs = |n| ItemStack::new(items::OAK_LOG.0, n);
+    for into in [ContainerRef::Block(HOPPER), ContainerRef::Entity(cart)] {
+        for slot in 0..into.size(&level) {
+            into.set(&mut level, slot, logs(if slot == 0 { 59 } else { 64 }));
+        }
+        let drop = level.entities.spawn_item(
+            net.next(),
+            2,
+            pos,
+            Vec3::ZERO,
+            0.0,
+            ItemData::new(logs(6), 0, None, 0),
+        );
+        level
+            .entities
+            .store
+            .get_mut(drop)
+            .unwrap()
+            .set_flags(EntityFlags::DATA_DIRTY, false);
+        for cancel in [true, false] {
+            level.set_hooks(Arc::new(Cancel(cancel)));
+            assert!(!super::add_item_entity(&mut level, into, drop));
+            assert_eq!(into.get(&level, 0), logs(if cancel { 59 } else { 64 }));
+            assert_eq!(
+                *level.entities.item(drop).unwrap().stack,
+                logs(if cancel { 6 } else { 1 })
+            );
+            assert_eq!(
+                level
+                    .entities
+                    .store
+                    .get(drop)
+                    .unwrap()
+                    .flags()
+                    .contains(EntityFlags::DATA_DIRTY),
+                !cancel
+            );
+        }
+        into.set(&mut level, 0, logs(63));
+        assert!(super::add_item_entity(&mut level, into, drop));
+        assert_eq!(into.get(&level, 0), logs(64));
+        assert!(level.entities.item(drop).is_none());
+    }
+}

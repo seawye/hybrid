@@ -27,6 +27,15 @@ pub struct Loc {
 }
 
 /// The entities of one world.
+///
+/// Positions and sections change only through [`EntityMut::set_pos`] and spawn/despawn, which
+/// keep the [`SectionIndex`] and its member marks for the journal cut up to date; the columns
+/// cannot be written from outside:
+///
+/// ```compile_fail
+/// let mut store = hybrid_world::entity::EntityStore::new();
+/// store.core.pos.push(hybrid_base::Vec3::ZERO);
+/// ```
 #[derive(Debug, Default)]
 pub struct EntityStore {
     pub(super) rows: Locator,
@@ -49,6 +58,12 @@ pub struct EntityStore {
     pub(super) next_seq: u64,
     /// The tick order.
     pub(super) tick_order: TickOrder,
+    /// Grows with every entity added or removed ([`EntityStore::members_seq`]).
+    members_seq: u64,
+    /// Synched data items set since the last [`EntityStore::clear_forced_data`] by entity, as a
+    /// bit per item index: sent with the next update also when their value is back to the one
+    /// sent last (Vanilla's dirty items: `set` with a change or `forceDirty`).
+    pub(super) forced_data: FxHashMap<EntityId, u64>,
 }
 
 impl EntityStore {
@@ -67,6 +82,22 @@ impl EntityStore {
         self.changes.shrink_to_fit();
         self.ticking_chunks.shrink_to_fit();
         self.by_uuid.shrink_to_fit();
+        self.forced_data.shrink_to_fit();
+    }
+
+    /// The synched data items of `id` set since the data was last sent, as a bit per item
+    /// index ([`EntityMut::force_data_item`]).
+    #[inline]
+    pub fn forced_data(&self, id: EntityId) -> u64 {
+        if self.forced_data.is_empty() {
+            return 0;
+        }
+        self.forced_data.get(&id).copied().unwrap_or(0)
+    }
+
+    /// Forgets the forced items; called after the data updates were encoded.
+    pub fn clear_forced_data(&mut self) {
+        self.forced_data.clear();
     }
 
     /// Number of entities.
@@ -154,6 +185,12 @@ impl EntityStore {
         &self.sections
     }
 
+    /// The entities of the chunk are written into its record: entities that entered or left
+    /// it before count as written ([`SectionIndex::members_changed`]).
+    pub fn clean_members(&mut self, x: i32, z: i32) {
+        self.sections.clean_members(x, z);
+    }
+
     /// Read access to one entity.
     #[inline]
     pub fn get(&self, id: EntityId) -> Option<EntityRef<'_>> {
@@ -236,7 +273,15 @@ impl EntityStore {
         self.core.section_slot.push(section_slot);
         self.index_uuid(id, new.uuid);
         self.changes.push(LevelChange::Entered(id));
+        self.members_seq += 1;
         id
+    }
+
+    /// Grows with every entity added or removed: whether a piece of code added or removed
+    /// any entity (the journal cut counts what a mob's tick did).
+    #[inline]
+    pub fn members_seq(&self) -> u64 {
+        self.members_seq
     }
 
     /// The next `tick_seq`.
@@ -272,6 +317,8 @@ impl EntityStore {
         self.unindex_uuid(id, old);
         self.core.uuid[loc.row as usize] = uuid;
         self.index_uuid(id, uuid);
+        let section = self.core.section[loc.row as usize];
+        self.sections.mark_members(section.x, section.z);
     }
 
     /// Removes an entity. The caller removes the returned kind row from its kind store and
@@ -303,7 +350,11 @@ impl EntityStore {
             self.rows.update(moved, |l| l.row = loc.row);
         }
         self.order_remove(slot);
+        if !self.forced_data.is_empty() {
+            self.forced_data.remove(&id);
+        }
         self.changes.push(LevelChange::Left(removed));
+        self.members_seq += 1;
         Some(removed)
     }
 

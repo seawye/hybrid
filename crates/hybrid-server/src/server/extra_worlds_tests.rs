@@ -18,8 +18,10 @@ use crate::dimensions::Environment;
 const WAIT: Duration = Duration::from_secs(180);
 
 fn start(name: &str, toml: &str) -> (PathBuf, Server) {
-    let dir =
-        std::env::temp_dir().join(format!("hybrid-extra-worlds-{name}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "hybrid-extra-worlds-{name}-{}",
+        std::process::id()
+    ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     (dir.clone(), start_in(&dir, toml))
@@ -387,8 +389,8 @@ fn invalid_density_rejects_world_before_saving_generator() {
         worldgen_cache_shift: 0,
         java_math: None,
     });
-    let spec =
-        crate::worlds::WorldSpec::from_config(&hybrid_config::ExtraWorld::new("Broken")).unwrap();
+    let spec = crate::worlds::WorldSpec::from_config(&hybrid_config::ExtraWorld::new("Broken"))
+        .unwrap();
     let error = server.open_world(&spec, false).unwrap_err().to_string();
     assert!(error.contains(key), "{error}");
     assert!(
@@ -524,8 +526,8 @@ fn new_worlds_are_dimension_folders_and_old_ones_stay() {
     assert!(!dir.join("Hub").exists());
     assert_paper_world(&hub_dir, "minecraft:the_nether");
     assert!(
-        !hub_dir.join("hybrid/format").exists(),
-        "a new world takes storage.world-format (Anvil by default)"
+        hub_dir.join("hybrid/format").is_file(),
+        "a new world takes storage.world-format"
     );
     let old = open(&services, "Old", world_create_flag::EXISTING).unwrap();
     let old = WorldId(u16::try_from(old.index).unwrap());
@@ -637,6 +639,9 @@ fn extra_worlds_tick_on_their_own_threads() {
 #[test]
 fn save_all_reports_level_dat_failure_and_recovery() {
     let (dir, mut server) = start("save-all-failure", "");
+    // Unthrottled ticks awaiting the writer can trigger a pause save or periodic autosave.
+    server.set_pause_when_empty(0);
+    server.ticks_until_autosave = i64::MAX;
     let (events, received) = std::sync::mpsc::channel();
     server.events = crate::events::Events::new(Arc::new(move |event| {
         if let crate::ServerEvent::Saved {
@@ -682,6 +687,12 @@ fn save_all_reports_level_dat_failure_and_recovery() {
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[path = "extra_worlds_tests/world_save.rs"]
+mod world_save;
+
+#[path = "extra_worlds_tests/kills.rs"]
+mod kills;
 
 #[test]
 fn failed_save_keeps_a_lent_world_and_its_generation() {
@@ -734,8 +745,8 @@ fn failed_save_keeps_a_lent_world_and_its_generation() {
 fn folders_of_the_default_world_are_no_extra_worlds() {
     let (dir, mut server) = start("names", "");
     for name in ["world", "WORLD"] {
-        let spec =
-            crate::worlds::WorldSpec::from_config(&hybrid_config::ExtraWorld::new(name)).unwrap();
+        let spec = crate::worlds::WorldSpec::from_config(&hybrid_config::ExtraWorld::new(name))
+            .unwrap();
         assert!(server.open_world(&spec, true).is_err(), "{name}");
     }
     assert!(crate::worlds::dimension_key("../up").is_err());
@@ -860,9 +871,11 @@ fn forced_chunk_has_live_block_entities_when_a_world_reopens() {
             );
             assert_eq!(BlocksRead::get(w, world, pos).unwrap(), sign);
             let bytes = BlocksRead::entity_nbt_bytes(w, world, pos).unwrap();
-            let data =
-                hybrid_nbt::read::read_named(&mut &bytes[..], &mut hybrid_nbt::Budget::network())
-                    .unwrap();
+            let data = hybrid_nbt::read::read_named(
+                &mut &bytes[..],
+                &mut hybrid_nbt::Budget::network(),
+            )
+            .unwrap();
             assert!(data.get_bool_or("is_waxed", false));
             ChunksWrite::load(w, world, 1, 1).unwrap();
             BlocksWrite::merge_entity_nbt(w, world, pos, "{is_waxed:0b}").unwrap();
@@ -1004,6 +1017,9 @@ fn event_views_read_the_current_spawn_of_each_world() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[path = "extra_worlds_tests/plugin_transfers.rs"]
+mod plugin_transfers;
+
 #[test]
 fn exclusive_player_move_finishes_before_returning() {
     use hybrid_plugin_host::{GlobalWorlds, api::EntitiesRead};
@@ -1121,26 +1137,23 @@ fn rcon_sees_commands_in_other_dimensions() {
     }
 }
 
-/// #517: a console command that came in while the server started runs in the first tick, like
-/// Vanilla's console input in its first tick: `tick freeze` typed at once stops the game from the
-/// second tick on (the first already runs; it decided so when it began).
 #[test]
-fn console_input_from_the_start_runs_in_the_first_tick() {
-    let (dir, mut server) = start("startup-console", "");
-    let time = server.global.world.level.game_time();
-    server.handle().console("tick freeze".to_owned());
-    server.take_startup_messages();
-    server.tick_server();
-    assert!(server.global.ticking.tick_rate().is_frozen());
-    server.tick_server();
-    assert_eq!(
-        server.global.world.level.game_time(),
-        time + 1,
-        "only the first tick runs"
-    );
+fn load_test_can_read_each_tick_before_the_next_one() {
+    let (dir, mut server) = start("tick-log", "");
+    let path = dir.join("tick.log");
+    server.tick_log = Some(io::BufWriter::new(File::create(&path).unwrap()));
+    for count in 1..=2 {
+        server.tick_server();
+        let log = fs::read_to_string(&path).unwrap();
+        assert_eq!(log.lines().count(), count);
+        assert!(log.lines().all(|line| line.parse::<u64>().is_ok()));
+    }
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[path = "extra_worlds_tests/console.rs"]
+mod console;
 
 /// With the worlds ticking in parallel, another world can get to its tick before the overworld
 /// advanced the shared game time: it still runs on the advanced time, like after the overworld in
@@ -1213,6 +1226,36 @@ fn a_new_player_placed_elsewhere_waits_for_its_own_chunks() {
         "the player is placed"
     );
     assert!(loaded(&server), "placed only above its own loaded chunk");
+    server.shutdown();
+
+    // A restart and a server list ping must not pin the spawn, even with old settings.
+    let mut server = start_in(
+        &dir,
+        r#"
+[performance.chunks]
+warm-spawn = true
+[worlds."minecraft:overworld".performance.chunks]
+warm-spawn = true
+"#,
+    );
+    let config = fs::read_to_string(dir.join(HYBRID_FILE)).unwrap();
+    assert!(!config.contains("warm-spawn"));
+    server.warm_up();
+    server.step_once();
+    server.warm_up();
+    server.run_in_world(
+        WorldId(0),
+        Box::new(|world| {
+            let at = world.players.level.spawn.0;
+            let spawn = hybrid_base::BlockPos::containing(at.x, at.y, at.z).chunk();
+            for dx in -4..=4 {
+                for dz in -4..=4 {
+                    let pos = hybrid_base::ChunkPos::new(spawn.x + dx, spawn.z + dz);
+                    assert!(world.chunks().level(pos) > hybrid_world::chunks::MAX_TICKET_LEVEL);
+                }
+            }
+        }),
+    );
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }
@@ -1321,21 +1364,119 @@ fn damage_and_death_read_live_player_distances() {
 }
 
 #[test]
-fn sequential_lent_worlds_is_sequential_and_visits_without_threads() {
-    use hybrid_plugin_host::GlobalWorlds;
+fn idle_remote_menu_allows_saved_return_after_joint_save() {
+    use hybrid_abi::menu_targets::{MenuTarget, menu_owner};
+    use hybrid_data::item::ids::OAK_LOG;
+    use hybrid_game::item::ItemStack;
+    use hybrid_plugin_host::{GlobalWorlds, Text};
+    use hybrid_protocol::packets::play::serverbound::{
+        ContainerClick, ContainerInput, HashedStack,
+    };
+    use hybrid_protocol::sets::ServerboundPlay;
 
-    let (dir, mut server) = start("lent-sequential", "");
-    let mut lent = crate::server::lent::LentWorlds::new(&mut server);
-    assert!(lent.is_sequential());
-    lent.lend();
-    let mut visited = None;
-    let code = lent.with_world(0, &mut |w| {
-        visited = Some(w.handle().index);
-        status::OK
-    });
-    assert_eq!(code, status::OK);
-    assert_eq!(visited, Some(0));
-    drop(lent);
+    let (dir, mut server) = start("remote-return", "");
+    let (viewer, owner) = (1, 2);
+    let _viewer = server.join_unread("Viewer", viewer, None, 2);
+    let _owner = server.join_unread("Owner", owner, None, 2);
+    server.step_until_held(WorldId(0), viewer);
+    server.step_until_held(WorldId(0), owner);
+    let global = Arc::clone(&server.global);
+    let mut destination = to(&server.services(), WorldId(1));
+    destination.pos.y = 95.0;
+    let pos = hybrid_abi::BlockPos { x: 0, y: 0, z: 0 };
+    let spec = MenuTarget {
+        size: hybrid_abi::size_of::<MenuTarget>(),
+        kind: menu_owner::PLAYER,
+        world: destination.world,
+        entity: Uuid::from_u128(owner),
+        pos,
+        other: pos,
+        first: 0,
+        second: 0,
+        reachable: 0,
+        session: 1,
+    };
+    let logs = |count| ItemStack::new(OAK_LOG.0, count);
+    let restore = |world: &mut ServerWorld| world.restore_saved(&global, viewer, logs(3), 42);
+    let mut worlds = lent::LentWorlds::new(&mut server);
+    worlds.lend();
+    worlds.move_player_now(owner, &destination).unwrap();
+    let target = worlds.world(1).unwrap().entities_mut();
+    let other = target.player_by_uuid(owner).unwrap();
+    target.player_mut(other).unwrap().inventory.items[0] = logs(7);
+    let window = worlds
+        .open_remote(viewer, &spec, "minecraft:generic_9x4", Text::Plain("Items"))
+        .unwrap();
+    let home = worlds.world(0).unwrap().entities_mut();
+    let player = home.player_by_uuid(viewer).unwrap();
+    let menu = home
+        .player_mut(player)
+        .unwrap()
+        .inventory
+        .container
+        .as_mut()
+        .unwrap();
+    menu.remote
+        .as_mut()
+        .unwrap()
+        .push(ServerboundPlay::ContainerClick(Box::new(ContainerClick {
+            container_id: i32::try_from(window).unwrap(),
+            state_id: 0,
+            slot: 0,
+            button: 0,
+            input: ContainerInput::Pickup,
+            changed: Vec::new(),
+            carried: HashedStack { item: None },
+        })));
+    worlds.save_players_now().unwrap();
+    worlds.tick_menus();
+    let home = worlds.world(0).unwrap();
+    assert_eq!(restore(home).unwrap_err().kind(), io::ErrorKind::WouldBlock);
+    // Paper's saveData does not fail here: the live state joins the joint save it requests.
+    assert!(
+        global
+            .world
+            .level
+            .writer()
+            .journal()
+            .unwrap()
+            .independent(0)
+            .is_err()
+    );
+    assert!(home.save_player_data(&global, viewer).unwrap());
+    assert_eq!(
+        hybrid_game::menu::cursor(home.level(), player),
+        Some(logs(7))
+    );
+    assert!(home.entities().player(player).unwrap().inventory.items[0].is_empty());
+    let target = worlds.world(1).unwrap();
+    assert!(target.entities().player(other).unwrap().inventory.items[0].is_empty());
+    assert!(
+        global
+            .world
+            .level
+            .writer()
+            .journal()
+            .unwrap()
+            .independent(1)
+            .is_err()
+    );
+    worlds.save_players_now().unwrap();
+    drop(worlds);
+    server.global_pre_phase();
+    let mut worlds = lent::LentWorlds::new(&mut server);
+    worlds.lend();
+    let home = worlds.world(0).unwrap();
+    assert!(restore(home).unwrap());
+    assert!(restore(home).unwrap());
+    let inv = &home.entities().player(player).unwrap().inventory;
+    assert_eq!(inv.items[0], logs(3));
+    assert_eq!(inv.container.as_ref().unwrap().session, spec.session);
+    assert_eq!(
+        hybrid_game::menu::cursor(home.level(), player),
+        Some(logs(7))
+    );
+    drop(worlds);
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }

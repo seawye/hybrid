@@ -1,5 +1,6 @@
 //! `TemplateStructurePiece`: a piece that places a structure template.
 
+use hybrid_data::names;
 use std::sync::Arc;
 
 use hybrid_base::{BlockPos, Direction};
@@ -167,7 +168,7 @@ impl TemplatePiece {
             };
             let final_state = match nbt.get("final_state") {
                 Some(Tag::String(s)) => s.as_str(),
-                _ => "minecraft:air",
+                _ => names::block::AIR,
             };
             let state = parse_state_string(final_state).unwrap_or(BlockState::AIR);
             ctx.level.set_block_and_update(jigsaw.pos, state);

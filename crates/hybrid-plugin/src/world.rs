@@ -10,9 +10,12 @@ use hybrid_abi::worlds::{
 use hybrid_abi::{self as abi, Aabb, BlockBox, BlockPos, Location, Uuid, Vec3, WorldHandle};
 
 use crate::ctx::Ctx;
+use crate::data_holder::{BlockEntityMut, PluginData};
 use crate::error::Result;
 use crate::key::Key;
+use crate::props::Props;
 use crate::raw;
+use crate::value::Value;
 
 /// A loaded world, usable from any thread. A handle of an unloaded world answers `NotFound`.
 #[derive(Clone, Copy, Debug)]
@@ -144,6 +147,61 @@ impl BlockState {
     pub fn kind(self) -> Result<Key> {
         raw::blocks::state_type(self.0).map(Key::from_raw)
     }
+
+    /// Its properties and their values (Bukkit's `BlockData`): `[("axis", "y")]`, in the
+    /// block's order.
+    pub fn properties(self) -> Result<Vec<(String, String)>> {
+        let text = self.text()?;
+        Ok(split_state(&text)
+            .1
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect())
+    }
+
+    /// The value of one property; none for a property the block does not have.
+    pub fn property(self, name: &str) -> Result<Option<String>> {
+        let text = self.text()?;
+        Ok(split_state(&text)
+            .1
+            .find(|(k, _)| *k == name)
+            .map(|(_, v)| v.to_owned()))
+    }
+
+    /// The same block with one property changed (`with_property("axis", "x")`);
+    /// [`ErrorCode::InvalidArgument`](crate::ErrorCode::InvalidArgument) for a property or
+    /// value the block does not have.
+    pub fn with_property(self, name: &str, value: &str) -> Result<BlockState> {
+        let text = self.text()?;
+        let (block, props) = split_state(&text);
+        let mut found = false;
+        let props: Vec<String> = props
+            .map(|(k, v)| {
+                if k == name {
+                    found = true;
+                    format!("{k}={value}")
+                } else {
+                    format!("{k}={v}")
+                }
+            })
+            .collect();
+        if !found {
+            return Err(crate::Error::new(
+                crate::ErrorCode::InvalidArgument,
+                format!("{block} has no property {name}"),
+            ));
+        }
+        BlockState::parse(&format!("{block}[{}]", props.join(",")))
+    }
+}
+
+/// The block and the properties of a state's text (`minecraft:oak_log[axis=y]`).
+fn split_state(text: &str) -> (&str, impl Iterator<Item = (&str, &str)>) {
+    let (block, props) = text.split_once('[').unwrap_or((text, ""));
+    let props = props
+        .trim_end_matches(']')
+        .split(',')
+        .filter_map(|p| p.split_once('='));
+    (block, props)
 }
 
 /// A world on the owner of the context.
@@ -151,6 +209,16 @@ impl BlockState {
 pub struct WorldMut<'c> {
     ctx: &'c Ctx<'c>,
     world: WorldHandle,
+}
+
+impl Props for WorldMut<'_> {
+    fn prop(&self, prop: u32) -> Result<Value> {
+        raw::worlds::prop(self.ctx, self.world, prop).map(|v| Value::from_raw(&v))
+    }
+
+    fn set_prop(&self, prop: u32, value: &Value) -> Result<()> {
+        raw::worlds::set_prop(self.ctx, self.world, prop, &value.to_raw())
+    }
 }
 
 impl<'c> WorldMut<'c> {
@@ -266,6 +334,21 @@ impl<'c> WorldMut<'c> {
     /// Merges SNBT into a block entity's data.
     pub fn merge_block_entity(&self, pos: BlockPos, snbt: &str) -> Result<()> {
         raw::blocks::merge_entity_nbt(self.ctx, self.world, pos, snbt)
+    }
+
+    /// The block entity at a position, with its persistent data ([`crate::DataHolder`]).
+    pub fn block_entity_at(&self, pos: BlockPos) -> BlockEntityMut<'c> {
+        BlockEntityMut::new(self.ctx, self.world, pos)
+    }
+
+    /// The world's plugin data ([`crate::DataHolder`]; Paper's `World` container).
+    pub fn world_data(&self) -> PluginData<'c> {
+        PluginData::new(self.ctx, self.world, abi::worlds::data_scope::WORLD, 0, 0)
+    }
+
+    /// The plugin data of a loaded chunk ([`crate::DataHolder`]; Paper's `Chunk` container).
+    pub fn chunk_data(&self, x: i32, z: i32) -> PluginData<'c> {
+        PluginData::new(self.ctx, self.world, abi::worlds::data_scope::CHUNK, x, z)
     }
 
     /// The biome at a position.
@@ -391,6 +474,27 @@ impl World {
         let mut handles = vec![0u64; packed.len()];
         raw::chunks::capture_queued(self.0, &packed, &mut handles)?;
         Ok(handles.into_iter().map(ChunkCapture).collect())
+    }
+
+    /// Loads a chunk without waiting, from any thread (also the plugin's own): the world loads
+    /// it in its parallel chunk pipeline after the chunks its players need, and with `generate`
+    /// generates (and later saves) it when it never was, as Vanilla does. `f` runs once on the
+    /// chunk's owner when the request ended, while the chunk is held loaded; it is not loaded
+    /// then when it was never generated (without `generate`) or could not be read. Dropped
+    /// unrun with the plugin.
+    pub fn request_chunk(
+        &self,
+        x: i32,
+        z: i32,
+        generate: bool,
+        f: impl FnOnce(&Ctx<'_>) -> Result<()> + Send + 'static,
+    ) -> Result<()> {
+        let flags = if generate {
+            abi::chunks::chunk_request_flag::GENERATE
+        } else {
+            0
+        };
+        crate::scheduler::request_chunk(self.0, (x, z), flags, f)
     }
 }
 

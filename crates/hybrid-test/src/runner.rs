@@ -660,7 +660,9 @@ fn check_where(tier: Tier, factory: WorldFactory, skip: &[&str]) -> Vec<String> 
         Ok("skip") => alone.clear(),
         Ok("only" | "serial") => todo.clear(),
         Ok(v) => {
-            return vec![format!("HYBRID_SCENARIO_ALONE={v}: expected skip or only")];
+            return vec![format!(
+                "HYBRID_SCENARIO_ALONE={v}: expected skip or only"
+            )];
         }
         Err(_) => {}
     }

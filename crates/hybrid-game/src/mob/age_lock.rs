@@ -3,6 +3,7 @@
 
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Vec3};
+use hybrid_data::names;
 use hybrid_protocol::packets::play::clientbound::SoundSource;
 
 use hybrid_protocol::packets::play::serverbound::Hand;
@@ -24,7 +25,7 @@ pub fn can_use(
     stack: &ItemStack,
     baby: bool,
 ) -> bool {
-    Some(stack.item) == hybrid_data::registry::ITEM.id("minecraft:golden_dandelion")
+    Some(stack.item) == hybrid_data::registry::ITEM.id(names::item::GOLDEN_DANDELION)
         && baby
         && m.age_lock_timer == 0
         && !crate::status::entity_in_tag(
@@ -69,9 +70,9 @@ pub fn toggle(
         f64::from(b.z) + 0.5,
     );
     let sound = if locked {
-        "minecraft:item.golden_dandelion.use"
+        names::sound_event::ITEM_GOLDEN_DANDELION_USE
     } else {
-        "minecraft:item.golden_dandelion.unuse"
+        names::sound_event::ITEM_GOLDEN_DANDELION_UNUSE
     };
     let seed = crate::output::sound_seed(env.seeds);
     crate::output::play_sound(
@@ -142,9 +143,9 @@ pub fn tick(t: &mut Tick<'_, '_>) {
         let z = p.z + w * (2.0 * r.next_double() - 1.0);
         let at = Vec3::new(x, y + h + if locked { f64::from(0.2_f32) } else { 0.0 }, z);
         let name = if locked {
-            "minecraft:pause_mob_growth"
+            names::particle_type::PAUSE_MOB_GROWTH
         } else {
-            "minecraft:reset_mob_growth"
+            names::particle_type::RESET_MOB_GROWTH
         };
         let particle = crate::level::particles::simple(name);
         t.cx.send_particles(particle, at, 1, Vec3::ZERO, 0.0);

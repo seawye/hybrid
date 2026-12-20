@@ -510,11 +510,8 @@ pub fn place_structure(
     let structure = t.structure_box(pos, shape);
     let test = t.test_box(pos, shape);
     // `forceLoadChunks`.
-    {
-        let Level { chunks, forced, .. } = &mut *level;
-        for chunk in structure.chunks() {
-            forced.set(chunks, chunk, true);
-        }
+    for chunk in structure.chunks() {
+        level.set_chunk_forced(chunk, true);
     }
     clear_space(level, test);
     discard_entities(level, &test.aabb());

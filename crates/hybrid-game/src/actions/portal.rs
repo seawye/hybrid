@@ -15,6 +15,7 @@ pub(crate) trait PortalActions {
         entity: u128,
         at: Vec3,
         portals: &mut InsidePortals,
+        each: &[Vec<BlockPos>; 3],
     );
     fn height_at(level: &Level, kind: HeightmapKind, x: i32, z: i32) -> i32;
     fn portal_ready(

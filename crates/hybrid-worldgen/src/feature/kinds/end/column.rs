@@ -1,9 +1,9 @@
 //! `stepped_column_cluster`: clusters of columns (basalt columns in the Nether) that get lower
 //! away from the centre.
 
+use serde_json::Value;
 use hybrid_base::BlockPos;
 use hybrid_base::random::RandomSource;
-use serde_json::Value;
 
 use crate::Error;
 use crate::blocks::BlockSet;

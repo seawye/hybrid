@@ -6,7 +6,10 @@ use super::super::source::CommandSource;
 use super::super::tracker::Tracker;
 use super::{error, on_player, sync_inventory, targets, unsupported};
 use hybrid_command::error::CommandError;
-use hybrid_command::{Arg as ErrArg, Args, GameValue, ItemPredicateArg, ItemTest, ResourceOrTag};
+use hybrid_command::{
+    Arg as ErrArg, Args, GameValue, ItemPredicateArg, ItemTest, ResourceOrTag,
+};
+use hybrid_data::names;
 use hybrid_data::registry::{DATA_COMPONENT_TYPE, HolderSetRef, ITEM, qualify};
 use hybrid_game::entities::Entities;
 use hybrid_game::inventory::SADDLE;
@@ -154,7 +157,7 @@ fn enchantment_set(tag: &Tag, env: &Env<'_>) -> Option<Vec<u32>> {
                     .systems
                     .game
                     .tags()
-                    .get("minecraft:enchantment")
+                    .get(names::registry::ENCHANTMENT)
                     .and_then(|tags| tags.get(&*t))
                     .map(|members| members.iter().filter_map(|m| id(m)).collect())
                     .unwrap_or_default(),
@@ -176,13 +179,13 @@ fn enchantment_set(tag: &Tag, env: &Env<'_>) -> Option<Vec<u32>> {
 fn check(test: &ItemTest, env: &Env<'_>) -> Result<ItemCheck, CommandError> {
     Ok(match test {
         ItemTest::Not(t) => ItemCheck::Not(Box::new(check(t, env)?)),
-        ItemTest::Has(name) if qualify(name) == "minecraft:count" => {
+        ItemTest::Has(name) if qualify(name) == names::worldgen::placement_modifier_type::COUNT => {
             ItemCheck::Count(IntBounds::default())
         }
         ItemTest::Has(name) => ItemCheck::Has(component_type(&qualify(name))?),
         ItemTest::Equals(name, value) => {
             let name = qualify(name);
-            if name == "minecraft:count" {
+            if name == names::worldgen::placement_modifier_type::COUNT {
                 ItemCheck::Count(int_bounds(value).ok_or_else(|| malformed("component", &name))?)
             } else {
                 let t = component_type(&name)?;
@@ -195,8 +198,10 @@ fn check(test: &ItemTest, env: &Env<'_>) -> Result<ItemCheck, CommandError> {
             let name = qualify(name).into_owned();
             let bad = || malformed("predicate", &name);
             match name.as_str() {
-                "minecraft:count" => ItemCheck::Count(int_bounds(value).ok_or_else(bad)?),
-                "minecraft:damage" => {
+                names::worldgen::placement_modifier_type::COUNT => {
+                    ItemCheck::Count(int_bounds(value).ok_or_else(bad)?)
+                }
+                names::data_component_type::DAMAGE => {
                     let Tag::Compound(c) = value else {
                         return Err(bad());
                     };
@@ -206,12 +211,12 @@ fn check(test: &ItemTest, env: &Env<'_>) -> Result<ItemCheck, CommandError> {
                         field("damage").ok_or_else(bad)?,
                     )
                 }
-                "minecraft:custom_data" => ItemCheck::CustomData(match value {
+                names::data_component_type::CUSTOM_DATA => ItemCheck::CustomData(match value {
                     Tag::Compound(c) => c.clone(),
                     Tag::String(s) => hybrid_nbt::snbt::parse_compound(s).map_err(|_| bad())?,
                     _ => return Err(bad()),
                 }),
-                "minecraft:enchantments" => {
+                names::data_component_type::ENCHANTMENTS => {
                     let Tag::List(list) = value else {
                         return Err(bad());
                     };
@@ -233,18 +238,18 @@ fn check(test: &ItemTest, env: &Env<'_>) -> Result<ItemCheck, CommandError> {
                     ItemCheck::Enchantments(entries)
                 }
                 // The other predicate types are not supported yet.
-                "minecraft:stored_enchantments"
-                | "minecraft:potion_contents"
-                | "minecraft:container"
-                | "minecraft:bundle_contents"
-                | "minecraft:firework_explosion"
-                | "minecraft:fireworks"
-                | "minecraft:writable_book_content"
-                | "minecraft:written_book_content"
-                | "minecraft:attribute_modifiers"
-                | "minecraft:trim"
-                | "minecraft:jukebox_playable"
-                | "minecraft:villager/variant" => {
+                names::data_component_type::STORED_ENCHANTMENTS
+                | names::data_component_type::POTION_CONTENTS
+                | names::data_component_type::CONTAINER
+                | names::data_component_type::BUNDLE_CONTENTS
+                | names::data_component_type::FIREWORK_EXPLOSION
+                | names::data_component_type::FIREWORKS
+                | names::data_component_type::WRITABLE_BOOK_CONTENT
+                | names::data_component_type::WRITTEN_BOOK_CONTENT
+                | names::data_component_type::ATTRIBUTE_MODIFIERS
+                | names::data_component_type::TRIM
+                | names::data_component_type::JUKEBOX_PLAYABLE
+                | names::data_component_type::VILLAGER_VARIANT => {
                     let json = serde_json::json!({
                         "predicates": { name.as_str(): crate::nbt_json::nbt_to_json(value) }
                     });
@@ -257,13 +262,14 @@ fn check(test: &ItemTest, env: &Env<'_>) -> Result<ItemCheck, CommandError> {
                 }
                 // A component without a predicate type: its existence (`Unit`, `{}`).
                 _ => {
-                    let t =
-                        hybrid_protocol::components_nbt::type_by_name(&name).ok_or_else(|| {
+                    let t = hybrid_protocol::components_nbt::type_by_name(&name).ok_or_else(
+                        || {
                             error(
                                 "arguments.item.predicate.unknown",
                                 vec![ErrArg::Str(name.clone())],
                             )
-                        })?;
+                        },
+                    )?;
                     if !matches!(value, Tag::Compound(c) if c.is_empty()) {
                         return Err(bad());
                     }
@@ -300,7 +306,7 @@ impl ItemCheck {
             }
             ItemCheck::CustomData(expected) => {
                 let actual = DATA_COMPONENT_TYPE
-                    .id("minecraft:custom_data")
+                    .id(names::data_component_type::CUSTOM_DATA)
                     .and_then(|t| Some((t, stack.component(t)?)))
                     .and_then(|(t, v)| hybrid_item::item_nbt::component_to_nbt(t, v));
                 let empty = Compound::new();
@@ -371,7 +377,7 @@ pub fn accepted_items_of(
                 .systems
                 .game
                 .tags()
-                .get("minecraft:item")
+                .get(names::registry::ITEM)
                 .and_then(|t| t.get(tag))
                 .map(|entries| entries.iter().filter_map(|e| ITEM.id(e)).collect())
                 .unwrap_or_default(),

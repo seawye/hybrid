@@ -271,12 +271,11 @@ fn item_in_sight(t: &Tick<'_, '_>, item: EntityId) -> bool {
 fn hurt_by(t: &mut Tick<'_, '_>) {
     let now = t.game_time();
     let source = t.mob_ref().last_damage_source(now);
-    let cause = t
-        .mob_ref()
-        .last_hurt_by_mob
-        .filter(|_| t.mob_ref().tick_count - t.mob_ref().last_hurt_by_mob_time <= 40);
     if let Some(kind) = source {
-        let cause = cause.filter(|&c| t.other(c).is_some());
+        let cause = t
+            .mob_ref()
+            .last_damage_cause
+            .filter(|&c| t.other(c).is_some());
         let b = brain(t);
         b.set(MemoryType::HurtBy, MemValue::Damage(kind, cause));
         if let Some(c) = cause {

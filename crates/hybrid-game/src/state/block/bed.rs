@@ -33,4 +33,6 @@ pub enum PlayerBlockUse {
     Bed,
     /// A charged, working respawn anchor sets the player's respawn point.
     AnchorSpawn,
+    /// Reply to the click once the bed has accepted or refused the sleeper.
+    BlockUpdates(hybrid_base::Direction),
 }

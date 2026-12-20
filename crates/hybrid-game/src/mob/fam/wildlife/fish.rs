@@ -10,6 +10,7 @@
 
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Vec3};
+use hybrid_data::names;
 use hybrid_nbt::{Compound, Tag};
 use hybrid_world::entity::{EntityFlags, EntityId};
 
@@ -223,7 +224,7 @@ pub(super) fn tropical_rules(level: &Level, pos: BlockPos) -> bool {
         && (crate::mob::fam::undead::zombies::biome_is(
             level,
             pos,
-            "minecraft:allows_tropical_fish_spawns_at_any_height",
+            hybrid_data::tags::biome::ALLOWS_TROPICAL_FISH_SPAWNS_AT_ANY_HEIGHT,
         ) || surface_water_rules(level, pos))
 }
 
@@ -244,10 +245,10 @@ pub(super) fn flop(t: &mut Tick<'_, '_>) {
         core.set_flags(EntityFlags::HAS_IMPULSE, true);
     }
     let sound = match t.mob_ref().kind {
-        Kind::Cod => "minecraft:entity.cod.flop",
-        Kind::Salmon => "minecraft:entity.salmon.flop",
-        Kind::Pufferfish => "minecraft:entity.puffer_fish.flop",
-        _ => "minecraft:entity.tropical_fish.flop",
+        Kind::Cod => names::sound_event::ENTITY_COD_FLOP,
+        Kind::Salmon => names::sound_event::ENTITY_SALMON_FLOP,
+        Kind::Pufferfish => names::sound_event::ENTITY_PUFFER_FISH_FLOP,
+        _ => names::sound_event::ENTITY_TROPICAL_FISH_FLOP,
     };
     let id = t.id;
     combat::mob_sound(t.ents, t.env, id, sound);
@@ -554,8 +555,8 @@ fn set_puff_state(t: &mut Tick<'_, '_>, state: i32) {
 /// The puff state step of `Pufferfish.tick`: the counters advance; returns the new state and
 /// its sound when the state changes.
 pub(crate) fn puff_transition(s: &mut super::State) -> Option<(i32, &'static str)> {
-    const UP: &str = "minecraft:entity.puffer_fish.blow_up";
-    const OUT: &str = "minecraft:entity.puffer_fish.blow_out";
+    const UP: &str = names::sound_event::ENTITY_PUFFER_FISH_BLOW_UP;
+    const OUT: &str = names::sound_event::ENTITY_PUFFER_FISH_BLOW_OUT;
     let mut change = None;
     if s.inflate_counter > 0 {
         if s.puff_state == 0 {
@@ -632,7 +633,12 @@ pub(super) fn puffer_ai_step(t: &mut Tick<'_, '_>) {
                 Some(me),
             );
             if !is_player {
-                crate::mob::kinds::play_sound(t, "minecraft:entity.puffer_fish.sting", 1.0, 1.0);
+                crate::mob::kinds::play_sound(
+                    t,
+                    names::sound_event::ENTITY_PUFFER_FISH_STING,
+                    1.0,
+                    1.0,
+                );
             } else if !t.mob_ref().silent {
                 // `ClientboundGameEventPacket.PUFFER_FISH_STING` to the stung player.
                 t.env.out.push(crate::output::Effect::To {
@@ -653,10 +659,10 @@ pub(super) fn puffer_ai_step(t: &mut Tick<'_, '_>) {
 /// The bucket item of a fish kind.
 fn bucket_item(kind: Kind) -> &'static str {
     match kind {
-        Kind::Cod => "minecraft:cod_bucket",
-        Kind::Salmon => "minecraft:salmon_bucket",
-        Kind::Pufferfish => "minecraft:pufferfish_bucket",
-        _ => "minecraft:tropical_fish_bucket",
+        Kind::Cod => names::item::COD_BUCKET,
+        Kind::Salmon => names::item::SALMON_BUCKET,
+        Kind::Pufferfish => names::item::PUFFERFISH_BUCKET,
+        _ => names::item::TROPICAL_FISH_BUCKET,
     }
 }
 
@@ -679,16 +685,25 @@ pub(super) fn bucket_stack(m: &MobData, flags: hybrid_world::entity::EntityFlags
     let s = st(m);
     match m.kind {
         Kind::Salmon => {
-            if let Some(id) = component("minecraft:salmon/size") {
+            if let Some(id) = component(names::data_component_type::SALMON_SIZE) {
                 stack.set_component(id, varint_value(s.variant));
             }
         }
         Kind::TropicalFish => {
             let v = s.variant;
             for (name, value) in [
-                ("minecraft:tropical_fish/pattern", v & 0xFFFF),
-                ("minecraft:tropical_fish/base_color", v >> 16 & 0xFF),
-                ("minecraft:tropical_fish/pattern_color", v >> 24 & 0xFF),
+                (
+                    names::data_component_type::TROPICAL_FISH_PATTERN,
+                    v & 0xFFFF,
+                ),
+                (
+                    names::data_component_type::TROPICAL_FISH_BASE_COLOR,
+                    v >> 16 & 0xFF,
+                ),
+                (
+                    names::data_component_type::TROPICAL_FISH_PATTERN_COLOR,
+                    v >> 24 & 0xFF,
+                ),
             ] {
                 if let Some(id) = component(name) {
                     stack.set_component(id, varint_value(value));
@@ -702,7 +717,7 @@ pub(super) fn bucket_stack(m: &MobData, flags: hybrid_world::entity::EntityFlags
 
 /// `AbstractFish.mobInteract`: `Bucketable.bucketMobPickup` with a water bucket.
 pub(super) fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
-    if crate::item::item_id(ix.stack).name() != "minecraft:water_bucket" {
+    if crate::item::item_id(ix.stack).name() != names::item::WATER_BUCKET {
         return Interaction::Pass;
     }
     let Some(m) = ix.ents.mob(ix.target).filter(|m| m.is_alive()) else {
@@ -725,7 +740,7 @@ pub(super) fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
             ix.env.out,
             None,
             pos,
-            "minecraft:item.bucket.fill_fish",
+            names::sound_event::ITEM_BUCKET_FILL_FISH,
             source,
             1.0,
             1.0,

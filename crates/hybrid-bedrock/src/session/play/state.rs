@@ -267,7 +267,7 @@ impl Session {
 
     /// A Java sound event at the own player.
     fn own_sound(&mut self, java: &str, volume: f32, pitch: f32) {
-        let Some(name) = crate::data::sound_name(java) else {
+        let Some(name) = crate::data::sound_name(java, self.version) else {
             return;
         };
         let Some(w) = &self.world else {
@@ -365,7 +365,6 @@ impl Session {
             .collect();
         w.entities.clear();
         w.lecterns.clear();
-        w.cracking.clear();
         w.passengers.clear();
         w.vehicle = None;
         w.predicted_vehicle = None;
@@ -387,6 +386,7 @@ impl Session {
         }
         w.dead = false;
         w.breaking = None;
+        self.mining_reset(changed);
         self.equipment.clear();
         for e in ids {
             self.send(id::REMOVE_ACTOR, &bp::remove_actor(uid(e)));

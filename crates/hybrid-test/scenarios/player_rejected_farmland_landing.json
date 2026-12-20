@@ -1,0 +1,91 @@
+{
+  "description": "A player falls over wheat at the edge of a dirt block. The reported landing overlaps the dirt, so the server returns the player to the last position in the air. The fall check there finds the farmland below the player, tramples it, drops one seed and schedules the adjacent water.",
+  "tier": "fast",
+  "profile": "vanilla",
+  "level_rng": true,
+  "dimensions": true,
+  "rules": {
+    "spawn_monsters": "false"
+  },
+  "region": [
+    [
+      6,
+      -62,
+      6
+    ],
+    [
+      11,
+      -56,
+      10
+    ]
+  ],
+  "setup": [
+    {
+      "op": "set",
+      "pos": [
+        9,
+        -61,
+        8
+      ],
+      "block": "minecraft:dirt"
+    },
+    {
+      "op": "set",
+      "pos": [
+        8,
+        -61,
+        8
+      ],
+      "block": "minecraft:farmland[moisture=7]"
+    },
+    {
+      "op": "set",
+      "pos": [
+        8,
+        -60,
+        8
+      ],
+      "block": "minecraft:wheat[age=1]"
+    },
+    {
+      "op": "set",
+      "pos": [
+        7,
+        -61,
+        8
+      ],
+      "block": "minecraft:water"
+    }
+  ],
+  "ticks": 7,
+  "entities": [
+    {
+      "name": "p",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        8.75,
+        -58.25,
+        8.5
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "tick": 6,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "4021800000000000c04df80000000000402100000000000000",
+      "what": "MovePlayerPos { x: 8.75, y: -59.9375, z: 8.5, on_ground: false }"
+    },
+    {
+      "tick": 7,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "4021800000000000c04e080000000000402100000000000001",
+      "what": "MovePlayerPos { x: 8.75, y: -60.0625, z: 8.5, on_ground: true }"
+    }
+  ]
+}

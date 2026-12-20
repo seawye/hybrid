@@ -1,0 +1,5 @@
+# Configuration of the input bench plugin.
+
+# Where joining players go: "spawn" (stay where the server put them) or "spread" (one in three
+# to the nether roof, one in three to the end platform, the rest stay in the overworld).
+join = "spawn"

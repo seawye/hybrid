@@ -10,7 +10,7 @@ use hybrid_plugin_host::api::{
 use super::{LevelView, PluginWorld, ReadWorld, Services, chunk_batch, chunk_state};
 
 /// Whether chunk coordinates are inside the world's coordinate limits.
-fn valid_chunk(x: i32, z: i32) -> Result<()> {
+pub(super) fn valid_chunk(x: i32, z: i32) -> Result<()> {
     if x.unsigned_abs() < 1_875_000 && z.unsigned_abs() < 1_875_000 {
         Ok(())
     } else {
@@ -61,7 +61,7 @@ fn structures(
 /// The sky and block light of a loaded chunk, section by section as `DataLayer`s.
 fn light(level: &hybrid_game::level::Level, x: i32, z: i32) -> Result<Vec<u8>> {
     let chunk = loaded_chunk(level, x, z)?;
-    let sections = chunk.chunk.sections().len();
+    let sections = chunk.chunk.section_count();
     let min_y = chunk.chunk.min_section().saturating_mul(16);
     let mut out = vec![0u8; sections * 2048 * 2];
     let (sky, block) = out.split_at_mut(sections * 2048);

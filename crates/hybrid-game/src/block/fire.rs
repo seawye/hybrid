@@ -25,11 +25,14 @@ pub use crate::state::block::fire::Infiniburn;
 impl Infiniburn {
     /// The dimension type's `infiniburn` tag (`#minecraft:infiniburn_overworld`, ...).
     pub fn from_tag(tag: &str) -> Infiniburn {
-        match hybrid_data::registry::HolderSetRef::parse(tag).name() {
-            "minecraft:infiniburn_overworld" => Infiniburn::Overworld,
-            "minecraft:infiniburn_nether" => Infiniburn::Nether,
-            "minecraft:infiniburn_end" => Infiniburn::End,
-            other => Infiniburn::Tag(other.into()),
+        use hybrid_data::tags::{BlockTag, block};
+        let name = hybrid_data::registry::HolderSetRef::parse(tag);
+        let name = name.name();
+        match BlockTag::by_name(name) {
+            Some(block::INFINIBURN_OVERWORLD) => Infiniburn::Overworld,
+            Some(block::INFINIBURN_NETHER) => Infiniburn::Nether,
+            Some(block::INFINIBURN_END) => Infiniburn::End,
+            _ => Infiniburn::Tag(name.into()),
         }
     }
 

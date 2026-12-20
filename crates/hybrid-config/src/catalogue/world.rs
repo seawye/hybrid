@@ -73,11 +73,12 @@ rules! {
             /// View distance in chunks; "vanilla" uses `view-distance` of server.properties.
             view_distance: VanillaOr<u8> = "view-distance", Performance, range = [2, 32],
                 vanilla = VanillaOr::Vanilla;
-            /// Simulation distance in chunks; "vanilla" uses `simulation-distance` of
-            /// server.properties. The performance profile sets 8: the 128-block sphere mob farms
-            /// are built for keeps ticking, a third fewer chunks tick per player.
+            /// Simulation distance in chunks; "vanilla" (every profile) uses
+            /// `simulation-distance` of server.properties. Deviation with a lower value: fewer
+            /// chunks tick per player, and farms, redstone and chunk loaders outside the
+            /// distance stand still while no player is near them.
             simulation_distance: VanillaOr<u8> = "simulation-distance", Performance,
-                range = [2, 32], vanilla = VanillaOr::Vanilla, performance = VanillaOr::Value(8);
+                range = [2, 32], vanilla = VanillaOr::Vanilla;
         }
         /// Entity tracking: how far away players see entities. Ranges are in blocks and still
         /// capped by the view distance. "vanilla" uses the entity type's own range scaled by
@@ -190,6 +191,21 @@ rules! {
             /// through chunks it does not have.
             unsent_chunk_check: bool = "unsent-chunk-check", Fix,
                 vanilla = false, balanced = false, spigot = false;
+            /// A player who gets off a vehicle with the sneak key stands up and lets go of the
+            /// key, like Paper (`setShiftKeyDown(false)` after `stopRiding`): no crouching pose
+            /// until the key is pressed again. Off keeps the key down like Vanilla, so the
+            /// player crouches right after getting off.
+            dismount_releases_sneak: bool = "dismount-releases-sneak", Gameplay,
+                vanilla = false, balanced = true, spigot = true;
+        }
+        /// Hunger of the players of this world.
+        hunger: HungerRules = "hunger" {
+            /// Invulnerable players (creative mode) spend saturation and food when they heal
+            /// naturally, like in Vanilla. Off, they heal without exhaustion like on Paper and
+            /// Spigot, which add no exhaustion for invulnerable players (and fire no
+            /// `EntityExhaustionEvent` for it). Players that can take damage always spend it.
+            invulnerable_heal_exhaustion: bool = "invulnerable-heal-exhaustion", Gameplay,
+                vanilla = true, balanced = false, spigot = false;
         }
         /// What portals do for the players of this world.
         portals: PortalRules = "portals" {
@@ -260,9 +276,12 @@ rules! {
             /// Chunks per tick a player gets at least while chunks are ready for it, whatever its
             /// client asks for. The Vanilla client counts the time its chunks spend on the
             /// network as its own work, so behind a slow link it asks for only about a seventh
-            /// of what the link carries and the view fills that much slower. The server still
-            /// sends no faster than the connection drains. A slow client gets up to this many
-            /// chunks per tick to process, as from Vanilla before its first answer. `0` (the
+            /// of what the link carries and the view fills that much slower. Only as much of
+            /// this holds as the connection carries without a queue: a batch the client
+            /// confirms more than 100 ms later than its quickest halves it, each batch in
+            /// time raises it by one again, so keep-alives and movement never wait long behind
+            /// chunks (a fast link keeps all of it). A slow client gets up to this many chunks
+            /// per tick to process, as from Vanilla before its first answer. `0` (the
             /// `vanilla` profile) sends only what the client asks for.
             min_rate: u8 = "min-chunks-per-tick", Performance, range = [0, 64], vanilla = 0,
                 balanced = 9, spigot = 9, performance = 9;
@@ -285,21 +304,14 @@ rules! {
             max_load_rate: DisabledOr<u16> = "player-max-load-rate", Performance,
                 range = [1, 10000], vanilla = DisabledOr::Disabled;
             /// Decorates neighbouring chunks in Vanilla's order (features of chunks that must
-            /// become full by ticket level, then position), so trees and leaf litter at chunk
-            /// borders come out as on a Vanilla server that generated the same chunks in the
-            /// same order. The order depends on when players load chunks, so Vanilla itself
+            /// become full by ticket level, then distance to the nearest player, then
+            /// position), so trees and leaf litter at chunk borders come out as on a Vanilla
+            /// server that generated the same chunks in the same order. The order depends on when players load chunks, so Vanilla itself
             /// differs between runs there. Costs a fifth to a third of the generation
             /// throughput: chunks wait for earlier neighbours. `false`: features run as soon as
             /// a chunk's neighbours are ready.
             vanilla_feature_order: bool = "vanilla-feature-order", Performance, vanilla = true,
                 balanced = false, spigot = false, performance = false;
-            /// Keeps the chunks around the world spawn loaded, below full (they do not tick
-            /// and hold no live entities), and loads or generates them from the start, so the
-            /// first players appear at once. Costs the memory of 81 chunks. `false` (the
-            /// `vanilla` profile): the spawn area loads when a player joins,
-            /// like Vanilla, so new terrain there is generated in Vanilla's order.
-            warm_spawn: bool = "warm-spawn", Performance, vanilla = false, balanced = true,
-                spigot = true, performance = true;
             /// The dragon fight waits for its arena (the chunk row 8 chunks south of the exit
             /// portal) to be generated in the background. `false` (the `vanilla` profile)
             /// loads or generates the missing arena chunks while the End's tick waits, like
@@ -328,31 +340,30 @@ rules! {
                 vanilla = 30,
                 performance = 10;
             /// Which chunks around a player are loaded fully. "square" (Vanilla) loads the
-            /// square of the view distance plus two rings, so mobs, crops and redstone tick in
-            /// the whole square up to the simulation distance; its corners lie outside the
-            /// round view the client draws and are loaded only for that. "circle" loads only
-            /// the chunks the client sees (one ring more while `fast-view-fill` is off), about
-            /// a quarter fewer chunks to load, generate, keep in memory and save at view
-            /// distance 10. Chunks then tick entities two rings and blocks one ring inside that
-            /// circle, so ticking never needs a chunk that is not loaded. A player flying at
-            /// 16 blocks per second or faster in a steady direction also gets the circle moved
-            /// up to three chunks ahead along its way loaded, a player that jumped (teleport, pearl) has the
-            /// chunks around it generated first, and loaded chunks it no longer sees are kept
-            /// packed (`cold-packing`). Deviation: farms and
-            /// redstone in the corners of the simulation distance stop while the player is
-            /// away (at view distance 10 and simulation distance 8: 20 of 289 chunks; with
-            /// simulation distance 10, the whole corner beyond the circle), and chunks at the
-            /// edge of the view may get a light update when the player comes closer.
+            /// square of the view distance plus two rings; its corners lie outside the round
+            /// view the client draws. "circle" loads the chunks the client sees (one ring more
+            /// while `fast-view-fill` is off) and, as in Vanilla, the square of the simulation
+            /// distance plus the two rings ticking needs, so mobs, crops, farms and redstone
+            /// tick in exactly the chunks Vanilla ticks (the simulation distance's square, as
+            /// far as the view distance reaches). It saves only chunks beyond the simulation
+            /// distance that the client merely sees: none when the simulation distance reaches
+            /// the view distance (625 of 625 chunks at 10/10), 493 of 625 at view distance 10
+            /// and simulation distance 8, 637 of 841 at 12/8, 1057 of 1369 at 16/10. A player
+            /// flying at 16 blocks per second or faster in a steady direction also gets the
+            /// circle moved up to three chunks ahead along its way loaded, a player that jumped
+            /// (teleport, pearl) has the chunks around it generated first, and loaded chunks it
+            /// no longer sees are kept packed (`cold-packing`). Deviation: chunks at the edge
+            /// of the view may get a light update when the player comes closer.
             full_ring_shape: FullRingShape = "full-ring-shape", Performance,
                 vanilla = FullRingShape::Square, performance = FullRingShape::Circle;
         }
-        /// Tile region mode: one world on several cores. The world is cut into fixed square
-        /// tiles; the tiles' natural mob spawning and random ticks are worked out in parallel
-        /// on the world as it is at the start of the phase, each tile with its own random
+        /// Parallel chunk ticks: the chunk-tick phase of one world on several cores. The world
+        /// is cut into fixed square tiles; the tiles' natural mob spawning and random ticks are
+        /// worked out in parallel on the world as it is at the start of the phase, each tile with its own random
         /// numbers, and then applied tile by tile. Helps when players are spread out (every
         /// player loads own chunks); a crowd in one place lies in one tile and gains nothing.
         /// The result is deterministic: it does not depend on the number of threads.
-        /// Deviations (see `docs/architecture/region-threading.md`): random ticks, spawn
+        /// Deviations (see `docs/architecture/parallel-chunk-ticks.md`): random ticks, spawn
         /// attempts and the shuffled chunk order draw from a random stream per tile and tick
         /// instead of the world's one stream (same rates, other positions than a seeded
         /// Vanilla run); tiles tick in tile order instead of the world's chunk order; a tile
@@ -363,8 +374,8 @@ rules! {
         /// tile's chunks run after its spawn attempts. While all ticking chunks lie in one
         /// tile or are fewer than 512, or a tick phase has one thread (one core,
         /// `performance.threads.tick-phases = 1`), the world ticks in Vanilla's exact order.
-        region_threading: RegionThreadingRules = "performance.region-threading" {
-            /// Turns the tile region mode on: natural mob spawning and random ticks of a world
+        parallel_chunk_ticks: ParallelChunkTicksRules = "performance.parallel-chunk-ticks" {
+            /// Turns parallel chunk ticks on: natural mob spawning and random ticks of a world
             /// are worked out per tile (a fixed square of chunks) on several cores. Faster when
             /// players are spread out; no gain for a crowd in one place or on one core, where
             /// the world ticks in Vanilla's exact order. Deviation: these phases draw their
@@ -376,7 +387,8 @@ rules! {
             /// spawns in the next ticks. On in
             /// the balanced, performance and crowd profiles; `false` (vanilla, spigot)
             /// keeps Vanilla's exact serial order at no cost. A `hybrid.toml` that sets
-            /// the key keeps its value.
+            /// the key keeps its value; the former name `performance.region-threading` (file
+            /// and variables) is still read.
             enabled: bool = "enabled", Performance, vanilla = false, balanced = true;
             /// Edge of a tile in chunks. Smaller tiles balance better over the cores, larger
             /// ones cost less bookkeeping.
@@ -436,15 +448,16 @@ rules! {
             /// the interval in ticks of the check whether a villager is trapped; a villager
             /// that is hurt or stands in a raid thinks again at once. Deviation: trapped
             /// villagers do not look at players, sleep, socialise, panic or call iron golems
-            /// (iron golem farms with trapped villagers stop working). "disabled" = Vanilla.
+            /// (iron golem farms with trapped villagers stop working), so it is "disabled"
+            /// (Vanilla) in every profile; only for admins who accept that.
             villager_lobotomy: DisabledOr<u16> = "villager-lobotomy", Performance,
-                range = [1, 6000], vanilla = DisabledOr::Disabled,
-                performance = DisabledOr::Value(100);
+                range = [1, 6000], vanilla = DisabledOr::Disabled;
         }
         /// Activation range: mobs farther from every player than their group's range (in
         /// blocks on the X and Z axes, at any height; spectators do not count) are inactive.
         /// An inactive mob gets a full tick only every 20th tick; in between it only ages
-        /// (babies grow up and breeding cooldowns end in time). Saves most of the mob tick on
+        /// (babies grow up and breeding cooldowns end in time) and idles (far idle mobs
+        /// despawn by chance as in Vanilla, freeing the mob cap). Saves most of the mob tick on
         /// servers with many mobs away from players. Deviation: inactive mobs move,
         /// path-find and breed at about 1/20 of Vanilla's speed. Mobs stay active while
         /// they are new (10 seconds), leashed, burning, hurt, in water, falling, riding or
@@ -500,14 +513,18 @@ rules! {
         /// collisions, ageing and damage still run every tick, and the immunities of the
         /// activation range apply (new, leashed, burning, hurt, in water, falling, riding,
         /// with a target, attacked, in love, panicking or working villagers). Bosses always
-        /// think. With the performance values a mob 16 blocks away thinks every tick, at 24
-        /// blocks every 2nd, at 32 every 4th and from 72 every 20th. Deviation: mobs away
-        /// from players react a few ticks later.
+        /// think. A mob thinks in ticks where Vanilla's goal selectors run fully, so the
+        /// interval is even: with `start-distance` 12 a mob 16 blocks away thinks every tick,
+        /// at 24 blocks every 2nd, at 32 every 4th and from 72 every 20th. Deviation: mobs
+        /// away from players react a few ticks later, and mobs 24 to 32 blocks away (the
+        /// spawning floors of mob farms seen from their AFK spot) wander less often, so the
+        /// farms produce less; it is "disabled" (Vanilla) in every profile, only for admins
+        /// who accept that.
         dynamic_activation: DynamicActivationRules = "performance.activation-range.dynamic" {
             /// Blocks from the nearest player within which mobs always think; "disabled"
             /// turns dynamic activation off (Vanilla).
             start_distance: DisabledOr<u16> = "start-distance", Performance, range = [0, 128],
-                vanilla = DisabledOr::Disabled, performance = DisabledOr::Value(12);
+                vanilla = DisabledOr::Disabled;
             /// Most ticks between two thinking ticks of a mob.
             max_interval: u8 = "max-interval", Performance, range = [1, 100], vanilla = 20;
             /// The squared distance is shifted right by this to give the interval: higher
@@ -555,6 +572,11 @@ rules! {
         }
         /// Item entities (dropped items).
         items: ItemRules = "performance.items" {
+            /// When only part of a ground stack fits, show the remainder to nearby players
+            /// and count the collected items in the pickup statistic. Vanilla reports a
+            /// pickup only when the player takes the entire stack.
+            report_partial_pickups: bool = "report-partial-pickups", Fix,
+                vanilla = false, balanced = true, crowd = false;
             /// Ticks an item lies on the ground before it despawns. Lower values keep fewer
             /// item entities around on busy servers.
             despawn_ticks: u16 = "despawn-ticks", Performance, range = [20, 32766],
@@ -562,9 +584,12 @@ rules! {
             /// Horizontal radius in blocks within which equal item stacks merge into one entity
             /// (vertically the radius minus 0.5). Fewer item entities to tick, track and send
             /// near farms and mob grinders. Deviation: with more than Vanilla's 0.5, items
-            /// lying apart jump together into one stack.
+            /// lying apart jump together into one stack, also through walls: the items of a
+            /// water stream jump into a parallel one two blocks away (a disposal next to a
+            /// collection line burns them), so it is 0.5 (Vanilla) in every profile; only for
+            /// admins who accept that.
             merge_radius: f64 = "merge-radius", Performance, range = [0.5, 16.0],
-                vanilla = 0.5, performance = 2.5;
+                vanilla = 0.5;
             /// Radius in blocks within which experience orbs of the same value merge (Vanilla's
             /// scan every 20 ticks). Fewer orb entities after mob grinders. Deviation: with more
             /// than Vanilla's 0.5, orbs lying apart merge and fly to the player as one.
@@ -579,49 +604,57 @@ rules! {
             /// their movement, fluid and fire checks only every this many ticks; in between
             /// they only age, so they despawn and can be picked up at Vanilla's times, and
             /// merging keeps Vanilla's rhythm. Deviation: an item falls up to this many ticks
-            /// late when the block below it goes, and notices fire or lava that late. 1 =
-            /// Vanilla.
-            idle_interval: u8 = "idle-interval", Performance, range = [1, 20], vanilla = 1,
-                balanced = 4, performance = 4;
+            /// late when the block below it goes, and notices water, fire or lava that late:
+            /// in a flush farm the resting items fall behind the water front and stay on the
+            /// floor (a 10-tick flush brought none of six to the hopper, Vanilla all), and
+            /// items survive lava that is gone again within that time, so it is 1 (Vanilla) in
+            /// every profile; only for admins who accept that.
+            idle_interval: u8 = "idle-interval", Performance, range = [1, 20], vanilla = 1;
         }
         /// Natural mob spawning and despawning (`NaturalSpawner`). Values per category
         /// replace Vanilla's mob caps (per 17 × 17 chunks around players, also per player).
         spawning: SpawningRules = "performance.spawning" {
             /// Ticks between natural spawn rounds of monsters (Vanilla 1). Saves spawn attempts,
             /// which cost a lot with many players. Deviation: the cap refills more slowly after
-            /// monsters die (mob farms produce less).
+            /// monsters die (mob farms with a quick kill produce about half at 2), so it is 1
+            /// (Vanilla) in every profile; only for admins who accept that.
             monster_interval: u16 = "monster-interval", Performance, range = [1, 24000],
-                vanilla = 1, performance = 2;
+                vanilla = 1;
             /// Ticks between natural spawn rounds of animals (`creature`, Vanilla 400).
             creature_interval: u16 = "creature-interval", Performance, range = [1, 24000],
                 vanilla = 400;
             /// Ticks between natural spawn rounds of bats (`ambient`, Vanilla 1). Most attempts
-            /// fail (bats need dark caves), so they cost a lot; bats come back more slowly.
+            /// fail (bats need dark caves), so they cost a lot. Deviation: bats come back more
+            /// slowly. The same holds for the other water and cave categories below: their
+            /// farms produce about 1/n at an interval of n, so all are 1 (Vanilla) in every
+            /// profile.
             ambient_interval: u16 = "ambient-interval", Performance, range = [1, 24000],
-                vanilla = 1, performance = 20;
+                vanilla = 1;
             /// Ticks between natural spawn rounds of axolotls (Vanilla 1).
             axolotls_interval: u16 = "axolotls-interval", Performance, range = [1, 24000],
-                vanilla = 1, performance = 20;
+                vanilla = 1;
             /// Ticks between natural spawn rounds of glow squids (`underground_water_creature`,
             /// Vanilla 1).
             underground_water_creature_interval: u16 = "underground-water-creature-interval",
-                Performance, range = [1, 24000], vanilla = 1, performance = 20;
+                Performance, range = [1, 24000], vanilla = 1;
             /// Ticks between natural spawn rounds of squids and dolphins (`water_creature`,
             /// Vanilla 1).
             water_creature_interval: u16 = "water-creature-interval", Performance,
-                range = [1, 24000], vanilla = 1, performance = 10;
+                range = [1, 24000], vanilla = 1;
             /// Ticks between natural spawn rounds of fish (`water_ambient`, Vanilla 1).
             water_ambient_interval: u16 = "water-ambient-interval", Performance,
-                range = [1, 24000], vanilla = 1, performance = 10;
-            /// Mob cap of monsters (Vanilla 70). Fewer mobs to tick; fewer monsters at night.
+                range = [1, 24000], vanilla = 1;
+            /// Mob cap of monsters (Vanilla 70). Lower values: fewer mobs to tick, fewer
+            /// monsters at night, and mob farms that fill the cap produce less (about 30 % at
+            /// 50), so it is "vanilla" in every profile. The same holds for the other caps.
             monster_cap: VanillaOr<u16> = "monster-cap", Gameplay, range = [0, 1000],
-                vanilla = VanillaOr::Vanilla, performance = VanillaOr::Value(50);
+                vanilla = VanillaOr::Vanilla;
             /// Mob cap of animals (`creature`, Vanilla 10).
             creature_cap: VanillaOr<u16> = "creature-cap", Gameplay, range = [0, 1000],
                 vanilla = VanillaOr::Vanilla;
             /// Mob cap of bats (`ambient`, Vanilla 15).
             ambient_cap: VanillaOr<u16> = "ambient-cap", Gameplay, range = [0, 1000],
-                vanilla = VanillaOr::Vanilla, performance = VanillaOr::Value(5);
+                vanilla = VanillaOr::Vanilla;
             /// Mob cap of axolotls (Vanilla 5).
             axolotls_cap: VanillaOr<u16> = "axolotls-cap", Gameplay, range = [0, 1000],
                 vanilla = VanillaOr::Vanilla;
@@ -633,7 +666,7 @@ rules! {
                 range = [0, 1000], vanilla = VanillaOr::Vanilla;
             /// Mob cap of fish (`water_ambient`, Vanilla 20).
             water_ambient_cap: VanillaOr<u16> = "water-ambient-cap", Gameplay,
-                range = [0, 1000], vanilla = VanillaOr::Vanilla, performance = VanillaOr::Value(10);
+                range = [0, 1000], vanilla = VanillaOr::Vanilla;
             /// Players moving faster than this many blocks per second (horizontally, averaged
             /// over about a second; teleports do not count) do not make the chunks around
             /// them spawn mobs naturally, so fast flight (elytra, creative flight, boats on
@@ -655,9 +688,12 @@ rules! {
                 balanced = true, performance = true;
             /// Blocks from the nearest player beyond which a mob that may despawn is removed at
             /// once, and beyond which no mob spawns (Vanilla 128, fish 64). Fewer far mobs to
-            /// tick. Deviation: mobs disappear closer to players.
+            /// tick. Deviation: mobs disappear closer to players, and mob farms whose spawning
+            /// floors lie farther than this from the AFK spot (up to Vanilla's 128 blocks)
+            /// stop producing there, so it is "vanilla" in every profile; only for admins who
+            /// accept that.
             hard_despawn_range: VanillaOr<u16> = "hard-despawn-range", Gameplay,
-                range = [8, 512], vanilla = VanillaOr::Vanilla, performance = VanillaOr::Value(96);
+                range = [8, 512], vanilla = VanillaOr::Vanilla;
             /// Blocks from the nearest player beyond which an idle mob may despawn by chance
             /// (Vanilla 32).
             soft_despawn_range: VanillaOr<u16> = "soft-despawn-range", Gameplay,
@@ -716,15 +752,19 @@ rules! {
             /// Divisor of the path finding budget under overload; 1 = no step.
             path_budget_divisor: u16 = "path-budget-divisor", Performance, range = [1, 100],
                 vanilla = 2;
-            /// Lowest simulation distance the regulator steps down to; "disabled" keeps it.
+            /// Lowest simulation distance the regulator steps down to under overload, one chunk
+            /// per level. Deviation: farms, redstone and chunk loaders outside the lowered
+            /// distance stand still while no player is near them. "disabled" (every profile
+            /// but `spigot`) keeps the simulation distance.
             min_simulation_distance: DisabledOr<u8> = "min-simulation-distance", Performance,
-                range = [2, 32], vanilla = DisabledOr::Value(5), balanced = DisabledOr::Disabled,
-                performance = DisabledOr::Value(5);
+                range = [2, 32], vanilla = DisabledOr::Disabled, spigot = DisabledOr::Value(5);
             /// Share of the memory limit (`performance.budget.memory`, or the container's) in
             /// percent above which the memory the server holds (its resident memory without
-            /// the pages of program files) lowers the view distance by one chunk once it stays
-            /// above for 3 seconds, at most one chunk a minute (every `step-seconds` while the
-            /// memory is above the middle between this share and the limit), down to
+            /// the pages of program files; where the container counts the program's code, the
+            /// code beyond half the room between this share and the limit) lowers the view
+            /// distance by one chunk once it stays above for 3 seconds, at most one chunk a
+            /// minute (every `step-seconds` while the memory is above the middle between this
+            /// share and the limit), down to
             /// `min-view-distance`. A chunk comes back only after the memory stayed below this
             /// share minus 10 (minus 5 below 192 MiB) for 5 minutes without interruption (1
             /// minute before the first
@@ -732,8 +772,12 @@ rules! {
             /// that calm, up to an hour. Each change makes the clients redraw their view edge,
             /// so it changes rarely. Checked once a second, only with a memory limit. Below 192 MiB of memory it starts at
             /// `min-view-distance` and gives chunks back only while players are in the world, as
-            /// a join fills a whole view faster than the steps follow. "disabled": the view
-            /// distance never changes.
+            /// a join fills a whole view faster than the steps follow. The simulation distance
+            /// takes effect only as far as the view distance reaches (as in Vanilla): with the
+            /// view distance, the effective simulation distance drops, and farms and redstone
+            /// beyond it stand still while memory is short (view distance 6: chunks tick only
+            /// up to 6 chunks, 96 blocks, from the player). "disabled": the view distance never
+            /// changes.
             memory_percent: DisabledOr<u8> = "memory-percent", Performance, range = [20, 100],
                 vanilla = DisabledOr::Disabled, balanced = DisabledOr::Value(85),
                 performance = DisabledOr::Value(85);
@@ -748,11 +792,11 @@ rules! {
             transfer_cooldown: u8 = "transfer-cooldown", Gameplay, range = [1, 64],
                 vanilla = 8;
             /// Ticks a hopper waits after it found nothing to move (Vanilla 1: it tries every
-            /// tick). Saves the container and item lookups of idle hoppers. Deviation: a hopper
-            /// notices new items up to this many ticks later; item sorters and clocks built on
-            /// hopper timing run differently.
-            check_cooldown: u8 = "check-cooldown", Performance, range = [1, 64],
-                vanilla = 1, performance = 4;
+            /// tick). Above 1 it saves the container and item lookups of idle hoppers, but
+            /// breaks hopper timing: a hopper notices new items up to this many ticks later, so
+            /// item sorters and clocks built on hopper timing run differently. 1 in every
+            /// profile (redstone and farms must work); only for admins who accept that.
+            check_cooldown: u8 = "check-cooldown", Performance, range = [1, 64], vanilla = 1;
             /// A hopper whose last attempt moved nothing sleeps until something it reads
             /// changes: its own stacks or state, the blocks above and in front of it and the
             /// slots of containers there, items in its pick-up area, container entities where

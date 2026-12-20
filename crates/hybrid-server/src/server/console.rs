@@ -8,6 +8,20 @@ use crate::commands::RconReply;
 use crate::world::{ServerWorld, WorldId};
 
 impl Server {
+    /// Vanilla's `handleConsoleInputs` in `tickConnection`: the console commands after the
+    /// levels ticked, before the player list, also those that came in during the world phase.
+    pub(super) fn run_console_lines(&mut self) {
+        for msg in std::mem::take(&mut self.global_queue) {
+            match msg {
+                super::ServerMsg::Console(line) => self.console_lines.push_back(line),
+                other => self.global_queue.push_back(other),
+            }
+        }
+        while let Some(line) = self.console_lines.pop_front() {
+            self.run_console_command(&line);
+        }
+    }
+
     /// A console command: `hybrid plugin reload <id>` here, everything else (also
     /// `hybrid reload config`) through the command tree on the overworld.
     pub(crate) fn run_console_command(&mut self, line: &str) {

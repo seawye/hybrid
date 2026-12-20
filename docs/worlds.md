@@ -286,6 +286,15 @@ at the start) stops the start.
 - **Disk work** (reading and writing files) runs on its own IO threads (`storage.io-threads`),
   compression on the shared worker pool. `storage.max-pending-writes` bounds the memory of
   saves waiting for a slow disk.
+- With both built-in stores, the server saves inventories, chunks, block entities and
+  loose items together for Anvil and VWR. After a crash it can roll back to the last complete
+  group. Keep `<level>/hybrid/transfer.redo` with the world and all its dimensions until
+  recovery finishes. Startup and offline export replay this file under the session lock.
+  If recovery reports an error, keep the journal, correct the disk problem or restore a
+  consistent backup. Use the server backup command for a running world.
+  Each group holds every item exactly as it was at its point in time. Positions and timers of
+  entities and block entities whose items did not change may be up to about a second older
+  (`storage.journal-cut`).
 - **Small files** (`level.dat`, player data, `data/`) are written to a temporary file, synced
   and renamed over the old one; `level.dat_old` and `<uuid>.dat_old` keep the previous version
   as in Vanilla.
@@ -343,7 +352,9 @@ covers and how much disk space they take (see [Commands](commands.md)):
 Players who explore leave behind many chunks they only flew or rode past. The first-party
 plugin `hybrid-trim` (`/trim`) removes such chunks to save disk space; when someone comes
 back, they are generated again from the world seed, the same as before. It is not part of the
-server: put its package (`<release>-trim.hyb` of a release) into `plugins/`. The plugin never
+server. Put `hybrid-<version>-mc<minecraft>-trim.soul` from the matching
+[plugin release](https://github.com/seawye/hybrid-trim/releases) into `plugins/`.
+Through Beta.34 use the [server release](https://github.com/seawye/hybrid/releases). The plugin never
 touches a world file itself: it asks the server (plugin interface `hybrid.trim`), which
 judges, stores and removes the chunks. A chunk is only removed when its stored data shows
 nothing of players:

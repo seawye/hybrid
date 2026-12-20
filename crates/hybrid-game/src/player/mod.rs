@@ -12,6 +12,7 @@
 
 pub(crate) mod actor;
 use crate::state::player::admin;
+use hybrid_data::names;
 pub(crate) mod chat;
 pub(crate) mod chorus;
 pub(crate) mod chunks;
@@ -42,7 +43,9 @@ pub use connection::RESUME_ROUNDS;
 pub use data_sync::{DataSync, SentData};
 pub use encode::{EQUIPMENT_SLOTS, all_entity_data, encode_update, encode_update_with, pose_id};
 pub use floating::{float_tick, may_fly};
-pub use item_use::{attack_entity, hurt_vehicle, use_item, use_item_on, uses_entities_on_block};
+pub use item_use::{
+    attack_entity, hurt_vehicle, is_on_cooldown, use_item, use_item_on, uses_entities_on_block,
+};
 pub use items::Instrument;
 pub use join::{
     InfoEntry, LevelInfo, LevelPackets, display_name, game_mode_name, in_range_of_ground,
@@ -53,8 +56,8 @@ pub use language::install_language;
 pub use mining::destroy_progress;
 pub use movement::{MovesAhead, rotate_delta, teleport_event, teleport_within_world};
 pub use play::{
-    Actor, PlayContext, Swing, block_pos_of, direction_wrapped, interaction_ranges, own_mining,
-    throw_item, throw_item_event, throw_motion,
+    Actor, DigState, PlayContext, Swing, block_pos_of, direction_wrapped, interaction_ranges,
+    own_mining, throw_item, throw_item_event, throw_motion,
 };
 pub use spectator::{set_camera, spectate, tick as spectator_tick};
 pub use world::{PlayLevel, SoundSource};
@@ -133,6 +136,16 @@ impl PlayerData {
         self.game_mode == GameMode::Creative || self.unseen()
     }
 
+    /// Publish hand changes for concurrent packet callbacks at the same time as the
+    /// owner changes item use, including forced stops.
+    pub(crate) fn set_using_item(&mut self, item: Option<using::UsingItem>) {
+        self.survival.using_item = item;
+        self.connection.presence.item_use.store(
+            using::living_flags(item),
+            std::sync::atomic::Ordering::Release,
+        );
+    }
+
     /// `restoreFrom` after a death, with `keep_rule` the `keepInventory` game rule (a plugin's
     /// choice at death wins, spectators always keep). Without keeping, the new player starts
     /// empty (no `transferInventoryXpAndScore`), also of what reached the inventory on the
@@ -149,6 +162,7 @@ impl PlayerData {
             inventory.saddle = crate::item::ItemStack::EMPTY;
         }
         self.survival = self.survival.respawned(keep);
+        self.set_using_item(None);
     }
 
     /// The data of no player, to hold a player's row while its own data is out (see
@@ -261,7 +275,12 @@ impl PlayerData {
                 .zip(olds)
                 .map(|((slot, now), old)| (*slot, old, now.clone()))
                 .collect();
-            crate::inventory_events::equipment_changed(hooks, uuid, "minecraft:player", &slots);
+            crate::inventory_events::equipment_changed(
+                hooks,
+                uuid,
+                names::entity_type::PLAYER,
+                &slots,
+            );
         }
         changed
     }
@@ -344,7 +363,10 @@ pub fn with_player_hooks<R>(
 /// container listener (`slotChanged`) checks `inventory_changed` at once and fires
 /// `INVENTORY_SLOT_CHANGE`. With a container open, the inventory menu is not the
 /// `containerMenu`: the open menu's broadcast in the player's tick sends the change.
-pub fn sync_inventory(entities: &mut crate::state::Entities, id: hybrid_world::entity::EntityId) {
+pub fn sync_inventory(
+    entities: &mut crate::state::Entities,
+    id: hybrid_world::entity::EntityId,
+) {
     if entities
         .player(id)
         .is_some_and(|p| p.inventory.container.is_none())
@@ -360,7 +382,10 @@ pub fn sync_inventory(entities: &mut crate::state::Entities, id: hybrid_world::e
 /// The slot packets of what a plugin put into a player's inventory, as Paper's
 /// `CraftInventoryPlayer.setItem` sends them: the inventory's container listener
 /// (`INVENTORY_SLOT_CHANGE`) notices the change in the player's next tick.
-pub fn send_inventory(entities: &mut crate::state::Entities, id: hybrid_world::entity::EntityId) {
+pub fn send_inventory(
+    entities: &mut crate::state::Entities,
+    id: hybrid_world::entity::EntityId,
+) {
     if let Some(p) = entities.player_mut(id) {
         let sink = std::sync::Arc::clone(&p.connection.sink);
         p.inventory.broadcast_changes(sink.as_ref());
@@ -405,7 +430,7 @@ pub fn pick_event(
     }
     let mut event = crate::hooks::Event {
         entity: player,
-        entity_type: "minecraft:player".to_owned(),
+        entity_type: names::entity_type::PLAYER.to_owned(),
         player,
         item: crate::hooks::item_snbt(stack),
         flags: u32::from(include_data),

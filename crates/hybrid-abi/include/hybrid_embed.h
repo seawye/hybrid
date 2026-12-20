@@ -7,66 +7,66 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-typedef struct HybridContext HybridContext;
-typedef struct HybridStr HybridStr;
-typedef struct HybridStrBuf HybridStrBuf;
-typedef struct HybridUuid HybridUuid;
-typedef struct HybridEmbedRoot HybridEmbedRoot;
-typedef struct HybridKeyValue HybridKeyValue;
-typedef struct HybridStartOptions HybridStartOptions;
-typedef struct HybridConnOptions HybridConnOptions;
-typedef struct HybridEmbedServer HybridEmbedServer;
-typedef struct HybridEmbedConnections HybridEmbedConnections;
+typedef struct SoulContext SoulContext;
+typedef struct SoulStr SoulStr;
+typedef struct SoulStrBuf SoulStrBuf;
+typedef struct SoulUuid SoulUuid;
+typedef struct SoulEmbedRoot SoulEmbedRoot;
+typedef struct SoulKeyValue SoulKeyValue;
+typedef struct SoulStartOptions SoulStartOptions;
+typedef struct SoulConnOptions SoulConnOptions;
+typedef struct SoulEmbedServer SoulEmbedServer;
+typedef struct SoulEmbedConnections SoulEmbedConnections;
 
 /**
  * Result of a call: `status::OK` or an error code of `status`.
  */
-typedef int32_t HybridStatus;
+typedef int32_t SoulStatus;
 
 /**
  * A boolean: 0 or 1.
  */
-typedef uint32_t HybridBool;
+typedef uint32_t SoulBool;
 
 /**
  * Opaque generation. Zero is never valid.
  */
-typedef uint64_t HybridInstance;
+typedef uint64_t SoulInstance;
 
 /**
  * Opaque connection generation, invalid after close or instance shutdown.
  */
-typedef uint64_t HybridConn;
+typedef uint64_t SoulConn;
 
-typedef void *HybridUserData;
+typedef void *SoulUserData;
 
 /** An array the caller passes. */
-typedef struct HybridItems_KeyValue { const HybridKeyValue *ptr; size_t len; } HybridItems_KeyValue;
+typedef struct SoulItems_KeyValue { const SoulKeyValue *ptr; size_t len; } SoulItems_KeyValue;
 
 /**
  * The only exported symbol. Returns null for unsupported major versions.
  */
-typedef const HybridEmbedRoot * (*HybridEmbedAbiFn)(uint16_t major);
+typedef const SoulEmbedRoot * (*SoulEmbedAbiFn)(uint16_t major);
 
 /**
  * Log level, target and message. Strings are borrowed for this call only.
  */
-typedef void (*HybridLogFn)(void *user, uint32_t level, HybridStr target, HybridStr text);
+typedef void (*SoulLogFn)(void *user, uint32_t level, SoulStr target, SoulStr text);
 
 /**
  * State transition and optional diagnostic, borrowed for this call only.
  */
-typedef void (*HybridEventFn)(void *user, uint32_t state, HybridStr text);
+typedef void (*SoulEventFn)(void *user, uint32_t state, SoulStr text);
 
 /**
  * Schedule a read. Never block or call back into the library.
  */
-typedef void (*HybridWakeFn)(void *user);
+typedef void (*SoulWakeFn)(void *user);
 
 /**
  * A borrowed UTF-8 string, valid for the call.
  */
-struct HybridStr {
+struct SoulStr {
     /**
      * First byte (may dangle when `len` is 0).
      */
@@ -81,7 +81,7 @@ struct HybridStr {
  * A caller-owned output buffer for a string. The callee writes up to `cap` bytes and
  * sets `len` to the full length; when `len > cap` the caller retries with more room.
  */
-struct HybridStrBuf {
+struct SoulStrBuf {
     /**
      * The buffer.
      */
@@ -101,7 +101,7 @@ struct HybridStrBuf {
  * are identified by it; a UUID that is no longer present fails with
  * `status::NOT_FOUND`.
  */
-struct HybridUuid {
+struct SoulUuid {
     /**
      * Most significant bits.
      */
@@ -116,34 +116,34 @@ struct HybridUuid {
  * Immortal read-only table. Load once, never unload. Abort, OOM, stack overflow
  * and native faults can terminate the host. Check size before using extensions.
  */
-struct HybridEmbedRoot {
+struct SoulEmbedRoot {
     uint32_t size;
     uint16_t abi_major;
     uint16_t abi_minor;
-    HybridStr version;
-    HybridStr minecraft;
+    SoulStr version;
+    SoulStr minecraft;
     uint32_t protocol;
     /**
      * Null for unknown names, incompatible majors or insufficient minor versions.
      */
-    const void * (*interface)(HybridStr name, uint16_t major, uint16_t min_minor);
+    const void * (*interface)(SoulStr name, uint16_t major, uint16_t min_minor);
     /**
      * Last failed call on this thread. Retry with len bytes on `BUFFER_TOO_SMALL`.
      */
-    HybridStatus (*last_error)(HybridStrBuf *out);
+    SoulStatus (*last_error)(SoulStrBuf *out);
 };
 
 /**
  * Array element. Advance by size bytes, including any unknown trailing fields.
  */
-struct HybridKeyValue {
+struct SoulKeyValue {
     uint32_t size;
-    HybridStr key;
-    HybridStr value;
+    SoulStr key;
+    SoulStr value;
     /**
      * Optional profile property signature. Empty for configuration.
      */
-    HybridStr signature;
+    SoulStr signature;
 };
 
 /**
@@ -151,24 +151,24 @@ struct HybridKeyValue {
  * Callbacks and user pointers must remain valid until release returns. Callbacks may
  * run concurrently on library threads. Never block, unwind or reenter the library.
  */
-struct HybridStartOptions {
+struct SoulStartOptions {
     uint32_t size;
     /**
      * Required UTF-8 path. Use a dedicated directory for each world.
      */
-    HybridStr server_dir;
+    SoulStr server_dir;
     /**
      * Empty selects `server_dir/cache`.
      */
-    HybridStr cache_dir;
+    SoulStr cache_dir;
     /**
      * Must be 1. The host obtains acceptance before calling start.
      */
-    HybridBool eula_accepted;
+    SoulBool eula_accepted;
     /**
      * Also accept TCP clients under the normal server authentication rules.
      */
-    HybridBool tcp;
+    SoulBool tcp;
     /**
      * Zero selects the configured port.
      */
@@ -184,37 +184,37 @@ struct HybridStartOptions {
     /**
      * Allow process environment configuration overrides.
      */
-    HybridBool env_overrides;
+    SoulBool env_overrides;
     /**
      * Configuration overrides using environment variable names.
      */
-    HybridItems_KeyValue properties;
-    HybridLogFn log;
-    HybridUserData log_user;
-    HybridEventFn event;
-    HybridUserData event_user;
+    SoulItems_KeyValue properties;
+    SoulLogFn log;
+    SoulUserData log_user;
+    SoulEventFn event;
+    SoulUserData event_user;
     /**
      * Optional path to the pinned server jar. Empty downloads on demand.
      */
-    HybridStr server_jar;
+    SoulStr server_jar;
 };
 
 /**
  * Only for local players authenticated by the host. No session verification.
  */
-struct HybridConnOptions {
+struct SoulConnOptions {
     uint32_t size;
-    HybridUuid uuid;
-    HybridStr name;
-    HybridItems_KeyValue properties;
+    SoulUuid uuid;
+    SoulStr name;
+    SoulItems_KeyValue properties;
     /**
      * Numeric socket address. Empty selects loopback.
      */
-    HybridStr address;
+    SoulStr address;
     /**
      * Pace chunks as on TCP.
      */
-    HybridBool paced;
+    SoulBool paced;
     /**
      * Reserved, must be zero.
      */
@@ -224,111 +224,111 @@ struct HybridConnOptions {
 /**
  * Thread safe. All buffers belong to the caller. Strings are UTF-8 without terminators.
  */
-#define HYBRID_EMBED_SERVER_NAME "hybrid.embed.server"
-#define HYBRID_EMBED_SERVER_MAJOR 1
-#define HYBRID_EMBED_SERVER_MINOR 0
-struct HybridEmbedServer {
+#define SOUL_EMBED_SERVER_NAME "hybrid.embed.server"
+#define SOUL_EMBED_SERVER_MAJOR 1
+#define SOUL_EMBED_SERVER_MINOR 0
+struct SoulEmbedServer {
     uint32_t size;
     uint16_t major;
     uint16_t minor;
     /**
      * Start asynchronously. BUSY until the previous handle is released.
      */
-    HybridStatus (*start)(const HybridStartOptions *options, HybridInstance *out);
+    SoulStatus (*start)(const SoulStartOptions *options, SoulInstance *out);
     /**
      * Wait for world loading. TIMEOUT leaves the instance running.
      */
-    HybridStatus (*wait_ready)(HybridInstance instance, uint32_t timeout_ms);
+    SoulStatus (*wait_ready)(SoulInstance instance, uint32_t timeout_ms);
     /**
-     * Query `HYBRID_EMBED_STATE_*`.
+     * Query `SOUL_EMBED_STATE_*`.
      */
-    HybridStatus (*state)(HybridInstance instance, uint32_t *out);
+    SoulStatus (*state)(SoulInstance instance, uint32_t *out);
     /**
      * Enqueue a console command.
      */
-    HybridStatus (*command)(HybridInstance instance, HybridStr line);
+    SoulStatus (*command)(SoulInstance instance, SoulStr line);
     /**
      * Request shutdown and join. Retry after TIMEOUT. Forbidden from callbacks.
      */
-    HybridStatus (*stop)(HybridInstance instance, uint32_t timeout_ms);
+    SoulStatus (*stop)(SoulInstance instance, uint32_t timeout_ms);
     /**
      * Release a finished instance, including after failed startup.
      */
-    HybridStatus (*release)(HybridInstance instance);
+    SoulStatus (*release)(SoulInstance instance);
     /**
      * Bound TCP port. `NOT_FOUND` when disabled.
      */
-    HybridStatus (*local_port)(HybridInstance instance, uint16_t *out);
+    SoulStatus (*local_port)(SoulInstance instance, uint16_t *out);
 };
 
 /**
  * Uncompressed, unencrypted Java frames, starting at handshake. Serialize each stream.
  */
-#define HYBRID_EMBED_CONNECTIONS_NAME "hybrid.embed.connections"
-#define HYBRID_EMBED_CONNECTIONS_MAJOR 1
-#define HYBRID_EMBED_CONNECTIONS_MINOR 0
-struct HybridEmbedConnections {
+#define SOUL_EMBED_CONNECTIONS_NAME "hybrid.embed.connections"
+#define SOUL_EMBED_CONNECTIONS_MAJOR 1
+#define SOUL_EMBED_CONNECTIONS_MINOR 0
+struct SoulEmbedConnections {
     uint32_t size;
     uint16_t major;
     uint16_t minor;
     /**
      * Open with a trusted profile. Options are copied during this call.
      */
-    HybridStatus (*open)(HybridInstance instance, const HybridConnOptions *options, HybridConn *out);
+    SoulStatus (*open)(SoulInstance instance, const SoulConnOptions *options, SoulConn *out);
     /**
      * Complete frames only. Retry the unconsumed suffix. `WOULD_BLOCK` consumes zero.
      */
-    HybridStatus (*write)(HybridConn conn, const uint8_t *data, size_t len, size_t *taken);
+    SoulStatus (*write)(SoulConn conn, const uint8_t *data, size_t len, size_t *taken);
     /**
      * Drain whole frames. `BUFFER_TOO_SMALL` returns the first required size without consuming.
      * `WOULD_BLOCK` means empty, CLOSED means end of stream.
      */
-    HybridStatus (*read)(HybridConn conn, uint8_t *buf, size_t cap, size_t *len);
+    SoulStatus (*read)(SoulConn conn, uint8_t *buf, size_t cap, size_t *len);
     /**
      * Notify once until read. Null disables. Keep user data alive until release.
      */
-    HybridStatus (*set_wakeup)(HybridConn conn, HybridWakeFn wake, HybridUserData user);
+    SoulStatus (*set_wakeup)(SoulConn conn, SoulWakeFn wake, SoulUserData user);
     /**
      * Disconnect and invalidate the handle.
      */
-    HybridStatus (*close)(HybridConn conn, HybridStr reason);
+    SoulStatus (*close)(SoulConn conn, SoulStr reason);
 };
 
-#define HYBRID_EMBED_ABI_MAJOR 1
-#define HYBRID_EMBED_ABI_MINOR 0
+#define SOUL_EMBED_ABI_MAJOR 1
+#define SOUL_EMBED_ABI_MINOR 0
 
-#define HYBRID_EMBED_STATE_STARTING 1u
-#define HYBRID_EMBED_STATE_READY 2u
-#define HYBRID_EMBED_STATE_STOPPING 3u
-#define HYBRID_EMBED_STATE_STOPPED 4u
-#define HYBRID_EMBED_STATE_CRASHED 5u
+#define SOUL_EMBED_STATE_STARTING 1u
+#define SOUL_EMBED_STATE_READY 2u
+#define SOUL_EMBED_STATE_STOPPING 3u
+#define SOUL_EMBED_STATE_STOPPED 4u
+#define SOUL_EMBED_STATE_CRASHED 5u
 
-#define HYBRID_STATUS_OK 0
-#define HYBRID_STATUS_ERROR 1
-#define HYBRID_STATUS_UNSUPPORTED 2
-#define HYBRID_STATUS_NOT_FOUND 3
-#define HYBRID_STATUS_INVALID_ARGUMENT 5
-#define HYBRID_STATUS_PANICKED 6
-#define HYBRID_STATUS_WRONG_PHASE 7
-#define HYBRID_STATUS_LIMIT 10
-#define HYBRID_STATUS_BUFFER_TOO_SMALL 11
-#define HYBRID_STATUS_DENIED 12
-#define HYBRID_STATUS_CRASHED 100
-#define HYBRID_STATUS_TIMEOUT 101
-#define HYBRID_STATUS_WOULD_BLOCK 102
-#define HYBRID_STATUS_CLOSED 103
-#define HYBRID_STATUS_BUSY 104
+#define SOUL_STATUS_OK 0
+#define SOUL_STATUS_ERROR 1
+#define SOUL_STATUS_UNSUPPORTED 2
+#define SOUL_STATUS_NOT_FOUND 3
+#define SOUL_STATUS_INVALID_ARGUMENT 5
+#define SOUL_STATUS_PANICKED 6
+#define SOUL_STATUS_WRONG_PHASE 7
+#define SOUL_STATUS_LIMIT 10
+#define SOUL_STATUS_BUFFER_TOO_SMALL 11
+#define SOUL_STATUS_DENIED 12
+#define SOUL_STATUS_CRASHED 100
+#define SOUL_STATUS_TIMEOUT 101
+#define SOUL_STATUS_WOULD_BLOCK 102
+#define SOUL_STATUS_CLOSED 103
+#define SOUL_STATUS_BUSY 104
 
 /**
  * Log levels.
  */
-#define HYBRID_LOG_LEVEL_ERROR 1u
-#define HYBRID_LOG_LEVEL_WARN 2u
-#define HYBRID_LOG_LEVEL_INFO 3u
-#define HYBRID_LOG_LEVEL_DEBUG 4u
-#define HYBRID_LOG_LEVEL_TRACE 5u
+#define SOUL_LOG_LEVEL_ERROR 1u
+#define SOUL_LOG_LEVEL_WARN 2u
+#define SOUL_LOG_LEVEL_INFO 3u
+#define SOUL_LOG_LEVEL_DEBUG 4u
+#define SOUL_LOG_LEVEL_TRACE 5u
 
-const HybridEmbedRoot *hybrid_embed_abi(uint16_t major);
+const SoulEmbedRoot *hybrid_embed_abi(uint16_t major);
 #ifdef __cplusplus
 }
 #endif

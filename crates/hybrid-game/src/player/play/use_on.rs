@@ -8,6 +8,7 @@ use super::{
     was_block_placement_attempt, wear,
 };
 use crate::advancements::trigger::{Event, TriggerKind};
+use crate::block::bed::PlayerBlockUse;
 use crate::block::place::{self, PlaceContext};
 use crate::inventory::Drop;
 use crate::item::{self, ItemStack};
@@ -20,6 +21,7 @@ use hybrid_base::{BlockPos, Direction, Vec3};
 use hybrid_config::GameMode;
 use hybrid_data::block::BlockState;
 use hybrid_data::block::property::LIT;
+use hybrid_data::names;
 use hybrid_protocol::packets::play::serverbound::Hand;
 use std::ops::ControlFlow;
 use wear::hurt_and_break;
@@ -79,6 +81,7 @@ impl Digging {
         } else if pos.y < min_y {
             build_limit_message(sink, false, min_y);
         } else {
+            let pending = ctx.level.level().map_or(0, |l| l.player_block_uses.len());
             if (ctx.spawn_protected)(pos) {
                 spawn_protection_message(sink, pos);
             } else if !ctx.level.is_loaded(pos) {
@@ -142,8 +145,15 @@ impl Digging {
                     ctx.swings.push((p.hand, swing));
                 }
             }
-            block_update(sink, ctx.level, pos);
-            block_update(sink, ctx.level, relative(pos, face));
+            if let Some(level) = ctx.level.level_mut()
+                && let Some(&(player, _, PlayerBlockUse::Bed)) =
+                    level.player_block_uses.get(pending)
+            {
+                level.player_block_use(player, pos, PlayerBlockUse::BlockUpdates(face));
+            } else {
+                block_update(sink, ctx.level, pos);
+                block_update(sink, ctx.level, relative(pos, face));
+            }
             if std::mem::take(&mut self.plugin_denied) {
                 ctx.inventory.send_all(sink);
             }
@@ -244,13 +254,15 @@ impl Digging {
             return false;
         };
         // `PlaceOnWaterBlockItem.useOn` passes: lily pads and frogspawn go on water by `use`.
-        if used == hybrid_data::item::ids::LILY_PAD || used == hybrid_data::item::ids::FROGSPAWN {
+        if used == hybrid_data::item::ids::LILY_PAD
+            || used == hybrid_data::item::ids::FROGSPAWN
+        {
             return false;
         }
         if ctx.actor.game_mode == GameMode::Adventure && !item_use::can_place_on(ctx, &stack, pos) {
             return false;
         }
-        let place_ctx = PlaceContext::new(
+        let mut place_ctx = PlaceContext::new(
             pos,
             face,
             hit,
@@ -261,6 +273,11 @@ impl Digging {
             item::item_id(&stack),
             &LevelReader(&*ctx.level),
         );
+        if let Some(id) = ctx.actor.entity
+            && let Some(player) = ctx.level.level().and_then(|l| l.entities.store.get(id))
+        {
+            place_ctx.y_head_rot = player.rot().y_head_rot;
+        }
         let (place_ctx, too_high) =
             place::update_placement_context_checked(&place_ctx, &LevelReader(&*ctx.level));
         let Some(place_ctx) = place_ctx else {
@@ -586,7 +603,7 @@ impl Digging {
                     f64::from(pos.z) + 0.5,
                 ),
                 u16::try_from(
-                    crate::output::sound_event("minecraft:item.lodestone_compass.lock").0,
+                    crate::output::sound_event(names::sound_event::ITEM_LODESTONE_COMPASS_LOCK).0,
                 )
                 .unwrap_or(0),
                 crate::player::world::SoundSource::Players,
@@ -900,8 +917,11 @@ impl Digging {
             }
         }
         // Bukkit's `BlockPlaceEvent` of the fire (Paper's placement capture of `useOn`):
-        // cancelled, no fire.
+        // cancelled, no fire (the target reverted over the handlers' writes); else what they
+        // wrote at the target stays, as Paper fires it with the fire placed already.
+        let mut written = false;
         if !lightable {
+            let existing = ctx.level.block(target);
             let fire = place::fire_state(Some(ctx.data), &LevelReader(&*ctx.level), target);
             let item = match hand {
                 Hand::MainHand => ctx.inventory.selected_item().clone(),
@@ -912,17 +932,21 @@ impl Digging {
                 hand: hand_index(hand),
                 item: &item,
             };
-            if !ctx.allow_place(hand, target, fire, &placed) {
+            if !ctx.allow_place(target, fire, &placed) {
+                if ctx.level.block(target) != existing {
+                    ctx.level.set_block(target, existing, update::CLIENTS);
+                }
                 self.plugin_denied = true;
                 return false;
             }
+            written = ctx.level.block(target) != existing;
         }
         // `FlintAndSteelItem.playSound` (26.4): for everyone, in the player's sound source; a
         // lit block hears it before it lights, placed fire after it is set.
         let play_use_sound = |ctx: &mut PlayContext<'_>| {
             let pitch = ctx.level.random_float() * 0.4 + 0.8;
             let sound = hybrid_data::registry::SOUND_EVENT
-                .id("minecraft:item.flintandsteel.use")
+                .id(names::sound_event::ITEM_FLINTANDSTEEL_USE)
                 .unwrap_or(0);
             ctx.level.play_sound(
                 None,
@@ -945,8 +969,10 @@ impl Digging {
         } else {
             place::fire_state(Some(ctx.data), &LevelReader(&*ctx.level), target)
         };
-        ctx.level
-            .set_block(target, new_state, update::ALL_IMMEDIATE);
+        if !written {
+            ctx.level
+                .set_block(target, new_state, update::ALL_IMMEDIATE);
+        }
         // `BLOCK_PLACE` at the clicked block for fire, `BLOCK_CHANGE` for a lit block.
         let event = if lightable {
             events_ids().block_change

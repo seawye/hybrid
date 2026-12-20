@@ -128,10 +128,7 @@ pub(super) fn full_blocks_in<const TRACK: bool>(
                 }
             };
             for y in min.y..=max.y {
-                f(chunk.and_then(|c| {
-                    c.chunk
-                        .block((x & 15).cast_unsigned(), y, (z & 15).cast_unsigned())
-                }));
+                f(chunk.and_then(|c| holders::chunk_block(&c.chunk, BlockPos::new(x, y, z))));
             }
         }
     }

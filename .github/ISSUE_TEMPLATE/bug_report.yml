@@ -31,6 +31,15 @@ body:
       description: The release tag or commit (the server logs it at startup).
     validations:
       required: true
+  - type: dropdown
+    id: bukkit-plugins
+    attributes:
+      label: Were you using Bukkit plugins when the bug occurred?
+      options:
+        - "Yes"
+        - "No"
+    validations:
+      required: true
   - type: input
     id: client
     attributes:

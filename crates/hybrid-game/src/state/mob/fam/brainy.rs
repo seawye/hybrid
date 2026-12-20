@@ -4,7 +4,7 @@ use hybrid_world::entity::EntityId;
 
 /// The kind state of the family's mobs (in [`super::Ext::Brainy`]); each kind uses its
 /// fields.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, hybrid_macros::CutTracked)]
 pub struct State {
     /// `attackAnimationRemainingTicks` (hoglins, zoglins).
     pub attack_anim: i32,
@@ -15,7 +15,7 @@ pub struct State {
     /// `cannotBeHunted` (hoglins), `cannotHunt` (piglins).
     pub cannot_hunt: bool,
     /// The piglin inventory (`SimpleContainer(8)`).
-    pub inventory: Vec<ItemStack>,
+    pub inventory: crate::state::cut::Tracked<Vec<ItemStack>>,
     /// `DATA_IS_CHARGING_CROSSBOW`.
     pub charging_crossbow: bool,
     /// The loading sounds the crossbow played (piglins).

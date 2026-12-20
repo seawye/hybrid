@@ -17,6 +17,7 @@ use crate::poi::{Occupancy, PoiType};
 use hybrid_base::BlockPos;
 use hybrid_base::random::RandomSource;
 use hybrid_data::block::property::OCCUPIED;
+use hybrid_data::names;
 use hybrid_world::entity::EntityId;
 
 pub fn behavior_stop(t: &mut Tick<'_, '_>, b: &mut Behavior, now: i64) {
@@ -266,9 +267,9 @@ fn trigger_stroll_and_village(t: &mut Tick<'_, '_>, b: &mut Behavior, now: i64) 
                 }
             }
             // `Collections.shuffle(list)`: a random of its own, not the mob's.
-            let mut own = hybrid_base::random::LegacyRandom::new(crate::seeds::new_shuffle_seed(
-                &t.level.seeds,
-            ));
+            let mut own = hybrid_base::random::LegacyRandom::new(
+                crate::seeds::new_shuffle_seed(&t.level.seeds),
+            );
             crate::poi::shuffle(&mut list, &mut own);
             let dims = t.core().dims();
             let mut scratch = Vec::new();
@@ -369,7 +370,7 @@ fn trigger_panic_and_hiding(t: &mut Tick<'_, '_>, b: &mut Behavior, now: i64) ->
             }
             if let Some(g) = global_pos(t, M::MeetingPoint)
                 && closer_than_block(g.pos, t.block_pos(), 3.0)
-                && t.level.block(g.pos).block().name() == "minecraft:bell"
+                && t.level.block(g.pos).block().name() == names::block::BELL
             {
                 let id = t.id;
                 t.cx.actions.push(WorldAction::RingBell(g.pos, Some(id)));
@@ -541,14 +542,9 @@ pub(crate) fn door(
     last_node: &mut Option<BlockPos>,
     cooldown: &mut i32,
 ) -> bool {
-    let me = t.id;
-    let Some((prev, next)) = path_nodes(t, me) else {
+    let Some((prev, next)) = path_nodes(t, t.id) else {
         return false;
     };
-    let started = t.nav_ref().path.as_ref().is_some_and(|p| p.next > 0);
-    if !started {
-        return false;
-    }
     if *last_node == Some(next) {
         *cooldown = 20;
     } else {
@@ -558,14 +554,12 @@ pub(crate) fn door(
         }
     }
     *last_node = Some(next);
-    if let Some(from) = prev {
-        let state = t.level.block(from);
-        if is_mob_door(t.level.game_data(), state) {
-            if !is_open(state) {
-                set_door(t, from, true);
-            }
-            remember_door(t, from);
+    let state = t.level.block(prev);
+    if is_mob_door(t.level.game_data(), state) {
+        if !is_open(state) {
+            set_door(t, prev, true);
         }
+        remember_door(t, prev);
     }
     let state = t.level.block(next);
     if is_mob_door(t.level.game_data(), state) && !is_open(state) {
@@ -573,7 +567,7 @@ pub(crate) fn door(
         remember_door(t, next);
     }
     if brain_ref(t).has(M::DoorsToClose) {
-        close_doors(t, prev, Some(next));
+        close_doors(t, Some(prev), Some(next));
     }
     true
 }
@@ -628,6 +622,82 @@ fn validate_poi(t: &mut Tick<'_, '_>, memory: M) -> bool {
     true
 }
 
+/// `AcquirePoi` checks the five closest candidates' blocks before pathfinding. Bring just
+/// those beds into the live POI manager while the level can still load chunks. The brain
+/// owns all retry updates, random draws and claims.
+pub fn prepare_villager_beds(
+    level: &mut crate::state::Level,
+    ents: &mut crate::state::Entities,
+    id: EntityId,
+    now: i64,
+) {
+    let Some(m) = ents.mob(id) else { return };
+    let Some(brain) = m.brain.as_deref() else {
+        return;
+    };
+    if brain.has(M::Home)
+        || m.no_ai
+        || !m.is_alive()
+        || !ents.aware(id)
+        || ents.npc_without_ai(id)
+        || !brain.nodes.iter().any(|node| {
+            matches!(
+                node.behavior,
+                bh::Behavior::Fam(bh::FamBehavior::Village(Behavior::AcquirePoi {
+                    which: Acquire::Home, next_start,
+                })) if next_start != 0 && next_start <= now
+            )
+        })
+    {
+        return;
+    }
+    let Some(pos) = ents.store.get(id).map(|e| e.pos()) else {
+        return;
+    };
+    let center = BlockPos::containing(pos.x, pos.y, pos.z);
+    let c = center.chunk();
+    if (c.z - 3..=c.z + 3).all(|z| {
+        (c.x - 3..=c.x + 3).all(|x| ents.poi.is_loaded(hybrid_base::ChunkPos::new(x, z)))
+    }) {
+        return;
+    }
+    let records = ents.poi.available_beds(&level.chunks, center);
+    let cache = &vs(m).acquire_cache[Acquire::Home as usize];
+    let picked = closest_pois(records, center, |pos| {
+        !cache
+            .iter()
+            .any(|&(p, r)| p == pos && now - r.previous < 400 && now < r.next)
+    });
+    for (_, bed) in picked {
+        let chunk = bed.chunk();
+        if !ents.poi.is_loaded(chunk) {
+            std::mem::swap(&mut *level.entities, ents);
+            level.load_chunk(chunk);
+            if level.is_loaded(bed) {
+                level.load_poi(chunk);
+            }
+            std::mem::swap(&mut *level.entities, ents);
+        }
+    }
+}
+
+/// `findAllClosestFirstWithType(...).limit(5)` tests the cache in stream order, before
+/// the stable sort and the limit.
+fn closest_pois(
+    records: Vec<crate::poi::PoiRecord>,
+    center: BlockPos,
+    mut pass: impl FnMut(BlockPos) -> bool,
+) -> Vec<(PoiType, BlockPos)> {
+    let mut picked: Vec<_> = records
+        .into_iter()
+        .filter(|r| pass(r.pos))
+        .map(|r| (r.ty, r.pos))
+        .collect();
+    picked.sort_by(|a, b| a.1.dist_sqr(center).total_cmp(&b.1.dist_sqr(center)));
+    picked.truncate(5);
+    picked
+}
+
 /// `AcquirePoi`'s one shot.
 fn acquire_poi(t: &mut Tick<'_, '_>, which: Acquire, next_start: &mut i64, now: i64) -> bool {
     let only_adult = matches!(which, Acquire::Job | Acquire::Meeting);
@@ -652,37 +722,30 @@ fn acquire_poi(t: &mut Tick<'_, '_>, which: Acquire, next_start: &mut i64, now: 
         Acquire::Meeting => ty == PoiType::Meeting,
     };
     let center = t.block_pos();
-    let records = t.ents.poi.in_range(pred, center, 48, Occupancy::HasSpace);
-    // `findAllClosestFirstWithType(...).limit(5)`: the cache test runs on every record in
-    // range in stream order (`sorted` takes the whole stream), then the closest five stay.
-    let mut picked: Vec<(PoiType, BlockPos)> = Vec::new();
-    for r in &records {
-        let (ty, pos) = (r.ty, r.pos);
-        let pass = {
-            let mut r = std::mem::replace(t.env.random, hybrid_base::random::LegacyRandom::new(0));
-            let cache = &mut vs_mut(t.mob()).acquire_cache[slot];
-            let ok = match cache.iter_mut().find(|(p, _)| *p == pos) {
-                None => true,
-                Some((_, marker)) => {
-                    if now >= marker.next {
-                        marker.mark(&mut r, now);
-                        true
-                    } else {
-                        false
-                    }
-                }
-            };
-            *t.env.random = r;
-            ok
+    let records = if which == Acquire::Home {
+        t.ents.poi.available_beds(&t.level.chunks, center)
+    } else {
+        t.ents.poi.in_range(pred, center, 48, Occupancy::HasSpace)
+    };
+    let Some(m) = t.ents.mob_mut(t.id) else {
+        return false;
+    };
+    let cache = &mut vs_mut(m).acquire_cache[slot];
+    let mut picked = closest_pois(records, center, |pos| {
+        let Some((_, marker)) = cache.iter_mut().find(|(p, _)| *p == pos) else {
+            return true;
         };
-        if pass {
-            picked.push((ty, pos));
+        if now < marker.next {
+            return false;
         }
-    }
-    picked.sort_by(|a, b| a.1.dist_sqr(center).total_cmp(&b.1.dist_sqr(center)));
-    picked.truncate(5);
+        marker.mark(t.env.random, now);
+        true
+    });
     if which == Acquire::Home {
         picked.retain(|&(_, pos)| {
+            if !t.ents.poi.is_loaded(pos.chunk()) {
+                return false;
+            }
             let s = t.level.block(pos);
             v::is_villager_bed(t.level.game_data(), s) && !s.flag(OCCUPIED)
         });

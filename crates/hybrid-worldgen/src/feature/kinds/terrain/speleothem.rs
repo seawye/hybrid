@@ -1,6 +1,7 @@
 //! Dripstone-like features: `SpeleothemFeature`, `SpeleothemClusterFeature` and
 //! `LargeDripstoneFeature`, with the shared `SpeleothemUtils`.
 
+use serde_json::Value;
 use hybrid_base::jcast;
 use hybrid_base::jmath;
 use hybrid_base::math::{clamped_map, cos, d2i, floor, java_max, sin};
@@ -10,7 +11,6 @@ use hybrid_chunk::HeightmapKind;
 use hybrid_data::block::property::{ATTACHED, THICKNESS, VERTICAL_DIRECTION, WATERLOGGED};
 use hybrid_data::block::values::DripstoneThickness;
 use hybrid_data::block::{BlockId, BlockState, ids};
-use serde_json::Value;
 
 use super::column::Column;
 use super::{HORIZONTAL, is, is_water, random_direction, state_field};
@@ -389,7 +389,8 @@ impl FeatureType for SpeleothemClusterFeature {
                 1,
                 64,
             )?,
-            base_stone_overworld: parser.block_tag("minecraft:base_stone_overworld"),
+            base_stone_overworld: parser
+                .block_tag(hybrid_data::tags::block::BASE_STONE_OVERWORLD.name()),
             options: PlacementOptions::parse(json.get("placement_options"))?,
         })
     }
@@ -745,7 +746,8 @@ impl FeatureType for LargeDripstoneFeature {
             wind_speed: FloatProvider::from_json_in_range(field(json, "wind_speed")?, 0.0, 2.0)?,
             min_radius_for_wind: int_in(json, "min_radius_for_wind", 0, 100)?,
             min_bluntness_for_wind,
-            base_stone_overworld: parser.block_tag("minecraft:base_stone_overworld"),
+            base_stone_overworld: parser
+                .block_tag(hybrid_data::tags::block::BASE_STONE_OVERWORLD.name()),
         })
     }
 

@@ -9,6 +9,7 @@
 use hybrid_base::math::sin;
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Vec3};
+use hybrid_data::names;
 use hybrid_world::entity::Rotation;
 
 use super::{Goal, st, st_mut};
@@ -136,9 +137,9 @@ pub(super) fn after_hurt(h: &mut Hurt<'_, '_>) {
     // `spawnInk`: the squirt, then 30 ink particles shot backwards.
     let glow = m.kind == Kind::GlowSquid;
     let sound = if glow {
-        "minecraft:entity.glow_squid.squirt"
+        names::sound_event::ENTITY_GLOW_SQUID_SQUIRT
     } else {
-        "minecraft:entity.squid.squirt"
+        names::sound_event::ENTITY_SQUID_SQUIRT
     };
     combat::mob_sound(h.ents, h.env, h.target, sound);
     let Some(pos) = h.ents.store.get(h.target).map(|e| e.pos()) else {
@@ -155,9 +156,9 @@ pub(super) fn after_hurt(h: &mut Hurt<'_, '_>) {
     let origin = rotate(Vec3::new(0.0, -1.0, 0.0)) + pos;
     let scale = if m.baby { 0.1_f32 } else { 0.3 };
     let particle = if glow {
-        "minecraft:glow_squid_ink"
+        names::particle_type::GLOW_SQUID_INK
     } else {
-        "minecraft:squid_ink"
+        names::particle_type::SQUID_INK
     };
     for _ in 0..30 {
         let r = &mut m.random;

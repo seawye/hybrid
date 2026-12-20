@@ -6,8 +6,9 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
-use hybrid_data::registry::{HolderSetRef, ITEM};
 use serde_json::Value;
+use hybrid_data::names;
+use hybrid_data::registry::{HolderSetRef, ITEM};
 
 use crate::enchant::world::FloatProvider;
 
@@ -40,8 +41,8 @@ impl Default for SoundSettings {
     /// `DEFAULT_SOUND_SETTINGS`.
     fn default() -> Self {
         SoundSettings {
-            hit: "minecraft:entity.sulfur_cube.regular.hit".to_owned(),
-            push: "minecraft:entity.sulfur_cube.regular.push".to_owned(),
+            hit: names::sound_event::ENTITY_SULFUR_CUBE_REGULAR_HIT.to_owned(),
+            push: names::sound_event::ENTITY_SULFUR_CUBE_REGULAR_PUSH.to_owned(),
             push_impulse_threshold: 0.2,
             push_cooldown: 0.5,
         }

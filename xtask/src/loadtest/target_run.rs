@@ -35,7 +35,8 @@ pub(super) fn prepare_and_ramp(
         })
         .and_then(|()| {
             if with_plugins {
-                install_plugins(host, plugins)
+                install_plugins(host, plugins)?;
+                o.bukkit.install(host)
             } else {
                 Ok(())
             }
@@ -60,6 +61,7 @@ pub(super) fn prepare_and_ramp(
 pub(super) fn stop_target(
     host: &str,
     target: Target,
+    o: &Options,
     plugins: &[StagedPlugin],
     with_plugins: bool,
 ) {
@@ -79,6 +81,7 @@ pub(super) fn stop_target(
         ) {
             eprintln!("warning: cannot remove the plugins from {PLUGINS}: {e}");
         }
+        o.bukkit.remove(host);
     }
     // Always written for Hybrid (at least the profile): a drop-in left behind would
     // override the rule profile of every later start of the instance, `xtask bench` too.
@@ -98,7 +101,15 @@ pub(super) fn run_settings(
     plugins: &[StagedPlugin],
     with_plugins: bool,
 ) -> bool {
-    // Runs that only walk randomly keep the settings of the runs before movement modes.
+    // A previous scenario can leave both terrain and saved bot positions behind.
+    run["settings"]["start_state"] = json!(if o.fresh_world {
+        "fresh_world"
+    } else if target == Target::Hybrid && o.fresh_players {
+        "fresh_players"
+    } else {
+        "reuse"
+    });
+    run["settings"]["settle_s"] = json!(o.settle.as_secs_f64());
     if o.movements.iter().any(|m| m != "random") {
         run["settings"]["movement"] = json!(o.movements);
     }
@@ -107,6 +118,9 @@ pub(super) fn run_settings(
     }
     if with_plugins {
         run["settings"]["plugins"] = plugins.iter().map(|p| p.info.clone()).collect();
+        if !o.bukkit.is_empty() {
+            run["settings"]["bukkit"] = o.bukkit.info();
+        }
     }
     if let (Target::Hybrid, Some(binary)) = (target, &o.binary) {
         run["settings"]["binary"] = json!(binary.display().to_string());

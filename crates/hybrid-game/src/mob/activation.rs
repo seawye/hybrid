@@ -198,7 +198,13 @@ impl Activation {
             || !m.is_alive()
             || m.hurt_time > 0
             || m.fire_ticks > 0
-            || leashed;
+            || leashed
+            // Path timeouts count world ticks. Pollination pauses navigation and steers
+            // directly, even after the bee has stopped its path at the flower.
+            || m.kind == Kind::Bee
+                && (m.nav.is_in_progress()
+                    || m.nav.move_queued
+                    || super::fam::wildlife::bee::is_pollinating(m));
         if range == 0 {
             if busy {
                 return Decision::Active;
@@ -216,7 +222,9 @@ impl Activation {
             m.active_until = now;
             return self.dynamic(m, group, pos, flags, velocity, riding, phase);
         }
-        if (now + phase).is_multiple_of(INACTIVE_INTERVAL) {
+        // In step with Vanilla's full goal selector ticks, like the thinking ticks of
+        // `dynamic`.
+        if beat(m, phase).is_multiple_of(INACTIVE_INTERVAL) {
             let inactive_for = now - m.active_until;
             if let Some(ticks) = self.immunity(m, group, flags, velocity, riding, inactive_for) {
                 m.active_until = now + ticks - 1;
@@ -259,7 +267,7 @@ impl Activation {
         let distance = self.nearby.nearest_distance_sqr(pos, start * start);
         let interval = d.interval(distance);
         if interval <= 1
-            || (self.now + phase).is_multiple_of(interval)
+            || beat(m, phase).is_multiple_of(interval.next_multiple_of(2))
             || Self::doing_something(m, group, flags, velocity, riding)
             || (group == Group::Villagers
                 && m.brain
@@ -283,7 +291,8 @@ impl Activation {
         let falling = !flags.contains(EntityFlags::ON_GROUND) && velocity.y < 0.0;
         let attacked = (m.last_hurt_by_mob.is_some()
             && m.tick_count - m.last_hurt_by_mob_time < 100)
-            || (m.last_hurt_by_player.is_some() && m.last_hurt_by_player_time > 0);
+            || ((m.last_hurt_by_player.is_some() || m.last_hurt_by_remote.is_some())
+                && m.last_hurt_by_player_time > 0);
         (group != Group::Water && m.fluids.in_water())
             || (falling && group != Group::Flying)
             || riding
@@ -324,14 +333,25 @@ impl Activation {
     }
 }
 
+/// `tickCount + id` of the mob's coming tick: `Mob.serverAiStep` runs the goal selectors
+/// fully when it is even, so a mob that ticks fully only now and then must do so in such ticks,
+/// else a mob out of step with the world's ticks would never choose a goal.
+fn beat(m: &MobData, phase: u64) -> u64 {
+    u64::try_from(m.tick_count).unwrap_or(0) + 1 + phase
+}
+
 /// What an inactive mob does every tick: `tickCount` and the age of animals go on, so babies
 /// grow up and breeding cooldowns end in time (the change of size waits for the next full
-/// tick).
+/// tick), and so does the idle time of `Mob.serverAiStep` (`noActionTime`), so far idle mobs
+/// despawn by chance as in Vanilla and leave room in the mob caps for new spawns.
 pub fn age(m: &mut MobData) {
     if m.invulnerable_time > 0 {
         m.invulnerable_time -= 1;
     }
     m.tick_count += 1;
+    if m.is_alive() && !m.no_ai {
+        m.no_action_time += 1;
+    }
     if m.kind.ageable() && m.is_alive() {
         if m.age < 0 && !m.age_locked {
             m.age += 1;
@@ -412,6 +432,7 @@ mod tests {
                 if a.check(ents, id) == Decision::Active {
                     active[i] += 1;
                 }
+                ents.mob_mut(id).unwrap().tick_count += 1;
             }
         }
         active
@@ -437,14 +458,112 @@ mod tests {
         let ids = [near, far, in_love, leashed, villager];
         let mut a = Activation::default();
         run(&mut a, &mut ents, &ids, 1000);
-        // The villager works again only after 100 inactive ticks: 15 + its full tick.
-        assert_eq!(run(&mut a, &mut ents, &ids, 1020), [20, 1, 20, 20, 16]);
-        // Two far animals inactive for longer than `every` with the same phase: one wake-up
-        // per tick.
+        // The villager works again only after 100 inactive ticks: 14 + its full tick.
+        assert_eq!(run(&mut a, &mut ents, &ids, 1020), [20, 1, 20, 20, 15]);
+        // Two far animals inactive for longer than `every` with the same beat (full tick at
+        // 2417): one wake-up per tick, so the cow wakes for 2417..2420 and the pig only ticks.
         let pig = spawn(&mut ents, Kind::Pig, 22, 240.0);
-        assert_eq!(run(&mut a, &mut ents, &[far, pig], 2400), [2, 1]);
-        assert_eq!(ents.mob(far).unwrap().active_until, 2418 + 99);
+        assert_eq!(run(&mut a, &mut ents, &[far, pig], 2400), [3, 1]);
+        assert_eq!(ents.mob(far).unwrap().active_until, 2417 + 99);
         assert_eq!(ents.mob(pig).unwrap().active_until, 0);
+    }
+
+    /// An inactive mob's idle time grows every tick like Vanilla's, so a far idle monster may
+    /// despawn after 600 ticks instead of keeping its place in the mob cap.
+    #[test]
+    fn inactive_mobs_stay_idle_like_vanilla() {
+        let mut ents = Entities::default();
+        let zombie = spawn(&mut ents, Kind::Zombie, 1, 100.0);
+        let m = ents.mob_mut(zombie).unwrap();
+        for _ in 0..601 {
+            age(m);
+        }
+        assert_eq!(m.no_action_time, 601);
+        m.no_ai = true;
+        age(m);
+        assert_eq!(m.no_action_time, 601);
+    }
+
+    #[test]
+    fn distant_bee_reaches_flower_and_returns_to_nest_with_nectar() {
+        use crate::mob::{self, fam::SpawnReason, fam::wildlife};
+        use hybrid_base::BlockPos;
+        use hybrid_data::block::ids;
+
+        let mut level = crate::level::tests::flat_level();
+        let nest = BlockPos::new(1, -58, 2);
+        let flower = BlockPos::new(6, -60, 2);
+        level.set_block_and_update(nest, ids::BEE_NEST.default_state());
+        level.set_block_and_update(flower, ids::POPPY.default_state());
+        let mut bee = MobData::new(Kind::Bee, 11);
+        bee.tick_count = FRESH_TICKS - 5;
+        wildlife::st_mut(&mut bee).cooldown_flower = 0;
+        wildlife::bee::set_hive_pos(&mut bee, Some(nest));
+        let at = Vec3::new(2.4, -57.8, 2.5);
+        let id = mob::spawn::add_mob(&mut level, bee, at, 0.0, SpawnReason::Natural);
+        let mut activation = Activation::default();
+        let mut rules = settings();
+        rules.goal_throttle = Some(10);
+        let player = [(id, at + Vec3::new(0.0, 0.0, 40.0))];
+        crate::level::mob_env::with_mob_env(&mut level, |level, ents, env, cx| {
+            cx.path_budget = u64::MAX;
+            for now in 1..=600 {
+                env.game_time += 1;
+                activation.begin_tick(rules, now, &player);
+                match activation.check(ents, id) {
+                    Decision::Active => mob::tick(level, ents, env, cx, id),
+                    Decision::Think => mob::think(level, ents, env, cx, id),
+                    Decision::Inactive => age(ents.mob_mut(id).unwrap()),
+                    Decision::Throttled => unreachable!(),
+                }
+                if ents.mob(id).unwrap().removed {
+                    break;
+                }
+            }
+        });
+        let hive = crate::block::beehive::hive(&level, nest).unwrap();
+        assert_eq!(hive.flower_pos, Some(flower));
+        assert_eq!(hive.stored.len(), 1);
+        assert!(hive.stored[0].entity_data.get_bool_or("HasNectar", false));
+    }
+
+    /// A throttled mob thinks only in ticks where Vanilla's goal selectors run fully
+    /// (`(tickCount + id) % 2 == 0`), whatever its tick count is out of step with the world's:
+    /// a mob that thought in the other ticks never chose a goal (mob farms stood still).
+    #[test]
+    fn dynamic_thinking_ticks_run_the_goal_selectors() {
+        let mut ents = Entities::default();
+        let even = spawn(&mut ents, Kind::Zombie, 7, 0.0);
+        let odd = spawn(&mut ents, Kind::Zombie, 9, 4.0);
+        ents.mob_mut(odd).unwrap().tick_count += 1;
+        let rules = ActivationSettings {
+            dynamic: Some(Dynamic {
+                start_distance: 12,
+                max_interval: 20,
+                distance_shift: 8,
+            }),
+            ..ActivationSettings::default()
+        };
+        // 32 blocks above: every 4th tick.
+        let player = [(even, Vec3::new(2.0, 96.0, 0.0))];
+        let mut a = Activation::default();
+        let mut thought = [0, 0];
+        for now in 1000..1040 {
+            a.begin_tick(rules, now, &player);
+            for (i, id) in [even, odd].into_iter().enumerate() {
+                let decision = a.check(&mut ents, id);
+                let m = ents.mob_mut(id).unwrap();
+                m.tick_count += 1;
+                let nid = if i == 0 { 7 } else { 9 };
+                if decision == Decision::Active {
+                    assert_eq!((m.tick_count + nid) % 2, 0, "thinks in a selector tick");
+                    thought[i] += 1;
+                } else {
+                    assert_eq!(decision, Decision::Throttled);
+                }
+            }
+        }
+        assert_eq!(thought, [10, 10]);
     }
 
     /// The performance values: every tick within 16 blocks, every 2nd at 24, every 4th at 32,

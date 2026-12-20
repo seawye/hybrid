@@ -4,14 +4,11 @@
 //! plugin request), so both are trait objects; the game hooks ([`crate::Hooks`],
 //! [`crate::WorldHooks`]) take the parts they need directly and dispatch statically.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hybrid_command_exec::{CommandFrame, WorldPorts};
 use hybrid_game::level::Level;
-use hybrid_plugin_host::SnapshotPlayerState;
-use hybrid_plugin_host::lockcheck::CheckedRwLock;
 use hybrid_protocol::packets::play::clientbound::{GameEvent, SetTime};
 use hybrid_protocol::text::Component;
 use hybrid_server_state::WorldId;
@@ -40,8 +37,11 @@ pub struct PluginParts {
     /// A plugin asked for chunks since the last tick (a chunk ticket or request): an empty
     /// server does not pause while plugins pregenerate, and a paused one resumes.
     pub plugin_chunk_work: std::sync::atomic::AtomicBool,
-    /// Per-tick non-blocking player state snapshots (`PlayersGlobal::snapshot`/`snapshots`).
-    pub player_snapshots: CheckedRwLock<HashMap<u128, SnapshotPlayerState>>,
+    /// This tick handles the players' input in the joint input phase: every world is lent to
+    /// the input's plugin callbacks, before the worlds tick in parallel.
+    pub joint_input: std::sync::atomic::AtomicBool,
+    /// A player's chat message, command or plugin message waits for the joint input phase.
+    pub input_waiting: std::sync::atomic::AtomicBool,
 }
 
 impl PluginParts {
@@ -50,6 +50,7 @@ impl PluginParts {
         proxy_enabled: bool,
         plugins: hybrid_plugin_host::PluginHost,
         packet_tap: Arc<hybrid_protocol::tap::PacketTap>,
+        journal: Option<Arc<hybrid_storage::journal::Journal>>,
     ) -> Self {
         Self {
             paused: std::sync::atomic::AtomicBool::new(false),
@@ -57,10 +58,11 @@ impl PluginParts {
             trees: std::sync::OnceLock::new(),
             plugins,
             packet_tap,
-            item_stacks: Arc::default(),
+            item_stacks: Arc::new(crate::Stacks::new(journal)),
             client_views: crate::client_views::ClientViews::default(),
             plugin_chunk_work: std::sync::atomic::AtomicBool::new(false),
-            player_snapshots: CheckedRwLock::new("plugin.player_snapshots", HashMap::new()),
+            joint_input: std::sync::atomic::AtomicBool::new(false),
+            input_waiting: std::sync::atomic::AtomicBool::new(false),
         }
     }
 }

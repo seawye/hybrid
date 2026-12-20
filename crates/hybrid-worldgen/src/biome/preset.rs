@@ -9,9 +9,10 @@
 //! nether list is five literal entries, ported as code.
 
 use hybrid_base::jcast;
+use hybrid_data::names;
 
-use hybrid_data::registry::qualify;
 use serde_json::Value;
+use hybrid_data::registry::qualify;
 
 use super::climate::{Parameter, ParameterPoint, parameter_bounds};
 use crate::Error;
@@ -42,8 +43,8 @@ impl Preset {
     /// The preset id.
     pub fn id(self) -> &'static str {
         match self {
-            Self::Nether => "minecraft:nether",
-            Self::Overworld => "minecraft:overworld",
+            Self::Nether => names::worldgen::material_rule::NETHER,
+            Self::Overworld => names::dimension::OVERWORLD,
         }
     }
 

@@ -12,16 +12,17 @@
 //! a batch and complete batches asynchronously on its own threads.
 
 use hybrid_base::jcast;
+use hybrid_data::names;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 
+use serde_json::Value;
 use hybrid_base::ChunkPos;
 use hybrid_base::random::RandomSource;
 use hybrid_base::scratch::ScratchPool;
 use hybrid_chunk::{BiomeId, DensePool, HeightmapKind, facts};
 use hybrid_data::block::{BlockId, BlockState};
 use hybrid_datapack::LoadedPacks;
-use serde_json::Value;
 
 use crate::Error;
 use crate::anchor::WorldGenerationContext;
@@ -274,8 +275,8 @@ impl TerrainGenerator {
         // generation depth 384, origin chunk 0, 0, no mobs at generation. The rest (no noise,
         // no aquifers, no surface) is never sampled.
         let mut json: Value = packs
-            .registry("minecraft:worldgen/noise_settings")
-            .and_then(|r| r.get("minecraft:overworld"))
+            .registry(names::registry::WORLDGEN_NOISE_SETTINGS)
+            .and_then(|r| r.get(names::worldgen::noise_settings::OVERWORLD))
             .and_then(|e| serde_json::from_str(e.json.get()).ok())
             .ok_or_else(|| Error::new("flat generator: no overworld noise settings"))?;
         if let Some(router) = json.get_mut("noise_router").and_then(Value::as_object_mut) {
@@ -294,16 +295,17 @@ impl TerrainGenerator {
             );
             object.insert(
                 "material_rule".into(),
-                serde_json::json!({"type": "minecraft:block", "result_state": "minecraft:air"}),
+                serde_json::json!({"type": names::worldgen::material_rule_type::BLOCK, "result_state": names::block::AIR}),
             );
         }
         let settings = NoiseGeneratorSettings::from_json(
             &json,
             &mut crate::density::DensityParser::new(packs),
         )?;
-        let biome_source = serde_json::json!({"type": "minecraft:fixed", "biome": flat.biome});
+        let biome_source =
+            serde_json::json!({"type": names::worldgen::biome_source::FIXED, "biome": flat.biome});
         let dimension = DimensionSpec {
-            noise_settings: "minecraft:overworld",
+            noise_settings: names::worldgen::noise_settings::OVERWORLD,
             biome_source: &biome_source,
             min_y,
             height,
@@ -330,7 +332,7 @@ impl TerrainGenerator {
             .map(|b| carvers.ids(&b.carvers))
             .collect::<Result<Vec<_>, Error>>()?;
 
-        let mut compiler = DensityCompiler::new(&random_state);
+        let mut compiler = DensityCompiler::new(&random_state).replacing(&settings.replaced);
         let router = &settings.router;
         let climate = ClimateSampler {
             temperature: compiler.compile(&router.temperature),
@@ -386,7 +388,7 @@ impl TerrainGenerator {
                 lakes: flat.lakes,
                 decoration: flat.features
                     && (!flat.layers.iter().all(|s| s.is_air())
-                        || biomes.get(*biome).name == "minecraft:the_void"),
+                        || biomes.get(*biome).name == names::worldgen::biome::THE_VOID),
                 fill_layers: flat
                     .layers
                     .iter()
@@ -419,7 +421,7 @@ impl TerrainGenerator {
         if let Some(names) = flat.and_then(|f| f.structure_overrides.as_ref()) {
             structures.restrict_possible_sets(
                 names,
-                packs.tags("minecraft:worldgen/structure_set"),
+                packs.tags(names::registry::WORLDGEN_STRUCTURE_SET),
                 &biome_source.possible_biomes(),
             );
         }
@@ -462,13 +464,13 @@ impl TerrainGenerator {
             verify_count: AtomicU32::new(0),
             biome_carvers,
             carver_climates: ClimateCache::new(),
-            uncarvable: BlockSet::from_tag(packs, "minecraft:uncarvable"),
+            uncarvable: BlockSet::from_tag(packs, hybrid_data::tags::block::UNCARVABLE.name()),
             blend_blocks: crate::blending::BlendBlocks::new(packs),
             old_chunks: crate::blending::OldChunkCache::default(),
             features,
             structures,
             templates,
-            dirt: block("minecraft:dirt")?,
+            dirt: block(names::block::DIRT)?,
             spawn_target,
             origin: OnceLock::new(),
             custom_biomes: OnceLock::new(),
@@ -527,7 +529,8 @@ impl TerrainGenerator {
 
     /// A new, empty chunk with the level's height (`ProtoChunk` at status `empty`).
     pub fn new_chunk(&self, pos: ChunkPos) -> ProtoChunk {
-        let plains = self.biomes.id_of("minecraft:plains").unwrap_or(0);
+        let plains = names::worldgen::biome::PLAINS;
+        let plains = self.biomes.id_of(plains).unwrap_or(0);
         ProtoChunk::new(pos, self.level_min_y, self.level_height, plains)
     }
 

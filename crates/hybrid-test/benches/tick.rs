@@ -4,6 +4,10 @@
 //!
 //! - `tick/mobs_mixed_1000`: zombies, villagers, cows, sheep, bats and cod at night (mob AI,
 //!   pathfinding, movement and collision).
+//! - `tick/cramming_<kinds>_<cramming>_<profile>`: 1 000 pigs, zombies or a mix of zombies,
+//!   cows, pigs and chickens crammed into a 1 × 2 pit at night, with the `max_entity_cramming`
+//!   rule 0 (the crowd stays) or 24 (the crowd dies down to 24): `pushEntities`, collisions,
+//!   cramming.
 //! - `tick/items_500`: 500 dropped items that fall and lie on the ground (item physics).
 //! - `tick/animals_200` and `tick/animals_200_players_8`: wandering animals alone and with
 //!   eight players watching them; the difference is the players' share, mostly the entity
@@ -20,10 +24,10 @@
 //! Under `cargo xtask callgrind -p hybrid-test --bench tick -- <filter>` the cost per tick
 //! is the difference of a `MICROBENCH_SMOKE_ITERS=N` and a `MICROBENCH_SMOKE_ITERS=2N` run.
 
+use microbench::{Bench, bench_group, bench_main};
 use hybrid_base::BlockPos;
 use hybrid_test::scenario::Scenario;
 use hybrid_test::world::{Execution, ScenarioWorld, parse_state};
-use microbench::{Bench, bench_group, bench_main};
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -108,6 +112,57 @@ fn mobs(kinds: &[&str], count: usize, players: usize) -> (Vec<serde_json::Value>
         }));
     }
     (entities, size)
+}
+
+/// 1 000 mobs of `kinds` in a closed 1 × 2 × 3 stone pit at x 8, z 8 and 9.
+fn cramming(kinds: &[&str], cramming: u32, profile: &str) -> Box<dyn ScenarioWorld> {
+    let entities: Vec<serde_json::Value> = (0..1000_u32)
+        .map(|i| {
+            let kind = kinds[i as usize % kinds.len()];
+            // Inside the pit even for the widest (0.9) of them.
+            let (x, z) = (
+                8.46 + f64::from(i % 9) * 0.01,
+                8.46 + f64::from(i % 37) * 0.03,
+            );
+            serde_json::json!({
+                "name": format!("m{i}"),
+                "type": format!("minecraft:{kind}"),
+                "pos": [x, f64::from(Y), z],
+                "seed": i,
+                "finalize": false,
+            })
+        })
+        .collect();
+    let commands = vec![
+        format!("fill 7 {Y} 7 9 {} 10 minecraft:stone", Y + 3),
+        format!("fill 8 {Y} 8 8 {} 9 minecraft:air", Y + 2),
+    ];
+    let extra = serde_json::json!({
+        "time": 18000,
+        "difficulty": "normal",
+        "profile": profile,
+        "rules": {"max_entity_cramming": cramming.to_string()},
+        "entities": entities,
+    });
+    world("cramming", 16, &extra, &commands)
+}
+
+fn cramming_scenes(c: &mut Bench) {
+    const MIXED: [&str; 4] = ["zombie", "cow", "pig", "chicken"];
+    let cases: [(&str, &[&str]); 3] = [
+        ("pigs", &["pig"]),
+        ("zombies", &["zombie"]),
+        ("mixed", &MIXED),
+    ];
+    for profile in ["vanilla", "balanced", "performance"] {
+        for (name, kinds) in cases {
+            for rule in [0, 24] {
+                ticks(c, &format!("tick/cramming_{name}_{rule}_{profile}"), || {
+                    cramming(kinds, rule, profile)
+                });
+            }
+        }
+    }
 }
 
 fn markers() -> Vec<String> {
@@ -373,6 +428,7 @@ bench_group!(
     benches,
     command_scenes,
     mob_scenes,
+    cramming_scenes,
     hopper_scenes,
     block_scenes
 );

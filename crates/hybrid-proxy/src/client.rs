@@ -261,7 +261,13 @@ async fn pre_play(
         profile
     } else if !is_valid_player_name(&hello.name) {
         return Err(kick_key("multiplayer.disconnect.invalid_player_data"));
-    } else if shared.keys.is_some() && config.online_mode && rx.adapter.is_some() {
+    } else if shared.keys.is_some()
+        && config.online_mode
+        && rx
+            .adapter
+            .as_ref()
+            .is_some_and(|a| !a.version().has_key_exchange())
+    {
         let ip = config.prevent_client_proxy_connections.then(|| addr.ip());
         legacy_login(shared, rx, tx, (flush, deadline), hello.name, ip).await?
     } else if shared.keys.is_some() && config.online_mode {
@@ -306,8 +312,12 @@ async fn pre_play(
     let threshold = config.compression_threshold;
     // 26.4: both ends turn compression on after `login_acknowledged`.
     let compress = threshold >= 0 && !is_virtual;
-    // Clients of older versions turn compression on as soon as the threshold arrives.
-    let early = compress && rx.adapter.is_some();
+    // Clients of versions before 26.4 turn compression on as soon as the threshold arrives.
+    let early = compress
+        && rx
+            .adapter
+            .as_ref()
+            .is_some_and(|a| !a.version().has_key_exchange());
     if compress {
         tx.send(&login::SetupCompression { threshold })?;
     }
@@ -414,9 +424,15 @@ async fn key_exchange_login(
 ) -> Result<GameProfile, End> {
     // 26.4 key exchange (see `hybrid_net`'s login): X25519, the client's integrity
     // proof, the session join, then encryption once the client applied it.
-    let exchange =
-        hybrid_protocol::session::Exchange::server(hybrid_protocol::PROTOCOL_VERSION, true)
-            .map_err(|_| Error::Invalid("key exchange"))?;
+    // The exchange is bound to the client's protocol number (a translated 26.4 client's).
+    let protocol = rx
+        .adapter
+        .as_ref()
+        .map_or(hybrid_protocol::PROTOCOL_VERSION, |a| {
+            a.version().protocol
+        });
+    let exchange = hybrid_protocol::session::Exchange::server(protocol, true)
+        .map_err(|_| Error::Invalid("key exchange"))?;
     tx.send(&login::KeyRequest {
         salt: exchange.salt(),
         server_id: hybrid_protocol::session::SERVER_NAME.to_owned(),

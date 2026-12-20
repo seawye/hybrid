@@ -63,7 +63,15 @@ pub(crate) const CHANGES: &[(&str, &[&str])] = &[
             "request_sprint",
         ],
     ),
-    ("Slots", &["generator", "populator"]),
+    (
+        "Slots",
+        &[
+            "generator",
+            "populator",
+            "mark_post_processing",
+            "density_function",
+        ],
+    ),
     ("Structures", &["store", "forget"]),
     ("Trim", &["remove", "restore"]),
     ("Worldgen", &["transform"]),
@@ -99,6 +107,33 @@ pub(crate) const NO_CHANGE: &[(&str, &[&str])] = &[
         ],
     ),
     ("MenuStorage", &["track", "deposits"]),
+    (
+        "Services",
+        &[
+            "placeholder_register",
+            "placeholder_unregister",
+            "placeholder_resolve",
+            "placeholder_value",
+            "economy_register",
+            "economy_unregister",
+            "economy_has_account",
+            "economy_create_account",
+            "economy_balance",
+            "economy_change",
+            "economy_text",
+            "economy_digits",
+            "groups_register",
+            "groups_unregister",
+            "groups_list",
+            "groups_value",
+            "groups_listen",
+            "groups_changed",
+            "protection_register",
+            "protection_unregister",
+            "may",
+            "providers",
+        ],
+    ),
     ("Advancements", &["list", "info", "toast"]),
     ("Bedrock", &["player", "send_form"]),
     (
@@ -172,6 +207,7 @@ pub(crate) const NO_CHANGE: &[(&str, &[&str])] = &[
             "request_cookie",
             "server_links",
             "chat_completions",
+            "entity_view",
         ],
     ),
     (
@@ -274,6 +310,9 @@ pub(crate) const NO_CHANGE: &[(&str, &[&str])] = &[
             "components",
             "set_components",
             "reset_component",
+            "wire_len",
+            "from_wire",
+            "to_wire",
         ],
     ),
     (
@@ -304,6 +343,8 @@ pub(crate) const NO_CHANGE: &[(&str, &[&str])] = &[
             "subscribe_transactions",
             "unsubscribe_transactions",
             "send_transaction",
+            "decode",
+            "encode",
         ],
     ),
     (
@@ -340,8 +381,10 @@ pub(crate) const NO_CHANGE: &[(&str, &[&str])] = &[
             "send_chat",
             "delete_chat",
             "hidden_by_default",
-            "snapshot",
-            "snapshots",
+            "item_use_hand",
+            "find_known",
+            "lookup_profile",
+            "click_callback",
         ],
     ),
     ("Recipes", &["list", "info"]),
@@ -576,10 +619,12 @@ mod tests {
         }
     }
 
-    /// Every host function the distant terrain plugin (`plugins/hybrid-distant`) calls, by
-    /// table. It reads chunks through captures and only sends plugin messages, so servers
-    /// that record their sessions for replays can run it: none may count as an intervention;
-    /// its event handlers change no record. Keep in step with the plugin.
+    /// Every host function the distant terrain plugin (`hybrid-distant`) calls with
+    /// `generate = false`, by table. It reads chunks through captures and only sends plugin
+    /// messages, so servers that record their sessions for replays can run it so: none may
+    /// count as an intervention; its event handlers change no record. With `generate` it also
+    /// calls `Chunks::request`, which counts (it generates chunks). Keep in step with the
+    /// plugin.
     const DISTANT_PLUGIN_CALLS: &[(&str, &[&str])] = &[
         ("Data", &["config_load", "config_int", "config_bool"]),
         ("Network", &["register_channel", "send_plugin_message"]),

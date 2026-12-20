@@ -6,13 +6,14 @@
   },
   "exported_at": "2026-11-24T00:00:00+00:00",
   "name": "Hybrid",
-  "author": "seawye@users.noreply.github.com",
+  "author": "hybrid@hthoene.de",
   "description": "Hybrid: a Minecraft Java Edition server written in Rust that behaves like Vanilla in game; fast, multithreaded and low on RAM. The startup page shows the essential settings first, then every server.properties and hybrid.toml setting, grouped by area. A value entered here overrides server.properties and hybrid.toml at every start (the files keep their own value, the console names each override); empty or \"default\" lets the files decide. For only the basic settings use the egg \"Hybrid (Simple)\". The image (Startup page) picks the Minecraft version; the default \"Latest Minecraft\" always runs the newest release (the newest beta while no release exists) and follows new versions on the next restart, other new versions appear after re-importing this egg. https://github.com/seawye/hybrid",
   "features": [
     "eula"
   ],
   "docker_images": {
     "Latest Minecraft": "seawye/hybrid:latest",
+    "Minecraft 26.4.1 - Beta": "seawye/hybrid:mc26.4.1-beta",
     "Minecraft 26.4 - Beta": "seawye/hybrid:mc26.4-beta",
     "Latest Minecraft - Beta": "seawye/hybrid:beta"
   },
@@ -623,66 +624,6 @@
       "field_type": "text"
     },
     {
-      "name": "Server: Voice Chat",
-      "description": "Enable built-in proximity voice chat (Simple Voice Chat 2.6+ clients, zero JVM cost). Automatically yields when a Java voice plugin (Simple Voice Chat or Plasmo Voice) is present. default: the value in server.properties (Minecraft's default: false). server.properties: voice-chat.",
-      "env_variable": "HYBRID_VOICE_CHAT",
-      "default_value": "default",
-      "user_viewable": true,
-      "user_editable": true,
-      "rules": "nullable|string|in:default,true,false",
-      "field_type": "text"
-    },
-    {
-      "name": "Server: Voice Chat Distance",
-      "description": "Maximum proximity voice hearing distance in blocks. Range: 1 to 512. Empty: the value in server.properties (Minecraft's default: 48). server.properties: voice-chat-distance.",
-      "env_variable": "HYBRID_VOICE_CHAT_DISTANCE",
-      "default_value": "",
-      "user_viewable": true,
-      "user_editable": true,
-      "rules": "nullable|integer|between:1,512",
-      "field_type": "text"
-    },
-    {
-      "name": "Server: Voice Chat Groups",
-      "description": "Allow players to create and join voice groups. default: the value in server.properties (Minecraft's default: true). server.properties: voice-chat-groups.",
-      "env_variable": "HYBRID_VOICE_CHAT_GROUPS",
-      "default_value": "default",
-      "user_viewable": true,
-      "user_editable": true,
-      "rules": "nullable|string|in:default,true,false",
-      "field_type": "text"
-    },
-    {
-      "name": "Server: Voice Chat Host",
-      "description": "Public host or address advertised to voice clients (empty = same address players joined). Empty: the value in server.properties (Minecraft's default: empty). server.properties: voice-chat-host.",
-      "env_variable": "HYBRID_VOICE_CHAT_HOST",
-      "default_value": "",
-      "user_viewable": true,
-      "user_editable": true,
-      "rules": "nullable|string",
-      "field_type": "text"
-    },
-    {
-      "name": "Server: Voice Chat Port",
-      "description": "UDP port for built-in voice chat (-1 shares server-port; 1..=65535 uses a dedicated port). Range: -1 to 65535. Empty: the value in server.properties (Minecraft's default: -1). server.properties: voice-chat-port.",
-      "env_variable": "HYBRID_VOICE_CHAT_PORT",
-      "default_value": "",
-      "user_viewable": true,
-      "user_editable": true,
-      "rules": "nullable|integer|between:-1,65535",
-      "field_type": "text"
-    },
-    {
-      "name": "Server: Voice Chat Whisper Distance",
-      "description": "Whisper voice hearing distance in blocks. Range: 1 to 512. Empty: the value in server.properties (Minecraft's default: 24). server.properties: voice-chat-whisper-distance.",
-      "env_variable": "HYBRID_VOICE_CHAT_WHISPER_DISTANCE",
-      "default_value": "",
-      "user_viewable": true,
-      "user_editable": true,
-      "rules": "nullable|integer|between:1,512",
-      "field_type": "text"
-    },
-    {
       "name": "Performance: Tick › Parallel Dimensions",
       "description": "Dimensions tick in parallel, each on its own thread (decision D2). Cross-dimension effects then apply at the end of the tick instead of immediately: an entity entering a portal from the overworld arrives one tick later, `execute in` other dimensions runs at the end of the tick. `false` (the `vanilla` profile) ticks the dimensions one after another in Vanilla's exact order. default: hybrid.toml decides, else the profile (balanced profile: true). hybrid.toml: performance.tick.parallel-dimensions.",
       "env_variable": "HYBRID_PERFORMANCE__TICK__PARALLEL_DIMENSIONS",
@@ -734,7 +675,7 @@
     },
     {
       "name": "Performance: Threads › Tick Phases",
-      "description": "Threads that share a parallel phase of a world's tick (in crowds: the entity packets, the delivery of sounds and particles, the advancement checks; with players spread out: the ticking checks of the chunks for natural spawning and random ticks; the tiles of `region-threading`), the tick thread included. 0 = one per core the server may use; 1 = the tick thread alone. The other threads are tick helpers at the tick threads' OS priority (not the compute workers, which run below it). The result is the same with any number, only the speed differs. Range: 0 to 1024. Empty: hybrid.toml decides, else the profile (balanced profile: 0). hybrid.toml: performance.threads.tick-phases.",
+      "description": "Threads that share a parallel phase of a world's tick (in crowds: the entity packets, the delivery of sounds and particles, the advancement checks; with players spread out: the ticking checks of the chunks for natural spawning and random ticks; the tiles of `parallel-chunk-ticks`), the tick thread included. 0 = one per core the server may use; 1 = the tick thread alone. The other threads are tick helpers at the tick threads' OS priority (not the compute workers, which run below it). The result is the same with any number, only the speed differs. Range: 0 to 1024. Empty: hybrid.toml decides, else the profile (balanced profile: 0). hybrid.toml: performance.threads.tick-phases.",
       "env_variable": "HYBRID_PERFORMANCE__THREADS__TICK_PHASES",
       "default_value": "",
       "user_viewable": true,
@@ -854,7 +795,7 @@
     },
     {
       "name": "Performance: Redstone › Implementation",
-      "description": "The redstone wire implementation. \"vanilla\" is tick-exact. \"alternate-current\" follows Alternate Current (by Space Walker, MIT): a change computes the power of the whole connected wire network in one pass and then updates every block around the changed wires once, instead of Vanilla's recursive updates with thousands of redundant ones. Final wire powers are the same as Vanilla's, but the order of the neighbour and shape updates differs: it follows the direction power flows in (front, back, right, left, down, up of each wire, wires nearest the change first) instead of Vanilla's location-dependent hash order, so a circuit behaves the same in every rotation and place, but contraptions that depend on Vanilla's update order (some piston and observer builds) can behave differently. Wires powered only by blocks update north first. Only the `performance` profile uses it (Paper's own default is its vanilla wire); set \"vanilla\" there if such a contraption breaks. default: hybrid.toml decides, else the profile (balanced profile: vanilla). hybrid.toml: performance.redstone.implementation.",
+      "description": "The redstone wire implementation. \"vanilla\" (every profile's default) is tick-exact. \"alternate-current\" follows Alternate Current (by Space Walker, MIT): a change computes the power of the whole connected wire network in one pass and then updates every block around the changed wires once, instead of Vanilla's recursive updates with thousands of redundant ones, which makes large dust networks several times cheaper. Final wire powers are the same as Vanilla's, but the order of the neighbour and shape updates differs: it follows the direction power flows in (front, back, right, left, down, up of each wire, wires nearest the change first) instead of Vanilla's location-dependent hash order, and wires powered only by blocks update north first. Contraptions that depend on Vanilla's update order then behave differently: piston doors (such as a 2x2 door driven by quasi-connectivity) can end in another state, comparator circuits can keep another output, and pistons and observers racing for the same update fire in another order, pushing other blocks. Use it only where no such builds exist. default: hybrid.toml decides, else the profile (balanced profile: vanilla). hybrid.toml: performance.redstone.implementation.",
       "env_variable": "HYBRID_PERFORMANCE__REDSTONE__IMPLEMENTATION",
       "default_value": "default",
       "user_viewable": true,
@@ -914,7 +855,7 @@
     },
     {
       "name": "Performance: Distances › Simulation Distance",
-      "description": "Simulation distance in chunks; \"vanilla\" uses `simulation-distance` of server.properties. The performance profile sets 8: the 128-block sphere mob farms are built for keeps ticking, a third fewer chunks tick per player. Applies to every world. Range: 2 to 32. Also accepts vanilla. Empty: hybrid.toml decides, else the profile (balanced profile: vanilla). hybrid.toml: performance.distances.simulation-distance.",
+      "description": "Simulation distance in chunks; \"vanilla\" (every profile) uses `simulation-distance` of server.properties. Deviation with a lower value: fewer chunks tick per player, and farms, redstone and chunk loaders outside the distance stand still while no player is near them. Applies to every world. Range: 2 to 32. Also accepts vanilla. Empty: hybrid.toml decides, else the profile (balanced profile: vanilla). hybrid.toml: performance.distances.simulation-distance.",
       "env_variable": "HYBRID_PERFORMANCE__DISTANCES__SIMULATION_DISTANCE",
       "default_value": "",
       "user_viewable": true,
@@ -1074,7 +1015,7 @@
     },
     {
       "name": "Performance: Chunks › Min Chunks Per Tick",
-      "description": "Chunks per tick a player gets at least while chunks are ready for it, whatever its client asks for. The Vanilla client counts the time its chunks spend on the network as its own work, so behind a slow link it asks for only about a seventh of what the link carries and the view fills that much slower. The server still sends no faster than the connection drains. A slow client gets up to this many chunks per tick to process, as from Vanilla before its first answer. `0` (the `vanilla` profile) sends only what the client asks for. Applies to every world. Range: 0 to 64. Empty: hybrid.toml decides, else the profile (balanced profile: 9). hybrid.toml: performance.chunks.min-chunks-per-tick.",
+      "description": "Chunks per tick a player gets at least while chunks are ready for it, whatever its client asks for. The Vanilla client counts the time its chunks spend on the network as its own work, so behind a slow link it asks for only about a seventh of what the link carries and the view fills that much slower. Only as much of this holds as the connection carries without a queue: a batch the client confirms more than 100 ms later than its quickest halves it, each batch in time raises it by one again, so keep-alives and movement never wait long behind chunks (a fast link keeps all of it). A slow client gets up to this many chunks per tick to process, as from Vanilla before its first answer. `0` (the `vanilla` profile) sends only what the client asks for. Applies to every world. Range: 0 to 64. Empty: hybrid.toml decides, else the profile (balanced profile: 9). hybrid.toml: performance.chunks.min-chunks-per-tick.",
       "env_variable": "HYBRID_PERFORMANCE__CHUNKS__MIN_CHUNKS_PER_TICK",
       "default_value": "",
       "user_viewable": true,
@@ -1104,18 +1045,8 @@
     },
     {
       "name": "Performance: Chunks › Vanilla Feature Order",
-      "description": "Decorates neighbouring chunks in Vanilla's order (features of chunks that must become full by ticket level, then position), so trees and leaf litter at chunk borders come out as on a Vanilla server that generated the same chunks in the same order. The order depends on when players load chunks, so Vanilla itself differs between runs there. Costs a fifth to a third of the generation throughput: chunks wait for earlier neighbours. `false`: features run as soon as a chunk's neighbours are ready. Applies to every world. default: hybrid.toml decides, else the profile (balanced profile: false). hybrid.toml: performance.chunks.vanilla-feature-order.",
+      "description": "Decorates neighbouring chunks in Vanilla's order (features of chunks that must become full by ticket level, then distance to the nearest player, then position), so trees and leaf litter at chunk borders come out as on a Vanilla server that generated the same chunks in the same order. The order depends on when players load chunks, so Vanilla itself differs between runs there. Costs a fifth to a third of the generation throughput: chunks wait for earlier neighbours. `false`: features run as soon as a chunk's neighbours are ready. Applies to every world. default: hybrid.toml decides, else the profile (balanced profile: false). hybrid.toml: performance.chunks.vanilla-feature-order.",
       "env_variable": "HYBRID_PERFORMANCE__CHUNKS__VANILLA_FEATURE_ORDER",
-      "default_value": "default",
-      "user_viewable": true,
-      "user_editable": true,
-      "rules": "nullable|string|in:default,true,false",
-      "field_type": "text"
-    },
-    {
-      "name": "Performance: Chunks › Warm Spawn",
-      "description": "Keeps the chunks around the world spawn loaded, below full (they do not tick and hold no live entities), and loads or generates them from the start, so the first players appear at once. Costs the memory of 81 chunks. `false` (the `vanilla` profile): the spawn area loads when a player joins, like Vanilla, so new terrain there is generated in Vanilla's order. Applies to every world. default: hybrid.toml decides, else the profile (balanced profile: true). hybrid.toml: performance.chunks.warm-spawn.",
-      "env_variable": "HYBRID_PERFORMANCE__CHUNKS__WARM_SPAWN",
       "default_value": "default",
       "user_viewable": true,
       "user_editable": true,
@@ -1164,7 +1095,7 @@
     },
     {
       "name": "Performance: Chunks › Full Ring Shape",
-      "description": "Which chunks around a player are loaded fully. \"square\" (Vanilla) loads the square of the view distance plus two rings, so mobs, crops and redstone tick in the whole square up to the simulation distance; its corners lie outside the round view the client draws and are loaded only for that. \"circle\" loads only the chunks the client sees (one ring more while `fast-view-fill` is off), about a quarter fewer chunks to load, generate, keep in memory and save at view distance 10. Chunks then tick entities two rings and blocks one ring inside that circle, so ticking never needs a chunk that is not loaded. A player flying at 16 blocks per second or faster in a steady direction also gets the circle moved up to three chunks ahead along its way loaded, a player that jumped (teleport, pearl) has the chunks around it generated first, and loaded chunks it no longer sees are kept packed (`cold-packing`). Deviation: farms and redstone in the corners of the simulation distance stop while the player is away (at view distance 10 and simulation distance 8: 20 of 289 chunks; with simulation distance 10, the whole corner beyond the circle), and chunks at the edge of the view may get a light update when the player comes closer. Applies to every world. default: hybrid.toml decides, else the profile (balanced profile: square). hybrid.toml: performance.chunks.full-ring-shape.",
+      "description": "Which chunks around a player are loaded fully. \"square\" (Vanilla) loads the square of the view distance plus two rings; its corners lie outside the round view the client draws. \"circle\" loads the chunks the client sees (one ring more while `fast-view-fill` is off) and, as in Vanilla, the square of the simulation distance plus the two rings ticking needs, so mobs, crops, farms and redstone tick in exactly the chunks Vanilla ticks (the simulation distance's square, as far as the view distance reaches). It saves only chunks beyond the simulation distance that the client merely sees: none when the simulation distance reaches the view distance (625 of 625 chunks at 10/10), 493 of 625 at view distance 10 and simulation distance 8, 637 of 841 at 12/8, 1057 of 1369 at 16/10. A player flying at 16 blocks per second or faster in a steady direction also gets the circle moved up to three chunks ahead along its way loaded, a player that jumped (teleport, pearl) has the chunks around it generated first, and loaded chunks it no longer sees are kept packed (`cold-packing`). Deviation: chunks at the edge of the view may get a light update when the player comes closer. Applies to every world. default: hybrid.toml decides, else the profile (balanced profile: square). hybrid.toml: performance.chunks.full-ring-shape.",
       "env_variable": "HYBRID_PERFORMANCE__CHUNKS__FULL_RING_SHAPE",
       "default_value": "default",
       "user_viewable": true,
@@ -1173,9 +1104,9 @@
       "field_type": "text"
     },
     {
-      "name": "Performance: Region Threading › Enabled",
-      "description": "Turns the tile region mode on: natural mob spawning and random ticks of a world are worked out per tile (a fixed square of chunks) on several cores. Faster when players are spread out; no gain for a crowd in one place or on one core, where the world ticks in Vanilla's exact order. Deviation: these phases draw their random numbers per tile, so a seeded world gets other spawn and random tick positions than Vanilla (same rates); each tile fills only its share of a player's room below the mob cap (by the player's spawning chunks in the tile, in lots of 4 mobs), so the cap can be exceeded by one pack per tile with a share instead of one pack, and what a tile's share finds no place for this tick spawns in the next ticks. On in the balanced, performance and crowd profiles; `false` (vanilla, spigot) keeps Vanilla's exact serial order at no cost. A `hybrid.toml` that sets the key keeps its value. Applies to every world. default: hybrid.toml decides, else the profile (balanced profile: true). hybrid.toml: performance.region-threading.enabled.",
-      "env_variable": "HYBRID_PERFORMANCE__REGION_THREADING__ENABLED",
+      "name": "Performance: Parallel Chunk Ticks › Enabled",
+      "description": "Turns parallel chunk ticks on: natural mob spawning and random ticks of a world are worked out per tile (a fixed square of chunks) on several cores. Faster when players are spread out; no gain for a crowd in one place or on one core, where the world ticks in Vanilla's exact order. Deviation: these phases draw their random numbers per tile, so a seeded world gets other spawn and random tick positions than Vanilla (same rates); each tile fills only its share of a player's room below the mob cap (by the player's spawning chunks in the tile, in lots of 4 mobs), so the cap can be exceeded by one pack per tile with a share instead of one pack, and what a tile's share finds no place for this tick spawns in the next ticks. On in the balanced, performance and crowd profiles; `false` (vanilla, spigot) keeps Vanilla's exact serial order at no cost. A `hybrid.toml` that sets the key keeps its value; the former name `performance.region-threading` (file and variables) is still read. Applies to every world. default: hybrid.toml decides, else the profile (balanced profile: true). hybrid.toml: performance.parallel-chunk-ticks.enabled.",
+      "env_variable": "HYBRID_PERFORMANCE__PARALLEL_CHUNK_TICKS__ENABLED",
       "default_value": "default",
       "user_viewable": true,
       "user_editable": true,
@@ -1183,9 +1114,9 @@
       "field_type": "text"
     },
     {
-      "name": "Performance: Region Threading › Tile Size",
-      "description": "Edge of a tile in chunks. Smaller tiles balance better over the cores, larger ones cost less bookkeeping. Applies to every world. Range: 8 to 32. Empty: hybrid.toml decides, else the profile (balanced profile: 16). hybrid.toml: performance.region-threading.tile-size.",
-      "env_variable": "HYBRID_PERFORMANCE__REGION_THREADING__TILE_SIZE",
+      "name": "Performance: Parallel Chunk Ticks › Tile Size",
+      "description": "Edge of a tile in chunks. Smaller tiles balance better over the cores, larger ones cost less bookkeeping. Applies to every world. Range: 8 to 32. Empty: hybrid.toml decides, else the profile (balanced profile: 16). hybrid.toml: performance.parallel-chunk-ticks.tile-size.",
+      "env_variable": "HYBRID_PERFORMANCE__PARALLEL_CHUNK_TICKS__TILE_SIZE",
       "default_value": "",
       "user_viewable": true,
       "user_editable": true,
@@ -1264,7 +1195,7 @@
     },
     {
       "name": "Performance: Mobs › Villager Lobotomy",
-      "description": "Villagers that cannot walk away (no free space next to them, e.g. a 1 × 1 cell of a trading hall, or riding) skip their AI. They still trade, restock at an adjacent job site during work time, let gossip decay, age and fall. The value is the interval in ticks of the check whether a villager is trapped; a villager that is hurt or stands in a raid thinks again at once. Deviation: trapped villagers do not look at players, sleep, socialise, panic or call iron golems (iron golem farms with trapped villagers stop working). \"disabled\" = Vanilla. Applies to every world. Range: 1 to 6000. Also accepts disabled. Empty: hybrid.toml decides, else the profile (balanced profile: disabled). hybrid.toml: performance.mobs.villager-lobotomy.",
+      "description": "Villagers that cannot walk away (no free space next to them, e.g. a 1 × 1 cell of a trading hall, or riding) skip their AI. They still trade, restock at an adjacent job site during work time, let gossip decay, age and fall. The value is the interval in ticks of the check whether a villager is trapped; a villager that is hurt or stands in a raid thinks again at once. Deviation: trapped villagers do not look at players, sleep, socialise, panic or call iron golems (iron golem farms with trapped villagers stop working), so it is \"disabled\" (Vanilla) in every profile; only for admins who accept that. Applies to every world. Range: 1 to 6000. Also accepts disabled. Empty: hybrid.toml decides, else the profile (balanced profile: disabled). hybrid.toml: performance.mobs.villager-lobotomy.",
       "env_variable": "HYBRID_PERFORMANCE__MOBS__VILLAGER_LOBOTOMY",
       "default_value": "",
       "user_viewable": true,
@@ -1533,6 +1464,16 @@
       "field_type": "text"
     },
     {
+      "name": "Performance: Items › Report Partial Pickups",
+      "description": "When only part of a ground stack fits, show the remainder to nearby players and count the collected items in the pickup statistic. Vanilla reports a pickup only when the player takes the entire stack. Applies to every world. default: hybrid.toml decides, else the profile (balanced profile: true). hybrid.toml: performance.items.report-partial-pickups.",
+      "env_variable": "HYBRID_PERFORMANCE__ITEMS__REPORT_PARTIAL_PICKUPS",
+      "default_value": "default",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:default,true,false",
+      "field_type": "text"
+    },
+    {
       "name": "Performance: Items › Despawn Ticks",
       "description": "Ticks an item lies on the ground before it despawns. Lower values keep fewer item entities around on busy servers. Applies to every world. Range: 20 to 32766. Empty: hybrid.toml decides, else the profile (balanced profile: 6000). hybrid.toml: performance.items.despawn-ticks.",
       "env_variable": "HYBRID_PERFORMANCE__ITEMS__DESPAWN_TICKS",
@@ -1544,7 +1485,7 @@
     },
     {
       "name": "Performance: Items › Merge Radius",
-      "description": "Horizontal radius in blocks within which equal item stacks merge into one entity (vertically the radius minus 0.5). Fewer item entities to tick, track and send near farms and mob grinders. Deviation: with more than Vanilla's 0.5, items lying apart jump together into one stack. Applies to every world. Range: 0.5 to 16. Empty: hybrid.toml decides, else the profile (balanced profile: 0.5). hybrid.toml: performance.items.merge-radius.",
+      "description": "Horizontal radius in blocks within which equal item stacks merge into one entity (vertically the radius minus 0.5). Fewer item entities to tick, track and send near farms and mob grinders. Deviation: with more than Vanilla's 0.5, items lying apart jump together into one stack, also through walls: the items of a water stream jump into a parallel one two blocks away (a disposal next to a collection line burns them), so it is 0.5 (Vanilla) in every profile; only for admins who accept that. Applies to every world. Range: 0.5 to 16. Empty: hybrid.toml decides, else the profile (balanced profile: 0.5). hybrid.toml: performance.items.merge-radius.",
       "env_variable": "HYBRID_PERFORMANCE__ITEMS__MERGE_RADIUS",
       "default_value": "",
       "user_viewable": true,
@@ -1574,7 +1515,7 @@
     },
     {
       "name": "Performance: Items › Idle Interval",
-      "description": "Items lying still on the ground (not moving, not burning, not in a fluid) run their movement, fluid and fire checks only every this many ticks; in between they only age, so they despawn and can be picked up at Vanilla's times, and merging keeps Vanilla's rhythm. Deviation: an item falls up to this many ticks late when the block below it goes, and notices fire or lava that late. 1 = Vanilla. Applies to every world. Range: 1 to 20. Empty: hybrid.toml decides, else the profile (balanced profile: 4). hybrid.toml: performance.items.idle-interval.",
+      "description": "Items lying still on the ground (not moving, not burning, not in a fluid) run their movement, fluid and fire checks only every this many ticks; in between they only age, so they despawn and can be picked up at Vanilla's times, and merging keeps Vanilla's rhythm. Deviation: an item falls up to this many ticks late when the block below it goes, and notices water, fire or lava that late: in a flush farm the resting items fall behind the water front and stay on the floor (a 10-tick flush brought none of six to the hopper, Vanilla all), and items survive lava that is gone again within that time, so it is 1 (Vanilla) in every profile; only for admins who accept that. Applies to every world. Range: 1 to 20. Empty: hybrid.toml decides, else the profile (balanced profile: 1). hybrid.toml: performance.items.idle-interval.",
       "env_variable": "HYBRID_PERFORMANCE__ITEMS__IDLE_INTERVAL",
       "default_value": "",
       "user_viewable": true,
@@ -1584,7 +1525,7 @@
     },
     {
       "name": "Performance: Spawning › Monster Interval",
-      "description": "Ticks between natural spawn rounds of monsters (Vanilla 1). Saves spawn attempts, which cost a lot with many players. Deviation: the cap refills more slowly after monsters die (mob farms produce less). Applies to every world. Range: 1 to 24000. Empty: hybrid.toml decides, else the profile (balanced profile: 1). hybrid.toml: performance.spawning.monster-interval.",
+      "description": "Ticks between natural spawn rounds of monsters (Vanilla 1). Saves spawn attempts, which cost a lot with many players. Deviation: the cap refills more slowly after monsters die (mob farms with a quick kill produce about half at 2), so it is 1 (Vanilla) in every profile; only for admins who accept that. Applies to every world. Range: 1 to 24000. Empty: hybrid.toml decides, else the profile (balanced profile: 1). hybrid.toml: performance.spawning.monster-interval.",
       "env_variable": "HYBRID_PERFORMANCE__SPAWNING__MONSTER_INTERVAL",
       "default_value": "",
       "user_viewable": true,
@@ -1604,7 +1545,7 @@
     },
     {
       "name": "Performance: Spawning › Ambient Interval",
-      "description": "Ticks between natural spawn rounds of bats (`ambient`, Vanilla 1). Most attempts fail (bats need dark caves), so they cost a lot; bats come back more slowly. Applies to every world. Range: 1 to 24000. Empty: hybrid.toml decides, else the profile (balanced profile: 1). hybrid.toml: performance.spawning.ambient-interval.",
+      "description": "Ticks between natural spawn rounds of bats (`ambient`, Vanilla 1). Most attempts fail (bats need dark caves), so they cost a lot. Deviation: bats come back more slowly. The same holds for the other water and cave categories below: their farms produce about 1/n at an interval of n, so all are 1 (Vanilla) in every profile. Applies to every world. Range: 1 to 24000. Empty: hybrid.toml decides, else the profile (balanced profile: 1). hybrid.toml: performance.spawning.ambient-interval.",
       "env_variable": "HYBRID_PERFORMANCE__SPAWNING__AMBIENT_INTERVAL",
       "default_value": "",
       "user_viewable": true,
@@ -1654,7 +1595,7 @@
     },
     {
       "name": "Performance: Spawning › Monster Cap",
-      "description": "Mob cap of monsters (Vanilla 70). Fewer mobs to tick; fewer monsters at night. Applies to every world. Range: 0 to 1000. Also accepts vanilla. Empty: hybrid.toml decides, else the profile (balanced profile: vanilla). hybrid.toml: performance.spawning.monster-cap.",
+      "description": "Mob cap of monsters (Vanilla 70). Lower values: fewer mobs to tick, fewer monsters at night, and mob farms that fill the cap produce less (about 30 % at 50), so it is \"vanilla\" in every profile. The same holds for the other caps. Applies to every world. Range: 0 to 1000. Also accepts vanilla. Empty: hybrid.toml decides, else the profile (balanced profile: vanilla). hybrid.toml: performance.spawning.monster-cap.",
       "env_variable": "HYBRID_PERFORMANCE__SPAWNING__MONSTER_CAP",
       "default_value": "",
       "user_viewable": true,
@@ -1744,7 +1685,7 @@
     },
     {
       "name": "Performance: Spawning › Hard Despawn Range",
-      "description": "Blocks from the nearest player beyond which a mob that may despawn is removed at once, and beyond which no mob spawns (Vanilla 128, fish 64). Fewer far mobs to tick. Deviation: mobs disappear closer to players. Applies to every world. Range: 8 to 512. Also accepts vanilla. Empty: hybrid.toml decides, else the profile (balanced profile: vanilla). hybrid.toml: performance.spawning.hard-despawn-range.",
+      "description": "Blocks from the nearest player beyond which a mob that may despawn is removed at once, and beyond which no mob spawns (Vanilla 128, fish 64). Fewer far mobs to tick. Deviation: mobs disappear closer to players, and mob farms whose spawning floors lie farther than this from the AFK spot (up to Vanilla's 128 blocks) stop producing there, so it is \"vanilla\" in every profile; only for admins who accept that. Applies to every world. Range: 8 to 512. Also accepts vanilla. Empty: hybrid.toml decides, else the profile (balanced profile: vanilla). hybrid.toml: performance.spawning.hard-despawn-range.",
       "env_variable": "HYBRID_PERFORMANCE__SPAWNING__HARD_DESPAWN_RANGE",
       "default_value": "",
       "user_viewable": true,
@@ -1854,7 +1795,7 @@
     },
     {
       "name": "Performance: Overload › Min Simulation Distance",
-      "description": "Lowest simulation distance the regulator steps down to; \"disabled\" keeps it. Applies to every world. Range: 2 to 32. Also accepts disabled. Empty: hybrid.toml decides, else the profile (balanced profile: disabled). hybrid.toml: performance.overload.min-simulation-distance.",
+      "description": "Lowest simulation distance the regulator steps down to under overload, one chunk per level. Deviation: farms, redstone and chunk loaders outside the lowered distance stand still while no player is near them. \"disabled\" (every profile but `spigot`) keeps the simulation distance. Applies to every world. Range: 2 to 32. Also accepts disabled. Empty: hybrid.toml decides, else the profile (balanced profile: disabled). hybrid.toml: performance.overload.min-simulation-distance.",
       "env_variable": "HYBRID_PERFORMANCE__OVERLOAD__MIN_SIMULATION_DISTANCE",
       "default_value": "",
       "user_viewable": true,
@@ -1864,7 +1805,7 @@
     },
     {
       "name": "Performance: Overload › Memory Percent",
-      "description": "Share of the memory limit (`performance.budget.memory`, or the container's) in percent above which the memory the server holds (its resident memory without the pages of program files) lowers the view distance by one chunk once it stays above for 3 seconds, at most one chunk a minute (every `step-seconds` while the memory is above the middle between this share and the limit), down to `min-view-distance`. A chunk comes back only after the memory stayed below this share minus 10 (minus 5 below 192 MiB) for 5 minutes without interruption (1 minute before the first lowering); a chunk that brings the pressure back is tried again only after twice that calm, up to an hour. Each change makes the clients redraw their view edge, so it changes rarely. Checked once a second, only with a memory limit. Below 192 MiB of memory it starts at `min-view-distance` and gives chunks back only while players are in the world, as a join fills a whole view faster than the steps follow. \"disabled\": the view distance never changes. Applies to every world. Range: 20 to 100. Also accepts disabled. Empty: hybrid.toml decides, else the profile (balanced profile: 85). hybrid.toml: performance.overload.memory-percent.",
+      "description": "Share of the memory limit (`performance.budget.memory`, or the container's) in percent above which the memory the server holds (its resident memory without the pages of program files; where the container counts the program's code, the code beyond half the room between this share and the limit) lowers the view distance by one chunk once it stays above for 3 seconds, at most one chunk a minute (every `step-seconds` while the memory is above the middle between this share and the limit), down to `min-view-distance`. A chunk comes back only after the memory stayed below this share minus 10 (minus 5 below 192 MiB) for 5 minutes without interruption (1 minute before the first lowering); a chunk that brings the pressure back is tried again only after twice that calm, up to an hour. Each change makes the clients redraw their view edge, so it changes rarely. Checked once a second, only with a memory limit. Below 192 MiB of memory it starts at `min-view-distance` and gives chunks back only while players are in the world, as a join fills a whole view faster than the steps follow. The simulation distance takes effect only as far as the view distance reaches (as in Vanilla): with the view distance, the effective simulation distance drops, and farms and redstone beyond it stand still while memory is short (view distance 6: chunks tick only up to 6 chunks, 96 blocks, from the player). \"disabled\": the view distance never changes. Applies to every world. Range: 20 to 100. Also accepts disabled. Empty: hybrid.toml decides, else the profile (balanced profile: 85). hybrid.toml: performance.overload.memory-percent.",
       "env_variable": "HYBRID_PERFORMANCE__OVERLOAD__MEMORY_PERCENT",
       "default_value": "",
       "user_viewable": true,
@@ -1894,7 +1835,7 @@
     },
     {
       "name": "Performance: Hoppers › Check Cooldown",
-      "description": "Ticks a hopper waits after it found nothing to move (Vanilla 1: it tries every tick). Saves the container and item lookups of idle hoppers. Deviation: a hopper notices new items up to this many ticks later; item sorters and clocks built on hopper timing run differently. Applies to every world. Range: 1 to 64. Empty: hybrid.toml decides, else the profile (balanced profile: 1). hybrid.toml: performance.hoppers.check-cooldown.",
+      "description": "Ticks a hopper waits after it found nothing to move (Vanilla 1: it tries every tick). Above 1 it saves the container and item lookups of idle hoppers, but breaks hopper timing: a hopper notices new items up to this many ticks later, so item sorters and clocks built on hopper timing run differently. 1 in every profile (redstone and farms must work); only for admins who accept that. Applies to every world. Range: 1 to 64. Empty: hybrid.toml decides, else the profile (balanced profile: 1). hybrid.toml: performance.hoppers.check-cooldown.",
       "env_variable": "HYBRID_PERFORMANCE__HOPPERS__CHECK_COOLDOWN",
       "default_value": "",
       "user_viewable": true,
@@ -1934,7 +1875,7 @@
     },
     {
       "name": "Storage: World Format",
-      "description": "Format of the chunk, entity and POI files of new worlds: `\"anvil\"`, Vanilla's region files (`.mca`, compatible with Paper/Spigot tools and region readers such as Chunky), or `\"hybrid\"`, the own format (`.vwr`; `hybrid export` writes a Vanilla copy). An existing world keeps its format unless `convert-world` is set. default: hybrid.toml decides, else the profile (balanced profile: anvil). hybrid.toml: storage.world-format.",
+      "description": "Format of the chunk, entity and POI files of new worlds: `\"hybrid\"`, the own format (about 1.75 × smaller than Anvil, loads and saves several times faster, `hybrid export` writes a Vanilla copy), or `\"anvil\"`, Vanilla's region files. An existing world keeps its format unless `convert-world` is set. default: hybrid.toml decides, else the profile (balanced profile: hybrid). hybrid.toml: storage.world-format.",
       "env_variable": "HYBRID_STORAGE__WORLD_FORMAT",
       "default_value": "default",
       "user_viewable": true,
@@ -2000,6 +1941,26 @@
       "user_viewable": true,
       "user_editable": true,
       "rules": "nullable|integer|between:5,300",
+      "field_type": "text"
+    },
+    {
+      "name": "Storage: Journal Cut",
+      "description": "What a commit writes of the live entities and block entities: `\"incremental\"` takes only those whose items, inventories, chunk or riding changed since they were last written, the save rounds before it write the rest from the time left in the ticks (their positions and timers are then up to a second older); `\"full\"` writes all of them at every commit, which costs more the bigger the world is. default: hybrid.toml decides, else the profile (balanced profile: incremental). hybrid.toml: storage.journal-cut.",
+      "env_variable": "HYBRID_STORAGE__JOURNAL_CUT",
+      "default_value": "default",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:default,incremental,full",
+      "field_type": "text"
+    },
+    {
+      "name": "Storage: Journal Cut Verify",
+      "description": "Checks every incremental commit against a full one: a difference in items, entities or riding is logged as an error and that commit is written in full. For test servers; costs as much as a full commit. default: hybrid.toml decides, else the profile (balanced profile: false). hybrid.toml: storage.journal-cut-verify.",
+      "env_variable": "HYBRID_STORAGE__JOURNAL_CUT_VERIFY",
+      "default_value": "default",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:default,true,false",
       "field_type": "text"
     },
     {
@@ -2524,7 +2485,7 @@
     },
     {
       "name": "Commands: Blocked",
-      "description": "Commands nobody may run: players, operators, command blocks, functions and the console. They are left out of the command tree players get, so they are not suggested either. An entry is a command (`\"stop\"`, also `minecraft:stop`) or a command with subcommands (`\"hybrid pregen\"`, also `/hyb pregen`). Only the `admin` source of the control socket (`admin.control-socket`) runs them. Empty: hybrid.toml decides, else the profile (balanced profile: []). hybrid.toml: commands.blocked.",
+      "description": "Commands nobody may run: players, operators, command blocks, functions and the console. They are left out of the command tree players get, so they are not suggested either. An entry is a command (`\"stop\"`, also `minecraft:stop`) or a command with subcommands (`\"hybrid pregen\"`, also `/soul pregen`). Only the `admin` source of the control socket (`admin.control-socket`) runs them. Empty: hybrid.toml decides, else the profile (balanced profile: []). hybrid.toml: commands.blocked.",
       "env_variable": "HYBRID_COMMANDS__BLOCKED",
       "default_value": "",
       "user_viewable": true,
@@ -2574,8 +2535,18 @@
     },
     {
       "name": "Movement: Unsent Chunk Check",
-      "description": "Players that try to move into a chunk the server has not sent them yet (still loading or generating) are held where they are (teleported back) until it is there, so a fast flight (elytra, riptide) or a client that stopped waiting for its terrain never falls through the missing ground into the void or ends up inside the terrain once it arrives. Spectators are not held. Off in the `vanilla` profile: Vanilla accepts such moves, and its client glides on through chunks it does not have. Applies to every world. default: hybrid.toml decides, else the profile (balanced profile: false). hybrid.toml: movement.unsent-chunk-check.",
+      "description": "Players that try to move into a chunk the server has not sent them yet (still loading or generating) are held where they are (teleported back) until it is there, so a fast flight (elytra, riptide) or a client that stopped waiting for its terrain never falls through the missing ground into the void or ends up inside the terrain once it arrives. Spectators are not held. Off in the `vanilla` profile: Vanilla accepts such moves, and its client glides on through chunks it does not have. Applies to every world. default: hybrid.toml decides, else the profile (balanced profile: true). hybrid.toml: movement.unsent-chunk-check.",
       "env_variable": "HYBRID_MOVEMENT__UNSENT_CHUNK_CHECK",
+      "default_value": "default",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:default,true,false",
+      "field_type": "text"
+    },
+    {
+      "name": "Movement: Dismount Releases Sneak",
+      "description": "A player who gets off a vehicle with the sneak key stands up and lets go of the key, like Paper (`setShiftKeyDown(false)` after `stopRiding`): no crouching pose until the key is pressed again. Off keeps the key down like Vanilla, so the player crouches right after getting off. Applies to every world. default: hybrid.toml decides, else the profile (balanced profile: true). hybrid.toml: movement.dismount-releases-sneak.",
+      "env_variable": "HYBRID_MOVEMENT__DISMOUNT_RELEASES_SNEAK",
       "default_value": "default",
       "user_viewable": true,
       "user_editable": true,
@@ -2814,7 +2785,7 @@
     },
     {
       "name": "Multiversion: Versions",
-      "description": "Older versions whose clients may join: `\"all\"` (every version this build translates), `\"none\"`, or a comma-separated list of releases such as `\"1.21.8, 1.21.10, 1.21.11, 26.1.2, 26.2, 26.3\"` (a release accepts every release of its protocol). Clients of the server's own version (26.4) are not translated and pay nothing. Empty: hybrid.toml decides, else the profile (balanced profile: 1.21.8, 1.21.10, 1.21.11, 26.1.2, 26.2, 26.3). hybrid.toml: multiversion.versions.",
+      "description": "Older versions whose clients may join: `\"all\"` (every version this build translates, currently 1.20 to 26.4), `\"none\"`, or a comma-separated list of releases such as `\"1.21.4, 26.2\"` (a release accepts every release of its protocol). Clients of the server's own version are not translated and pay nothing. Empty: hybrid.toml decides, else the profile (balanced profile: all). hybrid.toml: multiversion.versions.",
       "env_variable": "HYBRID_MULTIVERSION__VERSIONS",
       "default_value": "",
       "user_viewable": true,
@@ -3034,7 +3005,7 @@
     },
     {
       "name": "Updates: Check",
-      "description": "Say in the console when a newer release is out (once per release). Asks `https://api.github.com/repos/seawye/hybrid/releases` shortly after the start and then once a day; nothing is sent but the request, with `Hybrid/<version>` as its User-Agent. Off: no request at all. default: hybrid.toml decides, else the profile (balanced profile: false). hybrid.toml: updates.check.",
+      "description": "Say in the console when a newer release is out (once per release). Asks `https://api.github.com/repos/seawye/hybrid/releases` shortly after the start and then once a day; nothing is sent but the request, with `Hybrid/<version>` as its User-Agent. Off: no request at all. default: hybrid.toml decides, else the profile (balanced profile: true). hybrid.toml: updates.check.",
       "env_variable": "HYBRID_UPDATES__CHECK",
       "default_value": "default",
       "user_viewable": true,
@@ -3094,7 +3065,7 @@
     },
     {
       "name": "Network: Compression Level",
-      "description": "zlib level of compressed packets: 1 (fastest) to 9 (smallest) as in zlib, 10 to 12 smaller still but many times slower (a chunk packet takes about 15 times as long at 10 as at 4). \"auto\": level 4; while a player's connection is slower than what is sent (a slow upload), its chunk packets get the smallest of the levels 6, 9 and 10 that still compresses at least four times as fast as the connection carries the data, measured per connection: 4 to 10 % fewer bytes, and the CPU never holds the connection up. With a single network thread always level 4. A chunk packet compressed at a slower level is kept and serves every player. Range: 1 to 12. Also accepts auto. Empty: hybrid.toml decides, else the profile (balanced profile: auto). hybrid.toml: network.compression-level.",
+      "description": "zlib level of compressed packets: 1 (fastest) to 9 (smallest) as in zlib, 10 to 12 smaller still but many times slower (a chunk packet takes about 15 times as long at 10 as at 4). \"auto\": level 4; while a player's connection is slower than what is sent (a slow upload), its chunk packets get the smallest of the levels 6, 9 and 10 that still compresses at least four times as fast as the connection carries the data, measured per connection: 4 to 10 % fewer bytes, and the CPU never holds the connection up. On weak hardware (`performance.hardware`) level 2 instead of 4. With a single network thread always that level. A chunk packet compressed at a slower level is kept and serves every player. Range: 1 to 12. Also accepts auto. Empty: hybrid.toml decides, else the profile (balanced profile: auto). hybrid.toml: network.compression-level.",
       "env_variable": "HYBRID_NETWORK__COMPRESSION_LEVEL",
       "default_value": "",
       "user_viewable": true,
@@ -3114,7 +3085,7 @@
     },
     {
       "name": "Tunnel: Relay",
-      "description": "The relay's tunnel port (`host:port`); the default is the public relay of the Hybrid project. Empty: hybrid.toml decides, else the profile (balanced profile: ). hybrid.toml: tunnel.relay.",
+      "description": "The relay's tunnel port (`host:port`); the default is the public relay of the Hybrid project. Empty: hybrid.toml decides, else the profile (balanced profile: tunnel.hybrid.local:25580). hybrid.toml: tunnel.relay.",
       "env_variable": "HYBRID_TUNNEL__RELAY",
       "default_value": "",
       "user_viewable": true,
@@ -3180,6 +3151,16 @@
       "user_viewable": true,
       "user_editable": true,
       "rules": "nullable|integer|between:0,384",
+      "field_type": "text"
+    },
+    {
+      "name": "Hunger: Invulnerable Heal Exhaustion",
+      "description": "Invulnerable players (creative mode) spend saturation and food when they heal naturally, like in Vanilla. Off, they heal without exhaustion like on Paper and Spigot, which add no exhaustion for invulnerable players (and fire no `EntityExhaustionEvent` for it). Players that can take damage always spend it. Applies to every world. default: hybrid.toml decides, else the profile (balanced profile: false). hybrid.toml: hunger.invulnerable-heal-exhaustion.",
+      "env_variable": "HYBRID_HUNGER__INVULNERABLE_HEAL_EXHAUSTION",
+      "default_value": "default",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:default,true,false",
       "field_type": "text"
     },
     {

@@ -377,6 +377,25 @@ fn chunk_fixes_26_4() {
     );
 }
 
+/// 26.4.1 (5138): the final heightmaps of 26.4 are dropped (primed again on load), the world
+/// generation ones stay.
+#[test]
+fn chunk_heightmaps_cleared_26_4_1() {
+    let mut root = snbt(
+        r#"{DataVersion:5136,Status:"minecraft:full",
+            Heightmaps:{WORLD_SURFACE:[L;1L],OCEAN_FLOOR:[L;2L],MOTION_BLOCKING:[L;3L],
+                MOTION_BLOCKING_NO_LEAVES:[L;4L],WORLD_SURFACE_WG:[L;5L]}}"#,
+    );
+    upgrade_chunk(&mut root, "minecraft:overworld");
+    assert_same(
+        &root,
+        &format!(
+            "{{DataVersion:{DATA_VERSION},Status:\"minecraft:full\",\
+             Heightmaps:{{WORLD_SURFACE_WG:[L;5L]}}}}"
+        ),
+    );
+}
+
 /// 26.4 (5125): the default sounds of `equippable` and `consumable` are written out, set
 /// sounds stay.
 #[test]

@@ -8,6 +8,7 @@
 )]
 
 use hybrid_base::jcast;
+use hybrid_data::names;
 use std::sync::Arc;
 
 use hybrid_base::hash::{FxHashMap, FxHashSet};
@@ -59,10 +60,12 @@ impl AntiXray {
             AntiXrayMode::Hide => {
                 mark(&rules.hidden_blocks);
                 let (base, deep) = match dimension {
-                    "minecraft:the_nether" => ("minecraft:netherrack", None),
-                    "minecraft:the_end" => ("minecraft:end_stone", None),
-                    "minecraft:overworld" => ("minecraft:stone", Some("minecraft:deepslate")),
-                    _ => ("minecraft:stone", None),
+                    names::dimension::THE_NETHER => (names::block::NETHERRACK, None),
+                    names::dimension::THE_END => (names::block::END_STONE, None),
+                    names::dimension::OVERWORLD => {
+                        (names::block::STONE, Some(names::block::DEEPSLATE))
+                    }
+                    _ => (names::block::STONE, None),
                 };
                 (vec![state(base)?], deep.and_then(state))
             }

@@ -5,12 +5,13 @@
 //! left out. The world generation spreader never merges cursors, so the cursor bookkeeping of
 //! `updateCursors` reduces to dropping discharged and far away cursors.
 
+use serde_json::Value;
 use hybrid_base::jcast;
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Direction};
 use hybrid_data::block::property::{CAN_SUMMON, WATERLOGGED};
 use hybrid_data::block::{BlockState, flags as state_flags, ids};
-use serde_json::Value;
+use hybrid_data::names;
 
 use super::{axis, is, is_face_full, is_source, is_still_water, shuffle, shuffled_directions};
 use crate::Error;
@@ -77,10 +78,13 @@ impl FeatureType for SculkPatchFeature {
             growth_rounds: int_in(json, "growth_rounds", 0, 8)?,
             spread_rounds: int_in(json, "spread_rounds", 0, 8)?,
             tags: Tags {
-                replaceable_world_gen: parser.block_tag("minecraft:sculk_replaceable_world_gen"),
-                replaceable: parser.block_tag("minecraft:sculk_replaceable"),
-                growth_inhibitors: parser.block_tag("minecraft:sculk_growth_inhibitors"),
-                fire: parser.block_tag("minecraft:fire"),
+                replaceable_world_gen: parser
+                    .block_tag(hybrid_data::tags::block::SCULK_REPLACEABLE_WORLD_GEN.name()),
+                replaceable: parser
+                    .block_tag(hybrid_data::tags::block::SCULK_REPLACEABLE.name()),
+                growth_inhibitors: parser
+                    .block_tag(hybrid_data::tags::block::SCULK_GROWTH_INHIBITORS.name()),
+                fire: parser.block_tag(names::block::FIRE),
             },
         })
     }
@@ -574,11 +578,14 @@ impl Spreader<'_> {
         {
             return None;
         }
+        // `canSpreadInto` reads the block at a candidate and the one toward its face, which is
+        // the next candidate's block: each block is read once (reads have no effects).
         let same_position = SpreadPos {
             pos,
             face: spread_direction,
         };
-        if self.can_spread_into(level, pos, same_position) {
+        let toward = level.block(same_position.pos.relative(same_position.face));
+        if self.can_spread_into(level, pos, same_position, level.block(pos), toward) {
             return Some(same_position);
         }
         if spreader == VeinSpreader::SameSpace {
@@ -588,27 +595,31 @@ impl Spreader<'_> {
             pos: pos.relative(spread_direction),
             face: starting_face,
         };
-        if self.can_spread_into(level, pos, same_plane) {
+        let beyond = level.block(same_plane.pos.relative(same_plane.face));
+        if self.can_spread_into(level, pos, same_plane, toward, beyond) {
             return Some(same_plane);
         }
         let wrap_around = SpreadPos {
             pos: pos.relative(spread_direction).relative(starting_face),
             face: spread_direction.opposite(),
         };
-        self.can_spread_into(level, pos, wrap_around)
+        let against = level.block(wrap_around.pos.relative(wrap_around.face));
+        self.can_spread_into(level, pos, wrap_around, beyond, against)
             .then_some(wrap_around)
     }
 
-    /// `DefaultSpreaderConfig.canSpreadInto`.
+    /// `DefaultSpreaderConfig.canSpreadInto` with the block at `spread` (`existing`) and the
+    /// one toward its face (`against`).
     fn can_spread_into(
         &self,
         level: &WorldGenRegion<'_>,
         source: BlockPos,
         spread: SpreadPos,
+        existing: BlockState,
+        against: BlockState,
     ) -> bool {
-        let existing = level.block(spread.pos);
-        self.state_can_be_replaced(level, source, spread.pos, spread.face, existing)
-            && is_valid_state_for_placement(level, existing, spread.pos, spread.face)
+        self.state_can_be_replaced(level, source, spread.pos, spread.face, existing, against)
+            && valid_placement_against(existing, spread.face, against)
     }
 
     /// `SculkVeinSpreaderConfig.stateCanBeReplaced`.
@@ -619,8 +630,8 @@ impl Spreader<'_> {
         placement: BlockPos,
         direction: Direction,
         existing: BlockState,
+        against: BlockState,
     ) -> bool {
-        let against = level.block(placement.relative(direction));
         if is(against, ids::SCULK)
             || is(against, ids::SCULK_CATALYST)
             || is(against, ids::MOVING_PISTON)
@@ -774,10 +785,15 @@ fn is_valid_state_for_placement(
     pos: BlockPos,
     direction: Direction,
 ) -> bool {
+    valid_placement_against(old, direction, level.block(pos.relative(direction)))
+}
+
+/// [`is_valid_state_for_placement`] with the block toward `direction` (`against`).
+fn valid_placement_against(old: BlockState, direction: Direction, against: BlockState) -> bool {
     if is(old, ids::SCULK_VEIN) && has_face(old, direction) {
         return false;
     }
-    can_attach_to_at(level, pos, direction)
+    can_attach_to(direction, against)
 }
 
 /// `MultifaceBlock.getStateForPlacement(oldState, level, pos, direction)` of the sculk vein.

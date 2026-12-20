@@ -12,6 +12,7 @@
 use hybrid_base::BlockPos;
 use hybrid_config::GameMode;
 use hybrid_data::block::BlockState;
+use hybrid_data::names;
 use std::cell::{OnceCell, RefCell};
 
 use hybrid_game::advancements::{
@@ -83,7 +84,7 @@ impl World for LevelWorld<'_> {
             self.level,
             pos,
             None,
-            |name| structures.contains("minecraft:worldgen/structure", name, self),
+            |name| structures.contains(names::registry::WORLDGEN_STRUCTURE, name, self),
             |_, in_piece, _| found |= in_piece,
         );
         found
@@ -148,7 +149,7 @@ impl World for LevelWorld<'_> {
             None,
             at,
             weather,
-            &(None, Some(condition.clone())),
+            (None, Some(condition)),
             &mut *self.random.borrow_mut(),
         )
         .unwrap_or(false)
@@ -185,7 +186,7 @@ fn player_view<'a>(
     use std::borrow::Cow;
     let flags = e.flags();
     let [feet, legs, chest, head] = &inv.armor;
-    let mut v = EntityView::new("minecraft:player", e.pos());
+    let mut v = EntityView::new(names::entity_type::PLAYER, e.pos());
     v.on_ground = flags.contains(EntityFlags::ON_GROUND);
     v.on_fire = flags.contains(EntityFlags::ON_FIRE);
     v.crouching = e.pose() == Pose::Crouching;
@@ -278,7 +279,7 @@ pub(crate) fn tick(
     let biomes = global
         .world
         .registries
-        .get("minecraft:worldgen/biome")
+        .get(names::registry::WORLDGEN_BIOME)
         .unwrap_or(&no_biomes);
     // Statistics, triggers and recipes block code awarded during the tick.
     for (id, award) in level.take_player_awards() {
@@ -302,7 +303,17 @@ pub(crate) fn tick(
             &global.world.level.damage_types,
             id,
         );
+        // Deaths credited to players in other worlds: their `awardKillScore` runs there.
+        let kills = hybrid_game::advancements::take_remote_kills(
+            level_data.as_deref(),
+            &mut level.entities,
+            &global.world.level.damage_types,
+            id,
+        );
+        crate::world::remote_kill::send(kills, global, frame, world);
     }
+    let awards = std::mem::take(&mut level.entities.remote_awards);
+    crate::world::remote_kill::send_awards(awards, global, frame, world);
     let spectators: Vec<EntityId> = level
         .entities
         .all_players()
@@ -464,7 +475,7 @@ pub(crate) fn tick_location(
     let biomes = global
         .world
         .registries
-        .get("minecraft:worldgen/biome")
+        .get(names::registry::WORLDGEN_BIOME)
         .unwrap_or(&no_biomes);
     let spectators: Vec<EntityId> = level
         .entities
@@ -532,21 +543,43 @@ fn location_due(player: &PlayerData) -> bool {
     player.survival.tick_count % 20 == 0 && player.advancements.listens(TriggerKind::LOCATION)
 }
 
-/// Rounds of the triggers that rewards fire at most ([`settle`]).
-const SETTLE_ROUNDS: usize = 16;
+/// Rounds of [`settle`] at most: each gives the rewards of a completion and fires the
+/// triggers queued or left after it; a reward that revokes and completes again stops here.
+const SETTLE_ROUNDS: usize = 1024;
 
 /// `CriterionTrigger.trigger` runs at once in Vanilla: the triggers that rewards (unlocked
 /// recipes) or commands queued fire now, before anything else changes the progress, and
 /// what they complete is rewarded in turn.
 pub(crate) fn settle(global: &Global, env: &mut Env<'_>, dimension: &str) {
+    settle_players(global, env, dimension, None);
+}
+
+/// [`settle`] of the player `id` alone (a kill's `PLAYER_KILLED_ENTITY` inside the death).
+pub(crate) fn settle_player(global: &Global, env: &mut Env<'_>, dimension: &str, id: EntityId) {
+    settle_players(global, env, dimension, Some(id));
+}
+
+/// [`settle`] of every player, or of `only`.
+fn settle_players(global: &Global, env: &mut Env<'_>, dimension: &str, only: Option<EntityId>) {
+    let due = |p: &PlayerData| p.advancements.has_events() || p.advancements.has_completed();
     for _ in 0..SETTLE_ROUNDS {
-        let pending: Vec<EntityId> = env
-            .level
-            .entities
-            .all_players()
-            .filter(|(_, p)| p.advancements.has_events())
-            .map(|(id, _)| id)
-            .collect();
+        let pending: Vec<EntityId> = match only {
+            Some(id) => env
+                .level
+                .entities
+                .player(id)
+                .filter(|p| due(p))
+                .map(|_| id)
+                .into_iter()
+                .collect(),
+            None => env
+                .level
+                .entities
+                .all_players()
+                .filter(|(_, p)| due(p))
+                .map(|(id, _)| id)
+                .collect(),
+        };
         if pending.is_empty() {
             return;
         }
@@ -555,7 +588,7 @@ pub(crate) fn settle(global: &Global, env: &mut Env<'_>, dimension: &str) {
         let biomes = global
             .world
             .registries
-            .get("minecraft:worldgen/biome")
+            .get(names::registry::WORLDGEN_BIOME)
             .unwrap_or(&no_biomes);
         let spectators: Vec<EntityId> = env
             .level
@@ -576,7 +609,8 @@ pub(crate) fn settle(global: &Global, env: &mut Env<'_>, dimension: &str) {
             };
             let structures = RefCell::new(StructureIndex::default());
             for (id, player) in players.iter_mut() {
-                if pending.contains(&id) {
+                // Due rewards go first: `process` stops after the completion they follow.
+                if pending.contains(&id) && !player.advancements.has_completed() {
                     process_events(&ctx, &structures, id, player, Vec::new());
                 }
             }
@@ -788,7 +822,8 @@ fn apply_tick_scores(level: &mut Level, global: &Global, dimension: &str) {
     let hooks = crate::plugins::hooks(global, dimension);
     // Without a statistic objective and a plugin listening for the increases, the changes
     // change nothing: dropped in place, without taking and handing them on.
-    if !hooks.wants(hybrid_game::hooks::EventKind::PlayerStatistic) && !has_stat_objectives(global)
+    if !hooks.wants(hybrid_game::hooks::EventKind::PlayerStatistic)
+        && !has_stat_objectives(global)
     {
         let ids: Vec<EntityId> = level.entities.all_players().map(|(id, _)| id).collect();
         for id in ids {
@@ -896,7 +931,7 @@ fn give_loot(env: &mut Env<'_>, id: EntityId, tables: &[String]) {
             let r = &mut player.survival.random;
             let pitch = ((r.next_float() - r.next_float()) * 0.7 + 1.0) * 2.0;
             if let Some(sound) =
-                hybrid_data::registry::SOUND_EVENT.id("minecraft:entity.item.pickup")
+                hybrid_data::registry::SOUND_EVENT.id(names::sound_event::ENTITY_ITEM_PICKUP)
             {
                 level.play_sound(
                     None,
@@ -961,6 +996,52 @@ fn announcement(
     })
 }
 
+/// `PlayerAdvancements.award` of a completed advancement: the announcement, which Paper's
+/// `PlayerAdvancementDoneEvent` may change or drop.
+fn done_announcement(
+    global: &Global,
+    a: &hybrid_game::advancements::Advancement,
+    name: &str,
+    uuid: u128,
+) -> Option<Component> {
+    let message = announcement(global, a, name, uuid);
+    let json = message.as_ref().map(Component::to_json_string);
+    match global
+        .plugin
+        .plugins
+        .advancement_done(uuid, &a.id, json.as_deref().unwrap_or(""))
+    {
+        None => message,
+        Some(text) if crate::plugins::text_is_empty(&text) => None,
+        Some(text) => Some(crate::plugins::new_component(&text)),
+    }
+}
+
+/// Paper's `PlayerAdvancementDoneEvent` of the player `uuid` (`name`) right after the criterion
+/// that completes an advancement, as `PlayerAdvancements.award` fires it ([`grant_rewards`]
+/// gives the rewards and sends the announcement it decided).
+pub(crate) fn done_gate(
+    global: std::sync::Weak<Global>,
+    name: String,
+    uuid: u128,
+) -> hybrid_game::advancements::DoneGate {
+    hybrid_game::advancements::DoneGate(std::sync::Arc::new(move |a| {
+        let global = global.upgrade()?;
+        done_announcement(&global, a, &name, uuid)
+    }))
+}
+
+/// `PlayerAdvancements.award` of a command or a plugin: the rewards of what it completed,
+/// and the triggers they fire, before the next award.
+pub(crate) fn rewards_now(global: &Global, env: &mut Env<'_>, id: EntityId) {
+    grant_rewards(global, env, id);
+    let dimension = global.world.dimensions.name_or_overworld(env.world);
+    settle_player(global, env, dimension, id);
+}
+
+/// The rewards (`AdvancementRewards.grant`) and the announcement of the advancements the
+/// player `id` completed: one, as the awards stop after each completion
+/// ([`PlayerAdvancements::process`](hybrid_game::advancements::PlayerAdvancements::process)).
 pub(crate) fn grant_rewards(global: &Global, env: &mut Env<'_>, id: EntityId) {
     let Some(uuid) = env.level.entities.store.get(id).map(|e| e.uuid()) else {
         return;
@@ -968,27 +1049,15 @@ pub(crate) fn grant_rewards(global: &Global, env: &mut Env<'_>, id: EntityId) {
     let Some(player) = env.level.entities.player_mut(id) else {
         return;
     };
-    let completed = player.advancements.take_completed();
+    let completed = player.advancements.take_completed_announced();
     let set = std::sync::Arc::clone(player.advancements.advancements());
     let name = player.profile.name.clone();
-    for index in completed {
+    for (index, announced) in completed {
         let Some(a) = set.get(index) else {
             continue;
         };
-        // `PlayerAdvancements.award`: the announcement, which Paper's
-        // `PlayerAdvancementDoneEvent` may change or drop.
-        let message = announcement(global, a, &name, uuid);
-        let json = message.as_ref().map(Component::to_json_string);
-        let message =
-            match global
-                .plugin
-                .plugins
-                .advancement_done(uuid, &a.id, json.as_deref().unwrap_or(""))
-            {
-                None => message,
-                Some(text) if crate::plugins::text_is_empty(&text) => None,
-                Some(text) => Some(crate::plugins::new_component(&text)),
-            };
+        // The announcement the completion decided ([`done_gate`]), else decided now.
+        let message = announced.unwrap_or_else(|| done_announcement(global, a, &name, uuid));
         let rewards = &a.rewards;
         crate::commands::add_experience(env.level, id, rewards.experience, false);
         give_loot(env, id, &rewards.loot);
@@ -1034,12 +1103,14 @@ pub(crate) fn reload_advancements(global: &Global, frame: &std::sync::Arc<crate:
                     // `currentExplosionCause` is the player's, not the progress's.
                     let cause = p.advancements.explosion_cause.take();
                     let gate = p.advancements.grant_gate.take();
+                    let done = p.advancements.done_gate.take();
                     p.advancements = hybrid_game::advancements::PlayerAdvancements::load(
                         std::sync::Arc::clone(&set),
                         Some(&saved),
                     );
                     p.advancements.explosion_cause = cause;
                     p.advancements.grant_gate = gate;
+                    p.advancements.done_gate = done;
                 }
             }
         });
@@ -1057,9 +1128,11 @@ struct LootLevel<'a> {
 impl LootLevel<'_> {
     /// `EntityPredicate.createContext`: a player with its statistics, recipes and
     /// advancements, other entities as the triggers see them.
+    /// `saved`: whether the test reads the saved data (`EntityPredicate::reads_saved_data`).
     fn matches(
         &self,
         id: EntityId,
+        saved: bool,
         test: impl FnOnce(&EntityView<'_>, &dyn World) -> bool,
     ) -> bool {
         let level = self.world.level;
@@ -1085,14 +1158,23 @@ impl LootLevel<'_> {
                 team,
             );
             v.tags = self.entities.tags_of(id).to_vec();
-            v.nbt =
-                hybrid_game::mob::nbt_save_full(self.world.level.game_data(), self.entities, id)
-                    .map(Box::new);
+            if saved {
+                v.nbt = hybrid_game::mob::nbt_save_full(
+                    self.world.level.game_data(),
+                    self.entities,
+                    id,
+                )
+                .map(Box::new);
+            }
             if v.vehicle.is_none()
                 && let Some(vehicle) = self.entities.vehicle_of(id)
             {
-                v.vehicle =
-                    advancements::snapshot(self.world.level.game_data(), self.entities, vehicle);
+                v.vehicle = advancements::snapshot_with(
+                    self.world.level.game_data(),
+                    self.entities,
+                    vehicle,
+                    saved,
+                );
             }
             let world = hybrid_game::advancements::WithProgress {
                 world: &self.world,
@@ -1100,7 +1182,7 @@ impl LootLevel<'_> {
             };
             return test(&v, &world);
         }
-        advancements::snapshot(self.world.level.game_data(), self.entities, id)
+        advancements::snapshot_with(self.world.level.game_data(), self.entities, id, saved)
             .is_some_and(|v| test(&v, &self.world))
     }
 }
@@ -1112,7 +1194,7 @@ impl hybrid_game::loot::LootWorld for LootLevel<'_> {
         predicate: &hybrid_game::advancements::predicate::EntityPredicate,
         origin: Option<hybrid_base::Vec3>,
     ) -> bool {
-        self.matches(entity, |v, world| {
+        self.matches(entity, predicate.reads_saved_data(), |v, world| {
             predicate.matches(self.world.level.game_data(), v, world, origin)
         })
     }
@@ -1333,7 +1415,7 @@ pub(crate) fn with_loot_world<R>(
     let biomes = global
         .world
         .registries
-        .get("minecraft:worldgen/biome")
+        .get(names::registry::WORLDGEN_BIOME)
         .unwrap_or(&no_biomes);
     let structures = RefCell::new(StructureIndex::default());
     let seed = entities.game_time

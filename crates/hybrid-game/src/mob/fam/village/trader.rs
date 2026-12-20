@@ -4,6 +4,7 @@
 
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Vec3};
+use hybrid_data::names;
 use hybrid_nbt::{Compound, Tag};
 use hybrid_protocol::packets::play::clientbound::SoundSource;
 use hybrid_world::entity::EntityId;
@@ -141,7 +142,7 @@ fn drink_stack(drink: Drink) -> ItemStack {
         Drink::Invisibility => {
             let mut stack = ItemStack::new(hybrid_data::item::ids::POTION.0, 1);
             let id = hybrid_data::registry::POTION
-                .id("minecraft:invisibility")
+                .id(names::potion::INVISIBILITY)
                 .map_or(0, i32::from);
             let mut out = vec![1];
             hybrid_protocol::codec::write_varint(&mut out, id);
@@ -267,9 +268,9 @@ fn drink_sound(t: &mut Tick<'_, '_>, held: &ItemStack) {
     // `Consumable.emitParticlesAndSounds` of a drink: `Mth.randomBetween(random, 0.9F, 1.0F)`.
     let pitch = t.mob().random.next_float() * (1.0_f32 - 0.9) + 0.9;
     let sound = if held.item == hybrid_data::item::ids::MILK_BUCKET.0 {
-        "minecraft:entity.wandering_trader.drink_milk"
+        names::sound_event::ENTITY_WANDERING_TRADER_DRINK_MILK
     } else {
-        "minecraft:entity.wandering_trader.drink_potion"
+        names::sound_event::ENTITY_WANDERING_TRADER_DRINK_POTION
     };
     crate::mob::fam::brainy::sound_at(t, sound, SoundSource::Neutral, 0.5, pitch);
 }
@@ -310,10 +311,10 @@ impl FamilyHooks for Hooks {
         Some(merchant::ambient_sound(m))
     }
     fn hurt_sound(_data: Option<&hybrid_gamedata::GameData>, _m: &MobData) -> &'static str {
-        "minecraft:entity.wandering_trader.hurt"
+        names::sound_event::ENTITY_WANDERING_TRADER_HURT
     }
     fn death_sound(_data: Option<&hybrid_gamedata::GameData>, _m: &MobData) -> &'static str {
-        "minecraft:entity.wandering_trader.death"
+        names::sound_event::ENTITY_WANDERING_TRADER_DEATH
     }
     fn experience_reward(_m: &mut MobData) -> i32 {
         0
@@ -501,8 +502,8 @@ impl FamilyHooks for Hooks {
                 crate::mob::equipment::broadcast(t);
                 state_mut(t.mob()).trader.use_remaining = 0;
                 let sound = match drink {
-                    Drink::Invisibility => "minecraft:entity.wandering_trader.disappeared",
-                    Drink::Milk => "minecraft:entity.wandering_trader.reappeared",
+                    Drink::Invisibility => names::sound_event::ENTITY_WANDERING_TRADER_DISAPPEARED,
+                    Drink::Milk => names::sound_event::ENTITY_WANDERING_TRADER_REAPPEARED,
                 };
                 let pitch = t.mob().random.next_float() * 0.2 + 0.9;
                 crate::mob::fam::brainy::sound_at(t, sound, SoundSource::Neutral, 1.0, pitch);

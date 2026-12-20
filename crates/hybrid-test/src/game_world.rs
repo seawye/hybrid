@@ -23,11 +23,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use serde_json::{Map, Value, json};
 use hybrid_base::random::{LegacyRandom, RandomSource};
 use hybrid_base::{BlockPos, ChunkPos, Vec3};
 use hybrid_chunk::ProtoChunk;
 use hybrid_chunk::light::ChunkLight;
-use serde_json::{Map, Value, json};
 
 use hybrid_chunk::slots::{
     FlatGenerator, LightEngine, LightEngineProvider, MemoryStore, Neighbours, WorldInfo,
@@ -430,10 +430,14 @@ impl std::fmt::Debug for GameWorld {
 pub(crate) const PARITY_SHUFFLE_SEED: i64 = 0x5348_5546;
 
 /// The seed streams of a parity scenario, shared by all its levels: the recorder seeds every
-/// shuffled behaviour list's random alike (`ParityHooks.shuffleRandom`).
-pub(crate) fn parity_seeds() -> Arc<std::sync::Mutex<hybrid_game::seeds::ParitySeeds>> {
+/// shuffled behaviour list's random alike (`ParityHooks.shuffleRandom`), and the spawn
+/// searches' randoms with `spawn` first (`ParityHooks.spawnRandom`).
+pub(crate) fn parity_seeds(
+    spawn: &[i64],
+) -> Arc<std::sync::Mutex<hybrid_game::seeds::ParitySeeds>> {
     let mut seeds = hybrid_game::seeds::ParitySeeds::default();
     seeds.set_shuffle_seed(Some(PARITY_SHUFFLE_SEED));
+    seeds.set_spawn_seeds(spawn);
     Arc::new(std::sync::Mutex::new(seeds))
 }
 
@@ -454,7 +458,7 @@ impl GameWorld {
             )?;
         }
         let (mut level, network_ids) = open_level(spec, Arc::clone(&store))?;
-        level.seeds.share_parity(parity_seeds());
+        level.seeds.share_parity(parity_seeds(&spec.spawn_seeds));
         let mut rules = GameRules::default();
         apply_rules(&mut LevelSettings::default(), &mut rules, &spec.rules)?;
         let difficulty = match spec.difficulty.as_str() {
@@ -586,6 +590,7 @@ impl GameWorld {
                 raining_at: &raining,
                 border: None,
                 void_damage: hybrid_game::level::VoidDamage::default(),
+                invulnerable_heal_exhaustion: level.settings.invulnerable_heal_exhaustion,
                 enter_gateway: &mut no_gateway,
                 random: &mut random,
                 out: &mut self.effects,
@@ -675,6 +680,7 @@ impl GameWorld {
             ),
             recipe_book: hybrid_game::recipe::book::PlayerRecipeBook::default(),
         };
+        spec.resume_dig(&mut data);
         let rot = Rotation {
             y_rot: spec.rot[0],
             x_rot: spec.rot[1],
@@ -845,7 +851,7 @@ fn open_level(
     let mut level = Level::new(
         chunks,
         settings,
-        Arc::new(Behaviours::vanilla()),
+        Arc::new(behaviours(&spec.profile)?),
         Arc::clone(&network_ids),
         spec.seed,
     );
@@ -910,6 +916,20 @@ fn apply_profile(settings: &mut LevelSettings, profile: &str) -> Result<(), Stri
         );
     }
     Ok(())
+}
+
+/// The block behaviours with the profile's redstone wire implementation
+/// (`performance.redstone.implementation`), as the server builds them.
+fn behaviours(profile: &str) -> Result<Behaviours, String> {
+    use hybrid_config::{Profile, RedstoneImplementation, RuleSet, ServerRules};
+    let profile = Profile::parse(profile).ok_or_else(|| format!("unknown profile `{profile}`"))?;
+    let mut behaviours = Behaviours::vanilla();
+    if ServerRules::for_profile(profile).redstone.implementation
+        == RedstoneImplementation::AlternateCurrent
+    {
+        hybrid_game::block::alternate_current_install(&mut behaviours);
+    }
+    Ok(behaviours)
 }
 
 fn apply_rules(

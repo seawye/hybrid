@@ -51,7 +51,7 @@ impl<T> Dense<T> {
         )]
         let row = u32::try_from(self.values.len()).expect("kind store full");
         self.ids.push(id);
-        self.values.push(value);
+        push_grown(&mut self.values, value);
         row
     }
 
@@ -111,4 +111,21 @@ impl<T> Dense<T> {
     pub fn rows_mut(&mut self) -> (&[EntityId], &mut [T]) {
         (&self.ids, &mut self.values)
     }
+}
+
+/// Appends to a list that can grow large (a column of big rows, one viewer list per entity in a
+/// crowd), growing it in quarter steps of a power of two instead of doubling it: a doubled list
+/// can stand nearly half empty. Its capacity never exceeds what doubling gives.
+pub(crate) fn push_grown<T>(list: &mut Vec<T>, value: T) {
+    if list.len() == list.capacity() {
+        let len = list.len();
+        let grown = if len < 16 {
+            (len * 2).max(4)
+        } else {
+            let step = (1usize << len.ilog2()) / 4;
+            (len / step + 1) * step
+        };
+        list.reserve_exact(grown - len);
+    }
+    list.push(value);
 }

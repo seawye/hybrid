@@ -121,6 +121,7 @@ pub mod recipes;
 pub mod scheduler;
 pub mod scoreboard;
 pub mod server;
+pub mod services;
 pub mod slots;
 pub mod structures;
 mod target;
@@ -882,6 +883,7 @@ pub const UNITS: &[(&str, &crate::layout::Abi)] = &[
     ("client", &client::LAYOUT),
     ("structures", &structures::LAYOUT),
     ("trim", &trim::LAYOUT),
+    ("services", &services::LAYOUT),
 ];
 
 /// A unit of one interface: its records and constants (the `declared` module of its file) and

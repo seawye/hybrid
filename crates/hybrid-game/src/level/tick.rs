@@ -413,7 +413,7 @@ impl Level {
 /// Above this `randomTickSpeed`, the picks of the next chunk are not prefetched.
 const MAX_PREFETCH_SPEED: i32 = 16;
 
-/// `getBlockRandomPos` over a `randValue`: the level's, or a tile's in tile region mode.
+/// `getBlockRandomPos` over a `randValue`: the level's, or a tile's with parallel chunk ticks.
 #[inline]
 pub(super) fn random_pos(rand_value: &mut i32, x: i32, y: i32, z: i32, mask: i32) -> BlockPos {
     *rand_value = rand_value.wrapping_mul(3).wrapping_add(1_013_904_223);

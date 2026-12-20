@@ -4,6 +4,7 @@
 //! The pieces are built by `JigsawPlacement` ([`super::kinds::jigsaw`]); the `Beardifier`
 //! reads them through [`super::StructurePiece::pool_element`].
 
+use hybrid_data::names;
 use std::sync::Arc;
 
 use hybrid_base::{BlockPos, ChunkPos};
@@ -108,7 +109,7 @@ impl PoolElementStructurePiece {
         liquid_settings: LiquidSettings,
     ) -> Self {
         Self {
-            base: PieceBase::new("minecraft:jigsaw", 0, bounding_box),
+            base: PieceBase::new(names::block::JIGSAW, 0, bounding_box),
             element,
             position,
             ground_level_delta,

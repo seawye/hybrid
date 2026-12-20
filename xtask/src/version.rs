@@ -123,6 +123,9 @@ pub fn check(root: &Path) -> Result<()> {
 
 /// `cargo xtask version update <id> [--final [--allow-snapshot]] [--bulk] [--no-test]`.
 ///
+/// `--final` fails while a test fails; with `--no-test` it still runs the version-dependent
+/// tests (`cargo xtask version guard --all`).
+///
 /// `--allow-snapshot` lets `--final` pin a pre-release or release candidate, for a switch
 /// prepared on its own branch that only lands once the release is out.
 pub fn update(root: &Path, args: &[&str]) -> Result<()> {
@@ -282,11 +285,36 @@ pub fn update(root: &Path, args: &[&str]) -> Result<()> {
     write(&report, &r)?;
     println!("{r}");
     println!("change report: {}", report.display());
-    match steps.0.iter().find(|s| s.1.is_err()) {
-        Some((step, _)) => Err(format!(
+    outcome(root, &id, finalise, &steps, tests.as_ref())
+}
+
+/// The command's result: a failed step fails it, and the real switch also fails while a test
+/// fails. It only lands with the test data of everything that depends on the version updated:
+/// the tests ran (with `--no-test` at least the version-dependent ones) and pass.
+fn outcome(
+    root: &Path,
+    id: &str,
+    finalise: bool,
+    steps: &Steps,
+    tests: Option<&TestRun>,
+) -> Result<()> {
+    if let Some((step, _)) = steps.0.iter().find(|s| s.1.is_err()) {
+        return Err(format!(
             "step `{step}` failed; the report says what is missing"
+        ));
+    }
+    if !finalise {
+        return Ok(());
+    }
+    match tests {
+        Some(t) if !t.success => Err(format!(
+            "the switch to {id} is not complete: {} test(s) fail and {} crate(s) do not compile \
+             (see the report); fix them, then check with `cargo xtask version guard --all`",
+            t.failed.len(),
+            t.broken.len()
         )),
-        None => Ok(()),
+        Some(_) => Ok(()),
+        None => crate::version_guard::run_plan(root, &crate::version_guard::Plan::all()),
     }
 }
 
@@ -295,6 +323,9 @@ pub fn update(root: &Path, args: &[&str]) -> Result<()> {
 fn regenerate(steps: &mut Steps, tree: &Path, new: &Extracted, data: &Path, pinned: &str) {
     steps.run("built-in block tags", || {
         crate::place_tags::regen(tree, &new.inner_jar, &data.join("registries.json")).map(|_| ())
+    });
+    steps.run("plugin SDK names", || {
+        crate::keys::regen(tree, data).map(|_| ())
     });
     steps.run("version strings", || {
         version_strings(tree, pinned, &new.info.id)
@@ -814,7 +845,11 @@ fn packet_name(key: &str) -> &str {
 /// both directions maps to the first one; good enough to point at the code.
 fn packet_structs(root: &Path) -> Result<BTreeMap<String, String>> {
     let mut files = Vec::new();
-    vanilla::collect_files(&root.join("crates/hybrid-protocol/src"), "rs", &mut files)?;
+    vanilla::collect_files(
+        &root.join("crates/hybrid-protocol/src"),
+        "rs",
+        &mut files,
+    )?;
     files.sort();
     let mut out = BTreeMap::new();
     for f in files {

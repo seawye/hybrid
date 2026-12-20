@@ -352,6 +352,12 @@ fn synchronized(inner_jar: &Path, dynamic: &Value) -> Result<String> {
         .iter()
         .filter_map(Value::as_str)
         .collect();
+    entries(inner_jar, &registries)
+}
+
+/// The entries of the built-in data pack (`data/minecraft/<registry>/<entry>.json`) of every
+/// data-driven registry of `registries`, sorted, as `{registry: [entry names]}`.
+pub(crate) fn entries(inner_jar: &Path, registries: &[&str]) -> Result<String> {
     let file =
         std::fs::File::open(inner_jar).map_err(|e| format!("{}: {e}", inner_jar.display()))?;
     let zip = zip::ZipArchive::new(file).map_err(|e| format!("{}: {e}", inner_jar.display()))?;
@@ -365,7 +371,7 @@ fn synchronized(inner_jar: &Path, dynamic: &Value) -> Result<String> {
         else {
             continue;
         };
-        for r in &registries {
+        for r in registries {
             let path = r.trim_start_matches("minecraft:");
             if let Some(entry) = rest.strip_prefix(path).and_then(|e| e.strip_prefix('/'))
                 && let Some(set) = out.get_mut(r)

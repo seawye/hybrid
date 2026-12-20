@@ -3,7 +3,7 @@
 
 use hybrid_command::error::CommandError;
 use hybrid_command::reader::StringReader;
-use hybrid_command::selector::SelectorParser;
+use hybrid_command::selector::{Filter, Order, SelectorParser};
 use hybrid_data::registry::qualify;
 use hybrid_game::scoreboard::NumberFormat;
 use hybrid_nbt::Tag;
@@ -25,6 +25,9 @@ struct Context<'a, 'e> {
     /// `defaultScoreboardEntity`: the score holder of `*` in score contents.
     holder: Option<String>,
     nbt_count: u32,
+    /// Whether the result may differ when resolved again as it is: a selector that draws
+    /// random numbers (`sort=random`, `predicate=`) or NBT contents took part.
+    varies: bool,
 }
 
 /// `ComponentUtils.resolve` with `withSource(source)` and, when given, `withEntityOverride`.
@@ -34,6 +37,17 @@ pub fn resolve(
     component: &Component,
     entity: Option<&Target>,
 ) -> Result<Component, CommandError> {
+    resolve_once(env, source, component, entity).0
+}
+
+/// [`resolve`], and whether resolving it again right away could give another result (else
+/// a second resolution in the same state is the same component).
+pub fn resolve_once(
+    env: &Env<'_>,
+    source: &CommandSource,
+    component: &Component,
+    entity: Option<&Target>,
+) -> (Result<Component, CommandError>, bool) {
     let holder = match entity {
         Some(t) => Some(t.score_name()),
         None => source.entity.as_ref().map(|e| {
@@ -49,8 +63,28 @@ pub fn resolve(
         source,
         holder,
         nbt_count: 0,
+        varies: false,
     };
-    ctx.resolve(env.level.game_data(), component, 0)
+    let resolved = ctx.resolve(env.level.game_data(), component, 0);
+    (resolved, ctx.varies)
+}
+
+/// Whether resolving `component` gives it back unchanged: no part of it has server-side
+/// contents (selectors, scores, NBT) where [`resolve`] looks.
+pub fn is_static(component: &Component) -> bool {
+    let contents = match &component.content {
+        Content::Selector { .. } | Content::Score { .. } | Content::Nbt { .. } => false,
+        Content::Translatable { args, .. } => args.iter().all(|a| match a {
+            Arg::Component(c) => is_static(c),
+            _ => true,
+        }),
+        _ => true,
+    };
+    let hover = match component.style.hover_event.as_deref() {
+        Some(HoverEvent::ShowText(text)) => is_static(text),
+        _ => true,
+    };
+    contents && hover && component.extra.iter().all(is_static)
 }
 
 /// `Style.applyTo`: the attributes of `over`, the others of `under`.
@@ -169,11 +203,19 @@ impl Context<'_, '_> {
     }
 
     /// The entities of a selector pattern (`EntitySelector.findEntities`).
-    fn select(&self, pattern: &str) -> Result<Vec<Target>, CommandError> {
+    fn select(&mut self, pattern: &str) -> Result<Vec<Target>, CommandError> {
         let commands = self.env.global.systems.commands();
         let limits = commands.limits();
         let mut reader = StringReader::new(pattern);
         let selector = SelectorParser::new(&mut reader, true, limits).parse()?;
+        if selector.order == Order::Random
+            || selector
+                .filters
+                .iter()
+                .any(|f| matches!(f, Filter::Predicate { .. }))
+        {
+            self.varies = true;
+        }
         select::optional(self.env, self.source, &selector)
     }
 
@@ -224,13 +266,15 @@ impl Context<'_, '_> {
         source: &NbtSource,
         depth: u32,
     ) -> Result<Component, CommandError> {
+        self.varies = true;
         if self.nbt_count > NBT_LIMIT {
             return Ok(Component::empty());
         }
         self.nbt_count = self.nbt_count.saturating_add(1);
         let commands = self.env.global.systems.commands();
         let limits = commands.limits();
-        let Ok(path) = hybrid_command::nbt_path::parse(&mut StringReader::new(path), limits) else {
+        let Ok(path) = hybrid_command::nbt_path::parse(&mut StringReader::new(path), limits)
+        else {
             return Ok(Component::empty());
         };
         let roots: Vec<Tag> = match source {

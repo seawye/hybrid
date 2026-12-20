@@ -23,8 +23,9 @@ impl PortalActions for Game {
         entity: u128,
         at: Vec3,
         portals: &mut InsidePortals,
+        each: &[Vec<BlockPos>; 3],
     ) {
-        crate::portal::entered(hooks, world, entity, at, portals);
+        crate::portal::entered(hooks, world, entity, at, portals, each);
     }
     #[inline(always)]
     fn height_at(level: &Level, kind: HeightmapKind, x: i32, z: i32) -> i32 {

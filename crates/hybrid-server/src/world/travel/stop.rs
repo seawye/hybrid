@@ -29,7 +29,12 @@ impl ServerWorld {
                 self.players.leave(&mut self.level, global, frame, id, None);
             }
         }
-        self.save(true, !save);
+        self.save(true, !save, true);
+        if let Some(j) = global.world.level.writer().journal()
+            && (!save || self.in_transit() || self.level().chunks.outstanding_writes())
+        {
+            j.abort();
+        }
     }
 
     /// Loads the chunks the waiting travellers need now and places them.

@@ -1,0 +1,85 @@
+{
+  "description": "A sprint hit stops sprinting before the next position packet in the same tick. The player pays exhaustion for the hit and walks the next 26 cm.",
+  "tier": "fast",
+  "player_rng": true,
+  "dimensions": true,
+  "time": 1000,
+  "difficulty": "normal",
+  "region": [
+    [
+      8,
+      -61,
+      5
+    ],
+    [
+      15,
+      -56,
+      10
+    ]
+  ],
+  "ticks": 7,
+  "entities": [
+    {
+      "name": "p",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        10.5,
+        -60.0,
+        7.5
+      ],
+      "rot": [
+        -90.0,
+        0.0
+      ]
+    },
+    {
+      "name": "cow",
+      "type": "minecraft:cow",
+      "pos": [
+        12.5,
+        -60.0,
+        7.5
+      ],
+      "rot": [
+        90.0,
+        0.0
+      ],
+      "seed": 412008
+    }
+  ],
+  "actions": [
+    {
+      "tick": 6,
+      "op": "packet",
+      "entity": "p",
+      "packet": "player_command",
+      "data": "000100",
+      "target": "p",
+      "what": "StartSprinting"
+    },
+    {
+      "tick": 7,
+      "op": "packet",
+      "entity": "p",
+      "packet": "attack",
+      "data": "00",
+      "target": "cow"
+    },
+    {
+      "tick": 7,
+      "op": "packet",
+      "entity": "p",
+      "packet": "punch",
+      "data": ""
+    },
+    {
+      "tick": 7,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos_rot",
+      "data": "4025851eb851eb85c04e000000000000401e000000000000c2b400000000000001",
+      "what": "MovePlayerPosRot 10.76 -60.0 7.5 -90.0 0.0 on_ground=True"
+    }
+  ]
+}

@@ -82,11 +82,11 @@ pub fn kept_pins(root: &Path) -> Result<Vec<Pin>> {
 }
 
 /// The cache root (see the module documentation). A cache of the old name (#480), a
-/// `hybrid` folder next to it, is moved there once and left as a link to it.
+/// `vanillite` folder next to it, is moved there once and left as a link to it.
 pub fn cache_root(root: &Path) -> PathBuf {
     let dir = cache_dir(root);
     if !dir.exists()
-        && let Some(legacy) = dir.parent().map(|p| p.join("hybrid"))
+        && let Some(legacy) = dir.parent().map(|p| p.join("vanillite"))
         && legacy.is_dir()
         && !legacy.is_symlink()
         && std::fs::rename(&legacy, &dir).is_ok()

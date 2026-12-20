@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use hybrid_abi::network as net;
+use hybrid_abi::{Status, status};
 use hybrid_plugin_host::{
     Around, PacketInterest, PacketProtocol, PacketStage, Peer, Verdict, WeakPluginHost,
 };
@@ -64,6 +65,27 @@ pub fn receivable(body: &[u8]) -> bool {
         && hybrid_protocol::sets::ServerboundPlay::decode(body).is_ok()
 }
 
+/// The protocol state and direction of ABI numbers.
+fn state_direction(state: u32, direction: u32) -> Result<(State, Direction), (Status, String)> {
+    let direction = match direction {
+        net::packet_direction::CLIENTBOUND => Direction::Clientbound,
+        net::packet_direction::SERVERBOUND => Direction::Serverbound,
+        _ => return Err((status::INVALID_ARGUMENT, "no packet direction".into())),
+    };
+    let state = state_of(state).ok_or((status::INVALID_ARGUMENT, "no packet state".into()))?;
+    Ok((state, direction))
+}
+
+/// The status of a failed conversion: a packet without a value form is unsupported.
+fn value_error(e: hybrid_protocol::Error) -> (Status, String) {
+    match e {
+        hybrid_protocol::Error::UnknownPacket { .. } => {
+            (status::UNSUPPORTED, "the packet has no value form".into())
+        }
+        e => (status::INVALID_ARGUMENT, e.to_string()),
+    }
+}
+
 /// The protocol of this server, publishing the packets with listeners to its packet tap.
 pub struct TapProtocol(pub Arc<PacketTap>);
 
@@ -98,6 +120,30 @@ impl PacketProtocol for TapProtocol {
             }
         }
         self.0.store(&mask);
+    }
+
+    fn decode_value(
+        &self,
+        state: u32,
+        direction: u32,
+        body: &[u8],
+    ) -> Result<hybrid_nbt::Compound, (Status, String)> {
+        let (state, direction) = state_direction(state, direction)?;
+        let names = &hybrid_protocol::item::InstalledRegistries;
+        hybrid_protocol::value::decode_body(state, direction, body, names).map_err(value_error)
+    }
+
+    fn encode_value(
+        &self,
+        state: u32,
+        direction: u32,
+        id: i32,
+        value: &hybrid_nbt::Compound,
+    ) -> Result<Vec<u8>, (Status, String)> {
+        let (state, direction) = state_direction(state, direction)?;
+        let names = &hybrid_protocol::item::InstalledRegistries;
+        hybrid_protocol::value::encode_body(state, direction, id, value, names)
+            .map_err(value_error)
     }
 }
 

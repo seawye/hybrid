@@ -45,6 +45,9 @@ const MIN_SPLIT_BATCH: usize = 2;
 /// The most sent and forgotten chunks [`PlayerChunks::take_reported`] keeps between two
 /// player ticks.
 const MAX_REPORTED: usize = 4096;
+/// Capacity of an emptied set of pending chunks that is kept: the chunks of a step of the
+/// view fit, those of a whole view (a join) are given back once sent.
+const KEPT_SET: usize = 128;
 
 /// Where chunk packets come from: the world runtime, or a placeholder generator until it
 /// exists. Packets are encoded once per chunk and shared by all players that receive it.
@@ -175,6 +178,7 @@ impl PlayerChunks {
             still_ticks: 0,
             fast_fill: false,
             min_rate: 0.0,
+            floor: crate::state::player::chunk_floor::ChunkFloor::default(),
             max_moving_rate: 0.0,
             sent_light: Vec::new(),
             reported: Vec::new(),
@@ -188,8 +192,11 @@ impl PlayerChunks {
     /// batch-size estimate settles sooner. `min-chunks-per-tick`:
     /// each tick the player gets at least that many chunks (as far as ready), even when its
     /// client asks for fewer: the Vanilla client takes the time its chunks spend on a slow link
-    /// for its own work and asks for a fraction of what the link carries. A congested
-    /// connection still gets nothing until it drained. `player-max-send-rate` (chunks per
+    /// for its own work and asks for a fraction of what the link carries. The floor holds only
+    /// while the client confirmed every earlier batch, and only as much of it as the connection
+    /// carries without a queue
+    /// ([`ChunkFloor`](crate::state::player::chunk_floor::ChunkFloor)); a congested
+    /// connection gets nothing until it drained. `player-max-send-rate` (chunks per
     /// second): the most chunks a view that moves gets (Paper's per-player send rate).
     pub fn set_pacing(&mut self, rules: &hybrid_config::ChunkRules) {
         self.fast_fill = rules.fast_view_fill;
@@ -481,7 +488,14 @@ impl PlayerChunks {
         if self.unacknowledged_batches >= self.max_unacknowledged_batches || sink.is_congested() {
             return;
         }
-        let mut rate = self.desired_chunks_per_tick.max(self.min_rate);
+        // The floor adds a batch only once the client confirmed every earlier one, so at most
+        // one of its batches is on the way and queues ahead of other packets.
+        let floor = if self.unacknowledged_batches == 0 {
+            self.floor.rate(self.min_rate)
+        } else {
+            0.0
+        };
+        let mut rate = self.desired_chunks_per_tick.max(floor);
         if self.max_moving_rate > 0.0 && self.focus().is_some() {
             rate = rate.min(self.max_moving_rate);
         }
@@ -609,6 +623,7 @@ impl PlayerChunks {
         }
         chosen.clear();
         self.scratch = chosen;
+        self.release_sent_sets();
         if packets.is_empty() {
             return;
         }
@@ -620,8 +635,10 @@ impl PlayerChunks {
             1
         };
         let size = packets.len().div_ceil(batches);
+        let now = hybrid_platform::time::now();
         for batch in packets.chunks(size) {
             self.unacknowledged_batches = self.unacknowledged_batches.saturating_add(1);
+            self.floor.sent(now);
             sink.send(&ChunkBatchStart);
             for packet in batch {
                 sink.send_shared(packet);
@@ -631,6 +648,25 @@ impl PlayerChunks {
         }
         let count = u16::try_from(packets.len()).unwrap_or(u16::MAX);
         self.batch_quota -= f32::from(count);
+    }
+
+    /// Once every pending chunk went out, gives back the sets a large burst (the view of a
+    /// join) grew; the few chunks of a step keep theirs. Only their order of iteration could
+    /// differ, and every reader sorts what it takes from them.
+    fn release_sent_sets(&mut self) {
+        // Emptied by every readiness check: a join's view need not wait for the last chunk.
+        if self.unchecked.is_empty() && self.unchecked.capacity() > KEPT_SET {
+            self.unchecked = FxHashSet::default();
+        }
+        if !self.pending.is_empty() {
+            return;
+        }
+        // `unchecked` and `refreshing` only hold pending chunks.
+        for set in [&mut self.pending, &mut self.unchecked, &mut self.refreshing] {
+            if set.is_empty() && set.capacity() > KEPT_SET {
+                *set = FxHashSet::default();
+            }
+        }
     }
 
     /// Whether the chunk packet sent since the last light broadcast holds the light of the
@@ -646,6 +682,8 @@ impl PlayerChunks {
 
     /// `onChunkBatchReceivedByClient`.
     pub fn batch_received(&mut self, desired_chunks_per_tick: f32) {
+        self.floor
+            .confirmed(hybrid_platform::time::now(), self.min_rate);
         self.unacknowledged_batches = self.unacknowledged_batches.saturating_sub(1).max(0);
         self.desired_chunks_per_tick = if desired_chunks_per_tick.is_nan() {
             MIN_CHUNKS_PER_TICK

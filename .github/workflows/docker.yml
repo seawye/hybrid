@@ -19,7 +19,7 @@ on:
         default: both
       release_tag:
         description: >-
-          Publish the images of this existing release tag (e.g. v0.1.0-beta.1+mc26.4) again:
+          Publish the images of this existing release tag (e.g. v0.1.0-beta.1+mc26.4.1) again:
           its source, built with this branch's Dockerfile. Empty: an image of the commit only.
         required: false
         default: ""
@@ -146,8 +146,8 @@ jobs:
       - uses: ./.github/actions/setup-buildx
         if: env.HAS_SECRETS == 'true'
       # Docker tags cannot hold the `+` of v<version>+mc<minecraft>, so scripts/release/meta.sh
-      # computes them: 0.1.0-beta.1-mc26.4, mc26.4-beta, beta and (while no stable release
-      # exists) latest for a pre-release, 0.1.0-mc26.4, mc26.4, mc26.4-beta, latest and beta for a
+      # computes them: 0.1.0-beta.1-mc26.4.1, mc26.4.1-beta, beta and (while no stable release
+      # exists) latest for a pre-release, 0.1.0-mc26.4.1, mc26.4.1, mc26.4.1-beta, latest and beta for a
       # stable version; beta and latest only for the newest version of
       # deploy/minecraft-versions.txt. Runs without release_tag: the commit only.
       - id: release

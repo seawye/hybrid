@@ -1,0 +1,26 @@
+{
+  "description": "A passenger throws an egg and a snowball across the track while the minecart is moving. Both inherit its motion.",
+  "tier": "fast",
+  "region": [[0, -62, 0], [15, -52, 15]],
+  "ticks": 5,
+  "setup": [
+    {"op": "fill", "from": [1, -60, 8], "to": [14, -60, 8], "block": "minecraft:rail[shape=east_west]"}
+  ],
+  "entities": [
+    {
+      "name": "p", "type": "minecraft:player", "client": true,
+      "pos": [4.5, -60, 7.0], "rot": [0, 0],
+      "inventory": [[0, "minecraft:egg", 1], [1, "minecraft:snowball", 1]]
+    },
+    {
+      "name": "cart", "type": "minecraft:minecart", "seed": 1,
+      "pos": [4.5, -59.9375, 8.5], "motion": [0.6, 0, 0]
+    }
+  ],
+  "actions": [
+    {"tick": 1, "op": "packet", "entity": "p", "packet": "interact", "data": "0000f9ff7fff7ffd00", "target": "cart"},
+    {"tick": 2, "op": "packet", "entity": "p", "packet": "use_item", "data": "00010000000000000000"},
+    {"tick": 4, "op": "packet", "entity": "p", "packet": "set_carried_item", "data": "0001"},
+    {"tick": 4, "op": "packet", "entity": "p", "packet": "use_item", "data": "00024334000000000000"}
+  ]
+}

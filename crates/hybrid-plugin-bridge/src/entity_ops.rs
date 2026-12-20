@@ -110,8 +110,16 @@ pub(super) fn teleport(w: &mut PluginWorld<'_>, entity: u128, to: Location) -> R
 /// `setDeltaMovement` with `hurtMarked`: the tracker sends the motion to everyone, the entity
 /// itself too.
 pub(super) fn set_velocity(w: &mut PluginWorld<'_>, entity: u128, v: [f64; 3]) -> Result<()> {
+    set_entity_velocity(w.0.entities_mut(), entity, v)
+}
+
+/// [`set_velocity`] on the live entities an event lends.
+pub(super) fn set_entity_velocity(
+    entities: &mut hybrid_game::entities::Entities,
+    entity: u128,
+    v: [f64; 3],
+) -> Result<()> {
     let velocity = position(v)?;
-    let entities = w.0.entities_mut();
     let id = any_entity(entities, entity)?;
     let mut e = entities.store.get_mut(id).ok_or(status::NOT_FOUND)?;
     e.set_velocity(velocity);
@@ -119,11 +127,14 @@ pub(super) fn set_velocity(w: &mut PluginWorld<'_>, entity: u128, v: [f64; 3]) -
     Ok(())
 }
 
+/// A plugin's spawn of `kind` with the summon data `nbt`; `finalize` runs `finalizeSpawn` on a
+/// mob (a random baby, jockey, equipment and spawn bonus), as `/summon` without data does.
 pub(super) fn spawn_entity(
     w: &mut PluginWorld<'_>,
     kind: &str,
     pos: [f64; 3],
     nbt: &Compound,
+    finalize: bool,
 ) -> Result<u128> {
     let pos = position(pos)?;
     let source = server_source(w, pos);
@@ -134,7 +145,7 @@ pub(super) fn spawn_entity(
         &qualify(kind),
         pos,
         nbt,
-        true,
+        finalize,
         hybrid_abi::events::spawn_reason::PLUGIN,
     )
     .map(|target| target.uuid)
@@ -151,6 +162,44 @@ pub(super) fn remove_entity(
         .remove_by_plugin(id)
         .then_some(())
         .ok_or(status::INVALID_ARGUMENT)
+}
+
+/// What a query reports of an entity.
+fn entity_info(e: hybrid_world::entity::EntityRef<'_>) -> EntityInfo {
+    let (pos, rot) = (e.pos(), e.rot());
+    EntityInfo {
+        uuid: e.uuid(),
+        pos: [pos.x, pos.y, pos.z],
+        yaw: rot.y_rot,
+        pitch: rot.x_rot,
+        kind: u32::from(e.kind().0),
+    }
+}
+
+/// Every entity of the world in row order (`getAllEntities`), of type `kind` if given;
+/// nothing for an unknown type. Of entities sharing a UUID only the one the UUID index
+/// holds, as Paper's entity lookup keeps only that one.
+pub(super) fn all_entities(
+    entities: &hybrid_game::entities::Entities,
+    kind: Option<&str>,
+    found: &mut dyn FnMut(EntityInfo),
+) {
+    let kind = match kind {
+        Some(name) => match EntityTypeId::by_name(name) {
+            Some(kind) => Some(kind),
+            None => return,
+        },
+        None => None,
+    };
+    let store = &entities.store;
+    for id in store.ids() {
+        if let Some(e) = store.get(id)
+            && kind.is_none_or(|k| e.kind() == k)
+            && store.by_uuid(e.uuid()) == Some(id)
+        {
+            found(entity_info(e));
+        }
+    }
 }
 
 /// The entities whose bounding box intersects the box from `min` to `max`, in section order.
@@ -175,14 +224,7 @@ pub(super) fn entities_in_box(
             && let Some(e) = store.get(id)
             && kind.is_none_or(|k| e.kind() == k)
         {
-            let (pos, rot) = (e.pos(), e.rot());
-            found(EntityInfo {
-                uuid: e.uuid(),
-                pos: [pos.x, pos.y, pos.z],
-                yaw: rot.y_rot,
-                pitch: rot.x_rot,
-                kind: u32::from(e.kind().0),
-            });
+            found(entity_info(e));
         }
     });
 }
@@ -253,8 +295,9 @@ fn plugin_data(world: &impl PersistentData, uuid: u128, nbt: &mut Compound) -> R
 pub(super) fn entity_nbt(w: &(impl ReadWorld + PersistentData), entity: u128) -> Result<Compound> {
     let entities = w.entities()?;
     let id = any_entity(entities, entity)?;
-    let mut nbt = hybrid_command_exec::entity_nbt(crate::game_data_of(w).as_deref(), entities, id)
-        .ok_or(status::NOT_FOUND)?;
+    let mut nbt =
+        hybrid_command_exec::entity_nbt(crate::game_data_of(w).as_deref(), entities, id)
+            .ok_or(status::NOT_FOUND)?;
     if let Some(lent) = w.lent_attributes(entity) {
         lent.survival.save(&mut nbt);
     }
@@ -274,7 +317,10 @@ pub(super) fn entity_nbt(w: &(impl ReadWorld + PersistentData), entity: u128) ->
                 .world
                 .dimensions
                 .name_or_overworld(hybrid_server_state::WorldId(world));
-            nbt.insert("Dimension", hybrid_nbt::Tag::String(dimension.to_owned()));
+            nbt.insert(
+                "Dimension",
+                hybrid_nbt::Tag::String(dimension.to_owned()),
+            );
             nbt.insert(
                 "DataVersion",
                 hybrid_nbt::Tag::Int(hybrid_data::version::DATA_VERSION),
@@ -297,6 +343,9 @@ pub(super) fn merge_entity_nbt(
     if entities.player(id).is_some() {
         return merge_player_data(entities, id, nbt);
     }
+    if empties_item(entities, id, nbt) {
+        return Ok(());
+    }
     let old = hybrid_command_exec::entity_nbt(w_data.as_deref(), entities, id)
         .ok_or(status::NOT_FOUND)?;
     let mut merged = old.clone();
@@ -306,6 +355,26 @@ pub(super) fn merge_entity_nbt(
     }
     hybrid_command_exec::apply_entity_nbt(&seeds, w_data.as_deref(), entities, id, &merged)
         .map_err(|_| status::INVALID_ARGUMENT)
+}
+
+/// Paper's `Item.setItemStack` with no item (`ItemEntity.setItem(EMPTY)`), an `Item` that is an
+/// empty compound: the item entity keeps no stack and goes with its next tick, where a load
+/// without an item would discard it at once. Whether it was such an item entity.
+pub(super) fn empties_item(
+    entities: &mut hybrid_game::entities::Entities,
+    id: hybrid_world::entity::EntityId,
+    nbt: &Compound,
+) -> bool {
+    let empty = nbt.len() == 1
+        && matches!(nbt.get("Item"), Some(hybrid_nbt::Tag::Compound(c)) if c.is_empty());
+    let Some(item) = entities.item_mut(id).filter(|_| empty) else {
+        return false;
+    };
+    *item.stack = hybrid_game::item::ItemStack::EMPTY;
+    if let Some(mut e) = entities.store.get_mut(id) {
+        e.mark_data_dirty();
+    }
+    true
 }
 
 pub(super) fn respawn_config(tag: &hybrid_nbt::Tag) -> Result<Option<RespawnConfig>> {

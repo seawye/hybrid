@@ -8,7 +8,17 @@
 use super::prelude::*;
 
 decl! {
-    types {}
+    types {
+        /// Since 1.22. Runs when a player clicks a text with the action of a click callback
+        /// ([`Players::click_callback`]); `payload` is the click's payload as SNBT, empty
+        /// without one.
+        pub type ClickCallbackFn = unsafe extern "C" fn(
+            user: *mut c_void,
+            ctx: Ctx,
+            player: Uuid,
+            payload: Str,
+        ) -> Status;
+    }
     consts {
         /// Sound categories ([`SoundSpec::source`], `stop_sound`), as `/playsound`'s sources.
         pub mod sound_source: u32 {
@@ -115,31 +125,6 @@ decl! {
             /// The player is in spectator mode.
             SPECTATOR = 2,
         }
-        /// Since 1.20. Bits of [`PlayerSnapshot::flags`].
-        pub mod snapshot_flag: u32 {
-            /// The player is online.
-            ONLINE = 1,
-            /// The player session is valid (not removed from the server).
-            VALID = 2,
-            /// The player is alive (not dead).
-            ALIVE = 4,
-            /// The player is in spectator mode.
-            SPECTATOR = 8,
-            /// The player is sneaking.
-            SNEAKING = 16,
-            /// The player is sprinting.
-            SPRINTING = 32,
-            /// The player is gliding with an elytra.
-            GLIDING = 64,
-            /// The player is swimming.
-            SWIMMING = 128,
-            /// The player is currently flying.
-            FLYING = 256,
-            /// The player is allowed to fly.
-            MAY_FLY = 512,
-            /// The player is on the ground.
-            ON_GROUND = 1024,
-        }
         /// Since 1.4. Bits of [`SignSpec::flags`].
         pub mod sign_flag: u32 {
             /// The text glows (`has_glowing_text`).
@@ -166,6 +151,17 @@ decl! {
             BODY = 6,
             /// `saddle`.
             SADDLE = 7,
+        }
+        /// Since 1.21. Bits of the `flags` of [`Players::lookup_profile`].
+        pub mod profile_flag: u32 {
+            /// Also the profile's properties with the skin (`textures`): in online mode
+            /// fetched from the session server when the server has none of the player
+            /// (Paper's `complete(true)`).
+            TEXTURES = 1,
+            /// Only what the server knows already (online players, its user cache and its
+            /// cache of earlier lookups), never a request to the services (Paper's
+            /// `completeFromCache`); allowed on every thread.
+            CACHED = 2,
         }
     }
     structs {
@@ -383,6 +379,24 @@ decl! {
             /// Bits of [`position_flag`].
             pub flags: u32,
         }
+        /// Since 1.22. A click callback ([`Players::click_callback`]).
+        pub struct ClickCallbackSpec {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// Runs on a click.
+            pub run: ClickCallbackFn,
+            /// Frees `user` when the callback has ended (used up, expired, or the plugin is
+            /// restarted).
+            pub drop: Option<DropFn>,
+            /// Passed to `run` and `drop`.
+            pub user: *mut c_void,
+            /// How often it runs before it ends; 0 = any number of times.
+            pub uses: u32,
+            /// Seconds after which it ends; 0 = never.
+            pub ttl_seconds: u32,
+            /// The only player whose clicks run it; nil = any player who got the text.
+            pub player: Uuid,
+        }
         /// Since 1.15. A player the server has data of (`known`).
         pub struct KnownPlayer {
             /// Size of this record in bytes.
@@ -392,75 +406,20 @@ decl! {
             /// Its name as the server's user cache, operator, whitelist or ban lists know it;
             /// empty when none does.
             pub name: Str,
-        }
-        /// Since 1.20. Non-blocking per-tick snapshot of an online player (`snapshot`,
-        /// `snapshots`), readable from any thread without waiting for its world.
-        pub struct PlayerSnapshot {
-            /// Size of this record in bytes.
-            pub size: u32,
-            /// Bits of [`snapshot_flag`].
-            pub flags: u32,
-            /// The player.
-            pub player: Uuid,
-            /// Its world (`WorldHandle::NONE` before it enters a world).
-            pub world: WorldHandle,
-            /// Entity network id (`prop::NETWORK_ID`).
-            pub entity_id: i32,
-            /// Game mode (`game_mode`).
-            pub game_mode: u32,
-            /// Operator level (0 for none).
-            pub op_level: u32,
-            /// Ping in milliseconds.
-            pub ping: i32,
-            /// Client view distance in chunks (2..=32).
-            pub client_view_distance: i32,
-            /// Position of the feet.
-            pub pos: Vec3,
-            /// Eye position.
-            pub eye: Vec3,
-            /// Yaw in degrees.
-            pub yaw: f32,
-            /// Pitch in degrees.
-            pub pitch: f32,
-            /// Current health.
-            pub health: f32,
-            /// Maximum health.
-            pub max_health: f32,
-            /// Absorption hearts.
-            pub absorption: f32,
-            /// Food level (0..=20).
-            pub food: i32,
-            /// Food saturation.
-            pub saturation: f32,
-            /// Food exhaustion.
-            pub exhaustion: f32,
-            /// Experience level.
-            pub xp_level: i32,
-            /// Experience progress to the next level (0..=1).
-            pub xp_progress: f32,
-            /// Total experience points.
-            pub xp_total: i32,
-            /// Walking speed (`prop::PLAYER_WALK_SPEED`).
-            pub walk_speed: f32,
-            /// Flying speed (`prop::PLAYER_FLY_SPEED`).
-            pub fly_speed: f32,
-            /// Selected hotbar slot (0..=8).
-            pub held_slot: i32,
+            /// Since 1.21. When the server last saw it, in milliseconds since the Unix epoch:
+            /// now for an online player, else its last login as the user cache keeps it (for a
+            /// month, Vanilla's `expiresOn`); 0 when unknown. `play_times` reads the exact
+            /// times from its saved data. Present when `size` covers it.
+            pub last_seen: i64,
         }
     }
 }
 
-output_by_pointer!(
-    PlayerInfo,
-    PlayerState,
-    PlayTimes,
-    PlayerPosition,
-    PlayerSnapshot
-);
+output_by_pointer!(PlayerInfo, PlayerState, PlayTimes, PlayerPosition);
 
 interface! {
     /// Online players.
-    pub interface Players = "hybrid.players" (1, 20), export hybrid_players {
+    pub interface Players = "hybrid.players" (1, 22), export hybrid_players {
         /// The online players.
         fn online(plugin: PluginId) -> Each<Uuid> [global];
         /// The UUID of an online player by name (case-insensitive); [`status::NOT_FOUND`] for
@@ -640,7 +599,9 @@ interface! {
         /// Since 1.14. Writes the online player's data file from its live state now (Paper's
         /// `Player.saveData`, `PlayerDataStorage.save`): position, rotation, game mode and
         /// what [`load_data`](Self::load_data) reads; statistics and advancements are not part
-        /// of it. Returns after the data file has been written.
+        /// of it. Returns after the data file has been written; while the player's world shares
+        /// unsaved changes with another world the state goes into the next joint save, which this
+        /// call requests.
         /// [`status::NOT_FOUND`] for a player not in this world.
         fn save_live(ctx: Ctx, player: Uuid) [write(player)];
 
@@ -672,12 +633,37 @@ interface! {
         /// Since 1.19. Online players whose `VISIBLE_BY_DEFAULT` is off, before any
         /// viewer-specific overrides. Collected in one call without world access.
         fn hidden_by_default(plugin: PluginId) -> Each<Uuid> [global];
-        /// Since 1.20. Non-blocking per-tick snapshot of an online player, readable from any
-        /// thread without waiting for its world. `status::NOT_FOUND` when offline.
-        fn snapshot(plugin: PluginId, player: Uuid) -> PlayerSnapshot [global];
-        /// Since 1.20. [`Players::snapshot`] of every online player in one call, without
-        /// waiting for their worlds.
-        fn snapshots(plugin: PluginId) -> Each<PlayerSnapshot> [global];
+        /// Since 1.20. The online player's current item use hand (one of `hand`, -1 if
+        /// idle). Available in packet callbacks without borrowing the player's world.
+        fn item_use_hand(plugin: PluginId, player: Uuid) -> i32 [global];
+        /// Since 1.21. A player by name as the server knows it, without a request to the
+        /// services (Bukkit's `getOfflinePlayerIfCached`): an online player first, else the
+        /// user cache, operator, whitelist and ban lists (an exact spelling wins); one element,
+        /// also for a player without saved data. [`status::NOT_FOUND`] when none knows it.
+        fn find_known(plugin: PluginId, name: Str) -> Each<KnownPlayer> [global];
+        /// Since 1.21. Completes a profile by name, UUID or both (an empty name or the zero
+        /// UUID for none; Paper's `PlayerProfile.complete`): online players and the user cache
+        /// first; in online mode the account service resolves an unknown name and the session
+        /// server an unknown UUID and, with [`profile_flag::TEXTURES`], the skin. Found names
+        /// enter the user cache. In offline mode a name gets its offline UUID and nothing is
+        /// requested. Answers are cached (six hours, ten minutes for unknown accounts) and
+        /// requests rate-limited for the whole server. The profile is the session server's
+        /// JSON object: `{"id", "name", "properties"}` with the hyphenated UUID and
+        /// `properties` as `profile_properties` gives them, the format `set_profile` takes.
+        /// Waits for the services: call it from a background task or the plugin's own threads;
+        /// [`status::WRONG_OWNER`] from another callback unless [`profile_flag::CACHED`].
+        /// [`status::NOT_FOUND`] for an unknown account (or, cached only, one the server does
+        /// not know), [`status::LIMIT`] when rate-limited, [`status::ERROR`] when the services
+        /// do not answer, [`status::INVALID_ARGUMENT`] without name and UUID, for an invalid
+        /// player name or unknown flags.
+        fn lookup_profile(plugin: PluginId, name: Str, id: Uuid, flags: u32) -> Str [global];
+        /// Since 1.22. Registers a click callback (Paper's `ClickEvent.callback`) and writes
+        /// its id: a text whose click event is `{"action":"custom","id":"hybrid:callback/<id>"}`
+        /// (the id in decimal) runs `run` when a player clicks it, on the player's owner with a
+        /// read-only view of its world, like a `PLAYER_CUSTOM_CLICK` handler; such clicks fire
+        /// no `PLAYER_CUSTOM_CLICK`. Ids are not guessable. At most 100000 callbacks per plugin
+        /// at once ([`status::ERROR`] beyond).
+        fn click_callback(plugin: PluginId, spec: In<ClickCallbackSpec>) -> u64 [host];
     }
 }
 

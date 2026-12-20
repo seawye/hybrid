@@ -6,6 +6,7 @@
 //! pays nothing.
 
 use hybrid_base::random::RandomSource;
+use hybrid_data::names;
 use hybrid_world::entity::EntityId;
 
 use crate::state::Entities;
@@ -133,17 +134,17 @@ pub use crate::state::plugin_state::default_gravity;
 /// `getAirDrag` of a type that is no living entity.
 pub fn default_air_drag(kind: hybrid_data::entity::EntityTypeId) -> f32 {
     match kind.name() {
-        "minecraft:llama_spit"
-        | "minecraft:snowball"
-        | "minecraft:ice_ball"
-        | "minecraft:egg"
-        | "minecraft:ender_pearl"
-        | "minecraft:experience_bottle"
-        | "minecraft:splash_potion"
-        | "minecraft:lingering_potion"
-        | "minecraft:arrow"
-        | "minecraft:spectral_arrow"
-        | "minecraft:trident" => 0.99,
+        names::entity_type::LLAMA_SPIT
+        | names::entity_type::SNOWBALL
+        | names::entity_type::ICE_BALL
+        | names::entity_type::EGG
+        | names::entity_type::ENDER_PEARL
+        | names::entity_type::EXPERIENCE_BOTTLE
+        | names::entity_type::SPLASH_POTION
+        | names::entity_type::LINGERING_POTION
+        | names::entity_type::ARROW
+        | names::entity_type::SPECTRAL_ARROW
+        | names::entity_type::TRIDENT => 0.99,
         name if name.ends_with("minecart") => 0.95,
         name if name.ends_with("boat") || name.ends_with("raft") => 1.0,
         _ => 0.98,

@@ -9,6 +9,7 @@ use crate::hooks::EventKind;
 use hybrid_base::Vec3;
 use hybrid_base::random::{LegacyRandom, RandomSource};
 use hybrid_config::GameMode;
+use hybrid_data::names;
 use hybrid_protocol::packets::play::clientbound::{EntityEvent, SoundSource};
 use hybrid_protocol::packets::play::serverbound::Hand;
 use hybrid_world::entity::EntityId;
@@ -58,13 +59,14 @@ fn random<R>(
 /// other item, whose use is `Item.use` with the stack's components.
 fn class_use_duration(data: Option<&GameData>, stack: &ItemStack) -> i32 {
     let name = item::item_id(stack).name();
-    if name == "minecraft:bow" || name == crate::crossbow::CROSSBOW || name == "minecraft:trident" {
+    if name == names::item::BOW || name == crate::crossbow::CROSSBOW || name == names::item::TRIDENT
+    {
         return 72000;
     }
-    if name == "minecraft:brush" || hybrid_item::bundle::has_contents(stack) {
+    if name == names::item::BRUSH || hybrid_item::bundle::has_contents(stack) {
         return 200;
     }
-    if name == "minecraft:spyglass" {
+    if name == names::item::SPYGLASS {
         return 1200;
     }
     if super::items::instrument(data, stack).is_some() {
@@ -135,7 +137,7 @@ pub fn start(
     }
     if crate::crossbow::is_crossbow(&stack) {
         if crate::crossbow::is_charged(&stack) {
-            crossbow_shoot(ents, env, network_ids, player, hand);
+            crossbow_shoot(ents, env, network_ids, player, hand, stack);
             return;
         }
         if crossbow_projectile(env.data, ents, player).is_none() {
@@ -167,7 +169,7 @@ pub fn start(
     if crate::trident::is_trident(&stack) && !crate::trident::can_start(ents, env, player, &stack) {
         return;
     }
-    if item::item_id(&stack).name() == "minecraft:bow"
+    if item::item_id(&stack).name() == names::item::BOW
         && find_arrow(env.data, ents, player).is_none()
     {
         let creative = ents
@@ -202,14 +204,14 @@ pub fn start_using(
         return;
     }
     if let Some(p) = ents.player_mut(player) {
-        p.survival.using_item = Some(UsingItem {
+        p.set_using_item(Some(UsingItem {
             hand,
             item: stack.item,
             ticks: 0,
             duration,
             crossbow: crate::crossbow::UseFlags::default(),
             emptied: false,
-        });
+        }));
         p.survival.stabbed.clear();
     }
     mark(ents, player);
@@ -287,7 +289,9 @@ pub fn complete(
 fn stop_quietly(ents: &mut Entities, player: EntityId) -> bool {
     let was = ents.player_mut(player).and_then(|p| {
         p.survival.stabbed = Vec::new();
-        p.survival.using_item.take()
+        let item = p.survival.using_item?;
+        p.set_using_item(None);
+        Some(item)
     });
     if was.is_some() {
         mark(ents, player);
@@ -402,7 +406,7 @@ pub fn tick(ents: &mut Entities, env: &mut Env<'_>, player: EntityId) {
 }
 
 fn is_brush(stack: &ItemStack) -> bool {
-    item::item_id(stack).name() == "minecraft:brush"
+    item::item_id(stack).name() == names::item::BRUSH
 }
 
 /// `BrushItem.onUseTick` of every player brushing (after [`tick`], with the entities back
@@ -532,7 +536,8 @@ fn brush_hit(
     );
     let (pos, at) = crate::mob::physics::clip(level, eye, to)?;
     // An entity on the way is hit first (`getEntityHitResult` with `isPickable`).
-    let area = hybrid_base::Aabb::new(eye.x, eye.y, eye.z, at.x, at.y, at.z).inflate(1.0, 1.0, 1.0);
+    let area =
+        hybrid_base::Aabb::new(eye.x, eye.y, eye.z, at.x, at.y, at.z).inflate(1.0, 1.0, 1.0);
     let mut entity_first = false;
     let store = &level.entities.store;
     store.for_each_in(&area, false, |other| {
@@ -790,7 +795,7 @@ fn consume(
             env.out,
             None,
             pos,
-            "minecraft:entity.player.burp",
+            names::sound_event::ENTITY_PLAYER_BURP,
             SoundSource::Players,
             0.5,
             burp,
@@ -882,7 +887,7 @@ fn finish(ents: &mut Entities, env: &mut Env<'_>, player: EntityId, u: UsingItem
     let stack = held(ents, player, u.hand);
     let Some(c) = item_consumable(env.data, &stack) else {
         // The stack stays; the spyglass stops zooming.
-        if item::item_id(&stack).name() == "minecraft:spyglass" {
+        if item::item_id(&stack).name() == names::item::SPYGLASS {
             let pos = ents.store.get(player).map_or(Vec3::ZERO, |e| e.pos());
             spyglass_stop(env, player, pos);
         }
@@ -928,7 +933,7 @@ fn spyglass_stop(env: &mut Env<'_>, player: EntityId, pos: Vec3) {
         env.out,
         Some(player),
         pos,
-        "minecraft:item.spyglass.stop_using",
+        names::sound_event::ITEM_SPYGLASS_STOP_USING,
         SoundSource::Players,
         1.0,
         1.0,
@@ -945,7 +950,7 @@ fn find_arrow(data: Option<&GameData>, ents: &Entities, player: EntityId) -> Opt
             && crate::tags::item_known(data, s.item, hybrid_data::tags::item::ARROWS).unwrap_or(
                 matches!(
                     item::item_id(s).name(),
-                    "minecraft:arrow" | "minecraft:tipped_arrow" | "minecraft:spectral_arrow"
+                    names::item::ARROW | names::item::TIPPED_ARROW | names::item::SPECTRAL_ARROW
                 ),
             )
     };
@@ -979,7 +984,7 @@ fn crossbow_projectile(data: Option<&GameData>, ents: &Entities, player: EntityI
     if let Some(i) = (0..36).find(|&i| crate::crossbow::is_arrow(data, p.inventory.get(i))) {
         return Some(Ammo::Slot(i));
     }
-    let arrow = hybrid_data::registry::ITEM.id("minecraft:arrow")?;
+    let arrow = hybrid_data::registry::ITEM.id(names::item::ARROW)?;
     (p.game_mode == GameMode::Creative).then(|| Ammo::Free(ItemStack::new(arrow, 1)))
 }
 
@@ -1088,9 +1093,10 @@ fn crossbow_shoot(
     network_ids: &hybrid_world::entity::NetworkIds,
     player: EntityId,
     hand: Hand,
+    loaded: ItemStack,
 ) {
     let i = hand_index(ents, player, hand);
-    let mut weapon = held(ents, player, hand);
+    let mut weapon = loaded.clone();
     let projectiles = crate::crossbow::charged(&weapon);
     crate::crossbow::set_charged(&mut weapon, &[]);
     if let Some(p) = ents.player_mut(player) {
@@ -1107,7 +1113,7 @@ fn crossbow_shoot(
     let shooter = crate::crossbow::Shooter {
         id: player,
         pos,
-        eye_y: pos.y + f64::from(1.62_f32 * (e.dims().height / 1.8)),
+        eye_y: pos.y + crate::player::player_eye_height(ents, player),
         x_rot: rot.x_rot,
         y_rot: rot.y_rot,
         player: true,
@@ -1124,7 +1130,8 @@ fn crossbow_shoot(
     let owner = crate::gameplay_events::ItemOwner::of(ents, env.hooks, env.hook_world, player);
     let random = &mut *env.random;
     let mut broke = false;
-    crate::crossbow::shoot(
+    let mut expected = weapon.clone();
+    let fired = crate::crossbow::shoot(
         env.seeds,
         env.data,
         ents,
@@ -1139,7 +1146,16 @@ fn crossbow_shoot(
         1.0,
         None,
         |ents, amount| {
+            if ents
+                .player(player)
+                .is_none_or(|p| p.inventory.get(i) != &expected)
+            {
+                return true;
+            }
             let b = !creative && hurt_held(env.data, ents, random, owner, player, i, amount);
+            if let Some(p) = ents.player(player) {
+                expected = p.inventory.get(i).clone();
+            }
             broke |= b;
             b
         },
@@ -1151,13 +1167,17 @@ fn crossbow_shoot(
     }
     if let Some(p) = ents.player_mut(player) {
         p.survival.random = own;
-    }
-    // `performShooting`: `SHOT_CROSSBOW` and the use statistic with the (maybe broken) weapon.
-    if let Some(p) = ents.player_mut(player) {
-        let weapon = p.inventory.get(i).clone();
+        if !fired {
+            // Multishot pays once for the whole volley. Never restore over a plugin edit.
+            if p.inventory.get(i) == &weapon {
+                p.inventory.set(i, loaded);
+            }
+            p.inventory.broadcast_full_state(p.connection.sink.as_ref());
+            return;
+        }
         p.advancements.trigger_item(
             crate::state::advancements::trigger::TriggerKind::SHOT_CROSSBOW,
-            &weapon,
+            &expected,
         );
         p.stats.award(
             crate::stats::Stat::of(crate::stats::StatType::Used, weapon.item),
@@ -1226,7 +1246,7 @@ pub fn release(
         player,
         |a| a.item(&stack).value(i64::from(u.ticks)),
     );
-    if stack.item == u.item && item::item_id(&stack).name() == "minecraft:spyglass" {
+    if stack.item == u.item && item::item_id(&stack).name() == names::item::SPYGLASS {
         let pos = ents.store.get(player).map_or(Vec3::ZERO, |e| e.pos());
         // `releaseUsing` (the sound), then `stopUsingItem`.
         spyglass_stop(env, player, pos);
@@ -1297,7 +1317,7 @@ fn shoot_bow(
     stack: &ItemStack,
 ) {
     let stack = stack.clone();
-    if stack.item != u.item || item::item_id(&stack).name() != "minecraft:bow" {
+    if stack.item != u.item || item::item_id(&stack).name() != names::item::BOW {
         return;
     }
     let power = bow_power(u.ticks);
@@ -1317,7 +1337,7 @@ fn shoot_bow(
         .unwrap_or_else(|| {
             ItemStack::new(
                 hybrid_data::registry::ITEM
-                    .id("minecraft:arrow")
+                    .id(names::item::ARROW)
                     .unwrap_or(0),
                 1,
             )
@@ -1403,7 +1423,7 @@ fn shoot_bow(
         env.out,
         None,
         pos,
-        "minecraft:entity.arrow.shoot",
+        names::sound_event::ENTITY_ARROW_SHOOT,
         SoundSource::Players,
         1.0,
         pitch,

@@ -1,6 +1,7 @@
 //! Dialogs for plugins (`hybrid.players` 1.2 `show_dialog` / `clear_dialog`), as
 //! `/dialog show` and `/dialog clear` send them.
 
+use hybrid_data::names;
 use hybrid_plugin_host::api::{Error, Result};
 use hybrid_protocol::packets::play::clientbound::{ClearDialog, DialogRef, ShowDialog};
 use hybrid_protocol::types::Nbt;
@@ -20,7 +21,7 @@ pub(super) fn show(w: &mut PluginWorld<'_>, player: u128, dialog: &str) -> Resul
             w.1.parts()
                 .world
                 .registries
-                .get("minecraft:dialog")
+                .get(names::command_argument_type::DIALOG)
                 .and_then(|entries| entries.iter().position(|e| *e == *id))
                 .and_then(|i| i32::try_from(i).ok())
                 .ok_or_else(|| Error::not_found("no such dialog"))?;

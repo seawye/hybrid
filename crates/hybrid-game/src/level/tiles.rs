@@ -1,4 +1,5 @@
-//! Tile region mode (rule `performance.region-threading`): one world on several cores.
+//! Parallel chunk ticks (rule `performance.parallel-chunk-ticks`): one world's chunk-tick phase
+//! on several cores.
 //!
 //! The world is cut into fixed square tiles of `size × size` chunks. A tiled phase runs in two
 //! steps:
@@ -12,7 +13,7 @@
 //!
 //! No worker ever writes shared state, so there are no locks and no data races, and the result
 //! depends only on the world state: not on the number of threads or on timing. What differs
-//! from Vanilla is listed in `docs/architecture/region-threading.md`.
+//! from Vanilla is listed in `docs/architecture/parallel-chunk-ticks.md`.
 //!
 //! **Owners.** A tile is worked out by its owner ([`OwnerId`]), never by "a thread": today the
 //! owner is always this process and the job runs on the compute pool. What goes to the owner
@@ -59,7 +60,7 @@ pub type Fork<'a> = dyn Fn(usize, &(dyn Fn(usize) + Sync)) + Sync + 'a;
 /// the fork and stays in Vanilla's exact serial order.
 pub const MIN_CHUNKS: usize = 512;
 
-/// The tile region mode of one tick.
+/// The parallel chunk ticks of one tick.
 #[derive(Clone, Copy)]
 pub struct TileRun<'a> {
     /// Tile edge in chunks.
@@ -502,7 +503,7 @@ pub enum Pick {
 }
 
 impl Level {
-    /// [`Level::tick_chunks`] in tile region mode: the tiles pick their random tick positions
+    /// [`Level::tick_chunks`] with parallel chunk ticks: the tiles pick their random tick positions
     /// in parallel, each with its own random stream, and keep the positions whose block or
     /// fluid ticks randomly (most do not); the picks then run serially in tile order. Falls
     /// back to [`Level::tick_chunks`]' order when [`TileRun`] does not apply.

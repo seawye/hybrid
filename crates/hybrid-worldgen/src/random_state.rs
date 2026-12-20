@@ -1,12 +1,13 @@
 //! `RandomState`: everything a world's generator derives from the seed (noise instances and
 //! positional random factories), shared read-only by all generation tasks.
 
+use hybrid_data::names;
 use std::sync::Arc;
 
-use hybrid_base::random::{LegacyRandom, PositionalRandomFactory, RandomSource};
-use hybrid_datapack::LoadedPacks;
 use rustc_hash::FxHashMap;
 use serde_json::Value;
+use hybrid_base::random::{LegacyRandom, PositionalRandomFactory, RandomSource};
+use hybrid_datapack::LoadedPacks;
 
 use crate::Error;
 use crate::density::{CompileContext, DensityRegistries};
@@ -14,11 +15,11 @@ use crate::noise::{Noise, NormalNoise};
 use crate::random::{AnyPositional, AnyRandom};
 
 /// `Noises.TEMPERATURE_NETHER`: created from a legacy random for the old nether biome layout.
-const TEMPERATURE_NETHER: &str = "minecraft:nether/temperature";
+const TEMPERATURE_NETHER: &str = names::worldgen::noise::NETHER_TEMPERATURE;
 /// `Noises.VEGETATION_NETHER`.
-const VEGETATION_NETHER: &str = "minecraft:nether/vegetation";
+const VEGETATION_NETHER: &str = names::worldgen::noise::NETHER_VEGETATION;
 /// `BlendedNoise.NOISE_SEED`.
-const BLENDED_NOISE_SEED: &str = "minecraft:terrain";
+const BLENDED_NOISE_SEED: &str = names::chunk_status::TERRAIN;
 
 /// Seed-derived state of one world's generator (`RandomState`).
 ///
@@ -51,7 +52,7 @@ impl RandomState {
     pub fn new(packs: &LoadedPacks, seed: i64, legacy_random_source: bool) -> Result<Self, Error> {
         let random = AnyRandom::new(legacy_random_source, seed).fork_positional();
         let mut parameters = FxHashMap::default();
-        if let Some(registry) = packs.registry("minecraft:worldgen/noise") {
+        if let Some(registry) = packs.registry(names::registry::WORLDGEN_NOISE) {
             for entry in registry.entries() {
                 let json: Value = serde_json::from_str(entry.json.get())
                     .map_err(|e| Error::new(format!("noise {}: {e}", entry.id)))?;

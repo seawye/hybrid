@@ -279,7 +279,7 @@ fn chmod(srv: &Path, rel: &str, mode: u32) -> Result<Vec<PathBuf>> {
     Ok(Vec::new())
 }
 
-fn player_file(srv: &Path) -> Result<String> {
+pub(crate) fn player_file(srv: &Path) -> Result<String> {
     let dir = srv.join("world/players/data");
     std::fs::read_dir(&dir)
         .map_err(|e| format!("{}: {e}", dir.display()))?

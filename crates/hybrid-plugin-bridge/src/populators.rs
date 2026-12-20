@@ -7,9 +7,10 @@
 use std::sync::Arc;
 
 use hybrid_abi::slots::gen_stage;
-use hybrid_base::ChunkPos;
+use hybrid_base::{BlockPos, ChunkPos};
 use hybrid_chunk::slots::{
-    ChunkGenerator, ChunkGeneratorProvider, ChunkStatus, Neighbours, ProtoChunk, WorldInfo,
+    BuiltInChanges, ChunkGenerator, ChunkGeneratorProvider, ChunkStatus, Neighbours, ProtoChunk,
+    WorldInfo,
 };
 use hybrid_data::block::BlockState;
 use hybrid_plugin_host::PluginPopulator;
@@ -39,8 +40,16 @@ struct PopulatingProvider {
 
 impl ChunkGeneratorProvider for PopulatingProvider {
     fn create(&self, world: &WorldInfo) -> Result<Arc<dyn ChunkGenerator>, String> {
+        self.create_with(world, &BuiltInChanges::default())
+    }
+
+    fn create_with(
+        &self,
+        world: &WorldInfo,
+        changes: &BuiltInChanges,
+    ) -> Result<Arc<dyn ChunkGenerator>, String> {
         Ok(Arc::new(Populating {
-            inner: self.inner.create(world)?,
+            inner: self.inner.create_with(world, changes)?,
             populators: Arc::clone(&self.populators),
             world: world.clone(),
         }))
@@ -98,6 +107,10 @@ impl ChunkGenerator for Populating {
 
     fn spawns_original_mobs(&self) -> bool {
         self.inner.spawns_original_mobs()
+    }
+
+    fn spawn_origin(&self) -> Option<BlockPos> {
+        self.inner.spawn_origin()
     }
 
     /// The inner generator's: populators are filled in for every world (Vanilla's too), whose

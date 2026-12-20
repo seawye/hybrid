@@ -1,0 +1,103 @@
+{
+  "description": "A sneaking client player boards a minecart with an interact packet without the secondary action: the packet lets go of the shift key, so the player stays on the cart (fuzz seed 29210).",
+  "tier": "fast",
+  "time": 1000,
+  "difficulty": "easy",
+  "region": [
+    [
+      0,
+      -62,
+      0
+    ],
+    [
+      15,
+      -36,
+      15
+    ]
+  ],
+  "ticks": 101,
+  "setup": [],
+  "entities": [
+    {
+      "name": "p",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        12.5,
+        -57.0,
+        11.5
+      ],
+      "rot": [
+        225.0,
+        0.0
+      ],
+      "inventory": [
+        [
+          0,
+          "minecraft:wheat",
+          8
+        ],
+        [
+          1,
+          "minecraft:lava_bucket",
+          1
+        ],
+        [
+          2,
+          "minecraft:oak_log",
+          8
+        ],
+        [
+          3,
+          "minecraft:bucket",
+          1
+        ],
+        [
+          27,
+          "minecraft:iron_chestplate",
+          1
+        ],
+        [
+          32,
+          "minecraft:rail",
+          8
+        ],
+        [
+          9,
+          "minecraft:shears",
+          1
+        ]
+      ],
+      "food": 17
+    },
+    {
+      "name": "cart",
+      "type": "minecraft:minecart",
+      "pos": [
+        14.0,
+        -60.0,
+        11.5
+      ],
+      "seed": 1
+    }
+  ],
+  "actions": [
+    {
+      "tick": 100,
+      "op": "packet",
+      "entity": "p",
+      "packet": "player_input",
+      "data": "20",
+      "what": "PlayerInput(Input { forward: false, backward: false, left: false, right: false, jump: false, shift: true, sprint: false })"
+    },
+    {
+      "tick": 101,
+      "op": "packet",
+      "entity": "p",
+      "packet": "interact",
+      "data": "0000f9ff7fff4cc900",
+      "what": "Interact { entity_id: 0, hand: MainHand, location: LpVec3(Vec3 { x: 0.0, y: 0.3, z: 0.0 }), using_secondary_action: false }",
+      "target": "cart"
+    }
+  ]
+}

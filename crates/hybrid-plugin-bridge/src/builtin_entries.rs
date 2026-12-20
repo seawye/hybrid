@@ -3,8 +3,10 @@
 //! interest types, items, data component types): what the game defines in its code instead of
 //! in data packs.
 
+use serde_json::{Value, json};
 use hybrid_data::block::{BlockId, BlockState, INSTRUMENTS, STATE_COUNT};
 use hybrid_data::item::ItemId;
+use hybrid_data::names;
 use hybrid_data::registry::{DATA_COMPONENT_TYPE, GAME_EVENT};
 use hybrid_game::effect::{Category, MobEffect, Operation, attribute::Attribute};
 use hybrid_game::level;
@@ -12,19 +14,18 @@ use hybrid_game::poi::PoiType;
 use hybrid_game::recipe::crafting_remainder;
 use hybrid_game::survival::{Rule, RuleType};
 use hybrid_protocol::components_nbt::is_transient;
-use serde_json::{Value, json};
 
 /// The entry's facts as JSON, `None` for other registries or unknown entries.
 pub(super) fn entry(registry: &str, entry: &str) -> Option<String> {
     let value = match registry {
-        "minecraft:game_rule" => game_rule(entry)?,
-        "minecraft:mob_effect" => mob_effect(entry)?,
-        "minecraft:game_event" => event(entry)?,
-        "minecraft:attribute" => attribute(entry)?,
-        "minecraft:point_of_interest_type" => poi_type(entry)?,
-        "minecraft:item" => item(entry)?,
-        "minecraft:data_component_type" => component(entry)?,
-        "minecraft:block" => block(entry)?,
+        names::registry::GAME_RULE => game_rule(entry)?,
+        names::registry::MOB_EFFECT => mob_effect(entry)?,
+        names::registry::GAME_EVENT => event(entry)?,
+        names::registry::ATTRIBUTE => attribute(entry)?,
+        names::registry::POINT_OF_INTEREST_TYPE => poi_type(entry)?,
+        names::registry::ITEM => item(entry)?,
+        names::registry::DATA_COMPONENT_TYPE => component(entry)?,
+        names::registry::BLOCK => block(entry)?,
         _ => return None,
     };
     Some(value.to_string())

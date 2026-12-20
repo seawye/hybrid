@@ -8,15 +8,18 @@ blurring the structure. The pages next to it go into detail:
 - [Server, configuration and tick loop](server-and-config.md)
 - [Embedding the server](embedding.md)
 - [World access: reads, writes and chunk loads](world-access.md)
-- [Tile region mode](region-threading.md): parallel work inside one world's tick
+- [Parallel chunk ticks](parallel-chunk-ticks.md): parallel work inside one world's tick
+- [Journal cut](journal-cut.md): what a commit writes of entities and block entities
 - [Worlds: formats, layouts, saving and backups](../worlds.md)
 - [Plugin development](../plugins.md) and [plugin concepts](../plugins-concepts.md)
 
 Hybrid is one Cargo workspace. Crates live in `crates/`, developer tools in `tools/` and
-`xtask/`, example plugins in `examples/`, and first-party plugins that ship as packages of their
-own (not part of the server, loaded only when placed in `plugins/`) in `plugins/`, such as the
-[voice chat](../voice.md) (`plugins/hybrid-voice`), the [tab-list numbers](../tablist.md)
-(`plugins/hybrid-tablist`) and [distant terrain](../distant.md) (`plugins/hybrid-distant`).
+`xtask/`, example plugins in `examples/`.
+`plugins.lock` pins the repositories and commits of [voice chat](../voice.md),
+[tab-list numbers](../tablist.md), [chunk trimming](../worlds.md#trimming-barely-visited-chunks)
+and [distant terrain](../distant.md).
+Host tests and packaging resolve those sources through `scripts/plugin-source.py`.
+All four plugins ship separately and load only when installed in `plugins/`.
 
 ## Principles
 
@@ -122,7 +125,7 @@ change.
 | `hybrid-base` | `hybrid-platform` | Java-exact maths and random generators (`mth_next_int`), positions (`BlockPos`, `ChunkPos`, `SectionPos` with their packed longs; the protocol uses the same types), bounding boxes, slot maps, bit sets, the per-tick arena, ordered work (`order`). No Minecraft data. |
 | `hybrid-macros` | — | `#[derive(Packet)]`, the rule catalogue and behaviour tables. |
 | `hybrid-datagen` | — | Build-time generator: extracts Mojang's data from the server jar pinned in `data/vanilla/version.toml` into a per-machine cache and writes the tables of `hybrid-data`. |
-| `hybrid-data` | `hybrid-base` | Generated tables: block states and their facts, shapes, registries, protocol ids, entity and item facts. Block state properties are read and set through generated typed handles (`block::property::FACING: Property<Direction>`, `BlockState::get/set/with`) resolved through per-block slot tables; access by property name (`*_by_name`) is only for names that come from data (NBT, commands, data packs). Owns the identifier rule (`ident`: `qualify`, `qualify_entry`, `HolderSetRef`, like `Identifier.parse`); no other crate adds `minecraft:` by hand (`cargo xtask lints`). |
+| `hybrid-data` | `hybrid-base` | Generated tables: block states and their facts, shapes, registries, protocol ids, entity and item facts. Block state properties are read and set through generated typed handles (`block::property::FACING: Property<Direction>`, `BlockState::get/set/with`) resolved through per-block slot tables; access by property name (`*_by_name`) is only for names that come from data (NBT, commands, data packs). Owns the identifier rule (`ident`: `qualify`, `qualify_entry`, `HolderSetRef`, like `Identifier.parse`); no other crate adds `minecraft:` by hand (`cargo xtask lints`). Vanilla's names are generated constants: `names::<registry>::<NAME>` for the entries of every static registry, the built-in entries of the data-driven ones and the registry names, and typed tag handles (`tags::<registry>::<TAG>`, one bit lookup for items, blocks and entity types); a misspelt or removed name does not compile, and `cargo xtask lints` rejects `"minecraft:..."` literals outside a short list of names that are no registry entry. |
 | `hybrid-nbt` | — | NBT and SNBT with a budgeted streaming reader and writer. The one place for NBT conventions: UUIDs as int arrays (`uuid`, `Tag::uuid`), Java's boolean reads (`Tag::as_bool`, `Compound::get_bool`) and JSON → NBT (`json`, feature `json`: `convert` is Vanilla's `JsonOps` conversion for pass-through NBT, `to_nbt` for typed codecs). |
 | `hybrid-config` | `hybrid-data`, `hybrid-platform` | `server.properties`, `hybrid.toml`, profiles and the rule catalogue. |
 | `hybrid-protocol` | `hybrid-base`, `hybrid-data`, `hybrid-macros`, `hybrid-nbt`, `hybrid-platform` | The Java protocol without I/O: primitives, framing, packets, text components, compression. |
@@ -136,14 +139,15 @@ change.
 | `hybrid-storage` | `hybrid-base`, `hybrid-chunk`, `hybrid-data`, `hybrid-datafix`, `hybrid-nbt`, `hybrid-platform` | Persistence: the own world format and Anvil, entities, POI, player data, `level.dat`, folder layouts, conversion, backups; the built-in chunk storage on the disk I/O threads. |
 | `hybrid-command` | `hybrid-data`, `hybrid-nbt`, `hybrid-protocol` | Brigadier-compatible command tree, argument parsers and suggestions. No command logic. |
 | `hybrid-abi` | — | The plugin and embedding C ABIs v1: `#[repr(C)]` records, function tables, event kinds. Append-only. |
-| `hybrid-plugin` | `hybrid-abi` | The Rust SDK plugins are written with. |
+| `hybrid-keys` | — | Vanilla's registry entry and tag names as typed constants (`Name<registry::Block>`) for plugins, native and WebAssembly alike; no dependencies, `no_std`. Built from `names.txt`, which `cargo xtask keys` writes from the pinned data (removed names stay deprecated until the next ABI major). |
+| `hybrid-plugin` | `hybrid-abi`, `hybrid-keys` | The Rust SDK plugins are written with. |
 | `hybrid-plugin-host` | `hybrid-abi`, `hybrid-nbt`, `hybrid-platform` | Loads plugins, runs their callbacks on the right owner, isolates crashes and hangs. Knows the ABI, not the game: the server fills its world access. |
 | `hybrid-item` | `hybrid-base`, `hybrid-data`, `hybrid-nbt`, `hybrid-protocol` | Items as values: `ItemStack` and its data components, item NBT and names, consumables, status effect and potion data, attribute modifiers, damage types and the typed tags of the data packs (`GameTags`). Reads no level: rules that need the loaded data packs take a `TagSource` (implemented by the game data) as a generic argument. |
 | `hybrid-gamedata` | `hybrid-base`, `hybrid-block`, `hybrid-command`, `hybrid-config`, `hybrid-data`, `hybrid-datapack`, `hybrid-item`, `hybrid-nbt`, `hybrid-platform`, `hybrid-protocol`, `hybrid-world`, `hybrid-worldgen` | The game data of a server (`GameData`) and its evaluation: typed tag lookups, loot tables, predicates, recipes and the recipe book, enchantment definitions and effects, advancement predicates, trades, environment attributes, statistics, particle options, explosion settings and the other dynamic registries (spawner data, variants, jukebox songs, instruments, banner patterns, int providers). Reads no level: evaluation reaches the world through small traits (`LootWorld`, the predicates' `World`, `AdvancementProgress`, `TagSource`) that the game implements; level-reading methods of its types live in the game as extension traits (`RollLoot`, `BlockTestExt`, `StateProviderExt`, `StatEventsExt`). Feature `test-support`: the Vanilla game data for tests. |
-| `hybrid-game` | `hybrid-base`, `hybrid-block`, `hybrid-chunk`, `hybrid-config`, `hybrid-data`, `hybrid-datapack`, `hybrid-gamedata`, `hybrid-item`, `hybrid-nbt`, `hybrid-platform`, `hybrid-protocol`, `hybrid-world`, `hybrid-worldgen` | Gameplay: the level (`Level`), block behaviours, entities and mob AI, physics, items, inventories, players, the commands' syntax. Game events reach plugins through the `GameHooks` trait, keyed by the game's own event kinds and codes (`hooks::EventKind`, `hooks::codes`); the plugin bridge maps them to the ABI's numbers (`hybrid_plugin_bridge::game_codes`, guarded by a test that they stay equal). Starts no threads and opens no connections. |
+| `hybrid-game` | `hybrid-base`, `hybrid-block`, `hybrid-chunk`, `hybrid-config`, `hybrid-data`, `hybrid-datapack`, `hybrid-gamedata`, `hybrid-item`, `hybrid-macros`, `hybrid-nbt`, `hybrid-platform`, `hybrid-protocol`, `hybrid-world`, `hybrid-worldgen` | Gameplay: the level (`Level`), block behaviours, entities and mob AI, physics, items, inventories, players, the commands' syntax. Game events reach plugins through the `GameHooks` trait, keyed by the game's own event kinds and codes (`hooks::EventKind`, `hooks::codes`); the plugin bridge maps them to the ABI's numbers (`hybrid_plugin_bridge::game_codes`, guarded by a test that they stay equal). Starts no threads and opens no connections. |
 | `hybrid-multiversion` | `hybrid-base`, `hybrid-data`, `hybrid-nbt`, `hybrid-protocol` | Translation of older clients' packets to the server's version and back. |
 | `hybrid-net` | `hybrid-data`, `hybrid-datapack`, `hybrid-multiversion`, `hybrid-nbt`, `hybrid-platform`, `hybrid-protocol` | The network pipeline on its own small async runtime: listener, connection states, authentication, compression, encryption, rate limits. The game never touches the runtime. |
-| `hybrid-bedrock` | `hybrid-base`, `hybrid-data`, `hybrid-nbt`, `hybrid-net`, `hybrid-platform`, `hybrid-protocol` | The Bedrock frontend: RakNet, Xbox Live login and Bedrock ↔ Java translation over virtual connections. |
+| `hybrid-bedrock` | `hybrid-base`, `hybrid-data`, `hybrid-item`, `hybrid-nbt`, `hybrid-net`, `hybrid-platform`, `hybrid-protocol` | The Bedrock frontend: RakNet, Xbox Live login and Bedrock ↔ Java translation over virtual connections. |
 | `hybrid-server-state` | `hybrid-base`, `hybrid-config`, `hybrid-data`, `hybrid-datapack`, `hybrid-game`, `hybrid-gamedata`, `hybrid-nbt`, `hybrid-net`, `hybrid-platform`, `hybrid-protocol`, `hybrid-storage`, `hybrid-world`, `hybrid-worldgen` | The parts of the server-wide state without logic dependencies: who is online and may join (`Roster`: player list, operators, bans), the game state all worlds share (`WorldState`: level data, dimensions, game data) and the tick rate (`Ticking`), with `WorldId`. Data and small accessors; the server composes them into its `Global`. |
 | `hybrid-command-exec` | `hybrid-abi`, `hybrid-base`, `hybrid-block`, `hybrid-chunk`, `hybrid-command`, `hybrid-config`, `hybrid-data`, `hybrid-datapack`, `hybrid-game`, `hybrid-gamedata`, `hybrid-item`, `hybrid-nbt`, `hybrid-net`, `hybrid-platform`, `hybrid-plugin-host`, `hybrid-protocol`, `hybrid-server-state`, `hybrid-storage`, `hybrid-world`, `hybrid-worldgen` | Command execution: the Vanilla commands of players, the console, RCON, command blocks and functions run against a `Level` and the state parts they may use (`Parts`: roster, world, systems, ticking). Owns `Systems`: the game systems (scoreboard, functions, tags, advancements, game tests, boss bars, command storage), the data packs and the command tree. Reaches the rest of the server only through the `CommandFrame` trait (plugin events, console texts, `/hybrid`, saving, stopping) and a world on its owner through `WorldPorts`. |
 | `hybrid-plugin-bridge` | `hybrid-abi`, `hybrid-base`, `hybrid-bedrock`, `hybrid-block`, `hybrid-chunk`, `hybrid-command`, `hybrid-command-exec`, `hybrid-config`, `hybrid-data`, `hybrid-datapack`, `hybrid-game`, `hybrid-gamedata`, `hybrid-item`, `hybrid-multiversion`, `hybrid-nbt`, `hybrid-net`, `hybrid-platform`, `hybrid-plugin-host`, `hybrid-protocol`, `hybrid-server-state`, `hybrid-storage`, `hybrid-world`, `hybrid-worldgen` | The plugin bridge: fills the plugin host's world, entity, player and server access from the game, fires game events to plugins (`Hooks`, `WorldHooks`, `game_codes`), plugin commands, tasks, client views, the Java plugin runtime. Owns the `plugin` part of `Global` (`PluginParts`) and reaches the rest of the server only through the `PluginFrame` and `PluginPorts` traits. |
@@ -158,7 +162,7 @@ change.
 
 One thread owns a world at a time: its world thread when the worlds tick in parallel, the server
 thread when they tick one after another. Parallel work inside a world's tick (tick phase helpers,
-the tile region mode, path searches) is fork-join under that owner: the jobs read
+parallel chunk ticks, path searches) is fork-join under that owner: the jobs read
 the world or work on parts the owner lends them, and the owner applies the results. A world is
 never split between owning threads.
 
@@ -174,7 +178,8 @@ never split between owning threads.
 | Game time and clocks | The server's game time and clocks: the global phases (the overworld's tick advances them); a world's copy: the world's owner | `LevelState::game_time` and `clocks()` (`hybrid-server-state`); per world `Level::game_time` | A world sets its copy once per phase (`Level::set_game_time`: packet time, then level time) and code in the world's tick reads the level's (`Level::game_time`, `Entities::game_time`), never the shared atomic another world may be advancing. Clock ticks through `Clocks::total_ticks` / `overworld_ticks`. |
 | Chunks, tickets, scheduled block and fluid ticks | The world's owner | `Level::chunks` (`hybrid_world::chunks::Chunks`) | Through the level. A chunk being generated or lit belongs to its job on the compute pool until it joins the world. |
 | Block entities | The world's owner | `Level::block_entities` | Through the level. |
-| Entities, players included | The world's owner | `Level::entities` (`hybrid_game::entities::Entities` over `hybrid_world::entity`) | Through the level. An entity changing worlds is handed over after the world phase, in world order. |
+| Entities, players included | The world's owner | `Level::entities` (`hybrid_game::entities::Entities` over `hybrid_world::entity`) | Through the level. An entity changing worlds is handed over after the world phase, in world order. `Entities::store` is public: the journal cut's marks are set by the section index and the `Tracked` fields themselves, whatever path writes ([journal cut](journal-cut.md)). |
+| Providers of the standard contracts between plugins (placeholders, economy, groups, protection) | The plugin host | `Services` (`hybrid-plugin-host`, `services.rs`), ordered by priority | A call copies the provider out under a short lock and calls it without one, from any thread; the provider keeps its own data. |
 | Stored files | The storage service | `hybrid-storage` (`IoPool`, `RegionStore`) | Asynchronous requests from any thread; one owner per region file at a time. |
 | Sockets and connection state | The network runtime | `hybrid-net` | Decoded packets are queued for the player's world; the world writes encoded packets to the connection's sink. |
 | Game data: typed tags, loot tables, enchantments, recipes, trades, mob variants | The server; replaced as a whole on a data pack reload | `GameSlot` in `WorldState::game_data` (`hybrid-server-state`), an `Arc<GameData>` (`hybrid_gamedata::GameData`) | Each world's owner copies the current `Arc` into its level before it handles a world message (`Level::game_data`); code outside a level gets `&GameData` as an argument or in its context (`Env`, `PlayContext`). Tags are resolved once at load into typed handles and bit sets (`GameData::tags`). |
@@ -182,6 +187,8 @@ never split between owning threads.
 | Configuration | The server | `Config` (`hybrid-config`) | World rules are an `Arc` swapped between ticks on a reload. |
 | Plugin state | Each plugin | `hybrid-plugin-host` | Callbacks run on the owner of their subject with a context ([plugin concepts](../plugins-concepts.md)). |
 | Entity state plugins set (Paper/Bukkit API) | The world's owner | Side tables of `Level::entities`, types in `hybrid_game::plugin_state` | Through the plugin bridge on the world's owner. Only entities that have any keep an entry. |
+| Journal cut marks: which entity and block entity records changed in items since they were written | The world's owner | `Tracked` fields and `TrackedMap` side tables, `Entities::cut`, the section index's member marks, `BlockEntities::written_seq`, `Level::record_cut` | Set by the storage types themselves on every mutable access; read and cleared only by the level's save paths ([journal cut](journal-cut.md)). |
+| Synched data items set since the last update (Vanilla's dirty items: a value set and reset, `set` with `forceDirty`) | The world's owner | `EntityStore::forced_data`, a sparse map of item bits by entity (`hybrid_world::entity`) | Set by `EntityMut::force_data_item`, which `set_flags` (a shared flag byte change) and `set_fixed_pose` call and game code calls for a forced item (`stopFallFlying`, a display's interpolation start on a data load). Read by `DataSync` (`hybrid_game::player`) while the fan-out encodes `set_entity_data`: such an item is sent whatever its value. Cleared by the world after the fan-out of `send_entity_changes`, every tick, and per entity on despawn. |
 
 `Global` is split into named parts, each with the one owner its doc comment names:
 `roster` (login and the player handling), `world` (the level and world handling), `systems`
@@ -215,16 +222,40 @@ One server tick (`Server::tick_game` in `hybrid-server/src/server.rs`):
    (`server/idle.rs`: it stops, the process becomes a small listener, a login starts it again)
    unless a loaded plugin does not declare `sleep-safe` in its `plugin.toml` or one holds it
    awake for running work (`lifecycle.keep_awake`, read through the plugin host).
-2. **Global pre-phase** (server thread, `&mut Server`): console commands, global tasks, the
-   plugins' global tasks.
-3. **Clocks and joins**: game time advances; logins that finished configuration join their
+2. **Global pre-phase** (server thread, `&mut Server`): global tasks.
+3. **Joint input, then plugin tasks** (`Server::input_and_plugin_tasks`): the joint input
+   phase when the tick has one (below), then the plugins' global tasks, always at this place,
+   before the clocks: as Paper's scheduler runs after the packets that came between ticks and
+   before `tickChildren` advances the time, a task a packet's handler scheduled for the next
+   tick runs in this one, before the worlds tick, and sees the time the packet saw. Held ticks
+   (pause, plugin reload) run the tasks without input; a reload started in step 2 still runs
+   this tick's tasks before it holds, as the held ticks after it do; these ticks have no
+   joint input. The joint input's cross-world work goes to the world phase as its outboxes.
+   Its packet handlers see the clocks before they advance, as Vanilla between ticks; input
+   handled in the world phase sees the advanced clocks (the day time only; both run on the
+   same game time, `TickContext::packet_time`).
+4. **Clocks and joins**: game time advances; logins that finished configuration join their
    world.
-4. **World phase**: every world ticks once, in Vanilla's order (overworld, nether, end) on the
+5. **World phase**: every world ticks once, in Vanilla's order (overworld, nether, end) on the
    server thread, or each on its own thread at the same time
    (`performance.tick.parallel-dimensions`). What a world asks of another world is collected
    and runs after the phase, in world order.
-5. **Global post-phase**: player list and server list data, autosave countdown, backups,
-   scheduled operator tasks.
+   **Joint input** (`server/input.rs`, `server/joint_input.rs`, run in step 3): when plugins
+   listen to the events of player input, the server thread runs every world's network in
+   (stage 1 below) with all worlds lent at once (`LentWorlds`), world by world, before the
+   worlds tick in parallel. Each world's input runs in two parts, chat and commands ahead of the other
+   packets as in Vanilla; after each part the server runs what the world queued for it: joins,
+   chat, commands, plugin messages and leaves of players whose events have listeners
+   (`players/joint.rs`). Their events see every world (`EventWorlds::All`), so a handler reads
+   and changes other worlds and moves the player to another world at once, as on Paper; the
+   request then finishes in the world the player is in. The phase runs only while such
+   listeners exist and, for chat, commands and plugin messages, a request is waiting
+   (`ServerWorld::decide_shared_input`); otherwise the worlds handle their input in their own
+   tick and fire these events with their own world only.
+6. **Global post-phase**: console commands first (Vanilla's `handleConsoleInputs` after the
+   levels ticked: a command's effects show from the next tick on), then player list and server
+   list data, autosave countdown, backups, scheduled operator tasks. RCON and the control socket
+   run as global tasks in step 2, as Vanilla runs them as server tasks between the ticks.
 
 One world tick (`ServerWorld::tick`, the phases in `hybrid-server/src/world/tick_phases.rs`),
 on the world's owner thread:
@@ -235,12 +266,16 @@ on the world's owner thread:
    raids.
 3. **Chunk source**: player tickets, ticket timeouts, plugin chunk work, post-processing of new
    chunks, natural spawning and random ticks (read-only parts on the tick phase helpers; per
-   tile on the compute pool in the tile region mode), custom spawners.
+   tile on the compute pool with parallel chunk ticks), custom spawners.
 4. **Entities**: tracker pairing, block events, the entities in Vanilla's tick order (each
    entity's world changes are applied right after its tick; path searches of the parallel path
    phase run on the compute pool), block entities.
 5. **What clients see**: light and block changes, chunk packets invalidated and re-encoded,
    entity tracking, chunk sending, player ticks, the connection tick, one write per connection.
+   While plugins listen to events, each world then publishes its players' positions and
+   common values (`presence::PlayerValues`, `hybrid_plugin_bridge::player_values`): a
+   callback of another world reads those players as their world ended its last tick, as Paper
+   shows a world that ticked before. Writes to them stay `WRONG_OWNER` there.
 6. **After the tick**: overload regulator, memory relief, a save round in the time left before
    the next deadline.
 

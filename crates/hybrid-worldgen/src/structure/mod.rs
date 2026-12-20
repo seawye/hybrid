@@ -107,12 +107,13 @@ pub mod state;
 pub mod structure;
 pub mod template_piece;
 
+use hybrid_data::names;
 use std::sync::Arc;
 
-use hybrid_chunk::BiomeId;
-use hybrid_datapack::LoadedPacks;
 use rustc_hash::FxHashMap;
 use serde_json::Value;
+use hybrid_chunk::BiomeId;
+use hybrid_datapack::LoadedPacks;
 
 use crate::Error;
 use crate::biome::BiomeRegistry;
@@ -449,8 +450,8 @@ impl StructureRegistry {
     }
 }
 
-const STRUCTURE_REGISTRY: &str = "minecraft:worldgen/structure";
-const STRUCTURE_SET_REGISTRY: &str = "minecraft:worldgen/structure_set";
+const STRUCTURE_REGISTRY: &str = names::registry::WORLDGEN_STRUCTURE;
+const STRUCTURE_SET_REGISTRY: &str = names::registry::WORLDGEN_STRUCTURE_SET;
 
 /// Parses structures and structure sets, resolving references once.
 #[derive(Debug)]
@@ -555,7 +556,7 @@ impl<'a> StructureParser<'a> {
             Value::String(s) => match HolderSetRef::parse(s) {
                 HolderSetRef::Tag(tag) => self
                     .packs
-                    .tags("minecraft:worldgen/biome")
+                    .tags(names::registry::WORLDGEN_BIOME)
                     .and_then(|t| t.get(&*tag))
                     .cloned()
                     .ok_or_else(|| Error::new(format!("unknown biome tag #{tag}")))?,

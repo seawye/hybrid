@@ -167,7 +167,9 @@ impl ChunkGenerator for CrystalGenerator {
                 );
             let tags = hybrid_nbt::Compound::new().with(
                 "entities",
-                hybrid_nbt::Tag::List(hybrid_nbt::List(vec![hybrid_nbt::Tag::Compound(crystal)])),
+                hybrid_nbt::Tag::List(hybrid_nbt::List(vec![hybrid_nbt::Tag::Compound(
+                    crystal,
+                )])),
             );
             let mut bytes = Vec::new();
             hybrid_nbt::write::write_network_compound(&tags, &mut bytes).unwrap();
@@ -237,6 +239,62 @@ impl Held {
         }
         any
     }
+}
+
+#[test]
+fn chunk_unload_waits_for_light_and_fires_once() {
+    use crate::hooks::{Event, EventKind, GameHooks, HookWorld};
+    use std::sync::atomic::AtomicUsize;
+
+    const TARGET: ChunkPos = ChunkPos::new(21, 0);
+    struct Count(AtomicUsize);
+    impl GameHooks for Count {
+        fn wants(&self, kind: EventKind) -> bool {
+            kind == EventKind::ChunkUnload
+        }
+
+        fn event(&self, world: HookWorld<'_>, event: &mut Event) {
+            if event.kind == EventKind::ChunkUnload
+                && event.pos == BlockPos::new(TARGET.x, 0, TARGET.z)
+            {
+                assert!(world.level.unwrap().chunks.is_loaded_full(TARGET));
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+
+    let held = Arc::new(Held::default());
+    let mut level = level_on(
+        Behaviours::vanilla(),
+        |info| Arc::new(FlatGenerator::classic(info)),
+        held.clone(),
+    );
+    let ticket = level.chunks.add_ticket(ChunkPos::new(20, 0), 31);
+    for _ in 0..4 {
+        level.tick_chunk_runtime();
+    }
+    let count = Arc::new(Count(AtomicUsize::new(0)));
+    level.set_hooks(count.clone());
+    held.hold.store(true, Ordering::Relaxed);
+    level
+        .chunks
+        .set_block(BlockPos::new(335, -60, 8), ids::GLOWSTONE.default_state().0)
+        .unwrap();
+    level.chunks.end_tick();
+    level.chunks.remove_ticket(ticket);
+    level.tick_chunk_runtime();
+    assert!(level.chunks.request_unload(TARGET, true));
+    for _ in 0..5 {
+        level.chunks.purge_stale_tickets();
+        level.tick_chunk_runtime();
+    }
+    assert!(level.chunks.is_loaded_full(TARGET));
+    assert_eq!(count.0.load(Ordering::Relaxed), 0);
+    held.hold.store(false, Ordering::Relaxed);
+    assert!(held.run());
+    level.tick_chunk_runtime();
+    assert!(!level.chunks.is_loaded_full(TARGET));
+    assert_eq!(count.0.load(Ordering::Relaxed), 1);
 }
 
 #[test]
@@ -806,6 +864,23 @@ fn dispenser_triggers_and_fails_empty_and_hopper_locks() {
     assert_eq!((events[0].event, events[0].pos), (1001, dispenser));
 }
 
+#[test]
+fn chest_minecart_loads_positive_zero_motion_before_its_first_tick() {
+    let mut level = flat_level();
+    let nbt = hybrid_nbt::snbt::parse_compound(
+        r#"{id:"minecraft:chest_minecart",UUID:[I;0,0,0,1],Pos:[4.5d,-60.0d,4.5d],
+            Motion:[-0.125d,-0.0d,0.0d],Rotation:[-0.0f,0.0f]}"#,
+    )
+    .expect("snbt");
+    assert!(level.load_entity(nbt));
+    let store = &level.entities.store;
+    let cart = store.get(store.by_uuid(1).expect("cart id")).expect("cart");
+    let v = cart.velocity();
+    assert_eq!(v.x.to_bits(), (-0.125_f64).to_bits());
+    assert_eq!(v.y.to_bits(), 0);
+    assert_eq!(cart.rot().y_rot.to_bits(), 0);
+}
+
 /// `Entity.customData` (`data`) of a mob survives loading and saving (#242).
 #[test]
 fn entity_custom_data_round_trips() {
@@ -845,6 +920,56 @@ fn slime_size_round_trips() {
         let saved = level.save_entity(slime).expect("saved");
         assert_eq!(saved.get("Size"), Some(&hybrid_nbt::Tag::Int(size)));
     }
+}
+
+#[test]
+fn villager_checks_a_stored_bed_only_when_the_search_is_due() {
+    use crate::mob::brain::behavior::{Behavior, FamBehavior};
+    use crate::mob::fam::village::ai::{Acquire, Behavior as Village};
+    use hybrid_data::block::{property::PART, values::BedPart};
+
+    let mut level = flat_level();
+    let bed = BlockPos::new(96, -60, 4);
+    level.load_chunk(bed.chunk());
+    level.tick_chunk_runtime();
+    let head = ids::YELLOW_BED.default_state().set(PART, BedPart::Head);
+    level.set_block(bed, head, 2);
+    for _ in 0..2 {
+        level.chunks.purge_stale_tickets();
+        level.tick_chunk_runtime();
+    }
+    assert!(!level.is_loaded(bed));
+    assert!(level.chunks.stored_poi(bed.chunk()).is_some());
+
+    let villager = r#"{id:"minecraft:villager",Pos:[50.5d,-60.0d,4.5d]}"#;
+    assert!(level.load_entity(hybrid_nbt::snbt::parse_compound(villager).expect("villager")));
+    let mut ents = std::mem::take(&mut level.entities);
+    let id = ents.all_mobs().next().expect("villager").0;
+    let brain = ents
+        .mob_mut(id)
+        .expect("mob")
+        .brain
+        .as_mut()
+        .expect("brain");
+    for node in &mut brain.nodes {
+        if let Behavior::Fam(FamBehavior::Village(Village::AcquirePoi {
+            which: Acquire::Home,
+            next_start,
+        })) = &mut node.behavior
+        {
+            *next_start = 20;
+        }
+    }
+    let before = level.random().state();
+    crate::mob::prepare_villager_beds(&mut level, &mut ents, id, 19);
+    assert!(!level.is_loaded(bed));
+    crate::mob::prepare_villager_beds(&mut level, &mut ents, id, 20);
+    assert!(level.is_loaded(bed));
+    assert_eq!(level.random().state(), before);
+    assert!(ents.poi.acquire(bed));
+    level.entities = ents;
+    level.tick_chunk_runtime();
+    assert!(!level.entities.poi.acquire(bed));
 }
 
 /// An entity whose UUID is in the world already is not added again
@@ -1005,157 +1130,7 @@ fn section_write_keeps_block_entity_nbt() {
 }
 
 /// Plugin hooks that read the world they are lent while the level fires its events.
-mod hook_reads {
-    use std::sync::Mutex;
-
-    use hybrid_base::{BlockPos, Vec3};
-    use hybrid_data::block::{BlockState, ids};
-
-    use hybrid_block::StateExt;
-
-    use super::{flat_level, tick, update};
-    use crate::hooks::{Event, GameHooks, HookWorld, NewText};
-    use crate::level::explosion::BlockInteraction;
-
-    /// Records per event the block at the event's position as read through the lent level
-    /// and the event text; empties the block list of explosions when `keep_blocks`.
-    #[derive(Default)]
-    pub(super) struct Reads {
-        seen: Mutex<Vec<(crate::hooks::EventKind, Option<BlockState>, String)>>,
-        pub(super) keep_blocks: bool,
-    }
-
-    impl Reads {
-        pub(super) fn seen(
-            &self,
-            kind: crate::hooks::EventKind,
-        ) -> Vec<(Option<BlockState>, String)> {
-            let seen = self.seen.lock().unwrap();
-            seen.iter()
-                .filter(|s| s.0 == kind)
-                .map(|s| (s.1, s.2.clone()))
-                .collect()
-        }
-    }
-
-    impl GameHooks for Reads {
-        fn wants(&self, kind: crate::hooks::EventKind) -> bool {
-            use crate::hooks::EventKind;
-            matches!(
-                kind,
-                EventKind::EntityExplode | EventKind::BlockFluidFlow | EventKind::BlockPiston
-            )
-        }
-
-        fn event(&self, world: HookWorld<'_>, event: &mut Event) {
-            let state = world.level.and_then(|l| l.loaded_block(event.pos));
-            self.seen
-                .lock()
-                .unwrap()
-                .push((event.kind, state, event.text.clone()));
-            if event.kind == crate::hooks::EventKind::EntityExplode && self.keep_blocks {
-                event.text_out = Some(NewText::Plain(String::new()));
-            }
-        }
-    }
-
-    #[test]
-    fn explosion_names_its_blocks_and_a_plugin_can_keep_them() {
-        let mut level = flat_level();
-        let hooks = std::sync::Arc::new(Reads {
-            keep_blocks: true,
-            ..Reads::default()
-        });
-        level.set_hooks(hooks.clone());
-        let target = BlockPos::new(0, -60, 0);
-        level.set_block(target, ids::STONE.default_state(), update::ALL);
-        level.explode(
-            None,
-            None,
-            Vec3::new(0.5, -59.5, 0.5),
-            3.0,
-            BlockInteraction::Destroy,
-        );
-        let seen = hooks.seen(crate::hooks::EventKind::EntityExplode);
-        let (state, text) = seen.first().expect("explosion event");
-        assert!(
-            state.is_some_and(|s| s.is(ids::STONE)),
-            "read in the handler: {state:?}"
-        );
-        assert!(text.split(';').any(|p| p == "0,-60,0"), "{text}");
-        assert!(
-            level.block(target).is(ids::STONE),
-            "the plugin kept every block"
-        );
-        assert!(level.block(BlockPos::new(0, -61, 0)).is(ids::GRASS_BLOCK));
-    }
-
-    #[test]
-    fn fluid_flow_lends_the_level() {
-        let mut level = flat_level();
-        let hooks = std::sync::Arc::new(Reads::default());
-        level.set_hooks(hooks.clone());
-        level.set_block(
-            BlockPos::new(0, -60, 0),
-            ids::WATER.default_state(),
-            update::ALL,
-        );
-        for _ in 0..10 {
-            tick(&mut level);
-        }
-        let seen = hooks.seen(crate::hooks::EventKind::BlockFluidFlow);
-        assert!(!seen.is_empty(), "no flow event");
-        assert!(
-            seen.iter().all(|(state, _)| state.is_some()),
-            "every handler could read the level"
-        );
-    }
-
-    /// Per spawn event: whether the lent level reads its chunk and whether the entities hold
-    /// the new entity.
-    #[derive(Default)]
-    struct Spawns(Mutex<Vec<(bool, bool)>>);
-
-    impl GameHooks for Spawns {
-        fn wants(&self, kind: crate::hooks::EventKind) -> bool {
-            kind == crate::hooks::EventKind::EntitySpawn
-        }
-
-        fn event(&self, world: HookWorld<'_>, event: &mut Event) {
-            let [x, y, z] = event.to.pos;
-            let pos = BlockPos::containing(x, y, z);
-            let block = world.level.and_then(|l| l.loaded_block(pos)).is_some();
-            let entities = world.entities.or(world.level.map(|l| &l.entities));
-            let entity = entities.is_some_and(|e| e.store.by_uuid(event.entity).is_some());
-            self.0.lock().unwrap().push((block, entity));
-        }
-    }
-
-    #[test]
-    fn spawn_events_lend_the_level() {
-        let seeds = &crate::seeds::Seeds::default();
-        let mut level = flat_level();
-        let hooks = std::sync::Arc::new(Spawns::default());
-        level.set_hooks(hooks.clone());
-        let at = Vec3::new(0.5, -59.0, 0.5);
-        // In the level, with the level's entities lent out (`with_spawn_world`) and in a mob
-        // environment.
-        crate::block::tnt::spawn_primed(&mut level, at, None, Some(|_| 80));
-        crate::experience_orb::award(&mut level, at, 3);
-        crate::level::mob_env::with_mob_env(&mut level, |level, ents, _, _| {
-            crate::experience_orb::spawn(
-                seeds,
-                ents,
-                Some(level),
-                level.network_ids(),
-                at,
-                Vec3::ZERO,
-                1,
-            );
-        });
-        assert_eq!(*hooks.0.lock().unwrap(), vec![(true, true); 3]);
-    }
-}
+mod hook_reads;
 
 /// Microbenchmark of a TNT chain like `cargo xtask bench`'s `tnt` scenario: a 16 × 10 × 16
 /// block of TNT ignited once; prints the tick times. Run with
@@ -1343,4 +1318,27 @@ fn destroy_progress_sends_the_low_byte() {
         let (_, _, packet, _) = level.output.nearby_packets.last().expect("a packet");
         assert_eq!(packet.body().last(), Some(&byte), "progress {progress}");
     }
+}
+
+/// `execute if loaded` asks for the entity ticking full status (`isChunkLoaded`): around a
+/// forced chunk (level 31) the first ring is block ticking at level 32 but not loaded for it.
+#[test]
+fn entity_ticking_status_ends_at_the_forced_chunk() {
+    use crate::level::FORCED_TICKET_LEVEL;
+    let mut level = flat_level();
+    let forced = ChunkPos::new(20, 0);
+    level.chunks.add_ticket(forced, FORCED_TICKET_LEVEL);
+    level
+        .chunks
+        .add_simulation_ticket(forced, FORCED_TICKET_LEVEL);
+    for _ in 0..4 {
+        level.chunks.tick();
+    }
+    level.apply_visibility();
+    level.tick_entity_manager();
+    let (ring1, ring2) = (ChunkPos::new(20, 1), ChunkPos::new(20, 2));
+    assert!(level.chunks.is_entity_ticking_loaded(forced));
+    assert!(level.is_block_ticking(ring1));
+    assert!(!level.chunks.is_entity_ticking_loaded(ring1));
+    assert!(!level.chunks.is_entity_ticking_loaded(ring2));
 }

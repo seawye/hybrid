@@ -1,5 +1,6 @@
 //! Jungle temples (`JungleTempleStructure`, `JungleTemplePiece`).
 
+use serde_json::Value;
 use hybrid_base::random::{DecorationRandom, RandomSource};
 use hybrid_base::{BlockPos, ChunkPos, Direction};
 use hybrid_data::block::property::{
@@ -8,7 +9,7 @@ use hybrid_data::block::property::{
 };
 use hybrid_data::block::values::{AttachFace, RedstoneSide};
 use hybrid_data::block::{BlockState, ids};
-use serde_json::Value;
+use hybrid_data::names;
 
 use hybrid_nbt::Compound;
 
@@ -24,9 +25,9 @@ use crate::structure::{
 use crate::template::BoundingBox;
 
 /// `BuiltInLootTables.JUNGLE_TEMPLE`.
-const CHEST_LOOT: &str = "minecraft:chests/jungle_temple";
+const CHEST_LOOT: &str = names::loot_table::CHESTS_JUNGLE_TEMPLE;
 /// `BuiltInLootTables.JUNGLE_TEMPLE_DISPENSER`.
-const DISPENSER_LOOT: &str = "minecraft:chests/jungle_temple_dispenser";
+const DISPENSER_LOOT: &str = names::loot_table::CHESTS_JUNGLE_TEMPLE_DISPENSER;
 
 /// `JungleTempleStructure` (a `SinglePieceStructure` of 12×15).
 #[derive(Debug)]
@@ -63,7 +64,7 @@ impl JungleTemplePiece {
     pub fn new(west: i32, north: i32, direction: Direction) -> Self {
         Self {
             scattered: ScatteredPiece::new(
-                "minecraft:tejp",
+                names::worldgen::structure_piece::TEJP,
                 west,
                 64,
                 north,
@@ -346,6 +347,10 @@ impl StructurePiece for JungleTemplePiece {
 
     fn base_mut(&mut self) -> &mut PieceBase {
         &mut self.scattered.base
+    }
+
+    fn height_settled(&self) -> bool {
+        self.scattered.height_position >= 0
     }
 
     /// `addAdditionalSaveData`.

@@ -81,9 +81,9 @@ impl WorldMobs {
             if !level.chunks.in_entity_ticking_range(chunk) {
                 return;
             }
-            std::mem::swap(&mut level.entities, ents);
+            std::mem::swap(&mut *level.entities, ents);
             self.tick_bolt(level, survival, global, frame, dimension, id);
-            std::mem::swap(&mut level.entities, ents);
+            std::mem::swap(&mut *level.entities, ents);
             return;
         }
         if kind == ids::OMINOUS_ITEM_SPAWNER {
@@ -91,9 +91,9 @@ impl WorldMobs {
             if !level.chunks.in_entity_ticking_range(chunk) {
                 return;
             }
-            std::mem::swap(&mut level.entities, ents);
+            std::mem::swap(&mut *level.entities, ents);
             hybrid_game::block::tick_item_spawner(level, id);
-            std::mem::swap(&mut level.entities, ents);
+            std::mem::swap(&mut *level.entities, ents);
             return;
         }
         if kind == ids::ITEM {
@@ -130,9 +130,9 @@ impl WorldMobs {
             };
             if !burn.is_none() {
                 // Rare: the item took fire or lava damage.
-                std::mem::swap(&mut level.entities, ents);
+                std::mem::swap(&mut *level.entities, ents);
                 hybrid_game::item_entity::burn_effects(level, id, &burn);
-                std::mem::swap(&mut level.entities, ents);
+                std::mem::swap(&mut *level.entities, ents);
             }
             portal::enter_portals(level, &mut *ents, id, &mut self.cx.gateways);
             return;
@@ -177,7 +177,8 @@ impl WorldMobs {
             return;
         }
         let chunk = BlockPos::containing(pos.x, pos.y, pos.z).chunk();
-        if !level.is_block_ticking(chunk) {
+        // `inEntityTickingRange`: simulation level 31, not the block ticking ring at 32.
+        if !level.chunks.in_entity_ticking_range(chunk) || !level.is_block_ticking(chunk) {
             // `checkDespawn` runs for the whole tick list, also outside the simulation distance.
             if is_mob && level.chunks.visibility(chunk) == Visibility::Ticking {
                 self.despawn_idle(ents, state.difficulty(), id);
@@ -188,9 +189,9 @@ impl WorldMobs {
             if portal::tick_portal(level, &mut *ents, id, in_end, &mut self.cx.travel) {
                 return;
             }
-            std::mem::swap(&mut level.entities, ents);
+            std::mem::swap(&mut *level.entities, ents);
             hybrid_game::entities::tick_entity(level, id, kind);
-            std::mem::swap(&mut level.entities, ents);
+            std::mem::swap(&mut *level.entities, ents);
             portal::enter_portals(level, &mut *ents, id, &mut self.cx.gateways);
             return;
         }
@@ -225,6 +226,10 @@ impl WorldMobs {
             && portal::tick_portal(level, &mut *ents, id, in_end, &mut self.cx.travel)
         {
             return;
+        }
+        if kind == ids::VILLAGER && !think {
+            let now = survival.tick_time.unwrap_or_else(|| level.game_time());
+            mob::prepare_villager_beds(level, ents, id, now);
         }
         let mut random = level.lend_random();
         {
@@ -264,9 +269,21 @@ impl WorldMobs {
             } else if mob::is_arrow_kind(kind) {
                 mob::tick_arrow(level_ref, &mut *ents, &mut env, &mut self.cx, id);
             } else if is_missile {
-                hybrid_game::mob::missile_tick(level_ref, &mut *ents, &mut env, &mut self.cx, id);
+                hybrid_game::mob::missile_tick(
+                    level_ref,
+                    &mut *ents,
+                    &mut env,
+                    &mut self.cx,
+                    id,
+                );
             } else if kind == ids::AREA_EFFECT_CLOUD {
-                hybrid_game::effect::cloud_tick(level_ref, &mut *ents, &mut env, &mut self.cx, id);
+                hybrid_game::effect::cloud_tick(
+                    level_ref,
+                    &mut *ents,
+                    &mut env,
+                    &mut self.cx,
+                    id,
+                );
             } else if is_decor {
                 hybrid_game::decoration::tick(level_ref, &mut *ents, &mut env, &mut self.cx, id);
             }
@@ -274,9 +291,9 @@ impl WorldMobs {
         level.restore_random(random);
         self.cx.ai_throttled = false;
         if !self.cx.actions.is_empty() || !self.cx.dragon_events.is_empty() {
-            std::mem::swap(&mut level.entities, ents);
+            std::mem::swap(&mut *level.entities, ents);
             self.apply_actions(level, survival, global, frame, dimension);
-            std::mem::swap(&mut level.entities, ents);
+            std::mem::swap(&mut *level.entities, ents);
         }
         if !throwable && !think {
             portal::enter_portals(level, &mut *ents, id, &mut self.cx.gateways);

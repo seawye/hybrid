@@ -10,6 +10,7 @@
 
 use hybrid_base::random::LegacyRandom;
 use hybrid_base::{BlockPos, Vec3};
+use hybrid_data::names;
 use hybrid_nbt::Compound;
 
 use super::{FamilyHooks, Hurt, SpawnReason};
@@ -105,7 +106,7 @@ impl FamilyHooks for Hooks {
     fn death_sound(_data: Option<&hybrid_gamedata::GameData>, m: &MobData) -> &'static str {
         if m.kind == Kind::EnderDragon {
             // The dragon has no own death sound (`GENERIC_DEATH`).
-            return "minecraft:entity.generic.death";
+            return names::sound_event::ENTITY_GENERIC_DEATH;
         }
         boss::guardian::sound_variant(m, m.kind.default_sound(DefaultSound::Death))
     }

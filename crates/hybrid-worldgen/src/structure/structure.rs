@@ -3,9 +3,9 @@
 
 use std::fmt;
 
+use serde_json::Value;
 use hybrid_base::{BlockPos, ChunkPos};
 use hybrid_chunk::{BiomeId, HeightmapKind};
-use serde_json::Value;
 
 use super::kinds;
 use super::piece::{PieceContext, StructurePiece};

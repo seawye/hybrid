@@ -126,7 +126,10 @@ fn name_of<'a>(list: &[&'a str], id: i32) -> Option<&'a str> {
 }
 
 fn budget() -> hybrid_nbt::Budget {
-    hybrid_nbt::Budget::new(hybrid_nbt::read::NETWORK_QUOTA, hybrid_nbt::read::MAX_DEPTH)
+    hybrid_nbt::Budget::new(
+        hybrid_nbt::read::NETWORK_QUOTA,
+        hybrid_nbt::read::MAX_DEPTH,
+    )
 }
 
 // ---- NBT ----
@@ -1081,7 +1084,11 @@ pub(crate) fn hello_1_20_1(r: &mut Reader<'_>, out: &mut Vec<u8>) -> Result<()> 
     if r.u8()? != 0 {
         io::bytes(r, out, 16)?;
     } else {
-        out.extend_from_slice(&hybrid_protocol::types::Uuid::offline(name).0.to_be_bytes());
+        out.extend_from_slice(
+            &hybrid_protocol::types::Uuid::offline(name)
+                .0
+                .to_be_bytes(),
+        );
     }
     Ok(())
 }

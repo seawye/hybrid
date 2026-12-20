@@ -19,12 +19,16 @@
 //! and a contained panic disables the plugin.
 
 pub mod api;
+mod blocks;
 mod children;
+mod click;
 mod commands;
 mod console;
 mod context;
+mod density;
 pub use context::{PlayerWorlds, with_player_worlds};
 pub mod crash;
+mod entity_views;
 mod entry;
 mod events;
 mod generator;
@@ -41,15 +45,14 @@ mod restart;
 mod scheduler;
 mod serial_lock;
 mod server;
+mod services;
 mod settings;
 mod sink;
 pub mod snapshot;
 mod timing;
-mod types;
 mod user;
 
 pub use timing::PluginTime;
-pub use types::{Location, Text, WorldCreator};
 
 use crate::lockcheck::{CheckedMutex, CheckedRwLock};
 use std::collections::HashMap;
@@ -59,14 +62,18 @@ use std::sync::{Arc, OnceLock, PoisonError, Weak};
 
 use hybrid_abi::{self as abi, Status, status};
 
-pub use commands::{Arg, ArgValue, CommandNode, CommandTree, SUGGEST_PREFIX, Sender};
+pub use blocks::{BlockBox, SetMode};
+pub use click::CLICK_CALLBACK_PREFIX;
+pub use commands::{Arg, ArgValue, CommandNode, CommandTree, SUGGEST_PREFIX, Sender, TypedArg};
+pub use density::PluginDensity;
+pub use entity_views::EntityView;
 pub use events::{
-    GameEvent, InteractTarget, LoginOutcome, NewText, PingStatus, PlaceFacts, PlayerDeath,
-    TextDecision,
+    ChatLine, ChatRenderer, EventWorlds, GameEvent, InteractTarget, LoginOutcome, NewText,
+    PingStatus, PlaceFacts, PlayerDeath, TextDecision,
 };
 pub use generator::{
-    GeneratorFailure, GeneratorInstance, GeneratorProvider, GeneratorWorld, MissingGeneratorGuard,
-    PluginPopulator,
+    GeneratorFailure, GeneratorInstance, GeneratorProvider, GeneratorWorld, Marks,
+    MissingGeneratorGuard, PluginPopulator,
 };
 pub use goals::PluginGoal;
 pub use loader::{Manifest, Threading};
@@ -80,10 +87,60 @@ pub use scheduler::{ChunkRequest, ChunkRequestDone};
 use serial_lock::SerialLock;
 pub use server::ServerHost;
 pub use settings::{Game, ServerJar, Settings};
-pub use snapshot::{
-    GlobalSnapshot, GlobalWrite, Snapshot, SnapshotPlayer, SnapshotPlayerState, SnapshotWorld,
-    TextBuf,
-};
+pub use snapshot::{GlobalSnapshot, GlobalWrite, Snapshot, SnapshotPlayer, SnapshotWorld, TextBuf};
+
+/// A message for players.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Text<'a> {
+    /// Plain text.
+    Plain(&'a str),
+    /// A JSON text component.
+    Json(&'a str),
+}
+
+impl<'a> Text<'a> {
+    /// The text as given (plain or JSON).
+    pub fn as_str(&self) -> &'a str {
+        match *self {
+            Text::Plain(s) | Text::Json(s) => s,
+        }
+    }
+}
+
+/// A new extra world (`world_create`, Bukkit's `WorldCreator`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WorldCreator<'a> {
+    /// Name and folder.
+    pub name: &'a str,
+    /// One of [`hybrid_abi::worlds::environment`].
+    pub environment: u32,
+    /// The generator name or dimension key; empty for `normal`.
+    pub generator: &'a str,
+    /// `None`: random.
+    pub seed: Option<i64>,
+    /// Whether structures are generated.
+    pub structures: bool,
+    /// The dimension type key of a new world (a data pack's); empty for the environment's.
+    pub dimension_type: &'a str,
+    /// The spawn of a new world instead of the search (position, yaw).
+    pub spawn: Option<([f64; 3], f32)>,
+    /// The world type a plugin generator's built-in parts are (`flat`, `amplified`,
+    /// `large_biomes`); empty for `normal`.
+    pub base: &'a str,
+}
+
+/// Where an entity is.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Location {
+    /// The world.
+    pub world: u32,
+    /// The position.
+    pub pos: [f64; 3],
+    /// Yaw in degrees.
+    pub yaw: f32,
+    /// Pitch in degrees.
+    pub pitch: f32,
+}
 
 /// Work for a world's owner ([`ServerHost::run_on_world`]).
 pub type WorldTask = Box<dyn FnOnce(&mut dyn crate::api::World) + Send>;
@@ -96,11 +153,6 @@ pub trait GlobalWorlds {
     /// that may use them and outside of every plugin call, so an owner that is in a plugin call
     /// finishes it first. The server gets the worlds back when it drops this value.
     fn lend(&mut self);
-    /// Whether worlds tick sequentially on the main thread so [`GlobalWorlds::lend`] pauses no
-    /// separate world threads.
-    fn is_sequential(&self) -> bool {
-        false
-    }
     /// End exactly one cross-world session and release its owner.
     fn close_remote(&mut self, _player: u128, _session: u64) -> bool {
         false
@@ -131,7 +183,11 @@ pub trait GlobalWorlds {
     }
 
     /// Remove an idle extra generation, optionally after a confirmed save.
-    fn unload_now(&mut self, _world: hybrid_abi::WorldHandle, _save: bool) -> Result<(), Status> {
+    fn unload_now(
+        &mut self,
+        _world: hybrid_abi::WorldHandle,
+        _save: bool,
+    ) -> Result<(), Status> {
         Err(hybrid_abi::status::UNSUPPORTED)
     }
 
@@ -145,7 +201,11 @@ pub trait GlobalWorlds {
     }
 
     /// Transfer a player between two lent worlds before returning.
-    fn move_player_now(&mut self, _player: u128, _to: &hybrid_abi::Location) -> Result<(), Status> {
+    fn move_player_now(
+        &mut self,
+        _player: u128,
+        _to: &hybrid_abi::Location,
+    ) -> Result<(), Status> {
         Err(hybrid_abi::status::UNSUPPORTED)
     }
 
@@ -170,10 +230,6 @@ pub struct NoWorlds;
 impl GlobalWorlds for NoWorlds {
     fn lend(&mut self) {}
 
-    fn is_sequential(&self) -> bool {
-        true
-    }
-
     fn with_world(
         &mut self,
         _world: u32,
@@ -188,46 +244,6 @@ impl GlobalWorlds for NoWorlds {
 
     fn entity_world(&mut self, _entity: u128) -> Option<u32> {
         None
-    }
-}
-
-/// How plugin block changes update the world ([`hybrid_abi::blocks::set_mode`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SetMode {
-    /// Vanilla's `setBlock` with neighbour and shape updates.
-    Update,
-    /// No neighbour and shape updates and no `onPlace` of the new block; clients still see
-    /// the change.
-    NoPhysics,
-}
-
-impl SetMode {
-    /// From [`hybrid_abi::blocks::set_mode`]; `None` for unknown values.
-    pub fn from_abi(mode: u32) -> Option<SetMode> {
-        match mode {
-            hybrid_abi::blocks::set_mode::UPDATE => Some(SetMode::Update),
-            hybrid_abi::blocks::set_mode::NO_PHYSICS => Some(SetMode::NoPhysics),
-            _ => None,
-        }
-    }
-}
-
-/// A box of block positions, both corners inclusive; its blocks are ordered by Y, then Z,
-/// then X (X fastest), as [`hybrid_abi::BlockBox`] arrays.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BlockBox {
-    /// The lowest corner.
-    pub min: [i32; 3],
-    /// The highest corner.
-    pub max: [i32; 3],
-}
-
-impl BlockBox {
-    /// The positions in array order.
-    pub fn positions(self) -> impl Iterator<Item = [i32; 3]> {
-        let [x0, y0, z0] = self.min;
-        let [x1, y1, z1] = self.max;
-        (y0..=y1).flat_map(move |y| (z0..=z1).flat_map(move |z| (x0..=x1).map(move |x| [x, y, z])))
     }
 }
 
@@ -514,6 +530,8 @@ pub(crate) struct Inner {
     pub(crate) events: events::Events,
     pub(crate) packets: packets::Packets,
     pub(crate) commands: commands::Commands,
+    /// Click callbacks in texts.
+    pub(crate) clicks: click::ClickCallbacks,
     pub(crate) permission: CheckedRwLock<Option<PermissionProvider>>,
     /// Registered permission nodes with their [`abi::commands::permission_default`].
     pub(crate) permission_defaults: CheckedRwLock<HashMap<String, u32>>,
@@ -525,6 +543,8 @@ pub(crate) struct Inner {
     pub(crate) cookie_requests: CheckedMutex<Vec<(u128, String)>>,
     /// Services by registration order.
     pub(crate) services: CheckedRwLock<Vec<Service>>,
+    /// Providers of the standard contracts (`hybrid.services`).
+    pub(crate) contracts: services::Services,
     /// Plugins that plugins host (`set_hosted_plugins`), by the hosting plugin.
     pub(crate) hosted: CheckedRwLock<Vec<(u32, Vec<PluginEntry>)>>,
     /// Packages that did not load (shown disabled, with the reason).
@@ -535,6 +555,8 @@ pub(crate) struct Inner {
     /// Named generators (`register_generator`): name, plugin, provider.
     pub(crate) named_generators:
         CheckedMutex<Vec<(String, u32, Shared<abi::slots::GeneratorSpec>)>>,
+    /// Density function types (`density_function`): `<plugin>:<name>`, plugin, spec.
+    pub(crate) density_functions: CheckedMutex<Vec<density::DensityType>>,
     /// Generators that failed while their worlds are loaded (#714).
     pub(crate) generator_failures: CheckedMutex<Vec<generator::GeneratorFailure>>,
     /// Chunk populators in registration order.
@@ -543,7 +565,6 @@ pub(crate) struct Inner {
     pub(crate) player_data: CheckedMutex<Option<(u32, Shared<abi::slots::PlayerDataSpec>)>>,
     pub(crate) tasks: scheduler::Tasks,
     pub(crate) server: OnceLock<Arc<dyn ServerHost>>,
-    pub(crate) pre_server: OnceLock<Arc<dyn ServerHost>>,
     pub(crate) tick: AtomicU64,
     /// Events and packets plugins changed ([`PluginHost::interventions`]).
     pub(crate) event_changes: AtomicU64,
@@ -625,7 +646,7 @@ impl Inner {
     }
 
     pub(crate) fn server(&self) -> Option<&Arc<dyn ServerHost>> {
-        self.server.get().or_else(|| self.pre_server.get())
+        self.server.get()
     }
 }
 
@@ -678,23 +699,25 @@ impl PluginHost {
             events: events::Events::default(),
             packets,
             commands: commands::Commands::default(),
+            clicks: click::ClickCallbacks::default(),
             permission: CheckedRwLock::new("host.permission", None),
             permission_defaults: CheckedRwLock::new("host.permission_defaults", HashMap::new()),
             grants: permissions::Grants::default(),
             cookie_requests: CheckedMutex::new("host.cookie_requests", Vec::new()),
             data_packs: CheckedMutex::new("host.data_packs", Vec::new()),
             services: CheckedRwLock::new("host.services", Vec::new()),
+            contracts: services::Services::new(),
             hosted: CheckedRwLock::new("host.hosted", Vec::new()),
             failed: CheckedRwLock::new("host.failed", Vec::new()),
             channels: CheckedRwLock::new("host.channels", Vec::new()),
             generator: CheckedMutex::new("host.generator", None),
             named_generators: CheckedMutex::new("host.named_generators", Vec::new()),
+            density_functions: CheckedMutex::new("host.density_functions", Vec::new()),
             generator_failures: CheckedMutex::new("host.generator_failures", Vec::new()),
             populators: CheckedMutex::new("host.populators", Vec::new()),
             player_data: CheckedMutex::new("host.player_data", None),
             tasks: scheduler::Tasks::default(),
             server: OnceLock::new(),
-            pre_server: OnceLock::new(),
             tick: AtomicU64::new(0),
             event_changes: AtomicU64::new(0),
             dev_copies: AtomicU32::new(0),
@@ -712,21 +735,8 @@ impl PluginHost {
     /// listed as disabled. Never refuses the start: a plugin that crashed the server at the
     /// last run loads again, except in a crash loop ([`crash::review`]).
     pub fn load(dir: &Path, settings: Settings) -> PluginHost {
-        Self::load_with_pre_server(dir, settings, None)
-    }
-
-    /// As [`PluginHost::load`], installing `pre_server` (for read-only static queries such as
-    /// block state parsing during plugin `load`) before plugins load.
-    pub fn load_with_pre_server(
-        dir: &Path,
-        settings: Settings,
-        pre_server: Option<Arc<dyn ServerHost>>,
-    ) -> PluginHost {
         let enabled = settings.enabled;
         let host = Self::new(dir.to_owned(), settings);
-        if let Some(server) = pre_server {
-            let _ = host.inner.pre_server.set(server);
-        }
         if !enabled {
             return host;
         }
@@ -815,7 +825,7 @@ impl PluginHost {
     }
 
     /// The loaded packages that are data packs too (`pack.mcmeta` at their root): plugin id
-    /// and package (directory or `.hyb` file). The server enables them as `plugin/<id>`.
+    /// and package (directory or `.soul` file). The server enables them as `plugin/<id>`.
     pub fn data_packs(&self) -> Vec<(String, PathBuf)> {
         self.inner
             .data_packs
@@ -1258,6 +1268,7 @@ impl PluginHost {
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|s| s.plugin != old.local);
+        self.inner.contracts.remove_plugin(old.local);
         self.inner
             .channels
             .write()
@@ -1306,7 +1317,14 @@ impl PluginHost {
         self.inner.events.wants(kind)
     }
 
-    /// Runs the tasks due on the global owner (call once per tick in the global pre-phase).
+    /// Whether any plugin listens to any event: its handlers may read the players of the other
+    /// worlds as those ended their last tick.
+    pub fn listens(&self) -> bool {
+        self.inner.events.any()
+    }
+
+    /// Runs the tasks due on the global owner (call once per tick, after the packets of the
+    /// time between ticks and before the time advances, as Paper's scheduler runs).
     pub fn run_global_tasks(&self, tick: u64, worlds: &mut dyn GlobalWorlds) {
         self.inner.tick.store(tick, Ordering::Release);
         self.inner.tasks.run_global(&self.inner, tick, worlds);
@@ -1444,10 +1462,12 @@ impl Inner {
         self.packets.remove(local, None);
         self.packets.remove_transactions(local, None);
         self.tasks.drop_plugin(self, local);
+        self.clicks.drop_plugin(local);
         self.services
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|s| s.plugin != local);
+        self.contracts.remove_plugin(local);
         self.channels
             .write()
             .unwrap_or_else(PoisonError::into_inner)

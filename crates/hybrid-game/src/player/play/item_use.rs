@@ -10,6 +10,7 @@ use hybrid_data::block::property::{AGE, CHEST_TYPE, FACING, LIT};
 use hybrid_data::block::values::ChestType;
 use hybrid_data::block::{BlockId, BlockKind, BlockState, ids as blocks};
 use hybrid_data::item::ids as items;
+use hybrid_data::names;
 use hybrid_protocol::components::ids;
 use hybrid_protocol::packets::play::serverbound::Hand;
 
@@ -604,7 +605,7 @@ pub(crate) fn play_fire_charge_sound(level: &mut Level, pos: BlockPos) {
 /// `PotionItem.useOn`: a water bottle turns dirt into mud.
 fn water_bottle_on_mud(ctx: &mut PlayContext<'_>, click: Click) -> Used {
     let stack = held(ctx, click.hand);
-    let water = hybrid_data::registry::POTION.id("minecraft:water");
+    let water = hybrid_data::registry::POTION.id(names::potion::WATER);
     if click.face == Direction::Down || water.is_none() || crate::recipe::potion_of(&stack) != water
     {
         return Used::Pass;
@@ -632,7 +633,7 @@ fn water_bottle_on_mud(ctx: &mut PlayContext<'_>, click: Click) -> Used {
         let x = f64::from(pos.x) + level.random().next_double();
         let z = f64::from(pos.z) + level.random().next_double();
         level.send_particles(
-            crate::level::particles::simple("minecraft:splash"),
+            crate::level::particles::simple(names::particle_type::SPLASH),
             Vec3::new(x, f64::from(pos.y) + 1.0, z),
             1,
             Vec3::ZERO,
@@ -972,9 +973,9 @@ fn glass_bottle(ctx: &mut PlayContext<'_>, hand: Hand, y_rot: f32, x_rot: f32) -
 fn swap_with_equipment_slot(ctx: &mut PlayContext<'_>, hand: Hand) -> Used {
     let in_hand = held(ctx, hand);
     // `canBeEquippedBy(player)`.
-    if !item::equippable(&in_hand)
-        .is_some_and(|e| e.can_be_equipped_by(Some(ctx.data), hybrid_data::entity::ids::PLAYER.0))
-    {
+    if !item::equippable(&in_hand).is_some_and(|e| {
+        e.can_be_equipped_by(Some(ctx.data), hybrid_data::entity::ids::PLAYER.0)
+    }) {
         return Used::Pass;
     }
     let slot = item::equipment_slot(&in_hand);
@@ -1031,7 +1032,7 @@ fn swap_with_equipment_slot(ctx: &mut PlayContext<'_>, hand: Hand) -> Used {
     Used::Success
 }
 
-/// `LivingEntity.onEquipItem` of a player's armour slot ([`crate::equip`]): the equip sound
+/// `LivingEntity.onEquipItem` of a player's equipment slot ([`crate::equip`]): the equip sound
 /// of an item made for the slot, seeded by the player's random, and `equip` or `unequip`.
 pub(crate) fn on_equip_item(
     ctx: &mut PlayContext<'_>,
@@ -1055,7 +1056,7 @@ pub(crate) fn on_equip_item(
     crate::equip::player_equip_effects(level, player, at, slot, new, seed);
 }
 
-/// `onEquipItem` of the armour slots the player's menu clicks set (`ArmorSlot.setByPlayer`).
+/// `onEquipItem` from `setByPlayer` on armour slots and the offhand slot of `InventoryMenu`.
 pub(crate) fn flush_equips(ctx: &mut PlayContext<'_>) {
     if ctx.inventory.equips.is_empty() {
         return;

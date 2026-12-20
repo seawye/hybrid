@@ -7,6 +7,7 @@ use crate::hooks::EventKind;
 use crate::hooks::stat_events::StatEventsExt as _;
 use crate::hooks::{Event, GameHooks, HookWorld, Place, item_snbt};
 use crate::item::ItemStack;
+use hybrid_data::names;
 
 pub use crate::hooks::codes::{exhaustion_reason, toggle_kind};
 
@@ -24,7 +25,7 @@ pub fn exhaustion(
     }
     let mut ev = Event {
         entity: player,
-        entity_type: "minecraft:player".to_owned(),
+        entity_type: names::entity_type::PLAYER.to_owned(),
         cause: reason,
         amount: f64::from(amount),
         ..Event::new(EventKind::EntityExhaustion)
@@ -63,7 +64,7 @@ impl<'a> ItemOwner<'a> {
             hooks,
             world,
             uuid,
-            kind: "minecraft:player",
+            kind: names::entity_type::PLAYER,
         }
     }
 
@@ -87,7 +88,7 @@ impl<'a> ItemOwner<'a> {
     }
 
     fn is_player(&self) -> bool {
-        self.kind == "minecraft:player"
+        self.kind == names::entity_type::PLAYER
     }
 }
 
@@ -174,7 +175,7 @@ pub fn item_mend(
     }
     let mut ev = Event {
         entity: player,
-        entity_type: "minecraft:player".to_owned(),
+        entity_type: names::entity_type::PLAYER.to_owned(),
         other: orb,
         item: item_snbt(stack),
         cause: slot,
@@ -208,7 +209,7 @@ pub fn level_change(hooks: &dyn GameHooks, world: HookWorld<'_>, player: u128, o
     }
     let mut ev = Event {
         entity: player,
-        entity_type: "minecraft:player".to_owned(),
+        entity_type: names::entity_type::PLAYER.to_owned(),
         value: i64::from(old),
         extra: i64::from(new),
         ..Event::new(EventKind::PlayerLevelChange)
@@ -258,7 +259,10 @@ pub fn toggle_of(
 }
 
 /// `ItemDespawnEvent` of the item entity `id`: whether it may despawn.
-pub fn item_despawn(entities: &crate::state::Entities, id: hybrid_world::entity::EntityId) -> bool {
+pub fn item_despawn(
+    entities: &crate::state::Entities,
+    id: hybrid_world::entity::EntityId,
+) -> bool {
     let Some(hooks) = entities.hooks_for(EventKind::ItemDespawn) else {
         return true;
     };
@@ -438,7 +442,7 @@ pub fn player_event(
     }
     let mut event = crate::hooks::Event {
         entity: player,
-        entity_type: "minecraft:player".to_owned(),
+        entity_type: names::entity_type::PLAYER.to_owned(),
         ..crate::hooks::Event::new(kind)
     };
     fill(&mut event);
@@ -456,7 +460,7 @@ pub fn uuid_in(
     };
     world
         .entities
-        .or(world.level.map(|l| &l.entities))
+        .or(world.level.map(|l| &*l.entities))
         .and_then(|e| e.store.get(id))
         .map_or(0, |e| e.uuid())
 }

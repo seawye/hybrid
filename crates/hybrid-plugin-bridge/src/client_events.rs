@@ -1,6 +1,7 @@
 //! The plugins' say on connections and commands (`hybrid.events` 1.3): where a joining
 //! player appears, closed connections, console and RCON commands, unknown commands.
 
+use hybrid_data::names;
 use std::borrow::Cow;
 
 use hybrid_abi::events::event;
@@ -49,7 +50,7 @@ pub fn spawn_location(
     let mut ev = GameEvent {
         kind: event::PLAYER_SPAWN_LOCATION,
         entity: uuid,
-        entity_type: "minecraft:player",
+        entity_type: names::entity_type::PLAYER,
         key: name,
         flags: u32::from(saved.is_none()),
         to: from,
@@ -94,7 +95,7 @@ pub fn connection_close(global: &dyn PluginFrame, entry: &PlayerEntry) {
     let mut ev = GameEvent {
         kind: event::PLAYER_CONNECTION_CLOSE,
         entity: entry.uuid.0,
-        entity_type: "minecraft:player",
+        entity_type: names::entity_type::PLAYER,
         key: &entry.name,
         text: &entry.ip,
         ..GameEvent::default()
@@ -151,7 +152,7 @@ pub fn unknown_command(
     let mut ev = GameEvent {
         kind: event::UNKNOWN_COMMAND,
         entity: player.unwrap_or(0),
-        entity_type: "minecraft:player",
+        entity_type: names::entity_type::PLAYER,
         key: command,
         text: &json,
         ..GameEvent::default()

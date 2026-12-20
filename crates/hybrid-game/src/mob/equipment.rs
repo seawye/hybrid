@@ -11,6 +11,7 @@
 )]
 
 use crate::actions::{Game, LocationEffects};
+use hybrid_data::names;
 
 use hybrid_base::random::RandomSource;
 use hybrid_base::{Aabb, Vec3};
@@ -41,7 +42,7 @@ pub use crate::state::mob::equipment::Equipment;
 impl Default for Equipment {
     fn default() -> Self {
         Equipment {
-            items: Default::default(),
+            items: crate::state::cut::Tracked::default(),
             drop_chances: [DEFAULT_DROP_CHANCE; 8],
         }
     }
@@ -95,36 +96,36 @@ pub fn stack(name: &str) -> ItemStack {
 /// `Mob.getEquipmentForSlot(slot, type)`: leather, copper, gold, chain, iron, diamond.
 pub fn equipment_for_slot(slot: EquipmentSlot, armor_type: i32) -> Option<&'static str> {
     const HEAD: [&str; 6] = [
-        "minecraft:leather_helmet",
-        "minecraft:copper_helmet",
-        "minecraft:golden_helmet",
-        "minecraft:chainmail_helmet",
-        "minecraft:iron_helmet",
-        "minecraft:diamond_helmet",
+        names::item::LEATHER_HELMET,
+        names::item::COPPER_HELMET,
+        names::item::GOLDEN_HELMET,
+        names::item::CHAINMAIL_HELMET,
+        names::item::IRON_HELMET,
+        names::item::DIAMOND_HELMET,
     ];
     const CHEST: [&str; 6] = [
-        "minecraft:leather_chestplate",
-        "minecraft:copper_chestplate",
-        "minecraft:golden_chestplate",
-        "minecraft:chainmail_chestplate",
-        "minecraft:iron_chestplate",
-        "minecraft:diamond_chestplate",
+        names::item::LEATHER_CHESTPLATE,
+        names::item::COPPER_CHESTPLATE,
+        names::item::GOLDEN_CHESTPLATE,
+        names::item::CHAINMAIL_CHESTPLATE,
+        names::item::IRON_CHESTPLATE,
+        names::item::DIAMOND_CHESTPLATE,
     ];
     const LEGS: [&str; 6] = [
-        "minecraft:leather_leggings",
-        "minecraft:copper_leggings",
-        "minecraft:golden_leggings",
-        "minecraft:chainmail_leggings",
-        "minecraft:iron_leggings",
-        "minecraft:diamond_leggings",
+        names::item::LEATHER_LEGGINGS,
+        names::item::COPPER_LEGGINGS,
+        names::item::GOLDEN_LEGGINGS,
+        names::item::CHAINMAIL_LEGGINGS,
+        names::item::IRON_LEGGINGS,
+        names::item::DIAMOND_LEGGINGS,
     ];
     const FEET: [&str; 6] = [
-        "minecraft:leather_boots",
-        "minecraft:copper_boots",
-        "minecraft:golden_boots",
-        "minecraft:chainmail_boots",
-        "minecraft:iron_boots",
-        "minecraft:diamond_boots",
+        names::item::LEATHER_BOOTS,
+        names::item::COPPER_BOOTS,
+        names::item::GOLDEN_BOOTS,
+        names::item::CHAINMAIL_BOOTS,
+        names::item::IRON_BOOTS,
+        names::item::DIAMOND_BOOTS,
     ];
     let i = usize::try_from(armor_type).ok()?;
     // The switch falls through to the next slot for unknown types.
@@ -290,14 +291,14 @@ pub fn can_replace_current_item(
         if curse {
             return false;
         }
-        let armor = |s| approximate(data, m.attrs.armor, s, slot, "minecraft:armor");
+        let armor = |s| approximate(data, m.attrs.armor, s, slot, names::attribute::ARMOR);
         let tough = |s| {
             approximate(
                 data,
                 m.attrs.armor_toughness,
                 s,
                 slot,
-                "minecraft:armor_toughness",
+                names::attribute::ARMOR_TOUGHNESS,
             )
         };
         let (na, ca) = (armor(new), armor(current));
@@ -331,7 +332,7 @@ pub fn can_replace_current_item(
             m.attrs.attack_damage,
             s,
             slot,
-            "minecraft:attack_damage",
+            names::attribute::ATTACK_DAMAGE,
         )
     };
     let (nd, cd) = (damage(new), damage(current));
@@ -427,10 +428,9 @@ pub fn tracking_update(ents: &crate::state::Entities, id: EntityId) -> Option<Ef
     Some(Effect::Tracking {
         entity: id,
         with_self: false,
-        packet: SharedPacket::of(&hybrid_protocol::packets::play::clientbound::SetEquipment {
-            entity_id,
-            slots,
-        }),
+        packet: SharedPacket::of(
+            &hybrid_protocol::packets::play::clientbound::SetEquipment { entity_id, slots },
+        ),
     })
 }
 
@@ -563,8 +563,16 @@ pub fn pick_up_items(
                 value: i64::from(data.stack.count),
                 ..crate::hooks::Event::new(crate::hooks::EventKind::EntityPickupItem)
             };
-            hooks.event(crate::hooks::HookWorld::split(t.level, t.ents), &mut ev);
+            hooks.event_entities(Some(t.level), t.ents, &mut ev);
             if ev.cancelled {
+                continue;
+            }
+            // The handlers write the entities at once: a mob they removed picks up nothing
+            // more, and an item they removed or emptied is not taken.
+            if t.mob_ref().removed {
+                break;
+            }
+            if t.ents.item(id).is_none_or(|d| d.stack.is_empty()) {
                 continue;
             }
         }
@@ -572,7 +580,9 @@ pub fn pick_up_items(
             f(t, id);
             continue;
         }
-        let stack = data.stack.clone();
+        let Some(stack) = t.ents.item(id).map(|d| d.stack.clone()) else {
+            continue;
+        };
         let equipped = equip_item_if_possible(t, &stack, rules);
         if equipped.is_empty() {
             continue;
@@ -601,15 +611,16 @@ pub fn take(t: &mut Tick<'_, '_>, item: EntityId, amount: i32) {
         let me = t.id;
         super::animal::item_picked_up(t.level.game_data(), t.ents, me, thrower, &stack);
     }
-    let (Some(item_net), Some(me)) = (
-        t.ents.store.get(item).map(|e| e.network_id().0),
+    let (Some((item_net, pos)), Some(me)) = (
+        t.ents.store.get(item).map(|e| (e.network_id().0, e.pos())),
         t.ents.store.get(t.id).map(|e| e.network_id().0),
     ) else {
         return;
     };
-    t.env.out.push(Effect::Tracking {
+    // The item may be discarded right after: the packet goes to its trackers where it was.
+    t.env.out.push(Effect::TrackingAt {
         entity: item,
-        with_self: false,
+        pos,
         packet: SharedPacket::of(&TakeItemEntity {
             item_id: item_net,
             player_id: me,
@@ -624,6 +635,9 @@ pub fn take(t: &mut Tick<'_, '_>, item: EntityId, amount: i32) {
         None => return,
     };
     if empty {
+        if let Some(brain) = t.mob().brain.as_deref_mut() {
+            brain.item_picked_up(item, pos);
+        }
         t.cx.discarded.push(item);
     } else if let Some(mut e) = t.ents.store.get_mut(item) {
         e.mark_data_dirty();
@@ -636,13 +650,15 @@ pub fn prevents_drop(data: Option<&hybrid_gamedata::GameData>, stack: &ItemStack
 }
 
 /// `Mob.dropCustomDeathLoot`'s equipment part: each slot drops with its chance when a player
-/// killed the mob (preserved slots always), damaged unless preserved.
+/// killed the mob (preserved slots always), damaged unless preserved. The emptied slots go to
+/// `emptied` (their `setItemSlot(slot, EMPTY)` is the caller's).
 pub fn death_drops(
     data: Option<&hybrid_gamedata::GameData>,
     m: &mut MobData,
     killed_by_player: bool,
     modified: &[f32; 8],
     out: &mut Vec<ItemStack>,
+    emptied: &mut Vec<EquipmentSlot>,
 ) {
     for slot in SLOTS {
         let i = usize::from(slot.ordinal());
@@ -670,6 +686,7 @@ pub fn death_drops(
             item::set_damage(&mut s, d);
         }
         out.push(s);
+        emptied.push(slot);
     }
 }
 
@@ -815,6 +832,71 @@ mod tests {
         // Non-finite and non-numeric values keep the default.
         assert_eq!(d[6], DEFAULT_DROP_CHANCE);
         assert_eq!(d[7], DEFAULT_DROP_CHANCE);
+    }
+
+    /// A mob's pickup sends `take_item_entity` with the taken amount to the item's trackers
+    /// at the item's position, so it still arrives when the emptied item is discarded in the
+    /// same tick (#1839).
+    #[test]
+    fn pickup_packet_outlives_the_discarded_item() {
+        use crate::mob::fam::SpawnReason;
+        use crate::output::Effect;
+        use hybrid_base::Vec3;
+        let mut level = crate::level::tests::flat_level();
+        let at = Vec3::new(0.5, -60.0, 0.5);
+        let mob = MobData::new(Kind::Zombie, 1);
+        let id = crate::mob::spawn::add_mob(&mut level, mob, at, 0.0, SpawnReason::Natural);
+        let net = level.network_ids().next();
+        let item_at = Vec3::new(1.5, -60.0, 0.5);
+        let item = level.entities.spawn_item(
+            net,
+            7,
+            item_at,
+            Vec3::ZERO,
+            0.0,
+            crate::state::item_entity::ItemData::new(
+                stack("minecraft:apple").with_count(5),
+                0,
+                None,
+                0,
+            ),
+        );
+        let me = level.entities.store.get(id).map(|e| e.network_id().0);
+        let (out, discarded) =
+            crate::level::mob_env::with_mob_env(&mut level, |level, ents, env, cx| {
+                let mut t = crate::mob::Tick {
+                    level,
+                    ents,
+                    env,
+                    cx,
+                    id,
+                };
+                take(&mut t, item, 2);
+                assert_eq!(t.ents.item(item).map(|d| d.stack.count), Some(3));
+                assert!(!t.cx.discarded.contains(&item));
+                take(&mut t, item, 3);
+                (std::mem::take(t.env.out), t.cx.discarded.clone())
+            });
+        assert_eq!(discarded, [item]);
+        let sent: Vec<_> = out
+            .iter()
+            .filter_map(|e| match e {
+                Effect::TrackingAt {
+                    entity,
+                    pos,
+                    packet,
+                } if *entity == item => Some((*pos, packet.body().to_vec())),
+                _ => None,
+            })
+            .collect();
+        let body = |amount| {
+            hybrid_protocol::frame::encode_body(&TakeItemEntity {
+                item_id: net.0,
+                player_id: me.unwrap_or_default(),
+                amount,
+            })
+        };
+        assert_eq!(sent, [(item_at, body(2)), (item_at, body(3))]);
     }
 
     #[test]

@@ -14,11 +14,13 @@ mod config;
 mod configuration;
 mod conn;
 mod connections;
+mod ending;
 pub mod handover;
 mod limits;
 mod outbound;
 mod oversized;
 mod player;
+pub mod profiles;
 pub mod query;
 pub mod rcon;
 mod sent_log;
@@ -34,7 +36,8 @@ pub mod velocity;
 pub const PROXY_COMMAND_CHANNEL: &str = "hybrid:proxy_command";
 
 pub use auth::{
-    AuthResult, Authenticator, KeyPair, SessionServer, is_valid_player_name, off_io, server_hash,
+    AuthResult, Authenticator, KeyPair, SessionServer, changed_profile, is_valid_player_name,
+    off_io, properties_json, server_hash,
 };
 pub use config::{
     HttpReceiver, HttpSender, IdleHook, NetConfig, RateLimit, ResourcePackInfo, StatusAnswer,
@@ -43,13 +46,13 @@ pub use config::{
 pub use configuration::{ConfigurationData, network_tags};
 pub use conn::rand_bytes;
 pub use connections::{ConnectionError, Connections, NetMemory};
-pub use hybrid_protocol::{Inbound, SharedPacket};
 pub use limits::{
     AddressMap, Admission, ConnectionGuard, ConnectionLimiter, ConnectionLimits, IpNet, Slot,
     ip_key,
 };
 pub use outbound::{Outbound, TickGate};
 pub use player::{ClientDetails, Injector, Joined, Latency, LoginCheck};
+pub use hybrid_protocol::{Inbound, SharedPacket};
 pub use status::{StatusCache, StatusInfo};
 
 use hybrid_protocol::text::{Component, style};
@@ -84,6 +87,9 @@ use tokio::sync::{Semaphore, mpsc};
 /// Transfers to the new tunnel relay let in at once at most.
 const MAX_RELAY_TRANSFERS: usize = 4096;
 
+/// The longest [`Network::shutdown`] waits for the players' connections to end.
+const SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// State shared by all connections.
 pub(crate) struct Shared {
     pub(crate) config: NetConfig,
@@ -113,6 +119,8 @@ pub(crate) struct Shared {
     pub(crate) adopting: std::sync::atomic::AtomicUsize,
     /// Connections in play (their [`Conn`](conn::Conn) has not ended yet).
     pub(crate) in_play: std::sync::atomic::AtomicUsize,
+    /// Connections in play and those still ending, for [`Network::shutdown`].
+    pub(crate) ending: Arc<ending::Ending>,
     /// Addresses of players the server transferred to its new tunnel relay, until when their
     /// transfer is let in ([`StreamAcceptor::expect_transfer`]).
     relay_transfers: std::sync::Mutex<Vec<(std::net::IpAddr, hybrid_platform::time::Instant)>>,
@@ -499,6 +507,7 @@ impl Network {
             handed: std::sync::Mutex::new(Vec::new()),
             adopting: std::sync::atomic::AtomicUsize::new(0),
             in_play: std::sync::atomic::AtomicUsize::new(0),
+            ending: Arc::default(),
             relay_transfers: std::sync::Mutex::default(),
             config,
         });
@@ -739,8 +748,15 @@ impl Network {
         Err(std::io::ErrorKind::Unsupported.into())
     }
 
-    /// Stops accepting and closes all connections.
+    /// Stops accepting and closes all connections. Waits up to [`SHUTDOWN_GRACE`] for the
+    /// players' connections to end: a player kicked just before reads the disconnect message
+    /// and the end of the stream, not a reset of a connection cut while it was written.
     pub fn shutdown(self) {
+        self.accept.abort();
+        let ending = Arc::clone(&self.shared.ending);
+        self.runtime.block_on(async move {
+            let _ = tokio::time::timeout(SHUTDOWN_GRACE, ending.idle()).await;
+        });
         self.runtime
             .shutdown_timeout(std::time::Duration::from_secs(1));
     }

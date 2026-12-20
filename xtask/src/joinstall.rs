@@ -2,12 +2,11 @@
 //! while players join, respawn, change dimension or teleport (a join once waited on the
 //! world's thread for the advancements a compute worker read, 20 to 60 s on a busy host).
 //!
-//! A release-fast server with a fresh world (default profile) runs pinned to two cores; its
-//! spawn area stays loaded (`warm-spawn`) and, while it is empty, it releases what a join
-//! builds again every second (`release-when-empty`). Once the spawn area is there, busy loops
-//! at the normal OS priority share the server's cores, so the compute workers (lowered
-//! priority, the idle scheduling class where the host allows it) get almost no CPU time, as
-//! on a busy host, while the tick threads still get their share. Then players join: one per
+//! A release-fast server with a fresh world (default profile) runs pinned to two cores.
+//! While empty, it releases what a join builds again every second (`release-when-empty`).
+//! After the first releases, busy loops at the normal OS priority share the server's cores,
+//! so compute workers with lowered priority (idle scheduling class where available) get
+//! almost no CPU time, as on a busy host. Tick threads still get their share. Players join one per
 //! second and a burst at once; what their joins need and the workers have not built must not
 //! hold up a tick. Once they are in, they walk, two change dimension, one teleports to chunks
 //! nobody generated and two die and respawn.
@@ -33,7 +32,7 @@ use hybrid_datagen::vanilla::remove_dir;
 
 /// Seconds without a finished tick after which the watchdog warns: the bound on a stall.
 const STALL_SECONDS: u32 = 1;
-/// Time after the start for the spawn area and the first releases of the empty server.
+/// Time after the start for the first releases of the empty server.
 const WARM_TIME: Duration = Duration::from_secs(10);
 /// Time the busy loops run before the first login (the empty server releases meanwhile).
 const BUSY_LEAD: Duration = Duration::from_secs(2);
@@ -216,7 +215,6 @@ impl Run {
             .env("HYBRID_ONLINE_MODE", "false")
             .env("HYBRID_ALLOW_FLIGHT", "true")
             .env("HYBRID_LEVEL_SEED", SEED)
-            .env("HYBRID_PERFORMANCE__CHUNKS__WARM_SPAWN", "true")
             .env("HYBRID_PERFORMANCE__MEMORY__RELEASE_WHEN_EMPTY", "1")
             .env("HYBRID_VIEW_DISTANCE", "4")
             .env("HYBRID_SIMULATION_DISTANCE", "4")

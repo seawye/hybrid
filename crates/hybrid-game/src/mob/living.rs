@@ -9,6 +9,7 @@
 )]
 
 use crate::actions::{ArmorStand, Game, LocationEffects, RidingActions};
+use hybrid_data::names;
 
 use crate::hook_events::Combuster;
 use hybrid_base::math::floor;
@@ -343,7 +344,7 @@ fn tick_air(t: &mut Tick<'_, '_>) {
             let bonus = crate::mob::equipment::attribute(
                 level_data,
                 m,
-                "minecraft:oxygen_bonus",
+                names::attribute::OXYGEN_BONUS,
                 0.0,
                 0.0,
                 1024.0,
@@ -591,7 +592,8 @@ fn ai_step(t: &mut Tick<'_, '_>) {
     {
         // Slow Falling and Levitation reset the fall distance before travelling.
         let m = t.mob();
-        if m.effects.has(hybrid_item::effect::MobEffect::SLOW_FALLING)
+        if m.effects
+            .has(hybrid_item::effect::MobEffect::SLOW_FALLING)
             || m.effects.has(hybrid_item::effect::MobEffect::LEVITATION)
         {
             m.fall_distance = 0.0;
@@ -771,7 +773,7 @@ fn block_jump_factor(t: &Tick<'_, '_>) -> f32 {
 fn block_speed_factor(t: &Tick<'_, '_>) -> f32 {
     let state = t.level.block(t.block_pos());
     let here = state.block().info().speed_factor;
-    let water = super::is_water(state) && state.block().name() == "minecraft:water";
+    let water = super::is_water(state) && state.block().name() == names::block::WATER;
     let factor = if water || t.env.facts.is_bubble_column(state) || here != 1.0 {
         here
     } else {
@@ -787,7 +789,7 @@ fn block_speed_factor(t: &Tick<'_, '_>) -> f32 {
     let efficiency = super::equipment::attribute(
         t.level.game_data(),
         m,
-        "minecraft:movement_efficiency",
+        names::attribute::MOVEMENT_EFFICIENCY,
         m.attrs.movement_efficiency,
         0.0,
         1.0,
@@ -968,11 +970,11 @@ pub(super) fn check_fall_damage(
                 }
                 Landing::Honey => {
                     // `HoneyBlock.fallOn`.
-                    kinds::play_sound(t, "minecraft:block.honey_block.slide", 1.0, 1.0);
+                    kinds::play_sound(t, names::sound_event::BLOCK_HONEY_BLOCK_SLIDE, 1.0, 1.0);
                     let id = t.id;
                     entity_event(t, id, 54);
                     if cause_fall_damage(t, distance, 0.2) && t.exists() {
-                        kinds::play_sound(t, "minecraft:block.honey_block.fall", 0.5, 0.75);
+                        kinds::play_sound(t, names::sound_event::BLOCK_HONEY_BLOCK_FALL, 0.5, 0.75);
                     }
                 }
                 Landing::Stalagmite => {
@@ -988,6 +990,9 @@ pub(super) fn check_fall_damage(
                     {
                         let dims = t.core().dims();
                         if crate::block::contact::can_trample(dims.width, dims.height) {
+                            // `pushEntitiesUp` snaps the mob within its own move: it has
+                            // not moved this tick for its body rotation (the push follows).
+                            t.core_mut().set_old_pos();
                             let id = t.id;
                             t.cx.actions
                                 .push(super::WorldAction::TrampleFarmland(on_pos, id, None));
@@ -1033,7 +1038,7 @@ fn fall_particles(t: &mut Tick<'_, '_>, distance: f64, on_state: BlockState, on_
     }
     let scale = (f64::from(0.2_f32) + f64::from(power) / 15.0).min(2.5);
     let count = (150.0 * scale) as i32;
-    let mut particle = crate::level::particles::simple("minecraft:block");
+    let mut particle = crate::level::particles::simple(names::particle_type::BLOCK);
     hybrid_protocol::codec::write_varint(&mut particle.options, i32::from(on_state.0));
     t.cx.send_particles(
         particle,
@@ -1112,7 +1117,8 @@ fn play_block_fall_sound(t: &mut Tick<'_, '_>) {
         return;
     }
     let st = state.block().sound();
-    let sound = hybrid_protocol::packets::play::clientbound::SoundEvent(i32::from(st.fall_sound));
+    let sound =
+        hybrid_protocol::packets::play::clientbound::SoundEvent(i32::from(st.fall_sound));
     play_sound_event(t, sound, st.volume * 0.5, st.pitch * 0.75);
 }
 
@@ -1303,7 +1309,9 @@ fn remove_despawned(ents: &mut crate::state::Entities, id: EntityId) {
 /// `Mob.getMaxFallDistance`.
 pub fn max_fall_distance(t: &Tick<'_, '_>) -> i32 {
     let m = t.mob_ref();
-    if t.target().is_none() {
+    if !m.target.is_some_and(|id| {
+        goals::can_attack_with_players(t, id, t.level.lent_path_exclusions.as_ref())
+    }) {
         return 3;
     }
     if m.kind == super::Kind::Creeper {

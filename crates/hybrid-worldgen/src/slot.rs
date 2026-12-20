@@ -17,8 +17,8 @@
 use hybrid_base::jcast;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use hybrid_nbt::{Budget, Compound, List, Tag};
 use rustc_hash::FxHashMap;
+use hybrid_nbt::{Budget, Compound, List, Tag};
 
 use hybrid_base::{BlockPos, ChunkPos};
 use hybrid_chunk::slots::{
@@ -35,7 +35,7 @@ use crate::generator::TerrainMemo;
 use crate::proto::ProtoTick;
 use crate::structure::long_set::LongOpenHashSet;
 use crate::structure::start::ChunkStarts;
-use crate::structure::{NeighbourStarts, ReferencedStarts, StructureRegistry};
+use crate::structure::{NeighbourStarts, ReferencedStarts, StructureId, StructureRegistry};
 use crate::{NeighbourBiomes, ProtoChunk, TerrainGenerator, TerrainJob};
 
 mod in_flight;
@@ -431,7 +431,9 @@ fn extra(chunk: &slots::ProtoChunk) -> Compound {
     chunk
         .extra
         .as_ref()
-        .and_then(|bytes| hybrid_nbt::read::read_network(&mut &bytes[..], &mut Budget::file()).ok())
+        .and_then(|bytes| {
+            hybrid_nbt::read::read_network(&mut &bytes[..], &mut Budget::file()).ok()
+        })
         .and_then(|tag| match tag {
             Some(Tag::Compound(c)) => Some(c),
             _ => None,
@@ -458,6 +460,15 @@ fn take(chunk: &slots::ProtoChunk, job: &Job<'_>) -> ProtoChunk {
         proto.set_sections(sections);
         proto.set_dense(dense);
         proto.set_noise_biome_sections(noise_biomes(chunk));
+        // `put` left the chunk's marks equal to the state's; a plugin generator's parts
+        // appended theirs since.
+        for pos in chunk
+            .post_processing
+            .iter()
+            .skip(proto.post_processing().len())
+        {
+            proto.mark_post_processing(pos.x, pos.y, pos.z);
+        }
         proto
     } else {
         debug_assert!(dense.is_none(), "dense chunk without generation state");
@@ -585,8 +596,11 @@ fn put(chunk: &mut slots::ProtoChunk, mut proto: ProtoChunk) {
             (kind, None)
         };
         let mut nbt = Vec::new();
-        if hybrid_nbt::write::write_network_compound(placeholder.as_ref().unwrap_or(data), &mut nbt)
-            .is_err()
+        if hybrid_nbt::write::write_network_compound(
+            placeholder.as_ref().unwrap_or(data),
+            &mut nbt,
+        )
+        .is_err()
         {
             continue;
         }
@@ -723,6 +737,13 @@ impl VanillaChunkGenerator {
 
     /// `unpackStructureReferences`: the stored references of a chunk from storage.
     fn read_references(&self, chunk: &slots::ProtoChunk, proto: &mut ProtoChunk) {
+        for (structure, keys) in self.stored_references(chunk) {
+            proto.set_references(structure, LongOpenHashSet::from_array(&keys));
+        }
+    }
+
+    /// The references a chunk stored (start chunk keys per structure, none empty).
+    fn stored_references(&self, chunk: &slots::ProtoChunk) -> Vec<(StructureId, Vec<i64>)> {
         let tags = extra(chunk);
         let Some(references) = tags
             .get("structures")
@@ -730,10 +751,11 @@ impl VanillaChunkGenerator {
             .and_then(|s| s.get("References"))
             .and_then(Tag::as_compound)
         else {
-            return;
+            return Vec::new();
         };
         let generator = self.terrain.get();
         let registry = generator.structures();
+        let mut out = Vec::new();
         for (name, value) in references.iter() {
             let (Some(structure), Tag::LongArray(keys)) = (registry.structure_id(name), value)
             else {
@@ -745,8 +767,23 @@ impl VanillaChunkGenerator {
                 .filter(|&key| ChunkPos::from_long(key).chessboard_distance(chunk.pos) <= 8)
                 .collect();
             if !keys.is_empty() {
-                proto.set_references(structure, LongOpenHashSet::from_array(&keys));
+                out.push((structure, keys));
             }
+        }
+        out
+    }
+
+    /// The references of a chunk past `StructureReferences`: from its generation state or as
+    /// it stored them.
+    fn references_of(&self, chunk: &slots::ProtoChunk) -> Vec<(StructureId, Vec<i64>)> {
+        match state(chunk) {
+            Some(state) => state
+                .structure_references()
+                .iter()
+                .filter(|(_, set)| !set.is_empty())
+                .map(|(structure, set)| (*structure, set.iter().collect()))
+                .collect(),
+            None => self.stored_references(chunk),
         }
     }
 
@@ -937,6 +974,59 @@ impl ChunkGenerator for VanillaChunkGenerator {
         self.terrain.set_custom_biomes(biomes);
     }
 
+    fn structure_pieces(
+        &self,
+        center: ChunkPos,
+        radius: u32,
+        targets: &[slots::ProtoChunk],
+        neighbours: &Neighbours<'_>,
+        out: &mut Vec<(BlockPos, BlockPos)>,
+    ) {
+        let r = i32::try_from(radius).unwrap_or(i32::MAX / 32);
+        let [min_x, min_z] = [center.x - r, center.z - r].map(|c| c * 16);
+        let [max_x, max_z] = [center.x + r, center.z + r].map(|c| c * 16 + 15);
+        let world_min = self.world.min_y;
+        let world_max = world_min + i32::try_from(self.world.height).unwrap_or(0) - 1;
+        let mut seen: Vec<(StructureId, i64)> = Vec::new();
+        let area = (-r..=r)
+            .flat_map(|dz| (-r..=r).map(move |dx| ChunkPos::new(center.x + dx, center.z + dz)));
+        for pos in area {
+            let Some(chunk) = chunk_at(targets, neighbours, pos)
+                .filter(|c| c.status >= ChunkStatus::StructureReferences)
+            else {
+                continue;
+            };
+            for (structure, keys) in self.references_of(chunk) {
+                for key in keys {
+                    if seen.contains(&(structure, key)) {
+                        continue;
+                    }
+                    seen.push((structure, key));
+                    let at = ChunkPos::from_long(key);
+                    let Some(start) = self.start_at(targets, neighbours, at, structure) else {
+                        continue;
+                    };
+                    for piece in start.pieces().iter() {
+                        let b = piece.bounding_box();
+                        if !b.intersects_xz(min_x, min_z, max_x, max_z) {
+                            continue;
+                        }
+                        // A piece whose height is not settled may end up at any height.
+                        let (bottom, top) = if piece.height_settled() {
+                            (b.min_y(), b.max_y())
+                        } else {
+                            (world_min, world_max)
+                        };
+                        out.push((
+                            BlockPos::new(b.min_x(), bottom, b.min_z()),
+                            BlockPos::new(b.max_x(), top, b.max_z()),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
     fn generate_features_steps(
         &self,
         targets: &mut [slots::ProtoChunk],
@@ -1006,6 +1096,10 @@ impl TerrainChunk for HookChunk<'_> {
             );
             *slot = u32::from(self.0.noise_biome(qx0 + x, qmin + y, qz0 + z));
         }
+    }
+
+    fn mark_post_processing(&mut self, pos: BlockPos) {
+        self.0.mark_post_processing(pos.x, pos.y, pos.z);
     }
 }
 

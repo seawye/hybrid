@@ -323,7 +323,10 @@ impl PlayerList {
     }
 
     /// The world of an online player with its published presence.
-    pub fn presence(&self, uuid: Uuid) -> Option<(WorldId, Arc<hybrid_game::presence::Presence>)> {
+    pub fn presence(
+        &self,
+        uuid: Uuid,
+    ) -> Option<(WorldId, Arc<hybrid_game::presence::Presence>)> {
         self.lock()
             .iter()
             .find(|p| p.uuid == uuid)
@@ -445,6 +448,14 @@ impl PlayerList {
         self.lock().clone()
     }
 
+    /// A copy of the first entry whose name equals `name` ignoring ASCII case.
+    pub fn named(&self, name: &str) -> Option<PlayerEntry> {
+        self.lock()
+            .iter()
+            .find(|p| p.name.eq_ignore_ascii_case(name))
+            .cloned()
+    }
+
     /// The tab list entries of all players, with current latencies.
     pub fn info_entries(&self) -> Vec<InfoEntry> {
         self.lock()
@@ -516,6 +527,21 @@ impl PlayerList {
         }
     }
 
+    /// A system message to one online player that accepts chat; `false` when it is not
+    /// online.
+    pub fn send_system(&self, viewer: Uuid, content: Component) -> bool {
+        let Some((sink, inbox)) = self.connection(viewer) else {
+            return false;
+        };
+        if lock_inbox(&inbox).accepts_system(false) {
+            sink.send_shared(&SharedPacket::of(&SystemChat {
+                content,
+                overlay: false,
+            }));
+        }
+        true
+    }
+
     /// `ServerPlayer.sendChatMessage` to one online player; `false` when it is not online.
     pub fn send_chat(
         &self,
@@ -550,11 +576,21 @@ impl PlayerList {
             .iter()
             .filter(|p| p.world == world && Some(p.uuid) != except)
             .filter(|p| {
-                p.presence.latest().is_some_and(|l| {
-                    let (dx, dy, dz) = (l.pos.x - pos.x, l.pos.y - pos.y, l.pos.z - pos.z);
+                p.presence.latest_pos().is_some_and(|l| {
+                    let (dx, dy, dz) = (l.x - pos.x, l.y - pos.y, l.z - pos.z);
                     dx * dx + dy * dy + dz * dz < range2
                 })
             })
+            .map(|p| Arc::clone(&p.sink))
+            .collect()
+    }
+
+    /// The connections of the players `hits` (sorted) that are in `world`, in the order of
+    /// [`PlayerList::near`]: for callers that found them in range themselves.
+    pub fn sinks_of(&self, world: WorldId, hits: &[u128]) -> Vec<Arc<dyn PacketSink>> {
+        self.lock()
+            .iter()
+            .filter(|p| p.world == world && hits.binary_search(&p.uuid.0).is_ok())
             .map(|p| Arc::clone(&p.sink))
             .collect()
     }

@@ -208,7 +208,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("hybrid-saved-{}", std::process::id()));
         let _ = hybrid_platform::fs::remove_dir_all(&dir);
         write_saved_data(&dir, "minecraft:raids", Compound::new().with("tick", 5)).unwrap();
-        let before = hybrid_platform::fs::read(saved_data_path(&dir, "minecraft:raids")).unwrap();
+        let before =
+            hybrid_platform::fs::read(saved_data_path(&dir, "minecraft:raids")).unwrap();
         let writer = FileWriter::start().unwrap();
         let store = SavedDataStore::new(&dir, writer.clone());
         store.register(Arc::new(Counter(AtomicBool::new(true))));

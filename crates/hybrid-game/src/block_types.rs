@@ -6,10 +6,11 @@ use hybrid_data::block::BlockId;
 use hybrid_data::block::property::{DOUBLE_BLOCK_HALF, WATERLOGGED};
 use hybrid_data::block::values::DoubleBlockHalf;
 use hybrid_data::block::{BlockState, flags};
+use hybrid_data::names;
 
 /// Whether a block has a `BannerBlockEntity`.
 pub fn is_banner(block: BlockId) -> bool {
-    block_entity_type(block) == "minecraft:banner"
+    block_entity_type(block) == names::block_entity_type::BANNER
 }
 
 /// The `minecraft:block_entity_type` name of a block (empty without one).

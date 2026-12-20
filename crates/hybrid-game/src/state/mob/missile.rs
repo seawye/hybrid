@@ -39,7 +39,7 @@ pub enum MissileKind {
 
 /// The data of a projectile. The fields beyond the common ones are used as each kind needs
 /// them; the owning family documents its use.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, hybrid_macros::CutTracked)]
 pub struct MissileData {
     pub kind: MissileKind,
     /// The entity that shot it (`Projectile.owner`), when loaded; looked up again by
@@ -55,7 +55,7 @@ pub struct MissileData {
     pub touching_water: bool,
     pub fluid_tracked: bool,
     /// The item it shows or carries (snowball, potion, trident, fireball item).
-    pub item: ItemStack,
+    pub item: crate::state::cut::Tracked<ItemStack>,
     /// `AbstractHurtingProjectile.accelerationPower`.
     pub acceleration: f64,
     /// Explosion power of large fireballs (`ExplosionPower`).
@@ -63,6 +63,9 @@ pub struct MissileData {
     /// The target of a shulker bullet or the attack target of fangs.
     pub target: Option<EntityId>,
     pub target_uuid: Option<u128>,
+    /// The `Presence::lives` of the player a firework rocket is attached
+    /// to (with `target_uuid`): the rocket follows that player object across worlds.
+    pub target_lives: u32,
     /// Kind specific integers (bullet flight steps and direction, fang warmup, trident
     /// loyalty and return state).
     pub ints: [i32; 4],

@@ -10,6 +10,7 @@
 use hybrid_base::math::wrap_degrees_f;
 use hybrid_base::{BlockPos, Vec3};
 use hybrid_data::block::BlockState;
+use hybrid_data::names;
 
 use super::path::{self, Evaluator, Path, PathMob, PathType, Search};
 use super::{Tick, can_see_sky, is_water};
@@ -838,10 +839,10 @@ fn trim_path(t: &mut Tick<'_, '_>) {
 fn is_cauldron(state: BlockState) -> bool {
     matches!(
         state.block().name(),
-        "minecraft:cauldron"
-            | "minecraft:water_cauldron"
-            | "minecraft:lava_cauldron"
-            | "minecraft:powder_snow_cauldron"
+        names::block::CAULDRON
+            | names::block::WATER_CAULDRON
+            | names::block::LAVA_CAULDRON
+            | names::block::POWDER_SNOW_CAULDRON
     )
 }
 

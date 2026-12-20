@@ -70,6 +70,7 @@ mod step;
 pub mod table;
 mod v26_2;
 mod v26_3;
+mod v26_4;
 
 pub use chain::{Adapter, ClientboundHalf, ServerboundHalf};
 pub use hybrid_protocol::State;
@@ -89,6 +90,7 @@ use generated as g;
 
 /// The older versions this build translates, newest first.
 pub const SUPPORTED: &[Version] = &[
+    version(g::v26_4::ID, g::v26_4::PROTOCOL, &["26.4"]),
     version(g::v26_3::ID, g::v26_3::PROTOCOL, &["26.3"]),
     version(g::v26_2::ID, g::v26_2::PROTOCOL, &["26.2"]),
     version(
@@ -127,6 +129,12 @@ impl Version {
     pub fn has_configuration(&self) -> bool {
         self.protocol >= legacy::V1_20_2
     }
+
+    /// Whether the client logs in with the key exchange of 26.4 (run with its own protocol
+    /// number) instead of the RSA login and early compression of the versions before.
+    pub fn has_key_exchange(&self) -> bool {
+        self.protocol >= g::v26_4::PROTOCOL
+    }
 }
 
 const fn version(id: &'static str, protocol: i32, names: &'static [&'static str]) -> Version {
@@ -145,8 +153,8 @@ pub(crate) const LEGACY_STEPS: &[&table::Tables] = &[
     &g::v1_20_4::TABLES,
 ];
 
-/// The steps from 1.20.5 below the hand-written ones (26.2 ↔ 26.3, [`v26_2`], and the newest,
-/// 26.3 ↔ 26.4, [`v26_3`]), oldest first. Each
+/// The steps from 1.20.5 below the hand-written ones (26.2 ↔ 26.3, [`v26_2`], 26.3 ↔ 26.4,
+/// [`v26_3`], and the newest, 26.4 ↔ 26.4.1, [`v26_4`]), oldest first. Each
 /// translates between its version and the next with the shared step code ([`step`]).
 pub(crate) const STEPS: &[&table::Tables] = &[
     &g::v1_20_6::TABLES,
@@ -163,7 +171,8 @@ pub(crate) const STEPS: &[&table::Tables] = &[
 
 // The newest step must end at the server's version: after a version switch the build fails
 // here until the step from the previous version (kept by `version update --final`) is written.
-const _: () = assert!(g::v26_3::NEXT_PROTOCOL == hybrid_protocol::PROTOCOL_VERSION);
+const _: () = assert!(g::v26_4::NEXT_PROTOCOL == hybrid_protocol::PROTOCOL_VERSION);
+const _: () = assert!(g::v26_3::NEXT_PROTOCOL == g::v26_4::PROTOCOL);
 const _: () = assert!(g::v26_2::NEXT_PROTOCOL == g::v26_3::PROTOCOL);
 // The steps must chain without gaps.
 #[allow(
@@ -197,13 +206,13 @@ const _: () = {
 pub(crate) fn names(protocol: i32) -> &'static [&'static str] {
     match SUPPORTED.iter().find(|v| v.protocol == protocol) {
         Some(v) => v.names,
-        None => &[g::v26_3::NEXT_ID],
+        None => &[g::v26_4::NEXT_ID],
     }
 }
 
 /// The server's entity type id of players.
 pub(crate) fn player_type() -> i32 {
-    g::v26_3::NEW_ENTITY_TYPES
+    g::v26_4::NEW_ENTITY_TYPES
         .iter()
         .position(|n| *n == "minecraft:player")
         .and_then(|i| i32::try_from(i).ok())

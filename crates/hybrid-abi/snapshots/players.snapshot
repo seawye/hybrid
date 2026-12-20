@@ -1,4 +1,5 @@
-abi 1.20
+abi 1.22
+type ClickCallbackFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,player:Uuid,payload:Str,)->Status
 const sound_source::MASTER: u32 = 0
 const sound_source::MUSIC: u32 = 1
 const sound_source::RECORD: u32 = 2
@@ -39,17 +40,6 @@ const input_mode::GAMEPAD: u32 = 3
 const input_mode::MOTION_CONTROLLER: u32 = 4
 const position_flag::ALIVE: u32 = 1
 const position_flag::SPECTATOR: u32 = 2
-const snapshot_flag::ONLINE: u32 = 1
-const snapshot_flag::VALID: u32 = 2
-const snapshot_flag::ALIVE: u32 = 4
-const snapshot_flag::SPECTATOR: u32 = 8
-const snapshot_flag::SNEAKING: u32 = 16
-const snapshot_flag::SPRINTING: u32 = 32
-const snapshot_flag::GLIDING: u32 = 64
-const snapshot_flag::SWIMMING: u32 = 128
-const snapshot_flag::FLYING: u32 = 256
-const snapshot_flag::MAY_FLY: u32 = 512
-const snapshot_flag::ON_GROUND: u32 = 1024
 const sign_flag::GLOWING: u32 = 1
 const sign_flag::HANGING: u32 = 2
 const equipment_slot::MAINHAND: u32 = 0
@@ -60,6 +50,8 @@ const equipment_slot::CHEST: u32 = 4
 const equipment_slot::HEAD: u32 = 5
 const equipment_slot::BODY: u32 = 6
 const equipment_slot::SADDLE: u32 = 7
+const profile_flag::TEXTURES: u32 = 1
+const profile_flag::CACHED: u32 = 2
 struct ChatSpec size=96 align=8
   size: u32 @0
   chat_type: Str @8
@@ -153,37 +145,20 @@ struct PlayerPosition size=96 align=8
   yaw: f32 @80
   pitch: f32 @84
   flags: u32 @88
-struct KnownPlayer size=40 align=8
+struct ClickCallbackSpec size=56 align=8
+  size: u32 @0
+  run: ClickCallbackFn @8
+  drop: Option<DropFn> @16
+  user: *mutc_void @24
+  uses: u32 @32
+  ttl_seconds: u32 @36
+  player: Uuid @40
+struct KnownPlayer size=48 align=8
   size: u32 @0
   player: Uuid @8
   name: Str @24
-struct PlayerSnapshot size=160 align=8
-  size: u32 @0
-  flags: u32 @4
-  player: Uuid @8
-  world: WorldHandle @24
-  entity_id: i32 @32
-  game_mode: u32 @36
-  op_level: u32 @40
-  ping: i32 @44
-  client_view_distance: i32 @48
-  pos: Vec3 @56
-  eye: Vec3 @80
-  yaw: f32 @104
-  pitch: f32 @108
-  health: f32 @112
-  max_health: f32 @116
-  absorption: f32 @120
-  food: i32 @124
-  saturation: f32 @128
-  exhaustion: f32 @132
-  xp_level: i32 @136
-  xp_progress: f32 @140
-  xp_total: i32 @144
-  walk_speed: f32 @148
-  fly_speed: f32 @152
-  held_slot: i32 @156
-struct Players size=472 align=8
+  last_seen: i64 @40
+struct Players size=488 align=8
   online(plugin:PluginId)->Each<Uuid> [global] @8
   find(plugin:PluginId,name:Str)->Uuid [global] @16
   name(plugin:PluginId,player:Uuid)->Str [global] @24
@@ -240,5 +215,7 @@ struct Players size=472 align=8
   spectator_target(ctx:Ctx,player:Uuid)->Uuid [read(player)] @432
   move_now(ctx:Ctx,player:Uuid,to:In<Location>) [host] @440
   hidden_by_default(plugin:PluginId)->Each<Uuid> [global] @448
-  snapshot(plugin:PluginId,player:Uuid)->PlayerSnapshot [global] @456
-  snapshots(plugin:PluginId)->Each<PlayerSnapshot> [global] @464
+  item_use_hand(plugin:PluginId,player:Uuid)->i32 [global] @456
+  find_known(plugin:PluginId,name:Str)->Each<KnownPlayer> [global] @464
+  lookup_profile(plugin:PluginId,name:Str,id:Uuid,flags:u32)->Str [global] @472
+  click_callback(plugin:PluginId,spec:In<ClickCallbackSpec>)->u64 [host] @480

@@ -60,6 +60,10 @@ impl<P: ?Sized> Slot<P> {
         Ok(())
     }
 
+    pub(crate) fn empty(&self) -> bool {
+        self.filled.is_none()
+    }
+
     /// Takes the implementation at the end of startup. `None` if nobody claimed the slot;
     /// the caller then installs the built-in implementation.
     pub fn take(self) -> Option<(Box<P>, Origin)> {

@@ -68,13 +68,18 @@ pub(super) fn report(dir: &Path, version: &str, description: &str, payload: &(dy
 
 /// Writes `crash-reports/crash-<time>-server.txt` and logs where.
 pub(crate) fn write_report(dir: &Path, version: &str, description: &str, details: &str) {
-    let time = hybrid_platform::time::wall();
-    let name = crate::session_recording::utc_name(time);
+    let secs = hybrid_platform::time::wall()
+        .duration_since(hybrid_platform::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    // Local time, as Vanilla's reports.
+    let (y, mo, d, h, mi, s) = hybrid_base::date::local(secs);
     let folder = dir.join("crash-reports");
-    let path: PathBuf = folder.join(format!("crash-{name}-server.txt"));
+    let path: PathBuf = folder.join(format!(
+        "crash-{y:04}-{mo:02}-{d:02}_{h:02}.{mi:02}.{s:02}-server.txt"
+    ));
     let thread = std::thread::current();
     let mut text = String::from("---- Minecraft Crash Report ----\n\n");
-    let _ = writeln!(text, "Time: {name} UTC");
+    let _ = writeln!(text, "Time: {y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02}");
     let _ = writeln!(text, "Description: {description}\n");
     let _ = writeln!(text, "{details}\n");
     let _ = writeln!(text, "-- System Details --\nDetails:");
@@ -130,14 +135,20 @@ pub(super) fn emergency_save(
                 Some(Route::Server) | None => None,
             })
             .collect();
+        let owners = global.world.dimensions.worlds().count();
         for (index, sender) in senders {
             let Ok(id) = u16::try_from(index).map(WorldId) else {
                 continue;
             };
             let done = done.clone();
+            let state = Arc::clone(&global);
             let task = Box::new(move |world: &mut crate::world::ServerWorld| {
-                world.save(true, skip_chunks);
-                let _ = done.send(id);
+                world.save(true, skip_chunks, true);
+                if state.world.level.writer().journal().is_none()
+                    || (!world.in_transit() && !world.level().chunks.outstanding_writes())
+                {
+                    let _ = done.send(id);
+                }
             });
             if sender.send(WorldMsg::Task(task)).is_ok() {
                 pending.push(id);
@@ -157,7 +168,17 @@ pub(super) fn emergency_save(
         global.systems.game.save(&global.world.level.data);
         global.world.level.save();
         global.world.level.writer().flush();
-        if asked == 0 {
+        let writer = global.world.level.writer();
+        if let Some(j) = writer.journal()
+            && (skip_chunks
+                || asked == 0
+                || asked != owners
+                || !unsaved.is_empty()
+                || j.in_transit()
+                || !writer.publish_now())
+        {
+            log::error!("Incomplete emergency save, keeping the previous common recovery point");
+        } else if asked == 0 {
             log::error!("The worlds tick on the hanging server thread and were not saved");
         } else if unsaved.is_empty() {
             log::error!("Saved all worlds");

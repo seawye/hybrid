@@ -9,7 +9,7 @@ use super::ReadWorld;
 use hybrid_abi::{chunks::chunk_state, status};
 use hybrid_base::ChunkPos;
 use hybrid_base::hash::FxHashMap;
-use hybrid_game::level::{FORCED_TICKET_LEVEL, Level};
+use hybrid_game::level::FORCED_TICKET_LEVEL;
 use hybrid_world::chunks::{
     BLOCK_TICKING_LEVEL, Chunks, ENTITY_TICKING_LEVEL, TicketId, Visibility,
 };
@@ -63,7 +63,8 @@ impl hybrid_plugin_host::api::chunks::ChunkCaptured for Captured {
                 codec,
                 dimension,
                 pos,
-            } => match hybrid_storage::blocking::load(&*store, &*codec, dimension, &[pos]).pop() {
+            } => match hybrid_storage::blocking::load(&*store, &*codec, dimension, &[pos]).pop()
+            {
                 Some(Ok(Some(chunk))) => std::sync::Arc::new(chunk),
                 Some(Ok(None)) => return Ok(None),
                 None => return Err(status::ERROR),
@@ -85,8 +86,7 @@ impl hybrid_plugin_host::api::chunks::ChunkCaptured for Captured {
 /// `ServerLevel.setChunkForced` as `/forceload add` and `remove` of one chunk (saved with the
 /// world's chunk tickets).
 pub(super) fn force_load(w: &mut PluginWorld<'_>, x: i32, z: i32, on: bool) {
-    let Level { chunks, forced, .. } = w.0.level_mut();
-    forced.set(chunks, ChunkPos::new(x, z), on);
+    w.0.level_mut().set_chunk_forced(ChunkPos::new(x, z), on);
 }
 
 /// The chunk tickets plugins hold in a world: while at least one plugin holds one on a chunk,

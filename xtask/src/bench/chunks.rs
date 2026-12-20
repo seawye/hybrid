@@ -180,8 +180,8 @@ fn in_session<T>(
 ) -> Result<T> {
     start_with(&ctx.host, Target::Hybrid, profile, &[])?;
     let o = options(&[], 0, 0);
-    let result = Session::open(&ctx.host, Target::Hybrid, &o, &["--movement", "still"]).and_then(
-        |mut session| {
+    let result = Session::open(&ctx.host, Target::Hybrid, &o, &["--movement", "still"])
+        .and_then(|mut session| {
             let r = (|| {
                 session.bot(&format!("target {bots}"))?;
                 if !session.wait_online(bots)? {
@@ -201,8 +201,7 @@ fn in_session<T>(
             })();
             session.close();
             r
-        },
-    );
+        });
     let _ = bench_cmd(&ctx.host, &["stop", "hybrid"]);
     result
 }

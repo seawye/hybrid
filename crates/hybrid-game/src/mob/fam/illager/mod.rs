@@ -19,6 +19,7 @@ pub mod vex;
 pub mod witch;
 
 use crate::actions::{Game, RaidActions};
+use hybrid_data::names;
 
 use hybrid_base::random::{LegacyRandom, RandomSource};
 use hybrid_base::{BlockPos, Vec3};
@@ -66,7 +67,7 @@ impl Default for State {
             heal_cooldown: 0,
             speed_before_drinking: None,
             charging_crossbow: false,
-            inventory: None,
+            inventory: crate::state::cut::Tracked::new(None),
             crossbow_sounds: crate::state::crossbow::UseFlags::default(),
             johnny: false,
             spell_ticks: 0,
@@ -275,7 +276,7 @@ impl FamilyHooks for Hooks {
 
     fn hurt_sound(_data: Option<&hybrid_gamedata::GameData>, m: &MobData) -> &'static str {
         match m.kind {
-            Kind::Shulker if st(m).peek == 0 => "minecraft:entity.shulker.hurt_closed",
+            Kind::Shulker if st(m).peek == 0 => names::sound_event::ENTITY_SHULKER_HURT_CLOSED,
             _ => m.kind.default_sound(DefaultSound::Hurt),
         }
     }
@@ -387,7 +388,7 @@ impl FamilyHooks for Hooks {
             Kind::Illusioner => {
                 m.equipment.set(
                     EquipmentSlot::MainHand,
-                    super::super::equipment::stack("minecraft:bow"),
+                    super::super::equipment::stack(names::item::BOW),
                 );
                 raider::finalize_spawn(data, m, ctx);
             }
@@ -687,7 +688,7 @@ impl FamilyHooks for Hooks {
                         let stack = hybrid_item::item_nbt::stack_from_nbt(c);
                         let _ = crate::mob::fam::village::merchant::container_add(&mut inv, stack);
                     }
-                    s.inventory = inv.iter().any(|i| !i.is_empty()).then(|| Box::new(inv));
+                    *s.inventory = inv.iter().any(|i| !i.is_empty()).then(|| Box::new(inv));
                 }
             }
             Kind::Shulker => {

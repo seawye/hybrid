@@ -1,16 +1,18 @@
 //! The kick for floating too long (`ServerGamePacketListenerImpl`: `clientIsFloating`,
 //! `aboveGroundTickCount` and their vehicle counterparts). A move the server takes while
 //! nothing is below the player (or the vehicle it steers) and no block is around it marks it
-//! floating; a connection tick counts the floating ticks, and more than
+//! floating. Connection ticks count only confirmed air, and more than
 //! `getMaximumFlyingTicks` disconnect the client. `allow-flight` turns it off.
 
-use hybrid_base::math::{ceil, floor};
+use hybrid_base::math::ceil;
 use hybrid_base::{Aabb, BlockPos};
+use hybrid_data::names;
 use hybrid_world::entity::{EntityFlags, EntityId};
 
 use super::movement::Kick;
 use crate::mob::{Kind, physics::Blocks};
-use crate::state::Entities;
+use crate::state::{Entities, Level};
+use hybrid_data::block::BlockState;
 use hybrid_item::effect::MobEffect;
 
 /// The player's `gravity` attribute default.
@@ -19,6 +21,13 @@ const PLAYER_GRAVITY: f64 = 0.08;
 const BOAT_GRAVITY: f64 = 0.04;
 
 pub use crate::state::player::floating::Floating;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Terrain {
+    Air,
+    Pending,
+    Block,
+}
 
 /// What the floating part of a connection tick reads of the player.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -31,6 +40,8 @@ pub struct FloatTick {
     pub gravity: f64,
     /// `getGravity()` of the root vehicle, if the player steers it (`getControllingPassenger`).
     pub vehicle_gravity: Option<f64>,
+    /// The area around the player or the root vehicle it steers.
+    terrain: Terrain,
 }
 
 impl Floating {
@@ -65,18 +76,19 @@ impl Floating {
     /// The floating part of `tickPlayer`: a kick once the player or its vehicle floated
     /// longer than `getMaximumFlyingTicks` allows.
     pub fn tick(&mut self, t: &FloatTick) -> Option<Kick> {
-        if self.player && !t.grounded {
+        if !self.player || t.grounded || t.terrain == Terrain::Block {
+            self.player = false;
+            self.above_ground_ticks = 0;
+        } else if t.terrain == Terrain::Air {
             self.above_ground_ticks = self.above_ground_ticks.saturating_add(1);
             if self.above_ground_ticks > max_flying_ticks(t.gravity) {
                 log::warn!("Player was kicked for floating too long!");
                 return Some(Kick::flying());
             }
-        } else {
-            self.player = false;
-            self.above_ground_ticks = 0;
         }
         match t.vehicle_gravity {
-            Some(gravity) if self.vehicle => {
+            Some(_) if self.vehicle && t.terrain == Terrain::Pending => {}
+            Some(gravity) if self.vehicle && t.terrain == Terrain::Air => {
                 self.above_ground_vehicle_ticks = self.above_ground_vehicle_ticks.saturating_add(1);
                 if self.above_ground_vehicle_ticks > max_flying_ticks(gravity) {
                     log::warn!("Player was kicked for floating a vehicle too long!");
@@ -105,14 +117,23 @@ pub fn max_flying_ticks(gravity: f64) -> i32 {
     ceil(80.0 * (0.08 / gravity).max(1.0))
 }
 
-/// `noBlocksAround`: only air in the box grown by 1/16 and reaching 0.55 down.
-pub fn no_blocks_around(blocks: &dyn Blocks, aabb: Aabb) -> bool {
+/// `noBlocksAround`: the box grown by 1/16 and reaching 0.55 down.
+fn scan_bounds(aabb: Aabb) -> (BlockPos, BlockPos) {
     let b = aabb
         .inflate(0.0625, 0.0625, 0.0625)
         .expand_towards(0.0, -0.55, 0.0);
-    for x in floor(b.min_x)..=floor(b.max_x) {
-        for z in floor(b.min_z)..=floor(b.max_z) {
-            for y in floor(b.min_y)..=floor(b.max_y) {
+    (
+        BlockPos::containing(b.min_x, b.min_y, b.min_z),
+        BlockPos::containing(b.max_x, b.max_y, b.max_z),
+    )
+}
+
+/// Whether the move sees only air around the player or vehicle.
+pub fn no_blocks_around(blocks: &dyn Blocks, aabb: Aabb) -> bool {
+    let (min, max) = scan_bounds(aabb);
+    for x in min.x..=max.x {
+        for z in min.z..=max.z {
+            for y in min.y..=max.y {
                 if !blocks.state(BlockPos::new(x, y, z)).is_air() {
                     return false;
                 }
@@ -120,6 +141,24 @@ pub fn no_blocks_around(blocks: &dyn Blocks, aabb: Aabb) -> bool {
         }
     }
     true
+}
+
+/// A teleport acknowledgement can precede the full chunk. Recheck even without
+/// another move, since the collision view returns air for missing terrain.
+fn terrain(level: &Level, aabb: Aabb) -> Terrain {
+    let (mut min, mut max) = scan_bounds(aabb);
+    min.y = min.y.max(level.min_y());
+    max.y = max.y.min(level.max_y());
+    let mut result = Terrain::Air;
+    level
+        .chunks
+        .view()
+        .blocks_in(min, max, |state| match state {
+            Some(id) if !BlockState(id).is_air() => result = Terrain::Block,
+            None if result == Terrain::Air => result = Terrain::Pending,
+            _ => {}
+        });
+    result
 }
 
 /// The player may float without a kick: a spectator, flight allowed by its abilities
@@ -151,7 +190,8 @@ pub fn is_flying_vehicle(ents: &Entities, vehicle: EntityId) -> bool {
 }
 
 /// The [`FloatTick`] of the player `id`.
-pub fn float_tick(ents: &Entities, id: EntityId) -> Option<FloatTick> {
+pub fn float_tick(level: &Level, id: EntityId) -> Option<FloatTick> {
+    let ents = &level.entities;
     let entity = ents.store.get(id)?;
     let player = ents.player(id)?;
     // `getGravity()`: the `gravity` attribute with its base, equipment and effect modifiers.
@@ -160,7 +200,7 @@ pub fn float_tick(ents: &Entities, id: EntityId) -> Option<FloatTick> {
     } else {
         crate::mob::attack::player_data_attribute(
             player,
-            "minecraft:gravity",
+            names::attribute::GRAVITY,
             PLAYER_GRAVITY,
             -1.0,
             1.0,
@@ -172,18 +212,24 @@ pub fn float_tick(ents: &Entities, id: EntityId) -> Option<FloatTick> {
     }
     let vehicle_gravity = (root != id && crate::riding::controls(ents, id, root))
         .then(|| vehicle_gravity(ents, root));
+    let bounds = if root == id {
+        entity.aabb()
+    } else {
+        ents.store.get(root)?.aabb()
+    };
     Some(FloatTick {
         grounded: player.survival.sleeping_pos.is_some()
             || root != id
             || player.survival.health <= 0.0,
         gravity,
         vehicle_gravity,
+        terrain: terrain(level, bounds),
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{FloatTick, Floating, max_flying_ticks};
+    use super::{FloatTick, Floating, Terrain, max_flying_ticks};
 
     #[test]
     fn flying_ticks_follow_gravity() {
@@ -196,6 +242,7 @@ mod tests {
     #[test]
     fn floating_longer_than_allowed_kicks() {
         let t = FloatTick {
+            terrain: Terrain::Air,
             grounded: false,
             gravity: 0.08,
             vehicle_gravity: None,
@@ -228,6 +275,7 @@ mod tests {
     #[test]
     fn a_teleport_starts_the_count_over() {
         let t = FloatTick {
+            terrain: Terrain::Air,
             grounded: false,
             gravity: 0.08,
             vehicle_gravity: Some(0.08),
@@ -252,6 +300,7 @@ mod tests {
     #[test]
     fn a_floating_vehicle_kicks_its_driver() {
         let t = FloatTick {
+            terrain: Terrain::Air,
             grounded: true,
             gravity: 0.08,
             vehicle_gravity: Some(0.04),

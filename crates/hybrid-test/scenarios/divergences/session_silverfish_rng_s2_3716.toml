@@ -1,0 +1,3 @@
+tick = 3716
+cause = "Session replay 30100/2026-12-05_12-07-08 segment s2 at local tick 3716 (stronghold portal room with a silverfish spawner): two silverfish appear at the same positions, motion, rotation and health in both servers but with another random state (rng), so the spawned mobs' random sources are seeded differently (entity id or creation order of the spawner's spawns); not analysed further. The registration of random scenario seed 20800024 (dig tick order) is fuzz_sand_rail_drops"
+owner = "gameplay-developer (spawner spawns)"

@@ -1,6 +1,7 @@
 //! A player's air supply beyond its tick: Respiration, and the maximum a plugin set.
 
 use crate::actions::{Game, PlayerUse};
+use hybrid_data::names;
 
 use hybrid_nbt::{Compound, Tag};
 
@@ -15,7 +16,8 @@ pub(super) fn decrease(
     player: &mut PlayerData,
     air: i32,
 ) -> i32 {
-    let bonus = Game::equipment_attribute(data, &player.inventory, "minecraft:oxygen_bonus", 0.0);
+    let bonus =
+        Game::equipment_attribute(data, &player.inventory, names::attribute::OXYGEN_BONUS, 0.0);
     if bonus > 0.0 && player.survival.random.next_double() >= 1.0 / (bonus + 1.0) {
         air
     } else {

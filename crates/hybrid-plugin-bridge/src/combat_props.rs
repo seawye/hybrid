@@ -8,7 +8,9 @@ use hybrid_abi::status;
 use hybrid_abi::{Str, Value};
 use hybrid_base::Vec3 as GameVec3;
 use hybrid_game::entities::Entities;
-use hybrid_game::survival::{CombatEntry, CombatTracker, DamageSource, DamageTypes, FallLocation};
+use hybrid_game::survival::{
+    CombatEntry, CombatTracker, DamageSource, DamageTypes, FallLocation,
+};
 use hybrid_nbt::{Compound, List, Tag};
 use hybrid_world::entity::EntityId;
 
@@ -178,7 +180,8 @@ fn player_change(ents: &mut Entities, entity: u128, what: u32) -> Result<Value> 
 
 /// `startAutoSpinAttack(ticks, damage, item)` with the plugin's item.
 fn riptide(w: &mut PluginWorld<'_>, entity: u128, spec: &ActionSpec) -> Result<Value> {
-    let c = hybrid_nbt::snbt::parse_compound(data(spec)?).map_err(|_| status::INVALID_ARGUMENT)?;
+    let c =
+        hybrid_nbt::snbt::parse_compound(data(spec)?).map_err(|_| status::INVALID_ARGUMENT)?;
     let damage = match c.get("damage") {
         Some(Tag::Float(f)) => *f,
         Some(Tag::Double(d)) => {
@@ -437,16 +440,19 @@ fn death_message(w: &mut PluginWorld<'_>, entity: u128) -> Result<String> {
     super::entity_gap_acts::in_world(w, entity, |_, ents, env, _, id| {
         use hybrid_game::mob::attacker_name;
         let credit = if let Some(p) = ents.player(id) {
+            // The name it hurt with while the credit is in another world.
             hybrid_game::survival::kill_credit(&p.survival)
+                .and_then(|c| attacker_name(ents, env, c))
+                .map(|a| a.name)
+                .or_else(|| hybrid_game::survival::kill_credit_name(&p.survival))
         } else {
             ents.mob(id)
                 .and_then(|m| m.last_hurt_by_player.or(m.last_hurt_by_mob))
+                .and_then(|c| attacker_name(ents, env, c))
+                .map(|a| a.name)
         };
         let victim = attacker_name(ents, env, id)
             .map_or_else(hybrid_protocol::text::Component::empty, |a| a.name);
-        let credit = credit
-            .and_then(|c| attacker_name(ents, env, c))
-            .map(|a| a.name);
         out = Some(t.death_message(env.types, victim, credit).to_json_string());
         true
     })?;

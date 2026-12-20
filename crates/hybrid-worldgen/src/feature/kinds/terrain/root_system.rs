@@ -1,10 +1,10 @@
 //! `RootSystemFeature`: a tree on the surface above a column of rooted blocks and hanging roots.
 
+use serde_json::Value;
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Direction};
 use hybrid_chunk::HeightmapKind;
 use hybrid_data::block::BlockState;
-use serde_json::Value;
 
 use super::{is_lava, is_water};
 use crate::Error;

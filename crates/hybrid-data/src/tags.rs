@@ -1,16 +1,21 @@
-//! Typed handles of Vanilla's built-in tags of the registries code tests (`minecraft:item`,
-//! `minecraft:block`, `minecraft:entity_type`), generated from the pinned version: a misspelt
-//! tag does not compile. A handle is the tag's number among the built-in tags of its registry;
+//! Typed handles of Vanilla's built-in tags of every registry with tags (`item::LOGS` is an
+//! [`ItemTag`], `damage_type::IS_FIRE` a [`DamageTypeTag`], `biome::IS_OCEAN` a [`BiomeTag`]),
+//! generated from the pinned version: a misspelt or removed tag does not compile. A handle is
+//! the tag's number among the built-in tags of its registry. For items, blocks and entity types
 //! the game data resolves the loaded members of every tag once per (re)load, so testing a
-//! handle needs no name lookup.
+//! handle needs no name lookup; the other registries' handles name their tag ([`BiomeTag::name`])
+//! for the lookups by name.
 
 macro_rules! tag_type {
-    ($(#[$doc:meta])* $ty:ident, $module:ident) => {
-        $(#[$doc])*
+    ($ty:ident, $module:ident, $registry:literal) => {
+        #[doc = concat!("A built-in `", $registry, "` tag.")]
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
         pub struct $ty(pub(crate) u16);
 
         impl $ty {
+            /// The registry of the tags.
+            pub const REGISTRY: &'static str = $registry;
+
             /// The number of built-in tags of the registry.
             pub const COUNT: usize = $module::NAMES.len();
 
@@ -31,8 +36,9 @@ macro_rules! tag_type {
 
             /// The tag's qualified name (`minecraft:logs`, without `#`).
             #[must_use]
-            pub fn name(self) -> &'static str {
-                $module::NAMES.get(self.index()).copied().unwrap_or_default()
+            pub const fn name(self) -> &'static str {
+                // A handle is always one of the generated tags.
+                $module::NAMES[self.index()]
             }
 
             /// The built-in tag `name` (qualified, without `#`), if it is one.
@@ -44,39 +50,15 @@ macro_rules! tag_type {
                     .and_then(Self::from_index)
             }
         }
+
+        #[doc = concat!("The built-in `", $registry, "` tags.")]
+        pub mod $module {
+            pub use crate::generated::tags::$module::*;
+        }
     };
 }
 
-tag_type!(
-    /// A built-in `minecraft:item` tag.
-    ItemTag,
-    item
-);
-tag_type!(
-    /// A built-in `minecraft:block` tag.
-    BlockTag,
-    block
-);
-tag_type!(
-    /// A built-in `minecraft:entity_type` tag.
-    EntityTypeTag,
-    entity_type
-);
-
-/// The built-in `minecraft:item` tags (`item::LOGS`).
-pub mod item {
-    pub use crate::generated::tags::item::*;
-}
-
-/// The built-in `minecraft:block` tags (`block::LOGS`).
-pub mod block {
-    pub use crate::generated::tags::block::*;
-}
-
-/// The built-in `minecraft:entity_type` tags (`entity_type::UNDEAD`).
-pub mod entity_type {
-    pub use crate::generated::tags::entity_type::*;
-}
+crate::generated::tags::for_each_registry!(tag_type);
 
 #[cfg(test)]
 mod tests {

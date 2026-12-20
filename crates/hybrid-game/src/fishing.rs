@@ -15,6 +15,7 @@ use hybrid_base::random::{LegacyRandom, RandomSource};
 use hybrid_base::{Aabb, BlockPos, Vec3};
 use hybrid_block::{PosExt, StateExt};
 use hybrid_config::GameMode;
+use hybrid_data::names;
 use hybrid_nbt::Compound;
 use hybrid_protocol::packets::play::clientbound::{EntityEvent, SoundSource};
 use hybrid_protocol::packets::play::serverbound::Hand;
@@ -81,7 +82,7 @@ pub fn use_rod(
     let fishing = ents
         .player(player)
         .and_then(|p| p.survival.fishing)
-        .filter(|&b| ents.missile(b).is_some_and(|d| !d.removed));
+        .filter(|&b| active_owner(ents, b) == Some(player));
     let uuid = ents.store.get(player).map_or(0, |e| e.uuid());
     if let Some(bobber) = fishing {
         let damage = retrieve(
@@ -101,7 +102,7 @@ pub fn use_rod(
             env.out,
             None,
             pos,
-            "minecraft:entity.fishing_bobber.retrieve",
+            names::sound_event::ENTITY_FISHING_BOBBER_RETRIEVE,
             SoundSource::Neutral,
             1.0,
             pitch,
@@ -126,7 +127,7 @@ pub fn use_rod(
         env.out,
         None,
         pos,
-        "minecraft:entity.fishing_bobber.throw",
+        names::sound_event::ENTITY_FISHING_BOBBER_THROW,
         SoundSource::Neutral,
         0.5,
         pitch,
@@ -255,6 +256,15 @@ fn player_owner(ents: &Entities, d: &MissileData) -> Option<EntityId> {
     d.owner.filter(|o| ents.player(*o).is_some())
 }
 
+fn active_owner(ents: &Entities, bobber: EntityId) -> Option<EntityId> {
+    let d = ents.missile(bobber)?;
+    if d.removed || d.kind != MissileKind::FishingBobber || d.bobber.is_none() {
+        return None;
+    }
+    let owner = player_owner(ents, d)?;
+    (d.owner_uuid == Some(ents.store.get(owner)?.uuid())).then_some(owner)
+}
+
 /// `shouldStopFishing`: the owner must be alive, hold a rod and be within 32 blocks.
 fn should_stop(ents: &Entities, bobber: EntityId, owner: EntityId) -> bool {
     let Some(p) = ents.player(owner) else {
@@ -262,7 +272,7 @@ fn should_stop(ents: &Entities, bobber: EntityId, owner: EntityId) -> bool {
     };
     let usable = !p.survival.is_dead_or_dying() && p.game_mode != GameMode::Spectator;
     let is_rod =
-        |s: &ItemStack| !s.is_empty() && item::item_id(s).name() == "minecraft:fishing_rod";
+        |s: &ItemStack| !s.is_empty() && item::item_id(s).name() == names::item::FISHING_ROD;
     let holds = is_rod(p.inventory.selected_item()) || is_rod(&p.inventory.offhand);
     // Paper's `maxFishHookDistance` (Vanilla's 32 blocks).
     let max = f64::from(ents.hook_mods(bobber).max_distance);
@@ -302,7 +312,7 @@ fn water_height(level: &Level, pos: BlockPos) -> f32 {
 /// `FishingHook.tick`.
 pub fn tick(t: &mut MissileTick<'_, '_>) {
     let id = t.id;
-    let Some(mut d) = t.ents.missile(id).cloned() else {
+    let Some(mut d) = t.ents.missile(id).filter(|d| !d.removed).cloned() else {
         return;
     };
     let Some(mut b) = d.bobber.take().map(|b| *b) else {
@@ -613,16 +623,13 @@ pub fn plugin_retrieve(
     bobber: EntityId,
     hand: Hand,
 ) -> Option<i32> {
-    let owner = ents
-        .missile(bobber)
-        .filter(|d| d.bobber.is_some())
-        .and_then(|d| d.owner)?;
+    let owner = active_owner(ents, bobber)?;
     let p = ents.player(owner)?;
     let rod = match hand {
         Hand::MainHand => p.inventory.selected_item(),
         Hand::OffHand => &p.inventory.offhand,
     };
-    if rod.is_empty() || item::item_id(rod).name() != "minecraft:fishing_rod" {
+    if rod.is_empty() || item::item_id(rod).name() != names::item::FISHING_ROD {
         return None;
     }
     let rod = rod.clone();
@@ -787,7 +794,7 @@ fn catching_fish(
             if t.level.block(below).is(hybrid_data::block::ids::WATER) {
                 if own.next_float() < 0.15 {
                     t.cx.send_particles(
-                        crate::level::particles::simple("minecraft:bubble"),
+                        crate::level::particles::simple(names::particle_type::BUBBLE),
                         Vec3::new(fish.x, fish.y - f64::from(0.1_f32), fish.z),
                         1,
                         Vec3::new(f64::from(s), 0.1, f64::from(c)),
@@ -796,14 +803,14 @@ fn catching_fish(
                 }
                 let (px, pz) = (s * 0.04, c * 0.04);
                 t.cx.send_particles(
-                    crate::level::particles::simple("minecraft:fishing"),
+                    crate::level::particles::simple(names::particle_type::FISHING),
                     fish,
                     0,
                     Vec3::new(f64::from(pz), 0.01, f64::from(-px)),
                     1.0,
                 );
                 t.cx.send_particles(
-                    crate::level::particles::simple("minecraft:fishing"),
+                    crate::level::particles::simple(names::particle_type::FISHING),
                     fish,
                     0,
                     Vec3::new(f64::from(-pz), 0.01, f64::from(px)),
@@ -816,7 +823,7 @@ fn catching_fish(
                 t.env.out,
                 None,
                 pos,
-                "minecraft:entity.fishing_bobber.splash",
+                names::sound_event::ENTITY_FISHING_BOBBER_SPLASH,
                 SoundSource::Neutral,
                 0.25,
                 pitch,
@@ -824,7 +831,7 @@ fn catching_fish(
             );
             let y = pos.y + 0.5;
             let count = (1.0 + width * 20.0) as i32;
-            for particle in ["minecraft:bubble", "minecraft:fishing"] {
+            for particle in [names::particle_type::BUBBLE, names::particle_type::FISHING] {
                 t.cx.send_particles(
                     crate::level::particles::simple(particle),
                     Vec3::new(pos.x, y, pos.z),
@@ -857,15 +864,21 @@ fn catching_fish(
             let angle = own.next_float() * 360.0 * crate::mob::DEG_TO_RAD;
             let dist = 25.0 + own.next_float() * 35.0;
             let fish = Vec3::new(
-                pos.x + f64::from(hybrid_base::math::sin(f64::from(angle))) * f64::from(dist) * 0.1,
+                pos.x
+                    + f64::from(hybrid_base::math::sin(f64::from(angle)))
+                        * f64::from(dist)
+                        * 0.1,
                 f64::from(hybrid_base::math::floor(pos.y)) + 1.0,
-                pos.z + f64::from(hybrid_base::math::cos(f64::from(angle))) * f64::from(dist) * 0.1,
+                pos.z
+                    + f64::from(hybrid_base::math::cos(f64::from(angle)))
+                        * f64::from(dist)
+                        * 0.1,
             );
             let below = BlockPos::containing(fish.x, fish.y - 1.0, fish.z);
             if t.level.block(below).is(hybrid_data::block::ids::WATER) {
                 let count = 2 + own.next_int_bounded(2);
                 t.cx.send_particles(
-                    crate::level::particles::simple("minecraft:splash"),
+                    crate::level::particles::simple(names::particle_type::SPLASH),
                     fish,
                     count,
                     Vec3::new(f64::from(0.1_f32), 0.0, f64::from(0.1_f32)),
@@ -1078,9 +1091,10 @@ fn retrieve(
                 ya * 0.1 + (xa * xa + ya * ya + za * za).sqrt().sqrt() * 0.08,
                 za * 0.1,
             );
-            let fish = level
-                .game_data()
-                .is_some_and(|data| data.tags.item(stack.item, hybrid_data::tags::item::FISHES));
+            let fish = level.game_data().is_some_and(|data| {
+                data.tags
+                    .item(stack.item, hybrid_data::tags::item::FISHES)
+            });
             env.out.push(crate::output::Effect::DropItem {
                 dropper: None,
                 random: item_random,
@@ -1126,9 +1140,15 @@ fn fishing_loot(
     let Some(data) = level.game_data() else {
         return Vec::new();
     };
-    let table = "minecraft:gameplay/fishing";
-    let luck_attr =
-        crate::mob::attack::player_attribute(ents, owner, "minecraft:luck", 0.0, -1024.0, 1024.0);
+    let table = names::loot_table::GAMEPLAY_FISHING;
+    let luck_attr = crate::mob::attack::player_attribute(
+        ents,
+        owner,
+        names::mob_effect::LUCK,
+        0.0,
+        -1024.0,
+        1024.0,
+    );
     let luck = b.luck as f32 + luck_attr as f32;
     let at = BlockPos::containing(origin.x, origin.y, origin.z);
     let biome: Option<String> = level
@@ -1208,7 +1228,11 @@ pub fn encode(w: &mut DataWriter<'_>, d: &MissileData) {
 
 /// The bobber of a player that leaves or dies goes with it.
 pub fn drop_player_bobber(ents: &mut Entities, player: EntityId) {
-    if let Some(b) = ents.player(player).and_then(|p| p.survival.fishing) {
+    if let Some(b) = ents
+        .player_mut(player)
+        .and_then(|p| p.survival.fishing.take())
+        && active_owner(ents, b) == Some(player)
+    {
         discard(ents, b);
     }
 }

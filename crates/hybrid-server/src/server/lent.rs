@@ -9,6 +9,7 @@ use hybrid_abi::{Status, status};
 use hybrid_plugin_host::{GlobalWorlds, WorldCreator};
 
 mod input;
+mod joint_input;
 mod persistence;
 
 use super::{Server, ServerMsg, WorldMsg, Worlds};
@@ -195,10 +196,6 @@ impl GlobalWorlds for LentWorlds<'_> {
         }
     }
 
-    fn is_sequential(&self) -> bool {
-        matches!(self.server.worlds, Worlds::Sequential(_))
-    }
-
     fn with_world(
         &mut self,
         world: u32,
@@ -207,8 +204,7 @@ impl GlobalWorlds for LentWorlds<'_> {
         let Ok(index) = usize::try_from(world) else {
             return status::NOT_FOUND;
         };
-        let frame = Arc::clone(&self.server.frame);
-        self.visit_world(index, |world| f(&mut PluginWorld(world, &*frame)))
+        self.visit_world_framed(index, |world, frame| f(&mut PluginWorld(world, frame)))
             .unwrap_or(status::NOT_FOUND)
     }
 
@@ -228,7 +224,11 @@ impl GlobalWorlds for LentWorlds<'_> {
         Some(self.set_mode(player, value))
     }
 
-    fn move_player_now(&mut self, player: u128, to: &hybrid_abi::Location) -> Result<(), Status> {
+    fn move_player_now(
+        &mut self,
+        player: u128,
+        to: &hybrid_abi::Location,
+    ) -> Result<(), Status> {
         let home = self.entity_world(player).ok_or(status::NOT_FOUND)?;
         if home == to.world.index {
             return Err(status::INVALID_ARGUMENT);
@@ -367,7 +367,7 @@ pub(super) struct RemoteMenu {
 }
 
 impl LentWorlds<'_> {
-    fn world(&mut self, index: usize) -> Option<&mut ServerWorld> {
+    pub(super) fn world(&mut self, index: usize) -> Option<&mut ServerWorld> {
         match &mut self.server.worlds {
             Worlds::Sequential(worlds) => worlds.get_mut(index).and_then(Option::as_mut),
             Worlds::Parallel(_) => self
@@ -425,7 +425,25 @@ impl LentWorlds<'_> {
         handle
     }
 
+    fn link_pair(global: &Global, home: usize, target: usize) {
+        if let Some(j) = global.world.level.writer().journal()
+            && let (Ok(a), Ok(b)) = (u16::try_from(home), u16::try_from(target))
+        {
+            j.link(a);
+            j.link(b);
+        }
+    }
+
     fn pair(
+        &mut self,
+        home: usize,
+        target: usize,
+    ) -> (Option<&mut ServerWorld>, Option<&mut ServerWorld>) {
+        Self::link_pair(&self.global, home, target);
+        self.borrow_pair(home, target)
+    }
+
+    fn borrow_pair(
         &mut self,
         home: usize,
         target: usize,
@@ -452,6 +470,7 @@ impl LentWorlds<'_> {
     pub(super) fn tick_menus(&mut self) {
         self.lend();
         let mut menus = std::mem::take(&mut self.server.remote_menus);
+        let global = Arc::clone(&self.global);
         menus.retain(|entry| {
             let a = self
                 .handle(entry.home.index)
@@ -459,10 +478,16 @@ impl LentWorlds<'_> {
             let b = self
                 .handle(entry.target.index)
                 .is_some_and(|h| h.generation == entry.target.generation);
-            let (home, target) = self.pair(entry.home.index as usize, entry.target.index as usize);
+            let home_id = entry.home.index as usize;
+            let target_id = entry.target.index as usize;
+            let (home, target) = self.borrow_pair(home_id, target_id);
             match (home.filter(|_| a), target.filter(|_| b)) {
                 (Some(home), Some(target)) => {
-                    if entry.binding.tick(home.level_mut(), target.level_mut()) {
+                    let link = || Self::link_pair(&global, home_id, target_id);
+                    if entry
+                        .binding
+                        .tick_guarded(home.level_mut(), target.level_mut(), link)
+                    {
                         return true;
                     }
                     entry.binding.release(target.level_mut());

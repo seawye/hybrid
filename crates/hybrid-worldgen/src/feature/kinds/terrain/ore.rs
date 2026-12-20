@@ -1,11 +1,11 @@
 //! `OreFeature` and `ScatteredOreFeature` with their shared `AbstractOreFeature` configuration.
 
+use serde_json::Value;
 use hybrid_base::math::{ceil, ceil_f, floor, length, lerp, sin, square};
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Direction};
 use hybrid_chunk::HeightmapKind;
 use hybrid_data::block::{BLOCK_COUNT, BlockId, BlockState};
-use serde_json::Value;
 
 use super::rule_test::BlockReplacement;
 use crate::Error;

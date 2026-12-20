@@ -35,7 +35,7 @@ const ALL_STACKS_TIME: Duration = Duration::from_secs(3);
 pub enum ServerPhase {
     /// The tick's start: pause check, memory release, plugin reloads.
     Start = 1,
-    /// G1: console commands, global and plugin tasks.
+    /// G1: console commands and global tasks, then the joint input and the plugin tasks.
     Commands,
     /// Replays, clocks and the joins.
     Joins,

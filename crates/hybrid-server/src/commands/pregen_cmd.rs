@@ -2,6 +2,7 @@
 //! area, its chunks and the disk space it may take and waits for `confirm`; `status` shows the
 //! progress with buttons to pause, continue and cancel.
 
+use hybrid_data::names;
 use std::fmt::Write as _;
 use std::sync::atomic::Ordering;
 
@@ -123,12 +124,14 @@ fn status_lines(job: &pregen::Job) -> [Component; 3] {
     let line = style::hover(
         line,
         Component::text(format!(
-            "{} of radius {} chunks around chunk {} {}\n{} chunks existed already",
+            "{} of radius {} chunks around chunk {} {}\n{} chunks existed already\n{} chunks \
+             could not be loaded",
             job.area.shape.name(),
             job.area.radius,
             job.area.center.0,
             job.area.center.1,
             style::number(job.skipped.load(Ordering::Relaxed)),
+            style::number(job.failed.load(Ordering::Relaxed)),
         )),
     );
     let mut details = format!("   {:.1} chunks/s", job.rate());
@@ -201,7 +204,7 @@ fn start(
     let has = |word: &str| words.contains(&word);
     let dimension = global.world.dimensions.name_or_overworld(world).to_owned();
     let spawn = || {
-        if dimension == "minecraft:overworld" {
+        if dimension == names::dimension::OVERWORLD {
             let spawn = global.systems.game.spawn();
             (
                 hybrid_base::math::floor(spawn.x),

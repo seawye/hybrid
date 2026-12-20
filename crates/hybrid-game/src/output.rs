@@ -151,6 +151,30 @@ pub enum Effect {
     /// fired after the death's drops and statistics, where Paper's tracker sends the motion:
     /// the velocity the event shows.
     DyingVelocity { player: EntityId, velocity: Vec3 },
+    /// A rocket attached to a player that went to another world boosts or hurts it there.
+    RocketElsewhere(RocketElsewhere),
+}
+
+/// What a rocket here does to the player it is attached to in another world: the player's
+/// world applies it between its ticks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RocketElsewhere {
+    /// The player's UUID, network id and `Presence::lives`.
+    pub player: u128,
+    pub network_id: i32,
+    pub lives: u32,
+    /// `None`: the boost of a gliding player; else the explosion damage.
+    pub hurt: Option<RocketHurt>,
+}
+
+/// The direct damage of `dealExplosionDamage` to the attached player in another world.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RocketHurt {
+    pub amount: f32,
+    /// The rocket's position (the source position).
+    pub pos: Vec3,
+    /// The rocket's owner (`getOwner()` finds it in any dimension).
+    pub owner: Option<u128>,
 }
 
 /// Queues `gameEvent(event, pos, Context.of(source))`.

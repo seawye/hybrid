@@ -268,9 +268,14 @@ fn release_shoulder(
                 if let Some(mut e) = ents.store.get_mut(new) {
                     e.set_velocity(loaded.velocity);
                 }
-                ents.spawned(level, new, hybrid_abi::events::spawn_reason::DEFAULT, owner)
-                    .then(|| ents.store.get(new).map(|e| e.uuid()))
-                    .flatten()
+                ents.spawned(
+                    level,
+                    new,
+                    hybrid_abi::events::spawn_reason::DEFAULT,
+                    owner,
+                )
+                .then(|| ents.store.get(new).map(|e| e.uuid()))
+                .flatten()
             });
     set_side(w.0.entities_mut(), id, left, hybrid_nbt::Compound::new());
     Ok(uuid(new.unwrap_or(0)))

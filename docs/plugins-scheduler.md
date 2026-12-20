@@ -7,7 +7,7 @@ Tasks run on owners ([Concepts](plugins-concepts.md#owners-and-contexts)):
 ```rust
 // Once, on a player's owner, a second later.
 scheduler::run_on(Owner::of_entity(player), 20, move |ctx| {
-    ctx.entity(player).set(prop::GLOWING, &Value::Bool(false))
+    ctx.entity(player).set_glowing(false)
 })?;
 
 // Every five seconds on the global owner.

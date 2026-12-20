@@ -9,6 +9,7 @@
 //! tables, dynamic ones and tags through [`Registries`]); unknown fields are ignored like
 //! `RecordCodecBuilder` does.
 
+use hybrid_data::names;
 use hybrid_data::registry::{Registry, qualify};
 use hybrid_nbt::{Compound, Tag};
 
@@ -256,7 +257,7 @@ impl<'r> Check<'r> {
                 return Err(Error::Invalid("predicate type"));
             }
             let key = qualify(key);
-            if Registry::by_name("minecraft:data_component_predicate_type")
+            if Registry::by_name(names::registry::DATA_COMPONENT_PREDICATE_TYPE)
                 .is_some_and(|r| r.id(&key).is_some())
             {
                 self.predicate(&key, value)?;
@@ -280,7 +281,7 @@ impl<'r> Check<'r> {
                         compound(e)?,
                         &[
                             ("enchantments", &|s: &mut Self, t: &Tag| {
-                                s.holder_set("minecraft:enchantment", t)
+                                s.holder_set(names::registry::ENCHANTMENT, t)
                             }),
                             ("levels", &ints),
                         ],
@@ -292,7 +293,7 @@ impl<'r> Check<'r> {
                 compound(tag)?,
                 &[
                     ("potions", &|s: &mut Self, t: &Tag| {
-                        s.holder_set("minecraft:potion", t)
+                        s.holder_set(names::registry::POTION, t)
                     }),
                     ("effects", &|s: &mut Self, t: &Tag| {
                         s.collection(t, &|s: &mut Self, t: &Tag| s.mob_effects(t))
@@ -344,20 +345,20 @@ impl<'r> Check<'r> {
                 compound(tag)?,
                 &[
                     ("material", &|s: &mut Self, t: &Tag| {
-                        s.holder_set("minecraft:trim_material", t)
+                        s.holder_set(names::registry::TRIM_MATERIAL, t)
                     }),
                     ("pattern", &|s: &mut Self, t: &Tag| {
-                        s.holder_set("minecraft:trim_pattern", t)
+                        s.holder_set(names::registry::TRIM_PATTERN, t)
                     }),
                 ],
             ),
             "jukebox_playable" => self.fields(
                 compound(tag)?,
                 &[("song", &|s: &mut Self, t: &Tag| {
-                    s.holder_set("minecraft:jukebox_song", t)
+                    s.holder_set(names::registry::JUKEBOX_SONG, t)
                 })],
             ),
-            "villager/variant" => self.holder_set("minecraft:villager_type", tag),
+            "villager/variant" => self.holder_set(names::registry::VILLAGER_TYPE, tag),
             _ => Err(Error::Invalid("predicate type")),
         }
     }
@@ -367,7 +368,7 @@ impl<'r> Check<'r> {
         let ints = |_: &mut Self, t: &Tag| Self::bounds(t, Bound::Int);
         let flag = |_: &mut Self, t: &Tag| Self::boolean(t);
         for (effect, details) in compound(tag)?.iter() {
-            if !self.entry_exists("minecraft:mob_effect", effect) {
+            if !self.entry_exists(names::registry::MOB_EFFECT, effect) {
                 return Err(Error::Invalid("unknown mob effect"));
             }
             self.fields(
@@ -404,7 +405,7 @@ impl<'r> Check<'r> {
             compound(tag)?,
             &[
                 ("attribute", &|s: &mut Self, t: &Tag| {
-                    s.holder_set("minecraft:attribute", t)
+                    s.holder_set(names::registry::ATTRIBUTE, t)
                 }),
                 ("id", &|_: &mut Self, t: &Tag| Self::identifier(t)),
                 ("amount", &|_: &mut Self, t: &Tag| {
@@ -424,7 +425,7 @@ impl<'r> Check<'r> {
     fn item(&mut self, tag: &Tag) -> Result<()> {
         let c = compound(tag)?;
         if let Some(items) = c.get("items") {
-            self.holder_set("minecraft:item", items)?;
+            self.holder_set(names::registry::ITEM, items)?;
         }
         if let Some(count) = c.get("count") {
             Self::bounds(count, Bound::Int)?;

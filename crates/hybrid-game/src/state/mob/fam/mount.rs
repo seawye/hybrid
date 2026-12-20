@@ -1,7 +1,7 @@
 use hybrid_base::Vec3;
 
 /// The kind state of the family's mobs (in [`super::Ext::Mount`]).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, hybrid_macros::CutTracked)]
 pub enum State {
     #[default]
     None,
@@ -69,10 +69,10 @@ pub(crate) mod allay {
     use hybrid_base::{BlockPos, SectionPos};
 
     /// The allay part of a mob.
-    #[derive(Clone, Debug, Default, PartialEq)]
+    #[derive(Clone, Debug, Default, PartialEq, hybrid_macros::CutTracked)]
     pub struct Allay {
         /// The one slot inventory (`SimpleContainer(1)`).
-        pub inventory: ItemStack,
+        pub inventory: crate::state::cut::Tracked<ItemStack>,
         /// `duplicationCooldown`.
         pub duplication_cooldown: i64,
         /// `DATA_DANCING`.
@@ -91,7 +91,7 @@ pub(crate) mod allay {
 
 pub(crate) mod breeze {
     /// The breeze part of a mob.
-    #[derive(Clone, Debug, Default, PartialEq)]
+    #[derive(Clone, Debug, Default, PartialEq, hybrid_macros::CutTracked)]
     pub struct Breeze {
         /// `soundTick` of the whirl sound.
         pub sound_tick: i32,
@@ -106,7 +106,7 @@ pub(crate) mod breeze {
 
 pub(crate) mod camel {
     /// The camel part of a mob.
-    #[derive(Clone, Debug, Default, PartialEq)]
+    #[derive(Clone, Debug, Default, PartialEq, hybrid_macros::CutTracked)]
     pub struct Camel {
         /// `DASH`.
         pub dash: bool,
@@ -150,7 +150,7 @@ pub(crate) mod copper_golem {
     }
 
     /// The copper golem part of a mob.
-    #[derive(Clone, Debug, Default, PartialEq)]
+    #[derive(Clone, Debug, Default, PartialEq, hybrid_macros::CutTracked)]
     pub struct CopperGolem {
         pub weather: Weather,
         pub state: GolemState,
@@ -187,7 +187,7 @@ pub(crate) mod creaking {
     }
 
     /// The creaking part of a mob.
-    #[derive(Clone, Debug, PartialEq)]
+    #[derive(Clone, Debug, PartialEq, hybrid_macros::CutTracked)]
     pub struct Creaking {
         /// `CAN_MOVE`.
         pub can_move: bool,
@@ -211,7 +211,7 @@ pub(crate) mod ghast {
     use hybrid_world::entity::EntityId;
 
     /// The happy ghast part of a mob.
-    #[derive(Clone, Debug, Default, PartialEq)]
+    #[derive(Clone, Debug, Default, PartialEq, hybrid_macros::CutTracked)]
     pub struct HappyGhast {
         pub leash_holder_time: i32,
         /// `serverStillTimeout`.
@@ -239,7 +239,7 @@ pub(crate) mod ghast {
 
 pub(crate) mod nautilus {
     /// The nautilus part of a mob.
-    #[derive(Clone, Debug, Default, PartialEq)]
+    #[derive(Clone, Debug, Default, PartialEq, hybrid_macros::CutTracked)]
     pub struct Nautilus {
         /// `DASH`.
         pub dash: bool,

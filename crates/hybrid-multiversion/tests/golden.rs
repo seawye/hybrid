@@ -1,5 +1,5 @@
-//! Golden translations of the step 26.3 ↔ 26.2 through the server's version (26.4), one test
-//! per packet family, for what changed between 26.2 and 26.3. The newer side is what the
+//! Golden translations of the step 26.3 ↔ 26.2 through the server's version (`data/vanilla/`),
+//! one test per packet family, for what changed between 26.2 and 26.3. The newer side is what the
 //! server encodes (its typed packets where it has them); the expected 26.2 bytes are written
 //! out by hand from the 26.2 wire format, with ids from `data/multiversion/26.2/` and
 //! `data/vanilla/`.
@@ -11,6 +11,7 @@
     reason = "tests may unwrap, index and do unchecked arithmetic on the values they build"
 )]
 
+use serde_json::Value;
 use hybrid_multiversion::{Accepted, ClientboundHalf, ServerboundHalf, State};
 use hybrid_protocol::codec::{Encode, Reader, write_str, write_varint};
 use hybrid_protocol::frame::encode_body;
@@ -19,7 +20,6 @@ use hybrid_protocol::packets::play::clientbound::{
     PositionPath, VecDelta,
 };
 use hybrid_protocol::types::Vec3;
-use serde_json::Value;
 
 const OLD: i32 = 776;
 
@@ -529,7 +529,10 @@ fn configuration() {
     assert_eq!(
         cb(
             &mut c,
-            &packs(cfg_new("select_known_packs"), hybrid_protocol::VERSION_ID)
+            &packs(
+                cfg_new("select_known_packs"),
+                hybrid_protocol::VERSION_ID
+            )
         ),
         Some(packs(cfg_old("select_known_packs"), "26.2"))
     );

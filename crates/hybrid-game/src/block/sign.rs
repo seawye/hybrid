@@ -174,11 +174,11 @@ pub fn resolve_lines(level: &mut Level, pos: BlockPos, sign: &mut Sign) {
         let text = sign.text_mut(front);
         let mut filtered = text.messages.clone();
         for (message, filtered) in text.messages.iter_mut().zip(filtered.iter_mut()) {
-            let plain = message.clone();
-            if let Some(r) = runner.resolve(level, &plain, at) {
+            let (plain, copy) = runner.resolve_twice(level, message, at);
+            if let Some(r) = plain {
                 *message = r;
             }
-            if let Some(r) = runner.resolve(level, &plain, at) {
+            if let Some(r) = copy {
                 *filtered = r;
             }
         }
@@ -325,14 +325,16 @@ fn execute_click_commands(level: &mut Level, pos: BlockPos, player: EntityId, fr
             }
         }
     } else if any && let Some(p) = level.entities.player(player) {
-        p.connection
-            .sink
-            .send(&hybrid_protocol::packets::play::clientbound::SystemChat {
+        p.connection.sink.send(
+            &hybrid_protocol::packets::play::clientbound::SystemChat {
                 content: Component::translatable("sign.click_actions_disabled", vec![]).color(
-                    hybrid_protocol::text::Color::Named(hybrid_protocol::text::NamedColor::Red),
+                    hybrid_protocol::text::Color::Named(
+                        hybrid_protocol::text::NamedColor::Red,
+                    ),
                 ),
                 overlay: true,
-            });
+            },
+        );
     }
     any
 }

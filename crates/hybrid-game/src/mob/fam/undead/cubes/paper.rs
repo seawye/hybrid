@@ -5,6 +5,7 @@ use super::{cs, cs_mut, has_body_item, is_primed, prime, swallowable};
 use crate::item::{EquipmentSlot, ItemStack};
 use crate::mob::{Kind, MobData, Tick};
 use hybrid_base::Vec3;
+use hybrid_data::names;
 
 /// A sulfur cube's `fuse`: the ticks until it explodes, -1 when it is not lit; `None` for
 /// other mobs.
@@ -72,7 +73,7 @@ pub fn swallow(t: &mut Tick<'_, '_>, stack: &ItemStack) -> bool {
         t.env.out,
         None,
         pos,
-        "minecraft:entity.sulfur_cube.absorb",
+        names::sound_event::ENTITY_SULFUR_CUBE_ABSORB,
         hybrid_protocol::packets::play::clientbound::SoundSource::Neutral,
         1.0,
         1.0,

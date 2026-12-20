@@ -152,7 +152,7 @@ impl ContainerView<'_> {
                 .and_then(|d| {
                     d.banner_patterns
                         .tags
-                        .get("minecraft:no_item_required")
+                        .get(hybrid_data::tags::banner_pattern::NO_ITEM_REQUIRED.name())
                         .cloned()
                 })
                 .unwrap_or_default();
@@ -527,6 +527,9 @@ impl ContainerView<'_> {
                     *page = next.clamp(0, (crate::block::lectern::page_count(book) - 1).max(0));
                 }
                 3 if self.menu.may_build => {
+                    if let Some(hooks) = self.level.hooks() {
+                        hooks.shared_inventory_changed();
+                    }
                     let mut taken = std::mem::take(book);
                     if let Some(owners) = &mut items.contributions {
                         owners[0].clear();

@@ -7,6 +7,7 @@
 //! A client that keeps its player in the air too long is kicked ([`super::floating`]). Not yet
 //! ported: collisions with entities (boats, shulkers) in these checks.
 
+use hybrid_data::names;
 use hybrid_platform::time::{Duration, Instant};
 
 use hybrid_base::{Aabb, BlockPos, Vec3};
@@ -246,10 +247,12 @@ impl Movement {
             changing_dimension: false,
             client_loaded_timeout: CLIENT_LOADED_TIMEOUT,
             waiting_for_respawn: false,
+            load_event_timeout: CLIENT_LOADED_TIMEOUT,
             loaded_event: None,
             moves: Vec::new(),
             passenger: false,
             known_movement: Vec3::ZERO,
+            vehicle_movement: None,
             received_movement_this_tick: false,
             chunk_move: false,
             path: Vec::new(),
@@ -299,6 +302,9 @@ impl Movement {
     pub fn start_changing_dimension(&mut self) {
         self.dropped_position_ticks = 0;
         self.changing_dimension = true;
+        // Paper's `restartClientLoadTimerAfterRespawn` here: plugins hear of the client
+        // loading the new world again.
+        self.load_event_timeout = CLIENT_LOADED_TIMEOUT;
     }
 
     /// The player is a new one (`PlayerList.respawn`): not changing dimension.
@@ -315,6 +321,7 @@ impl Movement {
     pub fn restart_client_load_timer(&mut self) {
         self.waiting_for_respawn = false;
         self.client_loaded_timeout = CLIENT_LOADED_TIMEOUT;
+        self.load_event_timeout = CLIENT_LOADED_TIMEOUT;
     }
 
     /// `hasClientLoaded`: `player_loaded` arrived or the timeout ran out.
@@ -324,17 +331,21 @@ impl Movement {
 
     /// `player_loaded`.
     pub fn mark_client_loaded(&mut self) {
-        if self.client_loaded_timeout > 0 {
+        if self.load_event_timeout > 0 {
             self.loaded_event = Some(false);
         }
         self.client_loaded_timeout = 0;
+        self.load_event_timeout = 0;
     }
 
     /// `tickClientLoadTimeout`, once per player tick.
     pub fn tick_client_load_timeout(&mut self) {
         if self.client_loaded_timeout > 0 {
             self.client_loaded_timeout = self.client_loaded_timeout.saturating_sub(1);
-            if self.client_loaded_timeout == 0 {
+        }
+        if self.load_event_timeout > 0 {
+            self.load_event_timeout = self.load_event_timeout.saturating_sub(1);
+            if self.load_event_timeout == 0 {
                 self.loaded_event = Some(true);
             }
         }
@@ -957,6 +968,7 @@ impl Movement {
             dims: ctx.dims,
             no_wrong_move_check: ctx.no_wrong_move_check,
             edge_fall: ctx.staying_on_surface.then_some(ctx.fall_distance),
+            fast_fall: ctx.fall_distance > 2.5,
         };
         // `getEntityCollisions` of the move, `noCollision` and `isEntityCollidingWithAnythingNew`:
         // with entities to collide with, the move collides anew (the answers worked out ahead
@@ -1082,6 +1094,7 @@ impl Movement {
                 dims: ctx.dims,
                 no_wrong_move_check: ctx.no_wrong_move_check,
                 edge_fall: ctx.staying_on_surface.then_some(ctx.fall_distance),
+                fast_fall: ctx.fall_distance > 2.5,
             };
             let answer = input.collide(blocks, &[]);
             *slot = (input, answer);
@@ -1135,6 +1148,8 @@ struct CollideInput {
     no_wrong_move_check: bool,
     /// The fall distance of a player whose moves back off from edges; `None`: they do not.
     edge_fall: Option<f64>,
+    /// `fallDistance > 2.5`: powder snow collides with its falling shape.
+    fast_fall: bool,
 }
 
 impl Default for CollideInput {
@@ -1150,6 +1165,7 @@ impl Default for CollideInput {
             },
             no_wrong_move_check: false,
             edge_fall: None,
+            fast_fall: false,
         }
     }
 }
@@ -1182,6 +1198,7 @@ impl CollideInput {
             && self.dims.height.to_bits() == other.dims.height.to_bits()
             && self.no_wrong_move_check == other.no_wrong_move_check
             && self.edge_fall.map(f64::to_bits) == other.edge_fall.map(f64::to_bits)
+            && self.fast_fall == other.fast_fall
     }
 
     /// `player.move` by `delta` from `pos`, then the "moved wrongly" and
@@ -1204,6 +1221,12 @@ impl CollideInput {
             None => self.delta,
         };
         let mut scratch = Vec::new();
+        // `PowderSnowBlock.getCollisionShape`: the falling shape after a fall of more than 2.5.
+        let snow = if self.fast_fall {
+            physics::SnowCollision::Falling
+        } else {
+            physics::SnowCollision::None
+        };
         // `Entity.move(MoverType.PLAYER, delta)`: the entities around
         // `box.expandTowards(movement)`.
         // The player's own collision context (`CollisionContext.of(player)`): scaffolding
@@ -1217,7 +1240,7 @@ impl CollideInput {
                 self.on_ground,
                 &mut scratch,
                 false,
-                physics::SnowCollision::None,
+                snow,
                 true,
             )
         } else {
@@ -1237,7 +1260,7 @@ impl CollideInput {
                 self.on_ground,
                 &mut scratch,
                 false,
-                physics::SnowCollision::None,
+                snow,
                 true,
                 &near,
             )
@@ -1324,7 +1347,7 @@ pub fn teleport_event(
     };
     let Some(entity) = world
         .entities
-        .or(world.level.map(|l| &l.entities))
+        .or(world.level.map(|l| &*l.entities))
         .and_then(|ents| ents.store.get(id))
     else {
         return Some(to);
@@ -1332,7 +1355,7 @@ pub fn teleport_event(
     let rot = entity.rot();
     let mut ev = crate::hooks::Event {
         entity: entity.uuid(),
-        entity_type: "minecraft:player".to_owned(),
+        entity_type: names::entity_type::PLAYER.to_owned(),
         cause,
         from: crate::hooks::Place::looking(entity.pos(), rot.y_rot, rot.x_rot),
         to,

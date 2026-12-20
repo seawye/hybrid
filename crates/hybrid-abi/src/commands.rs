@@ -82,6 +82,76 @@ decl! {
             TIME = 21,
             /// A UUID in its text form ([`CommandArg::text`]).
             UUID = 22,
+            /// Since 1.8. A loaded world by its dimension id, e.g. `minecraft:the_nether`
+            /// ([`CommandArg::integer`]: its [`WorldHandle`], `index` in the low and `generation`
+            /// in the high 32 bits; [`CommandArg::text`]: the id). An id of no loaded world
+            /// fails the command like Vanilla's `argument.dimension.invalid`.
+            WORLD = 23,
+            /// Since 1.8. A position like [`VEC3`] but whole numbers stay on the block corner
+            /// (Paper's `finePosition()`; [`CommandArg::vec`]).
+            FINE_POSITION = 24,
+            /// Since 1.8. An entry of a registry ([`CommandSpec::registries`]) that must exist,
+            /// e.g. `minecraft:sharpness` ([`CommandArg::text`], with its namespace). Only
+            /// built-in registries and those sent to clients.
+            RESOURCE = 25,
+            /// Since 1.8. A key of a registry ([`CommandSpec::registries`]), not checked
+            /// against its entries ([`CommandArg::text`], with its namespace).
+            RESOURCE_KEY = 26,
+            /// Since 1.8. A named colour of the chat formatting ([`CommandArg::integer`]: 0 =
+            /// black ..= 15 = white; [`CommandArg::text`]: its name).
+            NAMED_COLOR = 27,
+            /// Since 1.8. A colour as six hex digits ([`CommandArg::integer`]: `0xRRGGBB`).
+            HEX_COLOR = 28,
+            /// Since 1.8. An item predicate, e.g. `#minecraft:swords[damage=0]`, as typed
+            /// ([`CommandArg::text`]).
+            ITEM_PREDICATE = 29,
+            /// Since 1.8. A block predicate, e.g. `#minecraft:logs[axis=y]`, as typed
+            /// ([`CommandArg::text`]).
+            BLOCK_PREDICATE = 30,
+            /// Since 1.8. An integer range like `1..5`, `..3` or `7` ([`CommandArg::vec`]: `x`
+            /// the minimum, `y` the maximum, infinite when open; [`CommandArg::text`] as typed).
+            INTEGER_RANGE = 31,
+            /// Since 1.8. A number range like `0.5..2` (as [`INTEGER_RANGE`]).
+            DOUBLE_RANGE = 32,
+            /// Since 1.8. The rest of the input as a chat message (Vanilla's `message`, signed by
+            /// the client): [`CommandArg::text`] as a JSON text component, selectors replaced by
+            /// the names they select (when the sender may use selectors).
+            SIGNED_MESSAGE = 33,
+            /// Since 1.8. A scoreboard display slot, e.g. `sidebar.team.red`
+            /// ([`CommandArg::integer`]: the slot's protocol id; [`CommandArg::text`] its name).
+            SCOREBOARD_DISPLAY_SLOT = 34,
+            /// Since 1.8. An objective criterion, e.g. `minecraft.mined:minecraft.stone`
+            /// ([`CommandArg::text`]).
+            OBJECTIVE_CRITERIA = 35,
+            /// Since 1.8. A yaw angle in degrees, `~` relative to the sender's yaw, wrapped to
+            /// -180..180 ([`CommandArg::number`]).
+            ANGLE = 36,
+            /// Since 1.8. A set of axes like `xz` ([`CommandArg::integer`]: bits 1 `x`, 2 `y`,
+            /// 4 `z`; [`CommandArg::text`] as typed).
+            AXES = 37,
+            /// Since 1.8. A block column `x z`, relative coordinates resolved
+            /// ([`CommandArg::pos`], `y` 0).
+            COLUMN_BLOCK_POS = 38,
+            /// Since 1.8. A column position `x z`, relative coordinates resolved
+            /// ([`CommandArg::vec`], `y` 0).
+            COLUMN_FINE_POSITION = 39,
+            /// Since 1.8. Player profiles: a selector of players or a name of an online, known
+            /// or (online mode) existing account ([`CommandArg::entities`]: their UUIDs).
+            PLAYER_PROFILES = 40,
+            /// Since 1.8. A structure mirror ([`CommandArg::integer`]: 0 `none`, 1
+            /// `left_right`, 2 `front_back`; [`CommandArg::text`] its name).
+            TEMPLATE_MIRROR = 41,
+            /// Since 1.8. A structure rotation ([`CommandArg::integer`]: 0 `none`, 1
+            /// `clockwise_90`, 2 `180`, 3 `counterclockwise_90`; [`CommandArg::text`] its name).
+            TEMPLATE_ROTATION = 42,
+            /// Since 1.8. A heightmap type, e.g. `motion_blocking` ([`CommandArg::text`]).
+            HEIGHTMAP = 43,
+            /// Since 1.8. An entity anchor ([`CommandArg::integer`]: 0 `feet`, 1 `eyes`;
+            /// [`CommandArg::text`] its name).
+            ENTITY_ANCHOR = 44,
+            /// Since 1.8. A text style in SNBT or JSON, e.g. `{bold:true}`, as typed
+            /// ([`CommandArg::text`]).
+            STYLE = 45,
         }
         /// Command senders ([`Sender::kind`]).
         pub mod sender: u32 {
@@ -169,6 +239,10 @@ decl! {
             pub user: *mut c_void,
             /// Since 1.4. Bits of [`command_flag`] (a smaller record has none).
             pub flags: u32,
+            /// Since 1.8. The registries of [`arg::RESOURCE`] and [`arg::RESOURCE_KEY`] nodes by
+            /// node index, e.g. `minecraft:enchantment` (a smaller record or a shorter array has
+            /// none; the entries of other nodes are ignored).
+            pub registries: Items<Str>,
         }
         /// Who runs a command.
         pub struct Sender {
@@ -261,6 +335,10 @@ decl! {
             pub yaw: f32,
             /// Since 1.6. Pitch of the command source in degrees.
             pub pitch: f32,
+            /// Since 1.7. Where the suggestions begin: the provider may set the byte offset into
+            /// `remaining` (a character boundary, at most its length) from which its suggestions
+            /// replace the typed text; 0 = the argument's start. Other values are ignored.
+            pub start: *mut u32,
         }
     }
 }
@@ -269,12 +347,12 @@ output_by_pointer!(CommandResult);
 
 interface! {
     /// Command trees, running commands and permissions.
-    pub interface Commands = "hybrid.commands" (1, 6), export hybrid_commands {
+    pub interface Commands = "hybrid.commands" (1, 8), export hybrid_commands {
         /// Adds a command tree, also after `load`: the server adds the trees registered during
         /// a tick at its next tick and sends every player its command tree again. A top-level
         /// name of a server command replaces it (the server's stays as `minecraft:<name>`), one
-        /// of an earlier plugin is skipped; trees cannot be removed (hide them with a node
-        /// permission the permission provider denies).
+        /// of an earlier plugin is skipped. [`Commands::remove`] removes a tree; adding one of
+        /// the name again afterwards replaces it.
         fn add(plugin: PluginId, spec: In<CommandSpec>) [host];
         /// Runs a command line (without `/`) as the console in the next global phase.
         fn run_console(plugin: PluginId, line: Str) [global];

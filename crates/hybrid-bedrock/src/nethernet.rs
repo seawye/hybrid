@@ -24,10 +24,10 @@ use std::sync::{Arc, Mutex};
 
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use hybrid_platform::net::{TcpListener, TcpStream, UdpSocket};
 use p384::ecdsa::signature::{Signer, Verifier};
 use rustc_hash::FxHashMap;
 use serde_json::Value;
+use hybrid_platform::net::{TcpListener, TcpStream, UdpSocket};
 use str0m::channel::ChannelId;
 use str0m::config::Fingerprint;
 use str0m::net::{Protocol, Receive};
@@ -272,8 +272,11 @@ pub(crate) async fn serve(
     socket: Arc<UdpSocket>,
 ) {
     let limiter = hybrid_net::ConnectionLimiter::new(MAX_HTTP, MAX_HTTP_PER_IP);
-    let mut rate =
-        raknet::PerNetwork::new(HTTP_WINDOW, HTTP_PER_NETWORK, hybrid_platform::time::now());
+    let mut rate = raknet::PerNetwork::new(
+        HTTP_WINDOW,
+        HTTP_PER_NETWORK,
+        hybrid_platform::time::now(),
+    );
     let mut retry = hybrid_net::accept_retry::AcceptRetry::default();
     while let Some(next) = incoming.next().await {
         let (stream, from) = match next {
@@ -552,12 +555,14 @@ async fn public_address(
             .and_then(|(found, _)| found)
             .or(Some(SocketAddr::new(local.ip(), udp_port)));
     };
-    let found: Vec<SocketAddr> =
-        tokio::time::timeout(LOOKUP_TIMEOUT, hybrid_platform::net::lookup(key.as_str()))
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .unwrap_or_default();
+    let found: Vec<SocketAddr> = tokio::time::timeout(
+        LOOKUP_TIMEOUT,
+        hybrid_platform::net::lookup(key.as_str()),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .unwrap_or_default();
     let found = found
         .iter()
         .find(|a| a.is_ipv4())

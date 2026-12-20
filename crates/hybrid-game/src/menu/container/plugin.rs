@@ -3,6 +3,7 @@
 //! viewers show and change together, like the `SimpleContainer` behind a plugin's inventory on
 //! Paper.
 
+use hybrid_data::names;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use hybrid_base::BlockPos;
@@ -53,11 +54,15 @@ impl SharedContainer {
         self.lock().items.get(slot).cloned()
     }
 
-    /// Puts a stack into a slot; `false` outside the container.
+    /// Puts a stack into a slot; `false` outside the container. Writing the stack the slot
+    /// already holds changes nothing, not even the version (open menus keep their click).
     pub fn set(&self, slot: usize, stack: ItemStack) -> bool {
         let mut items = self.lock();
-        if slot >= items.items.len() {
+        let Some(old) = items.items.get(slot) else {
             return false;
+        };
+        if *old == stack {
+            return true;
         }
         items.replace(slot, stack, None);
         items.version += 1;
@@ -102,6 +107,7 @@ fn update<R>(
     let (result, swap) = f(view);
     if view.menu.local != items.items || swap.is_some() {
         items.commit(
+            view.level,
             &view.menu.local,
             player_action.then_some(view.menu.player),
             swap,
@@ -171,33 +177,33 @@ pub fn click(
 /// The menu type of a plugin menu (`menu_open`) by its `minecraft:menu` name.
 pub fn plugin_kind(name: &str) -> Option<MenuKind> {
     Some(match name {
-        "minecraft:generic_9x1" => MenuKind::Generic { rows: 1 },
-        "minecraft:generic_9x2" => MenuKind::Generic { rows: 2 },
-        "minecraft:generic_9x3" => MenuKind::Generic { rows: 3 },
-        "minecraft:generic_9x4" => MenuKind::Generic { rows: 4 },
-        "minecraft:generic_9x5" => MenuKind::Generic { rows: 5 },
-        "minecraft:generic_9x6" => MenuKind::Generic { rows: 6 },
-        "minecraft:jukebox" => MenuKind::Jukebox,
-        "minecraft:generic_3x3" => MenuKind::Dispenser,
-        "minecraft:crafter_3x3" => MenuKind::Crafter,
-        "minecraft:furnace" => MenuKind::Furnace(crate::recipe::CookingKind::Smelting),
-        "minecraft:smoker" => MenuKind::Furnace(crate::recipe::CookingKind::Smoking),
-        "minecraft:blast_furnace" => MenuKind::Furnace(crate::recipe::CookingKind::Blasting),
-        "minecraft:brewing_stand" => MenuKind::BrewingStand,
-        "minecraft:lectern" => MenuKind::Lectern,
-        "minecraft:beacon" => MenuKind::Beacon,
-        "minecraft:enchantment" => MenuKind::Enchantment,
-        "minecraft:hopper" => MenuKind::Hopper,
-        "minecraft:shulker_box" => MenuKind::ShulkerBox,
+        names::menu::GENERIC_9X1 => MenuKind::Generic { rows: 1 },
+        names::menu::GENERIC_9X2 => MenuKind::Generic { rows: 2 },
+        names::menu::GENERIC_9X3 => MenuKind::Generic { rows: 3 },
+        names::menu::GENERIC_9X4 => MenuKind::Generic { rows: 4 },
+        names::menu::GENERIC_9X5 => MenuKind::Generic { rows: 5 },
+        names::menu::GENERIC_9X6 => MenuKind::Generic { rows: 6 },
+        names::menu::JUKEBOX => MenuKind::Jukebox,
+        names::menu::GENERIC_3X3 => MenuKind::Dispenser,
+        names::menu::CRAFTER_3X3 => MenuKind::Crafter,
+        names::recipe::FURNACE => MenuKind::Furnace(crate::recipe::CookingKind::Smelting),
+        names::recipe::SMOKER => MenuKind::Furnace(crate::recipe::CookingKind::Smoking),
+        names::recipe::BLAST_FURNACE => MenuKind::Furnace(crate::recipe::CookingKind::Blasting),
+        names::menu::BREWING_STAND => MenuKind::BrewingStand,
+        names::menu::LECTERN => MenuKind::Lectern,
+        names::menu::BEACON => MenuKind::Beacon,
+        names::menu::ENCHANTMENT => MenuKind::Enchantment,
+        names::menu::HOPPER => MenuKind::Hopper,
+        names::menu::SHULKER_BOX => MenuKind::ShulkerBox,
         // Workstations that need no block (Paper's `MenuType.create`): they work as at a block
         // and give their inputs back when they close.
-        "minecraft:anvil" => MenuKind::Anvil,
-        "minecraft:crafting" => MenuKind::Crafting,
-        "minecraft:grindstone" => MenuKind::Grindstone,
-        "minecraft:stonecutter" => MenuKind::Stonecutter,
-        "minecraft:smithing" => MenuKind::Smithing,
-        "minecraft:loom" => MenuKind::Loom,
-        "minecraft:cartography_table" => MenuKind::CartographyTable,
+        names::menu::ANVIL => MenuKind::Anvil,
+        names::menu::CRAFTING => MenuKind::Crafting,
+        names::menu::GRINDSTONE => MenuKind::Grindstone,
+        names::menu::STONECUTTER => MenuKind::Stonecutter,
+        names::menu::SMITHING => MenuKind::Smithing,
+        names::menu::LOOM => MenuKind::Loom,
+        names::menu::CARTOGRAPHY_TABLE => MenuKind::CartographyTable,
         _ => return None,
     })
 }
@@ -282,7 +288,7 @@ pub fn open_bound(
     pos: BlockPos,
 ) -> Option<i32> {
     let request = bound_request(level, Some(player), name, title, pos)?;
-    let ender = name == "minecraft:ender_chest";
+    let ender = name == names::block::ENDER_CHEST;
     let kind = request.menu;
     with_player(level, player, |inv, level, who, _, drops, sink| {
         open_with(inv, level, request, who, drops, sink, ender.then(Vec::new));
@@ -299,7 +305,7 @@ pub(super) fn bound_request(
     title: Component,
     pos: BlockPos,
 ) -> Option<MenuRequest> {
-    let ender = name == "minecraft:ender_chest";
+    let ender = name == names::block::ENDER_CHEST;
     let request = if ender {
         MenuRequest {
             player,
@@ -312,19 +318,19 @@ pub(super) fn bound_request(
     } else {
         let state = level.loaded_block(pos)?;
         let kind = match name {
-            "minecraft:enchantment" => Some(MenuKind::Enchantment),
+            names::menu::ENCHANTMENT => Some(MenuKind::Enchantment),
             _ => plugin_kind(name),
         };
         let special = match (name, level.block_entity(pos)) {
-            ("minecraft:generic_9x3", Some(crate::level::BlockEntity::Container(c)))
+            (names::menu::GENERIC_9X3, Some(crate::level::BlockEntity::Container(c)))
                 if c.items.len() == 27 =>
             {
                 Some(MenuKind::Generic { rows: 3 })
             }
-            ("minecraft:crafter_3x3", Some(crate::level::BlockEntity::Crafter(_))) => {
+            (names::menu::CRAFTER_3X3, Some(crate::level::BlockEntity::Crafter(_))) => {
                 Some(MenuKind::Crafter)
             }
-            ("minecraft:lectern", Some(crate::level::BlockEntity::Lectern(l)))
+            (names::block_entity_type::LECTERN, Some(crate::level::BlockEntity::Lectern(l)))
                 if !l.book.is_empty() =>
             {
                 Some(MenuKind::Lectern)
@@ -582,7 +588,7 @@ pub fn open_player_storage(
         return open_bound(
             level,
             player,
-            "minecraft:ender_chest",
+            names::block::ENDER_CHEST,
             title,
             BlockPos::default(),
         );

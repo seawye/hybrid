@@ -7,6 +7,7 @@
 //! variant) is kept under [`LEGACY_KEY`] in the wire form so nothing is lost; that key is also
 //! what earlier versions wrote for the whole patch, and is still read.
 
+use hybrid_data::names;
 use hybrid_nbt::{Compound, Tag};
 use hybrid_protocol::codec::{Reader, write_varint};
 use hybrid_protocol::components_nbt as conv;
@@ -18,7 +19,7 @@ use crate::item::{ComponentPatch, ItemStack};
 /// (delimited) codec without count and item. Vanilla readers ignore it.
 pub const LEGACY_KEY: &str = "hybrid:patch";
 /// [`LEGACY_KEY`] in items saved before the project was renamed (#480), still read.
-const OLD_LEGACY_KEY: &str = "hybrid:patch";
+const OLD_LEGACY_KEY: &str = "vanillite:patch";
 
 /// The persistent NBT form of one component value in its wire form; `None` for transient
 /// types and values without a persistent form.
@@ -145,7 +146,7 @@ pub fn stack_to_nbt(stack: &ItemStack) -> Compound {
         "id",
         hybrid_data::registry::ITEM
             .name(stack.item)
-            .unwrap_or("minecraft:air"),
+            .unwrap_or(names::item::AIR),
     );
     c.insert("count", stack.count);
     if let Some(patch) = stack.patch() {
@@ -236,7 +237,9 @@ mod tests {
 
     #[test]
     fn ids_without_namespace_read_as_minecraft() {
-        let diamond = hybrid_data::registry::ITEM.id("minecraft:diamond").unwrap();
+        let diamond = hybrid_data::registry::ITEM
+            .id("minecraft:diamond")
+            .unwrap();
         for id in ["diamond", ":diamond", "minecraft:diamond"] {
             let mut c = Compound::new();
             c.insert("id", id);

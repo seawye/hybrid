@@ -1,0 +1,118 @@
+{
+  "description": "Random parity scenario (#132), seed 20808006: a player in a minecart a spider pushes into a sweet berry bush takes damage from the minecart's movement (ServerPlayer.getKnownMovement).",
+  "tier": "fast",
+  "time": 13000,
+  "difficulty": "normal",
+  "region": [
+    [
+      0,
+      -62,
+      0
+    ],
+    [
+      15,
+      -36,
+      15
+    ]
+  ],
+  "ticks": 38,
+  "setup": [
+    {
+      "op": "set",
+      "pos": [
+        11,
+        -60,
+        6
+      ],
+      "block": "minecraft:sweet_berry_bush[age=3]"
+    }
+  ],
+  "entities": [
+    {
+      "name": "p",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        10.5,
+        -55.0,
+        6.5
+      ],
+      "rot": [
+        135.0,
+        0.0
+      ],
+      "inventory": [
+        [
+          0,
+          "minecraft:flint_and_steel",
+          1
+        ],
+        [
+          1,
+          "minecraft:dirt",
+          32
+        ],
+        [
+          2,
+          "minecraft:shears",
+          1
+        ],
+        [
+          22,
+          "minecraft:wooden_axe",
+          1
+        ],
+        [
+          16,
+          "minecraft:stone_pickaxe",
+          1
+        ]
+      ],
+      "food": 8
+    },
+    {
+      "name": "m2",
+      "type": "minecraft:spider",
+      "pos": [
+        9.5,
+        -60,
+        2.5
+      ],
+      "rot": [
+        0.0,
+        0.0
+      ],
+      "seed": 696374,
+      "finalize": false
+    },
+    {
+      "name": "cart",
+      "type": "minecraft:minecart",
+      "pos": [
+        12.0,
+        -60.0,
+        6.5
+      ],
+      "seed": 1
+    }
+  ],
+  "actions": [
+    {
+      "tick": 28,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "402d35a26dfcb8cfc04e000000000000402535a26dfcb8cf01",
+      "what": "MovePlayerPos { x: 14.604754864787905, y: -60.0, z: 10.604754864787905, flags: MoveFlags { on_ground: true, horizontal_collision: false } }"
+    },
+    {
+      "tick": 30,
+      "op": "packet",
+      "entity": "p",
+      "packet": "interact",
+      "data": "0000f9ff7fff4cc900",
+      "what": "Interact { entity_id: 0, hand: MainHand, location: LpVec3(Vec3 { x: 0.0, y: 0.3, z: 0.0 }), using_secondary_action: false }",
+      "target": "cart"
+    }
+  ]
+}

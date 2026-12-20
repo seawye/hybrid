@@ -483,6 +483,170 @@ fn use_on(pos: BlockPos, cursor_y: f32) -> UseItemOn {
     }
 }
 
+#[test]
+fn bed_entry_syncs_the_head_immediately_for_both_players() {
+    use hybrid_base::{ChunkPos, Direction};
+    use hybrid_config::{RuleSet, WorldRules};
+    use hybrid_data::block::property::{FACING, OCCUPIED, PART};
+    use hybrid_data::block::values::BedPart;
+    use hybrid_world::entity::{NetworkId, NewEntity};
+    use hybrid_world::tracking::{
+        ChunkTracker, EntityTracker, EntityUpdate, PathStep, TrackerInput, TrackerOutput,
+        TrackerSettings, Viewer, inline_fork,
+    };
+
+    let mut world = crate::level::tests::flat_level();
+    world.spawner_env.env.sky_darken = 11;
+    let foot = BlockPos::new(1, -60, 1);
+    let head = foot.relative(Direction::East);
+    let bed = blocks::RED_BED.default_state().set(FACING, Direction::East);
+    world.set_block(
+        foot,
+        bed.set(PART, BedPart::Foot),
+        crate::level::update::NONE,
+    );
+    world.set_block(
+        head,
+        bed.set(PART, BedPart::Head),
+        crate::level::update::NONE,
+    );
+    let start = Vec3::new(0.5, -60.0, 0.5);
+    let mode = GameMode::Survival;
+    let player = crate::block::spawner_tests::add_player(&mut world, start, mode);
+    let other = NewEntity::new(
+        hybrid_data::entity::ids::PLAYER,
+        NetworkId(99),
+        99,
+        Vec3::new(3.5, -60.0, 3.5),
+    );
+    let observer = world.entities.store.spawn(other, |_| 1);
+    let sink = Arc::new(Sink::default());
+    let sleeper = world.entities.player_mut(player).expect("player");
+    sleeper.connection.sink = sink.clone();
+    let viewers = [player, observer].map(|entity| Viewer {
+        entity,
+        view_center: ChunkPos::new(0, 0),
+        view_distance: 4,
+        sent_radius: 4,
+    });
+    let rules = WorldRules::for_profile(Profile::Balanced);
+    let mut tracker = ChunkTracker::new(TrackerSettings::new(4, 100, &rules.tracking));
+    let mut track = |world: &Level| {
+        let input = TrackerInput {
+            entities: &world.entities.store,
+            viewers: &viewers,
+            chunk_pending: &|_, _| false,
+            moved_viewers: &[],
+            shown: &|_, _| None,
+            update_scale: 1,
+            threads: 1,
+            fork: &inline_fork,
+        };
+        let mut out = TrackerOutput::default();
+        tracker.update(&input, &mut out);
+        tracker.send_changes(&input, &mut out);
+        out
+    };
+    track(&world);
+    let mut sync = crate::player::DataSync::default();
+    sync.packed(&world.entities, player);
+    let mut level = TestLevel {
+        world: Some(Box::new(world)),
+        ..TestLevel::default()
+    };
+    with_ctx(None, &mut level, mode, ItemStack::EMPTY, |ctx| {
+        ctx.actor.pos = start;
+        ctx.actor.entity = Some(player);
+        Digging::new().use_item_on(ctx, &use_on(foot, 0.5625), sink.as_ref());
+    });
+    let world = level.level_mut().expect("world");
+    crate::survival::run_block_uses(world, &crate::hooks::NoHooks);
+    let p = world.entities.player(player).expect("player");
+    assert!(world.block(foot).flag(OCCUPIED));
+    let expected = [foot, foot.relative(Direction::Up)].map(|pos| {
+        hybrid_protocol::frame::encode_body(
+            &hybrid_protocol::packets::play::clientbound::BlockUpdate {
+                pos,
+                state: i32::from(world.block(pos).0),
+            },
+        )
+    });
+    assert!(sink.0.lock().unwrap().ends_with(&expected));
+    let target = Vec3::new(2.5, -59.3125, 1.5);
+    assert_eq!(
+        p.connection.movement.pending_teleport().map(|(_, pos)| pos),
+        Some(target)
+    );
+    let entity = world.entities.store.get(player).expect("sleeper");
+    assert_eq!(entity.pos(), target);
+    let out = track(world);
+    let mut sent = out.messages().iter().filter(|m| m.entity == player);
+    let movement = sent
+        .find(|m| matches!(m.update, EntityUpdate::Pos { .. }))
+        .expect("move");
+    assert_eq!(out.viewers_of(movement, &tracker), &[observer]);
+    assert!(matches!(
+        movement.update,
+        EntityUpdate::Pos {
+            dx: 8192,
+            dy: 2816,
+            dz: 4096,
+            step: Some(PathStep {
+                start_immediately: true,
+                ..
+            }),
+            ..
+        }
+    ));
+    let data = sent
+        .find(|m| m.update == EntityUpdate::Data)
+        .expect("sleep data");
+    for id in [player, observer] {
+        assert!(out.viewers_of(data, &tracker).contains(&id));
+    }
+    let packet = sync
+        .changes(&world.entities, player, entity.network_id().0)
+        .expect("pose and bed");
+    let mut items = vec![6, 20, 2, 14, 11, 1];
+    items.extend_from_slice(&head.as_long().to_be_bytes());
+    items.push(0xff);
+    assert!(packet.body().ends_with(&items));
+}
+
+#[test]
+fn replacing_water_after_a_turn_uses_head_yaw_for_wall_torches() {
+    use hybrid_base::Direction;
+    use hybrid_data::block::property::FACING;
+    use hybrid_data::item::ids::TORCH;
+
+    let mut world = crate::level::tests::flat_level();
+    let pos = BlockPos::new(2, 0, 2);
+    for side in [Direction::North, Direction::South] {
+        world.set_block_and_update(pos.relative(side), blocks::STONE.default_state());
+    }
+    world.set_block_and_update(pos, blocks::WATER.default_state());
+    let mode = GameMode::Survival;
+    let player =
+        crate::block::spawner_tests::add_player(&mut world, Vec3::new(0.5, 0.0, 0.5), mode);
+    let mut level = TestLevel {
+        world: Some(Box::new(world)),
+        ..TestLevel::default()
+    };
+    let inventory = with_ctx(None, &mut level, mode, ItemStack::new(TORCH.0, 2), |ctx| {
+        ctx.actor.entity = Some(player);
+        ctx.actor.y_rot = -168.609_38;
+        ctx.actor.x_rot = 34.5;
+        let mut packet = use_on(pos, 0.5);
+        packet.face = 3;
+        packet.cursor_z = 1.0;
+        Digging::new().use_item_on(ctx, &packet, &Sink::default());
+    });
+    let torch = level.block(pos);
+    assert!(torch.is(blocks::WALL_TORCH));
+    assert_eq!(torch.get(FACING), Some(Direction::North));
+    assert_eq!(inventory.items[0].count, 1);
+}
+
 /// Placing through walls with a forged hit location: a hit far outside the clicked block (or
 /// a NaN one) is rejected; a real hit places the block and survival players lose the item.
 #[test]
@@ -576,13 +740,21 @@ fn oversized_creative_stacks_are_refused() {
         ItemStack::EMPTY,
         |ctx| {
             // Stone stacks to 64; a diamond sword to 1.
-            digging.set_creative_slot(ctx, 36, ItemStack::new(hybrid_data::item::ids::STONE.0, 65));
+            digging.set_creative_slot(
+                ctx,
+                36,
+                ItemStack::new(hybrid_data::item::ids::STONE.0, 65),
+            );
             digging.set_creative_slot(
                 ctx,
                 37,
                 ItemStack::new(hybrid_data::item::ids::DIAMOND_SWORD.0, 2),
             );
-            digging.set_creative_slot(ctx, 38, ItemStack::new(hybrid_data::item::ids::STONE.0, 64));
+            digging.set_creative_slot(
+                ctx,
+                38,
+                ItemStack::new(hybrid_data::item::ids::STONE.0, 64),
+            );
         },
     );
     assert!(inventory.items[0].is_empty());
@@ -640,7 +812,11 @@ fn creative_slots_need_creative_mode() {
         GameMode::Survival,
         ItemStack::EMPTY,
         |ctx| {
-            digging.set_creative_slot(ctx, 36, ItemStack::new(hybrid_data::item::ids::STONE.0, 64));
+            digging.set_creative_slot(
+                ctx,
+                36,
+                ItemStack::new(hybrid_data::item::ids::STONE.0, 64),
+            );
         },
     );
     assert!(inventory.items[0].is_empty());
@@ -772,8 +948,10 @@ fn cancelled_left_click_keeps_the_block() {
     }
 }
 
+/// As on Paper, a hand the handlers of `BlockCanBuildEvent` or `BlockPlaceEvent` replaced stays
+/// as they left it, and the block is placed.
 #[test]
-fn placement_does_not_consume_a_replaced_hand() {
+fn placement_keeps_a_hand_the_handlers_replaced() {
     use crate::hooks::{BlockPlaced, Event, EventKind, GameHooks, LentPlay};
     use hybrid_data::item::ids::{DIAMOND, STONE};
 
@@ -813,8 +991,73 @@ fn placement_does_not_consume_a_replaced_hand() {
                 Digging::new().use_item_on(ctx, &use_on(FLOOR, 1.0), &Sink::default());
             },
         );
-        assert!(level.block(BlockPos::new(1, 0, 0)).is_air());
+        assert!(level.block(BlockPos::new(1, 0, 0)).is(blocks::STONE));
         assert_eq!(inventory.items[0], ItemStack::new(DIAMOND.0, 3));
+    }
+}
+
+/// `BlockPlaceEvent` handlers that write the target (the placed block again, as Bukkit's
+/// `getBlock().setBlockData(getBlockData(), false)`, or another block): allowed, their block
+/// stays and the item is used exactly once; cancelled, the target is reverted and the item kept.
+#[test]
+fn place_event_writes_at_the_target_neither_dupe_nor_lose_the_item() {
+    use crate::hooks::{BlockPlaced, EventKind, GameHooks, LentPlay};
+    use hybrid_data::item::ids::STONE;
+
+    struct Rewrite {
+        cancel: bool,
+        with: Option<BlockState>,
+    }
+    impl GameHooks for Rewrite {
+        fn wants(&self, kind: EventKind) -> bool {
+            kind == EventKind::BlockPlace
+        }
+
+        fn block_place(
+            &self,
+            play: &mut dyn LentPlay,
+            _: u128,
+            pos: BlockPos,
+            state: BlockState,
+            _: &BlockPlaced<'_>,
+        ) -> bool {
+            let level = play.level_mut().expect("level");
+            level.set_block(
+                pos,
+                self.with.unwrap_or(state),
+                crate::level::update::CLIENTS,
+            );
+            !self.cancel
+        }
+    }
+
+    let target = BlockPos::new(1, 0, 0);
+    let glass = blocks::GLASS.default_state();
+    for (cancel, with, placed, left) in [
+        (false, None, blocks::STONE, 1),
+        (true, None, blocks::AIR, 2),
+        (false, Some(glass), blocks::GLASS, 1),
+        (true, Some(glass), blocks::AIR, 2),
+    ] {
+        let mut world = crate::level::tests::flat_level_with(crate::block::Behaviours::vanilla());
+        world.set_block_and_update(FLOOR, blocks::STONE.default_state());
+        let mut level = TestLevel {
+            world: Some(Box::new(world)),
+            ..TestLevel::default()
+        };
+        let inventory = with_hooks(
+            None,
+            &mut level,
+            GameMode::Survival,
+            ItemStack::new(STONE.0, 2),
+            &Rewrite { cancel, with },
+            |ctx| {
+                Digging::new().use_item_on(ctx, &use_on(FLOOR, 1.0), &Sink::default());
+            },
+        );
+        let case = format!("cancel {cancel}, write {with:?}");
+        assert!(level.block(target).is(placed), "{case}");
+        assert_eq!(inventory.items[0], ItemStack::new(STONE.0, left), "{case}");
     }
 }
 

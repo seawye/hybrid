@@ -9,9 +9,9 @@
 use std::net::IpAddr;
 use std::sync::Arc;
 
+use sha2::{Digest, Sha256};
 use hybrid_protocol::codec::{Decode, DecodeLimited, Encode, Reader, write_varint};
 use hybrid_protocol::types::GameProfile;
-use sha2::{Digest, Sha256};
 
 /// The login plugin channel.
 pub const CHANNEL: &str = "velocity:player_info";

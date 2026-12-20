@@ -18,7 +18,7 @@ pub enum MinecartKind {
 }
 
 /// The kind data of a minecart.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, hybrid_macros::CutTracked)]
 pub struct MinecartData {
     pub kind: MinecartKind,
     /// `DATA_ID_HURT`, `DATA_ID_HURTDIR`, `DATA_ID_DAMAGE`.
@@ -44,6 +44,9 @@ pub struct MinecartData {
     pub in_lava: bool,
     pub fluid_tracked: bool,
     pub fall_distance: f64,
+    /// `remainingFireTicks`: lava and fire set it, water and rain clear it; a minecart never
+    /// ticks it down (`AbstractMinecart.tick` skips `Entity.baseTick`).
+    pub fire_ticks: i32,
     pub(crate) stuck: Vec3,
     /// Custom name, encoded like the `custom_name` component.
     pub custom_name: Option<Box<[u8]>>,
@@ -52,10 +55,10 @@ pub struct MinecartData {
     /// The entity's own random.
     pub random: LegacyRandom,
     /// The slots of chest and hopper minecarts.
-    pub items: Vec<ItemStack>,
+    pub items: crate::state::cut::Tracked<Vec<ItemStack>>,
     /// `LootTable` and `LootTableSeed` until the loot is rolled
     /// ([`crate::block::chest_loot::unpack_entity`]).
-    pub loot_table: Option<(String, i64)>,
+    pub loot_table: crate::state::cut::Tracked<Option<(String, i64)>>,
     /// Hopper minecart: `enabled` (off on a powered activator rail) and
     /// `consumedItemThisFrame`.
     pub enabled: bool,
@@ -74,7 +77,7 @@ pub struct MinecartData {
     pub command: crate::state::block::technical::command_block::BaseCommandBlock,
     pub last_activated: i32,
     /// What the kind saves that is not simulated (command block output).
-    pub extra: Compound,
+    pub extra: crate::state::cut::Tracked<Compound>,
     /// Spawner minecart: its `BaseSpawner`.
     pub spawner: Option<Box<crate::state::block::spawner::MobSpawner>>,
     /// `NewMinecartBehavior.lerpSteps`: the steps since the tracker last sent them (only with
@@ -84,7 +87,7 @@ pub struct MinecartData {
 
 /// `NewMinecartBehavior.MinecartStep`: one step of a minecart along its track, as clients
 /// interpolate it (`move_minecart_along_track`).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, hybrid_macros::CutTracked)]
 pub struct LerpStep {
     pub pos: Vec3,
     pub movement: Vec3,

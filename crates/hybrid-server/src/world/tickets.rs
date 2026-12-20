@@ -5,7 +5,7 @@
 use hybrid_base::ChunkPos;
 use hybrid_base::hash::FxHashMap;
 use hybrid_config::WorldRules;
-use hybrid_world::chunks::{Chunks, MAX_FOCUS, PlayerArea, TicketId};
+use hybrid_world::chunks::{Chunks, MAX_FOCUS, TicketId};
 use hybrid_world::entity::EntityId;
 
 /// One player's step of [`super::ServerWorld::update_player_tickets`]: its load and simulation
@@ -71,18 +71,6 @@ pub(super) fn place_player_tickets(
     // The new tickets first, then the old ones: chunks in both views stay loaded.
     if let Some(old) = old {
         release_center(chunks, centers, old);
-    }
-}
-
-/// The chunks a player's load ticket keeps full (`performance.chunks.full-ring-shape`): a
-/// circle gets the ring around the client view only where a chunk is sent once its neighbours
-/// are full (`fast-view-fill` off).
-pub(crate) fn player_area(rules: &hybrid_config::ChunkRules) -> PlayerArea {
-    match rules.full_ring_shape {
-        hybrid_config::FullRingShape::Square => PlayerArea::Square,
-        hybrid_config::FullRingShape::Circle => PlayerArea::Circle {
-            rings: u8::from(!rules.fast_view_fill),
-        },
     }
 }
 

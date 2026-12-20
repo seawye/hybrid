@@ -7,6 +7,7 @@
 
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Vec3};
+use hybrid_data::names;
 use hybrid_nbt::{Compound, Tag};
 use hybrid_world::entity::EntityFlags;
 
@@ -41,7 +42,7 @@ pub fn finalize_spawn(
 ) {
     m.equipment.set(
         EquipmentSlot::MainHand,
-        equipment::stack("minecraft:iron_sword"),
+        equipment::stack(names::item::IRON_SWORD),
     );
     m.equipment.set_drop_chance(EquipmentSlot::MainHand, 0.0);
     equipment::populate_default_enchantments(data, m, ctx.special_multiplier);
@@ -152,7 +153,7 @@ pub fn charge_start(t: &mut Tick<'_, '_>) {
             .set_wanted_position(Vec3::new(o.pos.x, o.eye_y, o.pos.z), 1.0);
     }
     set_charging(t, true);
-    sound(t, "minecraft:entity.vex.charge", 1.0, 1.0);
+    sound(t, names::sound_event::ENTITY_VEX_CHARGE, 1.0, 1.0);
 }
 
 pub fn charge_tick(t: &mut Tick<'_, '_>) {

@@ -142,6 +142,9 @@ decl! {
             MAX_LINKS = 64,
             /// The most names of one call (team members, chat completions).
             MAX_NAMES = 4096,
+            /// Since 1.2. The most entity views ([`Client::entity_view`]) one viewer has at
+            /// once, over all plugins.
+            MAX_ENTITY_VIEWS = 1024,
         }
     }
     structs {
@@ -388,7 +391,7 @@ interface! {
     /// (one named alone: [`status::NOT_FOUND`]). Handles (bars, boards, fake entities, tab
     /// entries) belong to the plugin that made them; the host takes them from every viewer
     /// when the plugin releases them or is disabled, and forgets a viewer when it leaves.
-    pub interface Client = "hybrid.client" (1, 1), export hybrid_client {
+    pub interface Client = "hybrid.client" (1, 2), export hybrid_client {
         /// A boss bar of the plugin, shown to nobody yet; writes its handle.
         fn bar_create(plugin: PluginId, spec: In<BarSpec>) -> u64 [global];
         /// Changes a boss bar; its viewers see the change.
@@ -513,6 +516,20 @@ interface! {
         /// Since 1.1. Asks the player's client for a cookie it stores; its answer comes as
         /// `COOKIE_RESPONSE` (also when it has none).
         fn request_cookie(plugin: PluginId, player: Uuid, key: Str) [global];
+        /// Since 1.2. How the player `viewer` sees the real entity with network id `entity`
+        /// ([`super::entities::prop::NETWORK_ID`]), as binary NBT of its common data: `Glowing`,
+        /// `Invisible`, `HasVisualFire`, `Sneaking`, `Sprinting`, `Swimming`, `FallFlying`
+        /// (flags), `CustomName` (a text component), `CustomNameVisible`, `Silent`, `NoGravity`,
+        /// `TicksFrozen` and `Pose` (a pose name such as `sleeping` or `crouching`). Each key
+        /// given shows that value to the viewer instead of the entity's own; the others show
+        /// the entity's own. The host keeps it with the viewer and applies it whenever the
+        /// viewer gets the entity's data again (the entity coming into range, a respawn, a world
+        /// change, a reconfiguration), until the plugin calls this again (a new view replaces
+        /// its old one; empty NBT removes it and the viewer sees the entity's own data), is
+        /// disabled or the viewer leaves. Views of several plugins on one entity apply in the
+        /// order they were set. Other keys are [`status::INVALID_ARGUMENT`]; more than
+        /// [`client_limits::MAX_ENTITY_VIEWS`] views of one viewer [`status::LIMIT`].
+        fn entity_view(plugin: PluginId, viewer: Uuid, entity: i32, nbt: Bytes) [global];
     }
 }
 

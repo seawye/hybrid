@@ -7,6 +7,7 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
+use hybrid_data::names;
 use std::sync::Arc;
 
 use hybrid_base::random::LegacyRandom;
@@ -32,7 +33,7 @@ use crate::global::Global;
 use crate::spawn_speed::{PlayerSpeeds, live_players};
 
 /// The End's dimension key.
-const END_DIMENSION: &str = "minecraft:the_end";
+const END_DIMENSION: &str = names::dimension::THE_END;
 use crate::survival::{WorldBlocks, WorldSurvival, raining_at};
 
 /// Block access without blocks, for effects applied after a tick.
@@ -75,6 +76,8 @@ pub(crate) struct WorldMobs {
     spawner: Spawner,
     table: Option<Arc<SpawnTable>>,
     seed: i64,
+    /// The factory of `WorldGenRegion.getRandom()` for chunk generation spawns.
+    region_random: hybrid_worldgen::random::AnyPositional,
     settings: MobSettings,
     /// [`Self::settings`] and [`Self::spawn_intervals`] of the rules, before the overload
     /// regulator's relief.
@@ -148,8 +151,14 @@ impl WorldMobs {
         }
     }
 
-    pub(crate) fn new(table: Option<Arc<SpawnTable>>, seed: i64, rules: &WorldRules) -> WorldMobs {
+    /// `legacy_random`: the noise settings' `legacy_random_source` of the world's generator.
+    pub(crate) fn new(
+        table: Option<Arc<SpawnTable>>,
+        (seed, legacy_random): (i64, bool),
+        rules: &WorldRules,
+    ) -> WorldMobs {
         WorldMobs {
+            region_random: mob::region_random_factory(seed, legacy_random),
             fight: None,
             fight_data: None,
             item_scratch: crate::blocks::ItemScratch::default(),
@@ -197,7 +206,7 @@ impl WorldMobs {
         data: &hybrid_storage::saved_data::SavedDataStore,
         level: &mut Level,
     ) {
-        match data.read("minecraft:raids") {
+        match data.read(names::debug_subscription::RAIDS) {
             Ok(Some(saved)) => {
                 level.entities.raids = hybrid_game::raid::Raids::load(&level.seeds, &saved);
             }
@@ -259,7 +268,7 @@ impl WorldMobs {
         seeds: &hybrid_game::seeds::Seeds,
     ) {
         use hybrid_game::mob::{TraderData, TraderSpawner};
-        let saved = match data.read("minecraft:wandering_trader") {
+        let saved = match data.read(names::entity_type::WANDERING_TRADER) {
             Ok(saved) => saved,
             Err(e) => {
                 log::error!("Could not read the wandering trader data: {e}");
@@ -496,7 +505,12 @@ impl WorldMobs {
                 }
                 if rules.bool(Rule::SPAWN_MOBS) {
                     mob::spawn_for_chunk_generation(
-                        level, &table, &env, chunk, self.seed, difficulty,
+                        level,
+                        &table,
+                        &env,
+                        chunk,
+                        (self.seed, &self.region_random),
+                        difficulty,
                     );
                 }
             }
@@ -508,7 +522,9 @@ impl WorldMobs {
         let input = SpawnInput {
             players: &players,
             spawn_point,
-            spawn_enemies: difficulty != Difficulty::Peaceful && rules.bool(Rule::SPAWN_MONSTERS),
+            // `ServerChunkCache.spawnEnemies` (`isSpawningMonsters`): the game rules only; in
+            // peaceful the monster attempts still run (and draw) and fail on the spawn rules.
+            spawn_enemies: rules.bool(Rule::SPAWN_MONSTERS),
             difficulty,
             env,
             limits: self.plugin.limits(self.limits),
@@ -531,7 +547,7 @@ impl WorldMobs {
     pub(crate) fn custom_spawn(&mut self, level: &mut Level, global: &Global, dimension: &str) {
         let state = &global.world.level;
         let rules = state.rules().clone();
-        if dimension != "minecraft:overworld" || !rules.bool(Rule::SPAWN_MOBS) {
+        if dimension != names::dimension::OVERWORLD || !rules.bool(Rule::SPAWN_MOBS) {
             return;
         }
         let Some(table) = self.table.clone() else {
@@ -792,6 +808,29 @@ impl WorldMobs {
                     &mut ents,
                     id,
                 ),
+                Walk::SneakOff(id) => {
+                    stop_riding_in_walk(
+                        level,
+                        run.survival,
+                        global,
+                        dimension,
+                        &rules,
+                        &hooks,
+                        &mut ents,
+                        id,
+                    );
+                    // Paper's `setShiftKeyDown(false)`: the player stands until the client
+                    // presses the key again.
+                    if level.settings.dismount_releases_sneak
+                        && let Some(mut e) = ents.store.get_mut(id)
+                        && e.as_ref()
+                            .flags()
+                            .contains(hybrid_world::entity::EntityFlags::CROUCHING)
+                    {
+                        e.set_flags(hybrid_world::entity::EntityFlags::CROUCHING, false);
+                        e.mark_data_dirty();
+                    }
+                }
                 // The unit's drops enter the world before the next unit ticks.
                 Walk::UnitEnd => {
                     if run.survival.unsettled(level) {
@@ -1211,13 +1250,14 @@ impl WorldMobs {
         dimension: &str,
     ) {
         let level_data = level.game_data_arc().cloned();
-        if level.output().magic_hurts.is_empty() {
+        if level.output().magic_hurts.is_empty() && level.output().rocket_hurts.is_empty() {
             return;
         }
         let state = &global.world.level;
         let hooks = crate::plugins::hooks(global, dimension);
         let rules = state.rules().clone();
         let hurts = std::mem::take(&mut level.output().magic_hurts);
+        let rockets = std::mem::take(&mut level.output().rocket_hurts);
         let no_blocks = NoBlocks;
         let raining = |_| false;
         let mut no_gateway = |_| false;
@@ -1249,6 +1289,20 @@ impl WorldMobs {
                 target,
                 source,
                 amount,
+            );
+        }
+        // `dealExplosionDamage` of rockets in other worlds on the players they follow.
+        for (target, hurt) in rockets {
+            let source =
+                hybrid_game::firework::source_from_elsewhere(&ents, env.types.fireworks, &hurt);
+            mob::combat_hurt(
+                level,
+                &mut ents,
+                &mut env,
+                &mut self.cx,
+                target,
+                source,
+                hurt.amount,
             );
         }
         level.entities = ents;
@@ -1351,7 +1405,7 @@ pub(crate) fn moon_brightness(global: &Global, dimension: &str) -> f32 {
     }
     let moon = {
         let clocks = global.world.level.clocks();
-        clocks.timeline("minecraft:moon").and_then(|t| {
+        clocks.timeline(names::timeline::MOON).and_then(|t| {
             clocks
                 .clocks
                 .get(t.clock)

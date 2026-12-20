@@ -1,0 +1,89 @@
+{
+  "description": "Natural spawning in a river: four players on five blocks of river water at noon. Water ambient attempts in #reduce_water_ambient_spawns biomes first draw a float and give up below 0.98 (getRandomSpawnMobAt), so salmon stay rare and the level random is drawn call by call like Vanilla's spawnForChunk.",
+  "tier": "fast",
+  "dimensions": true,
+  "level_rng": true,
+  "difficulty": "normal",
+  "time": 6000,
+  "world": {
+    "biome": "minecraft:river",
+    "layers": [
+      [
+        "minecraft:bedrock",
+        1
+      ],
+      [
+        "minecraft:stone",
+        40
+      ],
+      [
+        "minecraft:water",
+        5
+      ]
+    ]
+  },
+  "rules": {
+    "spawn_mobs": "true",
+    "spawn_phantoms": "false",
+    "spawn_patrols": "false"
+  },
+  "region": [
+    [
+      -32,
+      -24,
+      -32
+    ],
+    [
+      127,
+      -17,
+      127
+    ]
+  ],
+  "ticks": 200,
+  "entities": [
+    {
+      "name": "steve",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        8.5,
+        -18.0,
+        8.5
+      ],
+      "join": 2
+    },
+    {
+      "name": "alex",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        88.5,
+        -18.0,
+        8.5
+      ],
+      "join": 2
+    },
+    {
+      "name": "noor",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        8.5,
+        -18.0,
+        88.5
+      ],
+      "join": 2
+    },
+    {
+      "name": "kai",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        88.5,
+        -18.0,
+        88.5
+      ],
+      "join": 2
+    }
+  ]
+}

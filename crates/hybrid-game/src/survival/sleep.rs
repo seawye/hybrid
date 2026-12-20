@@ -15,6 +15,7 @@
 )]
 
 use crate::actions::{Game, MobActions, MobVillage, RidingActions};
+use hybrid_data::names;
 
 use hybrid_data::block::property::{EXTENDED, OCCUPIED, PART};
 use hybrid_data::block::values::BedPart;
@@ -24,9 +25,9 @@ use hybrid_base::{Aabb, BlockPos, Vec3};
 use hybrid_config::GameMode;
 use hybrid_data::block::{BlockState, ids};
 use hybrid_protocol::SharedPacket;
-use hybrid_protocol::packets::play::clientbound::{Animate, SystemChat};
+use hybrid_protocol::packets::play::clientbound::{Animate, BlockUpdate, SystemChat};
 use hybrid_protocol::text::Component;
-use hybrid_world::entity::{EntityId, Pose};
+use hybrid_world::entity::{EntityFlags, EntityId, Pose};
 
 use crate::advancements::trigger::{Event, TriggerKind};
 use crate::block::bed::{self, BedRule, PlayerBlockUse};
@@ -138,6 +139,16 @@ pub fn run_block_uses(level: &mut Level, hooks: &dyn GameHooks) {
         match kind {
             PlayerBlockUse::Bed => use_bed(level, player, pos, hooks),
             PlayerBlockUse::AnchorSpawn => anchor_spawn(level, player, pos, hooks),
+            PlayerBlockUse::BlockUpdates(face) => {
+                if let Some(p) = level.entities.player(player) {
+                    for pos in [pos, pos.relative(face)] {
+                        p.connection.sink.send(&BlockUpdate {
+                            pos,
+                            state: i32::from(level.block(pos).0),
+                        });
+                    }
+                }
+            }
         }
     }
 }
@@ -209,40 +220,40 @@ fn kick_villager_out_of_bed(level: &mut Level, pos: BlockPos) -> bool {
 
 /// The entity types of class `Monster`.
 const MONSTERS: [&str; 34] = [
-    "minecraft:blaze",
-    "minecraft:bogged",
-    "minecraft:breeze",
-    "minecraft:cave_spider",
-    "minecraft:creaking",
-    "minecraft:creeper",
-    "minecraft:drowned",
-    "minecraft:elder_guardian",
-    "minecraft:enderman",
-    "minecraft:endermite",
-    "minecraft:evoker",
-    "minecraft:giant",
-    "minecraft:guardian",
-    "minecraft:husk",
-    "minecraft:illusioner",
-    "minecraft:parched",
-    "minecraft:piglin",
-    "minecraft:piglin_brute",
-    "minecraft:pillager",
-    "minecraft:ravager",
-    "minecraft:silverfish",
-    "minecraft:skeleton",
-    "minecraft:spider",
-    "minecraft:stray",
-    "minecraft:vex",
-    "minecraft:vindicator",
-    "minecraft:warden",
-    "minecraft:witch",
-    "minecraft:wither",
-    "minecraft:wither_skeleton",
-    "minecraft:zoglin",
-    "minecraft:zombie",
-    "minecraft:zombie_villager",
-    "minecraft:zombified_piglin",
+    names::entity_type::BLAZE,
+    names::entity_type::BOGGED,
+    names::entity_type::BREEZE,
+    names::entity_type::CAVE_SPIDER,
+    names::entity_type::CREAKING,
+    names::entity_type::CREEPER,
+    names::entity_type::DROWNED,
+    names::entity_type::ELDER_GUARDIAN,
+    names::entity_type::ENDERMAN,
+    names::entity_type::ENDERMITE,
+    names::entity_type::EVOKER,
+    names::entity_type::GIANT,
+    names::entity_type::GUARDIAN,
+    names::entity_type::HUSK,
+    names::entity_type::ILLUSIONER,
+    names::entity_type::PARCHED,
+    names::entity_type::PIGLIN,
+    names::entity_type::PIGLIN_BRUTE,
+    names::entity_type::PILLAGER,
+    names::entity_type::RAVAGER,
+    names::entity_type::SILVERFISH,
+    names::entity_type::SKELETON,
+    names::entity_type::SPIDER,
+    names::entity_type::STRAY,
+    names::entity_type::VEX,
+    names::entity_type::VINDICATOR,
+    names::entity_type::WARDEN,
+    names::entity_type::WITCH,
+    names::entity_type::WITHER,
+    names::entity_type::WITHER_SKELETON,
+    names::entity_type::ZOGLIN,
+    names::entity_type::ZOMBIE,
+    names::entity_type::ZOMBIE_VILLAGER,
+    names::entity_type::ZOMBIFIED_PIGLIN,
 ];
 
 /// `Monster.isPreventingPlayerRest` of a monster within 8 blocks around (5 up and down) the
@@ -278,7 +289,7 @@ fn monsters_near(level: &Level, player: EntityId, pos: BlockPos) -> bool {
         // `ZombifiedPiglin.isPreventingPlayerRest` → `isAngryAt(player)`: angry at it, or
         // with `universal_anger` angry without a target (the player can be attacked: it is
         // in survival here).
-        found = name != "minecraft:zombified_piglin"
+        found = name != names::entity_type::ZOMBIFIED_PIGLIN
             || level.entities.mob(id).is_some_and(|m| {
                 (m.anger_target.is_some() && m.anger_target == uuid)
                     || (level.settings.universal_anger
@@ -446,6 +457,7 @@ fn start_sleeping(level: &mut Level, player: EntityId, pos: BlockPos) -> bool {
         e.set_pose(Pose::Sleeping);
         e.set_dims(crate::player_size::dimensions(Pose::Sleeping));
         e.set_velocity(Vec3::ZERO);
+        e.set_flags(EntityFlags::HAS_IMPULSE, true);
         e.mark_data_dirty();
     }
     if let Some(p) = level.entities.player_mut(player) {
@@ -467,9 +479,9 @@ fn sync_position(level: &mut Level, player: EntityId) {
         velocity: e.velocity(),
         y_rot: e.rot().y_rot,
         x_rot: e.rot().x_rot,
-        on_ground: flags.contains(hybrid_world::entity::EntityFlags::ON_GROUND),
+        on_ground: flags.contains(EntityFlags::ON_GROUND),
         horizontal_collision: false,
-        fall_flying: flags.contains(hybrid_world::entity::EntityFlags::FALL_FLYING),
+        fall_flying: flags.contains(EntityFlags::FALL_FLYING),
     };
     let (pos, y_rot, x_rot) = (body.pos, body.y_rot, body.x_rot);
     let Some(p) = level.entities.player_mut(player) else {

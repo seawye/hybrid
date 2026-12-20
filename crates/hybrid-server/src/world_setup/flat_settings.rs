@@ -2,9 +2,10 @@
 //! `WorldDimensionData` parses it as `FlatLevelGeneratorSettings` and puts it into the
 //! overworld of a new `minecraft:flat` world.
 
+use serde_json::{Map, Value};
+use hybrid_data::names;
 use hybrid_data::registry::{HolderSetRef, split_identifier};
 use hybrid_datapack::LoadedPacks;
-use serde_json::{Map, Value};
 
 /// `DimensionType.Y_SIZE`: the most block rows a layer list may have.
 const Y_SIZE: u64 = 4064;
@@ -89,11 +90,14 @@ pub(super) fn flat_generator(
         .get("biome")
         .and_then(Value::as_str)
         .and_then(identifier)
-        .filter(|id| exists("minecraft:worldgen/biome", id))
-        .unwrap_or_else(|| "minecraft:plains".to_owned());
+        .filter(|id| exists(names::registry::WORLDGEN_BIOME, id))
+        .unwrap_or_else(|| names::worldgen::biome::PLAINS.to_owned());
     flat.insert("biome".to_owned(), Value::from(biome));
     let mut generator = Map::new();
-    generator.insert("type".to_owned(), Value::from("minecraft:flat"));
+    generator.insert(
+        "type".to_owned(),
+        Value::from(names::worldgen::chunk_generator::FLAT),
+    );
     generator.insert("settings".to_owned(), Value::Object(flat));
     Some(Value::Object(generator))
 }
@@ -147,7 +151,7 @@ fn flag(settings: &Map<String, Value>, name: &str) -> bool {
 /// `RegistryCodecs.holderSet(STRUCTURE_SET)` read leniently: a `#tag`, one id or a list of
 /// ids, all of them known; anything else is dropped (every structure set).
 fn structure_overrides(value: &Value, exists: &dyn Fn(&str, &str) -> bool) -> Option<Value> {
-    const REGISTRY: &str = "minecraft:worldgen/structure_set";
+    const REGISTRY: &str = names::registry::WORLDGEN_STRUCTURE_SET;
     let known = |id: &str| -> Option<String> {
         let entry = HolderSetRef::parse(id);
         let id = identifier(entry.name())?;

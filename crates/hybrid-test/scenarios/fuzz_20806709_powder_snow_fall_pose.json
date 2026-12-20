@@ -1,0 +1,96 @@
+{
+  "description": "Random parity scenario (#132), seed 20806709: a player that fell more than 2.5 blocks into powder snow does not fit standing (the falling collision shape) and crawls, so the zombie looks at its low eyes.",
+  "tier": "fast",
+  "time": 13000,
+  "difficulty": "hard",
+  "region": [
+    [
+      0,
+      -62,
+      0
+    ],
+    [
+      15,
+      -36,
+      15
+    ]
+  ],
+  "ticks": 41,
+  "setup": [
+    {
+      "op": "set",
+      "pos": [
+        7,
+        -58,
+        12
+      ],
+      "block": "minecraft:powder_snow"
+    }
+  ],
+  "entities": [
+    {
+      "name": "p",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        9.5,
+        -48.0,
+        9.5
+      ],
+      "rot": [
+        90.0,
+        0.0
+      ],
+      "inventory": [
+        [
+          0,
+          "minecraft:cobblestone",
+          32
+        ],
+        [
+          33,
+          "minecraft:bow",
+          1
+        ],
+        [
+          10,
+          "minecraft:oak_log",
+          8
+        ]
+      ]
+    },
+    {
+      "name": "m0",
+      "type": "minecraft:zombie",
+      "pos": [
+        12.5,
+        -60,
+        7.5
+      ],
+      "rot": [
+        180.0,
+        0.0
+      ],
+      "seed": 213126,
+      "finalize": false
+    }
+  ],
+  "actions": [
+    {
+      "tick": 39,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "401b8642248f7a40c04cd5626c9f3ac94029384701b8363100",
+      "what": "MovePlayerPos { x: 6.881111689812826, y: -57.667066171406596, z: 12.609916738259104, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    },
+    {
+      "tick": 40,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "401aea94ed017f86c04d673c34cabd4c4029861d9d7f338e00",
+      "what": "MovePlayerPos { x: 6.729083731857719, y: -58.806524847978466, z: 12.761944696214211, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    }
+  ]
+}

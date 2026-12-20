@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::limits::HeldMemory;
+
 const ROOT: &str = "/sys/fs/cgroup";
 
 /// The process's cgroup v2 directory and its ancestors up to the mount root.
@@ -69,17 +71,19 @@ fn limiting_dir() -> Option<&'static Path> {
     .as_deref()
 }
 
-/// The memory the limiting cgroup holds itself in bytes (`anon` + `shmem` of its
-/// `memory.stat`, v1 `total_rss` + `total_shmem`): what counts against the limit besides
-/// the file pages the system can drop.
-pub(super) fn held_memory() -> Option<u64> {
+/// The memory the limiting cgroup holds itself: its own `anon` + `shmem` and its
+/// `file_mapped` (v1 `total_rss` + `total_shmem`, `total_mapped_file`) of its `memory.stat`.
+pub(super) fn held_memory() -> Option<HeldMemory> {
     let (stat, keys) = if let Some(dir) = limiting_dir() {
-        (read(&dir.join("memory.stat"))?, ["anon", "shmem"])
+        (
+            read(&dir.join("memory.stat"))?,
+            ["anon", "shmem", "file_mapped"],
+        )
     } else {
         v1_limit()?;
         (
             read(Path::new("/sys/fs/cgroup/memory/memory.stat"))?,
-            ["total_rss", "total_shmem"],
+            ["total_rss", "total_shmem", "total_mapped_file"],
         )
     };
     let value = |key: &str| {
@@ -87,7 +91,10 @@ pub(super) fn held_memory() -> Option<u64> {
             .find_map(|l| l.strip_prefix(key)?.strip_prefix(' '))
             .and_then(|v| v.trim().parse::<u64>().ok())
     };
-    Some(value(keys[0])? + value(keys[1]).unwrap_or(0))
+    Some(HeldMemory {
+        own: value(keys[0])? + value(keys[1]).unwrap_or(0),
+        mapped: value(keys[2]).unwrap_or(0),
+    })
 }
 
 /// The smallest memory limit in bytes along the cgroup path (`memory.max`, or

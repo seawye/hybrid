@@ -771,6 +771,12 @@ impl Program {
                     * 4.0
             }
             Op::EndIslands { noise } => end_islands(self.noise(noise), x, z),
+            Op::External { external } => {
+                let mut value = [0.0];
+                self.externals[external as usize]
+                    .sample_volume(&mut value, &DensityVolume::new(1, 1, 1, x, y, z));
+                value[0]
+            }
             Op::DistanceToPoint {
                 x: px,
                 y: py,
@@ -1038,7 +1044,7 @@ impl Program {
             // Every other instruction is handled by `Self::value` and `Self::value_arith`.
             Op::Constant { .. } | Op::ContextBound { .. } | Op::Noise { .. } => unreachable!(),
             Op::ShiftedNoiseXz { .. } | Op::ShiftedNoiseXyz { .. } => unreachable!(),
-            Op::ShiftB { .. } | Op::EndIslands { .. } => unreachable!(),
+            Op::ShiftB { .. } | Op::EndIslands { .. } | Op::External { .. } => unreachable!(),
             Op::DistanceToPoint { .. } | Op::Gradient { .. } | Op::Add { .. } => unreachable!(),
             Op::Sub { .. } | Op::Mul { .. } | Op::Div { .. } | Op::Min { .. } => unreachable!(),
             Op::Max { .. } | Op::ConstAdd { .. } | Op::ConstSub { .. } => unreachable!(),

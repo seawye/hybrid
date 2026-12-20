@@ -1,12 +1,13 @@
 //! Rule processor parts: block rule tests (`RuleTest`), position rule tests (`PosRuleTest`),
 //! block entity modifiers (`RuleBlockEntityModifier`) and `ProcessorRule`.
 
+use serde_json::Value;
 use hybrid_base::BlockPos;
 use hybrid_base::jcast;
 use hybrid_data::block::{BlockId, BlockState};
+use hybrid_data::names;
 use hybrid_datapack::LoadedPacks;
 use hybrid_nbt::{Compound, Tag};
-use serde_json::Value;
 
 use super::qualified_str;
 use super::settings::TemplateRandom;
@@ -64,29 +65,31 @@ impl RuleTest {
     pub fn parse(packs: &LoadedPacks, json: &Value) -> Result<Self, Error> {
         let kind = qualified_str(json, "predicate_type")?;
         Ok(match kind.as_str() {
-            "minecraft:always_true" => Self::AlwaysTrue,
-            "minecraft:block_match" => Self::BlockMatch(block_by_name(json)?),
-            "minecraft:blockstate_match" => {
+            names::rule_test_type::ALWAYS_TRUE => Self::AlwaysTrue,
+            names::rule_test_type::BLOCK_MATCH => Self::BlockMatch(block_by_name(json)?),
+            names::rule_test_type::BLOCKSTATE_MATCH => {
                 Self::BlockStateMatch(parse_block_state(field(json, "block_state")?)?)
             }
-            "minecraft:tag_match" => {
+            names::rule_test_type::TAG_MATCH => {
                 let tag = field(json, "tag")?
                     .as_str()
                     .ok_or_else(|| Error::new("tag is not a string"))?;
                 Self::TagMatch(BlockSet::from_tag(packs, &qualify(tag)))
             }
-            "minecraft:random_block_match" => Self::RandomBlockMatch {
+            names::rule_test_type::RANDOM_BLOCK_MATCH => Self::RandomBlockMatch {
                 block: block_by_name(json)?,
                 probability: float_field(json, "probability")?,
             },
-            "minecraft:random_blockstate_match" => Self::RandomBlockStateMatch {
+            names::rule_test_type::RANDOM_BLOCKSTATE_MATCH => Self::RandomBlockStateMatch {
                 state: parse_block_state(field(json, "block_state")?)?,
                 probability: float_field(json, "probability")?,
             },
-            "minecraft:all_of" => Self::AllOf(rule_list(packs, json)?),
-            "minecraft:any_of" => Self::AnyOf(rule_list(packs, json)?),
-            "minecraft:not" => Self::Not(Box::new(Self::parse(packs, field(json, "rule")?)?)),
-            "minecraft:height_match" => Self::HeightMatch {
+            names::rule_test_type::ALL_OF => Self::AllOf(rule_list(packs, json)?),
+            names::rule_test_type::ANY_OF => Self::AnyOf(rule_list(packs, json)?),
+            names::rule_test_type::NOT => {
+                Self::Not(Box::new(Self::parse(packs, field(json, "rule")?)?))
+            }
+            names::rule_test_type::HEIGHT_MATCH => Self::HeightMatch {
                 min_inclusive: crate::feature::int_field(json, "min_inclusive")?,
                 max_inclusive: crate::feature::int_field(json, "max_inclusive")?,
             },
@@ -190,9 +193,9 @@ impl PosRuleTest {
     pub fn parse(json: &Value) -> Result<Self, Error> {
         let kind = qualified_str(json, "predicate_type")?;
         Ok(match kind.as_str() {
-            "minecraft:always_true" => Self::AlwaysTrue,
-            "minecraft:linear_pos" => Self::LinearPos(LinearChance::parse(json)?),
-            "minecraft:axis_aligned_linear_pos" => Self::AxisAlignedLinearPos {
+            names::rule_test_type::ALWAYS_TRUE => Self::AlwaysTrue,
+            names::pos_rule_test::LINEAR_POS => Self::LinearPos(LinearChance::parse(json)?),
+            names::pos_rule_test::AXIS_ALIGNED_LINEAR_POS => Self::AxisAlignedLinearPos {
                 chance: LinearChance::parse(json)?,
                 axis: match json.get("axis").and_then(Value::as_str).unwrap_or("y") {
                     "x" => 0,
@@ -250,13 +253,17 @@ impl BlockEntityModifier {
     pub fn parse(json: &Value) -> Result<Self, Error> {
         let kind = qualified_str(json, "type")?;
         Ok(match kind.as_str() {
-            "minecraft:clear" => Self::Clear,
-            "minecraft:passthrough" => Self::Passthrough,
-            "minecraft:append_static" => match hybrid_nbt::json::convert(field(json, "data")?) {
-                Tag::Compound(tag) => Self::AppendStatic(tag),
-                _ => return Err(Error::new("append_static data is not a compound")),
-            },
-            "minecraft:append_loot" => Self::AppendLoot(qualified_str(json, "loot_table")?),
+            names::rule_block_entity_modifier::CLEAR => Self::Clear,
+            names::rule_block_entity_modifier::PASSTHROUGH => Self::Passthrough,
+            names::rule_block_entity_modifier::APPEND_STATIC => {
+                match hybrid_nbt::json::convert(field(json, "data")?) {
+                    Tag::Compound(tag) => Self::AppendStatic(tag),
+                    _ => return Err(Error::new("append_static data is not a compound")),
+                }
+            }
+            names::rule_block_entity_modifier::APPEND_LOOT => {
+                Self::AppendLoot(qualified_str(json, "loot_table")?)
+            }
             other => return Err(Error::new(format!("unknown block entity modifier {other}"))),
         })
     }

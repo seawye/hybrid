@@ -5,12 +5,13 @@
 
 use hybrid_base::jcast;
 use hybrid_data::block::property::{EAST, NORTH, SOUTH, WEST};
+use hybrid_data::names;
 use std::sync::LazyLock;
 
+use serde_json::Value;
 use hybrid_base::BlockPos;
 use hybrid_base::random::{LegacyRandom, RandomSource};
 use hybrid_data::block::{BlockState, ids};
-use serde_json::Value;
 
 use crate::Error;
 use crate::blocks::BlockSet;
@@ -114,7 +115,8 @@ impl FeatureType for EndSpikeFeature {
             spikes,
             crystal_invulnerable: bool_or(json, "crystal_invulnerable", false),
             crystal_beam_target,
-            soul_fire_base: parser.block_tag("minecraft:soul_fire_base_blocks"),
+            soul_fire_base: parser
+                .block_tag(hybrid_data::tags::block::SOUL_FIRE_BASE_BLOCKS.name()),
         })
     }
 
@@ -183,7 +185,7 @@ impl EndSpikeFeature {
         // The crystal (`EndCrystal` snapped to the pillar's top with a random yaw).
         let yaw = ctx.random.next_float() * 360.0;
         let mut entity = crate::feature::region::entity_tag(
-            "minecraft:end_crystal",
+            names::entity_type::END_CRYSTAL,
             f64::from(cx) + 0.5,
             f64::from(spike.height + 1),
             f64::from(cz) + 0.5,

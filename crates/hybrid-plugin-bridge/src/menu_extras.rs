@@ -4,6 +4,7 @@
 
 use hybrid_abi::inventories::MerchantMenuInfo;
 use hybrid_abi::{BlockPos as AbiPos, Key, Uuid};
+use hybrid_data::names;
 use hybrid_game::hooks::LentMenu;
 use hybrid_game::menu;
 use hybrid_gamedata::trading::MerchantOffers;
@@ -79,7 +80,7 @@ pub(super) fn open_bound(
 ) -> Result<u32> {
     let at = hybrid_base::BlockPos::new(pos.x, pos.y, pos.z);
     let level = w.0.level_mut();
-    if menu_type != "minecraft:ender_chest" && level.loaded_block(at).is_none() {
+    if menu_type != names::block::ENDER_CHEST && level.loaded_block(at).is_none() {
         return Err(Error::invalid("the menu's block is not loaded"));
     }
     let id = level

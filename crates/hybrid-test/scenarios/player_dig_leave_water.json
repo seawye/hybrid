@@ -1,0 +1,41 @@
+{
+  "description": "A player crosses out of water while mining cobblestone with an iron pickaxe. The dig still uses the previous eye fluid on tick 14 (progress 0.22, level event 2019). On tick 15 the dry speed takes progress above 1 and the particles stop.",
+  "tier": "fast",
+  "profile": "vanilla",
+  "dimensions": true,
+  "client_classes": ["dig"],
+  "region": [[4, -62, 3], [12, -56, 11]],
+  "ticks": 16,
+  "entities": [
+    {
+      "name": "p",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [8.05, -60.0, 5.5],
+      "rot": [0.0, 0.0],
+      "inventory": [[0, "minecraft:iron_pickaxe", 1]]
+    }
+  ],
+  "setup": [
+    {"op": "set", "pos": [8, -59, 7], "block": "minecraft:cobblestone"}
+  ],
+  "actions": [
+    {
+      "tick": 5,
+      "op": "packet",
+      "entity": "p",
+      "packet": "player_action",
+      "data": "000000020000007fc50201",
+      "what": "Start digging the north face at [8, -59, 7]"
+    },
+    {"tick": 11, "op": "set", "pos": [8, -59, 5], "block": "minecraft:water"},
+    {
+      "tick": 14,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "401fcccccccccccdc04e000000000000401600000000000001",
+      "what": "Move to [7.95, -60, 5.5] on the ground"
+    }
+  ]
+}

@@ -5,6 +5,7 @@ use crate::hooks::EventKind;
 use hybrid_base::BlockPos;
 use hybrid_data::block::property::LIT;
 use hybrid_data::block::{BlockId, BlockState};
+use hybrid_data::names;
 use hybrid_nbt::{Compound, Tag};
 
 use super::{BlockBehaviour, Interaction, ItemInteraction, UseContext};
@@ -85,7 +86,7 @@ fn read_ints(nbt: &Compound, key: &str, target: &mut [i32; 4]) {
 
 /// Whether a block is a campfire (`#campfires` with `lit` and `waterlogged`).
 pub fn is_campfire(block: BlockId) -> bool {
-    super::decor::block_entity_type(block) == "minecraft:campfire"
+    super::decor::block_entity_type(block) == names::block_entity_type::CAMPFIRE
 }
 
 /// Fills the campfire behaviours.

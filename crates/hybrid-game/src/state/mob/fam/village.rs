@@ -3,10 +3,10 @@ use hybrid_gamedata::trading::MerchantOffers;
 use hybrid_world::entity::EntityId;
 
 /// What villagers and wandering traders share (`AbstractVillager`).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, hybrid_macros::CutTracked)]
 pub struct Merchant {
     /// `offers`: `None` until first asked for (`getOffers` generates them).
-    pub offers: Option<MerchantOffers>,
+    pub offers: crate::state::cut::Tracked<Option<MerchantOffers>>,
     /// `tradingPlayer`.
     pub trading_player: Option<EntityId>,
     /// Session of a trading player owned by another world. Its entity id is not local.
@@ -14,7 +14,7 @@ pub struct Merchant {
     /// `DATA_UNHAPPY_COUNTER`.
     pub unhappy_counter: i32,
     /// The `SimpleContainer(8)` inventory.
-    pub inventory: [ItemStack; 8],
+    pub inventory: crate::state::cut::Tracked<[ItemStack; 8]>,
     /// `Villager.villagerXp` (`Xp`).
     pub villager_xp: i32,
     /// `Villager.lastRestockGameTime` (`LastRestock`).
@@ -33,7 +33,7 @@ pub struct Merchant {
 }
 
 /// The kind state of the family's mobs (in [`super::Ext::Village`]).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, hybrid_macros::CutTracked)]
 pub struct State {
     pub merchant: Merchant,
     pub villager: villager::Villager,
@@ -212,6 +212,9 @@ pub(crate) mod gossip {
         pub(crate) capacity: usize,
         pub(crate) seq: u64,
     }
+
+    /// Gossip names entities and numbers, never stacks.
+    impl crate::state::cut::CutState for Gossips {}
 }
 
 pub(crate) mod trader {
@@ -219,7 +222,7 @@ pub(crate) mod trader {
     use hybrid_world::entity::EntityId;
 
     /// The wandering trader state.
-    #[derive(Clone, Debug, Default)]
+    #[derive(Clone, Debug, Default, hybrid_macros::CutTracked)]
     pub struct Trader {
         /// `despawnDelay`.
         pub despawn_delay: i32,
@@ -281,7 +284,7 @@ pub(crate) mod villager {
 
     /// The villager state (`Villager` fields besides the merchant ones), with what its
     /// behaviours keep between ticks that does not fit their `Copy` values.
-    #[derive(Clone, Debug)]
+    #[derive(Clone, Debug, hybrid_macros::CutTracked)]
     pub struct Villager {
         /// `VillagerData`: type and profession registry ids, level (1 to 5).
         pub villager_type: u16,

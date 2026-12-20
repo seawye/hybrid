@@ -8,11 +8,12 @@
 //! Parsing needs only the data packs; noises, random factories and density functions are bound
 //! by [`super::MaterialSystem::new`] through the side tables.
 
-use hybrid_chunk::BiomeId;
-use hybrid_data::block::BlockState;
-use hybrid_datapack::LoadedPacks;
 use rustc_hash::FxHashMap;
 use serde_json::Value;
+use hybrid_chunk::BiomeId;
+use hybrid_data::block::BlockState;
+use hybrid_data::names;
+use hybrid_datapack::LoadedPacks;
 
 use super::condition::{BiomeSet, CondId, Condition};
 use super::rule::{OreVein, Rule, RuleId};
@@ -22,13 +23,13 @@ use crate::blocks::parse_block_state;
 use hybrid_data::registry::{HolderSetRef, qualify};
 
 /// The `worldgen/material_rule` registry.
-const RULE_REGISTRY: &str = "minecraft:worldgen/material_rule";
+const RULE_REGISTRY: &str = names::registry::WORLDGEN_MATERIAL_RULE;
 /// The `worldgen/material_condition` registry.
-const CONDITION_REGISTRY: &str = "minecraft:worldgen/material_condition";
+const CONDITION_REGISTRY: &str = names::registry::WORLDGEN_MATERIAL_CONDITION;
 /// The `worldgen/noise` registry.
-const NOISE_REGISTRY: &str = "minecraft:worldgen/noise";
+const NOISE_REGISTRY: &str = names::registry::WORLDGEN_NOISE;
 /// The biome tag registry.
-const BIOME_REGISTRY: &str = "minecraft:worldgen/biome";
+const BIOME_REGISTRY: &str = names::registry::WORLDGEN_BIOME;
 /// Deepest reference nesting accepted (Vanilla would overflow its stack on cycles).
 const MAX_DEPTH: usize = 256;
 
@@ -118,20 +119,20 @@ impl Parser<'_> {
             return self.reference(RULE_REGISTRY, id, Self::rule);
         }
         let rule = match type_of(json)?.as_str() {
-            "minecraft:block" => Rule::Block(parse_block_state(field(json, "result_state")?)?),
-            "minecraft:bandlands" => Rule::Bandlands,
-            "minecraft:sequence" => Rule::Sequence(
+            names::registry::BLOCK => Rule::Block(parse_block_state(field(json, "result_state")?)?),
+            names::worldgen::material_rule_type::BANDLANDS => Rule::Bandlands,
+            names::worldgen::material_rule_type::SEQUENCE => Rule::Sequence(
                 array(json, "sequence")?
                     .iter()
                     .map(|rule| self.rule(rule))
                     .collect::<Result<_, _>>()?,
             ),
-            "minecraft:condition" => {
+            names::worldgen::material_rule_type::CONDITION => {
                 let if_true = self.condition(field(json, "if_true")?)?;
                 let then_run = self.rule(field(json, "then_run")?)?;
                 Rule::Condition { if_true, then_run }
             }
-            "minecraft:ore_vein" => {
+            names::worldgen::material_rule_type::ORE_VEIN => {
                 let raw_ore_chance = float(json, "raw_ore_chance")?;
                 if !(0.0..=1.0).contains(&raw_ore_chance) {
                     return Err(Error::new(format!(
@@ -165,12 +166,12 @@ impl Parser<'_> {
             return self.reference(CONDITION_REGISTRY, id, Self::condition);
         }
         let condition = match type_of(json)?.as_str() {
-            "minecraft:biome" => {
+            names::worldgen::material_condition_type::BIOME => {
                 let set = self.biome_set(field(json, "biome_is")?)?;
                 self.out.biome_sets.push(set);
                 Condition::Biome(self.out.biome_sets.len() as u32 - 1)
             }
-            "minecraft:noise_threshold" => {
+            names::worldgen::material_condition_type::NOISE_THRESHOLD => {
                 let id = qualify(string(json, "noise")?).into_owned();
                 if self
                     .packs
@@ -198,7 +199,7 @@ impl Parser<'_> {
                     max_threshold: double(json, "max_threshold")?,
                 }
             }
-            "minecraft:vertical_gradient" => {
+            names::worldgen::material_condition_type::VERTICAL_GRADIENT => {
                 self.out
                     .random_names
                     .push(qualify(string(json, "random_name")?).into_owned());
@@ -208,22 +209,26 @@ impl Parser<'_> {
                     false_at_and_above: VerticalAnchor::parse(field(json, "false_at_and_above")?)?,
                 }
             }
-            "minecraft:y_above" => Condition::Y {
+            names::worldgen::material_condition_type::Y_ABOVE => Condition::Y {
                 anchor: VerticalAnchor::parse(field(json, "anchor")?)?,
                 surface_depth_multiplier: surface_depth_multiplier(json)?,
                 add_stone_depth: boolean(json, "add_stone_depth")?,
             },
-            "minecraft:water" => Condition::Water {
+            names::worldgen::material_condition_type::WATER => Condition::Water {
                 offset: int(json, "offset")?,
                 surface_depth_multiplier: surface_depth_multiplier(json)?,
                 add_stone_depth: boolean(json, "add_stone_depth")?,
             },
-            "minecraft:temperature" => Condition::Temperature,
-            "minecraft:steep" => Condition::Steep,
-            "minecraft:not" => Condition::Not(self.condition(field(json, "invert")?)?),
-            "minecraft:hole" => Condition::Hole,
-            "minecraft:above_preliminary_surface" => Condition::AbovePreliminarySurface,
-            "minecraft:stone_depth" => Condition::StoneDepth {
+            names::worldgen::material_condition_type::TEMPERATURE => Condition::Temperature,
+            names::worldgen::material_condition_type::STEEP => Condition::Steep,
+            names::worldgen::material_condition_type::NOT => {
+                Condition::Not(self.condition(field(json, "invert")?)?)
+            }
+            names::worldgen::material_condition_type::HOLE => Condition::Hole,
+            names::worldgen::material_condition_type::ABOVE_PRELIMINARY_SURFACE => {
+                Condition::AbovePreliminarySurface
+            }
+            names::worldgen::material_condition_type::STONE_DEPTH => Condition::StoneDepth {
                 offset: int(json, "offset")?,
                 add_surface_depth: boolean(json, "add_surface_depth")?,
                 secondary_depth_range: int(json, "secondary_depth_range")?,

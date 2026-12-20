@@ -13,11 +13,13 @@ use hybrid_abi::{self as abi, Status, status};
 use crate::{Inner, PluginHost};
 
 pub(crate) mod bus;
+mod chat;
 mod game;
 mod server_events;
 
 use bus::record;
 pub(crate) use bus::{Events, Slot};
+pub use chat::{ChatLine, ChatRenderer};
 pub use game::GameEvent;
 pub use server_events::PingStatus;
 
@@ -33,6 +35,35 @@ fn id(uuid: u128) -> abi::Uuid {
     abi::Uuid::from_u128(uuid)
 }
 
+/// The worlds the handlers of a player's input event (chat, command, plugin message, join,
+/// quit) may use.
+#[allow(
+    missing_debug_implementations,
+    reason = "holds world trait objects, like the event scopes"
+)]
+pub enum EventWorlds<'a> {
+    /// The player's world, lent by its owner (or none): the other worlds tick meanwhile.
+    Own(Option<&'a mut dyn crate::api::World>),
+    /// Every loaded world, lent at once by the server's joint input phase while no world
+    /// ticks: handlers change any world and move players between worlds at once, as on Paper.
+    All {
+        /// The lent worlds.
+        worlds: &'a mut dyn crate::GlobalWorlds,
+        /// The index of the player's world.
+        world: u32,
+    },
+}
+
+impl EventWorlds<'_> {
+    /// The index of the player's world, when known.
+    fn index(&self) -> Option<u32> {
+        match self {
+            EventWorlds::Own(world) => world.as_deref().map(|w| w.handle().index),
+            EventWorlds::All { world, .. } => Some(*world),
+        }
+    }
+}
+
 impl Inner {
     /// Fires a built-in event of kind `kind`; whether it ended cancelled.
     pub(crate) fn fire_kind(
@@ -42,19 +73,34 @@ impl Inner {
         cancelled: bool,
         event: &mut dyn bus::Fire,
     ) -> bool {
-        match Slot::of(kind) {
-            Some(slot) => self.fire(slot, kind, world, None, cancelled, event),
-            None => cancelled,
-        }
+        self.fire_kind_in(kind, EventWorlds::Own(world), cancelled, event)
+    }
+
+    /// [`Inner::fire_kind`] with the worlds of an input event.
+    fn fire_kind_in(
+        &self,
+        kind: u32,
+        worlds: EventWorlds<'_>,
+        cancelled: bool,
+        event: &mut dyn bus::Fire,
+    ) -> bool {
+        let Some(list) = Slot::of(kind).and_then(|slot| self.events.list(slot)) else {
+            return cancelled;
+        };
+        let scope = match worlds {
+            EventWorlds::Own(world) => bus::Scope::Local(world),
+            EventWorlds::All { worlds, .. } => bus::Scope::Global(worlds),
+        };
+        self.fire_list(&list, kind, scope, None, cancelled, event)
     }
 }
 
 impl PluginHost {
-    /// A player joined; `world` is its world, borrowed by its owner, and `message` the join
+    /// A player joined; `world`: the worlds the handlers use, and `message` the join
     /// message as JSON. Returns the message a plugin put in its place.
     pub fn player_join(
         &self,
-        world: &mut dyn crate::api::World,
+        world: EventWorlds<'_>,
         player: u128,
         name: &str,
         message: &str,
@@ -62,12 +108,12 @@ impl PluginHost {
         self.player_presence(event::PLAYER_JOIN, world, player, name, message)
     }
 
-    /// A player left; `world` is its world before the player is saved and removed (as Paper
-    /// fires `PlayerQuitEvent`), `message` the leave message as JSON. Returns the message a
-    /// plugin put in its place.
+    /// A player left; `world`: the worlds the handlers use, before the player is saved and
+    /// removed (as Paper fires `PlayerQuitEvent`), `message` the leave message as JSON. Returns
+    /// the message a plugin put in its place.
     pub fn player_leave(
         &self,
-        world: &mut dyn crate::api::World,
+        world: EventWorlds<'_>,
         player: u128,
         name: &str,
         message: &str,
@@ -78,7 +124,7 @@ impl PluginHost {
     fn player_presence(
         &self,
         kind: u32,
-        world: &mut dyn crate::api::World,
+        world: EventWorlds<'_>,
         player: u128,
         name: &str,
         message: &str,
@@ -86,11 +132,11 @@ impl PluginHost {
         if !self.wants(kind) {
             return None;
         }
-        let index = world.handle().index;
+        let index = world.index().unwrap_or_default();
         let slot = TextSlot::display();
-        self.inner.fire_kind(
+        self.inner.fire_kind_in(
             kind,
-            Some(world),
+            world,
             false,
             &mut |c: &mut bool, conv: &mut Conv, h: bus::Handlers<'_>| {
                 record!(
@@ -122,15 +168,16 @@ impl PluginHost {
                 .any(|(_, c)| c == channel)
     }
 
-    /// A player sent a plugin message on a registered channel.
-    pub fn plugin_message(&self, player: u128, channel: &str, data: &[u8]) {
+    /// A player sent a plugin message on a registered channel; `world`: the worlds the
+    /// handlers use.
+    pub fn plugin_message(&self, world: EventWorlds<'_>, player: u128, channel: &str, data: &[u8]) {
         if !self.wants_channel(channel) {
             return;
         }
         let kind = event::PLAYER_PLUGIN_MESSAGE;
-        self.inner.fire_kind(
+        self.inner.fire_kind_in(
             kind,
-            None,
+            world,
             false,
             &mut |c: &mut bool, _: &mut Conv, h: bus::Handlers<'_>| {
                 record!(
@@ -211,38 +258,46 @@ impl PluginHost {
         slot.take()
     }
 
-    /// A player sends a chat message: whether a plugin cancelled it, and the text players
-    /// see instead (the message's unsigned content). `world` is the player's world, lent by
-    /// its owner (handlers read it like Paper's).
+    /// A player sends a chat message to `recipients` (the online players): whether a plugin
+    /// cancelled it, the text players see instead (the message's unsigned content), who sees
+    /// it and the renderer of its lines ([`Self::render_chat`]). `world`: the worlds the
+    /// handlers use.
     pub fn player_chat(
         &self,
-        world: Option<&mut dyn crate::api::World>,
+        world: EventWorlds<'_>,
         player: u128,
         name: &str,
         message: &str,
+        recipients: &[u128],
     ) -> TextDecision {
-        self.player_text(event::PLAYER_CHAT, world, player, name, message)
+        self.player_text(
+            event::PLAYER_CHAT,
+            world,
+            player,
+            (name, message),
+            recipients,
+        )
     }
 
     /// A player runs a command (without `/`): whether a plugin cancelled it, and the command
-    /// line to run instead (plain). `world` is the player's world, lent by its owner.
+    /// line to run instead (plain). `world`: the worlds the handlers use.
     pub fn player_command(
         &self,
-        world: Option<&mut dyn crate::api::World>,
+        world: EventWorlds<'_>,
         player: u128,
         name: &str,
         command: &str,
     ) -> TextDecision {
-        self.player_text(event::PLAYER_COMMAND, world, player, name, command)
+        self.player_text(event::PLAYER_COMMAND, world, player, (name, command), &[])
     }
 
     fn player_text(
         &self,
         kind: u32,
-        world: Option<&mut dyn crate::api::World>,
+        world: EventWorlds<'_>,
         player: u128,
-        name: &str,
-        text: &str,
+        (name, text): (&str, &str),
+        recipients: &[u128],
     ) -> TextDecision {
         if !self.wants(kind) {
             return TextDecision::default();
@@ -254,7 +309,19 @@ impl PluginHost {
             TextSlot::display()
         };
         let (name, text) = (abi::Str::new(name), abi::Str::new(text));
-        let cancelled = self.inner.fire_kind(
+        let recipient_ids: Vec<abi::Uuid> = recipients.iter().map(|&u| id(u)).collect();
+        let mut receives: Vec<abi::Bool> = vec![1; recipients.len()];
+        let receives_raw = abi::ItemsMut {
+            ptr: receives.as_mut_ptr(),
+            len: receives.len(),
+        };
+        let renderer = chat::RendererSlot::new();
+        let renderer_out = if kind == event::PLAYER_CHAT {
+            renderer.out()
+        } else {
+            std::ptr::null()
+        };
+        let cancelled = self.inner.fire_kind_in(
             kind,
             world,
             false,
@@ -268,15 +335,28 @@ impl PluginHost {
                         name,
                         text,
                         text_out: slot.out(),
+                        recipients: abi::Items::new(&recipient_ids),
+                        receives: receives_raw,
+                        renderer_out,
                     }
                 );
             },
         );
         let (text, line) = slot.take_line();
+        let recipients = receives.contains(&0).then(|| {
+            recipients
+                .iter()
+                .zip(&receives)
+                .filter(|(_, r)| **r != 0)
+                .map(|(u, _)| *u)
+                .collect()
+        });
         TextDecision {
             cancelled,
             text,
             line,
+            recipients,
+            renderer: renderer.take(),
         }
     }
 
@@ -584,6 +664,11 @@ pub struct TextDecision {
     /// Chat only: `text` is the whole chat line
     /// ([`chat_format::CHAT_LINE`](ev::chat_format::CHAT_LINE)).
     pub line: bool,
+    /// Chat only: the players who see the message when a handler hid it from some; `None`:
+    /// every recipient.
+    pub recipients: Option<Vec<u128>>,
+    /// Chat only: the renderer a handler set ([`PluginHost::render_chat`]).
+    pub renderer: Option<ChatRenderer>,
 }
 
 /// What the plugins decided about a login.
@@ -593,6 +678,9 @@ pub struct LoginOutcome {
     pub refused: bool,
     /// The refusal message a plugin set; `None` keeps the server's.
     pub message: Option<NewText>,
+    /// The profile a pre-login handler put in place of the player's (the session server's
+    /// JSON object); `None` keeps it.
+    pub profile: Option<String>,
 }
 
 /// What the plugins changed of a player's death.

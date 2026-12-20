@@ -44,7 +44,7 @@ pub(super) fn read_journal(level: &Path) -> io::Result<Option<Journal>> {
     };
     let mut lines = text.lines();
     let to = match lines.next() {
-        Some("to=hybrid") => WorldFormat::Hybrid,
+        Some("to=hybrid" | "to=vanillite") => WorldFormat::Hybrid,
         Some("to=anvil") => WorldFormat::Anvil,
         _ => return Err(conflict(&path)),
     };
@@ -86,8 +86,19 @@ pub(super) fn append_journal(file: &Mutex<fs::File>, line: &str) -> io::Result<(
     file.sync_all()
 }
 
+/// SHA-256 of a file. An Anvil file without a chunk, empty or only its zeroed offsets, hashes
+/// like an empty file: Vanilla reads both as the same empty region, and opening an empty file
+/// for writing pads it to its header.
 fn digest(path: &Path) -> io::Result<String> {
-    crate::backup::hash_reader(&mut fs::File::open(path)?, &mut vec![0; 65536])
+    let mut file = fs::File::open(path)?;
+    if path.extension().is_some_and(|e| e == "mca") && file.metadata()?.len() == 8192 {
+        let mut offsets = [0; 4096];
+        fs::read_exact_at(&file, &mut offsets, 0)?;
+        if offsets.iter().all(|&b| b == 0) {
+            return crate::backup::hash_reader(&mut io::empty(), &mut [0; 1]);
+        }
+    }
+    crate::backup::hash_reader(&mut file, &mut vec![0; 65536])
 }
 
 fn external(path: &Path, region: (i32, i32)) -> io::Result<Vec<PathBuf>> {
@@ -135,6 +146,11 @@ pub(super) fn staged(
 ) -> io::Result<ConvertStats> {
     let source = stamp(&job.source, job.region)?;
     let dir = files::with_suffix(&job.target, ".convert.tmp");
+    // Left by a killed run: never verified, so nothing refers to it.
+    match fs::remove_dir_all(&dir) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
     fs::create_dir(&dir)?;
     let staged = Job {
         target: dir.join(
@@ -144,17 +160,20 @@ pub(super) fn staged(
         ),
         ..job.clone()
     };
+    // Linked into the dimension folder; removed again unless the journal lists the target.
+    let mut linked = Vec::new();
     let result = (|| {
         let stats = convert_file(&staged, codecs, from, to, settings)?;
         let target = stamp(&staged.target, job.region)?;
         for path in external(&staged.target, job.region)? {
-            fs::hard_link(
-                &path,
-                job.target
-                    .with_file_name(path.file_name().ok_or_else(|| conflict(&path))?),
-            )?;
+            let side = job
+                .target
+                .with_file_name(path.file_name().ok_or_else(|| conflict(&path))?);
+            fs::hard_link(&path, &side)?;
+            linked.push(side);
         }
         fs::hard_link(&staged.target, &job.target)?;
+        linked.push(job.target.clone());
         files::sync_parent(&job.target)?;
         let relative = job
             .target
@@ -163,8 +182,62 @@ pub(super) fn staged(
         append_journal(file, &serde_json::to_string(&(relative, source, target))?)?;
         Ok(stats)
     })();
+    if result.is_err() {
+        for path in linked {
+            let _ = fs::remove_file(path);
+        }
+    }
     let _ = fs::remove_dir_all(dir);
     result
+}
+
+/// Undoes an uncommitted conversion after `error`: the verified targets, then the journal,
+/// so the world is again only in its format with the originals untouched. A target that
+/// changed since it was verified is kept, and so is the journal.
+pub(super) fn roll_back(root: &Path, level: &Path, error: &io::Error) -> io::Error {
+    match remove_targets(root, level) {
+        Ok(()) => io::Error::new(
+            error.kind(),
+            format!("{error}; the files converted so far were removed"),
+        ),
+        Err(e) => io::Error::new(error.kind(), format!("{error}; undoing it failed: {e}")),
+    }
+}
+
+fn remove_targets(root: &Path, level: &Path) -> io::Result<()> {
+    let Some(journal) = read_journal(level)? else {
+        return Ok(());
+    };
+    if journal.committed {
+        return Err(conflict(level));
+    }
+    for (relative, (_, after)) in &journal.verified {
+        let target = root.join(relative);
+        let region = region_of(&target).ok_or_else(|| conflict(&target))?;
+        if !target.try_exists()? {
+            continue;
+        }
+        if stamp(&target, region).ok().as_ref() != Some(after) {
+            return Err(conflict(&target));
+        }
+        for side in external(&target, region)? {
+            fs::remove_file(side)?;
+        }
+        fs::remove_file(&target)?;
+        files::sync_parent(&target)?;
+    }
+    let path = journal_path(level);
+    fs::remove_file(&path)?;
+    files::sync_parent(&path)
+}
+
+/// The region coordinates of `r.<x>.<z>.<ext>`.
+fn region_of(path: &Path) -> Option<(i32, i32)> {
+    let mut parts = path.file_name()?.to_str()?.split('.');
+    let (Some("r"), Some(x), Some(z)) = (parts.next(), parts.next(), parts.next()) else {
+        return None;
+    };
+    Some((x.parse().ok()?, z.parse().ok()?))
 }
 
 /// Recheck *all* pairs before touching the first original. After a crash an

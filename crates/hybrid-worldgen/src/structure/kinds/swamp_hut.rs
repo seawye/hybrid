@@ -1,11 +1,12 @@
 //! Swamp huts (`SwampHutStructure`, `SwampHutPiece`).
 
+use serde_json::Value;
 use hybrid_base::{BlockPos, ChunkPos, Direction};
 use hybrid_chunk::HeightmapKind;
 use hybrid_data::block::property::STAIRS_SHAPE;
 use hybrid_data::block::values::StairsShape;
 use hybrid_data::block::{BlockState, ids};
-use serde_json::Value;
+use hybrid_data::names;
 
 use hybrid_nbt::Compound;
 
@@ -54,7 +55,16 @@ impl SwampHutPiece {
     /// `new SwampHutPiece(random, west, north)` with the direction already drawn.
     pub fn new(west: i32, north: i32, direction: Direction) -> Self {
         Self {
-            scattered: ScatteredPiece::new("minecraft:tesh", west, 64, north, 7, 7, 9, direction),
+            scattered: ScatteredPiece::new(
+                names::worldgen::structure_piece::TESH,
+                west,
+                64,
+                north,
+                7,
+                7,
+                9,
+                direction,
+            ),
             spawned_witch: false,
             spawned_cat: false,
         }
@@ -68,6 +78,10 @@ impl StructurePiece for SwampHutPiece {
 
     fn base_mut(&mut self) -> &mut PieceBase {
         &mut self.scattered.base
+    }
+
+    fn height_settled(&self) -> bool {
+        self.scattered.height_position >= 0
     }
 
     /// `addAdditionalSaveData`.
@@ -150,13 +164,13 @@ impl StructurePiece for SwampHutPiece {
         if !self.spawned_witch && chunk_bb.is_inside(pos) {
             self.spawned_witch = true;
             level.add_fresh_entity(
-                entity_tag("minecraft:witch", x, y, z).with("PersistenceRequired", true),
+                entity_tag(names::entity_type::WITCH, x, y, z).with("PersistenceRequired", true),
             );
         }
         if !self.spawned_cat && chunk_bb.is_inside(pos) {
             self.spawned_cat = true;
             level.add_fresh_entity(
-                entity_tag("minecraft:cat", x, y, z).with("PersistenceRequired", true),
+                entity_tag(names::entity_type::CAT, x, y, z).with("PersistenceRequired", true),
             );
         }
     }

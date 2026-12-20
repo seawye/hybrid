@@ -45,10 +45,14 @@
 //! independently ([`Start`], [`segment`]): the segment's world is the session's snapshot with
 //! the checkpoint's chunks over it, its players start in their checkpointed state and select
 //! the hotbar slot of their last `set_carried_item` before it (a checkpoint does not keep
-//! it). The players must follow their recorded moves ([`crate::follow`]). A resync
+//! it). A matching start and stop across the boundary restore the unfinished dig.
+//! The players must follow their recorded moves ([`crate::follow`]). A resync
 //! after a divergence starts the rest of a segment the same way from Vanilla's state at the
 //! divergent tick (`"checkpoint"` of the Vanilla recorder).
 
+mod digs;
+
+use digs::{checkpoint_digs, observe_dig, resume_digs};
 use hybrid_base::jcast;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -372,7 +376,9 @@ fn merge_world(
     to: &Path,
     targets: &BTreeSet<u128>,
 ) -> Result<bool, String> {
-    use hybrid_storage::{compression::Compression, entities::EntityStorage, region::RegionFile};
+    use hybrid_storage::{
+        compression::Compression, entities::EntityStorage, region::RegionFile,
+    };
     let mut saved = EntityStorage::new(over, Compression::Deflate);
     let mut restored = EntityStorage::new(to, Compression::Deflate);
     let mut has_entities = false;
@@ -538,6 +544,7 @@ pub fn scenario_from(
         &mut entities,
     )?;
     actions.extend(select_held_slots(&packets, start.tick, &entities));
+    let mut digs = checkpoint_digs(&entities);
     for (n, line) in packets.lines().enumerate() {
         let Ok(entry) = serde_json::from_str::<Value>(line) else {
             // The last line of a session that is still running may be incomplete.
@@ -546,6 +553,7 @@ pub fn scenario_from(
         let bad = || format!("packets.jsonl line {}: {line}", n + 1);
         let recorded = entry["tick"].as_u64().ok_or_else(bad)?;
         if recorded < start.tick {
+            observe_dig(&mut digs, &entry, recorded, start.tick);
             continue;
         }
         if end.is_some_and(|e| recorded >= e) {
@@ -562,6 +570,7 @@ pub fn scenario_from(
             untracked = Some((tick, format!("{what}{who}")));
             break;
         }
+        observe_dig(&mut digs, &entry, recorded, start.tick);
         if let Some(name) = entry["join"].as_str() {
             if left_out(name) {
                 continue;
@@ -635,6 +644,7 @@ pub fn scenario_from(
     }
     let mut ticks = scenario_ticks(start, end, last, max_ticks);
     end_early(dir, untracked.as_ref(), cut, &mut actions, &mut ticks)?;
+    resume_digs(digs, &mut entities, &mut actions);
     let (main, views) = ways.regions();
     let mut description = description(dir, only, start, state, cut, &bedrock);
     describe_end(&mut description, untracked.as_ref(), &settings.notes);
@@ -647,6 +657,7 @@ pub fn scenario_from(
     scenario["bedrock_players"] = json!(bedrock);
     let boundary = start.state.as_ref().unwrap_or(&meta);
     recording_state(&mut scenario, boundary, encounters, ticks);
+    spawn_seeds(&mut scenario, settings.spawn_search);
     on_server(&mut scenario, &settings, packs_copied.then_some(&level));
     across_dimensions(&mut scenario, start, &main.0, views)?;
     Ok(scenario)
@@ -677,6 +688,70 @@ fn session_world(meta: &Value, state: &Value, world: &Path, settings: &Settings)
         "features": settings.features,
         "server": settings.server,
     })
+}
+
+/// `PlayerSpawnFinder.findSpawn` (not in spectator or adventure mode): the square it searches.
+fn spawn_search(
+    x: i32,
+    z: i32,
+    rules: &serde_json::Map<String, Value>,
+    (cx, cz, size): (f64, f64, f64),
+) -> SpawnSearch {
+    let rule = rules.get("respawn_radius");
+    let radius = rule
+        .and_then(Value::as_str)
+        .and_then(|r| r.parse::<i32>().ok())
+        .or_else(|| {
+            rule.and_then(Value::as_i64)
+                .and_then(|r| i32::try_from(r).ok())
+        })
+        .unwrap_or(10)
+        .max(0);
+    // `WorldBorder.getDistanceToBorder`.
+    let edge = |c: f64, sign: f64| (c + sign * size / 2.0).clamp(-BORDER_MAX_EDGE, BORDER_MAX_EDGE);
+    let (fx, fz) = (f64::from(x), f64::from(z));
+    let to_border = (fx - edge(cx, -1.0))
+        .min(edge(cx, 1.0) - fx)
+        .min(fz - edge(cz, -1.0))
+        .min(edge(cz, 1.0) - fz);
+    let to_border = jcast::d2i(to_border.floor());
+    let radius = if to_border <= 1 {
+        1
+    } else {
+        radius.min(to_border)
+    };
+    SpawnSearch { x, z, radius }
+}
+
+/// `world.spawn_seeds`: a respawn around the world spawn tries the columns of its square from a
+/// random index on, drawn from a random of its own that a session does not record. For every
+/// recorded respawn in the square, the seed whose first index is the recorded column, so both
+/// replays try it first (a column the session skipped would not have been its spawn).
+fn spawn_seeds(scenario: &mut Value, search: Option<SpawnSearch>) {
+    use hybrid_base::random::{LegacyRandom, RandomSource as _};
+    let Some(search) = search else {
+        return;
+    };
+    let side = search.radius * 2 + 1;
+    let count = i32::try_from((i64::from(side) * i64::from(side)).min(1024)).unwrap_or(1024);
+    let seeds: Vec<i64> = scenario["encounters"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| vec3(&e["pos"]))
+        .filter_map(|[x, _, z]| {
+            let dx = jcast::d2i(x.floor()) - search.x + search.radius;
+            let dz = jcast::d2i(z.floor()) - search.z + search.radius;
+            let index = dz * side + dx;
+            ((0..side).contains(&dx) && (0..side).contains(&dz) && index < count).then_some(index)
+        })
+        .filter_map(|index| {
+            (0..1 << 24).find(|&seed| LegacyRandom::new(seed).next_int_bounded(count) == index)
+        })
+        .collect();
+    if !seeds.is_empty() {
+        scenario["world"]["spawn_seeds"] = json!(seeds);
+    }
 }
 
 fn recording_state(scenario: &mut Value, boundary: &Value, mut encounters: Vec<Value>, ticks: u32) {
@@ -960,8 +1035,20 @@ fn client_player(name: &str, v: &Value) -> Value {
     if let Some(random) = v["random_state"].as_i64() {
         player["random_state"] = json!(random);
     }
+    // Older recordings have no health: the player keeps its full health.
+    if let Some(health) = v["health"].as_f64() {
+        player["health"] = json!(health);
+    }
+    // Nor the menu counter: the player's next menu gets id 1.
+    if let Some(counter) = v["container_counter"].as_i64() {
+        player["container_counter"] = json!(counter);
+    }
     if let Some(dimension) = v["dimension"].as_str().filter(|d| *d != OVERWORLD) {
         player["dimension"] = json!(dimension);
+    }
+    // A checkpoint's own dig (`null`: none); older ones are inferred from the packets.
+    if let Some(dig) = v.get("dig") {
+        player["dig"] = dig.clone();
     }
     player
 }
@@ -1094,6 +1181,7 @@ const REPLAYED_RULES: &[&str] = &[
     "players_sleeping_percentage",
     "natural_health_regeneration",
     "max_minecart_speed",
+    "respawn_radius",
 ];
 
 /// The default world border (`WorldBorder.Settings.DEFAULT`): size and centre.
@@ -1113,7 +1201,21 @@ struct Settings {
     actions: Vec<Value>,
     /// What the description says about the rest.
     notes: Vec<String>,
+    /// Where a respawn around the world spawn searches.
+    spawn_search: Option<SpawnSearch>,
 }
+
+/// `PlayerSpawnFinder` around the world spawn: the square of columns within `radius` (the
+/// `respawn_radius` rule, clamped to the world border) around `x`, `z`.
+#[derive(Clone, Copy)]
+struct SpawnSearch {
+    x: i32,
+    z: i32,
+    radius: i32,
+}
+
+/// `WorldBorder.MAX_SIZE` / 2: the border's edges never lie further out.
+const BORDER_MAX_EDGE: f64 = 29_999_984.0;
 
 impl Settings {
     fn of(meta: &Value, state: &Value, packs_copied: bool) -> Settings {
@@ -1149,11 +1251,12 @@ impl Settings {
                 .push(command(format!("setworldspawn {x} {y} {z} {yaw} {pitch}")));
         }
         let border = &now["border"];
-        if let (Some(cx), Some(cz), Some(size)) = (
+        let (cx, cz, size) = (
             border["center"][0].as_f64(),
             border["center"][1].as_f64(),
             border["size"].as_f64(),
-        ) {
+        );
+        if let (Some(cx), Some(cz), Some(size)) = (cx, cz, size) {
             if cx != 0.0 || cz != 0.0 {
                 out.actions
                     .push(command(format!("worldborder center {cx} {cz}")));
@@ -1178,6 +1281,19 @@ impl Settings {
                 skipped.push(format!("{rule}={}", value.as_str().unwrap_or("?")));
             }
         }
+        out.spawn_search = spawn_pos.and_then(|[x, _, z]| {
+            let border = (
+                cx.unwrap_or(0.0),
+                cz.unwrap_or(0.0),
+                size.unwrap_or(BORDER_SIZE),
+            );
+            Some(spawn_search(
+                i32::try_from(x).ok()?,
+                i32::try_from(z).ok()?,
+                &out.rules,
+                border,
+            ))
+        });
         out.features = now["features"]
             .as_array()
             .into_iter()

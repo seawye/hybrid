@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use rustc_hash::FxHasher;
 
+use super::external::External;
 use super::spline::Spline;
 use super::upscale::UpscaleAxis;
 use crate::interval::Interval;
@@ -272,6 +273,8 @@ pub(crate) enum Kind {
     },
     /// `EndIslandFunction`.
     EndIslands,
+    /// A function computed outside the engine (a plugin's density function type).
+    External(External),
     /// `DistanceToPointFunction`.
     DistanceToPoint {
         point: [i32; 3],
@@ -440,6 +443,13 @@ impl DensityFunction {
         }))
     }
 
+    /// The function `external` computes outside the engine, behind a `cache` marker (as
+    /// Vanilla's registry entries have one): a point or volume sampled again, or read by
+    /// several functions, calls it once.
+    pub fn external(external: External) -> Self {
+        Self::new(Kind::Cache(Self::new(Kind::External(external))))
+    }
+
     /// `ConstantFunction(value)`.
     pub(crate) fn constant(value: f32) -> Self {
         Self::new(Kind::Constant(F32(value)))
@@ -493,6 +503,7 @@ impl DensityFunction {
             Kind::Constant(_)
             | Kind::Simple(_)
             | Kind::EndIslands
+            | Kind::External(_)
             | Kind::DistanceToPoint { .. }
             | Kind::Gradient { .. }
             | Kind::BlendedNoise { .. }
@@ -638,6 +649,7 @@ fn range_of(kind: &Kind) -> Interval {
         Kind::Simple(SimpleKind::BlendOffset | SimpleKind::Beardifier) => Interval::INFINITE,
         Kind::Noise { noise, .. } => noise.params.range(),
         Kind::EndIslands => Interval::of(-0.84375, 0.5625),
+        Kind::External(external) => external.range,
         Kind::DistanceToPoint { .. } => Interval::of(0.0, f32::INFINITY),
         Kind::Gradient {
             from_value,
@@ -748,6 +760,7 @@ fn axes_of(kind: &Kind) -> u8 {
             axes | shift_x.domain_axes() | shift_y.domain_axes() | shift_z.domain_axes()
         }
         Kind::EndIslands => AXIS_X | AXIS_Z,
+        Kind::External(external) => external.axes,
         Kind::DistanceToPoint { .. } => ALL_AXES,
         Kind::Gradient { axis, .. } => axis.bit(),
         Kind::Shift { kind, .. } => match kind {

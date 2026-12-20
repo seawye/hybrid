@@ -3,6 +3,7 @@
 
 mod common;
 
+use serde_json::Value;
 use hybrid_base::jcast;
 use hybrid_base::random::{PositionalRandomFactory, RandomSource as _};
 use hybrid_worldgen::RandomState;
@@ -13,7 +14,6 @@ use hybrid_worldgen::material::{
 };
 use hybrid_worldgen::random::AnyRandom;
 use hybrid_worldgen::settings::NoiseGeneratorSettings;
-use serde_json::Value;
 
 fn int(v: &Value) -> i32 {
     jcast::l2i(v.as_i64().expect("int"))

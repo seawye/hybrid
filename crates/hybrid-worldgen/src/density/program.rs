@@ -7,6 +7,7 @@
 
 use std::sync::Arc;
 
+use super::external::ExternalDensity;
 use super::function::{Axis, DistanceMetric, RoundMode};
 use super::spline::SplineProgram;
 use crate::interval::Interval;
@@ -81,6 +82,8 @@ pub enum Op {
     ShiftB { noise: u32 },
     /// `EndIslandFunction.Sampler` over a simplex noise.
     EndIslands { noise: u32 },
+    /// A function computed outside the engine: `external` indexes [`Program::externals`].
+    External { external: u32 },
     /// `DistanceToPointFunction.Sampler`.
     DistanceToPoint {
         x: i32,
@@ -258,6 +261,7 @@ pub struct Program {
     pub(super) id: u64,
     pub(super) ops: Vec<Op>,
     pub(super) noises: Vec<Arc<Noise>>,
+    pub(super) externals: Vec<Arc<dyn ExternalDensity>>,
     pub(super) splines: Vec<SplineProgram>,
     pub(super) interval_selects: Vec<IntervalSelectTable>,
     pub(super) upscales: Vec<UpscaleSpec>,
@@ -312,6 +316,11 @@ impl Program {
     /// The noise instances instructions refer to.
     pub fn noises(&self) -> &[Arc<Noise>] {
         &self.noises
+    }
+
+    /// The functions of [`Op::External`].
+    pub fn externals(&self) -> &[Arc<dyn ExternalDensity>] {
+        &self.externals
     }
 
     /// The splines of [`Op::Spline`].
@@ -384,6 +393,7 @@ impl Program {
                 | Op::ShiftedNoiseXyz { .. }
                 | Op::ShiftB { .. }
                 | Op::EndIslands { .. }
+                | Op::External { .. }
         ));
         let mut inputs = Vec::new();
         self.inputs_of(&op, &mut inputs);
@@ -685,6 +695,7 @@ impl Program {
             | Op::Noise { .. }
             | Op::ShiftB { .. }
             | Op::EndIslands { .. }
+            | Op::External { .. }
             | Op::DistanceToPoint { .. }
             | Op::Gradient { .. } => {}
             Op::ShiftedNoiseXz {
@@ -804,6 +815,7 @@ impl Program {
             | Op::ContextBound { .. }
             | Op::ShiftB { .. }
             | Op::EndIslands { .. }
+            | Op::External { .. }
             | Op::DistanceToPoint { .. }
             | Op::Gradient { .. }
             | Op::SliceX { .. }

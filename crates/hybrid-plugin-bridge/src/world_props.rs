@@ -5,6 +5,7 @@
 use hybrid_abi::worlds::{data_scope, world_prop};
 use hybrid_abi::{BlockPos, Value};
 use hybrid_base::ChunkPos;
+use hybrid_data::names;
 use hybrid_game::level::Level;
 use hybrid_nbt::read::Budget;
 use hybrid_nbt::{Compound, Tag};
@@ -282,7 +283,7 @@ fn named(c: &Compound) -> Result<Vec<u8>> {
 
 /// The world's plugin data in `level.dat`.
 fn world_data(global: &dyn PluginFrame, dimension: &str) -> Option<Compound> {
-    if dimension == "minecraft:overworld" {
+    if dimension == names::dimension::OVERWORLD {
         return global
             .parts()
             .world
@@ -348,7 +349,7 @@ pub(super) fn set_plugin_data(
             let dimension = w.level()?.settings.dimension.clone();
             let global = w.global().ok_or_else(Error::wrong_owner)?;
             let level = &global.parts().world.level;
-            if dimension == "minecraft:overworld" {
+            if dimension == names::dimension::OVERWORLD {
                 level.set_other(WORLD_KEY, value);
             } else {
                 let mut all = level

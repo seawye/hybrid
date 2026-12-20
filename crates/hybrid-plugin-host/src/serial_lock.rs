@@ -88,9 +88,6 @@ impl SerialLock {
 fn closes_cycle(waits: &[(usize, *const SerialLock)], mut lock: &SerialLock, me: usize) -> bool {
     for _ in 0..=waits.len() {
         let holder = lock.holder.load(Ordering::Acquire);
-        if holder == 0 {
-            return false;
-        }
         if holder == me {
             return true;
         }

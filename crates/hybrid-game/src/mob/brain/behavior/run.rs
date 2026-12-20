@@ -252,7 +252,9 @@ pub(super) fn tick(t: &mut Tick<'_, '_>, b: &mut Behavior, now: i64) {
             ..
         } => {
             let nav_has = t.nav_ref().path.is_some();
-            if nav_has != *has_path {
+            if nav_has != *has_path
+                || matches!(brain_ref(t).get(M::Path), Some(MemValue::ReplacedPath(_)))
+            {
                 *has_path = nav_has;
                 if nav_has {
                     brain(t).set(M::Path, MemValue::Unit);

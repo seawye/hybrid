@@ -7,7 +7,9 @@
 //! navigation, move, look and jump controls always run, so the plugin moves it with Hybrid's
 //! pathfinding and physics. Worlds without NPCs keep an empty map and pay nothing.
 
-use hybrid_protocol::packets::play::clientbound::{PlayerInfoEntry, PlayerInfoUpdate, info_action};
+use hybrid_protocol::packets::play::clientbound::{
+    PlayerInfoEntry, PlayerInfoUpdate, info_action,
+};
 use hybrid_protocol::types::{GameProfile as WireProfile, Property, Uuid};
 use hybrid_world::entity::EntityId;
 

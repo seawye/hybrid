@@ -8,6 +8,7 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
+use hybrid_data::names;
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
@@ -61,6 +62,8 @@ mod entity_gaps;
 mod entity_objects;
 mod entity_ops;
 mod entity_props;
+#[cfg(test)]
+mod event_entity_writes_tests;
 mod frame;
 pub mod game_codes;
 mod goals;
@@ -70,6 +73,7 @@ mod hosting;
 mod hurt_props;
 mod inventories;
 mod items;
+mod last_tick;
 mod loot;
 mod maps;
 mod menu_extras;
@@ -94,8 +98,8 @@ mod player_views;
 mod players;
 pub mod plugin_run;
 mod populators;
-mod pre_server;
 mod prepared;
+mod profiles;
 mod projectile_acts;
 mod raids;
 mod recipes;
@@ -118,12 +122,13 @@ mod world_queries;
 mod worlds;
 
 pub use bedrock_forms::BedrockForms;
-pub use chunk_requests::tick_chunk_runtime;
+pub use chunk_requests::{between_ticks, tick_chunk_runtime};
 pub use chunk_state::PluginTickets;
 pub use client_events::{connection_close, server_command, spawn_location, unknown_command};
 pub use data::registry_changes;
 pub use hosting::VanillaJar;
 pub use items::Stacks;
+pub use last_tick::player_values;
 pub use openbukkit::LAYER_ID as OPENBUKKIT_ID;
 pub use openbukkit::jars_allowed as bukkit_jars_allowed;
 pub use openbukkit::java_binary;
@@ -131,7 +136,6 @@ pub use player_events::{
     game_mode_change, is_empty as text_is_empty, login, new_component, player_kick, player_message,
     plugin_game_mode, virtual_host,
 };
-pub use players::{publish_player_snapshots, remove_player_snapshot};
 pub use populators::with_populators;
 pub use trim::{StoredRun, TrimPorts};
 
@@ -160,8 +164,7 @@ pub fn load<T>(
     }
     let prepared = prepared();
     let tap = Arc::new(hybrid_protocol::tap::PacketTap::new());
-    let pre: Arc<dyn hybrid_plugin_host::ServerHost> = Arc::new(pre_server::PreServer::new(config));
-    let host = PluginHost::load_with_pre_server(
+    let host = PluginHost::load(
         &dir.join("plugins"),
         Settings {
             enabled: rules.enabled,
@@ -187,7 +190,6 @@ pub fn load<T>(
             },
             fired_events: None,
         },
-        Some(pre),
     );
     builtin_voice::maybe_load(&host, &dir.join("plugins"), config);
     tap.install(Arc::new(packet_bridge::Bridge(host.downgrade())));
@@ -206,7 +208,7 @@ pub fn grant_gate(plugin: &PluginParts, player: u128) -> hybrid_game::advancemen
         let mut event = hybrid_plugin_host::GameEvent {
             kind,
             entity: player,
-            entity_type: "minecraft:player",
+            entity_type: names::entity_type::PLAYER,
             key: advancement,
             text: criterion,
             ..hybrid_plugin_host::GameEvent::default()
@@ -323,24 +325,8 @@ pub struct Services {
     batches: chunk_batch::Queues,
     /// The item stacks plugins hold ([`PluginParts::item_stacks`]).
     stacks: Arc<Stacks>,
-}
-
-/// Collects server and world rules as TOML text for `hybrid.data.server_rule`.
-pub(crate) fn collect_rules(config: &Config, overworld: &str) -> HashMap<String, String> {
-    let mut rules = HashMap::new();
-    let server = &config.server;
-    for info in hybrid_config::ServerRules::RULES {
-        if let Some(v) = server.get(info.key) {
-            rules.insert(info.key.to_owned(), v.to_string());
-        }
-    }
-    let world = config.world_rules(overworld);
-    for info in hybrid_config::WorldRules::RULES {
-        if let Some(v) = world.get(info.key) {
-            rules.insert(info.key.to_owned(), v.to_string());
-        }
-    }
-    rules
+    /// Cached, rate-limited profile lookups (`lookup_profile`).
+    profiles: hybrid_net::profiles::ProfileLookup,
 }
 
 impl Services {
@@ -354,7 +340,19 @@ impl Services {
         dir: &std::path::Path,
         player_store: &hybrid_storage::player_data::PlayerDataStore,
     ) -> Services {
-        let rules = collect_rules(config, overworld);
+        let mut rules = HashMap::new();
+        let server = &config.server;
+        for info in hybrid_config::ServerRules::RULES {
+            if let Some(v) = server.get(info.key) {
+                rules.insert(info.key.to_owned(), v.to_string());
+            }
+        }
+        let world = config.world_rules(overworld);
+        for info in hybrid_config::WorldRules::RULES {
+            if let Some(v) = world.get(info.key) {
+                rules.insert(info.key.to_owned(), v.to_string());
+            }
+        }
         Services {
             frame: Arc::downgrade(frame),
             spawn_background,
@@ -363,6 +361,7 @@ impl Services {
             level_name: config.properties.level_name.clone(),
             player_store: player_store.clone(),
             batches: chunk_batch::Queues::default(),
+            profiles: hybrid_net::profiles::ProfileLookup::default(),
             stacks: Arc::clone(&frame.plugin().item_stacks),
         }
     }
@@ -488,14 +487,19 @@ impl Services {
             .upgrade()
             .map(|f| f.parts().world.game())
             .ok_or_else(|| {
-                hybrid_plugin_host::api::Error::new(hybrid_abi::status::WRONG_PHASE, "no game data")
+                hybrid_plugin_host::api::Error::new(
+                    hybrid_abi::status::WRONG_PHASE,
+                    "no game data",
+                )
             })
     }
 }
 
 /// The game data of the level `w` reads: a clone of the level's, so `w` stays free for
 /// writes while it is in use.
-pub(crate) fn game_data_of<W: ReadWorld + ?Sized>(w: &W) -> Option<Arc<hybrid_gamedata::GameData>> {
+pub(crate) fn game_data_of<W: ReadWorld + ?Sized>(
+    w: &W,
+) -> Option<Arc<hybrid_gamedata::GameData>> {
     w.level().ok().and_then(|l| l.game_data_arc().cloned())
 }
 
@@ -540,8 +544,10 @@ pub struct LevelView<'a> {
     peers: Option<&'a mut Level>,
     /// The entity's plugin data lent exclusively for its spawn or quit event.
     entity_data: Option<(u128, &'a mut hybrid_nbt::Compound)>,
-    /// The death event permits removal without lending other damage-event writes.
-    death_entities: Option<&'a mut Entities>,
+    /// The live entities an event lends whole ([`GameHooks::event_entities`]: a player's
+    /// interaction or attack, a death, getting on or off a vehicle): the event's entity writes
+    /// apply to them at once, and only these events may remove entities.
+    lent_entities: Option<&'a mut Entities>,
     /// The mob whose plugin goal runs, lent to the goal's call: its world reads through it,
     /// and the AI functions on the mob itself write through it ([`goals::MobTick`]).
     tick: Option<&'a mut (dyn goals::MobTick + 'a)>,
@@ -571,7 +577,7 @@ impl<'a> LevelView<'a> {
             damage: None,
             peers: None,
             entity_data: None,
-            death_entities: None,
+            lent_entities: None,
             tick: None,
             lent: None,
             picker: None,
@@ -863,6 +869,10 @@ impl GameHooks for WorldHooks {
         GameHooks::event_level(&self.hooks(), lent, event);
     }
 
+    fn shared_inventory_changed(&self) {
+        self.stacks.link_inventory(self.world);
+    }
+
     fn queue_menu_click(&self, player: u128) -> bool {
         self.stacks
             .containers
@@ -981,18 +991,6 @@ impl GameHooks for WorldHooks {
         locate: &mut hybrid_game::level::StructuresLocate,
     ) {
         self.hooks().structures_locate(world, locate);
-    }
-
-    fn flower_pot_manipulate(
-        &self,
-        world: HookWorld<'_>,
-        player: u128,
-        pos: BlockPos,
-        item: &hybrid_game::item::ItemStack,
-        placing: bool,
-    ) -> bool {
-        self.hooks()
-            .flower_pot_manipulate(world, player, pos, item, placing)
     }
 }
 
@@ -1113,7 +1111,7 @@ impl GameHooks for Hooks<'_> {
             view.picker = Some(event.player);
             view.damage = Some(hybrid_game::hooks::DamageWorld::Split(level, entities));
         } else {
-            view.death_entities = Some(entities);
+            view.lent_entities = Some(entities);
         }
         self.event_in(Some(&mut view), event);
     }
@@ -1190,6 +1188,10 @@ impl GameHooks for Hooks<'_> {
         }
         let mut view = self.lent_view(lent);
         self.event_in(Some(&mut view), event);
+    }
+
+    fn shared_inventory_changed(&self) {
+        self.stacks.link_inventory(self.world);
     }
 
     fn queue_menu_click(&self, player: u128) -> bool {
@@ -1415,31 +1417,6 @@ impl GameHooks for Hooks<'_> {
             _ => None,
         };
     }
-
-    fn flower_pot_manipulate(
-        &self,
-        world: HookWorld<'_>,
-        player: u128,
-        pos: BlockPos,
-        item: &hybrid_game::item::ItemStack,
-        placing: bool,
-    ) -> bool {
-        if !self
-            .host
-            .wants(hybrid_abi::events::event::PAPER_PLAYER_FLOWER_POT_MANIPULATE)
-        {
-            return true;
-        }
-        let mut view = self.view(world);
-        self.host.player_flower_pot_manipulate(
-            Some(&mut view),
-            self.world,
-            [pos.x, pos.y, pos.z],
-            player,
-            &hybrid_game::hooks::item_snbt(item),
-            placing,
-        )
-    }
 }
 
 impl Hooks<'_> {
@@ -1453,7 +1430,10 @@ impl Hooks<'_> {
         stack: &hybrid_game::item::ItemStack,
         block: Option<hybrid_game::hooks::InteractBlock>,
     ) -> bool {
-        if !self.host.wants(hybrid_abi::events::event::PLAYER_INTERACT) {
+        if !self
+            .host
+            .wants(hybrid_abi::events::event::PLAYER_INTERACT)
+        {
             return true;
         }
         // Stepping on a block names no item.
@@ -1482,4 +1462,35 @@ impl Hooks<'_> {
     }
 }
 
-mod debug;
+impl std::fmt::Debug for Services {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Services")
+            .field("dir", &self.dir)
+            .field("level_name", &self.level_name)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for LevelView<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LevelView")
+            .field("world", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for PluginWorld<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PluginWorld")
+            .field("world", &self.0.id())
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for Hooks<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Hooks")
+            .field("world", &self.world)
+            .finish_non_exhaustive()
+    }
+}

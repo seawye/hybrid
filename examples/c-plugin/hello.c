@@ -5,65 +5,65 @@
  * (the one `hybrid --version` prints):
  *
  *   cc -shared -fPIC -O2 -I <hybrid>/crates/hybrid-abi/include \
- *      -DHYBRID_TARGET='"x86_64-unknown-linux-gnu"' -o libhello_c.so hello.c
+ *      -DSOUL_TARGET='"x86_64-unknown-linux-gnu"' -o libhello_c.so hello.c
  */
 
 #include <string.h>
 
 #include "hybrid.h"
 
-#ifndef HYBRID_TARGET
-#error "define HYBRID_TARGET as the server's target triple"
+#ifndef SOUL_TARGET
+#error "define SOUL_TARGET as the server's target triple"
 #endif
 
-static const HybridHostRoot *root;
-static HybridPluginId self;
-static const HybridPlayers *players;
-static const HybridEvents *events;
+static const SoulHostRoot *root;
+static SoulPluginId self;
+static const SoulPlayers *players;
+static const SoulEvents *events;
 
-static HybridStr str(const char *s) {
-    HybridStr out = { (const uint8_t *)s, strlen(s) };
+static SoulStr str(const char *s) {
+    SoulStr out = { (const uint8_t *)s, strlen(s) };
     return out;
 }
 
-static HybridStatus on_join(void *user, HybridContext *ctx, HybridEventHeader *header) {
+static SoulStatus on_join(void *user, SoulContext *ctx, SoulEventHeader *header) {
     (void)user;
     (void)ctx;
-    const HybridPlayerJoinEvent *join = (const HybridPlayerJoinEvent *)header;
-    HybridText text = { str("Hello from C!"), HYBRID_TEXT_FORMAT_PLAIN };
+    const SoulPlayerJoinEvent *join = (const SoulPlayerJoinEvent *)header;
+    SoulText text = { str("Hello from C!"), SOUL_TEXT_FORMAT_PLAIN };
     return players->send_message(self, join->player, text);
 }
 
-static HybridStatus load(const HybridHostRoot *host, HybridPluginId plugin) {
+static SoulStatus load(const SoulHostRoot *host, SoulPluginId plugin) {
     root = host;
     self = plugin;
     uint16_t minor = 0;
-    players = root->interface(plugin, str(HYBRID_PLAYERS_NAME), HYBRID_PLAYERS_MAJOR, HYBRID_PLAYERS_MINOR, &minor);
-    events = root->interface(plugin, str(HYBRID_EVENTS_NAME), HYBRID_EVENTS_MAJOR, HYBRID_EVENTS_MINOR, &minor);
+    players = root->interface(plugin, str(SOUL_PLAYERS_NAME), SOUL_PLAYERS_MAJOR, SOUL_PLAYERS_MINOR, &minor);
+    events = root->interface(plugin, str(SOUL_EVENTS_NAME), SOUL_EVENTS_MAJOR, SOUL_EVENTS_MINOR, &minor);
     if (players == NULL || events == NULL) {
-        return HYBRID_STATUS_UNSUPPORTED;
+        return SOUL_STATUS_UNSUPPORTED;
     }
-    HybridSubscribeSpec spec = {
-        sizeof(HybridSubscribeSpec), HYBRID_EVENT_PLAYER_JOIN, 0, 0, on_join, NULL, NULL,
+    SoulSubscribeSpec spec = {
+        sizeof(SoulSubscribeSpec), SOUL_EVENT_PLAYER_JOIN, 0, 0, on_join, NULL, NULL,
     };
     uint64_t handler = 0;
     return events->subscribe(plugin, &spec, &handler);
 }
 
-static HybridStatus lifecycle(HybridContext *ctx) {
+static SoulStatus lifecycle(SoulContext *ctx) {
     (void)ctx;
-    return HYBRID_STATUS_OK;
+    return SOUL_STATUS_OK;
 }
 
-const HybridPluginInfo *hybrid_plugin_abi(void) {
-    static HybridPluginInfo info;
-    info.size = sizeof(HybridPluginInfo);
+const SoulPluginInfo *hybrid_plugin_abi(void) {
+    static SoulPluginInfo info;
+    info.size = sizeof(SoulPluginInfo);
     info.abi_major = 1;
     info.abi_minor = 0;
-    info.panic_strategy = HYBRID_PANIC_STRATEGY_UNWIND;
+    info.panic_strategy = SOUL_PANIC_STRATEGY_UNWIND;
     info.data_version = 0;
     info.sdk_version = str("c");
-    info.target = str(HYBRID_TARGET);
+    info.target = str(SOUL_TARGET);
     info.flags = 0;
     info.load = load;
     info.enable = lifecycle;

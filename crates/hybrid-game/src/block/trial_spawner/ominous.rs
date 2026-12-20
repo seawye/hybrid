@@ -101,7 +101,7 @@ pub(super) fn spawn_ominous_item_spawner(level: &mut Level, pos: BlockPos) {
         new,
         crate::state::mob::boss::special::SpecialData::OminousItemSpawner(Box::new(
             OminousItemSpawner {
-                item,
+                item: item.into(),
                 spawn_item_after_ticks: after,
                 tick_count: 0,
             },
@@ -223,7 +223,7 @@ pub fn tick_item_spawner(level: &mut Level, id: EntityId) {
         return;
     }
     let item = match level.entities.special_mut(id) {
-        Some(SpecialData::OminousItemSpawner(s)) => std::mem::take(&mut s.item),
+        Some(SpecialData::OminousItemSpawner(s)) => std::mem::take(&mut *s.item),
         _ => ItemStack::EMPTY,
     };
     if !item.is_empty() {
@@ -305,7 +305,8 @@ pub fn load_item_spawner(tag: &Compound) -> OminousItemSpawner {
         item: tag
             .get("item")
             .and_then(Tag::as_compound)
-            .map_or(ItemStack::EMPTY, hybrid_item::item_nbt::stack_from_nbt),
+            .map_or(ItemStack::EMPTY, hybrid_item::item_nbt::stack_from_nbt)
+            .into(),
         spawn_item_after_ticks: match tag.get("spawn_item_after_ticks") {
             Some(Tag::Long(v)) => *v,
             _ => 0,

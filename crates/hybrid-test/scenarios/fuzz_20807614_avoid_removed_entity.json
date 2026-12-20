@@ -1,0 +1,102 @@
+{
+  "description": "Random parity scenario (#132), seed 20807614: a skeleton fleeing a wolf the creeper killed slows down by the removed wolf's last position (AvoidEntityGoal.tick).",
+  "tier": "fast",
+  "time": 13000,
+  "difficulty": "hard",
+  "region": [
+    [
+      0,
+      -62,
+      0
+    ],
+    [
+      15,
+      -36,
+      15
+    ]
+  ],
+  "ticks": 62,
+  "setup": [],
+  "entities": [
+    {
+      "name": "p",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        9.5,
+        -60.0,
+        9.5
+      ],
+      "rot": [
+        45.0,
+        0.0
+      ],
+      "inventory": [
+        [
+          0,
+          "minecraft:iron_pickaxe",
+          1
+        ],
+        [
+          1,
+          "minecraft:oak_log",
+          8
+        ]
+      ]
+    },
+    {
+      "name": "m0",
+      "type": "minecraft:creeper",
+      "pos": [
+        9.5,
+        -60,
+        8.5
+      ],
+      "rot": [
+        180.0,
+        0.0
+      ],
+      "seed": 715263,
+      "finalize": false
+    },
+    {
+      "name": "m1",
+      "type": "minecraft:wolf",
+      "pos": [
+        12.5,
+        -60,
+        13.5
+      ],
+      "rot": [
+        180.0,
+        0.0
+      ],
+      "seed": 593393
+    },
+    {
+      "name": "m2",
+      "type": "minecraft:skeleton",
+      "pos": [
+        10.5,
+        -60,
+        12.5
+      ],
+      "rot": [
+        0.0,
+        0.0
+      ],
+      "seed": 62031,
+      "finalize": false
+    }
+  ],
+  "actions": [
+    {
+      "tick": 13,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "4026f36744972b30c04e0000000000004028a46f0951c10701",
+      "what": "MovePlayerPos { x: 11.475397246792994, y: -60.0, z: 12.32115964053129, flags: MoveFlags { on_ground: true, horizontal_collision: false } }"
+    }
+  ]
+}

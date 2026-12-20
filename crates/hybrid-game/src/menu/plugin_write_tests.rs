@@ -301,7 +301,8 @@ fn live_player_and_transferable_storage_conserve_items() {
             input: ContainerInput::Pickup,
             changed: Vec::new(),
             carried: hybrid_protocol::packets::play::serverbound::HashedStack { item: None },
-        },
+        }
+        .into(),
     ));
     assert!(remote.tick(&mut level, &mut second));
     assert_eq!(super::cursor(&level, viewer), Some(stack("emerald", 7)));
@@ -440,7 +441,8 @@ fn detached_storage_follows_its_players_and_never_the_replacement() {
                     carried: hybrid_protocol::packets::play::serverbound::HashedStack {
                         item: None,
                     },
-                },
+                }
+                .into(),
             ));
         assert!(binding.tick(&mut home, &mut target));
         assert_eq!(store.deposits(), [(0, 0xABCD, count)]);
@@ -520,7 +522,7 @@ fn detached_half() {
 }
 
 #[test]
-fn shared_click_requires_the_same_untouched_menu_and_runs_once() {
+fn shared_click_runs_once_on_what_its_handlers_left() {
     use super::shared_click::{finish, park, take};
     use hybrid_protocol::text::Component;
     struct Global;
@@ -573,17 +575,145 @@ fn shared_click_requires_the_same_untouched_menu_and_runs_once() {
     queue(&mut level);
     finish(&mut level, 0xABCD, false);
     assert_eq!(store.get(0), Some(stack("diamond", 1)));
+    // A handler's no-op write (an empty slot emptied) changes nothing, not even the version.
     queue(&mut level);
-    store.set(0, stack("gold_ingot", 5));
+    let version = store.version();
+    assert!(store.set(5, crate::item::ItemStack::EMPTY));
+    assert_eq!(store.version(), version);
     finish(&mut level, 0xABCD, true);
-    assert_eq!(store.get(0), Some(stack("gold_ingot", 5)));
+    assert!(store.get(0).is_some_and(|s| s.is_empty()));
+    assert_eq!(super::cursor(&level, viewer), Some(stack("diamond", 1)));
+    // As on Paper, a handler's write stays and the click runs once on it: the diamond is put
+    // back next to the handler's gold.
+    queue(&mut level);
+    store.set(1, stack("gold_ingot", 5));
+    finish(&mut level, 0xABCD, true);
+    finish(&mut level, 0xABCD, true);
+    assert_eq!(store.get(0), Some(stack("diamond", 1)));
+    assert_eq!(store.get(1), Some(stack("gold_ingot", 5)));
+    assert!(super::cursor(&level, viewer).is_some_and(|s| s.is_empty()));
+    // A click parked on a menu that was replaced since never runs.
     queue(&mut level);
     open(&mut level);
     finish(&mut level, 0xABCD, true);
-    assert_eq!(store.get(0), Some(stack("gold_ingot", 5)));
-    queue(&mut level);
-    finish(&mut level, 0xABCD, true);
-    finish(&mut level, 0xABCD, true);
-    assert!(store.get(0).is_some_and(|s| s.is_empty()));
-    assert_eq!(super::cursor(&level, viewer), Some(stack("gold_ingot", 5)));
+    assert_eq!(store.get(0), Some(stack("diamond", 1)));
+}
+
+/// Click handlers on a plugin container's menu that write a slot of it (Bukkit's
+/// `Inventory.setItem`), once with the stack it already holds (an empty slot emptied) and once
+/// with a new one: the click still runs on the live slots and nothing else changes, as on Paper.
+#[test]
+fn plugin_menu_click_keeps_its_handlers_slot_writes() {
+    use hybrid_protocol::text::Component;
+    use std::sync::{Arc, Mutex};
+    struct SetsSlot(
+        Arc<super::SharedContainer>,
+        Mutex<Vec<crate::item::ItemStack>>,
+    );
+    impl GameHooks for SetsSlot {
+        fn wants(&self, kind: EventKind) -> bool {
+            kind == EventKind::InventoryClick
+        }
+        fn event_lent(&self, _: HookWorld<'_>, _: &mut Event, _: u128, _: &mut dyn LentMenu) {
+            let next = self.1.lock().expect("writes").pop();
+            if let Some(stack) = next {
+                assert!(self.0.set(8, stack));
+            }
+        }
+    }
+    let (mut level, _) = open_chest(&[]);
+    let viewer = crate::block::spawner_tests::add_player(
+        &mut level,
+        Vec3::default(),
+        hybrid_config::GameMode::Survival,
+    );
+    let store = super::SharedContainer::new(9);
+    store.set(0, stack("stone", 3));
+    store.set(4, stack("diamond_sword", 1));
+    super::open_shared(
+        &mut level,
+        viewer,
+        MenuKind::Generic { rows: 1 },
+        Component::text("plugin"),
+        &store,
+    )
+    .expect("open");
+    let hooks = SetsSlot(
+        store.clone(),
+        Mutex::new(vec![stack("dirt", 2), crate::item::ItemStack::EMPTY]),
+    );
+    let mut players = level.entities.lend_players();
+    let p = players
+        .get_mut(level.entities.player_row(viewer).expect("row"))
+        .expect("viewer");
+    let mut drops = Vec::new();
+    super::with_view(
+        &mut p.inventory,
+        &mut level,
+        Vec3::default(),
+        None,
+        None,
+        |view| {
+            for _ in 0..2 {
+                assert!(view.click_events(None, &hooks, 0xABCD, 0, 0, ContainerInput::Pickup));
+                let ctx = ClickContext { infinite: false };
+                super::container::click(None, view, 0, 0, ContainerInput::Pickup, ctx, &mut drops);
+                if view.menu.state.carried.is_empty() {
+                    break;
+                }
+                assert_eq!(view.menu.state.carried, stack("stone", 3));
+            }
+        },
+    );
+    level.entities.restore_players(players);
+    assert_eq!(drops.len(), 0);
+    assert_eq!(store.get(0), Some(stack("stone", 3)));
+    assert_eq!(store.get(4), Some(stack("diamond_sword", 1)));
+    assert_eq!(store.get(8), Some(stack("dirt", 2)));
+    assert!(super::cursor(&level, viewer).is_some_and(|s| s.is_empty()));
+}
+
+/// A chest whose slot size a plugin set to 1 (Bukkit's `Inventory.setMaxStackSize`): a
+/// shift-click puts one diamond into each free slot and the rest stays in the source slot;
+/// nothing is created or lost.
+#[test]
+fn shift_click_into_a_chest_follows_its_plugin_max_stack() {
+    let installed = crate::menu::tests::install_data();
+    let data: Option<&hybrid_gamedata::GameData> = Some(&installed);
+    let mut level = level_with(CHEST, blocks::CHEST.default_state());
+    if let Some(items) = items_mut(&mut level, CHEST) {
+        for slot in items.iter_mut().skip(2) {
+            *slot = stack("stone", 64);
+        }
+    }
+    assert!(crate::block::ContainerRef::Block(CHEST).set_plugin_max_stack(&mut level, 1));
+    let mut inv = PlayerInventory::default();
+    inv.items[0] = stack("diamond", 5);
+    open(
+        &mut inv,
+        &mut level,
+        request(
+            MenuKind::Generic { rows: 3 },
+            Storage::Block(CHEST),
+            CHEST,
+            blocks::CHEST,
+        ),
+    );
+    let mut drops = Vec::new();
+    super::container::with_view(&mut inv, &mut level, Vec3::default(), None, None, |view| {
+        let ctx = ClickContext { infinite: false };
+        super::container::click(
+            data,
+            view,
+            54,
+            0,
+            ContainerInput::QuickMove,
+            ctx,
+            &mut drops,
+        );
+    });
+    let chest = crate::block::container::items(&level, CHEST).expect("chest");
+    assert_eq!((chest[0].count, chest[1].count), (1, 1));
+    assert_eq!(inv.items[0].count, 3);
+    assert_eq!(drops, [] as [crate::state::inventory::Drop; 0]);
 }

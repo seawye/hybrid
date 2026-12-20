@@ -23,6 +23,24 @@ pub use crate::ident::{
     HolderSetRef, MINECRAFT, is_identifier, qualify, qualify_entry, split_identifier,
 };
 
+/// `entry` compared byte by byte with `namespace:path`, without joining them.
+fn joined_cmp(entry: &[u8], namespace: &str, path: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let mut rest = entry;
+    for part in [namespace.as_bytes(), b":", path.as_bytes()] {
+        let (head, tail) = rest.split_at(part.len().min(rest.len()));
+        match head.cmp(part) {
+            Ordering::Equal => rest = tail,
+            other => return other,
+        }
+    }
+    if rest.is_empty() {
+        Ordering::Equal
+    } else {
+        Ordering::Greater
+    }
+}
+
 impl Registry {
     /// Protocol id of `name`, read as a Vanilla identifier (`Identifier.parse`): without a
     /// namespace (`stone`, `:stone`) it is `minecraft:stone`.
@@ -33,9 +51,9 @@ impl Registry {
             self.sorted
                 .binary_search_by(|&i| self.entries[usize::from(i)].cmp(name))
         } else {
-            let full = namespace.bytes().chain(*b":").chain(path.bytes());
-            self.sorted
-                .binary_search_by(|&i| self.entries[usize::from(i)].bytes().cmp(full.clone()))
+            self.sorted.binary_search_by(|&i| {
+                joined_cmp(self.entries[usize::from(i)].as_bytes(), namespace, path)
+            })
         }
         .ok()?;
         Some(self.sorted[i])
@@ -77,5 +95,21 @@ mod tests {
         assert_eq!(qualify("minecraft:stone"), "minecraft:stone");
         assert_eq!(qualify("pack:a/b"), "pack:a/b");
         assert!(matches!(qualify("pack:a"), std::borrow::Cow::Borrowed(_)));
+    }
+
+    /// A name without its namespace finds every entry like the full name.
+    #[test]
+    fn short_names_find_every_entry() {
+        let registry = &super::ENTITY_TYPE;
+        for (i, full) in registry.entries.iter().enumerate() {
+            let short = full.strip_prefix("minecraft:").unwrap_or(full);
+            let id = u16::try_from(i).ok();
+            assert_eq!(registry.id(short), id, "{short}");
+            assert_eq!(registry.id(&format!(":{short}")), id, "{short}");
+            assert_eq!(registry.id(full), id, "{full}");
+        }
+        for missing in ["", "minecraft", "zzz", "aaa", "pig_", "minecraft:"] {
+            assert_eq!(registry.id(missing), None, "{missing}");
+        }
     }
 }

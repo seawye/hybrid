@@ -2,11 +2,12 @@
 //! the climbable limits, the collision move and the motion it leaves; the position stays the
 //! client's.
 
-use crate::actions::{ElytraActions, Game, MobActions, MobLiving};
+use crate::actions::{ElytraActions, Game, MobActions, MobLiving, SpearActions};
+use hybrid_data::names;
 
 use hybrid_base::{Aabb, BlockPos, Vec3};
 use hybrid_config::GameMode;
-use hybrid_world::entity::{EntityFlags, EntityId, EntityMut};
+use hybrid_world::entity::{EntityFlags, EntityId, EntityMut, EntityRef};
 
 use super::{
     Env, MoveBlocks, MoveRecord, block_pos, emits_movement, movement_emission, player_gravity,
@@ -29,8 +30,8 @@ pub(super) struct VerticalCollision {
     /// The move had a vertical part (`movedVertically`): only then does it set `onGround`.
     pub(super) moved: bool,
     /// `xCollision` and `zCollision`: the move hit a block on that axis.
-    x: bool,
-    z: bool,
+    pub(super) x: bool,
+    pub(super) z: bool,
     /// The vertical part of the collided movement.
     dy: f64,
     /// The collided movement (`setPos` adds it unless it is tiny): the bounce looks at the
@@ -85,6 +86,16 @@ pub(super) fn handle_on_climbable(
     true
 }
 
+/// `ServerPlayer.getKnownMovement` of the player `id` riding a vehicle (the vehicle's known
+/// movement unless the player steers it, e.g. a minecart a mob pushes), noted before its
+/// `aiStep` reads it.
+pub fn note_vehicle_movement(ents: &mut crate::state::Entities, id: EntityId) {
+    let known = ents.vehicle_of(id).map(|_| Game::known_movement(ents, id));
+    if let Some(p) = ents.player_mut(id) {
+        p.connection.movement.vehicle_movement = known;
+    }
+}
+
 /// The boxes of the entities (boats, shulkers, happy ghasts) the server's own move of the
 /// player `id` ([`server_step`]) may collide with (`getEntityCollisions`), into `out`: those
 /// around its motion and its step up. Costs a few bit tests in a world without such entities.
@@ -92,19 +103,27 @@ pub fn server_step_solids(ents: &crate::state::Entities, id: EntityId, out: &mut
     out.clear();
     if let Some(e) = ents.store.get(id) {
         let v = e.velocity();
-        let area = e
+        let mut area = e
             .aabb()
             .expand_towards(v.x, v.y, v.z)
             .expand_towards(0.0, 0.6, 0.0);
+        if e.flags().contains(EntityFlags::SPRINTING) {
+            // A dive can start this tick, before the swimming flag was set.
+            area = area.expand_towards(0.0, -0.085, 0.0);
+        }
+        if e.flags().contains(EntityFlags::FALL_FLYING)
+            && let Some(player) = ents.player(id)
+        {
+            let glide = client_motion(&e, player, false, None, super::travel::cut_off(v)).delta;
+            area = area.expand_towards(glide.x - v.x, glide.y - v.y, glide.z - v.z);
+        }
         crate::block::piston::solid_entity_boxes(ents, id, area, out);
     }
 }
 
 /// The `Entity.move(MoverType.SELF, deltaMovement)` of `Player.travel` for a player its client
 /// moves: how far the motion takes it past the blocks and the `solid` entity boxes in the way
-/// (after the small motion cut-off of `aiStep`, slowed by the `stuck` multiplier it takes,
-/// backed off from edges with the fall distance `edge_fall` of a player that stays on the
-/// ground surface, [`edge_fall`]), and its vertical collision.
+/// (backed off from edges with the fall distance [`edge_fall`]), and its vertical collision.
 #[allow(
     clippy::float_cmp,
     reason = "`Entity.move` compares the asked and the collided motion exactly"
@@ -113,12 +132,11 @@ pub(super) fn server_step(
     entity: &EntityMut<'_>,
     env: &Env<'_>,
     solid: &[Aabb],
-    stuck: Option<Vec3>,
+    asked: Vec3,
     edge_fall: Option<f64>,
     fast_fall: bool,
 ) -> (Vec3, VerticalCollision) {
     let e = entity.as_ref();
-    let asked = server_step_delta(e.velocity(), stuck);
     let (aabb, on_ground) = (e.aabb(), e.flags().contains(EntityFlags::ON_GROUND));
     let row = usize::try_from(e.kind_row()).unwrap_or(usize::MAX);
     let step = (aabb, asked, on_ground, edge_fall, fast_fall);
@@ -171,17 +189,48 @@ pub(super) fn step_way(
     )
 }
 
-/// The motion [`server_step`] moves by: the velocity after the small motion cut-off of
-/// `aiStep`, slowed by the `stuck` multiplier.
-pub(super) fn server_step_delta(v: Vec3, stuck: Option<Vec3>) -> Vec3 {
-    let (x, z) = if v.x * v.x + v.z * v.z < 9.0e-6 {
-        (0.0, 0.0)
-    } else {
-        (v.x, v.z)
-    };
-    let y = if v.y.abs() < 0.003 { 0.0 } else { v.y };
-    let delta = Vec3::new(x, y, z);
-    stuck.map_or(delta, |s| delta.multiply(s.x, s.y, s.z))
+#[derive(Clone, Copy)]
+pub(super) struct ClientMotion {
+    pub(super) delta: Vec3,
+    pub(super) velocity: Vec3,
+    pub(super) gliding: bool,
+    /// The horizontal speed before the glide's motion update (`travelFallFlying`'s
+    /// `lastSpeed`).
+    last_speed: f64,
+}
+
+/// `travelFallFlying` updates the motion before `Entity.move`, so a landing stops the
+/// descent even when the next packet places the player beyond the edge of the block.
+pub(super) fn client_motion(
+    entity: &EntityRef<'_>,
+    player: &PlayerData,
+    climbing: bool,
+    stuck: Option<Vec3>,
+    mut velocity: Vec3,
+) -> ClientMotion {
+    let flags = entity.flags();
+    let fluids = player.survival.fluids;
+    let last_speed = (velocity.x * velocity.x + velocity.z * velocity.z).sqrt();
+    let gliding = flags.contains(EntityFlags::FALL_FLYING)
+        && !player.survival.flying
+        && !climbing
+        && !fluids.in_water()
+        && !fluids.in_lava();
+    if gliding {
+        let rot = entity.rot();
+        let gravity = super::travel::gravity_for_motion(flags, player, velocity.y);
+        velocity = Game::fall_flying_movement(velocity, rot.x_rot, rot.y_rot, gravity);
+    }
+    ClientMotion {
+        delta: stuck.map_or(velocity, |s| velocity.multiply(s.x, s.y, s.z)),
+        velocity: if stuck.is_some() {
+            Vec3::ZERO
+        } else {
+            velocity
+        },
+        gliding,
+        last_speed,
+    }
 }
 
 /// The fall distance of a player whose own moves back off from edges
@@ -246,19 +295,17 @@ pub(super) fn travel_motion(
     player: &mut PlayerData,
     env: &mut Env<'_>,
     vertical: VerticalCollision,
-    climbing: bool,
+    motion: ClientMotion,
     support_before: SupportingBlock,
 ) {
-    // aiStep cuts off small motion before the collision. A wall stopping one
-    // horizontal component must not zero the other one a second time.
-    let v = server_step_delta(entity.as_ref().velocity(), None);
+    let v = motion.velocity;
     // `Entity.restituteMovementAfterCollisions`: a collision on a horizontal axis turns the
     // motion along it around by the player's bounciness (none while sneaking).
     let crouching = entity.as_ref().flags().contains(EntityFlags::CROUCHING);
     let restitution = if !(vertical.x || vertical.z || vertical.any) || crouching {
         0.0
     } else {
-        Game::player_data_attribute(player, "minecraft:bounciness", 0.0, 0.0, 1.0)
+        Game::player_data_attribute(player, names::attribute::BOUNCINESS, 0.0, 0.0, 1.0)
     };
     let v = Vec3::new(
         if vertical.x { -v.x * restitution } else { v.x },
@@ -271,20 +318,6 @@ pub(super) fn travel_motion(
     let flying = player.survival.flying;
     let gravity = player_gravity(entity, player);
     let fluids = player.survival.fluids;
-    if flags.contains(EntityFlags::FALL_FLYING)
-        && !flying
-        && !climbing
-        && !fluids.in_water()
-        && !fluids.in_lava()
-    {
-        // `travelFallFlying`: the server glides on its own motion and the look the client
-        // sent, never on the client's reported moves.
-        step_emission(entity, player, env, vertical, v);
-        let rot = entity.as_ref().rot();
-        let m = Game::fall_flying_movement(v, rot.x_rot, rot.y_rot, gravity);
-        entity.set_velocity(m);
-        return;
-    }
     let on_ground = flags.contains(EntityFlags::ON_GROUND);
     // A move into a block above or below stops the vertical motion, or bounces it
     // (`restituteMovementAfterCollisions`); the ground the client reports does not: over the
@@ -309,12 +342,20 @@ pub(super) fn travel_motion(
         bounced(player, env, effect);
     }
     step_emission(entity, player, env, vertical, Vec3::new(v.x, fall, v.z));
+    if motion.gliding {
+        // The glide keeps the motion the collisions left, then hurts against a wall.
+        entity.set_velocity(Vec3::new(v.x, fall, v.z));
+        super::travel::fall_flying_collisions(entity, player, env, motion.last_speed);
+        return;
+    }
     let m = if fluids.in_water() {
         let slow_down = super::travel::player_water_slow_down(player, flags);
-        Vec3::new(
-            v.x * f64::from(slow_down),
-            fall * f64::from(0.8_f32) - gravity / 16.0,
-            v.z * f64::from(slow_down),
+        super::travel::water_motion(
+            Vec3::new(v.x, fall, v.z),
+            slow_down,
+            gravity,
+            v.y <= 0.0,
+            flags,
         )
     } else if fluids.in_lava() {
         Game::lava_motion(
@@ -336,13 +377,15 @@ pub(super) fn travel_motion(
             _ => 1.0,
         };
         let friction = f64::from(block_friction * 0.91);
-        // `handleRelativeFrictionAndCalculateMovement`: against a wall on a climbable block the
-        // player climbs.
-        let fall = if climbing && (vertical.x || vertical.z) {
-            0.2
-        } else {
-            fall
-        };
+        // `handleRelativeFrictionAndCalculateMovement`: against a wall the player climbs when
+        // the block the move took it into is climbable (`onClimbable` after `move`).
+        let climbs = (vertical.x || vertical.z)
+            && player.game_mode != GameMode::Spectator
+            && env
+                .blocks
+                .block_state(block_pos(pos + vertical.movement))
+                .is_some_and(|s| env.facts.is_climbable(s.block()));
+        let fall = if climbs { 0.2 } else { fall };
         let y = if let Some(a) = player
             .survival
             .effects

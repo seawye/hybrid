@@ -492,7 +492,8 @@ pub enum ScoreEvent {
     ObjectiveChanged(Box<Objective>),
     /// `onObjectiveRemoved` (with its objective as it was).
     ObjectiveRemoved(Box<Objective>),
-    /// `onScoreChanged`, with the score as it was then (the packet carries that).
+    /// `onScoreChanged`, with the score as it was then (the packet carries that). Only for
+    /// objectives in a display slot: no client tracks the others.
     ScoreChanged {
         holder: String,
         objective: String,
@@ -678,15 +679,88 @@ impl Default for TeamTable {
     }
 }
 
+/// The scores of a holder, sorted by objective name.
+#[derive(Debug, Default)]
+pub struct HolderScores(Vec<(String, Score)>);
+
+/// Where a [`Scoreboard`] last had something of fixed names: an objective, or a holder's
+/// scores and the score of an objective in them. Every use checks the names there first and
+/// looks up by name when they differ, so a stale hint only costs that lookup. Shared hints
+/// (function lines run by several worlds) are relaxed atomics.
+#[derive(Debug)]
+pub struct Hint(std::sync::atomic::AtomicU64);
+
+impl Default for Hint {
+    fn default() -> Self {
+        Hint(std::sync::atomic::AtomicU64::new(u64::MAX))
+    }
+}
+
+impl Hint {
+    fn get(&self) -> (usize, usize) {
+        let v = self.0.load(std::sync::atomic::Ordering::Relaxed);
+        ((v >> 32) as usize, (v & 0xffff_ffff) as usize)
+    }
+
+    fn set(&self, i: usize, j: usize) {
+        if let (Ok(i), Ok(j)) = (u32::try_from(i), u32::try_from(j)) {
+            let v = (u64::from(i) << 32) | u64::from(j);
+            self.0.store(v, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
+impl HolderScores {
+    fn find(&self, objective: &str) -> Result<usize, usize> {
+        self.0.binary_search_by(|(o, _)| o.as_str().cmp(objective))
+    }
+
+    /// The score in an objective.
+    pub fn get(&self, objective: &str) -> Option<&Score> {
+        let i = self.find(objective).ok()?;
+        self.0.get(i).map(|(_, s)| s)
+    }
+
+    /// The scores by objective name, in name order.
+    pub fn iter(&self) -> impl Iterator<Item = (&String, &Score)> {
+        self.0.iter().map(|(o, s)| (o, s))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn remove(&mut self, objective: &str) -> Option<Score> {
+        let i = self.find(objective).ok()?;
+        Some(self.0.remove(i).1)
+    }
+
+    /// Where the score in an objective is, made when missing, and whether it is new.
+    fn slot(&mut self, objective: &str) -> (usize, bool) {
+        match self.find(objective) {
+            Ok(i) => (i, false),
+            Err(i) => {
+                self.0.insert(i, (objective.to_owned(), Score::default()));
+                (i, true)
+            }
+        }
+    }
+}
+
 /// The scoreboard of the server.
 #[derive(Debug, Default)]
 pub struct Scoreboard {
-    objectives: BTreeMap<String, Objective>,
-    /// Objective names in creation order (`objectivesByName` iteration and the save order).
-    objective_order: Vec<String>,
+    /// The objectives in creation order (the save order).
+    objectives: Vec<Objective>,
+    /// Where each objective is in `objectives`.
+    objective_index: FxHashMap<String, usize>,
     /// The objective names as `objectivesByName` (a fastutil open hash map) orders them.
     objective_table: HolderTable,
-    scores: FxHashMap<String, BTreeMap<String, Score>>,
+    /// Where each holder's scores are in `holder_scores`.
+    holder_index: FxHashMap<String, usize>,
+    /// The holders with their scores, in no particular order ([`Scoreboard::holder_order`]
+    /// orders them).
+    holder_scores: Vec<(String, HolderScores)>,
     /// The holders as `playerScores` (a fastutil open hash map) orders them.
     holder_order: HolderTable,
     display: [Option<String>; DISPLAY_SLOTS],
@@ -715,6 +789,12 @@ impl Scoreboard {
     }
 
     fn score_changed(&mut self, holder: &str, objective: &str) {
+        // Clients only see objectives in a display slot (`trackedObjectives` is a subset of
+        // them): a change of any other score sends nothing and needs no event.
+        if !self.display.iter().any(|d| d.as_deref() == Some(objective)) {
+            self.dirty = true;
+            return;
+        }
         if let Some(score) = self.score(holder, objective) {
             let score = Box::new(score.clone());
             self.changed(ScoreEvent::ScoreChanged {
@@ -737,39 +817,58 @@ impl Scoreboard {
 
     /// An objective.
     pub fn objective(&self, name: &str) -> Option<&Objective> {
-        self.objectives.get(name)
+        self.objectives.get(*self.objective_index.get(name)?)
+    }
+
+    /// [`Scoreboard::objective`] through a hint of where it was.
+    pub fn objective_hinted(&self, name: &str, hint: &Hint) -> Option<&Objective> {
+        if let Some(o) = self.objectives.get(hint.get().1)
+            && o.name == name
+        {
+            return Some(o);
+        }
+        let i = *self.objective_index.get(name)?;
+        hint.set(0, i);
+        self.objectives.get(i)
+    }
+
+    fn has_objective(&self, name: &str) -> bool {
+        self.objective_index.contains_key(name)
     }
 
     /// The objectives in creation order.
     pub fn objectives(&self) -> impl Iterator<Item = &Objective> {
-        self.objective_order
-            .iter()
-            .filter_map(|n| self.objectives.get(n))
+        self.objectives.iter()
     }
 
     /// The objectives in `getObjectives()` order (the iteration of `objectivesByName`).
     pub fn objectives_by_name(&self) -> impl Iterator<Item = &Objective> {
         self.objective_table
             .iter()
-            .filter_map(|n| self.objectives.get(n))
+            .filter_map(|n| self.objective(n))
     }
 
     /// `addObjective`; `false` if the name is taken.
     pub fn add_objective(&mut self, objective: Objective) -> bool {
-        if self.objectives.contains_key(&objective.name) {
+        if self.has_objective(&objective.name) {
             return false;
         }
         let name = objective.name.clone();
         self.objective_table.insert(&name);
-        self.objective_order.push(name.clone());
-        self.objectives.insert(name.clone(), objective);
+        self.objective_index
+            .insert(name.clone(), self.objectives.len());
+        self.objectives.push(objective);
         self.changed(ScoreEvent::ObjectiveAdded(name));
         true
     }
 
     /// Changes an objective (`onObjectiveChanged`).
     pub fn modify_objective(&mut self, name: &str, f: impl FnOnce(&mut Objective)) -> bool {
-        let Some(o) = self.objectives.get_mut(name) else {
+        let Some(o) = self
+            .objective_index
+            .get(name)
+            .and_then(|&i| self.objectives.get_mut(i))
+        else {
             return false;
         };
         f(o);
@@ -780,10 +879,15 @@ impl Scoreboard {
 
     /// `removeObjective`: clears its display slots and scores.
     pub fn remove_objective(&mut self, name: &str) -> bool {
-        let Some(objective) = self.objectives.remove(name) else {
+        let Some(at) = self.objective_index.remove(name) else {
             return false;
         };
-        self.objective_order.retain(|n| n != name);
+        let objective = self.objectives.remove(at);
+        for i in self.objective_index.values_mut() {
+            if *i > at {
+                *i = i.saturating_sub(1);
+            }
+        }
         self.objective_table.remove(name);
         for slot in 0..DISPLAY_SLOTS {
             if self.display.get(slot).and_then(Option::as_deref) == Some(name)
@@ -792,7 +896,7 @@ impl Scoreboard {
                 self.set_display(slot, None);
             }
         }
-        for scores in self.scores.values_mut() {
+        for (_, scores) in &mut self.holder_scores {
             scores.remove(name);
         }
         self.changed(ScoreEvent::ObjectiveRemoved(Box::new(objective)));
@@ -829,26 +933,26 @@ impl Scoreboard {
 
     /// A score, if it exists (`getPlayerScoreInfo`).
     pub fn score(&self, holder: &str, objective: &str) -> Option<&Score> {
-        self.scores.get(holder)?.get(objective)
+        self.holder(holder)?.get(objective)
     }
 
     /// The scores of a holder by objective name.
-    pub fn scores_of(&self, holder: &str) -> Option<&BTreeMap<String, Score>> {
-        self.scores.get(holder)
+    pub fn scores_of(&self, holder: &str) -> Option<&HolderScores> {
+        self.holder(holder)
     }
 
     /// Holders with any score (`getTrackedPlayers`: a stream of `playerScores.keySet()`).
     pub fn holders(&self) -> impl Iterator<Item = &str> {
         self.holder_order
             .iter_ascending()
-            .filter(|h| self.scores.get(*h).is_some_and(|s| !s.is_empty()))
+            .filter(|h| self.holder(h).is_some_and(|s| !s.is_empty()))
     }
 
     /// The scores of an objective as (holder, score) (`listPlayerScores`: `playerScores.forEach`).
     pub fn scores_in(&self, objective: &str) -> Vec<(&str, &Score)> {
         self.holder_order
             .iter()
-            .filter_map(|h| Some((h, self.scores.get(h)?.get(objective)?)))
+            .filter_map(|h| Some((h, self.holder(h)?.get(objective)?)))
             .collect()
     }
 
@@ -861,11 +965,7 @@ impl Scoreboard {
         value: i32,
         display: Option<&Component>,
     ) -> bool {
-        let Some(auto) = self
-            .objectives
-            .get(objective)
-            .map(|o| o.display_auto_update)
-        else {
+        let Some(auto) = self.objective(objective).map(|o| o.display_auto_update) else {
             return false;
         };
         let (score, new) = self.score_entry(holder, objective);
@@ -887,26 +987,170 @@ impl Scoreboard {
         true
     }
 
+    /// [`Scoreboard::score`] then [`Scoreboard::set_score`] without a display name, in one
+    /// lookup: `f` gets the value (0 when missing) and gives the new one. The objective must
+    /// exist.
+    pub fn change_score(
+        &mut self,
+        (holder, objective, hint): (&str, &str, &Hint),
+        f: impl FnOnce(i32) -> i32,
+    ) -> i32 {
+        let (at, new) = self.score_slot_hinted(holder, objective, hint);
+        let score = self.score_at(at);
+        let value = f(score.value);
+        if new || score.value != value {
+            score.value = value;
+            self.score_changed(holder, objective);
+        }
+        value
+    }
+
+    /// [`Scoreboard::touch_value`] of the target and the source, then
+    /// [`Scoreboard::set_score`] of the target without a display name to what `f` gives for
+    /// both values. Both objectives must exist.
+    pub fn operate<E>(
+        &mut self,
+        (target, target_objective, target_hint): (&str, &str, &Hint),
+        (source, source_objective, source_hint): (&str, &str, &Hint),
+        f: impl FnOnce(i32, i32) -> Result<i32, E>,
+    ) -> Result<i32, E> {
+        let (mut at, _) = self.score_slot_hinted(target, target_objective, target_hint);
+        let a = self.score_at(at).value;
+        let (from, new) = self.score_slot_hinted(source, source_objective, source_hint);
+        let b = self.score_at(from).value;
+        if new && from.0 == at.0 {
+            // The new score moved the target's within the same holder.
+            at = self
+                .score_slot_hinted(target, target_objective, target_hint)
+                .0;
+        }
+        let value = f(a, b)?;
+        let score = self.score_at(at);
+        if score.value != value {
+            score.value = value;
+            self.score_changed(target, target_objective);
+        }
+        Ok(value)
+    }
+
     /// Creates the score if missing (unsynced like Vanilla's `getOrCreate`) and returns it.
     fn score_entry(&mut self, holder: &str, objective: &str) -> (&mut Score, bool) {
-        if !self.scores.contains_key(holder) {
+        let (at, new) = self.score_slot(holder, objective);
+        (self.score_at(at), new)
+    }
+
+    /// The score at a place of [`Scoreboard::score_slot`].
+    #[allow(
+        clippy::expect_used,
+        reason = "places come from score_slot just before"
+    )]
+    fn score_at(&mut self, (i, j): (usize, usize)) -> &mut Score {
+        self.holder_scores
+            .get_mut(i)
+            .and_then(|(_, scores)| scores.0.get_mut(j))
+            .map(|(_, score)| score)
+            .expect("the place of a score")
+    }
+
+    /// Where a score is (holder, objective position), created if missing (unsynced like
+    /// Vanilla's `getOrCreate`), and whether it is new.
+    #[allow(clippy::expect_used, reason = "inserted just above when missing")]
+    fn score_slot(&mut self, holder: &str, objective: &str) -> ((usize, usize), bool) {
+        let i = if let Some(&i) = self.holder_index.get(holder) {
+            i
+        } else {
             self.holder_order.insert(holder);
+            let i = self.holder_scores.len();
+            self.holder_scores
+                .push((holder.to_owned(), HolderScores::default()));
+            self.holder_index.insert(holder.to_owned(), i);
+            i
+        };
+        let (_, scores) = self
+            .holder_scores
+            .get_mut(i)
+            .expect("the holder's scores are at its index");
+        let (j, new) = scores.slot(objective);
+        ((i, j), new)
+    }
+
+    /// The place of an existing score at the hint, if the names there match.
+    fn hinted(&self, holder: &str, objective: &str, hint: &Hint) -> Option<(usize, usize)> {
+        let (i, j) = hint.get();
+        let (name, scores) = self.holder_scores.get(i)?;
+        let (o, _) = scores.0.get(j)?;
+        (name == holder && o == objective).then_some((i, j))
+    }
+
+    /// [`Scoreboard::score_slot`] through a hint, which it updates.
+    fn score_slot_hinted(
+        &mut self,
+        holder: &str,
+        objective: &str,
+        hint: &Hint,
+    ) -> ((usize, usize), bool) {
+        if let Some(at) = self.hinted(holder, objective, hint) {
+            return (at, false);
         }
-        let scores = self.scores.entry(holder.to_owned()).or_default();
-        let new = !scores.contains_key(objective);
-        (scores.entry(objective.to_owned()).or_default(), new)
+        let (at, new) = self.score_slot(holder, objective);
+        hint.set(at.0, at.1);
+        (at, new)
+    }
+
+    /// [`Scoreboard::score`] through a hint, which it updates.
+    pub fn score_hinted(&self, holder: &str, objective: &str, hint: &Hint) -> Option<&Score> {
+        let (i, j) = self.hinted(holder, objective, hint).or_else(|| {
+            let i = *self.holder_index.get(holder)?;
+            let j = self.holder_scores.get(i)?.1.find(objective).ok()?;
+            hint.set(i, j);
+            Some((i, j))
+        })?;
+        self.holder_scores
+            .get(i)
+            .and_then(|(_, scores)| scores.0.get(j))
+            .map(|(_, s)| s)
+    }
+
+    /// A holder's scores.
+    fn holder(&self, holder: &str) -> Option<&HolderScores> {
+        let &i = self.holder_index.get(holder)?;
+        self.holder_scores.get(i).map(|(_, s)| s)
+    }
+
+    /// Removes a holder's scores; `false` if it had none.
+    fn remove_holder(&mut self, holder: &str) -> bool {
+        let Some(i) = self.holder_index.remove(holder) else {
+            return false;
+        };
+        self.holder_scores.swap_remove(i);
+        if let Some((moved, _)) = self.holder_scores.get(i)
+            && let Some(at) = self.holder_index.get_mut(moved)
+        {
+            *at = i;
+        }
+        true
     }
 
     /// Ensures the score exists (`getOrCreatePlayerScore` without a change).
     pub fn touch_score(&mut self, holder: &str, objective: &str) {
-        if self.objectives.contains_key(objective) {
+        if self.has_objective(objective) {
             self.score_entry(holder, objective);
+        }
+    }
+
+    /// `getOrCreatePlayerScore(holder, objective).get()`: [`Scoreboard::touch_score`] that
+    /// returns the value; `None` when the objective is unknown.
+    pub fn touch_value(&mut self, holder: &str, objective: &str) -> Option<i32> {
+        if self.has_objective(objective) {
+            Some(self.score_entry(holder, objective).0.value)
+        } else {
+            None
         }
     }
 
     /// Sets or clears the lock of a score (`lock`/`unlock`), creating it.
     pub fn set_locked(&mut self, holder: &str, objective: &str, locked: bool) {
-        if !self.objectives.contains_key(objective) {
+        if !self.has_objective(objective) {
             return;
         }
         let (score, new) = self.score_entry(holder, objective);
@@ -920,7 +1164,7 @@ impl Scoreboard {
 
     /// Changes the display name override of a score (`display`).
     pub fn set_score_display(&mut self, holder: &str, objective: &str, display: Option<Component>) {
-        if !self.objectives.contains_key(objective) {
+        if !self.has_objective(objective) {
             return;
         }
         let (score, new) = self.score_entry(holder, objective);
@@ -937,7 +1181,7 @@ impl Scoreboard {
         objective: &str,
         format: Option<NumberFormat>,
     ) {
-        if !self.objectives.contains_key(objective) {
+        if !self.has_objective(objective) {
             return;
         }
         let (score, _) = self.score_entry(holder, objective);
@@ -947,14 +1191,19 @@ impl Scoreboard {
 
     /// `resetSinglePlayerScore`.
     pub fn reset_score(&mut self, holder: &str, objective: &str) -> bool {
-        let Some(scores) = self.scores.get_mut(holder) else {
+        let Some(scores) = self
+            .holder_index
+            .get(holder)
+            .and_then(|&i| self.holder_scores.get_mut(i))
+            .map(|(_, s)| s)
+        else {
             return false;
         };
         if scores.remove(objective).is_none() {
             return false;
         }
         if scores.is_empty() {
-            self.scores.remove(holder);
+            self.remove_holder(holder);
             self.holder_order.remove(holder);
             self.changed(ScoreEvent::HolderRemoved(holder.to_owned()));
         } else {
@@ -968,7 +1217,7 @@ impl Scoreboard {
 
     /// `resetAllPlayerScores`.
     pub fn reset_all(&mut self, holder: &str) -> bool {
-        if self.scores.remove(holder).is_none() {
+        if !self.remove_holder(holder) {
             return false;
         }
         self.holder_order.remove(holder);
@@ -1180,3 +1429,6 @@ mod holder_order_tests {
         assert_eq!(order.join(","), "b,z,a,steve,c");
     }
 }
+
+#[cfg(test)]
+mod hint_tests;

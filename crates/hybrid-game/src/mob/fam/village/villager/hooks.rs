@@ -18,6 +18,7 @@ use crate::mob::{Kind, MobData, Tick};
 use crate::state::damage::DamageSource;
 use hybrid_base::BlockPos;
 use hybrid_base::random::RandomSource;
+use hybrid_data::names;
 use hybrid_nbt::{Compound, Tag};
 use hybrid_world::entity::Dimensions;
 
@@ -49,9 +50,9 @@ impl FamilyHooks for Hooks {
         if is_sleeping(m) {
             None
         } else if state(m).merchant.trading_player.is_some() {
-            Some("minecraft:entity.villager.trade")
+            Some(names::sound_event::ENTITY_VILLAGER_TRADE)
         } else {
-            Some("minecraft:entity.villager.ambient")
+            Some(names::sound_event::ENTITY_VILLAGER_AMBIENT)
         }
     }
     fn experience_reward(_m: &mut MobData) -> i32 {
@@ -98,7 +99,9 @@ impl FamilyHooks for Hooks {
         }
         // `finalizeVillagerType`.
         if !vs(m).data_finalized {
-            let biome = ctx.biome.map_or("minecraft:plains", |b| &*b.name);
+            let biome = ctx
+                .biome
+                .map_or(names::worldgen::biome::PLAINS, |b| &*b.name);
             let ty = crate::mob::fam::undead::zombies::villager_type_of_biome(biome);
             let v = vs_mut(m);
             v.villager_type = type_id(ty);
@@ -280,7 +283,9 @@ impl FamilyHooks for Hooks {
         merchant::save(&state(m).merchant, out);
         let v = vs(m);
         let name = |r: &hybrid_data::registry::Registry, id: u16| {
-            r.name(id).unwrap_or("minecraft:none").to_owned()
+            r.name(id)
+                .unwrap_or(names::villager_profession::NONE)
+                .to_owned()
         };
         out.insert(
             "VillagerData",

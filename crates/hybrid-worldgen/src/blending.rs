@@ -94,8 +94,8 @@ pub struct BlendBlocks {
 impl BlendBlocks {
     /// The sets of the loaded tags.
     pub fn new(packs: &hybrid_datapack::LoadedPacks) -> Self {
-        let leaves = BlockSet::from_tag(packs, "minecraft:leaves");
-        let mut not_ground = BlockSet::from_tag(packs, "minecraft:logs");
+        let leaves = BlockSet::from_tag(packs, hybrid_data::tags::block::LEAVES.name());
+        let mut not_ground = BlockSet::from_tag(packs, hybrid_data::tags::block::LOGS.name());
         not_ground.extend(&leaves);
         not_ground.insert(ids::BROWN_MUSHROOM_BLOCK);
         not_ground.insert(ids::RED_MUSHROOM_BLOCK);

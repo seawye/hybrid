@@ -17,17 +17,19 @@ impl FireworkActions for Game {
         network_ids: &NetworkIds,
         owner: EntityId,
         pos: Vec3,
+        weapon: &ItemStack,
         stack: &ItemStack,
         dir: Vec3,
         power: f32,
         uncertainty: f32,
-    ) -> EntityId {
+    ) -> Option<EntityId> {
         crate::firework::crossbow_rocket(
             seeds,
             ents,
             network_ids,
             owner,
             pos,
+            weapon,
             stack,
             dir,
             power,

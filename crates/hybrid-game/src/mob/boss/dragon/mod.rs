@@ -826,7 +826,9 @@ pub fn filter_hurt(
     let is_arrow_or_charge = env
         .types
         .is(source.kind, tag::CANNOT_HURT_PERCHING_ENDER_DRAGON);
-    let cause_is_player = source.cause.is_some_and(|c| ents.player(c).is_some());
+    // A causing player in another world (`remote`) is a `Player` too.
+    let cause_is_player =
+        source.remote.is_some() || source.cause.is_some_and(|c| ents.player(c).is_some());
     let sitting = ents
         .mob(target)
         .and_then(|m| m.boss.dragon())

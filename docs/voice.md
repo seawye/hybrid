@@ -9,8 +9,10 @@ only passes each player's voice on to the players who should hear it.
 
 ## Install it
 
-1. Download `hybrid-<version>-mc<minecraft>-voice.hyb` from the release of your server's
-   version (it holds the plugin for every system) and put it into the server's `plugins/`
+1. Download `hybrid-<version>-mc<minecraft>-voice.soul` from the
+   [plugin release](https://github.com/seawye/hybrid-voice/releases) matching your server's
+   version (through Beta.34, use the [server release](https://github.com/seawye/hybrid/releases)).
+   Put the package for all supported systems into the server's `plugins/`
    folder. Plugins need `plugins.enabled` (on by default); on Linux the server starts
    `hybrid-gnu` for them, which the release archive holds.
 2. Restart the server. The log says `Voice chat (Simple Voice Chat 2.6 clients) on UDP ...`.
@@ -18,8 +20,8 @@ only passes each player's voice on to the players who should hear it.
    in Docker publish it as UDP (`-p 24454:24454/udp`). Players need the mod; players without it
    play as usual.
 
-To build it yourself: `cargo build --release -p hybrid-voice`, then put
-`plugins/hybrid-voice/plugin.toml` and the library (`libhybrid_voice.so`,
+Run `cargo build --locked --release` in the [plugin repository](https://github.com/seawye/hybrid-voice), then put
+`plugin.toml` and the library (`libhybrid_voice.so`,
 `hybrid_voice.dll` or `libhybrid_voice.dylib`) into `plugins/hybrid-voice/` of the server
 folder.
 

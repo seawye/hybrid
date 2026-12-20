@@ -12,7 +12,7 @@
 //! warnings and the packets the layer dropped. Both servers run a void superflat world (no mob
 //! spawns, the same on every version), so what the terrain of a version adds stays out.
 //!
-//! The server's own version (26.4 in a default run) is compared too: its differences come from
+//! The server's own version (the pinned one, always run) is compared too: its differences come from
 //! the server, not from the translation. Every difference must be listed in
 //! `crates/hybrid-multiversion/client-differences.toml` with its cause and owner; a
 //! difference that is not listed fails the run. Output: `report.md` and `result.json` in
@@ -27,8 +27,8 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use hybrid_datagen::{cache, vanilla};
 use serde_json::{Value, json};
+use hybrid_datagen::{cache, vanilla};
 
 use crate::Result;
 use crate::realclients::{self, Client, Server, VersionResult};
@@ -133,7 +133,8 @@ fn parse(args: &[&str]) -> Result<Options> {
 pub fn run(root: &Path, args: &[&str]) -> Result<()> {
     let mut o = parse(args)?;
     // The tags of every version are classified against the current version's: it always runs.
-    let current_id = cache::current_pin(root)?.id;
+    let pin = cache::current_pin(root)?;
+    let current_id = pin.id.clone();
     if !o.versions.contains(&current_id) {
         o.versions.push(current_id.clone());
     }
@@ -167,6 +168,9 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
         println!("{version}: preparing client and server");
         let client = realclients::prepare(&cache_dir, &manifest, version)?;
         let jar = server_jar(&cache_dir, version)?;
+        if *version == current_id {
+            pinned_jar(&jar, &pin)?;
+        }
         let list = names.get(version).cloned().ok_or(format!(
             "{version}: no packet list in the data cache (not a kept version)"
         ))?;
@@ -181,6 +185,7 @@ pub fn run(root: &Path, args: &[&str]) -> Result<()> {
     let newest_java = java_for(legs.iter().map(|l| l.0.java_major).max().unwrap_or(21))?;
 
     let binary = realclients::hybrid_binary(root, o.binary.as_deref(), &o.profile)?;
+    binary_version(&binary, &current_id)?;
     let queue = Mutex::new(legs.iter().enumerate().rev().collect::<Vec<_>>());
     let results = Mutex::new(Vec::new());
     std::thread::scope(|s| {
@@ -386,6 +391,48 @@ fn server_jar(cache: &Path, version: &str) -> Result<PathBuf> {
     Ok(jar)
 }
 
+/// The current version's server is the pinned jar (`data/vanilla/version.toml`), not whatever
+/// Mojang's manifest names under that id: a comparison against another jar fails the run.
+fn pinned_jar(jar: &Path, pin: &cache::Pin) -> Result<()> {
+    let sha1 = vanilla::sha1_file(jar)?;
+    if sha1 != pin.jar_sha1 {
+        return Err(format!(
+            "version mismatch: {} has SHA-1 {sha1}, the pinned server jar of {} is {}",
+            jar.display(),
+            pin.id,
+            pin.jar_sha1
+        ));
+    }
+    Ok(())
+}
+
+/// The Hybrid binary (`--binary` may name another build) speaks the pinned version: its
+/// `--version` line names it (`Hybrid 0.1.0 (Minecraft 26.4, 1ca222f)`).
+fn binary_version(binary: &Path, id: &str) -> Result<()> {
+    let out = Command::new(binary)
+        .arg("--version")
+        .output()
+        .map_err(|e| format!("{}: {e}", binary.display()))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let line = text.lines().next().unwrap_or_default();
+    if names_version(line, id) {
+        Ok(())
+    } else {
+        Err(format!(
+            "version mismatch: {} reports `{line}`, the pinned version is Minecraft {id}",
+            binary.display()
+        ))
+    }
+}
+
+/// Whether a `--version` line names Minecraft `id` exactly (26.4 is not 26.4.1).
+fn names_version(line: &str, id: &str) -> bool {
+    line.split("(Minecraft ")
+        .nth(1)
+        .and_then(|rest| rest.split([',', ')']).next())
+        .is_some_and(|v| v.trim() == id)
+}
+
 /// One version: the session against Vanilla, then against Hybrid; each server serves only
 /// this client, so no other player shows up in what it gets.
 fn compare_version(
@@ -440,7 +487,15 @@ fn compare_version(
             return diff;
         }
     };
-    let leg = play(&hybrid, java, &dir, client, index, ports.relay_hybrid, list);
+    let leg = play(
+        &hybrid,
+        java,
+        &dir,
+        client,
+        index,
+        ports.relay_hybrid,
+        list,
+    );
     let server_log = hybrid.stop();
     match leg {
         Ok(mut l) => {
@@ -952,4 +1007,19 @@ fn markdown(known: &Known, results: &[VersionDiff]) -> String {
         }
     }
     s
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn version_line_names_the_exact_version() {
+        let line = "Hybrid 0.1.0-beta.34 (Minecraft 26.4, 1ca222f)";
+        assert!(super::names_version(line, "26.4"));
+        assert!(!super::names_version(line, "26.4.1"));
+        assert!(!super::names_version(
+            "Hybrid 0.1.0 (Minecraft 26.4.1, 1)",
+            "26.4"
+        ));
+        assert!(!super::names_version("hybrid", "26.4"));
+    }
 }

@@ -13,7 +13,9 @@ use hybrid_abi::client::{
 use hybrid_abi::entities::effect_flag;
 use hybrid_abi::players::EquipmentItem;
 use hybrid_abi::scoreboard::{display_slot, render_type};
-use hybrid_abi::{BlockPos as AbiPos, Key, Location, Str, Uuid as AbiUuid, WorldHandle, bossbars};
+use hybrid_abi::{
+    BlockPos as AbiPos, Key, Location, Str, Uuid as AbiUuid, WorldHandle, bossbars,
+};
 use hybrid_base::Vec3;
 use hybrid_data::entity::EntityTypeId;
 use hybrid_game::scoreboard::{CriteriaKind, Objective, RenderType, Scoreboard, Team};
@@ -149,9 +151,6 @@ fn set_objective(board: &mut Scoreboard, spec: &ObjectiveSpec) -> Result<()> {
         field_text(spec, spec.format_value)?,
     );
     let objective = name(objective)?;
-    if objective.contains(' ') {
-        return Err(Error::invalid("the objective's name has a space"));
-    }
     let render = match spec.render_type {
         render_type::INTEGER => RenderType::Integer,
         render_type::HEARTS => RenderType::Hearts,
@@ -217,9 +216,6 @@ fn set_team(board: &mut Scoreboard, spec: &TeamSpec) -> Result<()> {
         field_str(spec, spec.collision_rule)?,
     );
     let team = name(team)?;
-    if team.contains(' ') {
-        return Err(Error::invalid("the team's name has a space"));
-    }
     let mut changed = board.team(team).cloned().unwrap_or_else(|| Team::new(team));
     changed.display_name = if display.as_str().is_empty() {
         hybrid_protocol::text::Component::text(team)
@@ -1174,6 +1170,23 @@ impl ClientGlobal for Services {
         self.sink_of(player.to_u128())?
             .send(&CustomChatCompletions { action, entries });
         Ok(())
+    }
+
+    fn entity_view(
+        &self,
+        caller: &Caller<'_>,
+        viewer: AbiUuid,
+        entity: i32,
+        nbt: &[u8],
+    ) -> Result<()> {
+        let global = self.live()?;
+        crate::client_views::entity_views::set(
+            &*global,
+            caller.id(),
+            viewer.to_u128(),
+            entity,
+            &compound(nbt)?,
+        )
     }
 }
 

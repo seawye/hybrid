@@ -3,7 +3,7 @@
 use std::ffi::c_void;
 
 use hybrid_abi::ai::{GoalAction, GoalMob, GoalSpec};
-use hybrid_abi::entities::{AttributeModifier, AttributeValue, EffectSpec};
+use hybrid_abi::entities::{AttributeModifier, AttributeValue, DamageSpec, EffectSpec};
 use hybrid_abi::{self as abi, Location, Uuid, Vec3};
 
 use crate::ctx::Ctx;
@@ -11,6 +11,7 @@ use crate::entry::{Handover, drop_box};
 use crate::error::Result;
 use crate::item::ItemStack;
 use crate::key::Key;
+use crate::props::{Action, Props};
 use crate::raw;
 use crate::text::Text;
 use crate::value::Value;
@@ -31,6 +32,10 @@ impl<'c> EntityMut<'c> {
     /// Its UUID.
     pub fn uuid(&self) -> Uuid {
         self.uuid
+    }
+
+    pub(crate) fn ctx(&self) -> &'c Ctx<'c> {
+        self.ctx
     }
 
     /// Where it is.
@@ -163,25 +168,22 @@ impl<'c> EntityMut<'c> {
         raw::entities::merge_nbt(self.ctx, self.uuid, snbt)
     }
 
-    /// A value of its persistent data (`namespace:key`): its type and payload bytes.
+    /// A value of its persistent data (`namespace:key`): its type and bytes; `None` without
+    /// one. Typed: [`DataHolder::get_data`](crate::DataHolder::get_data).
     pub fn data(&self, key: &str) -> Result<Option<(u32, Vec<u8>)>> {
-        let mut found = None;
-        raw::entities::data(self.ctx, self.uuid, key, &mut |v: &abi::DataValue| {
-            // SAFETY: the host's bytes are valid during the push.
-            found = Some((v.kind, unsafe { v.bytes.as_slice() }.to_vec()));
-        })?;
-        Ok(found)
+        crate::data_holder::found(|out| raw::entities::data(self.ctx, self.uuid, key, out))
     }
 
     /// An `int` of its persistent data.
     pub fn data_int(&self, key: &str) -> Result<Option<i32>> {
         Ok(self.data(key)?.and_then(|(kind, bytes)| {
-            (kind == abi::data_type::INT).then(|| bytes.try_into().ok().map(i32::from_be_bytes))?
+            (kind == abi::data_type::INT).then(|| bytes.try_into().ok().map(i32::from_le_bytes))?
         }))
     }
 
-    /// Sets a value of its persistent data (`kind` from [`abi::data_type`], the payload in
-    /// binary NBT form).
+    /// Sets a value of its persistent data (`kind` from [`abi::data_type`], the bytes as it
+    /// says: little-endian numbers, UTF-8 strings). Typed:
+    /// [`DataHolder::put_data`](crate::DataHolder::put_data).
     pub fn set_data(&self, key: &str, kind: u32, bytes: &[u8]) -> Result<()> {
         let value = abi::DataValue {
             kind,
@@ -192,7 +194,7 @@ impl<'c> EntityMut<'c> {
 
     /// Sets an `int` of its persistent data.
     pub fn set_data_int(&self, key: &str, value: i32) -> Result<()> {
-        self.set_data(key, abi::data_type::INT, &value.to_be_bytes())
+        self.set_data(key, abi::data_type::INT, &value.to_le_bytes())
     }
 
     /// Removes a value of its persistent data.
@@ -246,9 +248,90 @@ impl<'c> EntityMut<'c> {
         raw::ai::remove_goal(self.ctx, self.uuid, goal)
     }
 
+    /// Its boss bar (a wither's, the ender dragon's of its fight).
+    pub fn boss_bar(&self) -> crate::bossbar::EntityBar<'c> {
+        crate::bossbar::EntityBar::new(self.ctx, self.uuid)
+    }
+
     /// Removes a mob's goals (`which` from [`abi::ai::goal_clear`]).
     pub fn clear_goals(&self, which: u32) -> Result<()> {
         raw::ai::clear_goals(self.ctx, self.uuid, which)
+    }
+
+    /// Does an action ([`Action`]); what it writes, as its documentation says.
+    pub fn act(&self, action: &Action) -> Result<Value> {
+        raw::entities::act(self.ctx, self.uuid, &action.to_raw()).map(|v| Value::from_raw(&v))
+    }
+
+    /// Does an action that writes a text (those marked "for `act_text`").
+    pub fn act_text(&self, action: &Action) -> Result<String> {
+        raw::entities::act_text(self.ctx, self.uuid, &action.to_raw())
+    }
+
+    /// Hurts it as any damage does (armour, effects, invulnerability, the hurt events;
+    /// Bukkit's `Damageable.damage`); whether it was hurt.
+    pub fn damage(&self, amount: f32, source: &Damage) -> Result<bool> {
+        raw::entities::damage(self.ctx, self.uuid, amount, &source.0)
+    }
+}
+
+impl Props for EntityMut<'_> {
+    fn prop(&self, prop: u32) -> Result<Value> {
+        self.get(prop)
+    }
+
+    fn set_prop(&self, prop: u32, value: &Value) -> Result<()> {
+        self.set(prop, value)
+    }
+}
+
+/// Where damage comes from ([`EntityMut::damage`]): its type, the responsible and the direct
+/// entity and the position.
+#[derive(Clone, Copy, Debug)]
+pub struct Damage(DamageSpec);
+
+impl Damage {
+    /// Damage of a type (`minecraft:damage_type`, e.g. `Key::of("magic")?`).
+    pub fn of(kind: Key) -> Damage {
+        Damage(DamageSpec {
+            size: hybrid_abi::size_of::<DamageSpec>(),
+            kind: kind.raw(),
+            causing: Uuid::NIL,
+            direct: Uuid::NIL,
+            has_pos: 0,
+            pos: Vec3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+        })
+    }
+
+    /// `minecraft:generic` damage.
+    pub fn generic() -> Damage {
+        Damage::of(Key::NONE)
+    }
+
+    /// The responsible entity (`causingEntity`).
+    #[must_use]
+    pub fn by(mut self, causing: Uuid) -> Damage {
+        self.0.causing = causing;
+        self
+    }
+
+    /// The entity that hit (`directEntity`), e.g. a projectile.
+    #[must_use]
+    pub fn direct(mut self, direct: Uuid) -> Damage {
+        self.0.direct = direct;
+        self
+    }
+
+    /// Where it came from (`sourcePosition`); else the direct entity's position.
+    #[must_use]
+    pub fn from_pos(mut self, pos: Vec3) -> Damage {
+        self.0.has_pos = 1;
+        self.0.pos = pos;
+        self
     }
 }
 

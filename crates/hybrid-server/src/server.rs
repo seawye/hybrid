@@ -17,7 +17,7 @@ use std::{fmt, io};
 use hybrid_chunk::slots::{
     ChunkGeneratorProvider, ChunkStoreProvider, DimensionId, LightEngineProvider,
 };
-use hybrid_config::{Config, HYBRID_FILE, Profile, VanillaOr};
+use hybrid_config::{Config, Profile, HYBRID_FILE, VanillaOr};
 use hybrid_light::BfsLightEngineProvider;
 use hybrid_storage::player_data::{
     PlayerDataStore, PlayerDataStoreProvider, PlayerDataWorld, PlayerFilesProvider,
@@ -70,6 +70,9 @@ enum ServerMsg {
     /// A login or a finished configuration waits in the network's arrivals: decided and
     /// placed between ticks, like Vanilla's `server.execute`.
     Arrivals,
+    /// Plugin tasks wait to run between ticks (`task_flag::BETWEEN_TICKS`), like Vanilla's
+    /// `server.execute`.
+    PluginTasks,
 }
 
 enum Route {
@@ -170,7 +173,7 @@ impl ServerHandle {
         let _ = self.sender.send(ServerMsg::Stop);
     }
 
-    /// Queues a console command for the next global pre-phase.
+    /// Queues a console command for the next global post-phase (after the worlds ticked).
     pub fn console(&self, line: String) {
         let _ = self.sender.send(ServerMsg::Console(line));
     }
@@ -221,8 +224,10 @@ pub struct Server {
     routes: Routes,
     sender: Sender<ServerMsg>,
     receiver: Receiver<ServerMsg>,
-    /// Console commands and global tasks waiting for the next global pre-phase.
+    /// Global tasks and console commands that came in, for the next global phase.
     global_queue: VecDeque<ServerMsg>,
+    /// Console commands the pre-phase took, for the start of the post-phase.
+    console_lines: VecDeque<String>,
     remote_menus: Vec<lent::RemoteMenu>,
     menu_clicks: Receiver<(u32, u128)>,
     tick_count: u64,
@@ -240,6 +245,7 @@ pub struct Server {
     /// [`Server::warm_up`] ran after the start.
     warmed_up: bool,
     ticks_until_autosave: i64,
+    pending_world_saves: hybrid_base::hash::FxHashMap<WorldId, u32>,
     average_tick_nanos: f64,
     /// `lastTickNanos`: when the last full tick (tick and wait) ended.
     last_tick_nanos: u64,
@@ -571,6 +577,7 @@ impl Server {
         let profiling = self.global.diagnostics.stats.profiler.is_active();
         self.heartbeat.phase(ServerPhase::Commands);
         self.global_pre_phase();
+        let outboxes = self.input_and_plugin_tasks(true);
         if self.plugin_reload.is_some() {
             return self.leave_held_tick(started);
         }
@@ -583,7 +590,7 @@ impl Server {
         self.accept_joins();
         let before_worlds = profiling.then(|| clock.now());
         self.heartbeat.phase(ServerPhase::Worlds);
-        self.tick_worlds();
+        self.tick_worlds(outboxes);
         self.global
             .diagnostics
             .session
@@ -625,7 +632,7 @@ impl Server {
         self.average_tick_nanos = self.average_tick_nanos * 0.8 + elapsed * 0.2;
         if let Some(log) = &mut self.tick_log {
             let written = writeln!(log, "{}", clock.now().saturating_sub(started));
-            if written.is_err() || (self.tick_count.is_multiple_of(20) && log.flush().is_err()) {
+            if written.is_err() || log.flush().is_err() {
                 log::warn!("Cannot write the tick log, disabling it");
                 self.tick_log = None;
             }
@@ -652,27 +659,61 @@ impl Server {
             .spawn_background(MEMORY_RELEASE_PRIORITY, move || budget.release_memory());
     }
 
-    /// G1: console commands and global tasks, with `&mut` to everything (no world is ticking).
+    /// G1: global tasks, with `&mut` to everything (no world is ticking). Console commands
+    /// wait for G2 ([`Self::run_console_lines`]).
     fn global_pre_phase(&mut self) {
+        // Plugin tasks between ticks that found no wait (an overloaded server) run first.
+        self.run_plugin_tasks_between_ticks();
         if !self.remote_menus.is_empty() {
             lent::LentWorlds::new(self).tick_menus();
         }
         while let Some(msg) = self.global_queue.pop_front() {
             match msg {
-                ServerMsg::Console(line) => self.run_console_command(&line),
+                ServerMsg::Console(line) => self.console_lines.push_back(line),
                 ServerMsg::Global(task) => task(self),
                 other => self.dispatch(other),
             }
         }
+        lent::LentWorlds::new(self).menu_clicks();
+    }
+
+    /// After G1, at the same place in every tick whether or not it has the joint input phase:
+    /// that phase when the tick has it (`input`: not in held ticks), then the plugins' global
+    /// tasks, before the clocks advance. As Paper's scheduler runs after the packets that came
+    /// between ticks and before `tickChildren` advances the time, a task a packet's handler
+    /// scheduled for the next tick runs in this one and sees the time the packet saw. A plugin
+    /// reload G1 started skips the input (no player acts while the plugins are off) but still
+    /// runs the tasks before the tick is held, as held ticks run them. Returns the cross-world
+    /// work the input queued, for the world phase.
+    fn input_and_plugin_tasks(&mut self, input: bool) -> Vec<Vec<(WorldId, WorldTask)>> {
         let global = Arc::clone(&self.global);
         let tick = self.tick_count;
+        let mut outboxes = self.new_outboxes();
+        let joint = if input && self.plugin_reload.is_none() {
+            crate::world::decide_shared_input(&global)
+        } else {
+            crate::world::clear_shared_input(&global);
+            false
+        };
         {
             let mut worlds = lent::LentWorlds::new(self);
-            worlds.menu_clicks();
+            if joint {
+                worlds.input(&mut outboxes);
+            }
             global.plugin.plugins.run_global_tasks(tick, &mut worlds);
         }
         crate::plugins::permission_grants::expire(&*self.frame, tick);
         self.plugin_reload_tick();
+        outboxes
+    }
+
+    /// One empty outbox of cross-world work per world slot.
+    fn new_outboxes(&self) -> Vec<Vec<(WorldId, WorldTask)>> {
+        let slots = match &self.worlds {
+            Worlds::Sequential(worlds) => worlds.len(),
+            Worlds::Parallel(threads) => threads.len(),
+        };
+        std::iter::repeat_with(Vec::new).take(slots).collect()
     }
 
     /// Commands plugins registered after the start (Bukkit plugins in `onEnable`), collected
@@ -701,19 +742,11 @@ impl Server {
             .store(sync, std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// Builds ahead, in the background, what a join needs and an empty server released: the
-    /// advancements and the spawn world's generator; with `performance.chunks.warm-spawn` the
-    /// spawn area is kept loaded from now on. After the start and when a client asks for the
-    /// status (the server list pings before a join), so a join waits for none of it.
+    /// Prefetches advancements and the spawn world's generator after startup and on a
+    /// status request. Only an admitted login starts preparing its destination chunks.
     fn warm_up(&mut self) {
         crate::progress::prefetch_advancements(&self.global, &self.compute);
-        self.run_in_world(
-            WorldId(0),
-            Box::new(|w: &mut ServerWorld| {
-                w.prepare_generator();
-                w.warm_spawn();
-            }),
-        );
+        self.run_in_world(WorldId(0), Box::new(ServerWorld::prepare_generator));
     }
 
     /// Decides the waiting logins, then takes joined connections into the game, at most
@@ -924,20 +957,17 @@ impl Server {
         );
     }
 
-    /// The world phase and the cross-world hand-offs of G2, applied in world order.
-    fn tick_worlds(&mut self) {
+    /// The world phase and the cross-world hand-offs of G2, applied in world order. `outboxes`:
+    /// what the joint input phase queued ([`Server::input_and_plugin_tasks`]).
+    fn tick_worlds(&mut self, mut outboxes: Vec<Vec<(WorldId, WorldTask)>>) {
         let tick = self.tick_count;
         let packet_time = self.global.world.level.game_time();
         let runs_normally = self.global.ticking.tick_rate().runs_normally();
         let deadline = self.next_tick;
-        let slots = match &self.worlds {
-            Worlds::Sequential(worlds) => worlds.len(),
-            Worlds::Parallel(threads) => threads.len(),
-        };
-        let mut outboxes: Vec<Vec<(WorldId, WorldTask)>> =
-            std::iter::repeat_with(Vec::new).take(slots).collect();
-        if crate::world::shared_input(&self.global) {
-            lent::LentWorlds::new(self).input(&mut outboxes);
+        // Worlds the plugins' tasks opened since get their slots.
+        let slots = self.new_outboxes().len();
+        if outboxes.len() < slots {
+            outboxes.resize_with(slots, Vec::new);
         }
         match &mut self.worlds {
             Worlds::Sequential(worlds) => {
@@ -1003,8 +1033,9 @@ impl Server {
         }
     }
 
-    /// G2: player list and autosave.
+    /// G2: console commands, player list and autosave.
     fn global_post_phase(&mut self) {
+        self.run_console_lines();
         let online = self.global.roster.players.count();
         self.tick_updates();
         crate::client_views::tick(&*self.frame);
@@ -1065,6 +1096,7 @@ impl Server {
             crate::tunnel::hand_off(tunnel, &self.global.roster.players);
         }
         // Player list maintenance (latency updates, idle kicks) comes with players.
+        self.commit_transfers(true);
         self.ticks_until_autosave -= 1;
         if self.ticks_until_autosave <= 0 {
             self.autosave();
@@ -1089,6 +1121,8 @@ impl Server {
     /// when the tick ran late, queued work may still use up to one tick length).
     /// Returns the nanoseconds spent idle (waiting for messages).
     fn wait_until_next_tick(&mut self, this_tick: u64, sprinting: bool) -> u64 {
+        // Woken during the world phase, whose wake message waits for the next global phase.
+        self.run_plugin_tasks_between_ticks();
         let clock = self.global.ticking.clock;
         let mut idle = 0u64;
         if sprinting {
@@ -1174,7 +1208,19 @@ impl Server {
                 log::warn!("Unexpected tick completion of world {}", id.0);
             }
             ServerMsg::Arrivals => self.accept_joins(),
+            ServerMsg::PluginTasks => self.run_plugin_tasks_between_ticks(),
         }
+    }
+
+    /// Runs the plugin tasks waiting to run between ticks, with every world lent to the
+    /// exclusive ones; nothing when none wait.
+    fn run_plugin_tasks_between_ticks(&mut self) {
+        if !self.global.plugin.plugins.between_ticks_pending() {
+            return;
+        }
+        let global = Arc::clone(&self.global);
+        let mut worlds = lent::LentWorlds::new(self);
+        global.plugin.plugins.run_between_ticks(&mut worlds);
     }
 
     fn world_crashed(&mut self, id: WorldId) {
@@ -1405,6 +1451,13 @@ use settings::{changed_rules, chat_settings, command_limits};
 #[path = "server/startup.rs"]
 mod startup;
 pub(crate) use startup::lock_world;
+
+pub(crate) fn recover_world(
+    dir: &std::path::Path,
+    level: &std::path::Path,
+) -> Result<(), StartError> {
+    hybrid_storage::journal::recover(dir, level).map_err(|e| StartError::io(level, &e))
+}
 use startup::{open_tick_log, prepare_levels};
 
 #[path = "server/plugin_reload.rs"]

@@ -537,18 +537,54 @@ impl RuleValue for WorldFormat {
     const SHAPE: ValueShape = ValueShape::one_of(&["hybrid", "anvil"]);
     fn from_toml(value: &toml::Value) -> Result<Self, String> {
         match value.as_str().map(str::trim) {
-            // `hybrid`: the name before the rename (#480).
-            Some(s) if s.eq_ignore_ascii_case("hybrid") || s.eq_ignore_ascii_case("hybrid") => {
+            // `vanillite`: the name before the rename (#480).
+            Some(s)
+                if s.eq_ignore_ascii_case("hybrid") || s.eq_ignore_ascii_case("vanillite") =>
+            {
                 Ok(WorldFormat::Hybrid)
             }
             Some(s) if s.eq_ignore_ascii_case("anvil") => Ok(WorldFormat::Anvil),
-            _ => Err(format!("expected \"hybrid\" or \"anvil\", found {value}")),
+            _ => Err(format!(
+                "expected \"hybrid\" or \"anvil\", found {value}"
+            )),
         }
     }
     fn to_toml(&self) -> toml::Value {
         let name = match self {
             WorldFormat::Hybrid => "hybrid",
             WorldFormat::Anvil => "anvil",
+        };
+        toml::Value::String(name.to_owned())
+    }
+}
+
+/// What a journal cut writes of the live entities and block entities
+/// (`storage.journal-cut`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum JournalCut {
+    /// Only the records whose items, inventories, chunk membership or riding changed since
+    /// they were last written; save rounds between the ticks write the rest.
+    #[default]
+    Incremental,
+    /// Every record, as before the incremental cut.
+    Full,
+}
+
+impl RuleValue for JournalCut {
+    const SHAPE: ValueShape = ValueShape::one_of(&["incremental", "full"]);
+    fn from_toml(value: &toml::Value) -> Result<Self, String> {
+        match value.as_str().map(str::trim) {
+            Some(s) if s.eq_ignore_ascii_case("incremental") => Ok(JournalCut::Incremental),
+            Some(s) if s.eq_ignore_ascii_case("full") => Ok(JournalCut::Full),
+            _ => Err(format!(
+                "expected \"incremental\" or \"full\", found {value}"
+            )),
+        }
+    }
+    fn to_toml(&self) -> toml::Value {
+        let name = match self {
+            JournalCut::Incremental => "incremental",
+            JournalCut::Full => "full",
         };
         toml::Value::String(name.to_owned())
     }

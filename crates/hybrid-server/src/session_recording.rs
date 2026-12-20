@@ -25,7 +25,9 @@
 //!   starts at once with a copy of the new packs, so every session replays on exactly the
 //!   packs it ran with;
 //! - `meta.json`: `format` ([`FORMAT`]; 1: recorded the overworld alone, without
-//!   `dimension` fields and entries), `minecraft` (the version the packets are of), `hybrid` (the
+//!   `dimension` fields and entries), `minecraft` (the version the packets are of), `protocol` and
+//!   `data_version` (its protocol and data version; absent in recordings made before they were
+//!   added, whose replay reads the data version from `level/level.dat`), `hybrid` (the
 //!   server's version), `seed`, `day_time`, `game_time`, `weather`, `difficulty`,
 //!   `datapacks` (the enabled packs in load order: `id`, and for a pack of the world's folder
 //!   `copy`, its name in `level/datapacks/`, and `sha256` of its content, or `error` when it
@@ -41,9 +43,10 @@
 //!   whether the server has `operators`; a checkpoint's `state.json` has its own);
 //! - `packets.jsonl`, one entry per line, `tick` counting from 0 at the snapshot:
 //!   - `{"tick":0,"join":"p0","pos":[x,y,z],"rot":[yaw,pitch],"game_mode":"survival",
-//!     "food":20,"inventory":[[slot,"minecraft:stone",64],...],"edition":"java",
-//!     "dimension":"minecraft:overworld"}` (Vanilla `Inventory` slots; item components are not
-//!     kept; `random_state`: the player random at join; `edition` is `bedrock` for a player of the Bedrock frontend or with a Floodgate
+//!     "food":20,"health":20.0,"container_counter":4,"inventory":[[slot,"minecraft:stone",64],...],
+//!     "edition":"java","dimension":"minecraft:overworld"}` (Vanilla `Inventory` slots; item components are not
+//!     kept; `health`: the player's health then, `container_counter`: the id of its last opened
+//!     menu (`containerCounter`), both missing in older recordings; `random_state`: the player random at join; `edition` is `bedrock` for a player of the Bedrock frontend or with a Floodgate
 //!     UUID; `op`: an operator, exempt from spawn protection; `dimension`: where it joined);
 //!   - `{"tick":4,"dimension":"minecraft:the_nether","player":"p0","cause":"portal",
 //!     "pos":[x,y,z],"rot":[yaw,pitch]}`: the player changed dimension or respawned
@@ -83,7 +86,8 @@
 //!   with the full chunks within the view distance of the recorded players in that dimension,
 //!   their block entities, entities and POI, and
 //!   `state.json` (`tick`, `day_time`, `game_time`, `weather`, `difficulty`, `players`: per
-//!   recorded player its anonymous `name` and the fields of its join entry, and what it cost:
+//!   recorded player its anonymous `name`, the fields of its join entry and its `dig`
+//!   ([`dig_json`]), and what it cost:
 //!   `chunks`, `bytes`, `capture_ms` on the world threads, `write_ms` in the background). The
 //!   world threads only take shared references to the chunks; background threads encode
 //!   and write them into `checkpoints/<tick>.tmp/`, the last one renames that when done. No
@@ -106,6 +110,7 @@ mod recorder;
 
 pub(crate) use recorder::Recorder;
 pub(crate) use recorder::players::Cause;
+use hybrid_data::names;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -118,7 +123,7 @@ pub const FORMAT: u32 = 2;
 /// (as in recordings of format 1), else `dimensions/<namespace>/<path>`.
 #[must_use]
 pub fn dimension_folder(dimension: &str) -> String {
-    if dimension == "minecraft:overworld" {
+    if dimension == names::dimension::OVERWORLD {
         return "world".to_owned();
     }
     let (namespace, path) = hybrid_data::registry::split_identifier(dimension);
@@ -495,7 +500,7 @@ pub fn bedrock_players(packets: &str) -> Vec<String> {
 }
 
 /// The state of a player as a join entry and a checkpoint keep it: `"pos"`, `"rot"`,
-/// `"game_mode"`, `"food"`, `"inventory"`, `"edition"` (`java` or `bedrock`) and
+/// `"game_mode"`, `"food"`, `"health"`, `"container_counter"`, `"inventory"`, `"edition"` (`java` or `bedrock`) and
 /// `"dimension"`.
 fn player_fields(
     pos: hybrid_base::Vec3,
@@ -519,7 +524,7 @@ fn player_fields(
     }
     format!(
         "\"random_state\":{},\"pos\":[{},{},{}],\"rot\":[{},{}],\"game_mode\":\"{}\",\"food\":{},\
-         \"inventory\":[{inventory}],\"edition\":\"{}\",\"dimension\":\"{dimension}\"",
+         \"health\":{},\"container_counter\":{},\"inventory\":[{inventory}],\"edition\":\"{}\",\"dimension\":\"{dimension}\"",
         player.survival.random.state(),
         json_f64(pos.x),
         json_f64(pos.y),
@@ -528,7 +533,31 @@ fn player_fields(
         json_f64(f64::from(rot.x_rot)),
         player.game_mode.name(),
         player.survival.food.food_level,
+        json_f64(f64::from(player.survival.health)),
+        player.inventory.container_counter,
         if bedrock { "bedrock" } else { "java" },
+    )
+}
+
+/// A checkpointed player's `"dig"`: the target of its last start (`"pos"`, `"face"`), the ticks
+/// since that start (`"elapsed"`), whether it still digs (`"active"`), the crack stage last sent
+/// (`"crack"`) and a delayed destroy (`"delayed"`: `"pos"`, `"elapsed"`), or `null`.
+fn dig_json(dig: Option<hybrid_game::player::DigState>) -> String {
+    let Some(d) = dig else {
+        return "null".to_owned();
+    };
+    let pos = |p: hybrid_base::BlockPos| format!("[{},{},{}]", p.x, p.y, p.z);
+    let delayed = d.delayed.map_or_else(
+        || "null".to_owned(),
+        |(p, elapsed)| format!("{{\"pos\":{},\"elapsed\":{elapsed}}}", pos(p)),
+    );
+    format!(
+        "{{\"pos\":{},\"face\":{},\"elapsed\":{},\"active\":{},\"crack\":{},\"delayed\":{delayed}}}",
+        pos(d.pos),
+        d.face,
+        d.elapsed,
+        d.active,
+        d.crack
     )
 }
 

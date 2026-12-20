@@ -4,7 +4,7 @@ name: Nightly
 # repeated smoke runs of the web shell,
 # fuzzing, random parity scenarios against Vanilla, the Minecraft version check and cargo-deny
 # (new RustSec advisories also between pushes). Runs on dev
-# once a night and on demand.
+# once a night and on demand; started on a release branch, it checks that branch's head.
 on:
   schedule:
     - cron: "0 2 * * *"
@@ -37,8 +37,14 @@ jobs:
       - id: dev
         env:
           GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
         run: |
-          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/dev" --jq .sha)
+          if [[ $GITHUB_EVENT_NAME == workflow_dispatch && $REF == refs/heads/release/* ]]; then
+            sha=$SHA
+          else
+            sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/dev" --jq .sha)
+          fi
           [[ $sha =~ ^[0-9a-f]{40}$ ]]
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
@@ -83,9 +89,32 @@ jobs:
         with:
           ref: ${{ needs.revision.outputs.sha }}
       - run: rustup toolchain install --profile minimal
-      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-deny
+      # Advisories also reach the project inbox; the full check below still fails on them.
+      - name: Report RustSec advisories
+        env:
+          SIGNAL_KEY: ${{ secrets.PLAINBOARD_SIGNAL_KEY }}
+          SIGNAL_URL: ${{ vars.PLAINBOARD_SIGNAL_URL }}
+        run: |
+          cargo deny --log-level warn --all-features check advisories 2> advisories.txt && exit 0
+          ids=$(grep -oE 'RUSTSEC-[0-9]{4}-[0-9]{4}' advisories.txt | sort -u | tr '\n' ' ' || true)
+          {
+            echo "cargo-deny found advisories in the lockfile (nightly run): ${ids:-see the log}"
+            echo
+            echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo
+            echo '```'
+            head -c 60000 advisories.txt
+            echo '```'
+          } > summary.md
+          cat advisories.txt
+          [[ -n $SIGNAL_KEY && -n $SIGNAL_URL ]] || exit 0
+          curl -sS --max-time 10 --retry 2 --retry-delay 5 -H "Authorization: Bearer $SIGNAL_KEY" \
+            -F "title=cargo deny: RustSec advisories in hybrid" -F severity=warn \
+            -F category=rustsec -F source=hybrid -F dedupe_key=rustsec-hybrid \
+            -F "text=<summary.md" "$SIGNAL_URL" > /dev/null || true
       - run: cargo deny --log-level warn --all-features check
 
   bulk-tests:
@@ -112,7 +141,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
-      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-nextest
       # Bulk goldens and the Mojang jars are regenerated from the pinned jar when missing,
@@ -198,7 +227,7 @@ jobs:
           echo "WASI_SDK_PATH=$HOME/.cache/wasi-sdk/$WASI_SDK" >> "$GITHUB_ENV"
       # The night's web bundle of dev (as in a release, `cargo xtask web-bundle`), kept for a week
       # as the artifact web-bundle-dev for testing a page against it; the smoke runs reuse its build.
-      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-about
       - run: cargo xtask web-bundle "$RUNNER_TEMP/web-bundle"
@@ -261,7 +290,7 @@ jobs:
           path: ~/.cache/hybrid/vanilla-data
           key: vanilla-data-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', 'crates/hybrid-datagen/src/**') }}
           restore-keys: vanilla-data-
-      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-fuzz
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

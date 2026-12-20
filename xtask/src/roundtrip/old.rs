@@ -114,7 +114,12 @@ fn release_runs(ctx: &Ctx, cache: &Path, r: &Release) -> Result<()> {
         serve(ctx, Kind::Vanilla, run, Phase::Load)?;
     }
     copy_worlds(ctx, r.made, r.hybrid)?;
-    serve(ctx, Kind::Hybrid("vanilla", None), r.hybrid, Phase::Load)?;
+    serve(
+        ctx,
+        Kind::Hybrid("vanilla", None),
+        r.hybrid,
+        Phase::Load,
+    )?;
     if let Some(spigot) = r.spigot {
         copy_worlds(ctx, r.made, spigot)?;
         spigot_layout(&ctx.out.join(spigot))?;
@@ -268,14 +273,9 @@ fn make_world(ctx: &Ctx, jar: &Path, name: &str, commands: &str) -> Result<()> {
         "roundtrip: {name}: Minecraft {} makes the old world",
         jar.display()
     );
-    let mut cmd = Command::new(java_tool("java"));
-    clean_env(&mut cmd);
-    cmd.args(["-Xmx2G", "-jar"]).arg(jar).arg("nogui");
-    let mut server = Server::spawn(cmd, &dir, None)?;
+    let (mut server, rcon) = start_with_rcon(jar, &dir, rcon_port, &password)?;
     let result = (|| -> Result<()> {
-        // Old releases start RCON only after "Done".
-        server.wait_for("RCON running on", super::RUN_LIMIT)?;
-        let mut rcon = Rcon::connect(rcon_port, &password)?;
+        let mut rcon = rcon?;
         let mut rlog = String::new();
         for line in commands.lines().map(str::trim) {
             if line.is_empty() || line.starts_with('#') {
@@ -301,6 +301,59 @@ fn make_world(ctx: &Ctx, jar: &Path, name: &str, commands: &str) -> Result<()> {
         let _ = server.child.wait();
     }
     result.map_err(|e| format!("{name}: {e}; see {}", dir.join("run.log").display()))
+}
+
+/// Starts the old server in `dir` and connects to its RCON. Before 1.13 the RCON thread is
+/// started before its running flag is set (`RConThread.startThread`): on a busy machine it can
+/// say "RCON running on" and close its socket at once, so a refused connection ends that start
+/// and the world is made again from the beginning (no command has run yet), at most three times.
+fn start_with_rcon(
+    jar: &Path,
+    dir: &Path,
+    rcon_port: u16,
+    password: &str,
+) -> Result<(Server, Result<Rcon>)> {
+    for attempt in 1.. {
+        let mut cmd = Command::new(java_tool("java"));
+        clean_env(&mut cmd);
+        cmd.args(["-Xmx2G", "-jar"]).arg(jar).arg("nogui");
+        let mut server = Server::spawn(cmd, dir, None)?;
+        // Old releases start RCON only after "Done".
+        let rcon = server
+            .wait_for("RCON running on", super::RUN_LIMIT)
+            .and_then(|()| connect_rcon(&mut server, rcon_port, password));
+        match rcon {
+            Err(e) if attempt < 3 && e.contains("Connection refused") => {
+                println!("roundtrip: its RCON listener ended at the start ({e}), starting again");
+                let _ = server.child.kill();
+                let _ = server.child.wait();
+                for sub in ["world", "logs"] {
+                    let path = dir.join(sub);
+                    if path.exists() {
+                        std::fs::remove_dir_all(&path)
+                            .map_err(|e| format!("{}: {e}", path.display()))?;
+                    }
+                }
+            }
+            rcon => return Ok((server, rcon)),
+        }
+    }
+    unreachable!("the attempts end with a return")
+}
+
+// Some releases log "RCON running on" before the socket listens: retry briefly.
+fn connect_rcon(server: &mut Server, rcon_port: u16, password: &str) -> Result<Rcon> {
+    let listening = Instant::now();
+    loop {
+        match Rcon::connect(rcon_port, password) {
+            Ok(r) => return Ok(r),
+            Err(e) if listening.elapsed() > Duration::from_secs(30) => return Err(e),
+            Err(_) => {
+                server.pump();
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
 }
 
 pub(super) fn layout_run(dir: &Path) -> bool {

@@ -4,6 +4,7 @@
 //! They work on the world the command runs on: an execution moves to its source's world first
 //! (`execute in`). `clone` between two worlds continues on the other world's thread.
 
+use hybrid_data::names;
 use std::collections::VecDeque;
 
 use crate::syntax::{CloneFilter, CloneMode, FillMode, SetBlockMode};
@@ -201,7 +202,7 @@ fn fill_blocks(
     let flags = place_flags(strict);
     // `HOLLOW_CORE`.
     let air = BlockStateArg {
-        block: "minecraft:air".to_owned(),
+        block: names::block::AIR.to_owned(),
         state: BlockState::AIR.0,
         properties: Vec::new(),
         nbt: None,
@@ -625,7 +626,7 @@ pub fn fill_biome(
             "argument.resource.not_found",
             vec![
                 ErrArg::Str(name.clone()),
-                ErrArg::Str("minecraft:worldgen/biome".into()),
+                ErrArg::Str(names::registry::WORLDGEN_BIOME.into()),
             ],
         )
     })?;
@@ -640,7 +641,7 @@ pub fn fill_biome(
                 env.global
                     .systems
                     .game
-                    .in_tag("minecraft:worldgen/biome", tag, &b.name)
+                    .in_tag(names::registry::WORLDGEN_BIOME, tag, &b.name)
             }
         })
         .collect();

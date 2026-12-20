@@ -309,7 +309,7 @@ mod tests {
             [
                 "This server is running Hybrid 0.1.0 (Minecraft 26.3, abc1234)",
                 "Thanks to everyone in the community who helped build Hybrid!",
-                "Website: https://github.com/seawye/hybrid",
+                "Website: https://hybrid.local",
                 "License: Apache-2.0",
             ]
         );

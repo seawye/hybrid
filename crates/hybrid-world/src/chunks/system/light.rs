@@ -18,6 +18,14 @@ fn area_index(center: ChunkPos, at: ChunkPos) -> usize {
     jcast::index((at.z - center.z + 1) * 3 + (at.x - center.x + 1))
 }
 
+/// The fewest changed chunks a light update takes while most of the updates before it were
+/// thrown away. Changed chunks lie close together where chunks are generated, so a large update
+/// is one group whose light is thrown away when any chunk it writes gets busy or lit meanwhile,
+/// which grows likelier the longer it runs: without the smaller updates, a fast generation
+/// threw nearly every update away again for seconds while the queue grew, and the chunks around
+/// the queued ones could not unload.
+const MIN_RELIGHTS: usize = 32;
+
 /// The 3 × 3 area around `center`, x fastest.
 fn around(center: ChunkPos) -> impl Iterator<Item = ChunkPos> {
     (0..9).map(move |i: i32| ChunkPos::new(center.x + i % 3 - 1, center.z + i / 3 - 1))
@@ -96,13 +104,14 @@ impl ChunkSystem {
     }
 
     /// Starts the light update for the blocks changed since the last one, as one job: at most
-    /// `max_relights` chunks, the rest follows when it is applied. A chunk waits while a job
-    /// writes one of the chunks its light can reach.
+    /// `max_relights` chunks (fewer while updates are thrown away, see [`MIN_RELIGHTS`]), the
+    /// rest follows when it is applied. A chunk waits while a job writes one of the chunks its
+    /// light can reach.
     pub(in crate::chunks) fn start_relights(&mut self, port: &mut impl LivePort) {
         if !self.relighting.is_empty() || port.relight_queue().is_empty() {
             return;
         }
-        let max = self.settings.max_relights.max(1);
+        let max = self.settings.max_relights.min(self.relight_cap).max(1);
         let mut changes = Vec::new();
         let mut read: Vec<Arc<ProtoChunk>> = Vec::new();
         let mut in_read = FxHashSet::default();
@@ -228,16 +237,26 @@ impl ChunkSystem {
         let discarded = |groups: &mut RelightGroups, center: ChunkPos| {
             stray || groups.of(center).is_some_and(|group| conflict[group])
         };
-        self.relights.computed += changes.len() as u64;
+        let computed = changes.len();
+        self.relights.computed += computed as u64;
+        let mut thrown = 0;
         for (center, blocks) in changes {
             if discarded(&mut groups, center) {
-                self.relights.discarded += 1;
+                thrown += 1;
                 port.relight_queue()
                     .entry(center)
                     .or_default()
                     .extend(blocks);
             }
         }
+        self.relights.discarded += thrown as u64;
+        self.relight_cap = if thrown * 2 > computed {
+            (computed / 2).max(MIN_RELIGHTS)
+        } else if thrown == 0 {
+            self.relight_cap.saturating_mul(2)
+        } else {
+            self.relight_cap
+        };
         light.retain(|(pos, _)| !discarded(&mut groups, *pos));
         // The sections next to changed borders in the chunks around (`aroundAndAtBlockPos`).
         let mut around: FxHashMap<ChunkPos, LightChange> = FxHashMap::default();

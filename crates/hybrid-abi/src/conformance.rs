@@ -188,7 +188,7 @@ impl Gen<'_> {
             }
         }
         let mut out = format!(
-            "static void conf_fill_{name}(ConfCall *c, Hybrid{name} *r) {{\n    memset(r, 0, sizeof *r);\n"
+            "static void conf_fill_{name}(ConfCall *c, Soul{name} *r) {{\n    memset(r, 0, sizeof *r);\n"
         );
         for line in body {
             let _ = writeln!(out, "    {line}");
@@ -223,7 +223,7 @@ impl Gen<'_> {
         match result.as_deref() {
             None => {}
             Some(Ty::Named(r, None)) if r == "Status" => {
-                out.push_str("    return HYBRID_STATUS_OK;\n");
+                out.push_str("    return SOUL_STATUS_OK;\n");
             }
             Some(Ty::Named(r, None)) if r == "Bool" => out.push_str("    return 0;\n"),
             Some(r) => return Err(format!("{name}: no stub result for {r:?}")),
@@ -289,11 +289,11 @@ impl Gen<'_> {
             match parse(r) {
                 Ty::Named(n, None) if n == "Str" => {
                     flags.str_out = true;
-                    body.push("HybridStrBuf *out = conf_strbuf(c);".into());
+                    body.push("SoulStrBuf *out = conf_strbuf(c);".into());
                 }
                 Ty::Named(n, None) if n == "Bytes" => {
                     flags.bytes_out = true;
-                    body.push("const HybridByteSink *out = conf_bytesink(c);".into());
+                    body.push("const SoulByteSink *out = conf_bytesink(c);".into());
                 }
                 Ty::Named(n, Some(elem)) if n == "Each" => {
                     flags.list_out = true;
@@ -332,7 +332,7 @@ impl Gen<'_> {
             args.push("out".into());
         }
         let mut out = format!(
-            "static HybridStatus conf_call_{}_{}(ConfCall *c, const void *table) {{\n    const Hybrid{} *t = (const Hybrid{} *)table;\n",
+            "static SoulStatus conf_call_{}_{}(ConfCall *c, const void *table) {{\n    const Soul{} *t = (const Soul{} *)table;\n",
             i.table, f.name, i.table, i.table
         );
         for line in body {
@@ -405,7 +405,7 @@ pub fn render(units: &[(&str, &Abi)]) -> Result<String, String> {
         let tier = crate::tiers::interface(i.name);
         let _ = writeln!(
             interfaces,
-            "    {{\"{}\", HYBRID_{t}_MAJOR, HYBRID_{t}_MINOR, sizeof(Hybrid{}), CONF_TIER_{}}},",
+            "    {{\"{}\", SOUL_{t}_MAJOR, SOUL_{t}_MINOR, sizeof(Soul{}), CONF_TIER_{}}},",
             i.name,
             i.table,
             tier.name().to_uppercase(),
@@ -439,7 +439,7 @@ pub fn render(units: &[(&str, &Abi)]) -> Result<String, String> {
             };
             let _ = writeln!(
                 table,
-                "    {{{index}, \"{}\", offsetof(Hybrid{}, {}), CONF_TIER_{}, {}, {bits}, conf_call_{}_{}}},",
+                "    {{{index}, \"{}\", offsetof(Soul{}, {}), CONF_TIER_{}, {}, {bits}, conf_call_{}_{}}},",
                 f.name,
                 i.table,
                 f.name,
@@ -481,7 +481,7 @@ pub fn render(units: &[(&str, &Abi)]) -> Result<String, String> {
     for name in fills.keys() {
         let _ = writeln!(
             out,
-            "static void conf_fill_{name}(ConfCall *c, Hybrid{name} *r);"
+            "static void conf_fill_{name}(ConfCall *c, Soul{name} *r);"
         );
     }
     for text in fills.values() {

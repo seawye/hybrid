@@ -55,7 +55,7 @@ static V2225: Version = Version {
 };
 static V2259: Version = Version {
     protocol: P26_70,
-    releases: "1.26.70",
+    releases: "1.26.70-1.26.71",
     palette: &data::V26_70,
 };
 

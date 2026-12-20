@@ -8,6 +8,7 @@
 use hybrid_abi::Value;
 use hybrid_abi::entities::prop;
 use hybrid_abi::status;
+use hybrid_data::names;
 use hybrid_game::entities::Entities;
 use hybrid_game::mob::{Family, Kind, MobData, StuckArrows};
 use hybrid_world::entity::{EntityFlags, EntityId};
@@ -120,13 +121,15 @@ fn air_drag(w: &impl ReadWorld, ents: &Entities, id: EntityId, entity: u128) -> 
     }
     if ents.player(id).is_some() {
         let (_, modifier) =
-            super::entity_props::attribute(w, entity, "minecraft:air_drag_modifier")?;
+            super::entity_props::attribute(w, entity, names::attribute::AIR_DRAG_MODIFIER)?;
         #[allow(
             clippy::cast_possible_truncation,
             reason = "Vanilla reads the attribute as a float"
         )]
         let modifier = modifier as f32;
-        return Ok(hybrid_game::plugin_state::living_air_drag(None, modifier));
+        return Ok(hybrid_game::plugin_state::living_air_drag(
+            None, modifier,
+        ));
     }
     let kind = ents.store.get(id).ok_or(status::NOT_FOUND)?.kind();
     Ok(hybrid_game::plugin_state::default_air_drag(kind))
@@ -196,7 +199,11 @@ fn write(ents: &mut Entities, entity: u128, p: u32, v: &Value) -> Result<()> {
 /// synced to the entity's viewers.
 fn set_stuck(ents: &mut Entities, id: EntityId, p: u32, v: &Value) -> Result<()> {
     let value = whole(v)?;
-    let count = || u16::try_from(value).map_err(|_| status::INVALID_ARGUMENT);
+    let count = || {
+        Some(value)
+            .filter(|c| *c >= 0)
+            .ok_or(status::INVALID_ARGUMENT)
+    };
     let time = || {
         i16::try_from(value)
             .ok()

@@ -311,6 +311,7 @@ impl<F: FnMut(&Cell) -> bool> Run<'_, '_, F> {
                     pos,
                     state,
                     in_block,
+                    clips_block: in_block && clips_block(pos, from, to),
                     in_fluid,
                     step: iteration,
                     precise: moved_far || target.intersects(&Aabb::of_block(pos)),
@@ -321,6 +322,17 @@ impl<F: FnMut(&Cell) -> bool> Run<'_, '_, F> {
         });
         last + 1
     }
+}
+
+/// `Shapes.block().clip(from, to, pos) != null` for the position, not the bounding box.
+pub(crate) fn clips_block(pos: BlockPos, from: Vec3, to: Vec3) -> bool {
+    let diff = to - from;
+    if diff.length_sqr() < 1.0e-7 {
+        return false;
+    }
+    let b = Aabb::of_block(pos);
+    let test = from + diff * 0.001;
+    b.contains(test.x, test.y, test.z) || crate::clipping::aabb_clip(&b, from, to).is_some()
 }
 
 /// `Direction.axisStepOrder`: Y, then Z before X when the movement is longer on Z.

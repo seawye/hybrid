@@ -6,7 +6,7 @@ use hybrid_data::block::BlockState;
 use hybrid_world::entity::{EntityId, EntityStore};
 
 /// A leash knot (`LeashFenceKnotEntity`).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, hybrid_macros::CutTracked)]
 pub struct KnotData {
     /// The fence block (`BlockAttachedEntity.pos`).
     pub pos: BlockPos,
@@ -18,7 +18,7 @@ pub struct KnotData {
 }
 
 /// The kind data of a `falling_block` (`FallingBlockEntity`).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, hybrid_macros::CutTracked)]
 #[allow(
     clippy::struct_excessive_bools,
     reason = "independent flags of `FallingBlockEntity` as Vanilla keeps them"
@@ -50,11 +50,11 @@ pub struct FallingBlockData {
     /// roll.
     pub seed: i64,
     /// `blockData` (`TileEntityData`): merged into the block entity of the landed block.
-    pub block_data: Option<Box<hybrid_nbt::Compound>>,
+    pub block_data: crate::state::cut::Tracked<Option<Box<hybrid_nbt::Compound>>>,
 }
 
 /// The kind data of a `tnt` entity (`PrimedTnt`).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, hybrid_macros::CutTracked)]
 pub struct PrimedTntData {
     /// Ticks until it explodes (`DATA_FUSE_ID`).
     pub fuse: i32,
@@ -135,6 +135,10 @@ pub struct Entities {
     /// The UUIDs of the entities (not players) destroyed since [`Entities::take_destroyed`]
     /// (`EntityCallbacks.onDestroyed`): their scores and team go (`Scoreboard.entityRemoved`).
     pub(crate) destroyed: Vec<u128>,
+    /// The network ids of the entities that left the world for good since
+    /// [`Entities::drain_gone_network_ids`] (destroyed, unloaded, moved to another world as a
+    /// new entity, players that left the server): what plugins showed of them goes.
+    pub(crate) gone_network_ids: Vec<i32>,
     /// Player entities by UUID (owners and leash holders are found by it).
     pub players_by_uuid: FxHashMap<u128, EntityId>,
     /// Players that left for another world ([`Entities::despawn_player`]) by their id here,
@@ -161,15 +165,21 @@ pub struct Entities {
     pub(crate) hooks: EntityHooks,
     /// The players of the other worlds (projectile owners that went through a portal).
     pub elsewhere: crate::state::presence::Elsewhere,
+    /// What the tick owes projectile owners in other worlds, sent there after it.
+    pub remote_awards: Vec<crate::state::advancements::view::RemoteAward>,
     /// Vehicles and their passengers (`Entity.vehicle`, `Entity.passengers`).
     pub(crate) riding: Riding,
     /// The leashed entities and what holds them (`leashHolder`): a player, mob or leash knot.
-    pub(crate) leashes: FxHashMap<EntityId, EntityId>,
+    pub(crate) leashes:
+        crate::state::cut::TrackedMap<EntityId, EntityId, hybrid_base::hash::FxBuildHasher>,
     /// The goals plugins added to mobs, out of line: mobs without any keep Vanilla's goals
     /// (see [`crate::mob::goals::plugin`]).
     pub plugin_goals: crate::state::mob::goals::plugin::PluginGoals,
     /// The seam where entities enter and leave the level ([`membership`]).
     pub(crate) membership: membership::Membership,
+    /// What the next journal cut must write besides the tracked fields
+    /// ([`crate::state::cut`]).
+    pub(crate) cut: crate::state::cut::CutMarks,
 }
 
 /// The plugin hooks [`Entities`] keeps ([`Entities::hooks_for`]).
@@ -228,11 +238,23 @@ pub fn is_position_entity_ticking(
     store: &EntityStore,
     pos: Vec3,
 ) -> bool {
-    let (x, z) = (
+    is_chunk_entity_ticking(
+        chunks,
+        store,
         hybrid_base::math::floor(pos.x) >> 4,
         hybrid_base::math::floor(pos.z) >> 4,
-    );
-    store.is_chunk_ticking(x, z) && chunks.in_entity_ticking_range(hybrid_base::ChunkPos::new(x, z))
+    )
+}
+
+/// [`is_position_entity_ticking`] for the chunk `x`, `z`.
+pub fn is_chunk_entity_ticking(
+    chunks: &hybrid_world::chunks::Chunks,
+    store: &EntityStore,
+    x: i32,
+    z: i32,
+) -> bool {
+    store.is_chunk_ticking(x, z)
+        && chunks.in_entity_ticking_range(hybrid_base::ChunkPos::new(x, z))
 }
 
 /// The iteration order of a Java `HashSet<String>` filled in the order of `items`: by the
@@ -247,7 +269,9 @@ pub fn java_hash_set_order(items: &[String]) -> Vec<&String> {
 /// Sorts `items` (in insertion order) into the iteration order of a Java `HashMap` or
 /// `HashSet` keyed by the string `key` gives ([`java_hash_set_order`]).
 pub fn java_hash_order_by<T>(items: &mut [T], key: impl Fn(&T) -> &str) {
-    java_hash_order_by_code(items, |item| hybrid_base::math::java_string_hash(key(item)));
+    java_hash_order_by_code(items, |item| {
+        hybrid_base::math::java_string_hash(key(item))
+    });
 }
 
 /// [`java_hash_order_by`] with the keys' `hashCode`.

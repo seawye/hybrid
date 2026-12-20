@@ -12,6 +12,7 @@ use hybrid_base::hash::FxHashMap;
 use hybrid_base::random::{DecorationRandom, LegacyRandom, RandomSource};
 use hybrid_block::StateExt;
 use hybrid_data::block::{BlockId, BlockState, ids};
+use hybrid_data::names;
 use hybrid_data::registry::{HolderSetRef, is_identifier, qualify};
 use hybrid_datapack::LoadedPacks;
 use hybrid_world::chunks::Chunks;
@@ -45,64 +46,73 @@ struct Grower {
 /// The growers of Vanilla's saplings (`TreeGrower.OAK` …).
 fn grower(block: BlockId) -> Option<&'static Grower> {
     static OAK: Grower = Grower {
-        trees: &[("minecraft:oak", 9), ("minecraft:fancy_oak", 1)],
+        trees: &[
+            (names::worldgen::feature::OAK, 9),
+            (names::worldgen::feature::FANCY_OAK, 1),
+        ],
         mega_trees: &[],
         flower_trees: &[
-            ("minecraft:oak_bees_005", 9),
-            ("minecraft:fancy_oak_bees_005", 1),
+            (names::worldgen::feature::OAK_BEES_005, 9),
+            (names::worldgen::feature::FANCY_OAK_BEES_005, 1),
         ],
     };
     static SPRUCE: Grower = Grower {
-        trees: &[("minecraft:spruce", 1)],
-        mega_trees: &[("minecraft:mega_spruce", 1), ("minecraft:mega_pine", 1)],
+        trees: &[(names::worldgen::feature::SPRUCE, 1)],
+        mega_trees: &[
+            (names::worldgen::feature::MEGA_SPRUCE, 1),
+            (names::worldgen::feature::MEGA_PINE, 1),
+        ],
         flower_trees: &[],
     };
     static BIRCH: Grower = Grower {
-        trees: &[("minecraft:birch", 1)],
+        trees: &[(names::worldgen::feature::BIRCH, 1)],
         mega_trees: &[],
-        flower_trees: &[("minecraft:birch_bees_005", 1)],
+        flower_trees: &[(names::worldgen::feature::BIRCH_BEES_005, 1)],
     };
     static JUNGLE: Grower = Grower {
-        trees: &[("minecraft:jungle_tree_no_vine", 1)],
-        mega_trees: &[("minecraft:mega_jungle_tree", 1)],
+        trees: &[(names::worldgen::feature::JUNGLE_TREE_NO_VINE, 1)],
+        mega_trees: &[(names::worldgen::feature::MEGA_JUNGLE_TREE, 1)],
         flower_trees: &[],
     };
     static ACACIA: Grower = Grower {
-        trees: &[("minecraft:acacia", 1)],
+        trees: &[(names::worldgen::feature::ACACIA, 1)],
         mega_trees: &[],
         flower_trees: &[],
     };
     static CHERRY: Grower = Grower {
-        trees: &[("minecraft:cherry", 1)],
+        trees: &[(names::worldgen::feature::CHERRY, 1)],
         mega_trees: &[],
-        flower_trees: &[("minecraft:cherry_bees_005", 1)],
+        flower_trees: &[(names::worldgen::feature::CHERRY_BEES_005, 1)],
     };
     static DARK_OAK: Grower = Grower {
         trees: &[],
-        mega_trees: &[("minecraft:dark_oak", 1)],
+        mega_trees: &[(names::worldgen::feature::DARK_OAK, 1)],
         flower_trees: &[],
     };
     static PALE_OAK: Grower = Grower {
         trees: &[],
-        mega_trees: &[("minecraft:pale_oak_bonemeal", 1)],
+        mega_trees: &[(names::worldgen::feature::PALE_OAK_BONEMEAL, 1)],
         flower_trees: &[],
     };
     static MANGROVE: Grower = Grower {
-        trees: &[("minecraft:mangrove", 15), ("minecraft:tall_mangrove", 85)],
+        trees: &[
+            (names::worldgen::feature::MANGROVE, 15),
+            (names::worldgen::feature::TALL_MANGROVE, 85),
+        ],
         mega_trees: &[],
         flower_trees: &[],
     };
     static POPLAR: Grower = Grower {
         trees: &[
-            ("minecraft:red_poplar", 1),
-            ("minecraft:orange_poplar", 1),
-            ("minecraft:yellow_poplar", 1),
+            (names::worldgen::feature::RED_POPLAR, 1),
+            (names::worldgen::feature::ORANGE_POPLAR, 1),
+            (names::worldgen::feature::YELLOW_POPLAR, 1),
         ],
         mega_trees: &[],
         flower_trees: &[],
     };
     static AZALEA: Grower = Grower {
-        trees: &[("minecraft:azalea_tree", 1)],
+        trees: &[(names::worldgen::feature::AZALEA_TREE, 1)],
         mega_trees: &[],
         flower_trees: &[],
     };
@@ -126,22 +136,22 @@ pub use crate::state::block::tree::TreeFeatures;
 
 /// The feature types of the configured features plugins place (`World.generateTree`).
 const PLUGIN_FEATURE_TYPES: [&str; 5] = [
-    "minecraft:tree",
-    "minecraft:huge_fungus",
-    "minecraft:huge_red_mushroom",
-    "minecraft:huge_brown_mushroom",
-    "minecraft:chorus_plant",
+    names::worldgen::feature_type::TREE,
+    names::worldgen::feature_type::HUGE_FUNGUS,
+    names::worldgen::feature_type::HUGE_RED_MUSHROOM,
+    names::worldgen::feature_type::HUGE_BROWN_MUSHROOM,
+    names::worldgen::feature_type::CHORUS_PLANT,
 ];
 
 /// The configured features bone meal places besides trees.
 pub const BONEMEAL_FEATURES: [&str; 7] = [
-    "minecraft:crimson_fungus_planted",
-    "minecraft:warped_fungus_planted",
-    "minecraft:huge_brown_mushroom",
-    "minecraft:huge_red_mushroom",
-    "minecraft:moss_patch_bonemeal",
-    "minecraft:pale_moss_patch_bonemeal",
-    "minecraft:nylium_bonemeal",
+    names::worldgen::feature::CRIMSON_FUNGUS_PLANTED,
+    names::worldgen::feature::WARPED_FUNGUS_PLANTED,
+    names::worldgen::feature::HUGE_BROWN_MUSHROOM,
+    names::worldgen::feature::HUGE_RED_MUSHROOM,
+    names::worldgen::feature::MOSS_PATCH_BONEMEAL,
+    names::worldgen::feature::PALE_MOSS_PATCH_BONEMEAL,
+    names::worldgen::feature::NYLIUM_BONEMEAL,
 ];
 
 impl TreeFeatures {
@@ -272,7 +282,7 @@ impl TreeFeatures {
             }
         }
         for entry in packs
-            .registry("minecraft:worldgen/feature")
+            .registry(names::registry::WORLDGEN_FEATURE)
             .map_or(&[][..], |r| r.entries())
         {
             let tree_like =
@@ -294,7 +304,7 @@ impl TreeFeatures {
         }
         let grass_bonemeal = parser
             .placed(&serde_json::Value::String(
-                "minecraft:grass_bonemeal".to_owned(),
+                names::worldgen::placed_feature::GRASS_BONEMEAL.to_owned(),
             ))
             .ok();
         let biome_flowers = biome_flower_features(packs, biomes, &mut parser);
@@ -323,11 +333,11 @@ fn biome_flower_features(
     parser: &mut FeatureParser<'_>,
 ) -> Vec<Vec<FeatureId>> {
     let tag: Vec<String> = packs
-        .tags("minecraft:worldgen/feature")
-        .and_then(|t| t.get("minecraft:can_spawn_from_bone_meal"))
+        .tags(names::registry::WORLDGEN_FEATURE)
+        .and_then(|t| t.get(hybrid_data::tags::feature::CAN_SPAWN_FROM_BONE_MEAL.name()))
         .cloned()
         .unwrap_or_default();
-    let placed_registry = packs.registry("minecraft:worldgen/placed_feature");
+    let placed_registry = packs.registry(names::registry::WORLDGEN_PLACED_FEATURE);
     let mut out = Vec::with_capacity(biomes.all().len());
     for biome in biomes.all() {
         let mut list = Vec::new();
@@ -339,7 +349,7 @@ fn biome_flower_features(
                     .collect(),
                 serde_json::Value::String(s) => match HolderSetRef::parse(s) {
                     HolderSetRef::Tag(t) => packs
-                        .tags("minecraft:worldgen/placed_feature")
+                        .tags(names::registry::WORLDGEN_PLACED_FEATURE)
                         .and_then(|tags| tags.get(&*t))
                         .cloned()
                         .unwrap_or_default(),

@@ -64,7 +64,7 @@ pub fn check(root: &Path) -> Result<()> {
     ))
 }
 
-fn scanned(file: &str) -> bool {
+pub(crate) fn scanned(file: &str) -> bool {
     file.starts_with("crates/")
         && !EXEMPT.iter().any(|e| file.starts_with(e))
         && !file.contains("/tests/")

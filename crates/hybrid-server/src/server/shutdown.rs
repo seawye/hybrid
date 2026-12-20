@@ -129,6 +129,16 @@ impl Server {
                  the world keeps their last saved version"
             );
         }
+        let writer = self.global.world.level.writer();
+        if let Some(j) = writer.journal()
+            && (j.in_transit()
+                || self.crashed.is_some()
+                || !unsaved.is_empty()
+                || lost != 0
+                || !writer.publish_now())
+        {
+            unsaved.push("joint player and world save".to_owned());
+        }
         // After the last player save: a store a plugin provides answers until here.
         self.player_store.close();
         self.io.shutdown();

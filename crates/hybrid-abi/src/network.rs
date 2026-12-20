@@ -79,6 +79,11 @@ decl! {
             /// The packet passes no packet listener.
             SKIP_LISTENERS = 1,
         }
+        /// Since 1.4. Flags of `decode` and `encode`.
+        pub mod packet_value: u32 {
+            /// The value is SNBT text instead of binary NBT.
+            SNBT = 1,
+        }
         /// Where [`PacketOut::insert`] and [`PacketOut::transaction`] put a packet.
         pub mod packet_place: u32 {
             /// Right before the packet the listener sees.
@@ -208,7 +213,7 @@ decl! {
 
 interface! {
     /// Packets, plugin channels and transactions.
-    pub interface Network = "hybrid.network" (1, 3), export hybrid_network {
+    pub interface Network = "hybrid.network" (1, 4), export hybrid_network {
         /// Adds a packet listener; writes its handle. At any time and from any thread. Packet
         /// types without a listener cost the server nothing.
         fn subscribe(plugin: PluginId, spec: In<PacketSpec>) -> u64 [host];
@@ -282,6 +287,21 @@ interface! {
         /// [`status::INVALID_ARGUMENT`] for a bad name or properties; [`status::NOT_FOUND`]
         /// for a closed connection.
         fn set_login_profile(plugin: PluginId, connection: u64, uuid: Uuid, name: Str, properties: Str) [global];
+        /// Since 1.4. A packet body (`id` + fields, the server's protocol version) of a state
+        /// ([`packet_state`]) and direction ([`packet_direction`]) as its value: a compound
+        /// with one entry per field, named as in the server's protocol definition (see
+        /// `docs/plugins-packets.md`). The names stay the same across Minecraft versions;
+        /// registry ids are entry names, block states `name[property=value]`, items and texts
+        /// as Vanilla saves them. Binary NBT (a compound with an empty name, as Vanilla saves
+        /// stacks) or SNBT with [`packet_value::SNBT`]. Runs on the calling thread without
+        /// world access, also in packet listeners. [`status::UNSUPPORTED`] for a packet
+        /// without a value form, [`status::INVALID_ARGUMENT`] for a body that does not decode.
+        fn decode(plugin: PluginId, state: u32, direction: u32, body: Bytes, flags: u32) -> Bytes [host];
+        /// Since 1.4. The body (`id` + fields) of packet `id` of a state and direction from its
+        /// value (the form of `decode`; fields a packet may leave out can be left out),
+        /// checked with the server's own decoder. [`status::UNSUPPORTED`] for a packet without
+        /// a value form, [`status::INVALID_ARGUMENT`] for a value that does not fit it.
+        fn encode(plugin: PluginId, state: u32, direction: u32, id: i32, value: Bytes, flags: u32) -> Bytes [host];
     }
 }
 

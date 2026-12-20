@@ -1,4 +1,4 @@
-//! Hybrid's own commands (#250): `hybrid <sub>` (`hyb`, also `hybrid:`): `version`,
+//! Hybrid's own commands (#250): `hybrid <sub>` (`soul`, also `hybrid:`): `version`,
 //! `status`, `profile`, `lag`, `chunks`, `entities`, `memory`, `reload config`, `debug`,
 //! `session [mark [<note>]]`, and Paper's `tps` and `mspt`. They cost nothing while nobody runs
 //! them: everything is read when asked, and what needs every world runs on the worlds between
@@ -11,6 +11,7 @@
 )]
 
 use hybrid_base::jcast;
+use hybrid_data::names;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -130,7 +131,7 @@ pub(crate) fn run(
                         "argument.resource.not_found",
                         vec![
                             ErrArg::Str(id.clone()),
-                            ErrArg::Str("minecraft:entity_type".into()),
+                            ErrArg::Str(names::entity_sub_predicate_type::ENTITY_TYPE.into()),
                         ],
                     )
                 })?),
@@ -161,9 +162,11 @@ pub(crate) fn run(
         | HybridOp::PluginsEnable
         | HybridOp::PluginsDisable
         | HybridOp::PluginsLoad => super::plugin_manager::run(op, parsed, source, server),
-        HybridOp::Tunnel | HybridOp::TunnelOn | HybridOp::TunnelOff | HybridOp::TunnelName => {
-            super::tunnel_cmd::run(op, parsed, source, frame)
-        }
+        HybridOp::Tunnel
+        | HybridOp::TunnelOn
+        | HybridOp::TunnelOnConfirm
+        | HybridOp::TunnelOff
+        | HybridOp::TunnelName => super::tunnel_cmd::run(op, parsed, source, frame),
         // The operator subcommands.
         _ => super::admin_cmd::run(op, parsed, source, env, server),
     }
@@ -679,7 +682,7 @@ fn entities_impl(worlds: &[WorldSnapshot], detail: Detail, only: Option<&str>) -
         "Entities in %s: %s",
         vec![plain(where_text(only)), plain(style::number(total as u64))],
     ))];
-    let world = only.unwrap_or("minecraft:overworld");
+    let world = only.unwrap_or(names::dimension::OVERWORLD);
     for (kind, n) in types.iter().take(TYPES_SHOWN) {
         lines.push(style::run(
             style::item(
@@ -1093,7 +1096,7 @@ mod tests {
                 "--- Hybrid ---",
                 "Hybrid 0.1.0 (Minecraft 26.3, abc1234)",
                 "Thanks to everyone in the community who helped build Hybrid!",
-                "Website: https://github.com/seawye/hybrid",
+                "Website: https://hybrid.local",
                 "License: Apache-2.0",
             ]
         );

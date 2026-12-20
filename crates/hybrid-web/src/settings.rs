@@ -14,10 +14,10 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use hybrid_config::edit::{self, KeyPath};
-use hybrid_config::{Config, HYBRID_FILE, PropertyKind, ServerProperties};
-use hybrid_platform::fs;
 use serde_json::{Map, Value};
+use hybrid_config::edit::{self, KeyPath};
+use hybrid_config::{Config, PropertyKind, HYBRID_FILE, ServerProperties};
+use hybrid_platform::fs;
 
 /// The keys of `server.properties` the page shows and sets.
 const PROPERTIES: &[&str] = &[

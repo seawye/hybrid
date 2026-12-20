@@ -7,6 +7,7 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
+use hybrid_data::names;
 use std::sync::Arc;
 
 use crate::syntax::CommandId;
@@ -164,7 +165,7 @@ fn effect_arg(
                     "argument.resource.not_found",
                     vec![
                         ErrArg::Str(name.clone()),
-                        ErrArg::Str("minecraft:mob_effect".to_owned()),
+                        ErrArg::Str(names::registry::MOB_EFFECT.to_owned()),
                     ],
                 )
             })
@@ -172,7 +173,7 @@ fn effect_arg(
         Some(GameValue::ResourceOrTag(ResourceOrTag::Tag(tag))) => Ok(data
             .and_then(|d| {
                 d.registry_tags
-                    .get("minecraft:mob_effect")
+                    .get(names::registry::MOB_EFFECT)
                     .and_then(|t| t.get(tag.as_str()))
                     .map(|ids| {
                         ids.iter()
@@ -284,8 +285,11 @@ fn effect_give(
                     on_entity(env, target, move |entities, id, _, _| {
                         add_queued(job_data.as_deref(), entities, id, instance);
                     });
-                    hybrid_game::effect::can_be_affected(level_data.as_deref(), target.kind, effect)
-                        && !hybrid_game::effect::refuses_all_effects(target.kind)
+                    hybrid_game::effect::can_be_affected(
+                        level_data.as_deref(),
+                        target.kind,
+                        effect,
+                    ) && !hybrid_game::effect::refuses_all_effects(target.kind)
                 };
                 added += i32::from(changed);
             }
@@ -912,7 +916,7 @@ fn damage(args: &Args, source: &CommandSource, env: &mut Env<'_>) -> Result<i32,
                 "argument.resource.not_found",
                 vec![
                     ErrArg::from(id.as_str()),
-                    ErrArg::from("minecraft:damage_type"),
+                    ErrArg::from(names::data_component_type::DAMAGE_TYPE),
                 ],
             )
         })?,
@@ -927,15 +931,16 @@ fn damage(args: &Args, source: &CommandSource, env: &mut Env<'_>) -> Result<i32,
         None => None,
     };
     let local = |t: &Option<Target>| t.as_ref().and_then(|t| t.entity);
+    let causing = cause.as_ref().or(entity.as_ref());
     // The causing mob's kind (difficulty scaling, the death message's killer).
-    let cause_kind = cause
-        .as_ref()
-        .or(entity.as_ref())
-        .and_then(|t| hybrid_game::mob::Kind::by_name(t.kind.name()));
+    let cause_kind = causing.and_then(|t| hybrid_game::mob::Kind::by_name(t.kind.name()));
+    // `new DamageSource(type, direct)` makes the direct entity the cause too.
+    let cause_id = local(&cause).or(local(&entity));
+    // A causing player in another world than the target stays the cause there.
+    let remote = causing.and_then(|t| remote_player(&env.level.entities, t));
     let damage_source = DamageSource {
         kind,
-        // `new DamageSource(type, direct)` makes the direct entity the cause too.
-        cause: local(&cause).or(local(&entity)),
+        cause: cause_id,
         direct: local(&entity),
         // `getSourcePosition`: the location, else the direct entity's position.
         position: args
@@ -949,22 +954,36 @@ fn damage(args: &Args, source: &CommandSource, env: &mut Env<'_>) -> Result<i32,
         projectile_motion: None,
         responsible_player: None,
         own_blocked_by_item: false,
+        remote: remote.filter(|_| cause_id.is_none()),
+        cause_creative_player: causing
+            .is_some_and(|t| t.is_player() && t.game_mode == hybrid_config::GameMode::Creative),
     };
     let hurt = if let Some(id) = target.entity {
         let dimension = env.global.world.dimensions.name_or_overworld(target.world);
         hurt_any(env.level, env.frame, dimension, id, damage_source, amount)
     } else {
-        // Entity ids of this world mean nothing in the target's world.
-        let remote = DamageSource {
-            cause: None,
-            direct: None,
-            ..damage_source
-        };
-        let uuid = target.uuid;
+        // Entity ids of this world mean nothing in the target's world: the entities are
+        // found there by UUID, a causing player elsewhere stays the cause by `remote`.
+        let (uuid, cause_uuid) = (target.uuid, causing.map(|t| t.uuid));
+        let direct_uuid = entity.as_ref().map(|t| t.uuid);
         on_level(env, target.world, move |level, _, frame, dimension| {
-            if let Some(id) = select::find_uuid(&level.entities, uuid) {
-                hurt_any(level, frame, dimension, id, remote, amount);
-            }
+            let Some(id) = select::find_uuid(&level.entities, uuid) else {
+                return;
+            };
+            let here = |uuid: Option<u128>| select::find_uuid(&level.entities, uuid?);
+            let (cause, direct) = (here(cause_uuid), here(direct_uuid));
+            let position = damage_source.position.or_else(|| {
+                let e = level.entities.store.get(direct?)?;
+                Some(e.pos())
+            });
+            let source = DamageSource {
+                cause,
+                direct,
+                position,
+                remote: remote.filter(|_| cause.is_none()),
+                ..damage_source
+            };
+            hurt_any(level, frame, dimension, id, source, amount);
         });
         true
     };
@@ -980,6 +999,23 @@ fn damage(args: &Args, source: &CommandSource, env: &mut Env<'_>) -> Result<i32,
         true,
     );
     Ok(1)
+}
+
+/// A player `t` as other worlds know it as a cause (`getEntityInAnyDimension`): its UUID,
+/// world and which player object it is.
+fn remote_player(entities: &Entities, t: &Target) -> Option<hybrid_game::survival::RemoteCause> {
+    if !t.is_player() {
+        return None;
+    }
+    let Some(id) = t.entity else {
+        return entities.elsewhere.cause(Some(t.uuid));
+    };
+    let (p, e) = (entities.player(id)?, entities.store.get(id)?);
+    Some(hybrid_game::survival::RemoteCause {
+        uuid: t.uuid,
+        world: t.world.0,
+        life: hybrid_game::presence::life(e.network_id().0, p.connection.presence.lives()),
+    })
 }
 
 /// `SwingCommand.swing`: living entities swing (`LivingEntity.swing(hand, animation, true)`).

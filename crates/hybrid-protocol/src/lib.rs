@@ -22,6 +22,7 @@ pub mod commands;
 pub mod components;
 pub mod components_nbt;
 pub mod compress;
+pub mod entity_data_value;
 pub mod frame;
 pub mod ids;
 pub mod item;
@@ -34,11 +35,12 @@ pub mod shared;
 pub mod tap;
 pub mod text;
 pub mod types;
+pub mod value;
 
 pub use codec::{Decode, DecodeLimited, Encode, Error, Reader, Result};
+pub use shared::{Inbound, InboundReceiver, InboundSender, Offer, SharedPacket, inbound_queue};
 pub use hybrid_data::version::{PROTOCOL_VERSION, VERSION_ID};
 pub use hybrid_macros::Packet;
-pub use shared::{Inbound, InboundReceiver, InboundSender, Offer, SharedPacket, inbound_queue};
 
 /// Connection state; each has its own packet set and limits (SEC-05).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -116,4 +118,14 @@ pub trait Packet: Encode + Decode {
     const COST: u16;
     /// Rate-limit bucket.
     const BUCKET: Bucket;
+}
+
+/// A boxed packet keeps rare large packets out of the size of a packet set.
+impl<T: Packet> Packet for Box<T> {
+    const ID: i32 = T::ID;
+    const NAME: &'static str = T::NAME;
+    const STATE: State = T::STATE;
+    const DIRECTION: Direction = T::DIRECTION;
+    const COST: u16 = T::COST;
+    const BUCKET: Bucket = T::BUCKET;
 }

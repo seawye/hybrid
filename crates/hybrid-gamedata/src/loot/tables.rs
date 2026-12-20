@@ -1,15 +1,17 @@
 //! Loading and lookup of the loot tables of the data packs.
 
 use super::{
-    BlockLootContext, Cond, Entry, EntryKind, Eval, FloatProvider, Func, FuncKind, IntProvider,
-    LootContext, LootRandom, LootTables, LootTags, Parser, Res, Table, TableRef, next_int_between,
-    object,
+    BlockLootContext, CONTENTS_OVERFLOW, Cond, Entry, EntryKind, Eval, FloatProvider, Func,
+    FuncKind, IntProvider, LootContext, LootRandom, LootTables, LootTags, Parser, Res, Table,
+    TableRef, next_int_between, object,
 };
 use crate::registry_errors::ElementError;
+use serde_json::Value;
+use hybrid_base::hash::FxHashMap;
 use hybrid_data::block::{BLOCKS, BlockState};
 use hybrid_data::item::ITEMS;
+use hybrid_data::names;
 use hybrid_protocol::item::ItemStack;
-use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -94,11 +96,11 @@ impl LootTables {
             tags.into_iter().collect::<HashMap<_, _>>()
         };
         let tags = LootTags {
-            predicates: tag_of("minecraft:predicate", &predicate_files),
-            modifiers: tag_of("minecraft:item_modifier", &modifier_files),
-            tables: tag_of("minecraft:loot_table", &table_files),
+            predicates: tag_of(names::registry::PREDICATE, &predicate_files),
+            modifiers: tag_of(names::registry::ITEM_MODIFIER, &modifier_files),
+            tables: tag_of(names::registry::LOOT_TABLE, &table_files),
         };
-        let slot_tags = tag_of("minecraft:slot_source", &slot_files);
+        let slot_tags = tag_of(names::registry::SLOT_SOURCE, &slot_files);
         let mut tables = LootTables::from_all(
             &read_files(&table_files),
             read_files(&predicate_files),
@@ -113,9 +115,11 @@ impl LootTables {
                 Ok(json) => {
                     slot_sources.insert(id, json);
                 }
-                Err(e) => tables
-                    .broken
-                    .push(ElementError::new("minecraft:slot_source", &id, e)),
+                Err(e) => {
+                    tables
+                        .broken
+                        .push(ElementError::new(names::registry::SLOT_SOURCE, &id, e));
+                }
             }
         }
         tables.slot_sources = slot_sources;
@@ -221,8 +225,12 @@ impl LootTables {
             // `Block.getDrops` keeps stacks a function emptied: `popResource` still draws
             // their position.
             keep_empty: true,
+            failed: false,
         };
+        let mark = eval.out.len();
         eval.table(game_data, table);
+        // Breaking the block still succeeds, without drops.
+        let _ = eval.drop_failed(mark);
     }
 
     /// Whether the table `table_id` (e.g. `minecraft:chests/simple_dungeon`) is loaded.
@@ -243,7 +251,8 @@ impl LootTables {
         rng: &mut dyn LootRandom,
         out: &mut Vec<ItemStack>,
     ) {
-        self.roll_with(game_data, table_id, ctx, rng, out, false);
+        // A failed roll drops nothing ([`Self::roll_keeping_empty`] reports it).
+        let _ = self.roll_with(game_data, table_id, ctx, rng, out, false);
     }
 
     /// [`Self::roll`] that keeps discarded results as empty stacks, as `/loot` gets them from
@@ -257,8 +266,8 @@ impl LootTables {
         ctx: &LootContext<'_>,
         rng: &mut dyn LootRandom,
         out: &mut Vec<ItemStack>,
-    ) {
-        self.roll_with(game_data, table_id, ctx, rng, out, true);
+    ) -> Result<(), String> {
+        self.roll_with(game_data, table_id, ctx, rng, out, true)
     }
 
     fn roll_with(
@@ -269,14 +278,14 @@ impl LootTables {
         rng: &mut dyn LootRandom,
         out: &mut Vec<ItemStack>,
         keep_empty: bool,
-    ) {
+    ) -> Result<(), String> {
         let Some(table) = self
             .by_name
             .get(table_id)
             .and_then(|&i| self.tables.get(usize::try_from(i).ok()?))
         else {
             log::warn!("loot tables: unknown loot table {table_id}");
-            return;
+            return Ok(());
         };
         let mut eval = Eval {
             tables: self,
@@ -287,8 +296,11 @@ impl LootTables {
             depth: 0,
             allow_additional_cost: false,
             keep_empty,
+            failed: false,
         };
+        let mark = eval.out.len();
         eval.table(game_data, table);
+        eval.drop_failed(mark)
     }
 
     /// `LootTable.getRandomItems` of the table `name` (e.g. `minecraft:spawners/trial_chamber/key`)
@@ -405,9 +417,11 @@ impl LootTables {
             depth: 0,
             allow_additional_cost: false,
             keep_empty: true,
+            failed: false,
         };
+        let mark = eval.out.len();
         eval.table(game_data, &table);
-        Ok(())
+        eval.drop_failed(mark)
     }
 
     /// Whether the named predicate is loaded.
@@ -474,6 +488,7 @@ impl LootTables {
             depth: 0,
             allow_additional_cost: false,
             keep_empty: false,
+            failed: false,
         };
         Ok(eval.test(game_data, cond))
     }
@@ -521,6 +536,7 @@ impl LootTables {
             depth: 0,
             allow_additional_cost: false,
             keep_empty: false,
+            failed: false,
         };
         Ok(eval
             .int_unsafe(game_data, &provider)
@@ -557,6 +573,7 @@ impl LootTables {
             depth: 0,
             allow_additional_cost: false,
             keep_empty: false,
+            failed: false,
         };
         Ok(eval
             .float_unsafe(game_data, &provider)
@@ -613,8 +630,12 @@ impl LootTables {
             depth: 0,
             allow_additional_cost: false,
             keep_empty: false,
+            failed: false,
         };
         eval.apply(game_data, func, stack);
+        if eval.failed {
+            return Err(CONTENTS_OVERFLOW.to_owned());
+        }
         Ok(())
     }
 
@@ -674,7 +695,7 @@ impl LootTables {
         floats: &[(String, Result<Value, String>)],
         tags: LootTags,
     ) -> LootTables {
-        let index = |files: &[(String, Result<Value, String>)]| -> HashMap<String, u32> {
+        let index = |files: &[(String, Result<Value, String>)]| -> FxHashMap<String, u32> {
             files
                 .iter()
                 .enumerate()
@@ -712,7 +733,7 @@ impl LootTables {
             });
             note(&mut parser, id);
             parsed_predicates.push(cond.unwrap_or_else(|e| {
-                broken.push(ElementError::new("minecraft:predicate", id, e));
+                broken.push(ElementError::new(names::registry::PREDICATE, id, e));
                 Cond::Const(false)
             }));
         }
@@ -725,7 +746,11 @@ impl LootTables {
                 .and_then(|v| parser.int_provider(v));
             note(&mut parser, id);
             parsed_ints.push(p.unwrap_or_else(|e| {
-                broken.push(ElementError::new("minecraft:context_int_provider", id, e));
+                broken.push(ElementError::new(
+                    names::registry::CONTEXT_INT_PROVIDER,
+                    id,
+                    e,
+                ));
                 IntProvider::Unsupported
             }));
         }
@@ -737,7 +762,11 @@ impl LootTables {
                 .and_then(|v| parser.float_provider(v));
             note(&mut parser, id);
             parsed_floats.push(p.unwrap_or_else(|e| {
-                broken.push(ElementError::new("minecraft:context_float_provider", id, e));
+                broken.push(ElementError::new(
+                    names::registry::CONTEXT_FLOAT_PROVIDER,
+                    id,
+                    e,
+                ));
                 FloatProvider::Unsupported
             }));
         }
@@ -749,7 +778,7 @@ impl LootTables {
                 .and_then(|v| parser.func(v));
             note(&mut parser, id);
             parsed_modifiers.push(func.unwrap_or_else(|e| {
-                broken.push(ElementError::new("minecraft:item_modifier", id, e));
+                broken.push(ElementError::new(names::registry::ITEM_MODIFIER, id, e));
                 Func {
                     condition: None,
                     kind: FuncKind::Noop,
@@ -771,7 +800,7 @@ impl LootTables {
                         parsed_tables.push(table);
                     }
                 }
-                Err(e) => broken.push(ElementError::new("minecraft:loot_table", id, e)),
+                Err(e) => broken.push(ElementError::new(names::registry::LOOT_TABLE, id, e)),
             }
         }
 
@@ -792,10 +821,11 @@ impl LootTables {
             .into_iter()
             .filter_map(|(id, json)| Some((id, json.ok()?)))
             .collect();
-        LootTables {
+        let mut tables = LootTables {
             tables: parsed_tables,
             by_name,
             by_block,
+            scores_only: Box::default(),
             predicates: parsed_predicates,
             modifiers: parsed_modifiers,
             predicate_ids,
@@ -811,7 +841,9 @@ impl LootTables {
             tags,
             slot_sources: HashMap::new(),
             slot_source_tags: HashMap::new(),
-        }
+        };
+        tables.scores_only = tables.find_scores_only();
+        tables
     }
 
     /// The JSON of the slot source `id` (`data/<ns>/slot_source/`).
@@ -955,14 +987,14 @@ impl Table {
 /// The smelting result of the items mob loot smelts (`furnace_smelt` without recipes).
 pub(super) fn smelted(item: u16) -> Option<u16> {
     const PAIRS: [(&str, &str); 8] = [
-        ("minecraft:beef", "minecraft:cooked_beef"),
-        ("minecraft:porkchop", "minecraft:cooked_porkchop"),
-        ("minecraft:chicken", "minecraft:cooked_chicken"),
-        ("minecraft:mutton", "minecraft:cooked_mutton"),
-        ("minecraft:rabbit", "minecraft:cooked_rabbit"),
-        ("minecraft:cod", "minecraft:cooked_cod"),
-        ("minecraft:salmon", "minecraft:cooked_salmon"),
-        ("minecraft:potato", "minecraft:baked_potato"),
+        (names::item::BEEF, names::item::COOKED_BEEF),
+        (names::item::PORKCHOP, names::item::COOKED_PORKCHOP),
+        (names::item::CHICKEN, names::item::COOKED_CHICKEN),
+        (names::item::MUTTON, names::item::COOKED_MUTTON),
+        (names::item::RABBIT, names::item::COOKED_RABBIT),
+        (names::item::COD, names::item::COOKED_COD),
+        (names::item::SALMON, names::item::COOKED_SALMON),
+        (names::item::POTATO, names::item::BAKED_POTATO),
     ];
     let name = ITEMS.get(usize::from(item))?.name;
     let cooked = PAIRS.iter().find(|(raw, _)| *raw == name)?.1;

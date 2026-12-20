@@ -446,7 +446,7 @@ EOF
 # Written by the Hybrid installer; running it again rewrites this file.
 [Unit]
 Description=Hybrid Minecraft server ($SERVICE)
-Documentation=https://github.com/seawye/hybrid#readme
+Documentation=https://docs.hybrid.local
 Wants=network-online.target
 After=network-online.target $SERVICE.socket
 Requires=$SERVICE.socket

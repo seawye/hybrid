@@ -348,6 +348,18 @@ impl DecodeLimited for String {
     }
 }
 
+impl<T: Encode + ?Sized> Encode for Box<T> {
+    fn encode(&self, out: &mut Vec<u8>) {
+        T::encode(self, out);
+    }
+}
+
+impl<T: Decode> Decode for Box<T> {
+    fn decode(r: &mut Reader<'_>) -> Result<Self> {
+        T::decode(r).map(Box::new)
+    }
+}
+
 impl<T: Encode> Encode for Option<T> {
     fn encode(&self, out: &mut Vec<u8>) {
         match self {
@@ -453,6 +465,18 @@ macro_rules! varint_enum {
                 let id = r.varint()?;
                 usize::try_from(id)
                     .ok()
+                    .and_then(|i| Self::ALL.get(i).copied())
+                    .ok_or($crate::codec::Error::Invalid(stringify!($name)))
+            }
+        }
+
+        impl $crate::value::PacketValue for $name {
+            fn to_tag(&self, _: $crate::value::Names<'_>) -> $crate::value::Tag {
+                $crate::value::variant_tag(&[$(stringify!($variant)),*], self.id())
+            }
+
+            fn from_tag(tag: &$crate::value::Tag, _: $crate::value::Names<'_>) -> $crate::codec::Result<Self> {
+                $crate::value::variant_of(tag, &[$(stringify!($variant)),*])
                     .and_then(|i| Self::ALL.get(i).copied())
                     .ok_or($crate::codec::Error::Invalid(stringify!($name)))
             }

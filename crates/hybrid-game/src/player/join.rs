@@ -3,6 +3,7 @@
 
 use hybrid_base::Vec3;
 use hybrid_config::GameMode as ConfigGameMode;
+use hybrid_data::names;
 use hybrid_protocol::chat::ChatSessionData;
 use hybrid_protocol::packets::play::clientbound::{
     ChatSession, GameEvent, GameMode, InitializeBorder, Login, PlayerAbilities, PlayerInfoEntry,
@@ -119,7 +120,10 @@ pub fn set_game_mode(
 /// `ServerPlayerGameMode.isInRangeOfGround`: the player collides with no block and stands less
 /// than a block above one (`getAvailableSpaceBelow(1.0) < 1.0`). Entity colliders (boats,
 /// shulkers) and the world border are not counted.
-pub fn in_range_of_ground(level: &crate::state::Level, id: hybrid_world::entity::EntityId) -> bool {
+pub fn in_range_of_ground(
+    level: &crate::state::Level,
+    id: hybrid_world::entity::EntityId,
+) -> bool {
     use crate::mob::physics;
     let Some(aabb) = level.entities.store.get(id).map(|e| e.aabb()) else {
         return false;
@@ -356,7 +360,7 @@ pub fn team_display_name(
     }
     .click(ClickEvent::SuggestCommand(format!("/tell {name} ")))
     .hover(HoverEvent::ShowEntity {
-        id: "minecraft:player".into(),
+        id: names::entity_type::PLAYER.into(),
         uuid,
         name: Some(Component::text(name)),
     })

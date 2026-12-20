@@ -92,6 +92,8 @@ pub struct PlaceContext {
     pub replace_clicked: bool,
     /// Player yaw in degrees.
     pub y_rot: f32,
+    /// `getViewYRot(1)` uses the head yaw, which follows movement packets in `Player.aiStep`.
+    pub y_head_rot: f32,
     /// Player pitch in degrees.
     pub x_rot: f32,
     /// Whether the player is sneaking (`isSecondaryUseActive`).
@@ -122,6 +124,7 @@ impl PlaceContext {
             inside,
             replace_clicked: true,
             y_rot,
+            y_head_rot: y_rot,
             x_rot,
             sneaking,
             item,
@@ -144,7 +147,7 @@ impl PlaceContext {
             f64::from(pos.y) + 0.5 + f64::from(direction.step_y()) * 0.5,
             f64::from(pos.z) + 0.5 + f64::from(direction.step_z()) * 0.5,
         );
-        PlaceContext::new(
+        let mut ctx = PlaceContext::new(
             pos,
             direction,
             hit,
@@ -154,7 +157,9 @@ impl PlaceContext {
             self.sneaking,
             self.item,
             level,
-        )
+        );
+        ctx.y_head_rot = self.y_head_rot;
+        ctx
     }
 
     /// `BlockPlaceContext.canPlace()`.
@@ -194,7 +199,7 @@ impl PlaceContext {
     pub fn ordered_by_nearest(&self) -> [Direction; 6] {
         let to_rad = jcast::d2f(std::f64::consts::PI / 180.0);
         let pitch = self.x_rot * to_rad;
-        let yaw = -self.y_rot * to_rad;
+        let yaw = -self.y_head_rot * to_rad;
         let pitch_sin = hybrid_base::math::sin(f64::from(pitch));
         let pitch_cos = hybrid_base::math::cos(f64::from(pitch));
         let yaw_sin = hybrid_base::math::sin(f64::from(yaw));

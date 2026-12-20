@@ -304,8 +304,8 @@ impl ServerBuilder {
         let session_lock = backup::lock_and_restore(&dir, &level_dir, &config)?;
         crate::worlds::upgrade_old_world(&dir, &level_name, &config)?;
         let layout = crate::world_format::layout(&config);
-        let writer = start_writer(&events, &level_dir)?;
-        let player_store = player_data(self.player_data, &plugins, &config, &level_dir, &writer)?;
+        let data = (self.player_data, &plugins, self.chunk_storage.empty());
+        let (writer, player_store) = setup::player_data(data, &config, &dir, &events)?;
         phases.lap("lock");
         let env = StartEnv {
             config: &config,
@@ -378,6 +378,7 @@ impl ServerBuilder {
         let (global, frame, clock, random_sequences) = new_global(env, &mut phases, global_parts)?;
         let (watch, heartbeat) = watch_state(&config);
         let (sender, receiver) = hybrid_platform::thread::mailbox::channel();
+        wake_for_plugin_tasks(&global, &sender);
         phases.lap("watchdog state");
 
         let ports = (self.network, self.inherited, self.handed);
@@ -450,48 +451,23 @@ struct StartEnv<'a> {
 }
 
 /// Fills the `entity-tracker` slot: embedded or the built-in one.
+/// Plugin tasks between ticks wake the server thread in its wait for the next tick.
+fn wake_for_plugin_tasks(global: &Global, sender: &Sender<ServerMsg>) {
+    let wake = sender.clone();
+    global
+        .plugin
+        .plugins
+        .set_between_ticks_waker(Box::new(move || {
+            let _ = wake.send(ServerMsg::PluginTasks);
+        }));
+}
+
 fn entity_tracker(slot: Slot<dyn EntityTrackerProvider>) -> Box<dyn EntityTrackerProvider> {
     let (tracker_provider, origin) = slot
         .take()
         .unwrap_or_else(|| (Box::new(ChunkTrackerProvider), Origin::BuiltIn));
     log_slot("entity-tracker", &origin);
     tracker_provider
-}
-
-/// Fills the `player-data` slot (embedded, a plugin's or the built-in files) and opens the
-/// store of the server's players.
-fn player_data(
-    slot: Slot<dyn PlayerDataStoreProvider>,
-    plugins: &hybrid_plugin_host::PluginHost,
-    config: &Config,
-    level_dir: &std::path::Path,
-    writer: &FileWriter,
-) -> Result<PlayerDataStore, StartError> {
-    let plugin = crate::plugins::player_data::take(plugins);
-    let (provider, origin): (Box<dyn PlayerDataStoreProvider>, Origin) = match (slot.take(), plugin)
-    {
-        (Some((_, existing)), Some((id, _))) => {
-            return Err(StartError::Slot(SlotError {
-                slot: "player-data",
-                existing,
-                rejected: Origin::Plugin(id),
-            }));
-        }
-        (Some(embedded), None) => embedded,
-        (None, Some((id, provider))) => (provider, Origin::Plugin(id)),
-        (None, None) => (Box::new(PlayerFilesProvider), Origin::BuiltIn),
-    };
-    log_slot("player-data", &origin);
-    let world = PlayerDataWorld {
-        level_name: &config.properties.level_name,
-        level_dir,
-    };
-    let records = provider
-        .open(&world)
-        .map_err(|e| StartError::Io(format!("cannot open the player data ({origin}): {e}")))?;
-    Ok(PlayerDataStore::new(records)
-        .with_writer(writer.clone())
-        .with_play_time_keys(crate::world_format::play_time_keys(config)))
 }
 
 /// Mojang's profile key signers (fetched while the data packs load).
@@ -672,7 +648,7 @@ fn storage(
     .map_err(|e| StartError::Io(format!("cannot start the storage IO threads: {e}")))?;
     crate::budget::hook_storage_threads(budget, &io, env.writer);
     let store_settings = StoreSettings {
-        sync: config.properties.sync_chunk_writes,
+        sync: config.properties.sync_chunk_writes || env.writer.journal().is_some(),
         read_ahead: storage_rules.read_ahead,
         // Under a memory limit at most 1/32 of it per dimension (32 MiB at 1 GiB).
         read_cache: budget.cache_bytes(1.0 / 32.0, 0, (storage_rules.read_cache as usize) << 20),
@@ -832,7 +808,6 @@ struct BuilderSlots {
     light: Slot<dyn LightEngineProvider>,
     wrap: Option<GeneratorWrap>,
 }
-
 /// The filled world slots and the shared parts of the worlds' generators.
 struct Slots {
     storage: StorageSlot,
@@ -945,10 +920,9 @@ fn new_global(
     let clock = Clock::new();
     let max_players = usize::try_from(config.properties.max_players).unwrap_or(0);
     let mut commands = crate::commands::build_dispatcher(command_limits(config), config);
-    crate::plugins::command_tree::register_with_host(
+    crate::plugins::command_tree::register(
         &mut commands,
         &parts.plugins.command_trees(),
-        &parts.plugins,
         hybrid_command_exec::syntax::CommandId::Plugin,
     );
     phases.lap("commands");
@@ -978,6 +952,7 @@ fn new_global(
         .map(|w| w.name.as_str())
         .collect();
     let operator = crate::operator::OperatorState::load(dir, &extra_worlds);
+    let journal = level.writer().journal().cloned();
     let global = Arc::new_cyclic(|this| Global {
         roster: crate::global::Roster {
             players: PlayerList::new(max_players),
@@ -1039,6 +1014,7 @@ fn new_global(
             config.server.proxy.bungeecord || !config.server.proxy.velocity_secret.is_empty(),
             parts.plugins,
             parts.packet_tap,
+            journal,
         ),
         edge: crate::global::Edge {
             bedrock: std::sync::OnceLock::new(),
@@ -1124,10 +1100,13 @@ fn start_net(
         global.roster.chat.enforce_secure,
         Arc::clone(&global.edge.language),
         Arc::clone(&global.plugin.packet_tap),
-        match config.server.threads.network {
-            0 => budget.limits().default_network_threads(),
-            n => usize::from(n),
-        },
+        (
+            match config.server.threads.network {
+                0 => budget.limits().default_network_threads(),
+                n => usize::from(n),
+            },
+            budget.auto_compression_level(hybrid_net::NetConfig::default().compression_level),
+        ),
         (
             budget.thread_release().is_some().then(|| {
                 // Weak: the budget keeps the network's idle waker (a runtime handle), so a
@@ -1232,6 +1211,7 @@ fn create_worlds(
         terrains: slots.terrains,
         extra_gens: slots.extra_gens,
         writer: env.writer.clone(),
+        save_fence: Arc::default(),
         random_sequences: parts.random_sequences,
         fluid_shapes: Arc::default(),
         spawn_table: parts.spawn_table,
@@ -1407,6 +1387,7 @@ impl Server {
             sender,
             receiver: parts.receiver,
             global_queue: VecDeque::new(),
+            console_lines: VecDeque::new(),
             remote_menus: Vec::new(),
             tick_count: 0,
             next_tick: 0,
@@ -1417,6 +1398,7 @@ impl Server {
             last_join_hint: None,
             warmed_up: false,
             ticks_until_autosave: 0,
+            pending_world_saves: hybrid_base::hash::FxHashMap::default(),
             average_tick_nanos: 0.0,
             last_tick_nanos: 0,
             tick_log: open_tick_log(),

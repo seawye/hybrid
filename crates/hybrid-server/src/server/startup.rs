@@ -1,6 +1,7 @@
 //! The step from the start to the first tick: the chunks of the saved tickets
 //! (`prepareLevels`) and what came in meanwhile.
 
+use hybrid_data::names;
 use hybrid_platform::fs::{self, File};
 use hybrid_platform::time::Duration;
 use std::io::Write;
@@ -51,7 +52,8 @@ pub(super) fn prepare_dimensions(worlds: &mut [ServerWorld], global: &crate::glo
                     dimension.clone(),
                     pos,
                 );
-                world.level_mut().own_spawn = Some(hybrid_server_state::level::spawn_place(&spawn));
+                world.level_mut().own_spawn =
+                    Some(hybrid_server_state::level::spawn_place(&spawn));
                 (dimension, pos)
             }));
         }
@@ -136,7 +138,7 @@ pub(super) fn initial_spawn(
         .world
         .level
         .set_spawn(hybrid_storage::level_dat::Spawn {
-            dimension: "minecraft:overworld".to_owned(),
+            dimension: names::dimension::OVERWORLD.to_owned(),
             pos: [spawn.x, spawn.y, spawn.z],
             yaw: 0.0,
             pitch: 0.0,

@@ -15,6 +15,7 @@ use hybrid_base::{Aabb, BlockPos, Vec3};
 use hybrid_data::block::property::{BOTTOM, DISTANCE, LEVEL};
 use hybrid_data::block::{BlockState, CollisionGrid, Shape, flags, ids};
 use hybrid_data::fluid::FluidState;
+use hybrid_data::names;
 
 use crate::state::level::fluid_shapes::FluidShapes;
 
@@ -294,18 +295,8 @@ pub fn block_boxes_for(
 }
 
 /// `findSupportingBlock(entity, box)`: of the blocks whose collision boxes (for an entity with
-/// its feet at `bottom`) meet `area`, the one whose centre is nearest to `at`, the greater
-/// position on a tie.
-pub fn supporting_block(
-    blocks: &dyn Blocks,
-    area: &Aabb,
-    at: Vec3,
-    bottom: f64,
-) -> Option<BlockPos> {
-    supporting_block_in_context(blocks, area, at, bottom, None, SnowCollision::None)
-}
-
-/// [`supporting_block`] with the lava and powder snow collisions of the entity's context.
+/// its feet at `bottom`, with the lava and powder snow collisions of its context) meet `area`,
+/// the one whose centre is nearest to `at`, the greater position on a tie.
 pub fn supporting_block_in_context(
     blocks: &dyn Blocks,
     area: &Aabb,
@@ -419,27 +410,29 @@ fn scan_slabs(
     each: &mut impl FnMut(BlockPos, Aabb, Option<GridAt>),
 ) {
     let cells = |lo: i32, hi: i32| i64::from(hi) - i64::from(lo) + 1;
-    let (ly, lz) = (cells(read_min.y, read_max.y), cells(read_min.z, read_max.z));
-    if cells(read_min.x, read_max.x) <= 0 || ly <= 0 || lz <= 0 {
+    let (lx, ly) = (cells(read_min.x, read_max.x), cells(read_min.y, read_max.y));
+    if lx <= 0 || ly <= 0 || cells(read_min.z, read_max.z) <= 0 {
         return;
     }
     let cap = i64::try_from(BOX_READ_SLAB).unwrap_or(i64::MAX);
-    let (step_x, step_z, step_y) = if ly.saturating_mul(lz) <= cap {
-        ((cap / (ly * lz)).max(1), lz, ly)
-    } else if ly <= cap {
-        (1, (cap / ly).max(1), ly)
+    // Slabs of whole Y rows of X, whole Z planes or several of them: in `Cursor3D`'s order
+    // one after the other (Z, then Y, then X).
+    let (step_z, step_y, step_x) = if lx.saturating_mul(ly) <= cap {
+        ((cap / (lx * ly)).max(1), ly, lx)
+    } else if lx <= cap {
+        (1, (cap / lx).max(1), lx)
     } else {
         (1, 1, cap)
     };
-    let mut x0 = i64::from(read_min.x);
-    while x0 <= i64::from(read_max.x) {
-        let x1 = (x0 + step_x - 1).min(i64::from(read_max.x));
-        let mut z0 = i64::from(read_min.z);
-        while z0 <= i64::from(read_max.z) {
-            let z1 = (z0 + step_z - 1).min(i64::from(read_max.z));
-            let mut y0 = i64::from(read_min.y);
-            while y0 <= i64::from(read_max.y) {
-                let y1 = (y0 + step_y - 1).min(i64::from(read_max.y));
+    let mut z0 = i64::from(read_min.z);
+    while z0 <= i64::from(read_max.z) {
+        let z1 = (z0 + step_z - 1).min(i64::from(read_max.z));
+        let mut y0 = i64::from(read_min.y);
+        while y0 <= i64::from(read_max.y) {
+            let y1 = (y0 + step_y - 1).min(i64::from(read_max.y));
+            let mut x0 = i64::from(read_min.x);
+            while x0 <= i64::from(read_max.x) {
+                let x1 = (x0 + step_x - 1).min(i64::from(read_max.x));
                 let (Ok(ax), Ok(bx), Ok(ay), Ok(by), Ok(az), Ok(bz)) = (
                     i32::try_from(x0),
                     i32::try_from(x1),
@@ -454,11 +447,11 @@ fn scan_slabs(
                     usize::try_from((x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1)).unwrap_or(0);
                 let (min, max) = (BlockPos::new(ax, ay, az), BlockPos::new(bx, by, bz));
                 scan_box(blocks, scan, min, max, volume, each);
-                y0 = y1 + 1;
+                x0 = x1 + 1;
             }
-            z0 = z1 + 1;
+            y0 = y1 + 1;
         }
-        x0 = x1 + 1;
+        z0 = z1 + 1;
     }
 }
 
@@ -485,7 +478,7 @@ fn scan_box(
         min: [min_x, min_y, min_z],
         max: [max_x, max_y, max_z],
     } = *scan;
-    // The box's states in one read, in the loops' order.
+    // The box's states in one read.
     let mut inline = [BlockState::AIR; BOX_READ_INLINE];
     let mut spilled = Vec::new();
     let states: &mut [BlockState] = if volume <= BOX_READ_INLINE {
@@ -495,13 +488,21 @@ fn scan_box(
         &mut spilled
     };
     blocks.states_in(read_min, read_max, states);
-    let mut states = states.iter().copied();
-    for x in read_min.x..=read_max.x {
-        for z in read_min.z..=read_max.z {
-            for y in read_min.y..=read_max.y {
-                let Some(state) = states.next() else {
+    // `states_in` reads in X, Z, Y order; `BlockCollisions` (`Cursor3D`) visits Z, then Y,
+    // then X (X fastest). The order matters: `Shapes.collide` stops at a distance below its
+    // epsilon before the next shape.
+    let len = |lo: i32, hi: i32| usize::try_from(hi - lo + 1).unwrap_or(0);
+    let (ny, nz) = (len(read_min.y, read_max.y), len(read_min.z, read_max.z));
+    // Index `(x * nz + z) * ny + y`: a row of X steps by `nz * ny`.
+    let stride_x = nz * ny;
+    for (zi, z) in (read_min.z..=read_max.z).enumerate() {
+        for (yi, y) in (read_min.y..=read_max.y).enumerate() {
+            let mut at = zi * ny + yi;
+            for x in read_min.x..=read_max.x {
+                let Some(&state) = states.get(at) else {
                     return;
                 };
+                at += stride_x;
                 let edges = i32::from(x == min_x || x == max_x)
                     + i32::from(y == min_y || y == max_y)
                     + i32::from(z == min_z || z == max_z);
@@ -945,10 +946,11 @@ pub fn collide_with_entities(
         scratch.clear();
         scratch.extend(solid.iter().map(|&b| Collider::from(b)));
         let area = aabb.expand_towards(movement.x, movement.y, movement.z);
-        colliders_for(blocks, &area, scratch, lava_bottom, snow, entity_bottom);
+        // `collectColliders`: the entities, the world border, then the blocks.
         if let Some(border) = blocks.border() {
             border_boxes(border, &aabb, &area, scratch);
         }
+        colliders_for(blocks, &area, scratch, lava_bottom, snow, entity_bottom);
         collide_with_shapes(movement, aabb, scratch)
     };
     let x_collision = movement.x != step.x;
@@ -967,10 +969,10 @@ pub fn collide_with_entities(
         }
         scratch.clear();
         scratch.extend(solid.iter().map(|&b| Collider::from(b)));
-        colliders_for(blocks, &area, scratch, lava_bottom, snow, entity_bottom);
         if let Some(border) = blocks.border() {
             border_boxes(border, &aabb, &area, scratch);
         }
+        colliders_for(blocks, &area, scratch, lava_bottom, snow, entity_bottom);
         // `(float)movementStep.y`.
         let skip = step.y as f32;
         let mut candidates: Vec<f32> = Vec::with_capacity(4);
@@ -1081,17 +1083,11 @@ pub fn no_collision_in_context(
     blocks: &dyn Blocks,
     aabb: &Aabb,
     bottom: f64,
+    snow: SnowCollision,
     scratch: &mut Vec<Aabb>,
 ) -> bool {
     scratch.clear();
-    block_boxes_for(
-        blocks,
-        aabb,
-        scratch,
-        None,
-        SnowCollision::None,
-        Some(bottom),
-    );
+    block_boxes_for(blocks, aabb, scratch, None, snow, Some(bottom));
     no_box_overlaps(aabb, scratch)
 }
 
@@ -1107,17 +1103,14 @@ fn no_box_overlaps(aabb: &Aabb, scratch: &[Aabb]) -> bool {
     })
 }
 
-/// `containsAnyLiquid(box)`.
+/// `containsAnyLiquid(box)`: `findBlocksIn(box)`, the blocks from the minimum to the maximum
+/// corner, both included (a box ending exactly on a block face reaches into that block).
 pub fn contains_any_liquid(blocks: &dyn Blocks, aabb: &Aabb) -> bool {
     let (x0, y0, z0) = (floor(aabb.min_x), floor(aabb.min_y), floor(aabb.min_z));
-    let (x1, y1, z1) = (
-        hybrid_base::math::ceil(aabb.max_x),
-        hybrid_base::math::ceil(aabb.max_y),
-        hybrid_base::math::ceil(aabb.max_z),
-    );
-    for x in x0..x1 {
-        for y in y0..y1 {
-            for z in z0..z1 {
+    let (x1, y1, z1) = (floor(aabb.max_x), floor(aabb.max_y), floor(aabb.max_z));
+    for x in x0..=x1 {
+        for y in y0..=y1 {
+            for z in z0..=z1 {
                 if !blocks
                     .state(BlockPos::new(x, y, z))
                     .fluid_state()
@@ -1385,28 +1378,22 @@ fn clip_with(
 #[cfg(test)]
 mod tests;
 
-fn fluid_ids(names: [&str; 2]) -> [u16; 2] {
-    names.map(|n| hybrid_data::registry::FLUID.id(n).unwrap_or(u16::MAX))
+fn fluid_id(name: &str) -> u16 {
+    hybrid_data::registry::FLUID.id(name).unwrap_or(u16::MAX)
 }
 
 /// Whether a block holds water (`FluidTags.WATER`).
 pub fn is_water(state: BlockState) -> bool {
-    static IDS: std::sync::OnceLock<[u16; 2]> = std::sync::OnceLock::new();
+    static ID: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
     let f = state.fluid_state();
-    !f.is_empty()
-        && IDS
-            .get_or_init(|| fluid_ids(["minecraft:water", "minecraft:flowing_water"]))
-            .contains(&f.info().fluid)
+    !f.is_empty() && f.info().fluid == *ID.get_or_init(|| fluid_id(names::fluid::WATER))
 }
 
 /// Whether a block holds lava (`FluidTags.LAVA`).
 pub fn is_lava(state: BlockState) -> bool {
-    static IDS: std::sync::OnceLock<[u16; 2]> = std::sync::OnceLock::new();
+    static ID: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
     let f = state.fluid_state();
-    !f.is_empty()
-        && IDS
-            .get_or_init(|| fluid_ids(["minecraft:lava", "minecraft:flowing_lava"]))
-            .contains(&f.info().fluid)
+    !f.is_empty() && f.info().fluid == *ID.get_or_init(|| fluid_id(names::fluid::LAVA))
 }
 
 /// `Mth.DEG_TO_RAD` (`(float) (Math.PI / 180.0)`): Vanilla turns float degrees into radians

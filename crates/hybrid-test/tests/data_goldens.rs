@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
+use serde_json::Value;
 use hybrid_data::block::{BLOCKS, BlockId, BlockState};
 use hybrid_data::item::{ITEMS, ItemId, Rarity};
 use hybrid_data::packets;
@@ -12,7 +13,6 @@ use hybrid_data::registry::{ALL, Registry};
 use hybrid_datapack::LoadedPacks;
 use hybrid_test::golden::{data, lines_hash, workspace_root};
 use hybrid_test::world::state_name;
-use serde_json::Value;
 
 fn golden(name: &str) -> serde_json::Map<String, Value> {
     match data(name) {
@@ -563,4 +563,22 @@ fn data_pack() {
         }
     }
     assert_none(&errors);
+}
+
+/// The plugin SDK's names (`crates/hybrid-keys/names.txt`) are those of the pinned version:
+/// `cargo xtask keys` writes them.
+#[test]
+fn plugin_sdk_names_are_current() {
+    use hybrid_datagen::codegen::names::{Names, keys_file};
+    let path = workspace_root().join("crates/hybrid-keys/names.txt");
+    let old = std::fs::read_to_string(&path).unwrap_or_default();
+    let names = Names::read(std::path::Path::new(hybrid_data::VANILLA_DATA_DIR))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let new = keys_file(&names, hybrid_data::version::VERSION_ID, &old)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        new == old,
+        "{} is not the pinned version's: run `cargo xtask keys`",
+        path.display()
+    );
 }

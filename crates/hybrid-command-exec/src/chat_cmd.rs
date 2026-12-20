@@ -5,6 +5,7 @@
 use crate::syntax::{CommandId, TitleOp, TriggerOp};
 use hybrid_command::error::CommandError;
 use hybrid_command::{Arg as ErrArg, GameValue, InlineOrId, Parsed};
+use hybrid_data::names;
 use hybrid_game::player::ChatMessage;
 use hybrid_game::scoreboard::CriteriaKind;
 use hybrid_protocol::chat::ChatTypeBound;
@@ -253,9 +254,11 @@ fn trigger(
         .ok_or_else(|| CommandError::new("permissions.requires.player", vec![]))?;
     let objective = super::scores::objective(env, &parsed.args, "objective")?;
     let global = env.global;
+    // Made before the scoreboard is locked: the team format reads it.
+    let shown = player.display(global);
     let (value, formatted) = {
         let mut board = global.systems.game.scoreboard();
-        let Some(o) = board.objective(&objective) else {
+        let Some(o) = board.objective(objective) else {
             return Err(CommandError::new("commands.trigger.failed.invalid", vec![]));
         };
         if o.criteria != CriteriaKind::Trigger {
@@ -263,7 +266,7 @@ fn trigger(
         }
         let formatted = o.formatted_display_name();
         // `getScore`: a primed (unlocked) score, locked again.
-        let current = match board.score(&player.name, &objective) {
+        let current = match board.score(&player.name, objective) {
             Some(s) if !s.locked => s.value,
             _ => {
                 return Err(CommandError::new(
@@ -272,7 +275,7 @@ fn trigger(
                 ));
             }
         };
-        board.set_locked(&player.name, &objective, true);
+        board.set_locked(&player.name, objective, true);
         let value = match op {
             TriggerOp::Simple => current.wrapping_add(1),
             TriggerOp::Add => {
@@ -280,7 +283,7 @@ fn trigger(
             }
             TriggerOp::Set => *parsed.args.int("value").ok_or_else(|| missing("value"))?,
         };
-        board.set_score(&player.name, &objective, value, Some(&player.display));
+        board.set_score(&player.name, objective, value, Some(&shown));
         (value, formatted)
     };
     let message = match op {
@@ -318,7 +321,7 @@ fn dialog(
                     .global
                     .world
                     .registries
-                    .get("minecraft:dialog")
+                    .get(names::command_argument_type::DIALOG)
                     .and_then(|entries| entries.iter().position(|e| e == id))
                     .and_then(|i| i32::try_from(i).ok())
                     .ok_or_else(|| {

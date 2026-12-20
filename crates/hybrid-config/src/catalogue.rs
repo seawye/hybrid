@@ -5,8 +5,8 @@
 //! group key must be unique across both sets. Performance knobs live under `performance.*`.
 
 use crate::rule::{
-    AutoOr, BackupFormat, DisabledOr, ExtraData, HardwareClass, HugePages, PluginRuntime,
-    RedstoneImplementation, StorageLayout, VanillaOr, WorldFormat,
+    AutoOr, BackupFormat, DisabledOr, ExtraData, HardwareClass, HugePages, JournalCut,
+    PluginRuntime, RedstoneImplementation, StorageLayout, VanillaOr, WorldFormat,
 };
 use crate::rules;
 
@@ -57,8 +57,8 @@ rules! {
             /// Threads that share a parallel phase of a world's tick (in crowds: the entity
             /// packets, the delivery of sounds and particles, the advancement checks; with players
             /// spread out: the ticking checks of the chunks for natural spawning and random
-            /// ticks; the tiles of `region-threading`), the tick thread included. 0 = one per core the server may
-            /// use; 1 = the tick thread alone. The other threads are tick helpers at the tick
+            /// ticks; the tiles of `parallel-chunk-ticks`), the tick thread included. 0 = one per
+            /// core the server may use; 1 = the tick thread alone. The other threads are tick helpers at the tick
             /// threads' OS priority (not the compute workers, which run below it). The result is
             /// the same with any number, only the speed differs.
             tick_phases: u16 = "tick-phases", Setting, range = [0, 1024], restart = true,
@@ -80,7 +80,8 @@ rules! {
         }
         /// Weak hardware: a startup calibration of one core (cached in `cache/hardware.toml`),
         /// the cores, CPU quota, steal time and memory give the class. On weak hardware unset
-        /// defaults change without capping anything: `network.compression-level` 2 and the
+        /// defaults change without capping anything: `network.compression-level` `"auto"`
+        /// starts from level 2 instead of 4 (slow links still get the slower levels) and the
         /// overload regulator on (`tick-millis` 45, `memory-percent` 85, `min-view-distance` 4,
         /// 2 below 192 MiB of memory), below 384 MiB of memory also
         /// `performance.chunks.packet-recompression` 0; without a memory limit the free
@@ -172,9 +173,9 @@ rules! {
             extra_data: ExtraData = "extra-data", Setting, restart = true,
                 vanilla = ExtraData::Hybrid, balanced = ExtraData::Paper,
                 spigot = ExtraData::Spigot;
-            /// Format of the chunk, entity and POI files of new worlds: `"anvil"`, Vanilla's region
-            /// files (`.mca`, compatible with Paper/Spigot tools and region readers such as Chunky),
-            /// or `"hybrid"`, the own format (`.vwr`; `hybrid export` writes a Vanilla copy).
+            /// Format of the chunk, entity and POI files of new worlds: `"hybrid"`, the own
+            /// format (about 1.75 × smaller than Anvil, loads and saves several times faster,
+            /// `hybrid export` writes a Vanilla copy), or `"anvil"`, Vanilla's region files.
             /// An existing world keeps its format unless `convert-world` is set.
             world_format: WorldFormat = "world-format", Setting, restart = true,
                 vanilla = WorldFormat::Anvil;
@@ -207,6 +208,19 @@ rules! {
             /// `sync-chunk-writes` is on). Save rounds and `save-all flush` commit at their end.
             commit_interval: u32 = "commit-interval", Performance, range = [5, 300],
                 vanilla = 30;
+            /// What a commit writes of the live entities and block entities: `"incremental"`
+            /// takes only those whose items, inventories, chunk or riding changed since they
+            /// were last written, the save rounds before it write the rest from the time left
+            /// in the ticks (their positions and timers are then up to a second older);
+            /// `"full"` writes all of them at every commit, which costs more the bigger the
+            /// world is.
+            journal_cut: JournalCut = "journal-cut", Performance, restart = true,
+                vanilla = JournalCut::Incremental;
+            /// Checks every incremental commit against a full one: a difference in items,
+            /// entities or riding is logged as an error and that commit is written in full.
+            /// For test servers; costs as much as a full commit.
+            journal_cut_verify: bool = "journal-cut-verify", Setting, restart = true,
+                vanilla = false;
             /// Reads the neighbours of a loaded chunk in its 4 × 4 tile along when they lie
             /// next to it in the file, and keeps them for a short time: fewer disk reads for
             /// moving players.
@@ -306,7 +320,7 @@ rules! {
             /// `https://api.github.com/repos/seawye/hybrid/releases` shortly after the start
             /// and then once a day; nothing is sent but the request, with `Hybrid/<version>`
             /// as its User-Agent. Off: no request at all.
-            check: bool = "check", Setting, vanilla = false;
+            check: bool = "check", Setting, vanilla = true;
             /// Also download a newer release for the same Minecraft version in the
             /// background, verified against the checksums the release publishes, as
             /// `<program>.new` next to the server program: it replaces the program on the next
@@ -505,7 +519,7 @@ rules! {
             /// Commands nobody may run: players, operators, command blocks, functions and the
             /// console. They are left out of the command tree players get, so they are not
             /// suggested either. An entry is a command (`"stop"`, also `minecraft:stop`) or a
-            /// command with subcommands (`"hybrid pregen"`, also `/hyb pregen`). Only the
+            /// command with subcommands (`"hybrid pregen"`, also `/soul pregen`). Only the
             /// `admin` source of the control socket (`admin.control-socket`) runs them.
             blocked: Vec<String> = "blocked", Setting, restart = true, vanilla = Vec::new();
         }
@@ -519,22 +533,22 @@ rules! {
         }
         /// Redstone.
         redstone: RedstoneRules = "performance.redstone" {
-            /// The redstone wire implementation. "vanilla" is tick-exact. "alternate-current"
-            /// follows Alternate Current (by Space Walker, MIT): a change computes the power of
-            /// the whole connected wire network in one pass and then updates every block
-            /// around the changed wires once, instead of Vanilla's recursive updates with
-            /// thousands of redundant ones. Final wire powers are the same as Vanilla's, but
+            /// The redstone wire implementation. "vanilla" (every profile's default) is
+            /// tick-exact. "alternate-current" follows Alternate Current (by Space Walker, MIT):
+            /// a change computes the power of the whole connected wire network in one pass and
+            /// then updates every block around the changed wires once, instead of Vanilla's
+            /// recursive updates with thousands of redundant ones, which makes large dust
+            /// networks several times cheaper. Final wire powers are the same as Vanilla's, but
             /// the order of the neighbour and shape updates differs: it follows the direction
             /// power flows in (front, back, right, left, down, up of each wire, wires nearest
-            /// the change first) instead of Vanilla's location-dependent hash order, so a
-            /// circuit behaves the same in every rotation and place, but contraptions that
-            /// depend on Vanilla's update order (some piston and observer builds) can behave
-            /// differently. Wires powered only by blocks update north first. Only the
-            /// `performance` profile uses it (Paper's own default is its vanilla wire); set
-            /// "vanilla" there if such a contraption breaks.
+            /// the change first) instead of Vanilla's location-dependent hash order, and wires
+            /// powered only by blocks update north first. Contraptions that depend on Vanilla's
+            /// update order then behave differently: piston doors (such as a 2x2 door driven by
+            /// quasi-connectivity) can end in another state, comparator circuits can keep
+            /// another output, and pistons and observers racing for the same update fire in
+            /// another order, pushing other blocks. Use it only where no such builds exist.
             implementation: RedstoneImplementation = "implementation", Performance,
-                restart = true, vanilla = RedstoneImplementation::Vanilla,
-                performance = RedstoneImplementation::AlternateCurrent;
+                restart = true, vanilla = RedstoneImplementation::Vanilla;
         }
         /// Development and test helpers. Never needed on a production server.
         debug: DebugRules = "debug" {
@@ -587,7 +601,8 @@ rules! {
             /// what is sent (a slow upload), its chunk packets get the smallest of the levels 6,
             /// 9 and 10 that still compresses at least four times as fast as the connection
             /// carries the data, measured per connection: 4 to 10 % fewer bytes, and the CPU
-            /// never holds the connection up. With a single network thread always level 4. A
+            /// never holds the connection up. On weak hardware (`performance.hardware`) level 2
+            /// instead of 4. With a single network thread always that level. A
             /// chunk packet compressed at a slower level is kept and serves every player.
             compression_level: AutoOr<u8> = "compression-level", Performance, range = [1, 12],
                 restart = true, vanilla = AutoOr::Auto;
@@ -630,12 +645,12 @@ rules! {
         /// translated to the server's version and back, like with ViaVersion.
         multiversion: MultiversionRules = "multiversion" {
             /// Older versions whose clients may join: `"all"` (every version this build
-            /// translates), `"none"`, or a comma-separated list of releases such as
-            /// `"1.21.8, 1.21.10, 1.21.11, 26.1.2, 26.2, 26.3"` (a release accepts every
-            /// release of its protocol). Clients of the server's own version (26.4) are not
-            /// translated and pay nothing.
+            /// translates, currently 1.20 to 26.4), `"none"`, or a comma-separated list of
+            /// releases such as `"1.21.4, 26.2"` (a release accepts every release of its
+            /// protocol). Clients of the server's own version are not translated and pay
+            /// nothing.
             versions: String = "versions", Setting, restart = true,
-                vanilla = String::from("1.21.8, 1.21.10, 1.21.11, 26.1.2, 26.2, 26.3");
+                vanilla = String::from("all");
         }
         /// Native plugins in `plugins/`: packages with a `plugin.toml` and a library built
         /// against the plugin API. Plugins are trusted code with the server's rights.
@@ -742,7 +757,7 @@ rules! {
             /// The relay's tunnel port (`host:port`); the default is the public relay of the
             /// Hybrid project.
             relay: String = "relay", Setting,
-                vanilla = String::new();
+                vanilla = String::from("tunnel.hybrid.local:25580");
             /// Own tunnel name (`/hybrid tunnel name <name>`): players join
             /// `<name>.<relay domain>`. Empty = the name the relay derives from the key.
             name: String = "name", Setting, vanilla = String::new();

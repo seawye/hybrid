@@ -44,17 +44,22 @@ pub struct KindData {
     /// displays (see [`crate::decoration`]).
     pub decor: Dense<crate::state::decoration::Decor>,
     /// Entity tags (`Entity.tags`) of the entities that have any.
-    pub(crate) tags: std::collections::HashMap<EntityId, Vec<String>>,
+    pub(crate) tags:
+        crate::state::cut::TrackedMap<EntityId, Vec<String>, hybrid_base::hash::FxBuildHasher>,
     /// Plugins' persistent data (`BukkitValues`, as Paper saves it) of the entities that have
     /// any.
-    pub(crate) persistent: std::collections::HashMap<EntityId, hybrid_nbt::Compound>,
+    pub(crate) persistent: crate::state::cut::TrackedMap<EntityId, hybrid_nbt::Compound>,
     /// The keys Paper, Spigot and Bukkit add to saved entities
     /// ([`super::foreign_entity_key`]) of the entities loaded with any: kept as they are and
     /// saved again.
-    pub(crate) foreign: std::collections::HashMap<EntityId, hybrid_nbt::Compound>,
+    pub(crate) foreign: crate::state::cut::TrackedMap<EntityId, hybrid_nbt::Compound>,
     /// The Paper state of the entities a plugin changed ([`super::Entities::paper`]); empty
     /// in a world without any.
-    pub(crate) paper: FxHashMap<EntityId, crate::state::plugin_state::entity::PaperState>,
+    pub(crate) paper: crate::state::cut::TrackedMap<
+        EntityId,
+        crate::state::plugin_state::entity::PaperState,
+        hybrid_base::hash::FxBuildHasher,
+    >,
     /// Why and where entities were added while plugins were loaded
     /// ([`super::Entities::spawn_info`]); empty in a world without plugins.
     pub(crate) spawn_info: FxHashMap<EntityId, crate::state::plugin_state::extra::SpawnInfo>,
@@ -68,7 +73,8 @@ pub struct KindData {
     /// survival state; `recheckStatus` runs when one is recorded to or read).
     pub combat: FxHashMap<EntityId, crate::state::survival::combat::CombatTracker>,
     /// Rare `Entity` and `Mob` NBT state of the entities that have any.
-    pub(crate) extras: std::collections::HashMap<EntityId, EntityExtra>,
+    pub(crate) extras:
+        crate::state::cut::TrackedMap<EntityId, EntityExtra, hybrid_base::hash::FxBuildHasher>,
     /// `LeashData.angularMomentum` of the leashed entities.
     pub leash_momentum: FxHashMap<EntityId, f64>,
     /// The portal state (`portalProcess`, `portalCooldown`) of the entities besides players
@@ -79,7 +85,8 @@ pub struct KindData {
     pub max_damage_cooldown: FxHashMap<EntityId, i32>,
     /// The attributes plugins gave mobs and players beyond their type's
     /// (`Attributable.registerAttribute`; not saved).
-    pub registered_attributes: FxHashMap<EntityId, Vec<hybrid_item::effect::attribute::Attribute>>,
+    pub registered_attributes:
+        FxHashMap<EntityId, Vec<hybrid_item::effect::attribute::Attribute>>,
     /// The equipment of the mobs that held any when a plugin listening to
     /// `EQUIPMENT_CHANGE` last saw them (`lastEquipmentItems`, by `EquipmentSlot` ordinal):
     /// empty while no plugin listens ([`crate::mob::equipment::changed_event`]).

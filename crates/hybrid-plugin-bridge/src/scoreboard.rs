@@ -27,10 +27,11 @@ fn with_board<R>(
     result
 }
 
-/// A name of an objective, holder or team.
+/// A name of an objective, holder or team: any text, empty or with spaces, as Paper's
+/// `registerNewObjective`, `registerNewTeam` and `Team.addEntry` take it.
 pub(super) fn name(s: &str) -> Result<&str> {
-    if s.is_empty() || s.len() > 32767 {
-        return Err(Error::invalid("a name is empty or too long"));
+    if s.len() > 32767 {
+        return Err(Error::invalid("a name is too long"));
     }
     Ok(s)
 }
@@ -54,10 +55,8 @@ pub(super) fn objective_add(
     let criteria =
         CriteriaKind::by_name(criterion).ok_or_else(|| Error::invalid("unknown criterion"))?;
     with_board(global, |board| {
-        if objective.contains(' ') || board.objective(objective).is_some() {
-            return Err(Error::invalid(
-                "the objective exists or its name has a space",
-            ));
+        if board.objective(objective).is_some() {
+            return Err(Error::invalid("the objective exists"));
         }
         board.add_objective(Objective {
             name: objective.to_owned(),
@@ -159,8 +158,8 @@ pub(super) fn score_reset(
 pub(super) fn team_add(global: &dyn PluginFrame, team: &str) -> Result<()> {
     let team = name(team)?;
     with_board(global, |board| {
-        if team.contains(' ') || !board.add_team(team) {
-            return Err(Error::invalid("the team exists or its name has a space"));
+        if !board.add_team(team) {
+            return Err(Error::invalid("the team exists"));
         }
         Ok(())
     })

@@ -1,6 +1,7 @@
-abi 1.0
+abi 1.1
 type TaskFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx)->Status
-struct TaskSpec size=96 align=8
+const task_flag::BETWEEN_TICKS: u32 = 1
+struct TaskSpec size=104 align=8
   size: u32 @0
   owner: Owner @8
   delay_ticks: u64 @48
@@ -9,6 +10,7 @@ struct TaskSpec size=96 align=8
   drop: Option<DropFn> @72
   user: *mutc_void @80
   retired: Option<TaskFn> @88
+  flags: u32 @96
 struct Scheduler size=40 align=8
   schedule(plugin:PluginId,spec:In<TaskSpec>)->u64 [host] @8
   cancel(plugin:PluginId,task:u64) [host] @16

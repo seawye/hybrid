@@ -1,6 +1,7 @@
 //! Spawn protection of a world's players (`isUnderSpawnProtection`): the radius a plugin may
 //! change at run time (`set_spawn_protection`).
 
+use hybrid_data::names;
 use std::sync::atomic::Ordering;
 
 use hybrid_game::level::Level;
@@ -14,7 +15,7 @@ impl WorldPlayers {
         let spawn = crate::world::effective_spawn(level, self.level.spawn).0;
         let radius = global.world.spawn_protection.load(Ordering::Relaxed);
         SpawnProtection {
-            active: self.level.dimension.as_str() == "minecraft:overworld"
+            active: self.level.dimension.as_str() == names::dimension::OVERWORLD
                 && radius > 0
                 && !global.roster.access.ops().is_empty(),
             x: hybrid_base::math::floor(spawn.x),

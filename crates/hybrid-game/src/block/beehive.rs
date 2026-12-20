@@ -14,6 +14,7 @@
 )]
 
 use crate::actions::{Game, MobActions, MobKinds, MobNbt, MobWildlife, Spawn};
+use hybrid_data::names;
 
 use hybrid_base::random::RandomSource;
 use hybrid_base::{Aabb, BlockPos, Direction, Vec3};
@@ -695,7 +696,7 @@ pub fn release_bees_and_reset_honey_level(
 
 /// The honeycomb a full hive drops (`minecraft:harvest/beehive`).
 fn honeycomb_drops(level: &mut Level, state: BlockState) -> Vec<ItemStack> {
-    const TABLE: &str = "minecraft:harvest/beehive";
+    const TABLE: &str = names::loot_table::HARVEST_BEEHIVE;
     if !level.game_data().is_some_and(|d| d.loot.has_table(TABLE)) {
         return vec![ItemStack::new(items::HONEYCOMB.0, 3)];
     }
@@ -705,7 +706,7 @@ fn honeycomb_drops(level: &mut Level, state: BlockState) -> Vec<ItemStack> {
 /// `dropHoneycomb`: the drops of `minecraft:harvest/beehive` (three honeycombs; without the
 /// table, unit tests, those three).
 pub fn drop_honeycomb(level: &mut Level, pos: BlockPos, state: BlockState) {
-    const TABLE: &str = "minecraft:harvest/beehive";
+    const TABLE: &str = names::loot_table::HARVEST_BEEHIVE;
     if !level.game_data().is_some_and(|d| d.loot.has_table(TABLE)) {
         super::drops::pop_resource(level, pos, ItemStack::new(items::HONEYCOMB.0, 3));
         return;
@@ -829,7 +830,7 @@ pub fn player_destroy(
     };
     let prevents = level.game_data().is_some_and(|d| {
         let set = d.holder_set(
-            "minecraft:enchantment",
+            names::registry::ENCHANTMENT,
             "#minecraft:prevents_bee_spawns_when_mining",
         );
         crate::item::enchantments(tool)

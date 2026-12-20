@@ -1,0 +1,113 @@
+{
+  "description": "Random parity scenario (#132), seed 30066, shrunk: block.",
+  "tier": "fast",
+  "time": 1000,
+  "difficulty": "normal",
+  "region": [
+    [
+      0,
+      -62,
+      0
+    ],
+    [
+      15,
+      -36,
+      15
+    ]
+  ],
+  "ticks": 36,
+  "setup": [
+    {
+      "op": "set",
+      "pos": [
+        9,
+        -60,
+        7
+      ],
+      "block": "minecraft:sweet_berry_bush[age=3]"
+    }
+  ],
+  "entities": [
+    {
+      "name": "p",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        10.5,
+        -60.0,
+        8.5
+      ],
+      "rot": [
+        135.0,
+        0.0
+      ],
+      "inventory": [
+        [
+          0,
+          "minecraft:diamond_shovel",
+          1
+        ],
+        [
+          1,
+          "minecraft:flint_and_steel",
+          1
+        ],
+        [
+          2,
+          "minecraft:wooden_axe",
+          1
+        ],
+        [
+          3,
+          "minecraft:wooden_axe",
+          1
+        ],
+        [
+          34,
+          "minecraft:arrow",
+          16
+        ],
+        [
+          30,
+          "minecraft:stone_pickaxe",
+          1
+        ]
+      ],
+      "food": 16
+    }
+  ],
+  "actions": [
+    {
+      "tick": 20,
+      "op": "packet",
+      "entity": "p",
+      "packet": "player_action",
+      "data": "000000028000007fc30101",
+      "what": "PlayerActionPacket { action: StartDestroyBlock, pos: BlockPos { x: 10, y: -61, z: 7 }, direction: 1, sequence: 1 }"
+    },
+    {
+      "tick": 35,
+      "op": "packet",
+      "entity": "p",
+      "packet": "player_action",
+      "data": "030000028000007fc30102",
+      "what": "PlayerActionPacket { action: StopDestroyBlock, pos: BlockPos { x: 10, y: -61, z: 7 }, direction: 1, sequence: 2 }"
+    },
+    {
+      "tick": 36,
+      "op": "packet",
+      "entity": "p",
+      "packet": "set_carried_item",
+      "data": "0001",
+      "what": "SetCarriedItem { slot: 1 }"
+    },
+    {
+      "tick": 36,
+      "op": "packet",
+      "entity": "p",
+      "packet": "use_item_on",
+      "data": "000000028000007fc3013f0000003f8000003f000000000003",
+      "what": "UseItemOn { hand: MainHand, pos: BlockPos { x: 10, y: -61, z: 7 }, face: 1, cursor_x: 0.5, cursor_y: 1.0, cursor_z: 0.5, inside: false, world_border_hit: false, sequence: 3 }"
+    }
+  ]
+}

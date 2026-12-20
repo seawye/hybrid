@@ -103,6 +103,7 @@ impl CommonGoal {
             walk,
             sprint,
             to_avoid: None,
+            avoid_pos: Vec3::ZERO,
         }
     }
 
@@ -515,6 +516,7 @@ pub fn can_use(t: &mut Tick<'_, '_>, g: &mut CommonGoal) -> bool {
             kinds,
             max_dist,
             to_avoid,
+            avoid_pos,
             ..
         } => {
             let d = f64::from(*max_dist);
@@ -556,13 +558,14 @@ pub fn can_use(t: &mut Tick<'_, '_>, g: &mut CommonGoal) -> bool {
                 return false;
             };
             *to_avoid = Some(avoid);
-            let Some(avoid_pos) = t.other(avoid).map(|o| o.pos) else {
+            let Some(at) = t.other(avoid).map(|o| o.pos) else {
                 return false;
             };
-            let Some(pos) = randompos::default_pos_away(t, 16, 7, avoid_pos) else {
+            *avoid_pos = at;
+            let Some(pos) = randompos::default_pos_away(t, 16, 7, at) else {
                 return false;
             };
-            if avoid_pos.distance_to_sqr(pos) < avoid_pos.distance_to_sqr(t.pos()) {
+            if at.distance_to_sqr(pos) < at.distance_to_sqr(t.pos()) {
                 return false;
             }
             let path = nav::create_path_to(t, BlockPos::containing(pos.x, pos.y, pos.z), 0);
@@ -694,18 +697,20 @@ pub fn tick(t: &mut Tick<'_, '_>, g: &mut CommonGoal) {
         CommonGoal::Move(m) => super::movement::tick(t, m),
         CommonGoal::Avoid {
             to_avoid,
+            avoid_pos,
             walk,
             sprint,
             ..
         } => {
-            // The path outlives the threat. Even a dying target still sets the pace.
-            let Some(pos) = to_avoid
-                .and_then(|id| t.ents.store.get(id))
-                .map(|e| e.pos())
-            else {
+            // The path outlives the threat. Even a dying or removed target still sets the
+            // pace, a removed one from where it was last.
+            let Some(id) = *to_avoid else {
                 return;
             };
-            let speed = if distance_sqr(t, pos) < 49.0 {
+            if let Some(e) = t.ents.store.get(id) {
+                *avoid_pos = e.pos();
+            }
+            let speed = if distance_sqr(t, *avoid_pos) < 49.0 {
                 *sprint
             } else {
                 *walk

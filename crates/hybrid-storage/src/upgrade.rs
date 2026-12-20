@@ -15,6 +15,7 @@
 //! fluids are dropped and block entities of an unknown type keep their data without a type, as
 //! Vanilla skips them.
 
+use hybrid_data::names;
 use std::fmt::Write as _;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -88,7 +89,7 @@ pub struct IdRemap {
 impl IdRemap {
     /// The remap of the id table `text` written by `data_version`.
     pub fn parse(data_version: u32, text: &str) -> io::Result<Self> {
-        let air = BlockId::by_name("minecraft:air").map_or(0, |b| b.default_state().0);
+        let air = BlockId::by_name(names::block::AIR).map_or(0, |b| b.default_state().0);
         let mut remap = IdRemap {
             data_version,
             states: Box::default(),
@@ -413,7 +414,7 @@ pub(crate) mod tests {
     /// Stored properties a block lost are dropped, new ones take their default values.
     #[test]
     fn states_keep_the_properties_the_block_still_has() {
-        let block = BlockId::by_name("minecraft:oak_log").unwrap();
+        let block = BlockId::by_name(hybrid_data::names::block::OAK_LOG).unwrap();
         let x = block.default_state().with_by_name("axis", "x").unwrap();
         assert_eq!(
             map_state(DATA_VERSION.cast_unsigned(), "minecraft:oak_log[axis=x]"),
@@ -427,7 +428,10 @@ pub(crate) mod tests {
             (Some(x.0), false)
         );
         assert_eq!(
-            map_state(DATA_VERSION.cast_unsigned(), "minecraft:oak_log"),
+            map_state(
+                DATA_VERSION.cast_unsigned(),
+                hybrid_data::names::block::OAK_LOG
+            ),
             (Some(block.default_state().0), false)
         );
         assert_eq!(
@@ -441,8 +445,12 @@ pub(crate) mod tests {
     #[test]
     fn flowing_fluids_of_26_3_map_to_their_fluid() {
         let remap = IdRemap::parse(DATA_VERSION_26_3, &table_with_26_3_fluids()).unwrap();
-        let [empty, water, lava] =
-            ["minecraft:empty", "minecraft:water", "minecraft:lava"].map(|name| FLUID.id(name));
+        let [empty, water, lava] = [
+            hybrid_data::names::fluid::EMPTY,
+            hybrid_data::names::fluid::WATER,
+            hybrid_data::names::fluid::LAVA,
+        ]
+        .map(|name| FLUID.id(name));
         assert_eq!(
             (0..5).map(|old| remap.fluid(old)).collect::<Vec<_>>(),
             [empty, water, water, lava, lava]

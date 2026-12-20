@@ -31,7 +31,7 @@ pub use properties::{
 };
 pub use rule::{
     AntiXrayMode, AutoOr, BackupFormat, ColdChunks, DisabledOr, ExtraData, FullRingShape,
-    GeneratorEngine, HardwareClass, HugePages, Kind, PluginRuntime, Profile,
+    GeneratorEngine, HardwareClass, HugePages, JournalCut, Kind, PluginRuntime, Profile,
     RedstoneImplementation, RuleInfo, RuleSet, RuleValue, StorageLayout, ValueShape, ValueType,
     VanillaOr, WorldFormat,
 };
@@ -50,7 +50,7 @@ pub const PROPERTIES_FILE: &str = "server.properties";
 pub const HYBRID_FILE: &str = "hybrid.toml";
 /// File name of the configuration before the project was renamed (#480): read when
 /// [`HYBRID_FILE`] is missing and renamed to it on the first start.
-pub const LEGACY_FILE: &str = "legacy-hybrid.toml";
+pub const LEGACY_FILE: &str = "vanillite.toml";
 
 /// The loaded configuration of a server.
 #[derive(Clone, Debug)]
@@ -212,8 +212,120 @@ const RETIRED_KEYS: &[(&str, &str)] = &[
         "maintenance",
         "maintenance mode was removed: a plugin can provide one",
     ),
+    (
+        "performance.chunks.warm-spawn",
+        "the spawn area now loads on demand in every profile",
+    ),
     ("backup.skip-forks", "forks of worlds were removed"),
 ];
+
+/// Tables that were renamed, `(old, new)`. A `hybrid.toml` (at the top or in a world's
+/// section) and the variables (`HYBRID_<OLD>__*`) may still use the old name: it is read as
+/// the new one, and the file is rewritten to the new name on the next start, with a note in the
+/// log. A key set under both names keeps the value under the new one.
+const RENAMED_TABLES: &[(&str, &str)] = &[(
+    // The mode only runs the chunk-tick phase (natural spawning, random ticks) per tile in
+    // parallel; the world keeps one owning thread.
+    "performance.region-threading",
+    "performance.parallel-chunk-ticks",
+)];
+
+/// Moves the [`RENAMED_TABLES`] of a parsed `hybrid.toml` table (the top or a world's
+/// section) to their new names.
+fn rename_tables(table: &mut toml::Table) {
+    for (old, new) in RENAMED_TABLES {
+        let (Some((parent, old)), Some((_, new))) = (old.rsplit_once('.'), new.rsplit_once('.'))
+        else {
+            continue;
+        };
+        let parent = parent
+            .split('.')
+            .try_fold(&mut *table, |t, part| t.get_mut(part)?.as_table_mut());
+        let Some(parent) = parent else { continue };
+        let Some(value) = parent.remove(old) else {
+            continue;
+        };
+        match (parent.get_mut(new), value) {
+            (Some(toml::Value::Table(target)), toml::Value::Table(source)) => {
+                for (key, value) in source {
+                    target.entry(key).or_insert(value);
+                }
+            }
+            (Some(_), _) => {}
+            (None, value) => {
+                parent.insert(new.to_owned(), value);
+            }
+        }
+    }
+}
+
+/// The variable that set the rule `key` under the former name of its table
+/// ([`RENAMED_TABLES`]); `None` for a rule outside a renamed table.
+pub(crate) fn former_env_name(key: &str) -> Option<String> {
+    RENAMED_TABLES.iter().find_map(|(old, new)| {
+        let rest = key.strip_prefix(new)?.strip_prefix('.')?;
+        Some(env_name(&format!("{old}.{rest}")))
+    })
+}
+
+/// Rewrites the [`RENAMED_TABLES`] that `text` sets in the file at `path` to their new names;
+/// returns the text (unchanged if it does not parse: loading reports that, and reads the old
+/// names as the new ones).
+fn rewrite_renamed_tables(path: &Path, mut text: String) -> String {
+    let Ok(table) = text.parse::<toml::Table>() else {
+        return text;
+    };
+    let worlds = table.get("worlds").and_then(toml::Value::as_table);
+    let sections = std::iter::once(Vec::new()).chain(
+        worlds
+            .into_iter()
+            .flat_map(|w| w.keys().map(|d| vec!["worlds".to_owned(), d.clone()])),
+    );
+    let mut changed = false;
+    for section in sections {
+        for (old, new) in RENAMED_TABLES {
+            let (Some((parent, old_name)), Some((_, new_name))) =
+                (old.rsplit_once('.'), new.rsplit_once('.'))
+            else {
+                continue;
+            };
+            let mut parts = section.clone();
+            parts.extend(parent.split('.').map(str::to_owned));
+            let place = |name: &str| {
+                section
+                    .iter()
+                    .map(String::as_str)
+                    .chain([parent, name])
+                    .collect::<Vec<_>>()
+                    .join(".")
+            };
+            match edit::rename_in_text(&text, &parts, old_name, new_name) {
+                Ok(Some(edited)) => {
+                    text = edited;
+                    changed = true;
+                    log::info!(
+                        "{HYBRID_FILE}: renamed [{}] to [{}] (same settings)",
+                        place(old_name),
+                        place(new_name)
+                    );
+                }
+                Ok(None) => {}
+                Err(e) => log::warn!(
+                    "{HYBRID_FILE}: cannot rename [{}] to [{}] ({e}); it is read as the new name",
+                    place(old_name),
+                    place(new_name)
+                ),
+            }
+        }
+    }
+    if changed && let Err(e) = write_private(path, &text) {
+        log::warn!(
+            "{HYBRID_FILE} cannot be written ({e}): it keeps the old table names, which are \
+             read as the new ones"
+        );
+    }
+    text
+}
 
 /// Removes the [`RETIRED_KEYS`] that `text` sets from the file at `path`; returns the text
 /// without them (unchanged if it does not parse: loading reports that).
@@ -419,6 +531,7 @@ impl Config {
             let text = move_voice_section(dir, &toml_path, text);
             note_voice_variables();
             let text = drop_retired_keys(&toml_path, text);
+            let text = rewrite_renamed_tables(&toml_path, text);
             let text = trim_section::move_to_plugin(dir, &toml_path, text);
             migrate_retired_profile(&toml_path, text)
         } else {
@@ -559,6 +672,7 @@ impl Config {
         };
         let schedule =
             std::sync::Arc::new(schedule::Schedule::from_toml(table.remove("schedule"))?);
+        rename_tables(&mut table);
         let world_sections = match table.remove("worlds") {
             Some(toml::Value::Table(worlds)) => worlds,
             Some(other) => return Err(format!("worlds: expected a table, found {other}")),
@@ -583,9 +697,10 @@ impl Config {
         let mut worlds = BTreeMap::new();
         let mut explicit_worlds = BTreeMap::new();
         for (dimension, section) in world_sections {
-            let toml::Value::Table(section) = section else {
+            let toml::Value::Table(mut section) = section else {
                 return Err(format!("worlds.{dimension:?}: expected a table"));
             };
+            rename_tables(&mut section);
             let mut rules = world_defaults.clone();
             let mut set = BTreeSet::new();
             for (key, value) in flatten(&section) {
@@ -798,12 +913,22 @@ impl EnvOverrides {
         let vars: BTreeMap<String, String> =
             vars.into_iter().filter(|(_, v)| !v.is_empty()).collect();
         let mut overrides = EnvOverrides {
-            profile: vars.get("HYBRID_PROFILE").filter(|p| *p != KEEP).cloned(),
+            profile: vars
+                .get("HYBRID_PROFILE")
+                .filter(|p| *p != KEEP)
+                .cloned(),
             values: BTreeMap::new(),
         };
         for rule in ServerRules::RULES.iter().chain(WorldRules::RULES) {
             let fixed = rule.value.ty == ValueType::Bool || !rule.value.choices.is_empty();
-            if let Some(value) = vars.get(&env_name(rule.key))
+            let name = env_name(rule.key);
+            let value = vars.get(&name).or_else(|| {
+                let former = former_env_name(rule.key)?;
+                let value = vars.get(&former)?;
+                log::info!("{former} is read as {name}, its new name: rename the variable");
+                Some(value)
+            });
+            if let Some(value) = value
                 && !(fixed && value == KEEP)
             {
                 overrides.values.insert(rule.key.to_owned(), value.clone());

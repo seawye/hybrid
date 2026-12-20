@@ -10,6 +10,7 @@
 
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Vec3};
+use hybrid_data::names;
 use hybrid_protocol::SharedPacket;
 use hybrid_protocol::packets::play::clientbound::SwingAnimation;
 use hybrid_protocol::packets::play::serverbound::Hand;
@@ -649,7 +650,11 @@ pub fn is_alive(t: &Tick<'_, '_>, id: EntityId) -> bool {
     t.ents.store.get(id).is_some()
 }
 
-fn tracker_eye_y(t: &Tick<'_, '_>, id: EntityId, e: &hybrid_world::entity::EntityRef<'_>) -> f64 {
+fn tracker_eye_y(
+    t: &Tick<'_, '_>,
+    id: EntityId,
+    e: &hybrid_world::entity::EntityRef<'_>,
+) -> f64 {
     t.other(id).map_or_else(
         || e.pos().y + f64::from(e.kind().info().eye_height),
         |o| o.eye_y,
@@ -873,7 +878,7 @@ fn projectile_range(t: &Tick<'_, '_>) -> Option<f64> {
         return None;
     }
     let name = crate::item::item_id(held).name();
-    (m.kind == Kind::Piglin && name == "minecraft:crossbow").then_some(8.0)
+    (m.kind == Kind::Piglin && name == names::item::CROSSBOW).then_some(8.0)
 }
 
 /// `BehaviorUtils.isWithinAttackRange(body, target, margin)`.

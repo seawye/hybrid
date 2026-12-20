@@ -2,8 +2,8 @@
 
 /// NBT as JSON for the data-driven parsers (numbers stay numbers, `Byte` too).
 pub fn nbt_to_json(tag: &hybrid_nbt::Tag) -> serde_json::Value {
-    use hybrid_nbt::Tag;
     use serde_json::Value;
+    use hybrid_nbt::Tag;
     match tag {
         Tag::Byte(v) => Value::from(*v),
         Tag::Short(v) => Value::from(*v),

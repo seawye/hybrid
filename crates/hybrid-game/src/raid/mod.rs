@@ -20,6 +20,7 @@ use hybrid_base::jcast;
 use hybrid_base::random::{LegacyRandom, RandomSource};
 use hybrid_base::{BlockPos, SectionPos, Vec3};
 use hybrid_chunk::HeightmapKind;
+use hybrid_data::names;
 use hybrid_nbt::{Compound, List, Tag};
 use hybrid_protocol::SharedPacket;
 use hybrid_protocol::packets::play::clientbound::{
@@ -452,7 +453,7 @@ impl Raid {
             let z3 = p.z + 13.0 / dist * (raid.z - p.z);
             if dist <= 64.0 || self.bar.players().contains(&id) {
                 let packet = SharedPacket::of(&Sound::at(
-                    crate::output::sound_event("minecraft:event.raid.horn"),
+                    crate::output::sound_event(names::sound_event::EVENT_RAID_HORN),
                     SoundSource::Neutral,
                     x3,
                     p.y,
@@ -1065,27 +1066,27 @@ pub fn apply_raid_buffs(
             let enchant = m.random.next_float() <= raid.enchant_odds();
             if enchant {
                 let provider = if wave > num_groups(Difficulty::Normal) {
-                    Some("minecraft:raid/pillager_post_wave_5")
+                    Some(names::enchantment_provider::RAID_PILLAGER_POST_WAVE_5)
                 } else if wave > num_groups(Difficulty::Easy) {
-                    Some("minecraft:raid/pillager_post_wave_3")
+                    Some(names::enchantment_provider::RAID_PILLAGER_POST_WAVE_3)
                 } else {
                     None
                 };
                 if let Some(provider) = provider {
-                    let mut crossbow = crate::mob::equipment::stack("minecraft:crossbow");
+                    let mut crossbow = crate::mob::equipment::stack(names::item::CROSSBOW);
                     enchant_from(data, m, &mut crossbow, provider, special_multiplier);
                     m.equipment.set(EquipmentSlot::MainHand, crossbow);
                 }
             }
         }
         Kind::Vindicator => {
-            let mut axe = crate::mob::equipment::stack("minecraft:iron_axe");
+            let mut axe = crate::mob::equipment::stack(names::item::IRON_AXE);
             let enchant = m.random.next_float() <= raid.enchant_odds();
             if enchant {
                 let provider = if wave > num_groups(Difficulty::Normal) {
-                    "minecraft:raid/vindicator_post_wave_5"
+                    names::enchantment_provider::RAID_VINDICATOR_POST_WAVE_5
                 } else {
-                    "minecraft:raid/vindicator"
+                    names::enchantment_provider::RAID_VINDICATOR
                 };
                 enchant_from(data, m, &mut axe, provider, special_multiplier);
             }

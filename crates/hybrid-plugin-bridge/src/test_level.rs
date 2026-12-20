@@ -1,5 +1,6 @@
 //! A small level for unit tests: a classic superflat world without light or storage.
 
+use hybrid_data::names;
 use std::sync::Arc;
 
 use hybrid_base::{BlockPos, ChunkPos};
@@ -10,7 +11,7 @@ use hybrid_chunk::slots::{
 };
 use hybrid_data::block::BlockState;
 use hybrid_game::level::{Level, LevelSettings};
-use hybrid_world::chunks::{ChunkSettings, ChunkSlots, Chunks, InlineExecutor};
+use hybrid_world::chunks::{ChunkSettings, ChunkSlots, Chunks, Executor, InlineExecutor};
 use hybrid_world::entity::NetworkIds;
 
 struct NoLight;
@@ -25,31 +26,7 @@ impl LightEngine for NoLight {
 
 /// A classic superflat level with the chunks around the origin loaded and block ticking.
 pub fn flat_level() -> Level {
-    hybrid_chunk::facts::install_vanilla(&[], &[], 1);
-    let info = WorldInfo {
-        dimension: "minecraft:overworld".to_owned(),
-        dir: hybrid_platform::env::temp_dir(),
-        min_y: -64,
-        height: 384,
-        seed: 0,
-        has_sky_light: true,
-        biomes: Arc::from(["minecraft:plains".to_owned()]),
-        default_biome: 0,
-        air: BlockState::AIR.0,
-    };
-    let slots = ChunkSlots {
-        store: Arc::new(NullStore),
-        codec: Arc::new(NullCodec),
-        generator: Arc::new(FlatGenerator::classic(&info)),
-        light: Arc::new(NoLight),
-        executor: Arc::new(InlineExecutor),
-    };
-    let settings = ChunkSettings {
-        view_distance: 3,
-        simulation_distance: 3,
-        ..ChunkSettings::default()
-    };
-    let mut chunks = Chunks::new(info, settings, slots);
+    let mut chunks = flat_chunks(Arc::new(InlineExecutor));
     let level = chunks.player_ticket_level();
     chunks.add_ticket(ChunkPos::new(0, 0), level);
     let simulation = chunks.player_simulation_level();
@@ -66,4 +43,34 @@ pub fn flat_level() -> Level {
     );
     level.tick_entity_manager();
     level
+}
+
+/// The chunks of a classic superflat world without light or storage, none loaded, whose
+/// jobs run on `executor`.
+pub fn flat_chunks(executor: Arc<dyn Executor>) -> Chunks {
+    hybrid_chunk::facts::install_vanilla(&[], &[], 1);
+    let info = WorldInfo {
+        dimension: names::dimension::OVERWORLD.to_owned(),
+        dir: hybrid_platform::env::temp_dir(),
+        min_y: -64,
+        height: 384,
+        seed: 0,
+        has_sky_light: true,
+        biomes: Arc::from([names::worldgen::biome::PLAINS.to_owned()]),
+        default_biome: 0,
+        air: BlockState::AIR.0,
+    };
+    let slots = ChunkSlots {
+        store: Arc::new(NullStore),
+        codec: Arc::new(NullCodec),
+        generator: Arc::new(FlatGenerator::classic(&info)),
+        light: Arc::new(NoLight),
+        executor,
+    };
+    let settings = ChunkSettings {
+        view_distance: 3,
+        simulation_distance: 3,
+        ..ChunkSettings::default()
+    };
+    Chunks::new(info, settings, slots)
 }

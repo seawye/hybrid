@@ -45,3 +45,38 @@ fn set_slots_writes_a_double_chest_like_a_hopper() {
     tick(&mut level);
     assert_eq!(level.comparator_output(BlockPos::new(1, y, 0)), 1);
 }
+
+/// A plugin's slot size of a chest (Bukkit's `Inventory.setMaxStackSize`, Paper's transient
+/// `maxStack`): `setItem` cuts to it, lowering it shortens no stack already there, and the
+/// comparator reads the fill against it. Hoppers and entities have none.
+#[test]
+fn plugin_max_stack_limits_set_item_and_the_comparator() {
+    let mut level = flat_level();
+    let y = -60;
+    let pos = BlockPos::new(0, y, 0);
+    assert!(level.set_block(
+        pos,
+        ids::CHEST.default_state().set(FACING, Direction::West),
+        update::ALL
+    ));
+    let comparator = ids::COMPARATOR.default_state().set(FACING, Direction::West);
+    assert!(level.set_block(BlockPos::new(1, y, 0), comparator, update::ALL));
+    level.neighbor_changed(BlockPos::new(1, y, 0), ids::STONE);
+    let chest = ContainerRef::Block(pos);
+    assert_eq!(chest.plugin_max_stack(&level), Some(99));
+    assert!(chest.set_slots(&mut level, 0, vec![ItemStack::new(items::STONE.0, 10)]));
+    assert!(chest.set_plugin_max_stack(&mut level, 1));
+    assert_eq!(chest.plugin_max_stack(&level), Some(1));
+    assert_eq!(chest.get(&level, 0).count, 10);
+    assert!(chest.set_slots(&mut level, 1, vec![ItemStack::new(items::STONE.0, 5)]));
+    assert_eq!(chest.get(&level, 1).count, 1);
+    tick(&mut level);
+    tick(&mut level);
+    // (10 / 1 + 1 / 1) / 27 of the way: floor(0.407 * 14) + 1.
+    assert_eq!(level.comparator_output(BlockPos::new(1, y, 0)), 6);
+
+    let hopper = BlockPos::new(3, y, 0);
+    assert!(level.set_block(hopper, ids::HOPPER.default_state(), update::ALL));
+    assert_eq!(ContainerRef::Block(hopper).plugin_max_stack(&level), None);
+    assert!(!ContainerRef::Block(hopper).set_plugin_max_stack(&mut level, 1));
+}

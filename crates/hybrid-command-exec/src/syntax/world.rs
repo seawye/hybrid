@@ -1,6 +1,7 @@
 //! Syntax of the world commands: gamerule, kill, seed, time, weather.
 
 use hybrid_command::{ArgumentType, Builder, Dispatcher, argument, literal};
+use hybrid_data::names;
 
 use super::{CommandId, level, suggest};
 
@@ -50,7 +51,7 @@ fn clock_nodes(node: Builder<CommandId>) -> Builder<CommandId> {
                 argument(
                     "timeline",
                     ArgumentType::Resource {
-                        registry: "minecraft:timeline",
+                        registry: names::registry::TIMELINE,
                     },
                 )
                 .suggests(suggest::TIMELINES)
@@ -71,7 +72,7 @@ pub(super) fn register_time(d: &mut Dispatcher<CommandId>) {
             .then(literal("of").then(clock_nodes(argument(
                 "clock",
                 ArgumentType::Resource {
-                    registry: "minecraft:world_clock",
+                    registry: names::registry::WORLD_CLOCK,
                 },
             )))),
     );

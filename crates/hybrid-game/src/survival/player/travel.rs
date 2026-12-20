@@ -1,9 +1,47 @@
 //! The server-side travel simulation of a player: gravity, air and fluid travel, gliding and the move itself.
 
 use crate::actions::{ElytraActions, Game, MobActions, MobLiving};
+use hybrid_data::names;
 
 #[allow(clippy::wildcard_imports, reason = "moved out of the parent module")]
 use super::*;
+
+pub(super) fn cut_off(v: Vec3) -> Vec3 {
+    let (x, z) = if v.x * v.x + v.z * v.z < 9.0e-6 {
+        (0.0, 0.0)
+    } else {
+        (v.x, v.z)
+    };
+    let y = if v.y.abs() < 0.003 { 0.0 } else { v.y };
+    Vec3::new(x, y, z)
+}
+
+/// `Player.travel` steers a swimmer toward the look direction before the collision move.
+/// Without jump input, looking up only lifts the player while still below the surface.
+pub(super) fn travel_velocity(
+    entity: &hybrid_world::entity::EntityRef<'_>,
+    player: &PlayerData,
+    blocks: &dyn BlockAccess,
+) -> Vec3 {
+    let mut v = cut_off(entity.velocity());
+    if entity.flags().contains(EntityFlags::SWIMMING)
+        && !player.survival.flying
+        && player.game_mode != GameMode::Spectator
+    {
+        let rot = entity.rot();
+        let look = Game::mob_view_vector(rot.x_rot, rot.y_rot).y;
+        let pos = entity.pos();
+        if look <= 0.0
+            || blocks
+                .block_state(BlockPos::containing(pos.x, pos.y + 1.0 - 0.1, pos.z))
+                .is_some_and(|s| !s.fluid_state().is_empty())
+        {
+            let rate = if look < -0.2 { 0.085 } else { 0.06 };
+            v.y += (look - v.y) * rate;
+        }
+    }
+    v
+}
 
 /// `LivingEntity.aiStep` → `Player.travel` without input, for a player the server moves itself
 /// ([`Survival::simulate_movement`]): the small motion cut-off, then air or fluid travel with
@@ -13,14 +51,8 @@ pub(super) fn simulate_travel(
     player: &mut PlayerData,
     env: &mut Env<'_>,
 ) {
-    let v = entity.as_ref().velocity();
-    let (x, z) = if v.x * v.x + v.z * v.z < 9.0e-6 {
-        (0.0, 0.0)
-    } else {
-        (v.x, v.z)
-    };
-    let y = if v.y.abs() < 0.003 { 0.0 } else { v.y };
-    entity.set_velocity(Vec3::new(x, y, z));
+    let velocity = travel_velocity(&entity.as_ref(), player, env.blocks);
+    entity.set_velocity(velocity);
     // A dying player keeps moving (`travel` runs for immobile entities too).
     let fluids = player.survival.fluids;
     if fluids.in_water() || fluids.in_lava() {
@@ -57,8 +89,9 @@ fn travel_fall_flying(entity: &mut EntityMut<'_>, player: &mut PlayerData, env: 
     if player.survival.last_climbable.is_some() {
         travel_in_air(entity, player, env);
         if Game::may_stop_gliding(entity, player, env) {
+            // `stopFallFlying`: set and cleared, sent also when it started this tick.
             entity.set_flags(EntityFlags::FALL_FLYING, false);
-            entity.mark_data_dirty();
+            entity.force_data_item(hybrid_world::entity::SHARED_FLAGS_ITEM);
         }
         return;
     }
@@ -69,30 +102,36 @@ fn travel_fall_flying(entity: &mut EntityMut<'_>, player: &mut PlayerData, env: 
     let m = Game::fall_flying_movement(last, rot.x_rot, rot.y_rot, gravity);
     entity.set_velocity(m);
     simulate_move(entity, player, env, m);
-    if player.survival.horizontal_collision {
-        let now = entity.as_ref().velocity();
-        let new_speed = (now.x * now.x + now.z * now.z).sqrt();
-        if let Some(damage) = Game::fly_into_wall_damage(last_speed, new_speed) {
-            let sound = if damage > 4.0 {
-                "minecraft:entity.player.big_fall"
-            } else {
-                "minecraft:entity.player.small_fall"
-            };
-            let seed = crate::output::sound_seed(env.seeds);
-            crate::output::play_sound(
-                env.out,
-                None,
-                entity.as_ref().pos(),
-                sound,
-                SoundSource::Players,
-                1.0,
-                1.0,
-                seed,
-            );
-            let source = DamageSource::of(env.types.named("minecraft:fly_into_wall"));
-            hurt(entity, player, env, source, damage);
-        }
+    fall_flying_collisions(entity, player, env, last_speed);
+}
+
+/// `handleFallFlyingCollisions` after the glide's move: losing horizontal speed against a wall
+/// (`horizontalCollision`) hurts by [`Game::fly_into_wall_damage`] with a fall sound.
+pub(super) fn fall_flying_collisions(
+    entity: &mut EntityMut<'_>,
+    player: &mut PlayerData,
+    env: &mut Env<'_>,
+    last_speed: f64,
+) {
+    if !player.survival.horizontal_collision {
+        return;
     }
+    let now = entity.as_ref().velocity();
+    let new_speed = (now.x * now.x + now.z * now.z).sqrt();
+    let Some(damage) = Game::fly_into_wall_damage(last_speed, new_speed) else {
+        return;
+    };
+    // `getFallDamageSound((int) damage)`.
+    let sound = if damage as i32 > 4 {
+        names::sound_event::ENTITY_PLAYER_BIG_FALL
+    } else {
+        names::sound_event::ENTITY_PLAYER_SMALL_FALL
+    };
+    // `Player.playSound`: everyone near but the player hears it.
+    let (id, pos) = (entity.as_ref().id(), entity.as_ref().pos());
+    super::player_sound(env, id, pos, sound);
+    let source = DamageSource::of(env.types.named(names::damage_type::FLY_INTO_WALL));
+    hurt(entity, player, env, source, damage);
 }
 
 /// The `minecraft:gravity` attribute of players.
@@ -100,13 +139,23 @@ const GRAVITY: f64 = 0.08;
 
 /// `getEffectiveGravity` of a player.
 pub(super) fn player_gravity(entity: &EntityMut<'_>, player: &PlayerData) -> f64 {
-    let gravity = if entity.as_ref().flags().contains(EntityFlags::NO_GRAVITY) {
+    gravity_for_motion(
+        entity.as_ref().flags(),
+        player,
+        entity.as_ref().velocity().y,
+    )
+}
+
+pub(super) fn gravity_for_motion(flags: EntityFlags, player: &PlayerData, dy: f64) -> f64 {
+    let gravity = if flags.contains(EntityFlags::NO_GRAVITY) {
         0.0
     } else {
         GRAVITY
     };
-    let falling = entity.as_ref().velocity().y <= 0.0;
-    player.survival.effects.effective_gravity(gravity, falling)
+    player
+        .survival
+        .effects
+        .effective_gravity(gravity, dy <= 0.0)
 }
 
 /// `getOnPos(offset)` of the player at `pos`, from its supporting block.
@@ -135,10 +184,23 @@ pub(super) fn check_supporting(
 ) {
     let aabb = entity.as_ref().dims().bounding_box(at);
     let blocks = MoveBlocks(env.blocks, env.border);
+    // `findSupportingBlock` collides in the player's context: after a fall of more than 2.5
+    // blocks powder snow has its falling shape (the server's fall distance is the one from
+    // before the move, which only the packets update).
+    let snow = snow_collision(player.survival.fall_distance);
     player
         .survival
         .supporting
-        .check(&blocks, on_ground, &aabb, at, movement);
+        .check(&blocks, on_ground, &aabb, at, movement, snow);
+}
+
+/// The powder snow shape of a player's collisions with the fall distance `fall_distance`.
+pub(super) fn snow_collision(fall_distance: f64) -> crate::physics::SnowCollision {
+    if fall_distance > 2.5 {
+        crate::physics::SnowCollision::Falling
+    } else {
+        crate::physics::SnowCollision::None
+    }
 }
 
 fn travel_in_air(entity: &mut EntityMut<'_>, player: &mut PlayerData, env: &mut Env<'_>) {
@@ -176,32 +238,19 @@ fn travel_in_fluid(entity: &mut EntityMut<'_>, player: &mut PlayerData, env: &mu
     let falling = entity.as_ref().velocity().y <= 0.0;
     let old_y = entity.as_ref().pos().y;
     let gravity = player_gravity(entity, player);
-    let adjusted = |movement: Vec3| {
-        if gravity == 0.0 {
-            return movement;
-        }
-        let y = if falling
-            && (movement.y - 0.005).abs() >= 0.003
-            && (movement.y - gravity / 16.0).abs() < 0.003
-        {
-            -0.003
-        } else {
-            movement.y - gravity / 16.0
-        };
-        Vec3::new(movement.x, y, movement.z)
-    };
     let v = entity.as_ref().velocity();
     let slow_down = player_water_slow_down(player, entity.as_ref().flags());
     simulate_move(entity, player, env, v);
     let movement = entity.as_ref().velocity();
     if player.survival.fluids.in_water() {
         // `travelInWater` without input.
-        let m = movement.multiply(
-            f64::from(slow_down),
-            f64::from(0.8_f32),
-            f64::from(slow_down),
-        );
-        entity.set_velocity(adjusted(m));
+        entity.set_velocity(water_motion(
+            movement,
+            slow_down,
+            gravity,
+            falling,
+            entity.as_ref().flags(),
+        ));
     } else {
         entity.set_velocity(Game::lava_motion(
             movement,
@@ -222,12 +271,36 @@ fn travel_in_fluid(entity: &mut EntityMut<'_>, player: &mut PlayerData, env: &mu
                 .offset(v.x, v.y + f64::from(0.6_f32) - pos.y + old_y, v.z);
         let blocks = MoveBlocks(env.blocks, env.border);
         let mut scratch = Vec::new();
-        if crate::physics::no_collision_in_context(&blocks, &probe, pos.y, &mut scratch)
+        let snow = snow_collision(player.survival.fall_distance);
+        if crate::physics::no_collision_in_context(&blocks, &probe, pos.y, snow, &mut scratch)
             && !crate::physics::contains_any_liquid(&blocks, &probe)
         {
             entity.set_velocity(Vec3::new(v.x, f64::from(0.3_f32), v.z));
         }
     }
+}
+
+/// Water drag and `getFluidFallingAdjustedMovement` after the collision.
+pub(super) fn water_motion(
+    velocity: Vec3,
+    slow_down: f32,
+    gravity: f64,
+    falling: bool,
+    flags: EntityFlags,
+) -> Vec3 {
+    let mut v = velocity.multiply(
+        f64::from(slow_down),
+        f64::from(0.8_f32),
+        f64::from(slow_down),
+    );
+    if gravity != 0.0 && !flags.contains(EntityFlags::SPRINTING) {
+        v.y = if falling && (v.y - 0.005).abs() >= 0.003 && (v.y - gravity / 16.0).abs() < 0.003 {
+            -0.003
+        } else {
+            v.y - gravity / 16.0
+        };
+    }
+    v
 }
 
 /// `travelInWater`'s horizontal slow down of a player, taken before the move: 0.9 while
@@ -240,9 +313,13 @@ pub(super) fn player_water_slow_down(player: &PlayerData, flags: EntityFlags) ->
     } else {
         0.8
     };
-    let mut walker =
-        Game::player_data_attribute(player, "minecraft:water_movement_efficiency", 0.0, 0.0, 1.0)
-            as f32;
+    let mut walker = Game::player_data_attribute(
+        player,
+        names::attribute::WATER_MOVEMENT_EFFICIENCY,
+        0.0,
+        0.0,
+        1.0,
+    ) as f32;
     if !flags.contains(EntityFlags::ON_GROUND) {
         walker *= 0.5;
     }
@@ -272,7 +349,12 @@ impl crate::physics::Blocks for MoveBlocks<'_> {
             .unwrap_or(hybrid_data::block::BlockState::AIR)
     }
 
-    fn states_in(&self, min: BlockPos, max: BlockPos, out: &mut [hybrid_data::block::BlockState]) {
+    fn states_in(
+        &self,
+        min: BlockPos,
+        max: BlockPos,
+        out: &mut [hybrid_data::block::BlockState],
+    ) {
         let mut slots = out.iter_mut();
         self.0.block_states_in(min, max, &mut |state| {
             if let Some(slot) = slots.next() {
@@ -324,7 +406,7 @@ fn simulate_move(
         was_on_ground,
         &mut scratch,
         false,
-        crate::physics::SnowCollision::None,
+        snow_collision(player.survival.fall_distance),
         true,
     );
     let length = movement.length_sqr();
@@ -429,7 +511,7 @@ pub(super) fn restitute_after_collisions(
     let own = if crouching {
         0.0
     } else {
-        Game::player_data_attribute(player, "minecraft:bounciness", 0.0, 0.0, 1.0)
+        Game::player_data_attribute(player, names::attribute::BOUNCINESS, 0.0, 0.0, 1.0)
     };
     let current = entity.as_ref().velocity();
     let mut v = current;
@@ -503,5 +585,11 @@ pub(super) fn java_equal(a: f64, b: f64) -> bool {
 /// `getAttributeValue(KNOCKBACK_RESISTANCE)` of a player: its equipment's and effects'
 /// modifiers on the base.
 pub(super) fn knockback_resistance(player: &PlayerData) -> f64 {
-    Game::player_data_attribute(player, "minecraft:knockback_resistance", 0.0, 0.0, 1.0)
+    Game::player_data_attribute(
+        player,
+        names::attribute::KNOCKBACK_RESISTANCE,
+        0.0,
+        0.0,
+        1.0,
+    )
 }

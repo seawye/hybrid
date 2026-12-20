@@ -1,7 +1,8 @@
-//! `hybrid tunnel [status] | on | off | name [<name>]` (#673): play with friends without
-//! port forwarding. `on`, `off` and `name` change `tunnel.*` in `hybrid.toml` (keeping its
-//! formatting) and reload it, which starts, restarts or stops the tunnel; `status` shows where
-//! it stands and the address players join (a click copies it).
+//! `hybrid tunnel [status] | on [confirm] | off | name [<name>]` (#673): play with friends
+//! without port forwarding. `on`, `off` and `name` change `tunnel.*` in `hybrid.toml`
+//! (keeping its formatting) and reload it, which starts, restarts or stops the tunnel; `status`
+//! shows where it stands and the address players join (a click copies it). With
+//! `online-mode=false`, `on` refuses until `on confirm`: anyone could join under any name.
 
 use hybrid_command::error::CommandError;
 use hybrid_command::{Arg as ErrArg, Parsed};
@@ -47,7 +48,17 @@ pub(super) fn run(
     let source = source.clone();
     handle.run_global(move |s: &mut Server| {
         let lines = match op {
-            HybridOp::TunnelOn => change(s, "tunnel.enabled", &toml::Value::Boolean(true)),
+            HybridOp::TunnelOn if refuses_offline(s.config().properties.online_mode, op) => {
+                offline_refusal()
+            }
+            HybridOp::TunnelOn | HybridOp::TunnelOnConfirm => {
+                let mut lines = Vec::new();
+                if !s.config().properties.online_mode {
+                    lines.push(offline_warning());
+                }
+                lines.extend(change(s, "tunnel.enabled", &toml::Value::Boolean(true)));
+                lines
+            }
             HybridOp::TunnelOff => change(s, "tunnel.enabled", &toml::Value::Boolean(false)),
             HybridOp::TunnelName => change(
                 s,
@@ -61,6 +72,40 @@ pub(super) fn run(
         }
     });
     Ok(1)
+}
+
+/// Whether turning the tunnel on is refused: `online-mode=false` without `confirm`.
+fn refuses_offline(online_mode: bool, op: HybridOp) -> bool {
+    !online_mode && op == HybridOp::TunnelOn
+}
+
+/// The danger of a tunnel to a server in offline mode.
+fn offline_warning() -> Component {
+    style::warning(t(
+        "tunnel.offline",
+        "online-mode=false: through the tunnel anyone on the internet can join under any name, also as an operator, and the connections are not encrypted",
+        vec![],
+    ))
+}
+
+/// `tunnel on` with `online-mode=false`: the warning and how to confirm it.
+fn offline_refusal() -> Vec<Component> {
+    vec![
+        offline_warning(),
+        style::text(
+            t(
+                "tunnel.offline_confirm",
+                "The tunnel stays off. To publish the server anyway:",
+                vec![],
+            )
+            .append(Component::text(" "))
+            .append(button(
+                "Turn on anyway",
+                "on confirm",
+                "Publish this offline-mode server through the tunnel",
+            )),
+        ),
+    ]
 }
 
 /// What the relay accepts as an own name (it checks again).
@@ -290,5 +335,13 @@ mod tests {
         assert!(!valid_name(&"a".repeat(33)));
         assert_eq!(minutes(59), "59 s");
         assert_eq!(minutes(3720), "1 h 2 min");
+    }
+
+    #[test]
+    fn offline_mode_needs_a_confirmation() {
+        assert!(refuses_offline(false, HybridOp::TunnelOn));
+        assert!(!refuses_offline(false, HybridOp::TunnelOnConfirm));
+        assert!(!refuses_offline(true, HybridOp::TunnelOn));
+        assert!(!refuses_offline(false, HybridOp::TunnelOff));
     }
 }

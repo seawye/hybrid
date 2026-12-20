@@ -178,8 +178,8 @@ fn clamped(p: [f64; 3]) -> [f64; 3] {
 mod tests {
     use super::*;
     use crate::trace::{EntityObs, Frame};
-    use hybrid_base::BlockPos;
     use serde_json::json;
+    use hybrid_base::BlockPos;
 
     /// A replay of `ticks` moves one block a tick along x, and its trace where the player
     /// stands still from tick `stuck` on.

@@ -121,11 +121,16 @@ pub fn player_equipment_update(
         player,
         slots,
     );
+    // A broken item's modifiers are already absent from both sets.
+    let mut changed = player.survival.equipment_modifiers.take_dirty();
     let old = &player.survival.equipment_modifiers;
-    let mut changed: Vec<Attribute> = Vec::new();
     if full {
         // The base values a command or plugin set (`getSyncableAttributes`).
-        changed.extend(player.survival.effects.modifiers.bases().map(|(a, _)| a));
+        for (a, _) in player.survival.effects.modifiers.bases() {
+            if !changed.contains(&a) {
+                changed.push(a);
+            }
+        }
     }
     slots::touched_attributes(data, player, slots, &mut changed);
     for m in old.iter().chain(new.iter()) {

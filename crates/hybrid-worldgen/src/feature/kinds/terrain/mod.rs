@@ -23,7 +23,6 @@ pub use blob::{BlockBlobFeature, DiskFeature, ReplaceBlobsFeature};
 pub use crevasse::CrevasseFeature;
 pub use fluid::{LakeFeature, SpringFeature, UnderwaterMagmaFeature};
 pub use geode::GeodeFeature;
-use hybrid_base::jcast;
 pub use ice::{BlueIceFeature, IcebergFeature, SnowAndFreezeFeature, SpikeFeature};
 pub use monster_room::MonsterRoomFeature;
 pub use ore::{OreFeature, ScatteredOreFeature};
@@ -31,14 +30,16 @@ pub use root_system::RootSystemFeature;
 pub use rule_test::{BlockReplacement, RuleTest};
 pub use sculk::SculkPatchFeature;
 pub use simple::{FillLayerFeature, OverlayFeature, ReplaceBlockFeature};
+use hybrid_base::jcast;
+use hybrid_data::names;
 pub use speleothem::{LargeDripstoneFeature, SpeleothemClusterFeature, SpeleothemFeature};
 
+use serde_json::Value;
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Direction};
 use hybrid_data::block::{BlockId, BlockState, Shape, ids};
 use hybrid_data::fluid::{FLUID_STATES, FluidState};
 use hybrid_data::registry::Registry;
-use serde_json::Value;
 
 use crate::Error;
 use crate::biome::BiomeData;
@@ -77,7 +78,7 @@ pub(crate) fn parse_fluid_state(json: &Value) -> Result<FluidState, Error> {
         _ => return Err(Error::new(format!("invalid fluid state {json}"))),
     };
     let name = qualify(name);
-    let fluid = Registry::by_name("minecraft:fluid")
+    let fluid = Registry::by_name(names::registry::FLUID)
         .and_then(|r| r.id(&name))
         .ok_or_else(|| Error::new(format!("unknown fluid {name}")))?;
     if fluid == 0 {

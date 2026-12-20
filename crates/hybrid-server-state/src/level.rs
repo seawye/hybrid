@@ -9,10 +9,12 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
+use hybrid_data::names;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
+use serde_json::Value;
 use hybrid_datapack::LoadedPacks;
 use hybrid_game::survival::{
     BlockFacts, Clock, Clocks, DamageType, DamageTypes, DeathMessageType, Difficulty, Effects,
@@ -22,11 +24,10 @@ use hybrid_nbt::{Compound, Tag};
 use hybrid_storage::level_dat::{GeneratorRecord, LevelData, Spawn};
 use hybrid_storage::saved_data::SavedDataStore;
 use hybrid_storage::writer::FileWriter;
-use serde_json::Value;
 
 const WORLD_CLOCKS: &str = "minecraft:world_clocks";
-const GAME_RULES: &str = "minecraft:game_rules";
-const WEATHER: &str = "minecraft:weather";
+const GAME_RULES: &str = names::test_environment_definition_type::GAME_RULES;
+const WEATHER: &str = names::test_environment_definition_type::WEATHER;
 
 /// The server brand recorded in `level.dat` (`ServerBrands`).
 const BRAND: &str = "hybrid";
@@ -190,7 +191,7 @@ impl LevelState {
             let (pos, yaw) = setup.spawn;
             let block = [pos.x, pos.y, pos.z].map(|v| v.floor() as i32);
             level_data.spawn = Some(Spawn {
-                dimension: "minecraft:overworld".to_owned(),
+                dimension: names::dimension::OVERWORLD.to_owned(),
                 pos: block,
                 yaw,
                 pitch: 0.0,
@@ -209,7 +210,7 @@ impl LevelState {
         // world-wide files are stale): the overworld's are the world's. Vanilla never writes
         // them there.
         let overworld = SavedDataStore::new(
-            hybrid_storage::dimension_dir(level_dir, "minecraft:overworld"),
+            hybrid_storage::dimension_dir(level_dir, names::world_clock::OVERWORLD),
             writer.clone(),
         );
         let mut per_world = false;
@@ -230,7 +231,7 @@ impl LevelState {
             None => {
                 if let (Some(day), Some(i)) = (
                     legacy.get("DayTime").and_then(Tag::as_i64),
-                    clocks.index("minecraft:overworld"),
+                    clocks.index(names::world_clock::OVERWORLD),
                 ) {
                     clocks.set_total_ticks(i, day);
                 }
@@ -426,7 +427,7 @@ impl LevelState {
             .enabled_features()
             .is_some_and(|f| f.iter().any(|f| f == "minecraft:minecart_improvements"));
         if !improved {
-            rules.remove("minecraft:max_minecart_speed");
+            rules.remove(names::game_rule::MAX_MINECART_SPEED);
         }
         rules
     }
@@ -530,7 +531,7 @@ fn json_of(packs: &LoadedPacks, registry: &str) -> Vec<(String, Value)> {
 fn load_clocks(packs: &LoadedPacks) -> Clocks {
     let mut clocks = Clocks {
         clocks: packs
-            .registry("minecraft:world_clock")
+            .registry(names::registry::WORLD_CLOCK)
             .map(|r| {
                 r.entries()
                     .iter()
@@ -540,7 +541,7 @@ fn load_clocks(packs: &LoadedPacks) -> Clocks {
             .unwrap_or_default(),
         timelines: Vec::new(),
     };
-    for (id, json) in json_of(packs, "minecraft:timeline") {
+    for (id, json) in json_of(packs, names::registry::TIMELINE) {
         let Some(clock) = json
             .get("clock")
             .and_then(Value::as_str)
@@ -584,8 +585,8 @@ fn load_clocks(packs: &LoadedPacks) -> Clocks {
 
 /// `minecraft:damage_type` with the tags survival checks.
 pub fn load_damage_types(packs: &LoadedPacks) -> DamageTypes {
-    let tags = packs.tags("minecraft:damage_type");
-    let types = json_of(packs, "minecraft:damage_type")
+    let tags = packs.tags(names::registry::DAMAGE_TYPE);
+    let types = json_of(packs, names::registry::DAMAGE_TYPE)
         .into_iter()
         .map(|(id, json)| {
             let s = |k: &str| json.get(k).and_then(Value::as_str).unwrap_or("");
@@ -633,18 +634,20 @@ pub fn load_damage_types(packs: &LoadedPacks) -> DamageTypes {
 /// Block tags and fluid ids for survival.
 pub fn load_block_facts(packs: &LoadedPacks) -> BlockFacts {
     let tag = |name: &str| {
-        packs.tag_ids("minecraft:block", name).unwrap_or_else(|e| {
-            log::error!("Block tag {name}: {e:?}");
-            Vec::new()
-        })
+        packs
+            .tag_ids(names::registry::BLOCK, name)
+            .unwrap_or_else(|e| {
+                log::error!("Block tag {name}: {e:?}");
+                Vec::new()
+            })
     };
     let fluid = |name: &str| hybrid_data::registry::FLUID.id(name).unwrap_or(u16::MAX);
     BlockFacts::new(
-        &tag("minecraft:causes_suffocation"),
-        &tag("minecraft:climbable"),
-        &tag("minecraft:trapdoors"),
-        [fluid("minecraft:water"), fluid("minecraft:flowing_water")],
-        [fluid("minecraft:lava"), fluid("minecraft:flowing_lava")],
+        &tag(hybrid_data::tags::block::CAUSES_SUFFOCATION.name()),
+        &tag(hybrid_data::tags::block::CLIMBABLE.name()),
+        &tag(hybrid_data::tags::block::TRAPDOORS.name()),
+        fluid(names::fluid::WATER),
+        fluid(names::fluid::LAVA),
     )
 }
 

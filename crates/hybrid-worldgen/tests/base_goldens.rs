@@ -3,13 +3,13 @@
 
 mod common;
 
+use serde_json::Value;
 use hybrid_base::jcast;
 use hybrid_base::math;
 use hybrid_base::random::{
     LegacyRandom, PositionalRandomFactory, RandomSource, Seed128, XoroshiroRandom,
 };
 use hybrid_worldgen::random::WorldgenRandom;
-use serde_json::Value;
 
 fn i64_of(v: &Value) -> i64 {
     v.as_i64().expect("long")

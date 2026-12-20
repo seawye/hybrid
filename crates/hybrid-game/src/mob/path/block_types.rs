@@ -6,6 +6,7 @@ use hybrid_base::BlockPos;
 use hybrid_block::{Class, class_of_block};
 use hybrid_data::block::property::{LAYERS, LIT, OPEN, WATERLOGGED};
 use hybrid_data::block::{BlockState, STATE_COUNT, flags, ids};
+use hybrid_data::names;
 use std::sync::OnceLock;
 
 /// Blocks that are never pathfindable (`isPathfindable` returns `false` for every type).
@@ -55,19 +56,19 @@ fn never_pathfindable(state: BlockState) -> bool {
         | Class::Speleothem => true,
         _ => matches!(
             block.name(),
-            "minecraft:brewing_stand"
-                | "minecraft:enchanting_table"
-                | "minecraft:cauldron"
-                | "minecraft:water_cauldron"
-                | "minecraft:lava_cauldron"
-                | "minecraft:powder_snow_cauldron"
-                | "minecraft:composter"
-                | "minecraft:dragon_egg"
-                | "minecraft:mud"
-                | "minecraft:soul_sand"
-                | "minecraft:respawn_anchor"
-                | "minecraft:dried_ghast"
-                | "minecraft:sniffer_egg"
+            names::block::BREWING_STAND
+                | names::block::ENCHANTING_TABLE
+                | names::block::CAULDRON
+                | names::block::WATER_CAULDRON
+                | names::block::LAVA_CAULDRON
+                | names::block::POWDER_SNOW_CAULDRON
+                | names::block::COMPOSTER
+                | names::block::DRAGON_EGG
+                | names::block::MUD
+                | names::block::SOUL_SAND
+                | names::block::RESPAWN_ANCHOR
+                | names::block::DRIED_GHAST
+                | names::block::SNIFFER_EGG
         ),
     }
 }
@@ -176,7 +177,7 @@ fn compute_state_type(state: BlockState) -> PathType {
         if state.get(OPEN) == Some(true) {
             return PathType::DoorOpen;
         }
-        return if name == "minecraft:iron_door" {
+        return if name == names::block::IRON_DOOR {
             PathType::DoorIronClosed
         } else {
             PathType::DoorWoodClosed

@@ -3,6 +3,7 @@
 use crate::parse::Args;
 use crate::suggestion::SuggestionsBuilder;
 use crate::tree::Requirement;
+use hybrid_data::names;
 
 /// A command source: a player, the console or later a command block or function.
 pub trait Source {
@@ -119,9 +120,9 @@ pub trait Source {
     /// Identifiers of the loaded dimensions, for suggestions.
     fn dimension_names(&self) -> Vec<String> {
         [
-            "minecraft:overworld",
-            "minecraft:the_end",
-            "minecraft:the_nether",
+            names::dimension::OVERWORLD,
+            names::dimension::THE_END,
+            names::dimension::THE_NETHER,
         ]
         .iter()
         .map(|s| (*s).to_owned())

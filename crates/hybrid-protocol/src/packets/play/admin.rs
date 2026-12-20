@@ -5,9 +5,11 @@ use crate::Packet;
 use crate::codec::{Decode, DecodeLimited, Encode, Reader, Result, write_len, write_varint};
 use crate::types::{BlockPos, Identifier, Nbt, Uuid};
 
-/// The maximum number of entries of `set_game_rule` and `game_rule_values` a peer may send.
-/// Vanilla has 59 rules; the bound only stops oversized lists before they are allocated.
-pub const MAX_GAME_RULE_ENTRIES: usize = 1024;
+/// The most entries of `set_game_rule` (`ServerboundSetGameRulePacket`'s `list(256)`).
+pub const MAX_GAME_RULE_ENTRIES: usize = 256;
+
+/// The longest value of a `set_game_rule` entry (`stringUtf8(64)`).
+pub const MAX_GAME_RULE_VALUE: usize = 64;
 
 /// `player_abilities` (serverbound): the client started or stopped flying.
 #[derive(Debug, Clone, PartialEq, Eq, Packet)]
@@ -62,11 +64,15 @@ pub struct SetGameRule {
     pub entries: Vec<GameRuleEntry>,
 }
 
+/// Rules are sent as their `minecraft:game_rule` registry id (`holderRegistry`) since 26.4.1.
 impl Encode for SetGameRule {
     fn encode(&self, out: &mut Vec<u8>) {
         write_len(out, self.entries.len());
         for e in &self.entries {
-            e.rule.encode(out);
+            let id = hybrid_data::registry::GAME_RULE
+                .id(&e.rule.to_string())
+                .unwrap_or(0);
+            write_varint(out, i32::from(id));
             e.value.encode(out);
         }
     }
@@ -77,8 +83,12 @@ impl Decode for SetGameRule {
         let len = r.len_prefix("list", MAX_GAME_RULE_ENTRIES, 2)?;
         let mut entries = Vec::with_capacity(len);
         for _ in 0..len {
-            let rule = Identifier::decode(r)?;
-            let value = r.string(32767)?.to_owned();
+            let name = u16::try_from(r.varint()?)
+                .ok()
+                .and_then(|id| hybrid_data::registry::GAME_RULE.name(id))
+                .ok_or(crate::codec::Error::Invalid("unknown game rule id"))?;
+            let rule = Identifier::vanilla(name);
+            let value = r.string(MAX_GAME_RULE_VALUE)?.to_owned();
             entries.push(GameRuleEntry { rule, value });
         }
         Ok(SetGameRule { entries })

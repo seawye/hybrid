@@ -23,6 +23,17 @@ use super::Frame;
 use crate::survival::WorldSurvival;
 use crate::world::{ServerWorld, WorldId};
 
+impl Frame {
+    fn link_inventory(&self, level: &Level) {
+        let state = &self.global.world;
+        if let Some(j) = state.level.writer().journal()
+            && let Some(id) = state.dimensions.world(&level.chunks.info().dimension)
+        {
+            j.link(id.0);
+        }
+    }
+}
+
 impl CommandFrame for Frame {
     fn parts(&self) -> Parts<'_> {
         self.global.parts()
@@ -56,10 +67,13 @@ impl CommandFrame for Frame {
         y_rot: f32,
         x_rot: f32,
     ) -> Option<Compound> {
-        ServerWorld::take_entity(level, id, pos, y_rot, x_rot)
+        let nbt = ServerWorld::take_entity(level, id, pos, y_rot, x_rot)?;
+        self.link_inventory(level);
+        Some(nbt)
     }
 
     fn load_moved(&self, level: &mut Level, nbt: Compound) {
+        self.link_inventory(level);
         ServerWorld::load_moved(level, nbt);
     }
 
@@ -142,10 +156,12 @@ impl CommandFrame for Frame {
     ) -> hybrid_plugin_host::TextDecision {
         let hooks = crate::plugins::hooks_of_world(&self.global, world);
         let mut view = hooks.view(hybrid_game::hooks::HookWorld::of(level));
-        self.global
-            .plugin
-            .plugins
-            .player_command(Some(&mut view), player, name, command)
+        self.global.plugin.plugins.player_command(
+            hybrid_plugin_host::EventWorlds::Own(Some(&mut view)),
+            player,
+            name,
+            command,
+        )
     }
 
     fn plugin_command(
@@ -212,20 +228,6 @@ impl CommandFrame for Frame {
             .tab_complete(player, line, start, texts)
     }
 
-    fn async_player_send_suggestions(
-        &self,
-        player: u128,
-        buffer: &str,
-        start: &mut u32,
-        length: &mut u32,
-        entries: &[(&str, Option<&str>)],
-    ) -> Option<Result<Option<String>, ()>> {
-        self.global
-            .plugin
-            .plugins
-            .async_player_send_suggestions(player, buffer, start, length, entries)
-    }
-
     fn record_command(&self, origin: &str, line: &str) {
         self.global.diagnostics.session.server_command(origin, line);
     }
@@ -271,14 +273,17 @@ impl CommandFrame for Frame {
             let input = builder.input().to_owned();
             let args = hybrid_command_exec::dispatch::plugin_args(None, source, args, &input)
                 .unwrap_or_default();
-            let list = self.global.plugin.plugins.suggest_with_rotation(
+            let (start, list) = self.global.plugin.plugins.suggest_with_rotation(
                 provider,
                 &source.plugin_sender(),
                 &args,
                 builder.remaining(),
                 Some(source.rot),
             );
-            builder.suggest_matching(list.iter().map(String::as_str));
+            // `createOffset`: the provider's suggestions replace from where it said they begin.
+            let mut from = builder.offset(builder.start().saturating_add(start));
+            from.suggest_matching(list.iter().map(String::as_str));
+            builder.add(from);
             return true;
         }
         if provider.starts_with("hybrid.config.") {
@@ -341,7 +346,7 @@ impl CommandFrame for Frame {
     }
 
     fn grant_rewards(&self, env: &mut Env<'_>, id: EntityId) {
-        crate::progress::grant_rewards(&self.global, env, id);
+        crate::progress::rewards_now(&self.global, env, id);
     }
 
     fn loot(&self) -> &dyn hybrid_game::loot::LootAccess {

@@ -9,6 +9,7 @@ use hybrid_base::BlockPos;
 use hybrid_block::{Class, PosExt, StateExt, class_of, tags};
 use hybrid_data::block::property::DRAG;
 use hybrid_data::block::{BlockId, BlockState, ids};
+use hybrid_data::names;
 
 use crate::state::level::Level;
 use crate::update;
@@ -133,14 +134,14 @@ pub fn send_particles(level: &mut Level, pos: BlockPos) {
             y,
             z + level.random().next_double(),
         );
-        level.send_particles(simple("minecraft:splash"), at, 1, Vec3::ZERO, 1.0);
+        level.send_particles(simple(names::particle_type::SPLASH), at, 1, Vec3::ZERO, 1.0);
         let at = Vec3::new(
             x + level.random().next_double(),
             y,
             z + level.random().next_double(),
         );
         level.send_particles(
-            simple("minecraft:bubble"),
+            simple(names::particle_type::BUBBLE),
             at,
             1,
             Vec3::new(0.0, 0.01, 0.0),

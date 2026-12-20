@@ -2,6 +2,7 @@
 //! their time, weather and game rules (as `/time`, `/weather` and `/gamerule` change them),
 //! spawn, border, explosions, ray traces and the physics queries of the movement checks.
 
+use hybrid_data::names;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -105,12 +106,12 @@ fn bounds(global: &dyn PluginFrame, kind: &str) -> (i32, u32) {
         .systems
         .packs
         .loaded()
-        .and_then(|p| p.registry("minecraft:dimension_type"))
+        .and_then(|p| p.registry(names::registry::DIMENSION_TYPE))
         .and_then(|r| r.get(kind))
         .and_then(|e| serde_json::from_str(e.json.get()).ok());
     let field = |key: &str| json.as_ref()?.get(key)?.as_i64();
     let vanilla = match kind {
-        "minecraft:the_nether" | "minecraft:the_end" => (0, 256),
+        names::dimension_type::THE_NETHER | names::dimension_type::THE_END => (0, 256),
         _ => (-64, 384),
     };
     (
@@ -266,7 +267,7 @@ impl WorldsGlobal for Services {
                     || dims.folder(id).is_some_and(|f| f == name)
                     || (dims.folder(id).is_none()
                         && name == self.level_name
-                        && dims.name(id) == Some("minecraft:overworld"))
+                        && dims.name(id) == Some(names::dimension::OVERWORLD))
             })
             .ok_or_else(|| Error::not_found(format!("no world {name}")))?;
         handle_of(&*global, u32::from(id.0)).ok_or_else(|| Error::not_found("no such world"))

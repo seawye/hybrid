@@ -164,7 +164,7 @@ pub struct BlockChangedAck {
 #[packet(state = Play, dir = Clientbound, name = "block_update")]
 pub struct BlockUpdate {
     pub pos: BlockPos,
-    #[field(varint)]
+    #[field(varint, registry = crate::value::BLOCK_STATE)]
     pub state: i32,
 }
 

@@ -219,6 +219,7 @@ pub mod level_event {
     pub const STOP_THUNDER: i32 = 3004;
     pub const START_BLOCK_CRACKING: i32 = 3600;
     pub const STOP_BLOCK_CRACKING: i32 = 3601;
+    pub const UPDATE_BLOCK_CRACKING: i32 = 3602;
     pub const PARTICLES_TELEPORT: i32 = 2013;
 }
 

@@ -1,13 +1,14 @@
 //! Igloos (`IglooStructure`, `IglooPieces`): the igloo, optionally a ladder shaft and a
 //! basement laboratory.
 
+use hybrid_data::names;
 use std::sync::Arc;
 
+use serde_json::Value;
 use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, ChunkPos, Direction};
 use hybrid_chunk::HeightmapKind;
 use hybrid_data::block::{BlockState, ids};
-use serde_json::Value;
 
 use hybrid_nbt::Compound;
 
@@ -25,7 +26,7 @@ use crate::template::{
 };
 
 /// `BuiltInLootTables.IGLOO_CHEST`.
-const LOOT_TABLE: &str = "minecraft:chests/igloo_chest";
+const LOOT_TABLE: &str = names::loot_table::CHESTS_IGLOO_CHEST;
 
 /// The three igloo templates with their rotation pivot and offset (`PIVOTS`, `OFFSETS`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,9 +44,9 @@ impl IglooPart {
 
     fn name(self) -> &'static str {
         match self {
-            Self::Top => "minecraft:igloo/top",
-            Self::Ladder => "minecraft:igloo/middle",
-            Self::Laboratory => "minecraft:igloo/bottom",
+            Self::Top => names::structure::IGLOO_TOP,
+            Self::Ladder => names::structure::IGLOO_MIDDLE,
+            Self::Laboratory => names::structure::IGLOO_BOTTOM,
         }
     }
 
@@ -147,7 +148,7 @@ impl IglooPiece {
         let position = position.offset(offset.x, offset.y - depth, offset.z);
         Self {
             template: TemplatePiece::new(
-                "minecraft:iglu",
+                names::worldgen::structure_piece::IGLU,
                 0,
                 part.name().to_owned(),
                 template,
@@ -166,6 +167,11 @@ impl StructurePiece for IglooPiece {
 
     fn base_mut(&mut self) -> &mut PieceBase {
         &mut self.template.base
+    }
+
+    /// Every placement moves the piece to the ground of its entrance.
+    fn height_settled(&self) -> bool {
+        false
     }
 
     /// `addAdditionalSaveData`.
@@ -213,7 +219,10 @@ impl StructurePiece for IglooPiece {
                     let below = pos.relative(Direction::Down);
                     if matches!(
                         ctx.level.block_entity_id(below),
-                        Some("minecraft:chest" | "minecraft:trapped_chest")
+                        Some(
+                            names::block_entity_type::CHEST
+                                | names::block_entity_type::TRAPPED_CHEST
+                        )
                     ) {
                         let seed = ctx.random.next_long();
                         set_loot_table(ctx.level, below, LOOT_TABLE, seed);

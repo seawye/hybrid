@@ -34,6 +34,7 @@ pub fn copy_data(
     }
     new.fall_distance = old.fall_distance;
     new.last_hurt_by_player_time = old.last_hurt_by_player_time;
+    new.last_hurt_by_remote.clone_from(&old.last_hurt_by_remote);
     new.hurt_time = old.hurt_time;
     new.y_body_rot = old.y_body_rot;
     new.absorption = old.absorption;

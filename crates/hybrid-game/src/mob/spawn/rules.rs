@@ -52,14 +52,17 @@ pub(super) fn valid_position_for_type(
     if !check_spawn_rules(level, &input.env, kind, pos, random, SpawnReason::Natural) {
         return false;
     }
-    let dims = super::super::Dimensions::of(entry.type_id);
-    let aabb = dims.bounding_box(Vec3::new(
-        f64::from(pos.x) + 0.5,
-        f64::from(pos.y),
-        f64::from(pos.z) + 0.5,
-    ));
-    let mut scratch = Vec::new();
-    physics::no_collision(&level.view(), &aabb, &mut scratch)
+    // `level.noCollision(type.getSpawnAABB(x + 0.5, y, z + 0.5))`: cubes need room for the
+    // largest of their sizes.
+    crate::block::spawner::no_collision_at(
+        level,
+        entry.type_id,
+        Vec3::new(
+            f64::from(pos.x) + 0.5,
+            f64::from(pos.y),
+            f64::from(pos.z) + 0.5,
+        ),
+    )
 }
 
 /// `Mob.checkSpawnRules` of a fresh mob: pathfinder mobs need a walk target value of at
@@ -115,7 +118,11 @@ pub fn check_spawn_obstruction(level: &Level, env: &Environment, mob: &MobData, 
             }
             let below = level.block(BlockPos::new(block.x, block.y - 1, block.z));
             below.block() == ids::GRASS_BLOCK
-                || in_block_tag(level.game_data(), below, hybrid_data::tags::block::LEAVES)
+                || in_block_tag(
+                    level.game_data(),
+                    below,
+                    hybrid_data::tags::block::LEAVES,
+                )
         }
         Kind::IronGolem => {
             let block = BlockPos::containing(pos.x, pos.y, pos.z);
@@ -317,7 +324,7 @@ pub fn valid_spawn_floor(state: BlockState, type_id: EntityTypeId) -> bool {
     if name.ends_with("leaves") {
         return type_id == entity_ids::OCELOT || type_id == entity_ids::PARROT;
     }
-    if name == "ice" || name == "frosted_ice" {
+    if matches!(name, "ice" | "frosted_ice" | "brittle_ice") {
         return type_id == entity_ids::POLAR_BEAR;
     }
     if state.block() == ids::MAGMA_BLOCK {
@@ -361,6 +368,12 @@ pub fn check_spawn_rules(
     random: &mut LegacyRandom,
     reason: SpawnReason,
 ) -> bool {
+    // Peaceful rejects the types built with `notInPeaceful()` before any rule draws.
+    if level.settings.difficulty == crate::rules::Difficulty::Peaceful
+        && !kind.allowed_in_peaceful()
+    {
+        return false;
+    }
     super::super::fam::check_spawn_rules(kind, level, env, pos, random, reason)
 }
 
@@ -510,7 +523,8 @@ pub fn in_block_tag(
     tag: hybrid_data::tags::BlockTag,
 ) -> bool {
     crate::tags::block_known(data, state.block().0, tag).unwrap_or_else(|| {
-        tag == hybrid_data::tags::block::ANIMALS_SPAWNABLE_ON && state.block() == ids::GRASS_BLOCK
+        tag == hybrid_data::tags::block::ANIMALS_SPAWNABLE_ON
+            && state.block() == ids::GRASS_BLOCK
     })
 }
 

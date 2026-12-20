@@ -19,20 +19,21 @@ pub use climate::{
 };
 pub use manager::{BiomeManager, obfuscate_seed};
 pub use preset::Preset;
+use hybrid_data::names;
 pub use source::{BiomeResolver, BiomeSource, fill_biomes_from_noise};
 pub use temperature::biome_info_noise;
 
+use serde_json::Value;
 use hybrid_chunk::BiomeId;
 use hybrid_data::registry::HolderSetRef;
 use hybrid_datapack::LoadedPacks;
-use serde_json::Value;
 
 use crate::Error;
 
 /// The biome registry.
-const BIOME_REGISTRY: &str = "minecraft:worldgen/biome";
+const BIOME_REGISTRY: &str = names::registry::WORLDGEN_BIOME;
 /// The carver registry (for `#tag` carver lists).
-const CARVER_REGISTRY: &str = "minecraft:worldgen/carver";
+const CARVER_REGISTRY: &str = names::registry::WORLDGEN_CARVER;
 
 /// What world generation needs of one `worldgen/biome` entry.
 #[derive(Clone, Debug)]
