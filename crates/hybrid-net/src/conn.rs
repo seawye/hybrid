@@ -456,7 +456,18 @@ impl Conn {
     fn report_drop(&self, end: &End) {
         let cause = self.out.close_cause();
         let why = match end {
-            End::Done | End::Kick(_) | End::Detach => return,
+            End::Done | End::Detach => return,
+            End::Kick(reason) => {
+                if matches!(self.state, State::Login | State::Configuration) {
+                    log::info!(
+                        "{} disconnected in {:?}: {}",
+                        self.shown(),
+                        self.state,
+                        reason.plain()
+                    );
+                }
+                return;
+            }
             End::Closed(None) if self.out.is_closed() => match cause {
                 Some(cause) => format!("closed by the server: {cause}"),
                 // A kick from the world, which logs its reason.
@@ -472,23 +483,39 @@ impl Conn {
             (Some((at, _)), End::Timeout | End::Protocol(_)) => at.elapsed() < EARLY_DROP,
             _ => false,
         };
+        let early_client_close = matches!(
+            (&self.joined, end),
+            (Some((at, _)), End::Closed(None)) if at.elapsed() < EARLY_DROP
+        );
+        let pre_play_error = self.joined.is_none()
+            && matches!(self.state, State::Login | State::Configuration)
+            && matches!(end, End::Timeout | End::Protocol(_) | End::Closed(Some(_)));
         let level = match (&self.joined, end) {
             _ if early || cause.is_some() => log::Level::Warn,
             (Some(_), End::Closed(Some(_)) | End::Timeout | End::Protocol(_)) => log::Level::Info,
+            _ if early_client_close || pre_play_error => log::Level::Info,
             _ => log::Level::Debug,
         };
-        if level != log::Level::Debug
-            && log::log_enabled!(level)
-            && let Some((at, name)) = &self.joined
-        {
-            log::log!(
-                level,
-                "{}{name} ({}) dropped {:.1}s after joining: {why}; last packets: {}",
-                if early { "Suspicious disconnect: " } else { "" },
-                self.shown(),
-                at.elapsed().as_secs_f32(),
-                sent.summary(LAST_PACKETS_ON_CLOSE, SUMMARY_KINDS)
-            );
+        if level != log::Level::Debug && log::log_enabled!(level) {
+            if let Some((at, name)) = &self.joined {
+                log::log!(
+                    level,
+                    "{}{name} ({}) dropped {:.1}s after joining in {:?}: {why}; last packets: {}",
+                    if early { "Suspicious disconnect: " } else { "" },
+                    self.shown(),
+                    at.elapsed().as_secs_f32(),
+                    self.state,
+                    sent.summary(LAST_PACKETS_ON_CLOSE, SUMMARY_KINDS)
+                );
+            } else {
+                log::log!(
+                    level,
+                    "{} dropped in {:?}: {why}; last packets: {}",
+                    self.shown(),
+                    self.state,
+                    sent.summary(LAST_PACKETS_ON_CLOSE, SUMMARY_KINDS)
+                );
+            }
         }
         if log::log_enabled!(log::Level::Debug) {
             let after = self
