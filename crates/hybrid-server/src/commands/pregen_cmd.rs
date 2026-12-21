@@ -115,8 +115,8 @@ fn status_lines(job: &pregen::Job) -> [Component; 3] {
                 style::TEXT,
             )),
     );
-    if paused {
-        line = line.append(style::colored(" paused", style::WARNING));
+    if let Some(reason) = pregen::throttle_label(job.throttle.load(Ordering::Relaxed)) {
+        line = line.append(style::colored(format!(" ({reason})"), style::WARNING));
     }
     if job.idle {
         line = line.append(style::colored(" idle", style::TEXT));
@@ -134,7 +134,13 @@ fn status_lines(job: &pregen::Job) -> [Component; 3] {
             style::number(job.failed.load(Ordering::Relaxed)),
         )),
     );
-    let mut details = format!("   {:.1} chunks/s", job.rate());
+    let mut details = format!(
+        "   {:.1} chunks/s, in-flight {}/{}, queued {}",
+        job.rate(),
+        job.in_flight.load(Ordering::Relaxed),
+        job.max_in_flight,
+        job.queued.load(Ordering::Relaxed),
+    );
     if let Some(secs) = job.seconds_left().filter(|_| !paused) {
         let _ = write!(
             details,

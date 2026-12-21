@@ -37,6 +37,13 @@ pub const MAX_ADMITTED: usize = 256;
 /// Open requests of all plugins in one world; more are refused.
 pub const MAX_WAITING: usize = 65_536;
 
+fn max_admitted_limit() -> usize {
+    hybrid_platform::env::var("HYBRID_PLUGIN_CHUNK_MAX_ADMITTED")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .map_or(MAX_ADMITTED, |n| n.clamp(1, 1024))
+}
+
 /// A finished request, to be told to its plugin.
 #[derive(Debug)]
 pub struct Finished {
@@ -233,8 +240,9 @@ impl ChunkRequests {
             return false;
         }
         self.apply_lookups();
+        let limit = max_admitted_limit();
         let mut gave = false;
-        while self.admitted.len() < MAX_ADMITTED
+        while self.admitted.len() < limit
             && let Some(pos) = self.queue.pop_front()
         {
             if let Some(requested) = self.chunks.get_mut(&pos)
@@ -389,14 +397,41 @@ impl ChunkRequests {
             }
         }
         self.waiting -= dropped;
+        let mut removed_queued = false;
         for pos in abandoned {
-            if let Some(requested) = self.chunks.remove(&pos)
-                && let Stage::Admitted(ticket) = requested.stage
-            {
-                self.unadmit(pos);
+            if let Some(requested) = self.chunks.remove(&pos) {
+                match requested.stage {
+                    Stage::Admitted(ticket) => {
+                        self.unadmit(pos);
+                        chunks.remove_ticket(ticket);
+                    }
+                    Stage::Queued => {
+                        removed_queued = true;
+                    }
+                    Stage::LookingUp => {}
+                }
+            }
+        }
+        if removed_queued {
+            self.queue.retain(|p| self.chunks.contains_key(p));
+        }
+    }
+
+    /// Releases all open tickets and clears queued/pending requests on world shutdown.
+    pub fn shutdown(&mut self, chunks: &mut Chunks) {
+        for ticket in self.releasing.drain(..) {
+            chunks.remove_ticket(ticket);
+        }
+        for (_, requested) in self.chunks.drain() {
+            if let Stage::Admitted(ticket) = requested.stage {
                 chunks.remove_ticket(ticket);
             }
         }
+        self.queue.clear();
+        self.admitted.clear();
+        self.finished.clear();
+        self.lookups = None;
+        self.waiting = 0;
     }
 }
 
@@ -579,5 +614,54 @@ mod tests {
         );
         assert!(requests.is_empty());
         assert!(chunks.is_full(pos), "the plugin finds the chunk loaded");
+    }
+
+    #[test]
+    fn duplicate_requests_share_single_ticket() {
+        let pool = Arc::new(Held::default());
+        let mut chunks = crate::test_level::flat_chunks(pool);
+        let pos = ChunkPos::new(20, 20);
+        let mut requests = ChunkRequests::default();
+        requests.request(&chunks, "a", pos, true, 1);
+        requests.request(&chunks, "b", pos, true, 2);
+        assert_eq!(requests.queue.len(), 1);
+        assert_eq!(requests.waiting, 2);
+        assert!(requests.admit(&mut chunks));
+        assert_eq!(requests.admitted.len(), 1);
+        assert!(!requests.admit(&mut chunks));
+        requests.drop_plugin(&mut chunks, "a");
+        assert_eq!(requests.waiting, 1);
+        assert_eq!(requests.admitted.len(), 1, "b still waits on the shared ticket");
+        requests.drop_plugin(&mut chunks, "b");
+        assert!(requests.is_empty());
+    }
+
+    #[test]
+    fn drop_plugin_cleans_queued_and_shutdown_releases_tickets() {
+        let pool = Arc::new(Held::default());
+        let mut chunks = crate::test_level::flat_chunks(pool);
+        let mut requests = ChunkRequests::default();
+        requests.request(&chunks, "p1", ChunkPos::new(30, 30), true, 10);
+        requests.request(&chunks, "p2", ChunkPos::new(31, 31), true, 11);
+        requests.drop_plugin(&mut chunks, "p1");
+        assert_eq!(requests.queue.len(), 1, "abandoned queued entry removed");
+        assert!(requests.admit(&mut chunks));
+        assert_eq!(requests.admitted.len(), 1);
+        requests.shutdown(&mut chunks);
+        assert!(requests.is_empty());
+        assert_eq!(requests.waiting, 0);
+    }
+
+    #[test]
+    fn queue_saturation_refuses_excess_without_panic() {
+        let pool = Arc::new(Held::default());
+        let chunks = crate::test_level::flat_chunks(pool);
+        let mut requests = ChunkRequests::default();
+        requests.waiting = MAX_WAITING;
+        requests.request(&chunks, "flood", ChunkPos::new(99, 99), true, 42);
+        assert_eq!(requests.waiting, MAX_WAITING);
+        let finished = requests.take_finished();
+        assert_eq!(finished.len(), 1);
+        assert_eq!(finished[0].token, 42);
     }
 }

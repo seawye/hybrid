@@ -14,7 +14,7 @@ use hybrid_data::names;
 use hybrid_platform::time::{Duration, Instant};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use hybrid_base::ChunkPos;
@@ -42,6 +42,20 @@ pub(crate) const MAX_RADIUS: i32 = 1_875_000;
 
 /// How long `hybrid pregen confirm` may follow `start`.
 pub(crate) const CONFIRM_WINDOW: Duration = Duration::from_secs(60);
+
+pub(crate) const THROTTLE_NONE: u8 = 0;
+pub(crate) const THROTTLE_PAUSED: u8 = 1;
+pub(crate) const THROTTLE_CPU: u8 = 2;
+pub(crate) const THROTTLE_RAM: u8 = 3;
+
+pub(crate) fn throttle_label(code: u8) -> Option<&'static str> {
+    match code {
+        THROTTLE_PAUSED => Some("paused"),
+        THROTTLE_CPU => Some("throttled: CPU/tick"),
+        THROTTLE_RAM => Some("throttled: RAM"),
+        _ => None,
+    }
+}
 
 /// Server ticks between two progress reports (log and starter).
 const REPORT_TICKS: u64 = 600;
@@ -377,7 +391,17 @@ pub(crate) struct Job {
     /// When it started (or resumed after a restart), and the chunks done then.
     pub(crate) started: (Instant, u64),
     /// Chunks with a ticket at once.
-    max_in_flight: usize,
+    pub(crate) max_in_flight: usize,
+    /// Current live chunks with a pregen ticket.
+    pub(crate) in_flight: AtomicUsize,
+    /// Current chunks queued awaiting a pregen ticket.
+    pub(crate) queued: AtomicUsize,
+    /// Current admission throttle state (`THROTTLE_*`).
+    pub(crate) throttle: AtomicU8,
+    /// Accumulated paused time in milliseconds so active rate/ETA stays accurate across pauses.
+    paused_ms: AtomicU64,
+    /// When the current pause began, if paused.
+    paused_at: Mutex<Option<Instant>>,
     /// Started by `pregen.idle`: runs only while nobody is online.
     pub(crate) idle: bool,
     /// The world's region folder and its size when this run started (measured by the world).
@@ -398,13 +422,48 @@ impl std::fmt::Debug for Job {
 }
 
 impl Job {
-    /// Chunks per second since it started.
+    /// Toggles pause state while tracking elapsed paused duration for accurate rate/ETA.
+    pub(crate) fn set_paused(&self, paused: bool) -> bool {
+        let prev = self.paused.swap(paused, Ordering::Relaxed);
+        if prev == paused {
+            return false;
+        }
+        let mut slot = lock(&self.paused_at);
+        if paused {
+            *slot = Some(hybrid_platform::time::now());
+            self.throttle.store(THROTTLE_PAUSED, Ordering::Relaxed);
+        } else if let Some(since) = slot.take() {
+            let ms = u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX);
+            self.paused_ms.fetch_add(ms, Ordering::Relaxed);
+            let _ = self.throttle.compare_exchange(
+                THROTTLE_PAUSED,
+                THROTTLE_NONE,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            );
+        }
+        true
+    }
+
+    fn active_secs(&self) -> f64 {
+        let elapsed = self.started.0.elapsed();
+        let mut paused_ms = self.paused_ms.load(Ordering::Relaxed);
+        if let Some(since) = *lock(&self.paused_at) {
+            paused_ms = paused_ms
+                .saturating_add(u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX));
+        }
+        elapsed
+            .saturating_sub(Duration::from_millis(paused_ms))
+            .as_secs_f64()
+    }
+
+    /// Chunks per second of active (non-paused) time since it started.
     #[allow(
         clippy::cast_precision_loss,
         reason = "chunk counts stay far below 2^52"
     )]
     pub(crate) fn rate(&self) -> f64 {
-        let secs = self.started.0.elapsed().as_secs_f64();
+        let secs = self.active_secs();
         let done = self
             .done
             .load(Ordering::Relaxed)
@@ -541,7 +600,7 @@ impl Jobs {
         let list = lock(&self.list);
         let mut changed = 0;
         for job in list.iter().filter(|j| world.is_none_or(|w| w == j.world)) {
-            if job.paused.swap(paused, Ordering::Relaxed) != paused {
+            if job.set_paused(paused) {
                 changed += 1;
             }
         }
@@ -677,13 +736,23 @@ impl Spec {
 }
 
 /// `pregen.max-chunks-in-flight`: `auto` keeps every core busy (16 chunks per core, at least
-/// 64 and at most 1024).
+/// 64 and at most 1024), or `HYBRID_PREGEN_MAX_IN_FLIGHT` (1..=1024) when set.
+fn clamp_in_flight(n: usize) -> usize {
+    n.clamp(1, 1024)
+}
+
 fn max_in_flight(setting: hybrid_config::AutoOr<u32>) -> usize {
     match setting.get() {
-        Some(n) => usize::try_from(n).unwrap_or(64),
-        None => hybrid_platform::thread::cores()
-            .map_or(64, |n| n.get().saturating_mul(16))
-            .clamp(64, 1024),
+        Some(n) => clamp_in_flight(usize::try_from(n).unwrap_or(64)),
+        None => hybrid_platform::env::var("HYBRID_PREGEN_MAX_IN_FLIGHT")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .map(clamp_in_flight)
+            .unwrap_or_else(|| {
+                hybrid_platform::thread::cores()
+                    .map_or(64, |n| n.get().saturating_mul(16))
+                    .clamp(64, 1024)
+            }),
     }
 }
 
@@ -729,6 +798,15 @@ pub(crate) fn start(
         cancelled: AtomicBool::new(false),
         started: (hybrid_platform::time::now(), done),
         max_in_flight: max_in_flight(server.config().server.pregen.max_chunks_in_flight),
+        in_flight: AtomicUsize::new(0),
+        queued: AtomicUsize::new(0),
+        throttle: AtomicU8::new(if spec.paused {
+            THROTTLE_PAUSED
+        } else {
+            THROTTLE_NONE
+        }),
+        paused_ms: AtomicU64::new(0),
+        paused_at: Mutex::new(spec.paused.then(hybrid_platform::time::now)),
         idle: spec.idle,
         disk: OnceLock::new(),
         disk_before: spec.disk_before,
@@ -849,7 +927,7 @@ pub(crate) fn idle(server: &mut Server) {
     }
     let empty = global.roster.players.count() == 0;
     for job in jobs.list().iter().filter(|j| j.idle) {
-        job.paused.store(!empty, Ordering::Relaxed);
+        job.set_paused(!empty);
     }
     let rules = &server.config().server.pregen;
     if !rules.idle {
@@ -953,21 +1031,22 @@ pub(crate) fn progress_text(job: &Job) -> String {
     let left = job.seconds_left().map_or(String::new(), |secs| {
         format!(", about {} left", super::restart::duration_text(secs))
     });
-    let paused = if job.paused.load(Ordering::Relaxed) {
-        ", paused"
-    } else {
-        ""
-    };
+    let paused = throttle_label(job.throttle.load(Ordering::Relaxed))
+        .map_or_else(String::new, |s| format!(", {s}"));
+    let in_flight = job.in_flight.load(Ordering::Relaxed);
+    let queued = job.queued.load(Ordering::Relaxed);
     let failed = match job.failed.load(Ordering::Relaxed) {
         0 => String::new(),
         n => format!(", {n} not loadable"),
     };
     format!(
-        "Pregenerating {}: {}.{}% ({done}/{} chunks{failed}, {:.1} chunks/s{left}, {} on disk{paused})",
+        "Pregenerating {}: {}.{}% ({done}/{} chunks{failed}, in-flight {in_flight}/{}, \
+         queued {queued}, {:.1} chunks/s{left}, {} on disk{paused})",
         job.dimension,
         p / 10,
         p % 10,
         job.total,
+        job.max_in_flight,
         job.rate(),
         crate::diagnostics::bytes(job.disk_used()),
     )
@@ -1067,5 +1146,55 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn throttle_and_pause_tracking_work() {
+        assert_eq!(throttle_label(THROTTLE_NONE), None);
+        assert_eq!(throttle_label(THROTTLE_PAUSED), Some("paused"));
+        assert_eq!(throttle_label(THROTTLE_CPU), Some("throttled: CPU/tick"));
+        assert_eq!(throttle_label(THROTTLE_RAM), Some("throttled: RAM"));
+        assert_eq!(clamp_in_flight(0), 1);
+        assert_eq!(clamp_in_flight(16), 16);
+        assert_eq!(clamp_in_flight(9999), 1024);
+    }
+
+    #[test]
+    fn active_rate_excludes_paused_time() {
+        let job = Job {
+            world: WorldId(0),
+            dimension: "minecraft:overworld".to_owned(),
+            area: Area {
+                center: (0, 0),
+                radius: 2,
+                shape: Shape::Square,
+            },
+            spiral: AtomicI32::new(2),
+            total: 25,
+            done: AtomicU64::new(10),
+            skipped: AtomicU64::new(0),
+            failed: AtomicU64::new(0),
+            resume_at: AtomicU64::new(0),
+            paused: AtomicBool::new(false),
+            cancelled: AtomicBool::new(false),
+            started: (
+                hybrid_platform::time::now()
+                    .checked_sub(Duration::from_secs(10))
+                    .unwrap_or_else(hybrid_platform::time::now),
+                0,
+            ),
+            max_in_flight: 8,
+            in_flight: AtomicUsize::new(0),
+            queued: AtomicUsize::new(0),
+            throttle: AtomicU8::new(THROTTLE_NONE),
+            paused_ms: AtomicU64::new(5_000),
+            paused_at: Mutex::new(None),
+            idle: false,
+            disk: OnceLock::new(),
+            disk_before: 0,
+            source: None,
+        };
+        let r = job.rate();
+        assert!(r > 1.5 && r < 2.5, "expected ~2.0 ch/s excluding 5s pause, got {r}");
     }
 }

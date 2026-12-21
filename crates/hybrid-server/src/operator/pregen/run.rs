@@ -19,7 +19,7 @@ use hybrid_world::chunks::{ChunkCapture, FULL_LEVEL, TicketId};
 
 use hybrid_platform::time::{Duration, Instant};
 
-use super::{Job, Order, finish};
+use super::{Job, Order, THROTTLE_CPU, THROTTLE_NONE, THROTTLE_PAUSED, THROTTLE_RAM, finish};
 use crate::global::Global;
 use crate::world::ServerWorld;
 
@@ -414,6 +414,32 @@ fn ticks_have_room(global: &Global) -> bool {
         .is_none_or(|w| w.mean < budget_ms * 0.8)
 }
 
+/// Minimum free RAM (MiB) required before pregeneration admits new chunks.
+/// Controlled by `HYBRID_PREGEN_MIN_FREE_MIB` (default 256; 0 disables RAM throttling).
+fn min_free_mib() -> u64 {
+    hybrid_platform::env::var("HYBRID_PREGEN_MIN_FREE_MIB")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(256)
+}
+
+fn memory_has_room() -> bool {
+    let floor_mib = min_free_mib();
+    if floor_mib == 0 {
+        return true;
+    }
+    let floor_bytes = floor_mib.saturating_mul(1024 * 1024);
+    let free = if let (Some((limit, _)), Some(held)) = (
+        hybrid_platform::limits::memory_limit(),
+        hybrid_platform::limits::limited_memory(),
+    ) {
+        Some(limit.saturating_sub(held.own))
+    } else {
+        hybrid_platform::limits::available_memory()
+    };
+    free.is_none_or(|bytes| bytes >= floor_bytes)
+}
+
 /// Before the world's chunk runtime ticks: ends a cancelled pregeneration, else applies the
 /// answered lookups, gives the next chunks their tickets and looks up the ones after them.
 pub(crate) fn admit(world: &mut ServerWorld, global: &Global) {
@@ -430,13 +456,25 @@ pub(crate) fn admit(world: &mut ServerWorld, global: &Global) {
         for (_, (_, ticket)) in run.admitted.drain() {
             world.chunks_mut().remove_ticket(ticket);
         }
+        job.in_flight.store(0, Ordering::Relaxed);
+        job.queued.store(0, Ordering::Relaxed);
         world.chunks_mut().set_pregen_hold(None);
         finish(world.frame(), job, false);
         return;
     }
     job.measure_disk(|| world.data.dir().join("region"));
     run.apply_lookups();
-    run.room = !job.paused.load(Ordering::Relaxed) && ticks_have_room(global);
+    let throttle = if job.paused.load(Ordering::Relaxed) {
+        THROTTLE_PAUSED
+    } else if !ticks_have_room(global) {
+        THROTTLE_CPU
+    } else if !memory_has_room() {
+        THROTTLE_RAM
+    } else {
+        THROTTLE_NONE
+    };
+    job.throttle.store(throttle, Ordering::Relaxed);
+    run.room = throttle == THROTTLE_NONE;
     run.hold(world);
     if run.room {
         run.give_tickets(world);
@@ -445,6 +483,8 @@ pub(crate) fn admit(world: &mut ServerWorld, global: &Global) {
         // A pause says nothing about the pace: the ring is measured again from here.
         *ring = Ring::at(run.next);
     }
+    job.in_flight.store(run.admitted.len(), Ordering::Relaxed);
+    job.queued.store(run.queue.len(), Ordering::Relaxed);
     world.pregen = Some(run);
 }
 
@@ -486,6 +526,8 @@ pub(crate) fn between_ticks(world: &mut ServerWorld, promoted: &[ChunkPos]) -> b
         changed |= run.give_tickets(world);
         run.look_up(world);
     }
+    job.in_flight.store(run.admitted.len(), Ordering::Relaxed);
+    job.queued.store(run.queue.len(), Ordering::Relaxed);
     end_or_keep(world, run, &job);
     changed
 }
