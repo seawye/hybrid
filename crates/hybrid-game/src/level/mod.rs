@@ -860,8 +860,8 @@ impl Level {
     }
 
     /// Adds or removes forced tickets for a batch of chunks and loads newly forced ones in
-    /// bounded parallel waves (`max_in_flight = 16`), preserving same-tick `/forceload`
-    /// semantics without serializing chunk generation one-by-one.
+    /// bounded parallel waves, preserving same-tick `/forceload` semantics without serializing
+    /// chunk generation one-by-one.
     pub fn set_chunks_forced_batch(&mut self, chunks: &[ChunkPos], forced: bool) -> Vec<ChunkPos> {
         let mut changed = Vec::new();
         for &chunk in chunks {
@@ -869,8 +869,14 @@ impl Level {
                 changed.push(chunk);
             }
         }
-        if forced && !changed.is_empty() && self.chunks.load_batch_now(&changed, 16) > 0 {
-            self.finish_promotions(&mut Vec::new());
+        if forced && !changed.is_empty() {
+            let max_in_flight = hybrid_platform::env::var("HYBRID_CHUNK_BATCH_IN_FLIGHT")
+                .ok()
+                .and_then(|v| v.parse::<usize>().ok())
+                .map_or(8, |n| n.clamp(1, 64));
+            if self.chunks.load_batch_now(&changed, max_in_flight) > 0 {
+                self.finish_promotions(&mut Vec::new());
+            }
         }
         changed
     }

@@ -302,5 +302,25 @@ mod tests {
         assert!(level.set_chunks_forced_batch(&batch, true).is_empty());
         let removed = level.set_chunks_forced_batch(&batch, false);
         assert_eq!(removed.len(), 3);
+        assert!(level.set_chunks_forced_batch(&batch, false).is_empty());
+    }
+
+    #[test]
+    fn forcing_large_batch_256_chunks_loads_and_cleans_tickets() {
+        let mut level = crate::level::tests::flat_level();
+        let mut batch = Vec::with_capacity(256);
+        for x in 50..66 {
+            for z in 50..66 {
+                batch.push(ChunkPos::new(x, z));
+            }
+        }
+        let changed = level.set_chunks_forced_batch(&batch, true);
+        assert_eq!(changed.len(), 256);
+        for &c in &changed {
+            let pos = hybrid_base::BlockPos::new(c.min_block_x(), -60, c.min_block_z());
+            assert!(level.is_loaded(pos));
+        }
+        let removed = level.set_chunks_forced_batch(&batch, false);
+        assert_eq!(removed.len(), 256);
     }
 }

@@ -159,16 +159,22 @@ impl Chunks {
 
     /// Loads a batch of chunks in bounded parallel waves (`max_in_flight` per wave) so the
     /// asynchronous chunk runtime can read/generate them concurrently instead of blocking the
-    /// world thread one chunk at a time. Returns how many chunks were not already accessible.
+    /// world thread one chunk at a time. Deduplicates coordinates in O(n) and finishes each wave
+    /// even if an individual chunk is refused (partial failure) without stalling until timeout.
+    /// Returns how many chunks became accessible as full chunks.
     pub fn load_batch_now(&mut self, positions: &[ChunkPos], max_in_flight: usize) -> usize {
+        let mut seen = FxHashSet::default();
         let mut missing = Vec::new();
         for &pos in positions {
+            if !seen.insert(pos) {
+                continue;
+            }
             if let Some(holder) = self.holders.get(&pos)
                 && holder.level <= FULL_LEVEL
             {
                 self.holders.stamp(holder);
                 self.note_read(pos);
-            } else if !missing.contains(&pos) {
+            } else {
                 missing.push(pos);
             }
         }
@@ -176,6 +182,7 @@ impl Chunks {
             return 0;
         }
         let wave_size = max_in_flight.max(1);
+        let mut loaded_total = 0usize;
         for wave in missing.chunks(wave_size) {
             let started = hybrid_platform::time::now();
             for &pos in wave {
@@ -186,25 +193,31 @@ impl Chunks {
                     self.unknown.insert(pos, (id, AtomicBool::new(true)));
                 }
             }
-            if !self.run_blocking(true, |c, _| wave.iter().all(|&p| c.is_full_at(p))) {
+            let finished = self.run_blocking(true, |c, _| {
+                wave.iter()
+                    .all(|&p| c.is_full_at(p) || c.blocked_by_refusal(p))
+            });
+            let loaded = wave.iter().filter(|&&p| self.is_full_at(p)).count();
+            loaded_total += loaded;
+            if !finished || loaded < wave.len() {
                 log::error!(
-                    "Couldn't load batch of {} chunk(s) in {} synchronously",
+                    "Loaded {loaded}/{} chunk(s) in synchronous batch in {} (finished={finished})",
                     wave.len(),
                     self.info.dimension
                 );
             }
             let waited = started.elapsed();
-            self.sync_loads.count += wave.len() as u64;
+            self.sync_loads.count += loaded as u64;
             self.sync_loads.waited += waited;
             log::debug!(
-                "Synchronous batch load of {} chunk(s) in {} (first {:?}) blocked the tick for {:.1} ms",
+                "Synchronous batch load of {loaded}/{} chunk(s) in {} (first {:?}) blocked the tick for {:.1} ms",
                 wave.len(),
                 self.info.dimension,
                 wave.first(),
                 waited.as_secs_f64() * 1000.0
             );
         }
-        missing.len()
+        loaded_total
     }
 
     /// The synchronous loads that blocked the tick since the world started.
