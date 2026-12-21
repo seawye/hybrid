@@ -1436,55 +1436,6 @@ impl PluginHost {
     }
 }
 
-impl Inner {
-    /// Replaces the plugins `local` hosts.
-    pub(crate) fn set_hosted(&self, local: u32, entries: Vec<PluginEntry>) {
-        let mut hosted = self.hosted.write().unwrap_or_else(PoisonError::into_inner);
-        hosted.retain(|(p, _)| *p != local);
-        if !entries.is_empty() {
-            hosted.push((local, entries));
-        }
-    }
-
-    /// Removes everything a plugin registered (after a failed load or enable).
-    pub(crate) fn forget(&self, local: u32) {
-        self.remove_children(local);
-        if let Some(plugin) = self.plugin(local) {
-            hang_report::remove_plugin(plugin.abi_id);
-            if let Some(server) = self.server() {
-                server.plugin_disabled(plugin.id());
-            }
-        }
-        self.populators
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|(p, _)| *p != local);
-        self.events.remove_plugin(self, local);
-        self.registry_modifiers.remove_plugin(local);
-        self.packets.remove(local, None);
-        self.packets.remove_transactions(local, None);
-        self.tasks.drop_plugin(self, local);
-        self.clicks.drop_plugin(local);
-        self.services
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|s| s.plugin != local);
-        self.contracts.remove_plugin(local);
-        self.channels
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|(p, _)| *p != local);
-        self.set_hosted(local, Vec::new());
-        let mut permission = self
-            .permission
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
-        if permission.as_ref().is_some_and(|p| p.plugin == local) {
-            *permission = None;
-        }
-    }
-}
-
 /// The warning when a start goes without a crashed plugin.
 const WITHOUT: &str = "WARNING: what it provides is off while players can join: with the \
                        Open Bukkit Layer every Paper/Spigot plugin, including protection, permission \

@@ -14,7 +14,7 @@ use hybrid_abi::{self as abi, status};
 use crate::api::generate::str_arg;
 use crate::api::{Error, Result};
 use crate::loader::{Manifest, Threading};
-use crate::{Inner, Plugin, crash, entry, timing};
+use crate::{Inner, Plugin, PluginEntry, crash, entry, hang_report, timing};
 
 /// The longest name, version, group or website of a child.
 const MAX_SHORT: usize = 256;
@@ -190,6 +190,53 @@ impl Inner {
         self.commands.request_rebuild();
         child.removed.store(true, Ordering::Release);
         // Again after the flag: a report set meanwhile got in before `set` saw it.
-        crate::hang_report::remove_plugin(child.abi_id);
+        hang_report::remove_plugin(child.abi_id);
+    }
+
+    /// Replaces the plugins `local` hosts.
+    pub(crate) fn set_hosted(&self, local: u32, entries: Vec<PluginEntry>) {
+        let mut hosted = self.hosted.write().unwrap_or_else(PoisonError::into_inner);
+        hosted.retain(|(p, _)| *p != local);
+        if !entries.is_empty() {
+            hosted.push((local, entries));
+        }
+    }
+
+    /// Removes everything a plugin registered (after a failed load or enable).
+    pub(crate) fn forget(&self, local: u32) {
+        self.remove_children(local);
+        if let Some(plugin) = self.plugin(local) {
+            hang_report::remove_plugin(plugin.abi_id);
+            if let Some(server) = self.server() {
+                server.plugin_disabled(plugin.id());
+            }
+        }
+        self.populators
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(p, _)| *p != local);
+        self.events.remove_plugin(self, local);
+        self.registry_modifiers.remove_plugin(local);
+        self.packets.remove(local, None);
+        self.packets.remove_transactions(local, None);
+        self.tasks.drop_plugin(self, local);
+        self.clicks.drop_plugin(local);
+        self.services
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|s| s.plugin != local);
+        self.contracts.remove_plugin(local);
+        self.channels
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(p, _)| *p != local);
+        self.set_hosted(local, Vec::new());
+        let mut permission = self
+            .permission
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        if permission.as_ref().is_some_and(|p| p.plugin == local) {
+            *permission = None;
+        }
     }
 }
