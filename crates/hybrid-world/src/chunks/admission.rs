@@ -125,11 +125,15 @@ impl ChunkAdmission {
             return true;
         }
         let bit = kind.bit();
+        let mut coalesce = false;
         if let Some(mask) = self.active.get_mut(&pos) {
             if *mask & bit != 0 {
                 return true;
             }
             *mask |= bit;
+            coalesce = true;
+        }
+        if coalesce {
             self.bump_kind(kind);
             self.coalesced_total += 1;
             return true;
@@ -158,9 +162,17 @@ impl ChunkAdmission {
             return;
         }
         let bit = kind.bit();
+        let mut found = false;
+        let mut coalesce = false;
         if let Some(mask) = self.active.get_mut(&pos) {
+            found = true;
             if *mask & bit == 0 {
                 *mask |= bit;
+                coalesce = true;
+            }
+        }
+        if found {
+            if coalesce {
                 self.bump_kind(kind);
                 self.coalesced_total += 1;
             }
@@ -175,15 +187,19 @@ impl ChunkAdmission {
             return;
         }
         let bit = kind.bit();
+        let mut dropped = false;
         let remove = if let Some(mask) = self.active.get_mut(&pos) {
             if *mask & bit != 0 {
                 *mask &= !bit;
-                self.drop_kind(kind);
+                dropped = true;
             }
             *mask == 0
         } else {
             false
         };
+        if dropped {
+            self.drop_kind(kind);
+        }
         if remove {
             self.active.remove(&pos);
         }
