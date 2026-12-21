@@ -859,6 +859,22 @@ impl Level {
         changed
     }
 
+    /// Adds or removes forced tickets for a batch of chunks and loads newly forced ones in
+    /// bounded parallel waves (`max_in_flight = 16`), preserving same-tick `/forceload`
+    /// semantics without serializing chunk generation one-by-one.
+    pub fn set_chunks_forced_batch(&mut self, chunks: &[ChunkPos], forced: bool) -> Vec<ChunkPos> {
+        let mut changed = Vec::new();
+        for &chunk in chunks {
+            if self.forced.set(&mut self.chunks, chunk, forced) {
+                changed.push(chunk);
+            }
+        }
+        if forced && !changed.is_empty() && self.chunks.load_batch_now(&changed, 16) > 0 {
+            self.finish_promotions(&mut Vec::new());
+        }
+        changed
+    }
+
     /// `getFluidState(pos)`.
     #[inline]
     pub fn fluid(&self, pos: BlockPos) -> FluidState {

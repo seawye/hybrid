@@ -162,15 +162,13 @@ pub fn force_load(
                 ));
             }
             // `CommandResponseTracker` over the changed chunks.
-            let mut changed = Vec::new();
+            let mut positions = Vec::with_capacity(usize::try_from(count).unwrap_or(0));
             for x in min.x..=max.x {
                 for z in min.z..=max.z {
-                    let pos = ChunkPos::new(x, z);
-                    if env.level.set_chunk_forced(pos, add) {
-                        changed.push(pos);
-                    }
+                    positions.push(ChunkPos::new(x, z));
                 }
             }
+            let changed = env.level.set_chunks_forced_batch(&positions, add);
             let (single, multiple, failure) = if add {
                 (
                     "commands.forceload.added.single",

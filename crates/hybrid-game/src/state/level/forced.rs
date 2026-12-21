@@ -283,4 +283,24 @@ mod tests {
         assert!(level.is_loaded(pos));
         assert!(!level.set_chunk_forced(far, true));
     }
+
+    #[test]
+    fn forcing_a_batch_loads_all_chunks_and_skips_duplicates() {
+        let mut level = crate::level::tests::flat_level();
+        let batch = vec![
+            ChunkPos::new(41, 41),
+            ChunkPos::new(41, 42),
+            ChunkPos::new(42, 41),
+            ChunkPos::new(41, 41),
+        ];
+        let changed = level.set_chunks_forced_batch(&batch, true);
+        assert_eq!(changed.len(), 3);
+        for &c in &changed {
+            let pos = hybrid_base::BlockPos::new(c.min_block_x(), -60, c.min_block_z());
+            assert!(level.is_loaded(pos));
+        }
+        assert!(level.set_chunks_forced_batch(&batch, true).is_empty());
+        let removed = level.set_chunks_forced_batch(&batch, false);
+        assert_eq!(removed.len(), 3);
+    }
 }

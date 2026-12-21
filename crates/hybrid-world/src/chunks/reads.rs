@@ -157,6 +157,56 @@ impl Chunks {
         true
     }
 
+    /// Loads a batch of chunks in bounded parallel waves (`max_in_flight` per wave) so the
+    /// asynchronous chunk runtime can read/generate them concurrently instead of blocking the
+    /// world thread one chunk at a time. Returns how many chunks were not already accessible.
+    pub fn load_batch_now(&mut self, positions: &[ChunkPos], max_in_flight: usize) -> usize {
+        let mut missing = Vec::new();
+        for &pos in positions {
+            if let Some(holder) = self.holders.get(&pos)
+                && holder.level <= FULL_LEVEL
+            {
+                self.holders.stamp(holder);
+                self.note_read(pos);
+            } else if !missing.contains(&pos) {
+                missing.push(pos);
+            }
+        }
+        if missing.is_empty() {
+            return 0;
+        }
+        let wave_size = max_in_flight.max(1);
+        for wave in missing.chunks(wave_size) {
+            let started = hybrid_platform::time::now();
+            for &pos in wave {
+                if self.unknown.contains_key(&pos) {
+                    self.mark_read(pos);
+                } else {
+                    let id = self.insert_ticket(pos, FULL_LEVEL, TicketShape::Square);
+                    self.unknown.insert(pos, (id, AtomicBool::new(true)));
+                }
+            }
+            if !self.run_blocking(true, |c, _| wave.iter().all(|&p| c.is_full_at(p))) {
+                log::error!(
+                    "Couldn't load batch of {} chunk(s) in {} synchronously",
+                    wave.len(),
+                    self.info.dimension
+                );
+            }
+            let waited = started.elapsed();
+            self.sync_loads.count += wave.len() as u64;
+            self.sync_loads.waited += waited;
+            log::debug!(
+                "Synchronous batch load of {} chunk(s) in {} (first {:?}) blocked the tick for {:.1} ms",
+                wave.len(),
+                self.info.dimension,
+                wave.first(),
+                waited.as_secs_f64() * 1000.0
+            );
+        }
+        missing.len()
+    }
+
     /// The synchronous loads that blocked the tick since the world started.
     pub fn sync_loads(&self) -> SyncLoads {
         self.sync_loads
