@@ -165,3 +165,44 @@ fn a_save_while_paused_finishes_without_ticks() {
     drop(server);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn paused_server_releases_memory_after_ping_hold() {
+    let dir = std::env::temp_dir().join(format!("hybrid-pause-hint-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("eula.txt"), "eula=true\n").unwrap();
+    fs::write(
+        dir.join("server.properties"),
+        "view-distance=2\nsimulation-distance=2\npause-when-empty-seconds=1\n",
+    )
+    .unwrap();
+    fs::write(dir.join(HYBRID_FILE), "profile = \"vanilla\"\n").unwrap();
+    let mut builder = ServerBuilder::new(&dir);
+    builder.vanilla_pack(VanillaPack::None).network(false);
+    builder.harness = true;
+    let mut server = builder.start().expect("server starts");
+
+    for _ in 0..30 {
+        server.pause_test_step();
+    }
+    let paused_at = server.tick_count;
+    // A server-list ping right at the pause must not suppress release for the entire pause.
+    server.last_join_hint = Some(server.empty_ticks);
+    server.memory_settle_ticks = 0;
+    let mut released = false;
+    for _ in 0..(super::HINT_HOLD_TICKS + 2 * 1200) {
+        server.pause_test_step();
+        if server.memory_settle_ticks > 0 {
+            released = true;
+            break;
+        }
+    }
+    assert_eq!(server.tick_count, paused_at, "the server stays paused");
+    assert!(
+        released,
+        "the paused server releases its memory after the hold"
+    );
+    drop(server);
+    let _ = fs::remove_dir_all(&dir);
+}

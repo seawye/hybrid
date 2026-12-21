@@ -484,11 +484,13 @@ pub(crate) fn admit(world: &mut ServerWorld, global: &Global) {
     }
     job.measure_disk(|| world.data.dir().join("region"));
     run.apply_lookups();
+    let mem_ok = memory_has_room();
+    world.chunks_mut().admission_mut().set_memory_pressured(!mem_ok);
     let throttle = if job.paused.load(Ordering::Relaxed) {
         THROTTLE_PAUSED
     } else if !ticks_have_room(global) {
         THROTTLE_CPU
-    } else if !memory_has_room() {
+    } else if !mem_ok {
         THROTTLE_RAM
     } else {
         THROTTLE_NONE

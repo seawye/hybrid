@@ -36,6 +36,18 @@ impl AdmissionKind {
     }
 }
 
+/// Result of a versioned global chunk admission attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdmissionResult {
+    /// Slot reserved (or coalesced onto an existing reservation for the same chunk).
+    Accepted,
+    /// Temporarily deferred due to backpressure, priority yield, or memory pressure.
+    /// Caller should keep the request in its bounded queue and retry without sync fallback.
+    RetryLater,
+    /// Permanently rejected (e.g. controller disabled/closed).
+    Rejected,
+}
+
 /// Snapshot of global admission occupancy and counters.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AdmissionStats {
@@ -45,11 +57,18 @@ pub struct AdmissionStats {
     pub limit: usize,
     pub pregen_cap: usize,
     pub plugin_waiting: bool,
+    pub memory_pressured: bool,
+    pub closed: bool,
     pub admitted_total: u64,
     pub coalesced_total: u64,
     pub denied_backpressure: u64,
+    pub retry_later_total: u64,
+    pub rejected_total: u64,
     pub peak_active: usize,
 }
+
+/// Maximum consecutive yields by `Pregen` to waiting plugins before one fair slot turn.
+const MAX_CONSECUTIVE_PREGEN_YIELDS: u32 = 16;
 
 /// Unified per-world chunk admission controller owned by [`super::Chunks`].
 #[derive(Debug)]
@@ -60,9 +79,14 @@ pub struct ChunkAdmission {
     plugin_active: usize,
     pregen_active: usize,
     plugin_waiting: bool,
+    memory_pressured: bool,
+    closed: bool,
+    consecutive_pregen_yields: u32,
     admitted_total: u64,
     coalesced_total: u64,
     denied_backpressure: u64,
+    retry_later_total: u64,
+    rejected_total: u64,
     peak_active: usize,
 }
 
@@ -97,11 +121,25 @@ impl ChunkAdmission {
             plugin_active: 0,
             pregen_active: 0,
             plugin_waiting: false,
+            memory_pressured: false,
+            closed: false,
+            consecutive_pregen_yields: 0,
             admitted_total: 0,
             coalesced_total: 0,
             denied_backpressure: 0,
+            retry_later_total: 0,
+            rejected_total: 0,
             peak_active: 0,
         }
+    }
+
+    pub fn set_memory_pressured(&mut self, pressured: bool) {
+        self.memory_pressured = pressured;
+    }
+
+    pub fn close(&mut self) {
+        self.closed = true;
+        self.plugin_waiting = false;
     }
 
     pub fn limit(&self) -> usize {
@@ -116,19 +154,21 @@ impl ChunkAdmission {
         self.plugin_waiting = waiting;
     }
 
-    /// Tries to reserve a global slot for `(pos, kind)`.
-    ///
-    /// Returns `true` if admitted (or already active / coalesced without consuming another slot),
-    /// or `false` under backpressure / priority yield.
-    pub fn try_acquire(&mut self, pos: ChunkPos, kind: AdmissionKind) -> bool {
+    /// Versioned admission check returning `Accepted`, `RetryLater`, or `Rejected`.
+    /// Never triggers synchronous fallback; callers retain deferred items in bounded queues.
+    pub fn try_acquire_result(&mut self, pos: ChunkPos, kind: AdmissionKind) -> AdmissionResult {
+        if self.closed && kind != AdmissionKind::Player {
+            self.rejected_total += 1;
+            return AdmissionResult::Rejected;
+        }
         if kind == AdmissionKind::Player {
-            return true;
+            return AdmissionResult::Accepted;
         }
         let bit = kind.bit();
         let mut coalesce = false;
         if let Some(mask) = self.active.get_mut(&pos) {
             if *mask & bit != 0 {
-                return true;
+                return AdmissionResult::Accepted;
             }
             *mask |= bit;
             coalesce = true;
@@ -136,23 +176,46 @@ impl ChunkAdmission {
         if coalesce {
             self.bump_kind(kind);
             self.coalesced_total += 1;
-            return true;
+            return AdmissionResult::Accepted;
         }
         let allowed = match kind {
             AdmissionKind::Player => true,
             AdmissionKind::Plugin => self.active.len() < self.limit,
             AdmissionKind::Pregen => {
-                !self.plugin_waiting
-                    && self.active.len() < self.limit
-                    && self.pregen_active < self.pregen_cap
+                if self.memory_pressured {
+                    false
+                } else if self.active.len() >= self.limit || self.pregen_active >= self.pregen_cap {
+                    false
+                } else if self.plugin_waiting {
+                    if self.consecutive_pregen_yields >= MAX_CONSECUTIVE_PREGEN_YIELDS {
+                        // Grant one fair turn to avoid permanent pregen starvation.
+                        self.consecutive_pregen_yields = 0;
+                        true
+                    } else {
+                        self.consecutive_pregen_yields += 1;
+                        false
+                    }
+                } else {
+                    self.consecutive_pregen_yields = 0;
+                    true
+                }
             }
         };
         if !allowed {
             self.denied_backpressure += 1;
-            return false;
+            self.retry_later_total += 1;
+            return AdmissionResult::RetryLater;
         }
         self.insert_new(pos, bit, kind);
-        true
+        AdmissionResult::Accepted
+    }
+
+    /// Tries to reserve a global slot for `(pos, kind)`.
+    ///
+    /// Returns `true` if admitted (or already active / coalesced without consuming another slot),
+    /// or `false` under backpressure / priority yield.
+    pub fn try_acquire(&mut self, pos: ChunkPos, kind: AdmissionKind) -> bool {
+        self.try_acquire_result(pos, kind) == AdmissionResult::Accepted
     }
 
     /// Registers an externally admitted ticket (such as Java `PluginTickets::set`) without
@@ -238,9 +301,13 @@ impl ChunkAdmission {
             limit: self.limit,
             pregen_cap: self.pregen_cap,
             plugin_waiting: self.plugin_waiting,
+            memory_pressured: self.memory_pressured,
+            closed: self.closed,
             admitted_total: self.admitted_total,
             coalesced_total: self.coalesced_total,
             denied_backpressure: self.denied_backpressure,
+            retry_later_total: self.retry_later_total,
+            rejected_total: self.rejected_total,
             peak_active: self.peak_active,
         }
     }
@@ -335,5 +402,72 @@ mod tests {
         adm.release(ChunkPos::new(0, 0), AdmissionKind::Plugin);
         assert!(adm.try_acquire(ChunkPos::new(2, 0), AdmissionKind::Plugin));
         assert_eq!(adm.stats().peak_active, 2);
+    }
+
+    #[test]
+    fn accepted_retry_later_rejected_and_fairness() {
+        let mut adm = ChunkAdmission::new(4);
+        assert_eq!(
+            adm.try_acquire_result(ChunkPos::new(0, 0), AdmissionKind::Plugin),
+            AdmissionResult::Accepted
+        );
+        adm.set_plugin_waiting(true);
+        // Yields MAX_CONSECUTIVE_PREGEN_YIELDS times, then receives one fair turn.
+        for i in 1..=MAX_CONSECUTIVE_PREGEN_YIELDS {
+            assert_eq!(
+                adm.try_acquire_result(ChunkPos::new(i as i32, 0), AdmissionKind::Pregen),
+                AdmissionResult::RetryLater
+            );
+        }
+        assert_eq!(
+            adm.try_acquire_result(ChunkPos::new(99, 0), AdmissionKind::Pregen),
+            AdmissionResult::Accepted
+        );
+        // Memory pressure pauses pregen only; players and plugins stay accepted.
+        adm.set_memory_pressured(true);
+        assert_eq!(
+            adm.try_acquire_result(ChunkPos::new(100, 0), AdmissionKind::Pregen),
+            AdmissionResult::RetryLater
+        );
+        assert_eq!(
+            adm.try_acquire_result(ChunkPos::new(101, 0), AdmissionKind::Plugin),
+            AdmissionResult::Accepted
+        );
+        assert_eq!(
+            adm.try_acquire_result(ChunkPos::new(102, 0), AdmissionKind::Player),
+            AdmissionResult::Accepted
+        );
+        // Closed controller rejects non-player requests cleanly.
+        adm.close();
+        assert_eq!(
+            adm.try_acquire_result(ChunkPos::new(103, 0), AdmissionKind::Plugin),
+            AdmissionResult::Rejected
+        );
+        assert_eq!(
+            adm.try_acquire_result(ChunkPos::new(104, 0), AdmissionKind::Player),
+            AdmissionResult::Accepted
+        );
+    }
+
+    #[test]
+    fn stress_shared_plugin_and_pregen_never_double_counts() {
+        let mut adm = ChunkAdmission::new(32);
+        for i in 0..200_i32 {
+            let p = ChunkPos::new(i % 24, i / 24);
+            let _ = adm.try_acquire_result(p, AdmissionKind::Plugin);
+            let _ = adm.try_acquire_result(p, AdmissionKind::Pregen);
+            assert!(adm.stats().active <= 32);
+            if i % 3 == 0 {
+                adm.release(p, AdmissionKind::Pregen);
+            }
+            if i % 4 == 0 {
+                adm.release(p, AdmissionKind::Plugin);
+            }
+        }
+        adm.release_kind(AdmissionKind::Pregen);
+        adm.release_kind(AdmissionKind::Plugin);
+        assert_eq!(adm.stats().active, 0);
+        assert_eq!(adm.stats().plugin_active, 0);
+        assert_eq!(adm.stats().pregen_active, 0);
     }
 }

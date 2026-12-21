@@ -104,6 +104,7 @@ impl Server {
     pub(super) fn release_memory_when_empty(&mut self) {
         if self.empty_ticks == 0 {
             self.memory_settle_ticks = 0;
+            self.last_join_hint = None;
             self.budget.huge_pages().set_idle(false);
             return;
         }
@@ -123,17 +124,20 @@ impl Server {
         if !after_start && !self.empty_ticks.is_multiple_of(u64::from(seconds) * 20) {
             return;
         }
+        // Before the release, so what it frees is not filled up to huge pages again; also while
+        // pings hold the release back, as nothing a join needs depends on them.
+        self.budget.huge_pages().set_idle(true);
+        // Counted in empty ticks: the tick count stands while the server is paused, so a ping
+        // just before the pause would hold the release back for the whole pause.
         if self
             .last_join_hint
-            .is_some_and(|hint| self.tick_count.saturating_sub(hint) < HINT_HOLD_TICKS)
+            .is_some_and(|hint| self.empty_ticks.saturating_sub(hint) < HINT_HOLD_TICKS)
         {
             // Someone is watching the server list: keep what a join needs instead of building
             // it again after every ping.
             return;
         }
         log::debug!("Server empty: releasing memory");
-        // Before the release, so what it frees is not filled up to huge pages again.
-        self.budget.huge_pages().set_idle(true);
         self.global.world.templates.trim();
         self.global.systems.game.release_advancements();
         self.compute.release_memory();

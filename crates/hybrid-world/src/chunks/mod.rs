@@ -82,7 +82,7 @@ pub use waste::{ChunkWaste, RELOAD_WINDOW_TICKS};
 mod access;
 mod admission;
 mod checkpoint;
-pub use admission::{AdmissionKind, AdmissionStats, ChunkAdmission};
+pub use admission::{AdmissionKind, AdmissionResult, AdmissionStats, ChunkAdmission};
 mod completion;
 mod reads;
 mod stored;
