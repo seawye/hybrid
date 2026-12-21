@@ -139,7 +139,11 @@ mod tests {
         let outer = lock.lock();
         assert!(outer.as_ref().is_some_and(|g| g.waited() == Duration::ZERO));
         let nested = lock.lock();
-        assert!(nested.as_ref().is_some_and(|g| g.waited() == Duration::ZERO));
+        assert!(
+            nested
+                .as_ref()
+                .is_some_and(|g| g.waited() == Duration::ZERO)
+        );
         drop(nested);
 
         let other = Arc::clone(&lock);

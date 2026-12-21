@@ -378,7 +378,8 @@ impl Plugin {
         if !self.takes_calls() {
             return status::DISABLED;
         }
-        self.enter("an event handler", Some((kind, nested)), locked, f).0
+        self.enter("an event handler", Some((kind, nested)), locked, f)
+            .0
     }
 
     /// [`Plugin::call`] of a pure query (the permission provider's check): it may nest into a
@@ -424,8 +425,18 @@ impl Plugin {
             Ok(entered) => entered,
             Err(refused) => return (self.refuse(refused, what, event), Duration::ZERO),
         };
-        let lock = match self.serialized.as_ref().filter(|_| locked).map(SerialLock::lock) {
-            Some(None) => return (self.refuse(crash::Refused::Deadlock, what, event), Duration::ZERO),
+        let lock = match self
+            .serialized
+            .as_ref()
+            .filter(|_| locked)
+            .map(SerialLock::lock)
+        {
+            Some(None) => {
+                return (
+                    self.refuse(crash::Refused::Deadlock, what, event),
+                    Duration::ZERO,
+                );
+            }
             lock => lock,
         };
         let wait = lock
@@ -649,7 +660,9 @@ impl Inner {
         self.server.get()
     }
 
-    pub(crate) fn early_server(&self) -> Option<&Arc<dyn ServerHost>> { self.settings.early_server.as_ref() }
+    pub(crate) fn early_server(&self) -> Option<&Arc<dyn ServerHost>> {
+        self.settings.early_server.as_ref()
+    }
 }
 
 /// The plugin host of a server.

@@ -600,7 +600,8 @@ impl Tasks {
                 Some(plugin) => {
                     let start = hybrid_platform::time::now();
                     let mut ctx = CallCtx::global(worlds, &plugin);
-                    let (ran, lock_wait, body) = call_task_timed(&plugin, &task, task.run, &mut ctx);
+                    let (ran, lock_wait, body) =
+                        call_task_timed(&plugin, &task, task.run, &mut ctx);
                     self.log_exclusive(&plugin, start.elapsed(), lock_wait, body);
                     ran
                 }
