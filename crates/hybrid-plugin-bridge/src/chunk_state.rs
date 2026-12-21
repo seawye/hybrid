@@ -11,7 +11,7 @@ use hybrid_base::ChunkPos;
 use hybrid_base::hash::FxHashMap;
 use hybrid_game::level::FORCED_TICKET_LEVEL;
 use hybrid_world::chunks::{
-    BLOCK_TICKING_LEVEL, Chunks, ENTITY_TICKING_LEVEL, TicketId, Visibility,
+    AdmissionKind, BLOCK_TICKING_LEVEL, Chunks, ENTITY_TICKING_LEVEL, TicketId, Visibility,
 };
 
 use super::PluginWorld;
@@ -114,6 +114,7 @@ impl PluginTickets {
                             let (_, load, simulation) = entry.remove();
                             chunks.remove_ticket(load);
                             chunks.remove_simulation_ticket(simulation);
+                            chunks.admission_mut().release(pos, AdmissionKind::Plugin);
                         }
                     }
                     _ => {}
@@ -122,6 +123,9 @@ impl PluginTickets {
             Entry::Vacant(slot) if add => {
                 let load = chunks.add_ticket(pos, FORCED_TICKET_LEVEL);
                 let simulation = chunks.add_simulation_ticket(pos, FORCED_TICKET_LEVEL);
+                chunks
+                    .admission_mut()
+                    .register_external(pos, AdmissionKind::Plugin);
                 slot.insert((vec![plugin.into()], load, simulation));
             }
             Entry::Vacant(_) => {}

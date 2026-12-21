@@ -15,7 +15,7 @@ use hybrid_chunk::slots::{
     ChunkStatus, ChunkStore, Completion, CompletionTarget, DimensionId, Priority, RecordKey,
     RecordMeta, StoreOp, StoreResult, Token,
 };
-use hybrid_world::chunks::{ChunkCapture, FULL_LEVEL, TicketId};
+use hybrid_world::chunks::{AdmissionKind, ChunkCapture, FULL_LEVEL, TicketId};
 
 use hybrid_platform::time::{Duration, Instant};
 
@@ -320,6 +320,14 @@ impl Run {
                 self.job.done.fetch_add(1, Ordering::Relaxed);
                 continue;
             }
+            if !world
+                .chunks_mut()
+                .admission_mut()
+                .try_acquire(pos, AdmissionKind::Pregen)
+            {
+                self.queue.push_front((index, pos));
+                break;
+            }
             let ticket = world.chunks_mut().add_pregen_ticket(pos, FULL_LEVEL);
             self.admitted.insert(pos, (index, ticket));
             gave = true;
@@ -340,6 +348,10 @@ impl Run {
                 && let Some((_, ticket)) = self.admitted.remove(&pos)
             {
                 world.chunks_mut().remove_ticket(ticket);
+                world
+                    .chunks_mut()
+                    .admission_mut()
+                    .release(pos, AdmissionKind::Pregen);
                 self.job.done.fetch_add(1, Ordering::Relaxed);
                 released = true;
             }
@@ -364,6 +376,10 @@ impl Run {
         for &pos in &refused {
             if let Some((_, ticket)) = self.admitted.remove(&pos) {
                 world.chunks_mut().remove_ticket(ticket);
+                world
+                    .chunks_mut()
+                    .admission_mut()
+                    .release(pos, AdmissionKind::Pregen);
             }
         }
         let count = refused.len() as u64;
@@ -453,8 +469,12 @@ pub(crate) fn admit(world: &mut ServerWorld, global: &Global) {
         .plugin_chunk_work
         .store(true, Ordering::Relaxed);
     if job.cancelled.load(Ordering::Relaxed) {
-        for (_, (_, ticket)) in run.admitted.drain() {
+        for (pos, (_, ticket)) in run.admitted.drain() {
             world.chunks_mut().remove_ticket(ticket);
+            world
+                .chunks_mut()
+                .admission_mut()
+                .release(pos, AdmissionKind::Pregen);
         }
         job.in_flight.store(0, Ordering::Relaxed);
         job.queued.store(0, Ordering::Relaxed);

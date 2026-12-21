@@ -80,7 +80,9 @@ pub use view::ChunkView;
 use view::full_blocks_in;
 pub use waste::{ChunkWaste, RELOAD_WINDOW_TICKS};
 mod access;
+mod admission;
 mod checkpoint;
+pub use admission::{AdmissionKind, AdmissionStats, ChunkAdmission};
 mod completion;
 mod reads;
 mod stored;
@@ -468,6 +470,8 @@ pub struct Chunks {
     pregen_hold: Option<u64>,
     /// Whether plugins' chunk requests are open ([`Chunks::set_requests_open`]).
     requests_open: bool,
+    /// Unified per-world chunk admission controller shared by plugins and pregeneration.
+    admission: ChunkAdmission,
     /// While they are open (and one unload delay after) and no player ticket is in the world:
     /// how long the chunks they release are held.
     revisits: revisits::Revisits,
@@ -706,6 +710,7 @@ impl Chunks {
             player_centers: Vec::new(),
             pregen_hold: None,
             requests_open: false,
+            admission: ChunkAdmission::default(),
             revisits: revisits::Revisits::default(),
             player_shape: player_shape(&settings, true),
             lead_shape: player_shape(&settings, false),
@@ -921,6 +926,16 @@ impl Chunks {
             }
         }
         self.tick + delay.max(1)
+    }
+
+    /// Unified per-world chunk admission controller (read-only view).
+    pub fn admission(&self) -> &ChunkAdmission {
+        &self.admission
+    }
+
+    /// Unified per-world chunk admission controller (mutable view).
+    pub fn admission_mut(&mut self) -> &mut ChunkAdmission {
+        &mut self.admission
     }
 
     /// The settings.

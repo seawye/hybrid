@@ -23,7 +23,7 @@ use hybrid_chunk::slots::{
     Completion, CompletionTarget, InboxWaker, Priority, RecordKey, StoreOp, StoreResult, Token,
 };
 use hybrid_plugin_host::ChunkRequestDone;
-use hybrid_world::chunks::{ChunkCapture, Chunks, FULL_LEVEL, TicketId};
+use hybrid_world::chunks::{AdmissionKind, ChunkCapture, Chunks, FULL_LEVEL, TicketId};
 
 use super::PluginWorld;
 use crate::PluginFrame;
@@ -104,7 +104,7 @@ pub struct ChunkRequests {
     waiting: usize,
     lookups: Option<Lookups>,
     finished: Vec<Finished>,
-    releasing: Vec<TicketId>,
+    releasing: Vec<(ChunkPos, TicketId)>,
     /// Wakes the world between ticks for queued requests and answered lookups.
     waker: Waker,
 }
@@ -248,11 +248,18 @@ impl ChunkRequests {
             if let Some(requested) = self.chunks.get_mut(&pos)
                 && requested.stage == Stage::Queued
             {
+                if !chunks.admission_mut().try_acquire(pos, AdmissionKind::Plugin) {
+                    self.queue.push_front(pos);
+                    break;
+                }
                 requested.stage = Stage::Admitted(chunks.add_ticket_deferred(pos, FULL_LEVEL));
                 self.admitted.push(pos);
                 gave = true;
             }
         }
+        chunks
+            .admission_mut()
+            .set_plugin_waiting(!self.queue.is_empty());
         gave
     }
 
@@ -351,7 +358,7 @@ impl ChunkRequests {
         };
         if let Stage::Admitted(ticket) = requested.stage {
             self.unadmit(pos);
-            self.releasing.push(ticket);
+            self.releasing.push((pos, ticket));
         }
         self.waiting -= requested.waiters.len();
         self.finished
@@ -376,8 +383,9 @@ impl ChunkRequests {
     /// other tickets and unload after the usual delay when none keeps them. Whether any went.
     pub fn release(&mut self, chunks: &mut Chunks) -> bool {
         let released = !self.releasing.is_empty();
-        for ticket in self.releasing.drain(..) {
+        for (pos, ticket) in self.releasing.drain(..) {
             chunks.remove_ticket(ticket);
+            chunks.admission_mut().release(pos, AdmissionKind::Plugin);
         }
         released
     }
@@ -404,6 +412,7 @@ impl ChunkRequests {
                     Stage::Admitted(ticket) => {
                         self.unadmit(pos);
                         chunks.remove_ticket(ticket);
+                        chunks.admission_mut().release(pos, AdmissionKind::Plugin);
                     }
                     Stage::Queued => {
                         removed_queued = true;
@@ -419,14 +428,17 @@ impl ChunkRequests {
 
     /// Releases all open tickets and clears queued/pending requests on world shutdown.
     pub fn shutdown(&mut self, chunks: &mut Chunks) {
-        for ticket in self.releasing.drain(..) {
+        for (pos, ticket) in self.releasing.drain(..) {
             chunks.remove_ticket(ticket);
+            chunks.admission_mut().release(pos, AdmissionKind::Plugin);
         }
-        for (_, requested) in self.chunks.drain() {
+        for (pos, requested) in self.chunks.drain() {
             if let Stage::Admitted(ticket) = requested.stage {
                 chunks.remove_ticket(ticket);
+                chunks.admission_mut().release(pos, AdmissionKind::Plugin);
             }
         }
+        chunks.admission_mut().set_plugin_waiting(false);
         self.queue.clear();
         self.admitted.clear();
         self.finished.clear();
