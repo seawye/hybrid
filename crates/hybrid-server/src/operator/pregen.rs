@@ -1067,6 +1067,9 @@ fn finish(frame: &std::sync::Arc<crate::frame::Frame>, job: Arc<Job>, finished: 
             *lock(&jobs.idle_done) = Some((job.dimension.clone(), job.area));
         }
         jobs.save(frame.operator.dir());
+        if global.roster.players.count() == 0 {
+            server.release_compute_memory();
+        }
         super::events::pregen(&global, job.event(), Some(finished));
         let done = job.done.load(Ordering::Relaxed).min(job.total);
         let disk = Arg::String(crate::diagnostics::bytes(job.disk_used()));
