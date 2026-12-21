@@ -1093,15 +1093,15 @@ pub(super) fn viewers(w: &PluginWorld<'_>, entity: u128) -> Result<Vec<u128>> {
 }
 
 /// The players `entity` is shown to inside a lent world (`LevelView`), or empty if gone.
-pub(super) fn viewers_in(entities: &Entities, entity: u128) -> Result<Vec<u128>> {
+pub(super) fn viewers_in(entities: &Entities, entity: u128) -> Vec<u128> {
     let Some(id) = entities.store.by_uuid(entity) else {
-        return Ok(Vec::new());
+        return Vec::new();
     };
-    Ok(entities
+    entities
         .viewers(id)
         .into_iter()
         .filter_map(|p| entities.store.get(p).map(|e| e.uuid()))
-        .collect())
+        .collect()
 }
 
 /// `/attribute ... base set`; a base outside the attribute's range is `INVALID_ARGUMENT`.

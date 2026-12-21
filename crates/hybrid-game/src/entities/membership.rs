@@ -35,6 +35,7 @@ impl std::fmt::Debug for Membership {
             .field("ghosts", &self.ghosts.len())
             .field("paused", &self.paused)
             .field("listeners", &self.listeners.len())
+            .field("plugin_denied", &self.plugin_denied)
             .finish()
     }
 }

@@ -346,7 +346,10 @@ impl Viewers for PluginWorld<'_> {
 
 impl Viewers for LevelView<'_> {
     fn viewers_of(&self, entity: u128) -> Result<Vec<u128>> {
-        entity_props::viewers_in(ReadWorld::entities(self).map_err(err)?, entity).map_err(err)
+        Ok(entity_props::viewers_in(
+            ReadWorld::entities(self).map_err(err)?,
+            entity,
+        ))
     }
 }
 
