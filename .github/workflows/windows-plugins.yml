@@ -12,7 +12,7 @@ name: Windows plugins
 # release).
 on:
   push:
-    branches: [dev]
+    branches: [main]
     paths:
       - crates/hybrid-plugin-host/src/**
       - crates/hybrid-platform/src/**
