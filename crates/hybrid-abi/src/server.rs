@@ -51,6 +51,60 @@ decl! {
             /// The player limit.
             pub max_players: u32,
         }
+        /// Since 1.10. What `tick_window` reports: the figures `tps` and `mspt` show.
+        pub struct TickWindowStats {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// Ticks in the window (fewer than asked while fewer ran; 0 before the first tick).
+            pub ticks: u32,
+            /// Ticks per second (ticks over the time between their starts).
+            pub tps: f64,
+            /// Mean milliseconds per tick.
+            pub mean: f64,
+            /// Median milliseconds per tick.
+            pub median: f64,
+            /// 95th percentile of the milliseconds per tick.
+            pub p95: f64,
+            /// Shortest tick in milliseconds.
+            pub min: f64,
+            /// Longest tick in milliseconds.
+            pub max: f64,
+            /// The milliseconds per tick at the asked percentile.
+            pub percentile: f64,
+        }
+        /// Since 1.11. What `version` reports.
+        pub struct ServerVersion {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// The Java protocol version of `game`, as `network.protocol_version`.
+            pub protocol: i32,
+            /// The name of the Minecraft version the server runs, e.g. `26.4.1` (Paper's
+            /// `getMinecraftVersion`); a client's own is in
+            /// [`ClientInfo`](super::players::ClientInfo).
+            pub game: Str,
+            /// The name of the server software, e.g. `Hybrid`.
+            pub software: Str,
+            /// The version of the server software alone, e.g. `0.1.0-beta.36`.
+            pub software_version: Str,
+        }
+        /// Since 1.12. What `resources` reports: the memory and CPU use of the server process.
+        /// -1 in a field: not available (the platform does not tell, or no reading yet).
+        pub struct ServerResources {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// Resident memory of the process in bytes (the working set on Windows), with the
+            /// Java virtual machine of Java plugins; -1 when not available.
+            pub memory_used: i64,
+            /// The memory limit of the container, service or job the process runs in, in bytes;
+            /// -1 without one or when the platform does not tell.
+            pub memory_limit: i64,
+            /// CPU time over wall time, in cores (1.5: one and a half cores busy), on average
+            /// over the last 5 seconds; -1 when not available.
+            pub cpu_used: f64,
+            /// The cores the process may use: its CPU quota (may be a fraction), else the CPUs
+            /// it may run on; -1 when not available.
+            pub cpu_cores: f64,
+        }
         /// An entry of an access list (`access_set`).
         pub struct AccessEntry {
             /// Size of this record in bytes.
@@ -68,10 +122,12 @@ decl! {
 }
 
 output_by_pointer!(ServerStats);
+output_by_pointer!(TickWindowStats);
+output_by_pointer!(ServerResources);
 
 interface! {
     /// The server as a whole.
-    pub interface Server = "hybrid.server" (1, 9), export hybrid_server {
+    pub interface Server = "hybrid.server" (1, 12), export hybrid_server {
         /// Tick statistics and player counts.
         fn stats(plugin: PluginId) -> ServerStats [global];
         /// Replaces the server list's message of the day.
@@ -164,6 +220,23 @@ interface! {
         /// Since 1.9. In an exclusive global callback, saves all online players including
         /// statistics and advancements. Failure can mean a partial save.
         fn save_players_now(ctx: Ctx) [host];
+        /// Since 1.10. The figures of the last `ticks` ticks of the server's tick history (at
+        /// most 6000, the 5 minutes `tps` and `mspt` show) with the milliseconds per tick at
+        /// `percentile` (0 to 1). [`status::INVALID_ARGUMENT`] for a percentile outside 0 to 1.
+        fn tick_window(plugin: PluginId, ticks: u32, percentile: f64) -> TickWindowStats [global];
+        /// Since 1.11. The Minecraft version and the software the server runs (one element);
+        /// constant while the server runs.
+        fn version(plugin: PluginId) -> Each<ServerVersion> [global];
+        /// Since 1.11. The server list's message of the day as it is now, as a JSON text
+        /// component: what a plugin last set with [`Server::set_motd`], at once for every
+        /// plugin (the server list follows with the next tick), else the configured one. What a
+        /// `SERVER_LIST_PING` handler changes for a single request is not part of it.
+        fn motd(plugin: PluginId) -> Str [global];
+        /// Since 1.12. The latest reading of the server's memory and CPU use. Never waits: the
+        /// first call of any plugin starts the readings, one per second for all plugins, also
+        /// while the server is paused. The memory is there a moment after that call, `cpu_used`
+        /// a second later; until then they are -1.
+        fn resources(plugin: PluginId) -> ServerResources [global];
     }
 }
 

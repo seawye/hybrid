@@ -169,9 +169,14 @@ impl Path {
         self.nodes.last()
     }
 
-    /// `sameAs`: the same nodes.
-    pub fn same_nodes(&self, other: &Path) -> bool {
-        self.nodes == other.nodes
+    /// `sameAs`: nodes at the same positions (`Node.equals` ignores the path type).
+    pub fn same_nodes(&self, other: &[PathNode]) -> bool {
+        self.nodes.len() == other.len()
+            && self
+                .nodes
+                .iter()
+                .zip(other)
+                .all(|(a, b)| (a.x, a.y, a.z) == (b.x, b.y, b.z))
     }
 }
 

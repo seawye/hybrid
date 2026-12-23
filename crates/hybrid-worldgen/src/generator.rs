@@ -39,9 +39,10 @@ use crate::random::WorldgenRandom;
 use crate::random_state::RandomState;
 use crate::settings::NoiseGeneratorSettings;
 use crate::spawn_finder::{SpawnTarget, find_spawn_chunk};
+use crate::structure::rings::SearchControl;
 use crate::structure::{
     Beardifier, GenerationContext, LevelHeight, NeighbourStarts, ReferencedStarts, StructureId,
-    StructurePlacement, StructureRegistry, StructureStart, StructureState,
+    StructureRegistry, StructureStart, StructureState,
 };
 use crate::template::StructureTemplateManager;
 use crate::volume::DensityVolume;
@@ -50,7 +51,7 @@ mod column;
 mod flat;
 mod memo;
 mod neighbours;
-mod regions;
+pub mod regions;
 pub use column::NoiseColumn;
 pub use flat::FlatSettings;
 use flat::FlatTerrain;
@@ -218,6 +219,8 @@ pub struct TerrainGenerator {
     /// A plugin's biome source instead of `biome_source` beyond the chunks' own biomes
     /// (structures, carvers, `/locate biome`).
     custom_biomes: OnceLock<Arc<dyn hybrid_chunk::slots::CustomBiomes>>,
+    /// Ends its ring searches when the world stops.
+    search_control: Arc<SearchControl>,
     /// The layers of a flat generator (`FlatLevelSource`); `None` for the noise generator.
     flat: Option<FlatTerrain>,
 }
@@ -474,6 +477,7 @@ impl TerrainGenerator {
             spawn_target,
             origin: OnceLock::new(),
             custom_biomes: OnceLock::new(),
+            search_control: Arc::default(),
             random_state,
             flat: flat_terrain,
         })
@@ -1016,7 +1020,7 @@ impl TerrainGenerator {
             for job in batch {
                 self.upscale_biomes(&mut job.chunk, &job.neighbours);
                 if steps.any() {
-                    flat.build(&mut job.chunk);
+                    flat.place_layers(&mut job.chunk);
                 }
                 for step in [
                     TerrainStep::Noise,
@@ -1025,6 +1029,7 @@ impl TerrainGenerator {
                 ] {
                     hook(step, &mut job.chunk);
                 }
+                job.chunk.finish_terrain();
             }
             return;
         }
@@ -1088,20 +1093,6 @@ impl TerrainGenerator {
         self.corners.clear();
         self.material.release_scratch();
         self.carver_plans.clear();
-    }
-
-    /// `ChunkGeneratorStructureState.ensureStructuresGenerated`: computes the ring positions of
-    /// every concentric placement the generator can place (strongholds) now, so the first
-    /// structure starts do not wait for them. Vanilla starts this when the level loads.
-    pub fn prepare_structures(&self) {
-        let state = StructureState::new(self);
-        for &set in self.structures.possible_sets() {
-            if let StructurePlacement::ConcentricRings { rings, .. } =
-                &self.structures.set(set).placement
-            {
-                state.prepare_ring_positions(rings);
-            }
-        }
     }
 
     /// `Beardifier.forStructuresInChunk(structureManager, chunkPos)` bound to the context.
@@ -1253,10 +1244,11 @@ impl TerrainGenerator {
         if let Some((_, hook)) = hook.as_mut() {
             hook(TerrainStep::Surface, chunk);
         }
-        chunk.finish_terrain();
         if let Some((_, hook)) = hook.as_mut() {
             hook(TerrainStep::Carvers, chunk);
         }
+        // Vanilla takes the heightmaps once the whole terrain is built, carvers included.
+        chunk.finish_terrain();
         observe(TerrainStep::Carvers, chunk, dense);
         // The blocks stay dense until the chunk is full, if the pool has room.
         chunk.end_terrain(dense, &self.dense_pool);

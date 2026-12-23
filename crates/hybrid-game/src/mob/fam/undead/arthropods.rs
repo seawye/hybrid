@@ -234,6 +234,7 @@ pub fn finalize_spawn(
     _data: Option<&hybrid_gamedata::GameData>,
     _m: &mut MobData,
     _ctx: &mut SpawnContext<'_>,
+    _random: &mut crate::mob::fam::SpawnRandom,
 ) {
 }
 

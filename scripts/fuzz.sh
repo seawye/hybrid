@@ -3,7 +3,7 @@
 # Usage: scripts/fuzz.sh [seconds per target, default 300] [parallel jobs, default nproc]
 # Needs a nightly toolchain and cargo-fuzz. The growing corpus lives in fuzz/corpus/<target>
 # (not committed); the committed seeds in fuzz/seeds/<target> are read as a second corpus.
-# Crashes are written to fuzz/artifacts/<target>.
+# An input that takes longer than 10 s counts as a crash. Crashes are written to fuzz/artifacts/<target>.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -24,7 +24,7 @@ done
 run() {
   local target="$1" seconds="$2"
   if cargo +nightly fuzz run -O --target "$triple" "$target" "fuzz/corpus/$target" "fuzz/seeds/$target" -- \
-    -max_total_time="$seconds" -print_final_stats=1 >"fuzz/$target.log" 2>&1; then
+    -max_total_time="$seconds" -timeout=10 -print_final_stats=1 >"fuzz/$target.log" 2>&1; then
     echo "ok      $target ($(grep -m1 -o 'stat::number_of_executed_units: [0-9]*' "fuzz/$target.log" | cut -d' ' -f2) runs)"
   else
     echo "FAILED  $target (log: fuzz/$target.log)"

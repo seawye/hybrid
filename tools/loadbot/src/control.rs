@@ -4,10 +4,10 @@
 use hybrid_protocol::codec::{Encode, write_str, write_varint};
 use hybrid_protocol::ids;
 use hybrid_protocol::packets::play::serverbound::{
-    Attack, ClientTickEnd, CommandSuggestion, ContainerClick, ContainerClose, ContainerInput,
-    CustomClickAction, CustomPayload, DigAction, Hand, HashedStack, Input, Interact, MoveFlags,
-    MovePlayerPosRot, PickItemFromBlock, PlayerAction, PlayerActionPacket, PlayerCommand,
-    PlayerInput, Punch, SetCarriedItem, UseItem, UseItemOn,
+    Attack, ClientTickEnd, CommandSuggestion, ContainerButtonClick, ContainerClick, ContainerClose,
+    ContainerInput, CustomClickAction, CustomPayload, DigAction, Hand, HashedStack, Input,
+    Interact, MoveFlags, MovePlayerPosRot, PickItemFromBlock, PlayerAction, PlayerActionPacket,
+    PlayerCommand, PlayerInput, Punch, SetCarriedItem, UseItem, UseItemOn,
 };
 use hybrid_protocol::types::{BlockPos, Identifier, LpVec3, RawBytes, Vec3};
 
@@ -36,12 +36,35 @@ pub(crate) fn log_text(bot: &str, kind: &str, json: &str, name: Option<&str>) {
     println!("{line}");
 }
 
+/// Clicks a slot of the menu `screen`.
+fn menu_click(
+    conn: &mut Conn,
+    screen: i32,
+    slot: i16,
+    button: i8,
+    input: ContainerInput,
+) -> BotResult<()> {
+    // State id 0: the server resends the menu, the click counts all the same.
+    conn.queue(&ContainerClick {
+        container_id: screen,
+        state_id: 0,
+        slot,
+        button,
+        input,
+        changed: Vec::new(),
+        carried: HashedStack { item: None },
+    })
+}
+
 /// Sends one `say` text: a block action (`!dig`, `!use`, `!slot`, `!pick <x> <y> <z>`: a
 /// middle click on the block), a click into the menu
-/// `screen` opened last (`!click <slot> [button]`, `!shift <slot>`, `!close`), a tab completion
+/// `screen` opened last (`!click <slot> [button]`, `!clicks <slot> ...` at once,
+/// `!button <id>`, `!shift <slot>`, `!drag <slot> ...` of
+/// the stack on the cursor, `!close`), a tab completion
 /// request (`!tab <line>`, the answer in the view's effects), a dialog's custom click
 /// (`!customclick <id> [key=value ...]`, see [`click_payload`]), a plugin message
-/// (`!payload <channel> [hex]`), a player action (see [`player_action`]), a command or chat.
+/// (`!payload <channel> [hex]`), the end of the connection (`!leave`), a player action
+/// (see [`player_action`]), a command or chat.
 pub(crate) fn say(conn: &mut Conn, text: &str, sequence: &mut i32, screen: i32) -> BotResult<()> {
     let words: Vec<&str> = text.split_whitespace().collect();
     let num = |i: usize| words.get(i).and_then(|w| w.parse::<i32>().ok());
@@ -96,31 +119,36 @@ pub(crate) fn say(conn: &mut Conn, text: &str, sequence: &mut i32, screen: i32) 
         }
         Some("!click") => {
             if let Some(slot) = num(1).and_then(|n| i16::try_from(n).ok()) {
-                // State id 0: the server resends the menu, the click counts all the same.
-                conn.queue(&ContainerClick {
+                let button = num(2).and_then(|n| i8::try_from(n).ok()).unwrap_or(0);
+                menu_click(conn, screen, slot, button, ContainerInput::Pickup)?;
+            }
+        }
+        Some("!clicks") => {
+            for slot in words.iter().skip(1).filter_map(|w| w.parse().ok()) {
+                menu_click(conn, screen, slot, 0, ContainerInput::Pickup)?;
+            }
+        }
+        Some("!button") => {
+            if let Some(button_id) = num(1) {
+                conn.queue(&ContainerButtonClick {
                     container_id: screen,
-                    state_id: 0,
-                    slot,
-                    button: num(2).and_then(|n| i8::try_from(n).ok()).unwrap_or(0),
-                    input: ContainerInput::Pickup,
-                    changed: Vec::new(),
-                    carried: HashedStack { item: None },
+                    button_id,
                 })?;
             }
         }
         Some("!shift") => {
             if let Some(slot) = num(1).and_then(|n| i16::try_from(n).ok()) {
                 // A shift-click: the stack moves to the other part of the menu.
-                conn.queue(&ContainerClick {
-                    container_id: screen,
-                    state_id: 0,
-                    slot,
-                    button: 0,
-                    input: ContainerInput::QuickMove,
-                    changed: Vec::new(),
-                    carried: HashedStack { item: None },
-                })?;
+                menu_click(conn, screen, slot, 0, ContainerInput::QuickMove)?;
             }
+        }
+        Some("!drag") => {
+            // A left drag: start, each slot, end (the button's lower bits).
+            menu_click(conn, screen, -999, 0, ContainerInput::QuickCraft)?;
+            for slot in words.iter().skip(1).filter_map(|w| w.parse().ok()) {
+                menu_click(conn, screen, slot, 1, ContainerInput::QuickCraft)?;
+            }
+            menu_click(conn, screen, -999, 2, ContainerInput::QuickCraft)?;
         }
         Some("!tab") => conn.queue(&CommandSuggestion {
             id: 1,
@@ -129,6 +157,7 @@ pub(crate) fn say(conn: &mut Conn, text: &str, sequence: &mut i32, screen: i32) 
         Some("!close") => conn.queue(&ContainerClose {
             container_id: screen,
         })?,
+        Some("!leave") => return Err("left as told".to_owned()),
         Some("!customclick") => {
             if let Some(id) = words.get(1).and_then(|id| Identifier::new(id).ok()) {
                 conn.queue(&CustomClickAction {
@@ -163,7 +192,9 @@ pub(crate) fn say(conn: &mut Conn, text: &str, sequence: &mut i32, screen: i32) 
 /// The player actions of `say`: `!useitem` (a click into the air), `!swing` (punch), `!drop [all]`,
 /// `!swap` (hands), `!release` (stop using an item), `!finish x y z` (stop digging),
 /// `!abort x y z` (give up digging),
-/// `!attack <entity id>`, `!interact <entity id>`, `!sneak`/`!unsneak`, `!sprint`/`!unsprint`
+/// `!attack <entity id>`, `!interact <entity id> [sneak]` (`sneak`: as a sneaking player, whose
+/// interaction the server takes as sneaking), `!rightclick <entity id>` (both hands at once, as a
+/// client clicks an entity that does nothing for the first hand), `!sneak`/`!unsneak`, `!sprint`/`!unsprint`
 /// and `!move x y z [yaw pitch]` (one position update). `false` for other texts.
 fn player_action(conn: &mut Conn, words: &[&str], sequence: &mut i32) -> BotResult<bool> {
     let num = |i: usize| words.get(i).and_then(|w| w.parse::<i32>().ok());
@@ -215,18 +246,25 @@ fn player_action(conn: &mut Conn, words: &[&str], sequence: &mut i32) -> BotResu
                 conn.queue(&Attack { entity_id })?;
             }
         }
-        Some("!interact") => {
+        Some(click @ ("!interact" | "!rightclick")) => {
             if let Some(entity_id) = num(1) {
-                conn.queue(&Interact {
-                    entity_id,
-                    hand: Hand::MainHand,
-                    location: LpVec3(Vec3 {
-                        x: 0.0,
-                        y: 0.5,
-                        z: 0.0,
-                    }),
-                    using_secondary_action: false,
-                })?;
+                let hands: &[Hand] = if click == "!interact" {
+                    &[Hand::MainHand]
+                } else {
+                    &[Hand::MainHand, Hand::OffHand]
+                };
+                for &hand in hands {
+                    conn.queue(&Interact {
+                        entity_id,
+                        hand,
+                        location: LpVec3(Vec3 {
+                            x: 0.0,
+                            y: 0.5,
+                            z: 0.0,
+                        }),
+                        using_secondary_action: words.get(2) == Some(&"sneak"),
+                    })?;
+                }
             }
         }
         Some("!sneak") => conn.queue(&PlayerInput(input(true)))?,

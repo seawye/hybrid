@@ -291,20 +291,30 @@ impl ContainerRef {
         }
     }
 
+    /// [`ContainerRef::unpack`] for a hopper: `false` while the container's loot waits for a
+    /// structure search and the hopper leaves it alone.
+    pub fn unpack_when_ready(self, level: &mut Level, slot: usize) -> bool {
+        if let Some((p, _)) = self.locate(level, slot) {
+            return super::super::chest_loot::unpack_when_ready(level, p);
+        }
+        self.unpack(level, slot);
+        true
+    }
+
     /// `isEmpty` with the loot tables it rolls (a double chest's second half only if the
     /// first is empty).
     pub fn is_empty_unpacking(self, level: &mut Level) -> bool {
         match self {
             ContainerRef::Block(p) => {
-                super::super::chest_loot::unpack(level, p, None);
+                super::super::chest_loot::unpack_when_ready(level, p);
                 ContainerRef::Block(p).is_empty(level)
             }
             ContainerRef::Double(a, b) => {
-                super::super::chest_loot::unpack(level, a, None);
+                super::super::chest_loot::unpack_when_ready(level, a);
                 if !ContainerRef::Block(a).is_empty(level) {
                     return false;
                 }
-                super::super::chest_loot::unpack(level, b, None);
+                super::super::chest_loot::unpack_when_ready(level, b);
                 ContainerRef::Block(b).is_empty(level)
             }
             // `isChestVehicleEmpty` reads the stacks as they are.
@@ -408,7 +418,7 @@ impl ContainerRef {
     }
 
     /// `getMaxStackSize()`: what a plugin set, 1 for a jukebox and a chiseled bookshelf, else 99.
-    fn max_stack(self, level: &Level, slot: usize) -> i32 {
+    pub(in crate::block) fn max_stack(self, level: &Level, slot: usize) -> i32 {
         if let Some(max) = self.max_stack_override(level) {
             return max;
         }

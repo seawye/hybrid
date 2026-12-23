@@ -14,11 +14,15 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "examples/translations.rs"]
+mod translations;
 #[path = "examples/trim.rs"]
 mod trim;
 
+use hybrid_abi::events::respawn_reason;
 use hybrid_plugin_host::{
-    EventWorlds, NoWorlds, PacketInterest, PacketProtocol, PluginHost, Protocol, Settings, loader,
+    ConfiguringPlayer, EventWorlds, Location, NewText, NoWorlds, OfferedPack, PacketInterest,
+    PacketProtocol, PluginHost, Protocol, RespawnPlace, Settings, loader,
 };
 
 /// A protocol with a few play packets, for the packet listeners of the examples.
@@ -58,6 +62,15 @@ fn target() -> PathBuf {
     std::env::var_os("CARGO_TARGET_DIR")
         .map_or_else(|| root().join("target"), PathBuf::from)
         .join("plugin-tests")
+}
+
+/// Where cargo puts the libraries it builds there: below the target's name when one is set for
+/// every cargo (the sanitizer run of the nightly does).
+fn built() -> PathBuf {
+    match std::env::var_os("CARGO_BUILD_TARGET") {
+        Some(triple) => target().join(triple).join("debug"),
+        None => target().join("debug"),
+    }
 }
 
 /// Builds packages in their own target directory (the outer cargo holds the workspace's).
@@ -121,6 +134,12 @@ fn install(plugins: &Path, folder: &Path, library: &Path) -> String {
     if let Ok(config) = std::fs::read_to_string(folder.join("config.toml")) {
         std::fs::write(package.join("config.toml"), config).unwrap();
     }
+    if let Ok(files) = std::fs::read_dir(folder.join("lang")) {
+        std::fs::create_dir_all(package.join("lang")).unwrap();
+        for file in files.flatten() {
+            std::fs::copy(file.path(), package.join("lang").join(file.file_name())).unwrap();
+        }
+    }
     std::fs::copy(library, package.join(library.file_name().unwrap())).unwrap();
     id
 }
@@ -165,6 +184,32 @@ fn assert_sleep_safe(host: &PluginHost) {
     );
 }
 
+/// The conformance plugin moves a respawn (events 1.45): up, not at all, into a world that is gone.
+fn respawns_move(host: &PluginHost) {
+    let place = |reason| RespawnPlace {
+        reason,
+        bed: true,
+        anchor: false,
+        missing: false,
+        location: Location {
+            world: 0,
+            pos: [1.5, 64.0, -2.5],
+            yaw: 90.0,
+            pitch: 0.0,
+        },
+    };
+    let chosen = |reason| {
+        host.respawn_location(None, 7, &place(reason))
+            .map(|to| (to.world, to.pos))
+    };
+    assert_eq!(chosen(respawn_reason::DEATH), Some((0, [1.5, 65.0, -2.5])));
+    assert_eq!(chosen(respawn_reason::END_PORTAL), None);
+    assert_eq!(
+        chosen(respawn_reason::PLUGIN),
+        Some((u32::MAX, [1.5, 64.0, -2.5]))
+    );
+}
+
 #[test]
 fn examples_and_conformance_load_through_the_abi() {
     let mut packages: Vec<String> = EXAMPLES
@@ -179,15 +224,11 @@ fn examples_and_conformance_load_through_the_abi() {
     let mut ids = Vec::new();
     for example in EXAMPLES {
         let folder = root().join("examples").join(example);
-        let library = target()
-            .join("debug")
-            .join(loader::library_file(&library_name(&folder)));
+        let library = built().join(loader::library_file(&library_name(&folder)));
         ids.push(install(&plugins, &folder, &library));
     }
     let conformance = root().join("crates/hybrid-plugin-host/tests/plugins/conformance");
-    let library = target()
-        .join("debug")
-        .join(loader::library_file(&library_name(&conformance)));
+    let library = built().join(loader::library_file(&library_name(&conformance)));
     ids.push(install(&plugins, &conformance, &library));
     std::fs::create_dir_all(&dir).unwrap();
     if let Some(library) = build_c(&dir) {
@@ -206,6 +247,7 @@ fn examples_and_conformance_load_through_the_abi() {
         Settings {
             enabled: true,
             skip_crashed: false,
+            required: Vec::new(),
             development: false,
             pins: String::new(),
             skip: Vec::new(),
@@ -247,6 +289,29 @@ fn examples_and_conformance_load_through_the_abi() {
 
     // A handler the conformance plugin added in `enable` (events 1.14) gets the event.
     host.player_chat(EventWorlds::Own(None), 1, "Alex", "hi", &[1]);
+
+    // The resource pack it offers a client in configuration (events 1.44).
+    let packs = host.player_configure(&ConfiguringPlayer {
+        player: 7,
+        name: "Alex",
+        address: "127.0.0.1",
+        hostname: "localhost:25565",
+        locale: "en_us",
+        protocol: 770,
+        connection: 1,
+    });
+    assert_eq!(
+        packs,
+        [OfferedPack {
+            id: 7,
+            url: "https://example.com/pack.zip".into(),
+            hash: "0123456789abcdef0123456789abcdef01234567".into(),
+            required: true,
+            prompt: Some(NewText::Plain("Please".into())),
+        }]
+    );
+
+    respawns_move(&host);
 
     let results = std::fs::read_to_string(&results).expect("the conformance plugin ran");
     for line in ["late events.subscribe 0", "late events.handler 0"] {
@@ -310,9 +375,7 @@ fn voice_plugin_runs_without_interventions() {
     let dir = std::env::temp_dir().join(format!("hybrid-plugin-voice-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let plugins = dir.join("plugins");
-    let library = target()
-        .join("debug")
-        .join(loader::library_file(&library_name(&folder)));
+    let library = built().join(loader::library_file(&library_name(&folder)));
     let id = install(&plugins, &folder, &library);
     // Any free port on the loopback address, not the default one of a real server.
     std::fs::write(
@@ -325,6 +388,7 @@ fn voice_plugin_runs_without_interventions() {
         Settings {
             enabled: true,
             skip_crashed: false,
+            required: Vec::new(),
             data_version: 1,
             ..Settings::default()
         },
@@ -355,15 +419,14 @@ fn tablist_plugin_runs_without_interventions() {
     let dir = std::env::temp_dir().join(format!("hybrid-plugin-tablist-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let plugins = dir.join("plugins");
-    let library = target()
-        .join("debug")
-        .join(loader::library_file(&library_name(&folder)));
+    let library = built().join(loader::library_file(&library_name(&folder)));
     let id = install(&plugins, &folder, &library);
     let host = PluginHost::load(
         &plugins,
         Settings {
             enabled: true,
             skip_crashed: false,
+            required: Vec::new(),
             data_version: 1,
             ..Settings::default()
         },
@@ -386,15 +449,14 @@ fn distant_plugin_runs_without_interventions() {
     let dir = std::env::temp_dir().join(format!("hybrid-plugin-distant-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let plugins = dir.join("plugins");
-    let library = target()
-        .join("debug")
-        .join(loader::library_file(&library_name(&folder)));
+    let library = built().join(loader::library_file(&library_name(&folder)));
     let id = install(&plugins, &folder, &library);
     let host = PluginHost::load(
         &plugins,
         Settings {
             enabled: true,
             skip_crashed: false,
+            required: Vec::new(),
             data_version: 1,
             ..Settings::default()
         },

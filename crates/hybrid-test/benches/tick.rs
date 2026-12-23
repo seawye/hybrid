@@ -8,6 +8,9 @@
 //!   cows, pigs and chickens crammed into a 1 × 2 pit at night, with the `max_entity_cramming`
 //!   rule 0 (the crowd stays) or 24 (the crowd dies down to 24): `pushEntities`, collisions,
 //!   cramming.
+//! - `tick/enchanted_combat`: 200 husks without AI and 8 players in armour with Protection,
+//!   Thorns and Soul Speed; every tick a tenth of them is hurt by a player with a Breach mace
+//!   (requirements of the damage and tick effects of enchantments).
 //! - `tick/items_500`: 500 dropped items that fall and lie on the ground (item physics).
 //! - `tick/animals_200` and `tick/animals_200_players_8`: wandering animals alone and with
 //!   eight players watching them; the difference is the players' share, mostly the entity
@@ -307,6 +310,60 @@ fn mob_scenes(c: &mut Bench) {
     });
 }
 
+fn enchanted_scenes(c: &mut Bench) {
+    c.bench_function("tick/enchanted_combat", |b| {
+        let (mut entities, size) = mobs(&["husk"], 200, 8);
+        entities.push(serde_json::json!({
+            "name": "attacker",
+            "type": "minecraft:player",
+            "pos": [0.5, f64::from(Y), 0.5],
+        }));
+        let extra = serde_json::json!({"time": 18000, "difficulty": "normal", "entities": entities});
+        let mut world = world("enchanted", size, &extra, &[]);
+        let armour = |slot: &str, item: &str, more: &str| {
+            format!(
+                "item replace entity @e[tag=worn] armor.{slot} with minecraft:diamond_{item}\
+                 [minecraft:enchantments={{\"minecraft:protection\":4,\"minecraft:thorns\":3{more}}}]"
+            )
+        };
+        let mut commands = vec![
+            "execute as @e[type=husk] run data merge entity @s {NoAI:1b}".to_owned(),
+            "tag @e[type=husk] add worn".to_owned(),
+            "tag @a[name=!attacker] add worn".to_owned(),
+            "execute as @e[tag=worn] run attribute @s minecraft:max_health base set 1024".to_owned(),
+            armour("head", "helmet", ""),
+            armour("chest", "chestplate", ""),
+            armour("legs", "leggings", ""),
+            armour("feet", "boots", ",\"minecraft:soul_speed\":3"),
+            "item replace entity attacker weapon.mainhand with \
+             minecraft:mace[minecraft:enchantments={\"minecraft:breach\":4}]"
+                .to_owned(),
+        ];
+        // The groups are hurt in turns, each after the ten ticks a victim is invulnerable.
+        for group in 0..10 {
+            commands.push(format!(
+                "tag @e[tag=worn,tag=!grouped,limit=21,sort=arbitrary] add g{group}"
+            ));
+            commands.push(format!("tag @e[tag=g{group}] add grouped"));
+        }
+        for line in &commands {
+            let output = world.command(line).unwrap();
+            assert!(!output.iter().any(|s| s == "result false 0"), "{line}: {output:?}");
+        }
+        let mut tick_count = 0u32;
+        b.iter(|| {
+            tick_count = tick_count.wrapping_add(1);
+            world
+                .command(&format!(
+                    "execute as @e[tag=g{}] run damage @s 0.01 minecraft:player_attack by attacker",
+                    tick_count % 10
+                ))
+                .unwrap();
+            tick(world.as_mut());
+        });
+    });
+}
+
 /// `count` stacks of 64 `item` in slots 0.. as block entity NBT.
 fn items(item: &str, count: usize) -> String {
     let stacks: Vec<String> = (0..count)
@@ -429,6 +486,7 @@ bench_group!(
     command_scenes,
     mob_scenes,
     cramming_scenes,
+    enchanted_scenes,
     hopper_scenes,
     block_scenes
 );

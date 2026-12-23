@@ -2,12 +2,13 @@
 //! start of a structure set.
 
 use hybrid_base::jcast;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use hybrid_base::ChunkPos;
 use hybrid_base::random::{LegacyRandom, RandomSource};
 use serde_json::Value;
 
+use super::rings::RingSearch;
 use super::state::StructureState;
 use super::{BiomeFilter, StructureParser, StructureSetId};
 use crate::Error;
@@ -115,8 +116,8 @@ pub struct Spreading {
     pub exclusion_zone: Option<ExclusionZone>,
 }
 
-/// `ConcentricRingsStructurePlacement`'s own fields, with the ring positions
-/// `ChunkGeneratorStructureState` computes for it once.
+/// `ConcentricRingsStructurePlacement`'s own fields, with the searches for the ring positions
+/// `ChunkGeneratorStructureState` computes for it.
 #[derive(Clone, Debug)]
 pub struct ConcentricRings {
     pub distance: i32,
@@ -126,24 +127,8 @@ pub struct ConcentricRings {
     /// Whether the set has a structure that can generate in the dimension (only then
     /// `generatePositions` computes ring positions; otherwise there are none).
     pub(crate) placeable: bool,
-    /// `ringPositions.get(placement)`, computed on first use.
-    pub(crate) positions: OnceLock<Vec<ChunkPos>>,
-}
-
-impl ConcentricRings {
-    /// Whether chunk (`x`, `z`) is closer to the world's centre than any ring position can be,
-    /// so it is none without computing them (the first chunks of a world never wait for the
-    /// stronghold search). A ring search starts at distance `4d + 6dc + (r - 0.5) * 2.5d`
-    /// (`c >= 0`, `r` in `[0, 1)`, so at least `2.75d`) rounded per axis (at most 0.71 off), and
-    /// the biome search moves it by at most 7 chunks per axis (at most 9.9); the margin covers
-    /// that and the rounding of `cos`/`sin`.
-    fn surely_outside(&self, x: i32, z: i32) -> bool {
-        let reach = 2.75 * f64::from(self.distance) * 0.999 - 11.0;
-        reach > 0.0 && {
-            let (x, z) = (f64::from(x), f64::from(z));
-            x * x + z * z < reach * reach
-        }
-    }
+    /// `ringPositions.get(placement)`: one search each, started on first use.
+    pub(crate) searches: OnceLock<Arc<[RingSearch]>>,
 }
 
 /// A `StructurePlacement`.
@@ -204,7 +189,7 @@ impl StructurePlacement {
                     count: int_field(json, "count")?,
                     preferred_biomes: parser.biome_filter(field(json, "preferred_biomes")?)?,
                     placeable: false,
-                    positions: OnceLock::new(),
+                    searches: OnceLock::new(),
                 },
             }),
             other => Err(Error::new(format!("unknown structure placement {other}"))),
@@ -261,13 +246,7 @@ impl StructurePlacement {
                 common
             }
             Self::ConcentricRings { common, rings } => {
-                if rings.surely_outside(x, z) {
-                    return false;
-                }
-                let Some(positions) = state.ring_positions_for(rings) else {
-                    return false;
-                };
-                if !positions.contains(&ChunkPos::new(x, z)) {
+                if !state.is_ring_chunk(rings, x, z) {
                     return false;
                 }
                 common

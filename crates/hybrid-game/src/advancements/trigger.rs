@@ -452,6 +452,8 @@ pub struct TriggerContext<'a> {
     pub world: &'a dyn World,
     pub player: &'a EntityView<'a>,
     pub inventory: &'a PlayerInventory,
+    /// The hooks and the view of the events the awards fire.
+    pub events: super::AwardEvents<'a>,
     /// Occupied, full and empty inventory slots, counted once.
     counts: std::cell::OnceCell<[u32; 3]>,
 }
@@ -467,8 +469,16 @@ impl<'a> TriggerContext<'a> {
             world,
             player,
             inventory,
+            events: None,
             counts: std::cell::OnceCell::new(),
         }
+    }
+
+    /// With the hooks and view of the events its awards fire.
+    #[must_use]
+    pub fn with_events(mut self, events: super::AwardEvents<'a>) -> Self {
+        self.events = events;
+        self
     }
 
     /// `InventoryChangeTrigger.trigger`'s slot counts.
@@ -501,6 +511,7 @@ impl<'a> TriggerContext<'a> {
             player: self.player,
             inventory: self.inventory,
             counts: self.counts.clone(),
+            events: self.events,
         }
     }
 }
@@ -554,6 +565,9 @@ impl World for BlockAt<'_> {
     }
     fn looking_at(&self) -> Option<&EntityView<'static>> {
         self.world.looking_at()
+    }
+    fn team_of(&self, holder: &str) -> Option<String> {
+        self.world.team_of(holder)
     }
     fn loot_condition(
         &self,
@@ -614,6 +628,9 @@ impl World for WithProgress<'_> {
     }
     fn looking_at(&self) -> Option<&EntityView<'static>> {
         self.world.looking_at()
+    }
+    fn team_of(&self, holder: &str) -> Option<String> {
+        self.world.team_of(holder)
     }
     fn loot_condition(
         &self,

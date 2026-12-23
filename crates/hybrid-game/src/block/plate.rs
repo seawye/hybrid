@@ -395,7 +395,7 @@ pub fn check_inside_blocks(level: &mut Level, entity: EntityId, ahead: Option<&P
         let on = BlockPos::containing(pos.x, pos.y - f64::from(0.2_f32), pos.z);
         // `TurtleEggBlock.stepOn`: careful (sneaking) entities spare the eggs.
         if !flags.contains(EntityFlags::CROUCHING) {
-            super::eggs::trample_turtle_egg(level, on, true, 100);
+            super::eggs::trample_turtle_egg(level, on, entity, true, 100);
         }
         super::sculk::step_on_block(level, on, entity);
     }

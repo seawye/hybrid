@@ -72,6 +72,16 @@ pub fn request(ents: &Entities, mount: EntityId, player: EntityId) -> Option<Men
             return None;
         }
     }
+    menu_of(ents, mount, player)
+}
+
+/// `openHorseInventory` / `openNautilusInventory` as a plugin calls them: the menu of any
+/// mount, without the tame and rider checks of a click.
+pub fn menu_of(ents: &Entities, mount: EntityId, player: EntityId) -> Option<MenuRequest> {
+    let m = ents.mob(mount)?;
+    if !is_mount(m.kind) {
+        return None;
+    }
     let pos = ents.store.get(mount)?.pos();
     Some(MenuRequest {
         player: Some(player),
@@ -83,6 +93,20 @@ pub fn request(ents: &Entities, mount: EntityId, player: EntityId) -> Option<Men
         pos: BlockPos::containing(pos.x, pos.y, pos.z),
         block: hybrid_data::block::BlockId(0),
     })
+}
+
+/// `AbstractHorse.getSlot(500 + i)`: slot `i` of a mount's chest, if it has one that large.
+pub fn chest_item(m: &MobData, i: usize) -> Option<&ItemStack> {
+    (is_horse(m.kind) && i < companion::horse::inventory_size(m))
+        .then(|| companion::st(m).inventory.get(i))
+        .flatten()
+}
+
+/// [`chest_item`], mutably.
+pub fn chest_item_mut(m: &mut MobData, i: usize) -> Option<&mut ItemStack> {
+    (is_horse(m.kind) && i < companion::horse::inventory_size(m))
+        .then(|| companion::st_mut(m).inventory.get_mut(i))
+        .flatten()
 }
 
 /// `canUseSlot(slot)` of a mount.

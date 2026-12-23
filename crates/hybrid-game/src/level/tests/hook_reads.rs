@@ -168,3 +168,32 @@ fn spawn_events_lend_the_level() {
     });
     assert_eq!(*hooks.0.lock().unwrap(), vec![(true, true); 3]);
 }
+
+/// Records the entity each `LightningStrikeEvent` names.
+#[derive(Default)]
+struct Bolts(Mutex<Vec<u128>>);
+
+impl GameHooks for Bolts {
+    fn wants(&self, kind: crate::hooks::EventKind) -> bool {
+        kind == crate::hooks::EventKind::LightningStrike
+    }
+
+    fn event(&self, _world: HookWorld<'_>, event: &mut Event) {
+        self.0.lock().unwrap().push(event.entity);
+    }
+}
+
+/// A plugin's queued strike gave out its bolt's UUID: its `LightningStrikeEvent` names that bolt,
+/// which then enters the world with it (Paper's event holds the bolt it adds).
+#[test]
+fn queued_strike_names_the_bolt_it_adds() {
+    let mut level = flat_level();
+    let hooks = std::sync::Arc::new(Bolts::default());
+    level.set_hooks(hooks.clone());
+    let at = Vec3::new(0.5, -59.0, 0.5);
+    let uuid = 0x5eed_b017;
+    assert!(crate::lightning::may_strike_as(&level, at, true, 0, uuid));
+    let bolt = crate::lightning::spawn_as(&mut level, at, true, uuid);
+    assert_eq!(*hooks.0.lock().unwrap(), [uuid]);
+    assert_eq!(level.entities.store.get(bolt).map(|e| e.uuid()), Some(uuid));
+}

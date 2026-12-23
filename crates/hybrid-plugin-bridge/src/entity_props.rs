@@ -224,8 +224,7 @@ pub(super) fn entity_get(w: &impl ReadWorld, entity: u128, prop: u32) -> Result<
             .map(|t| f64::from(t.tick_count))
             .or_else(|| object_field(entities, id, prop))
             .ok_or(status::INVALID_ARGUMENT),
-        (_, None) => object_base(w, entities, id, prop),
-        _ => Err(status::INVALID_ARGUMENT),
+        _ => object_base(w, entities, id, prop),
     }
 }
 
@@ -273,6 +272,14 @@ fn object_field(entities: &Entities, id: EntityId, prop: u32) -> Option<f64> {
 /// `setFireTicks`, `setFallDistance`, `setTicksLived` and `setInvulnerable` of an item,
 /// minecart or boat (`None`: not one of them, or another field).
 fn set_object(entities: &mut Entities, id: EntityId, prop: u32, value: f64) -> Option<Result<()>> {
+    // A hanging or display entity keeps its fire among the stored fields it does not model.
+    if prop == p::FIRE_TICKS
+        && let Some(d) = entities.decor_mut(id)
+    {
+        return Some(whole(value, i32::MIN..=i32::MAX).map(|fire| {
+            d.extra.insert("Fire", fire.clamp(-32768, 32767) as i16);
+        }));
+    }
     if !matches!(
         prop,
         p::FIRE_TICKS | p::FALL_DISTANCE | p::TICKS_LIVED | p::INVULNERABLE
@@ -302,7 +309,14 @@ fn set_object_field(entities: &mut Entities, id: EntityId, prop: u32, value: f64
         match prop {
             p::FIRE_TICKS => i.fire_ticks = fire?,
             p::FALL_DISTANCE => i.fall_distance = value,
-            _ => i.tick_count = ticks?.unsigned_abs(),
+            _ => {
+                let ticks = ticks?;
+                i.tick_count = ticks.unsigned_abs();
+                // `CraftItem.setTicksLived`: also the age it despawns at.
+                if i.age != hybrid_game::item_entity::UNLIMITED_LIFETIME {
+                    i.age = i16::try_from(ticks).unwrap_or(i16::MAX);
+                }
+            }
         }
     } else if let Some(m) = entities.minecart_mut(id) {
         match prop {
@@ -415,6 +429,10 @@ fn items_and_vehicles_answer_their_entity_fields() {
             3,
             "{id:\"minecraft:oak_boat\",Pos:[0.5d,-59.0d,4.5d],Fire:7s}",
         ),
+        (
+            4,
+            "{id:\"minecraft:item_display\",Pos:[0.5d,-59.0d,6.5d],Fire:9s}",
+        ),
     ] {
         let tag = crate::entities::parse_snbt(snbt)
             .expect("entity")
@@ -428,6 +446,8 @@ fn items_and_vehicles_answer_their_entity_fields() {
     assert_eq!(read(1, p::SILENT), Ok(0.0));
     assert_eq!(read(1, p::FREEZE_TICKS), Ok(0.0));
     assert_eq!(read(2, p::SILENT), Ok(0.0));
+    assert_eq!(read(4, p::FIRE_TICKS), Ok(9.0));
+    assert_eq!(read(4, p::FALL_DISTANCE), Ok(0.0));
     assert_eq!(read(2, p::CUSTOM_NAME_VISIBLE), Ok(1.0));
     assert_eq!(read(2, p::FALL_DISTANCE), Ok(2.5));
     assert_eq!(read(2, p::FIRE_TICKS), Ok(0.0));
@@ -456,6 +476,13 @@ fn items_and_vehicles_answer_their_entity_fields() {
         );
         assert_eq!(set_object(&mut level.entities, id, p::SILENT, 1.0), None);
     }
+    let display = level.entities.store.by_uuid(4).expect("spawned");
+    assert_eq!(
+        set_object(&mut level.entities, display, p::FIRE_TICKS, 20.0),
+        Some(Ok(()))
+    );
+    let saved = level.save_entity(display).expect("saved");
+    assert_eq!(saved.get("Fire").and_then(Tag::as_f64), Some(20.0));
     let cart = level.entities.store.by_uuid(2).expect("spawned");
     assert_eq!(
         set_object(&mut level.entities, cart, p::FIRE_TICKS, 1000.0),
@@ -792,11 +819,31 @@ pub(super) fn set_live_mob(
     value: f64,
     on: bool,
 ) -> Result<()> {
-    if prop == p::INVULNERABLE {
-        // `Entity.setInvulnerable`: the `Invulnerable` tag, which the mob's hurt checks.
+    // Borrowed-event writes use this entry point directly: validate the flag here, too,
+    // rather than trusting the caller's partial flag classification.
+    let on = if matches!(
+        prop,
+        p::NO_GRAVITY | p::INVULNERABLE | p::NO_AI | p::SILENT | p::PERSISTENT
+    ) {
+        whole(value, 0..=1)? == 1
+    } else {
+        on
+    };
+    if matches!(prop, p::INVULNERABLE | p::NO_GRAVITY) {
+        // These flags live in the entity store even when the mob is written by an event.
         entities.mob(id).ok_or(status::NOT_FOUND)?;
+        let bit = if prop == p::NO_GRAVITY {
+            EntityFlags::NO_GRAVITY
+        } else {
+            EntityFlags::INVULNERABLE
+        };
         let mut e = entities.store.get_mut(id).ok_or(status::NOT_FOUND)?;
-        e.set_flags(EntityFlags::INVULNERABLE, on);
+        if e.as_ref().flags().contains(bit) != on {
+            e.set_flags(bit, on);
+            if prop == p::NO_GRAVITY {
+                e.mark_data_dirty();
+            }
+        }
         return Ok(());
     }
     let live_max = live_max_health(entities, id);
@@ -830,7 +877,10 @@ pub(super) fn set_live_mob(
             data_changed = false;
         }
         p::SILENT => m.silent = on,
-        p::NO_AI => m.no_ai = on,
+        p::NO_AI => {
+            data_changed = m.no_ai != on;
+            m.no_ai = on;
+        }
         p::PERSISTENT => {
             m.persistent = on;
             data_changed = false;
@@ -907,6 +957,17 @@ pub(super) fn set_entity_name(
     entity: u128,
     name: Option<Text<'_>>,
 ) -> Result<()> {
+    let entities = w.0.entities_mut();
+    let id = any_entity(entities, entity)?;
+    set_name_of(entities, id, name)
+}
+
+/// [`set_entity_name`] of the entity `id`.
+pub(super) fn set_name_of(
+    entities: &mut Entities,
+    id: EntityId,
+    name: Option<Text<'_>>,
+) -> Result<()> {
     let encoded = match name {
         Some(text) => {
             let tag = super::component(text).to_nbt();
@@ -918,8 +979,6 @@ pub(super) fn set_entity_name(
         }
         None => None,
     };
-    let entities = w.0.entities_mut();
-    let id = any_entity(entities, entity)?;
     let slot = name_slot(entities, id).ok_or(status::UNSUPPORTED)?;
     if *slot != encoded {
         *slot = encoded;
@@ -968,6 +1027,12 @@ pub(super) fn mount(w: &mut PluginWorld<'_>, passenger: u128, vehicle: u128) -> 
     } else {
         Err(status::ERROR)
     }
+}
+
+/// `Entity.discard`: its passengers get off as off a removed vehicle, then it goes; players
+/// cannot be removed.
+pub(super) fn remove(w: &mut PluginWorld<'_>, entity: u128) -> Result<()> {
+    super::entity_ops::remove_entity(w.0.level_mut(), entity)
 }
 
 /// `/ride <passenger> dismount`: `NOT_FOUND` when it rides nothing.
@@ -1085,22 +1150,19 @@ pub(super) fn modifiers(
 pub(super) fn viewers(w: &PluginWorld<'_>, entity: u128) -> Result<Vec<u128>> {
     let entities = w.0.entities();
     let id = any_entity(entities, entity)?;
-    Ok(w.0
-        .viewers_now(id)
-        .iter()
-        .filter_map(|&p| entities.store.get(p).map(|e| e.uuid()))
-        .collect())
+    Ok(uuids(entities, &w.0.viewers_now(id)))
 }
 
-/// The players `entity` is shown to inside a lent world (`LevelView`), or empty if gone.
-pub(super) fn viewers_in(entities: &Entities, entity: u128) -> Vec<u128> {
-    let Some(id) = entities.store.by_uuid(entity) else {
-        return Vec::new();
-    };
-    entities
-        .viewers(id)
-        .into_iter()
-        .filter_map(|p| entities.store.get(p).map(|e| e.uuid()))
+/// `Entity.getTrackedBy` in the middle of a step, from the entities alone: the players the
+/// entity is shown to ([`Entities::viewers`]).
+pub(super) fn tracked_by(entities: &Entities, entity: u128) -> Result<Vec<u128>> {
+    let id = any_entity(entities, entity)?;
+    Ok(uuids(entities, entities.viewers(id)))
+}
+
+fn uuids(entities: &Entities, ids: &[EntityId]) -> Vec<u128> {
+    ids.iter()
+        .filter_map(|&p| entities.store.get(p).map(|e| e.uuid()))
         .collect()
 }
 
@@ -1169,7 +1231,6 @@ pub(super) fn write_lent_attribute(
     name: &str,
     write: AttributeWrite<'_>,
 ) -> hybrid_plugin_host::api::Result<()> {
-    use hybrid_game::effect::attribute_map as map;
     use hybrid_plugin_host::api::Error;
     if w.lent_play(entity).is_none() {
         let entities = w.event_entities()?;
@@ -1182,10 +1243,24 @@ pub(super) fn write_lent_attribute(
         }
         .map_err(Error::code);
     }
-    let (entities, survival) = w
-        .acting_player(entity)?
-        .entities_and_survival()
-        .ok_or_else(Error::wrong_owner)?;
+    let mut done = Err(Error::wrong_owner());
+    w.acting_player(entity)?
+        .with_survival(&mut |entities, survival| {
+            done = write_attribute(entities, survival, entity, name, write);
+        });
+    done
+}
+
+/// [`write_lent_attribute`] on the survival data of the acting player.
+fn write_attribute(
+    entities: &Entities,
+    survival: &mut hybrid_game::survival::Survival,
+    entity: u128,
+    name: &str,
+    write: AttributeWrite<'_>,
+) -> hybrid_plugin_host::api::Result<()> {
+    use hybrid_game::effect::attribute_map as map;
+    use hybrid_plugin_host::api::Error;
     let id = any_entity(entities, entity).map_err(Error::code)?;
     let kind = lent_kind(entities, id).map_err(Error::code)?;
     let attribute = attribute_named(name).map_err(Error::code)?;
@@ -1229,64 +1304,137 @@ pub(super) fn write_lent_attribute(
     }
 }
 
-/// Clears a potion color, base potion or registered mob memory (`CLEAR_*`, `FORGET_MEMORY`).
-pub(super) fn clear_field(
-    entities: &mut Entities,
-    entity: hybrid_abi::Uuid,
-    prop_id: u32,
-    value: &hybrid_abi::Value,
-) -> hybrid_plugin_host::api::Result<()> {
-    use hybrid_abi::value_tag;
-    use hybrid_game::mob::MemoryType;
-    use hybrid_item::effect::potion::PotionContents;
-    use hybrid_plugin_host::api::{Error, keys};
+#[cfg(test)]
+mod tests {
+    use hybrid_abi::Uuid;
+    use hybrid_base::{ChunkPos, Vec3};
+    use hybrid_config::{Profile, RuleSet, WorldRules};
+    use hybrid_game::hooks::HookWorld;
+    use hybrid_game::player::PlayerData;
+    use hybrid_game::presence::{PlayerValues, PlayersElsewhere, RemotePlayer};
+    use hybrid_plugin_host::api::EntitiesRead;
+    use hybrid_world::entity::Rotation;
+    use hybrid_world::tracking::{
+        ChunkTracker, EntityTracker, TrackerInput, TrackerOutput, TrackerSettings, Viewer,
+        inline_fork,
+    };
 
-    let id = any_entity(entities, entity.to_u128()).map_err(Error::code)?;
-    if prop_id == p::FORGET_MEMORY {
-        if value.tag != value_tag::KEY {
-            return Err(Error::invalid("expected a memory key"));
-        }
-        let name = keys::require(value.key)?;
-        let name = name.strip_prefix("minecraft:").unwrap_or(name);
-        let memory = MemoryType::ALL
-            .into_iter()
-            .find(|m| m.name() == name && m.serializable())
-            .ok_or_else(|| Error::invalid("unknown serialized memory"))?;
-        let brain = entities
-            .mob_mut(id)
-            .and_then(|m| m.brain.as_deref_mut())
-            .filter(|b| b.is_registered(memory))
-            .ok_or_else(|| Error::invalid("memory is not registered"))?;
-        brain.erase(memory);
-        return Ok(());
+    use crate::LevelView;
+
+    /// `Entity.getTrackedBy` in an event of a step that lends only the entities (a mob's
+    /// tick): the players of the tracker's last update, as from the whole world.
+    #[test]
+    fn tracked_by_reads_from_the_entities_in_the_middle_of_a_step() {
+        let mut level = crate::test_level::flat_level();
+        let ids = std::sync::Arc::clone(level.network_ids_arc());
+        let players = [(1, 1.5), (2, 4.5)].map(|(uuid, x)| {
+            level.entities.spawn_player(
+                &ids,
+                uuid,
+                Vec3::new(x, -60.0, 2.5),
+                Rotation::default(),
+                PlayerData::placeholder(),
+            )
+        });
+        let viewers = players.map(|entity| Viewer {
+            entity,
+            view_center: ChunkPos::new(0, 0),
+            view_distance: 4,
+            sent_radius: 4,
+        });
+        let rules = WorldRules::for_profile(Profile::Vanilla);
+        let mut tracker = ChunkTracker::new(TrackerSettings::new(4, 100, &rules.tracking));
+        let (entities, seen) = level.entities.tracking_parts();
+        let input = TrackerInput {
+            entities: entities.store,
+            viewers: &viewers,
+            chunk_pending: &|_, _| false,
+            moved_viewers: &[],
+            shown: &|_, _| None,
+            update_scale: 1,
+            threads: 1,
+            fork: &inline_fork,
+        };
+        tracker.update(&input, seen, &mut TrackerOutput::default());
+        let stacks = crate::items::Stacks::default();
+        let view = LevelView::new(HookWorld::entities(&level.entities), 0, 0, &stacks);
+        let mut tracked_by = Vec::new();
+        view.viewers(Uuid::from_u128(1), &mut |v| tracked_by.push(v.to_u128()))
+            .expect("the entities answer");
+        assert_eq!(tracked_by, [2]);
     }
-    if value.tag != value_tag::BOOL || value.i != 1 {
-        return Err(Error::invalid("expected true to clear a potion field"));
+
+    /// The players of other worlds as one published them, for a player travelling between
+    /// worlds.
+    struct Travelling(PlayerValues);
+
+    impl PlayersElsewhere for Travelling {
+        fn find(&self, _uuid: u128) -> Option<RemotePlayer> {
+            None
+        }
+
+        fn values(&self, uuid: u128) -> Option<(PlayerValues, bool)> {
+            (uuid == 7).then_some((self.0, true))
+        }
     }
-    let clear = |contents: &mut PotionContents| {
-        if prop_id == p::CLEAR_BASE_POTION {
-            contents.potion.take().is_some()
-        } else {
-            contents.custom_color.take().is_some()
-        }
-    };
-    let changed = if let Some(cloud) = entities.cloud_mut(id) {
-        clear(&mut cloud.contents)
-    } else if let Some(arrow) = entities.arrow_mut(id) {
-        let mut contents = PotionContents::of_stack(&arrow.item);
-        if !clear(&mut contents) {
-            return Ok(());
-        }
-        arrow.item.set_component(
-            hybrid_protocol::components::ids::POTION_CONTENTS,
-            contents.encode(),
+
+    /// A player between worlds, read in the `PlayerTeleportEvent` of a portal and in the
+    /// `InventoryCloseEvent` (`UNLOADED`) of its arrival: the landing lends its inventory, its
+    /// place answers from what its world published last.
+    #[test]
+    fn a_player_between_worlds_answers_from_its_landing_and_its_last_tick() {
+        use hybrid_abi::inventories::{Holder, SlotContent, holder};
+        use hybrid_game::item::ItemStack;
+        use hybrid_game::presence::{Elsewhere, PLAYER_PROPS};
+        use hybrid_plugin_host::api::{InventoriesRead, Owned, Subject};
+
+        let mut level = crate::test_level::flat_level();
+        let published = PlayerValues {
+            world: 1,
+            generation: 0,
+            pos: Vec3::new(8.5, 70.0, -3.5),
+            rot: (90.0, 10.0),
+            velocity: Vec3::ZERO,
+            props: [0.0; PLAYER_PROPS],
+        };
+        level.entities.elsewhere = Elsewhere(Some(std::sync::Arc::new(Travelling(published))));
+        let stone = hybrid_data::registry::ITEM
+            .id(hybrid_data::names::item::STONE)
+            .expect("stone");
+        let mut inventory = PlayerData::placeholder().inventory;
+        inventory.set(0, ItemStack::new(stone, 3));
+        let stacks = crate::items::Stacks::default();
+        let world = HookWorld::of(&level).with_player(7, &inventory);
+        let view = LevelView::new(world, 0, 0, &stacks);
+        let uuid = Uuid::from_u128(7);
+        let player = Subject::Entity(uuid);
+        assert!(view.owns(&player) && view.owns_inventory_only(&player));
+        let mut location = None;
+        view.last_tick(&player, &mut |w| location = Some(w.location(uuid)));
+        let location = location.expect("published").expect("its place");
+        assert_eq!(location.world.index, 1);
+        assert_eq!(
+            (location.pos.x, location.pos.y, location.pos.z),
+            (8.5, 70.0, -3.5)
         );
-        true
-    } else {
-        return Err(Error::invalid("expected a cloud or arrow"));
-    };
-    if changed && let Some(mut entity) = entities.store.get_mut(id) {
-        entity.mark_data_dirty();
+        let inventory = Holder {
+            size: hybrid_abi::size_of::<Holder>(),
+            kind: holder::ENTITY,
+            entity: uuid,
+            pos: hybrid_abi::BlockPos { x: 0, y: 0, z: 0 },
+            world: hybrid_abi::WorldHandle {
+                index: 0,
+                generation: 0,
+            },
+            container: 0,
+        };
+        let mut out = [SlotContent {
+            item: 0,
+            count: 0,
+            stack: hybrid_abi::item_stack::EMPTY,
+        }];
+        view.slot_contents(&inventory, 0, &mut out)
+            .expect("the landing lends it");
+        assert_eq!((out[0].item, out[0].count), (u32::from(stone), 3));
     }
-    Ok(())
 }

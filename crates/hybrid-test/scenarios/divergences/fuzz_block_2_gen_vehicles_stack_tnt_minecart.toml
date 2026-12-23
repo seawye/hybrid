@@ -1,3 +1,0 @@
-tick = 2
-cause = "gen_vehicles_stack_tnt_minecart (parity-game-systems): the blocks a chain of TNT minecart explosions destroys differ from tick 2 on; same scenario and cause as vehicle_tnt_minecart_stack (second cart, lifted off its rail by the first explosion, explodes further along x and slower than in Vanilla)"
-owner = "gameplay-developer #1118 (minecart physics)"

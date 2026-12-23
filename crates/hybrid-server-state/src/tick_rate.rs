@@ -239,7 +239,7 @@ struct TickSample {
 }
 
 /// Tick figures over a window of recent ticks.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct TickWindow {
     /// Ticks in the window.
     pub ticks: usize,
@@ -298,6 +298,11 @@ impl TickTimes {
     /// The figures of the last `ticks` recorded ticks (fewer when fewer ran); `None` before
     /// the first tick.
     pub fn window(&self, ticks: usize) -> Option<TickWindow> {
+        self.window_at(ticks, 0.5).map(|(window, _)| window)
+    }
+
+    /// [`TickTimes::window`] with the milliseconds per tick at percentile `q` (0 to 1).
+    pub fn window_at(&self, ticks: usize, q: f64) -> Option<(TickWindow, f64)> {
         let recorded = usize::try_from(self.ticks)
             .unwrap_or(usize::MAX)
             .min(HISTORY);
@@ -333,7 +338,7 @@ impl TickTimes {
         } else {
             0.0
         };
-        Some(TickWindow {
+        let window = TickWindow {
             ticks: nanos.len(),
             tps,
             mean: total as f64 / nanos.len().max(1) as f64 / 1e6,
@@ -341,7 +346,8 @@ impl TickTimes {
             p95: at(0.95),
             max: nanos.last().copied().map_or(0.0, millis),
             min: nanos.first().copied().map_or(0.0, millis),
-        })
+        };
+        Some((window, at(q.clamp(0.0, 1.0))))
     }
 
     /// The durations of the last `ticks` recorded ticks in milliseconds, oldest first (fewer

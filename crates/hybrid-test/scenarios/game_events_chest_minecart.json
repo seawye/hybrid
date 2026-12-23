@@ -1,0 +1,93 @@
+{
+  "tier": "fast",
+  "time": 6000,
+  "rules": {
+    "spawn_monsters": "false",
+    "spawn_mobs": "false"
+  },
+  "description": "A player opens and closes a chest minecart: MinecartChest.interact posts CONTAINER_OPEN, its stopOpen CONTAINER_CLOSE, both heard by the sculk sensor next to it (the comparator gives the frequency, 10 and 9).",
+  "region": [
+    [
+      0,
+      -61,
+      0
+    ],
+    [
+      15,
+      -57,
+      15
+    ]
+  ],
+  "ticks": 100,
+  "player_state": true,
+  "setup": [
+    {
+      "op": "set",
+      "pos": [
+        6,
+        -60,
+        4
+      ],
+      "block": "minecraft:sculk_sensor"
+    },
+    {
+      "op": "set",
+      "pos": [
+        7,
+        -60,
+        4
+      ],
+      "block": "minecraft:comparator[facing=west]"
+    },
+    {
+      "op": "set",
+      "pos": [
+        8,
+        -60,
+        4
+      ],
+      "block": "minecraft:redstone_wire"
+    }
+  ],
+  "entities": [
+    {
+      "name": "alex",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        6.5,
+        -60.0,
+        9.5
+      ]
+    },
+    {
+      "name": "cart",
+      "type": "minecraft:chest_minecart",
+      "pos": [
+        6.5,
+        -60.0,
+        7.5
+      ],
+      "rot": [
+        0,
+        0
+      ],
+      "seed": 5
+    }
+  ],
+  "actions": [
+    {
+      "tick": 4,
+      "op": "interact",
+      "entity": "alex",
+      "target": "cart"
+    },
+    {
+      "tick": 55,
+      "op": "packet",
+      "entity": "alex",
+      "packet": "container_close",
+      "data": "01"
+    }
+  ]
+}

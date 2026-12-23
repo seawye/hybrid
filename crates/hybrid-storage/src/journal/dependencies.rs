@@ -1,6 +1,8 @@
 //! A synchronous plugin call owns one world. Its cut may only include the records
 //! of that world, and only while it is independent of every other owner.
-use super::{Arc, FxHashMap, Group, Journal, Key, Log, Ordering, fs, invalid, io, lock, path};
+use super::{
+    Arc, FxHashMap, Group, Journal, Key, Log, Ordering, Published, fs, invalid, io, lock, path,
+};
 
 #[derive(Default)]
 pub(super) struct Links {
@@ -74,9 +76,7 @@ impl Journal {
         self.independent(world)?;
         let p = path(&self.level);
         let mut sealed = lock(&self.sealed);
-        if self.failed.load(Ordering::Acquire) || sealed.is_some() || p.try_exists()? {
-            return Err(invalid());
-        }
+        self.publishable(&p, sealed.as_ref())?;
         let mut open = lock(&self.open);
         let Some(log) = &open.log else {
             return if allow_empty { Ok(()) } else { Err(invalid()) };
@@ -103,31 +103,44 @@ impl Journal {
             fs::remove_file(&tmp)?;
             return if allow_empty { Ok(()) } else { Err(invalid()) };
         }
+        let mut group = Group::default();
+        for k in local.entries.keys() {
+            match k {
+                Key::Player(id) => {
+                    group.owners.insert(*id, dimension.to_owned());
+                }
+                Key::Region(dir, ..) => {
+                    let stage = open.stores.get(dir).ok_or_else(invalid)?;
+                    group.stores.insert(dir.clone(), stage.clone());
+                }
+            }
+        }
+        group.log = Some(local);
+        if let Some(left) = sealed.as_ref() {
+            group.take_over(left)?;
+        }
+        let local = group.log.as_ref().ok_or_else(invalid)?;
         local.seal()?;
         self.independent(world)?;
         fs::rename(&tmp, &p)?;
-        let mut group = Group::default();
-        for (k, b) in &mut local.entries {
-            if let Key::Player(id) = k {
-                open.owners.remove(id);
+        for k in local.entries.keys() {
+            // Not the records taken over: the open group may hold a newer version of them.
+            let own = match k {
+                Key::Player(id) => open.owners.get(id).is_some_and(|s| s == dimension),
+                Key::Region(dir, ..) => open
+                    .stores
+                    .get(dir)
+                    .is_some_and(|s| s.dimension == dimension),
+            };
+            if own && let Some(log) = &mut open.log {
+                log.entries.remove(k);
             }
-            if let Key::Region(dir, ..) = k {
-                let stage = open.stores.get(dir).ok_or_else(invalid)?;
-                group.stores.insert(dir.clone(), stage.clone());
-            }
-            // Keep the original blob identity until the read-through index retires it.
-            *b = open
-                .log
-                .as_mut()
-                .and_then(|l| l.entries.remove(k))
-                .ok_or_else(invalid)?;
         }
+        open.owners.retain(|_, owner| owner != dimension);
         open.stores.retain(|_, stage| stage.dimension != dimension);
-        group.log = Some(local);
         *sealed = Some(group);
         drop(open);
-        self.install(&p, sealed.as_ref().ok_or_else(invalid)?)?;
-        *sealed = None;
+        let published = self.install(&p, &mut sealed)?;
         let mut open = lock(&self.open);
         if open.log.as_ref().is_some_and(|log| log.entries.is_empty())
             && fs::remove_file(p.with_extension("tmp")).is_ok()
@@ -135,6 +148,10 @@ impl Journal {
             open.log = None;
             self.staged.store(false, Ordering::Release);
         }
-        Ok(())
+        drop(open);
+        match published {
+            Published::Waiting(e) if sealed.as_ref().is_some_and(|g| g.holds(dimension)) => Err(e),
+            _ => Ok(()),
+        }
     }
 }

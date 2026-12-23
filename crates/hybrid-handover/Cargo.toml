@@ -1,0 +1,27 @@
+[package]
+name = "hybrid-handover"
+description = "Hands a world from the thread that owns it to a thread that waits for it, at the owner's safe points, and the waits of owners that keep serving so no wait cycle can hang."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords = ["minecraft", "server", "threads"]
+categories = ["concurrency", "game-development"]
+
+[dependencies]
+log.workspace = true
+
+# The wake-up threads sleep on and the monotonic clock; the model-checked build has its own
+# (tokio, below the platform, leaves out its network under `--cfg loom`).
+[target.'cfg(not(loom))'.dependencies]
+hybrid-platform.workspace = true
+
+# The model checker of the lending protocol (`RUSTFLAGS="--cfg loom"`, see `src/lend.rs`).
+[target.'cfg(loom)'.dependencies]
+loom = "0.7"
+
+[lints]
+workspace = true

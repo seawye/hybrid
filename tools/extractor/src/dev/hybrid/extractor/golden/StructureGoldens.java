@@ -58,6 +58,11 @@ import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
 import net.minecraft.world.level.chunk.ProtoChunk;
 import net.minecraft.world.level.chunk.UpgradeData;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.storage.TagValueOutput;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.monster.Shulker;
+import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.ticks.ProtoChunkTicks;
 import java.util.Arrays;
 import net.minecraft.world.level.chunk.status.ChunkPyramid;
@@ -132,6 +137,9 @@ import net.minecraft.world.level.levelgen.structure.placement.StructurePlacement
  * first starts of each found by a spiral over its placement grid, each with its pieces (as in
  * structure_starts) and the decoration of every chunk one of its pieces intersects (row-major, on
  * fresh chunks, as in structure_decoration), with the entities each chunk's decoration added.
+ *
+ * <p><b>structure_mobs.json</b>: the mobs of the areas and starts above with what {@code
+ * ProtoChunk.addEntity} saves of them ({@link #mobs}).
  *
  * <p>Harness: the {@code WorldGenLevel} is {@link FeatureGoldens}' proxy region with Vanilla's
  * chunk access rule of the step ({@code ChunkPyramid.GENERATION_PYRAMID} direct dependencies by
@@ -210,6 +218,7 @@ public final class StructureGoldens {
       this.index = index;
       this.spec = spec;
       this.world = FeatureGoldens.world(spec.dimension(), spec.seed());
+      FeatureGoldens.setField(Level.class, world.level, "dimension", spec.level());
       this.structures = FeatureGoldens.registryAccess.lookupOrThrow(Registries.STRUCTURE);
       this.state = world.generator.createState(
           FeatureGoldens.registryAccess.lookupOrThrow(Registries.STRUCTURE_SET), world.randomState, spec.seed());
@@ -405,6 +414,10 @@ public final class StructureGoldens {
     start = System.nanoTime();
     files.put("structure_large", large(worlds, context));
     System.out.printf("structure goldens: large structures in %.1f s%n", (System.nanoTime() - start) / 1e9);
+
+    start = System.nanoTime();
+    files.put("structure_mobs", mobs());
+    System.out.printf("structure goldens: mobs in %.1f s%n", (System.nanoTime() - start) / 1e9);
     return files;
   }
 
@@ -859,10 +872,14 @@ public final class StructureGoldens {
         }
       }
       JsonArray entities = new JsonArray();
+      List<ChunkPos> decorated = new ArrayList<>();
+      boolean mobs = false;
       int index = 0;
       for (int dz = -1; dz <= 1; dz++) {
         for (int dx = -1; dx <= 1; dx++) {
+          decorated.add(new ChunkPos(center.x() + dx, center.z() + dz));
           for (Entity e : pipeline.features(center.x() + dx, center.z() + dz)) {
+            mobs |= e instanceof Mob && !(e instanceof Shulker);
             JsonArray a = new JsonArray();
             a.add(index);
             a.add(BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).toString());
@@ -883,6 +900,9 @@ public final class StructureGoldens {
         ticks = FeatureGoldens.fluidTicks(chunk);
         c.add("fluid_ticks", FeatureGoldens.array(ticks[0], ticks[1]));
         list.add(c);
+      }
+      if (mobs) {
+        MOB_AREAS.add(new MobArea(f.world(), f.structure(), decorated));
       }
       o.add("chunks", list);
       o.add("entities", entities);
@@ -1012,6 +1032,9 @@ public final class StructureGoldens {
         o.add("decorated", decoratedJson);
         int index = starts.size();
         starts.add(o);
+        if (!target.structure().equals("minecraft:end_city")) {
+          MOB_AREAS.add(new MobArea(w, target.structure(), List.copyOf(decorated)));
+        }
         for (ChunkPos pos : decorated) {
           JsonArray entities = new JsonArray();
           for (Entity e : pipeline.features(pos.x(), pos.z())) {
@@ -1099,6 +1122,104 @@ public final class StructureGoldens {
       throw new IllegalStateException("only " + out.size() + " starts of " + target.structure() + " found");
     }
     throw new IllegalStateException("no random spread set with " + target.structure());
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Part 6: the mobs of the structures
+
+  /** Chunks decorated in order on fresh chunks where structures place mobs. */
+  private record MobArea(SWorld world, String structure, List<ChunkPos> decorated) {}
+
+  /** The areas of parts 4 and 5. */
+  private static final List<MobArea> MOB_AREAS = new ArrayList<>();
+
+  /** The clock of the hard world: past the time after which the difficulty grows no more. */
+  private static final long LATE = 24000L * 200;
+
+  private static JsonObject mobs() throws Exception {
+    JsonArray areas = new JsonArray();
+    for (MobArea area : MOB_AREAS) {
+      for (Difficulty difficulty : new Difficulty[] {Difficulty.EASY, Difficulty.HARD}) {
+        FeatureGoldens.FakeLevel level = area.world().world.level;
+        long clock = difficulty == Difficulty.HARD ? LATE : 0L;
+        JsonObject o = worldJson(area.world());
+        o.addProperty("structure", area.structure());
+        o.addProperty("difficulty", difficulty.getSerializedName());
+        o.addProperty("clock", clock);
+        JsonArray decorated = new JsonArray();
+        area.decorated().forEach(p -> decorated.add(FeatureGoldens.array(p.x(), p.z())));
+        o.add("decorated", decorated);
+        JsonArray mobs = new JsonArray();
+        level.difficulty = difficulty;
+        level.clockTime = clock;
+        try {
+          Pipeline pipeline = new Pipeline(area.world());
+          for (int i = 0; i < area.decorated().size(); i++) {
+            ChunkPos pos = area.decorated().get(i);
+            for (Entity e : pipeline.features(pos.x(), pos.z())) {
+              if (e instanceof Mob && !e.isPassenger()) {
+                TagValueOutput output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, e.registryAccess());
+                e.save(output);
+                CompoundTag tag = output.buildResult();
+                stripOwnRandom(tag);
+                JsonArray a = new JsonArray();
+                a.add(i);
+                a.add(nbt(tag));
+                mobs.add(a);
+              }
+            }
+          }
+        } finally {
+          level.difficulty = Difficulty.EASY;
+          level.clockTime = 0L;
+        }
+        o.add("mobs", mobs);
+        areas.add(o);
+      }
+    }
+    JsonObject root = new JsonObject();
+    root.addProperty("format", "Vanilla 26.4 mobs of structures. areas: one per line, the areas of "
+        + "structure_decoration with mobs and the starts of structure_large (not the end cities: no start "
+        + "values for their shulkers), each on easy at time 0 and on hard at "
+        + "clock (the overworld's clock): dimension, seed, min_y, height, structure, difficulty, clock, decorated "
+        + "([chunk x, z] in the order applyBiomeDecoration ran for them, on fresh chunks as there), mobs: [index into "
+        + "decorated, NBT as ProtoChunk.addEntity saves it (keys sorted, with Passengers)] in addFreshEntity order. "
+        + "Left out is what comes from an entity's own random, which differs between runs: UUID, EggLayTime, the "
+        + "zombies' Health, CanBreakDoors, knockback_resistance, spawn_reinforcements and max_health and their "
+        + "follow range modifiers but random_spawn_bonus.");
+    root.add("areas", areas);
+    return root;
+  }
+
+  /** Removes the values an entity draws from its own, randomly seeded random. */
+  private static void stripOwnRandom(CompoundTag tag) {
+    tag.remove("UUID");
+    tag.remove("EggLayTime");
+    if (tag.getStringOr("id", "").matches("minecraft:(zombie|zombie_villager|husk|drowned|zombified_piglin)")) {
+      stripZombie(tag);
+    }
+    for (Tag passenger : tag.getListOrEmpty("Passengers")) {
+      if (passenger instanceof CompoundTag c) {
+        stripOwnRandom(c);
+      }
+    }
+  }
+
+  /** {@code Zombie.handleAttributes}: a leader also breaks doors and has more health. */
+  private static void stripZombie(CompoundTag tag) {
+    tag.remove("CanBreakDoors");
+    tag.remove("Health");
+    ListTag attributes = tag.getListOrEmpty("attributes");
+    for (int i = attributes.size() - 1; i >= 0; i--) {
+      CompoundTag attribute = attributes.getCompoundOrEmpty(i);
+      String id = attribute.getStringOr("id", "");
+      if (Set.of("minecraft:knockback_resistance", "minecraft:spawn_reinforcements", "minecraft:max_health").contains(id)) {
+        attributes.remove(i);
+        continue;
+      }
+      ListTag modifiers = attribute.getListOrEmpty("modifiers");
+      modifiers.removeIf(m -> m instanceof CompoundTag c && !c.getStringOr("id", "").equals("minecraft:random_spawn_bonus"));
+    }
   }
 
   /** Block entities [x, y, z, type id, saved NBT or null] sorted by y, z, x. */

@@ -27,6 +27,7 @@ use crate::rules::Rule;
 use crate::state::Entities;
 use crate::state::Level;
 use crate::state::context::Env;
+use crate::state::damage::tag;
 use crate::survival::{Effect, play_sound};
 mod bind_leads;
 mod shear_leads;
@@ -269,6 +270,11 @@ fn owner_hurt_info(t: &Tick<'_, '_>, by_owner: bool) -> Option<(EntityId, i32)> 
     let owner = owner_of(t.ents, t.mob_ref())?;
     let p = t.ents.player(owner)?;
     let entry = if by_owner {
+        // `getLastDamageSource(100)`: hurt lately, by nothing in `#no_wolf_retaliation`.
+        let (kind, at) = p.survival.last_damage?;
+        if t.game_time() - at > 100 || t.env.types.is(kind, tag::NO_WOLF_RETALIATION) {
+            return None;
+        }
         p.survival
             .last_hurt_by_mob
             .and_then(|(by, at)| Some((by?, at)))
@@ -552,7 +558,7 @@ fn shear_equipment(
     super::animal::hurt_held(ents, env, player, hand, 1);
     let height = ents.store.get(target).map_or(0.0, |e| e.dims().height);
     if let Some(m) = ents.mob_mut(target) {
-        m.equipment.set(slot, ItemStack::default());
+        crate::equip::mob_set_slot(m, slot, ItemStack::default()).emit_to(ents, env.out, target);
     }
     let event = crate::game_events::events().shear;
     super::animal::entity_game_event(ents, env, target, event, Some(player));

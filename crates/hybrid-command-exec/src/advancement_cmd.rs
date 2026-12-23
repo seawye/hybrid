@@ -70,7 +70,23 @@ pub fn perform_on(
         flush(env.level, id, true);
     }
     let mut count = 0i32;
+    let hooks = env.level.hooks().cloned();
     for &index in list {
+        if let (Some(hooks), Grant::Grant) = (hooks.as_deref(), action) {
+            let Some(changed) = grant_in(env.level, id, index, criterion, hooks) else {
+                break;
+            };
+            count = count.saturating_add(i32::from(changed));
+            if env
+                .level
+                .entities
+                .player(id)
+                .is_some_and(|p| p.advancements.has_completed())
+            {
+                env.frame.grant_rewards(env, id);
+            }
+            continue;
+        }
         let Some(player) = env.level.entities.player_mut(id) else {
             break;
         };
@@ -89,6 +105,44 @@ pub fn perform_on(
         flush(env.level, id, false);
     }
     count
+}
+
+/// The grant of `criterion` (all criteria for `None`) of the advancement `index` to the player
+/// `id` with plugins loaded: their award events see the world with the player in it. `None`
+/// when the player is gone.
+fn grant_in(
+    level: &mut Level,
+    id: EntityId,
+    index: u32,
+    criterion: Option<u16>,
+    hooks: &(dyn hybrid_game::hooks::GameHooks + Send),
+) -> Option<bool> {
+    let uuid = level.entities.store.get(id)?.uuid();
+    let row = level.entities.player_row(id)?;
+    let mut players = level.entities.lend_players();
+    let changed = players.get_mut(row).map(|player| {
+        let hybrid_game::player::PlayerData {
+            advancements,
+            inventory,
+            survival,
+            connection,
+            game_mode,
+            ..
+        } = player;
+        let attributes =
+            hybrid_game::player::lent_attributes(uuid, *game_mode, survival, inventory, connection);
+        let world = hybrid_game::hooks::HookWorld::of(level)
+            .with_player(uuid, inventory)
+            .with_attributes(Some(attributes));
+        let site = hybrid_game::hooks::AwardIn(hooks, world);
+        let events = Some(&site as &dyn hybrid_game::advancements::AwardWorld);
+        match criterion {
+            Some(c) => advancements.award_in(index, c, events),
+            None => advancements.perform_in(Grant::Grant, index, events),
+        }
+    });
+    level.entities.restore_players(players);
+    changed
 }
 
 /// `flushDirty` of the player `id`'s progress (`show`: with toasts).
@@ -252,7 +306,7 @@ pub fn advancement(
                     level,
                     global: &global,
                     world,
-                    others: Vec::new(),
+                    others: crate::OtherLevels::none(),
                 };
                 perform_on(&mut env, id, action, &targets, criterion_index, show);
             });

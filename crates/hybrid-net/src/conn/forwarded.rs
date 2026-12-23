@@ -9,6 +9,7 @@ use hybrid_protocol::types::{GameProfile, Identifier, RawBytes};
 
 use super::{Conn, Error, Result, ServerboundLogin, kick, rand_bytes, unexpected_login};
 use crate::auth::is_valid_player_name;
+use crate::limits::Via;
 use crate::velocity;
 
 /// What a proxy forwarded and signed.
@@ -21,6 +22,14 @@ pub(super) struct Forwarding {
 }
 
 impl Conn {
+    /// The connection proved to be a proxy: its players share its address, so that is exempt
+    /// from the per-address limits from now on. An address the tunnel's relay named is not.
+    pub(super) fn trust_proxy(&self) {
+        if self.details.via() == Via::Socket {
+            self.shared.limiter.trust(self.addr.ip());
+        }
+    }
+
     /// Velocity modern forwarding: asks the proxy for the player's identity, and offers the
     /// trusted link in the same round trip. `None` when forwarding is off, or for a direct
     /// connection where those are allowed; otherwise the profile and, if the proxy accepted
@@ -78,7 +87,7 @@ impl Conn {
             Ok(f) if f.profile.name == name && is_valid_player_name(&f.profile.name) => {
                 // A proxy: its players share its address, so it is exempt from the per-IP
                 // limits from now on.
-                self.shared.limiter.trust(self.addr.ip());
+                self.trust_proxy();
                 self.addr = SocketAddr::new(f.address, self.addr.port());
                 let link = link.and_then(|a| velocity::link_verify(&secret, &link_request, &a.0));
                 let standing = standing

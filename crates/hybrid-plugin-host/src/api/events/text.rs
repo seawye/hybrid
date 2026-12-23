@@ -17,6 +17,26 @@ pub(crate) fn positions(text: &str) -> Vec<BlockPos> {
         .collect()
 }
 
+/// Blocks and their states of `x,y,z,state;x,y,z,state` (state ids); others are skipped.
+pub(crate) fn blocks_with_states(text: &str) -> (Vec<BlockPos>, Vec<u32>) {
+    text.split(';')
+        .filter_map(|p| {
+            let mut c = p.split(',').map(|n| n.trim().parse::<i64>().ok());
+            match (c.next(), c.next(), c.next(), c.next(), c.next()) {
+                (Some(Some(x)), Some(Some(y)), Some(Some(z)), Some(Some(state)), None) => Some((
+                    BlockPos {
+                        x: i32::try_from(x).ok()?,
+                        y: i32::try_from(y).ok()?,
+                        z: i32::try_from(z).ok()?,
+                    },
+                    u32::try_from(state).ok()?,
+                )),
+                _ => None,
+            }
+        })
+        .unzip()
+}
+
 /// Block positions as `x,y,z;x,y,z`.
 pub(crate) fn positions_text(positions: impl Iterator<Item = BlockPos>) -> String {
     let mut out = String::new();

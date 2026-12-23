@@ -1,5 +1,6 @@
 use crate::state::block::Behaviours;
 use crate::state::block::weather::Climate;
+use crate::state::callback::{World, WorldTypes};
 use crate::state::level::block_entity::BlockEntities;
 use crate::state::level::generation::Generation;
 use crate::state::level::neighbors::NeighborUpdater;
@@ -152,6 +153,38 @@ pub enum EventKind {
     Block,
 }
 
+/// What entity work outside the world's tick (commands, plugin calls) runs with besides the
+/// entities: a mob context and the effects it produces. Owned by its [`Level`] and lent like
+/// the entities, so that their lists keep their capacity from one use to the next.
+pub struct EntitySession<C: WorldTypes = World> {
+    pub cx: C::MobContext,
+    pub out: Vec<crate::output::Effect>,
+}
+
+impl<C: WorldTypes> Default for EntitySession<C>
+where
+    C::MobContext: Default,
+{
+    fn default() -> Self {
+        EntitySession {
+            cx: C::MobContext::default(),
+            out: Vec::new(),
+        }
+    }
+}
+
+impl<C: WorldTypes> std::fmt::Debug for EntitySession<C>
+where
+    C::MobContext: std::fmt::Debug,
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EntitySession")
+            .field("cx", &self.cx)
+            .field("out", &self.out)
+            .finish()
+    }
+}
+
 /// The game state of one world.
 pub struct Level {
     /// Chunks, tickets, scheduled ticks.
@@ -161,8 +194,15 @@ pub struct Level {
     pub entities: Box<Entities>,
     /// The empty set that stands in for the entities while they are lent out.
     pub(crate) spare_entities: Option<Box<Entities>>,
+    /// The mob context and effect list of entity work outside the tick, kept between uses
+    /// ([`Level::lend_session`]); `None` while lent out. Reached through `&mut` only
+    /// (`get_mut`, never locked): the mutex just lets the level be shared while the context's
+    /// search caches are not.
+    pub(crate) session: std::sync::Mutex<Option<Box<EntitySession>>>,
     /// Rules and budgets.
     pub settings: LevelSettings,
+    /// The world's game rules, weather, clocks and difficulty: the server's or its own.
+    pub values: Arc<values::WorldValues>,
     pub(crate) behaviours: Arc<Behaviours>,
     /// The server's game data (loot tables, recipes, tags), replaced by `/reload`; `None`
     /// without data packs ([`Level::set_game_data`]).
@@ -183,7 +223,7 @@ pub struct Level {
     /// sends them to the entities' trackers with its next one.
     pub tracking_effects: Vec<crate::output::Effect>,
     /// This world's own spawn, when it does not use the server spawn.
-    pub own_spawn: Option<crate::event::Place>,
+    pub own_spawn: OwnSpawn,
     /// The world border (`getWorldBorder`).
     pub border: border::WorldBorder,
     /// Force-loaded chunks (`getForceLoadedChunks`).
@@ -240,6 +280,8 @@ pub struct Level {
     pub(crate) next_entity_seed: Option<i64>,
     /// `randValue` of `getBlockRandomPos`.
     pub(crate) rand_value: i32,
+    /// Seeds the tiles' random streams of parallel chunk ticks ([`Level::tile_key`]).
+    pub(crate) tile_key: i64,
     /// The server's fluid shapes for clips (`FlowingFluid.shapes`): shared by the levels that
     /// tick one after another, the level's own otherwise ([`fluid_shapes`]).
     pub(crate) fluid_shapes: Arc<fluid_shapes::FluidShapes>,
@@ -285,6 +327,8 @@ pub struct Level {
     pub(crate) maps: Option<Arc<crate::state::map::Maps>>,
     /// The references exploration maps added to structure starts.
     pub(crate) structure_refs: Arc<structure_refs::StructureReferences>,
+    /// The structure searches that run beside the tick.
+    pub(crate) searches: searches::LevelSearches,
     /// The server's structure templates (`getStructureTemplateManager`, shared by all worlds).
     pub(crate) templates: Option<Arc<hybrid_worldgen::template::manager::StructureTemplateManager>>,
     /// The data packs loaded at start (template pools of jigsaw blocks).
@@ -301,6 +345,12 @@ pub struct Level {
     /// The plugin hooks of this world; `None` without plugins, so hook sites cost one
     /// branch ([`Level::hooks_for`]).
     pub(crate) hooks: Option<Arc<dyn crate::state::hooks::GameHooks + Send>>,
+    /// Set while plugin writes wait for this world's next apply point
+    /// ([`Level::plugin_safe_point`]); `None` without plugins.
+    pub(crate) safe_point_due: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// Set while plugin writes wait for this world's next phase boundary
+    /// ([`Level::plugin_phase_due`]); `None` without plugins.
+    pub(crate) phase_due: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// How many writes plugins made to this level through a hook site's lent level
     /// ([`crate::hooks::LentLevel`]): the site compares it around the event to know whether
     /// the world changed under its running action. Only the plugin write path bumps it.
@@ -330,6 +380,81 @@ pub(crate) mod live;
 
 pub(crate) mod neighbors;
 pub(crate) mod redstone_memo;
+pub(crate) mod searches;
 pub(crate) mod settings;
 pub(crate) mod structure_refs;
 pub(crate) mod timings;
+pub(crate) mod values;
+
+/// A world's own spawn ([`Level::own_spawn`]), shared with the world's plugin hooks: their
+/// views without the level read it too.
+#[derive(Clone, Debug, Default)]
+pub struct OwnSpawn(Arc<std::sync::Mutex<Option<crate::event::Place>>>);
+
+impl OwnSpawn {
+    /// The spawn, `None` when the world uses the server spawn.
+    pub fn get(&self) -> Option<crate::event::Place> {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Sets the spawn (`None`: the server spawn).
+    pub fn set(&self, spawn: Option<crate::event::Place>) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = spawn;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::EntitySession;
+    use crate::state::context::{KEPT_CAPACITY, MobContext};
+    use hybrid_base::SlotKey;
+
+    /// A session comes back as a fresh one (its context equal to a new context, no effects),
+    /// keeping the capacity of small lists only.
+    #[test]
+    fn a_returned_session_is_fresh_and_keeps_small_lists() {
+        let mut session: EntitySession = EntitySession::default();
+        for _ in 0..3 {
+            crate::output::game_event(&mut session.out, 1, hybrid_base::Vec3::ZERO, None);
+        }
+        let id = hybrid_world::entity::EntityId::from_raw(
+            hybrid_base::RawKey::from_bits(1 << 32 | 1).expect("live key"),
+        );
+        let cx = &mut session.cx;
+        cx.discarded.push(id);
+        cx.discard_causes.insert(id, 3);
+        cx.ids.push(id);
+        cx.sensor_range = Some(5.0);
+        cx.has_players = true;
+        cx.ai_throttled = true;
+        cx.path_budget = 7;
+        cx.finder.visited = 4;
+        cx.finder
+            .types
+            .insert(1, crate::state::mob::path::PathType::Walkable);
+        cx.paths.enabled = true;
+        cx.paths.ticket = 2;
+        session.reset();
+        assert!(session.out.is_empty() && session.out.capacity() >= 3);
+        assert_eq!(
+            format!("{:?}", session.cx),
+            format!("{:?}", MobContext::default())
+        );
+        assert!(session.cx.ids.capacity() >= 1);
+        for _ in 0..=KEPT_CAPACITY {
+            crate::output::game_event(&mut session.out, 1, hybrid_base::Vec3::ZERO, None);
+        }
+        session.reset();
+        assert_eq!(
+            session.out.capacity(),
+            0,
+            "a large list goes back to the allocator"
+        );
+    }
+}

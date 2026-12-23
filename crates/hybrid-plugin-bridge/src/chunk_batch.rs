@@ -142,7 +142,7 @@ fn chunk(level: &mut Level, x: i32, z: i32, load: bool) -> Result<ChunkPos> {
     }
     let pos = ChunkPos::new(x, z);
     if load && level.chunks.chunk(pos).is_none() {
-        level.load_chunk(pos);
+        level.load_chunk_for_plugin(pos);
     }
     if level.chunks.chunk(pos).is_none() {
         return Err(status::NOT_FOUND);
@@ -218,12 +218,18 @@ fn read_sections(level: &Level, pos: ChunkPos, read: &mut ChunkRead<'_>) -> Resu
         });
         section.palette_len = len;
         if let Some(biomes) = section.biomes.as_deref_mut() {
-            // The 4³ cells of the API: the biome of each cell's first block (biomes are kept
-            // per block since 26.4).
             let cells = &chunk.biome_sections()[index];
+            let blocks = biomes.len() == 4096;
             for (i, biome) in biomes.iter_mut().enumerate() {
-                let (x, y, z) = ((i & 3) as u32, (i >> 4) as u32, ((i >> 2) & 3) as u32);
-                *biome = u32::from(cells.biome(x << 2, y << 2, z << 2));
+                // A 4³ cell of the API gives the biome of its first block (biomes are kept per
+                // block since 26.4).
+                let (x, y, z) = if blocks {
+                    ((i & 15) as u32, (i >> 8) as u32, ((i >> 4) & 15) as u32)
+                } else {
+                    let i = i as u32;
+                    ((i & 3) << 2, (i >> 4) << 2, ((i >> 2) & 3) << 2)
+                };
+                *biome = u32::from(cells.biome(x, y, z));
             }
         }
     }
@@ -244,12 +250,17 @@ fn read_sections(level: &Level, pos: ChunkPos, read: &mut ChunkRead<'_>) -> Resu
 
 pub(super) fn write_chunk(w: &mut PluginWorld<'_>, write: &ChunkWrite<'_>) -> Result<u32> {
     let level = w.0.level_mut();
+    let biome_count = level.climate().map_or(0, |c| c.biomes.all().len());
+    write_sections(level, write, biome_count)
+}
+
+/// [`write_chunk`] on the level, whose biomes have the ids below `biome_count`.
+fn write_sections(level: &mut Level, write: &ChunkWrite<'_>, biome_count: usize) -> Result<u32> {
     let pos = chunk(level, write.x, write.z, write.load)?;
     let (min, count) = {
         let chunk = &level.chunks.chunk(pos).ok_or(status::NOT_FOUND)?.chunk;
         (chunk.min_section(), chunk.section_count())
     };
-    let biome_count = level.climate().map_or(0, |c| c.biomes.all().len());
     let mut indices = Vec::with_capacity(write.sections.len());
     for section in &write.sections {
         let index = usize::try_from(section.y - min)
@@ -266,6 +277,15 @@ pub(super) fn write_chunk(w: &mut PluginWorld<'_>, write: &ChunkWrite<'_>) -> Re
             return Err(status::INVALID_ARGUMENT);
         }
         indices.push(index);
+    }
+    if write.replace_block_entities
+        && !write.block_entities.iter().all(|nbt| {
+            position(nbt).is_some_and(|p| {
+                p.chunk() == pos && (min..min + jcast::len(count)).contains(&(p.y >> 4))
+            })
+        })
+    {
+        return Err(status::INVALID_ARGUMENT);
     }
     let mut changed = 0usize;
     for section in &write.sections {
@@ -306,8 +326,17 @@ pub(super) fn write_chunk(w: &mut PluginWorld<'_>, write: &ChunkWrite<'_>) -> Re
                     let Some(biomes) = section.biomes else {
                         continue;
                     };
-                    // A cell of the API sets its 4³ blocks.
                     let blocks = proto.chunk.biomes_mut(index);
+                    if biomes.len() == 4096 {
+                        for (i, &b) in biomes.iter().enumerate() {
+                            if b != u32::MAX {
+                                let at = ((i & 15) as u32, (i >> 8) as u32, ((i >> 4) & 15) as u32);
+                                any |= blocks.set_at(at.0, at.1, at.2, b as u16) != b as u16;
+                            }
+                        }
+                        continue;
+                    }
+                    // A cell of the API sets its 4³ blocks.
                     for (i, &b) in biomes.iter().enumerate() {
                         if b == u32::MAX {
                             continue;
@@ -327,22 +356,29 @@ pub(super) fn write_chunk(w: &mut PluginWorld<'_>, write: &ChunkWrite<'_>) -> Re
         }
     }
     for nbt in &write.block_entities {
-        let int = |key: &str| match nbt.get(key) {
-            Some(Tag::Int(v)) => Some(*v),
-            _ => None,
-        };
-        let (Some(x), Some(y), Some(z)) = (int("x"), int("y"), int("z")) else {
+        let Some(at) = position(nbt).filter(|p| p.chunk() == pos) else {
             continue;
         };
-        if x >> 4 != pos.x || z >> 4 != pos.z {
+        if write.replace_block_entities {
+            // Refused only where the new block has no block entity: its data goes nowhere.
+            level.load_block_entity_nbt_paper(at, nbt);
             continue;
         }
-        match super::block_spawn::merge_block_entity_nbt(w, [x, y, z], nbt) {
+        match super::block_spawn::merge_into(level, at, nbt) {
             Ok(()) | Err(status::NOT_FOUND) => {}
             Err(s) => return Err(s),
         }
     }
     Ok(u32::try_from(changed).unwrap_or(u32::MAX))
+}
+
+/// The absolute position in block entity data.
+fn position(nbt: &hybrid_nbt::Compound) -> Option<BlockPos> {
+    let int = |key: &str| match nbt.get(key) {
+        Some(Tag::Int(v)) => Some(*v),
+        _ => None,
+    };
+    Some(BlockPos::new(int("x")?, int("y")?, int("z")?))
 }
 
 #[cfg(test)]

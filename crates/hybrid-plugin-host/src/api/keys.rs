@@ -55,6 +55,17 @@ pub fn intern(name: &str) -> Result<Key> {
     Ok(key)
 }
 
+/// Whether a name has a key already.
+pub(crate) fn known(name: &str) -> bool {
+    if CACHE.try_with(|c| c.borrow().contains_key(name)) == Ok(true) {
+        return true;
+    }
+    let keys = KEYS.read().unwrap_or_else(PoisonError::into_inner);
+    keys.as_ref()
+        .zip(qualified(name).ok())
+        .is_some_and(|(keys, full)| keys.by_name.contains_key(full.as_ref()))
+}
+
 /// [`intern`] through the table shared by all threads.
 fn intern_shared(name: &str) -> Result<Key> {
     let full = qualified(name)?;

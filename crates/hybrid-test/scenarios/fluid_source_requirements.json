@@ -1,0 +1,249 @@
+{
+  "description": "Fluid checks that need a source (GitHub #61): a husk with Frost Walker II boots landing beside a trench with one water source and seven flowing blocks freezes only the source, and lily pads and frogspawn break when the water source below them becomes flowing water, while those over sources stay.",
+  "tier": "fast",
+  "rules": {
+    "spawn_monsters": "false"
+  },
+  "region": [
+    [
+      0,
+      -62,
+      0
+    ],
+    [
+      20,
+      -59,
+      16
+    ]
+  ],
+  "ticks": 80,
+  "entities": [
+    {
+      "name": "walker",
+      "type": "minecraft:husk",
+      "pos": [
+        5.5,
+        -57.0,
+        5.5
+      ],
+      "rot": [
+        0,
+        0
+      ],
+      "seed": 1
+    }
+  ],
+  "setup": [
+    {
+      "op": "set",
+      "pos": [
+        2,
+        -61,
+        4
+      ],
+      "block": "minecraft:water"
+    },
+    {
+      "op": "set",
+      "pos": [
+        3,
+        -61,
+        4
+      ],
+      "block": "minecraft:water[level=1]"
+    },
+    {
+      "op": "set",
+      "pos": [
+        4,
+        -61,
+        4
+      ],
+      "block": "minecraft:water[level=2]"
+    },
+    {
+      "op": "set",
+      "pos": [
+        5,
+        -61,
+        4
+      ],
+      "block": "minecraft:water[level=3]"
+    },
+    {
+      "op": "set",
+      "pos": [
+        6,
+        -61,
+        4
+      ],
+      "block": "minecraft:water[level=4]"
+    },
+    {
+      "op": "set",
+      "pos": [
+        7,
+        -61,
+        4
+      ],
+      "block": "minecraft:water[level=5]"
+    },
+    {
+      "op": "set",
+      "pos": [
+        8,
+        -61,
+        4
+      ],
+      "block": "minecraft:water[level=6]"
+    },
+    {
+      "op": "set",
+      "pos": [
+        9,
+        -61,
+        4
+      ],
+      "block": "minecraft:water[level=7]"
+    },
+    {
+      "op": "fill",
+      "from": [
+        14,
+        -61,
+        2
+      ],
+      "to": [
+        16,
+        -61,
+        2
+      ],
+      "block": "minecraft:water"
+    },
+    {
+      "op": "fill",
+      "from": [
+        15,
+        -60,
+        2
+      ],
+      "to": [
+        16,
+        -60,
+        2
+      ],
+      "block": "minecraft:lily_pad"
+    },
+    {
+      "op": "fill",
+      "from": [
+        14,
+        -61,
+        6
+      ],
+      "to": [
+        16,
+        -61,
+        6
+      ],
+      "block": "minecraft:water"
+    },
+    {
+      "op": "fill",
+      "from": [
+        15,
+        -60,
+        6
+      ],
+      "to": [
+        16,
+        -60,
+        6
+      ],
+      "block": "minecraft:frogspawn"
+    },
+    {
+      "op": "set",
+      "pos": [
+        14,
+        -61,
+        10
+      ],
+      "block": "minecraft:water"
+    },
+    {
+      "op": "set",
+      "pos": [
+        14,
+        -60,
+        10
+      ],
+      "block": "minecraft:lily_pad"
+    },
+    {
+      "op": "set",
+      "pos": [
+        17,
+        -61,
+        10
+      ],
+      "block": "minecraft:water"
+    },
+    {
+      "op": "set",
+      "pos": [
+        17,
+        -60,
+        10
+      ],
+      "block": "minecraft:frogspawn"
+    }
+  ],
+  "actions": [
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "item replace entity @e[type=minecraft:husk,limit=1] armor.feet with minecraft:diamond_boots[minecraft:enchantments={\"minecraft:frost_walker\":2}]"
+    },
+    {
+      "tick": 20,
+      "op": "place",
+      "pos": [
+        16,
+        -61,
+        2
+      ],
+      "block": "minecraft:water[level=1]"
+    },
+    {
+      "tick": 22,
+      "op": "place",
+      "pos": [
+        15,
+        -61,
+        2
+      ],
+      "block": "minecraft:water[level=2]"
+    },
+    {
+      "tick": 20,
+      "op": "place",
+      "pos": [
+        16,
+        -61,
+        6
+      ],
+      "block": "minecraft:water[level=1]"
+    },
+    {
+      "tick": 22,
+      "op": "place",
+      "pos": [
+        15,
+        -61,
+        6
+      ],
+      "block": "minecraft:water[level=2]"
+    }
+  ]
+}

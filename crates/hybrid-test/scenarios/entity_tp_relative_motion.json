@@ -1,0 +1,84 @@
+{
+  "description": "/tp with relative coordinates of entities that are no players: the horizontal motion stays only along the relative axes, the vertical one never.",
+  "tier": "fast",
+  "rules": {
+    "spawn_monsters": "false"
+  },
+  "region": [
+    [
+      0,
+      -62,
+      0
+    ],
+    [
+      27,
+      -55,
+      9
+    ]
+  ],
+  "ticks": 14,
+  "entities": [],
+  "setup": [],
+  "actions": [
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "summon minecraft:pig 2.5 -60 2.5 {Tags:[\"x\"],Motion:[0.3d,0.6d,0.4d],Rotation:[0f,0f]}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "summon minecraft:pig 6.5 -60 2.5 {Tags:[\"y\"],Motion:[0.3d,0.6d,0.4d],Rotation:[0f,0f]}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "summon minecraft:pig 10.5 -60 2.5 {Tags:[\"z\"],Motion:[0.3d,0.6d,0.4d],Rotation:[0f,0f]}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "summon minecraft:pig 14.5 -60 2.5 {Tags:[\"all\"],Motion:[0.3d,0.6d,0.4d],Rotation:[0f,0f]}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "summon minecraft:pig 18.5 -60 2.5 {Tags:[\"none\"],Motion:[0.3d,0.6d,0.4d],Rotation:[0f,0f]}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "summon minecraft:pig 22.5 -60 2.5 {Tags:[\"fly\"],Motion:[0.3d,0.6d,0.4d],Rotation:[0f,0f]}"
+    },
+    {
+      "tick": 3,
+      "op": "command",
+      "command": "execute as @e[type=minecraft:pig,tag=x,limit=1] at @s run tp @s ~ -58 4.5"
+    },
+    {
+      "tick": 3,
+      "op": "command",
+      "command": "execute as @e[type=minecraft:pig,tag=y,limit=1] at @s run tp @s 6.5 ~ 4.5"
+    },
+    {
+      "tick": 3,
+      "op": "command",
+      "command": "execute as @e[type=minecraft:pig,tag=z,limit=1] at @s run tp @s 10.5 -58 ~"
+    },
+    {
+      "tick": 3,
+      "op": "command",
+      "command": "execute as @e[type=minecraft:pig,tag=all,limit=1] at @s run tp @s ~ ~ ~"
+    },
+    {
+      "tick": 3,
+      "op": "command",
+      "command": "execute as @e[type=minecraft:pig,tag=none,limit=1] at @s run tp @s 18.5 -58 4.5"
+    },
+    {
+      "tick": 3,
+      "op": "command",
+      "command": "execute as @e[type=minecraft:pig,tag=fly,limit=1] at @s run tp @s ~0.5 ~1 ~0.5"
+    }
+  ]
+}

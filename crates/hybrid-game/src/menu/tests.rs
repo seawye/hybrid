@@ -1239,14 +1239,12 @@ fn click_handler_writes_before_the_click() {
     let mut drops = Vec::new();
     // Menu slot 36 is the first hotbar slot.
     inv.set(0, stack("stone", 5));
-    assert!(inv.click_events(
+    assert!(crate::inventory::click_events(
+        &mut inv,
         game_data,
         &SetCurrentItem,
-        crate::hooks::HookWorld::NONE,
         1,
-        36,
-        0,
-        ContainerInput::Pickup
+        (36, 0, ContainerInput::Pickup)
     ));
     inv.click(data, 36, 0, ContainerInput::Pickup, SURVIVAL, &mut drops);
     assert_eq!(
@@ -1256,8 +1254,8 @@ fn click_handler_writes_before_the_click() {
     assert!(inv.get(0).is_empty());
 }
 
-/// A plugin that reads a block of the player's world in its click handler: through the hook
-/// world, or through the lent menu (an open container's view holds the level).
+/// A plugin that reads a block of the player's world in its click handler, through the lent
+/// menu.
 struct ReadsBlock(
     BlockPos,
     std::sync::Mutex<Option<hybrid_data::block::BlockState>>,
@@ -1270,12 +1268,12 @@ impl crate::hooks::GameHooks for ReadsBlock {
 
     fn event_lent(
         &self,
-        world: crate::hooks::HookWorld<'_>,
+        _: crate::hooks::HookWorld<'_>,
         _: &mut crate::hooks::Event,
         _: u128,
         lent: &mut dyn crate::hooks::LentMenu,
     ) {
-        let level = world.level.or(lent.level());
+        let level = lent.level();
         *self
             .1
             .lock()
@@ -1283,8 +1281,8 @@ impl crate::hooks::GameHooks for ReadsBlock {
     }
 }
 
-/// Click handlers read the player's world (#689): of the own inventory through the hook world
-/// the caller lends, of an open container through its view.
+/// Click handlers read the player's world (#689), of the own inventory as of an open container
+/// through the lent menu.
 #[test]
 fn click_handlers_read_the_world() {
     let installed = crate::menu::tests::install_data();
@@ -1295,8 +1293,14 @@ fn click_handlers_read_the_world() {
     let mut level = level_with(pos, furnace);
     let hooks = ReadsBlock(pos, std::sync::Mutex::default());
     let mut inv = PlayerInventory::default();
-    let world = crate::hooks::HookWorld::of(&level);
-    assert!(inv.click_events(data, &hooks, world, 1, 36, 0, ContainerInput::Pickup));
+    let click = (36, 0, ContainerInput::Pickup);
+    let mut own = crate::player::acting::OwnMenu {
+        inventory: &mut inv,
+        level: &mut level,
+    };
+    assert!(crate::inventory::click_events(
+        &mut own, data, &hooks, 1, click
+    ));
     assert_eq!(hooks.1.lock().unwrap().take(), Some(furnace));
     open(
         &mut inv,
@@ -1362,6 +1366,10 @@ fn predicted_stacks_with_components_compare_by_hash() {
             removed: Vec::new(),
         }),
     };
+    let cached = |inv: &PlayerInventory| {
+        let hashes = inv.menu.hashes.lock().expect("not poisoned");
+        hashes.by_value.len()
+    };
     let mut inv = PlayerInventory::default();
     inv.items[9] = sword.clone();
     super::send_all(&mut inv, &NullSink);
@@ -1376,6 +1384,8 @@ fn predicted_stacks_with_components_compare_by_hash() {
     super::broadcast_changes(&mut inv, &sink);
     assert_eq!(sink.0.into_inner(), 0, "matching hashes resend nothing");
 
+    assert_eq!(cached(&inv), 2, "each value is hashed once");
+
     super::receive_predictions(
         super::MenuSlots::state(&mut inv),
         &[(9, predicted(1))],
@@ -1384,4 +1394,5 @@ fn predicted_stacks_with_components_compare_by_hash() {
     let sink = CountSink::default();
     super::broadcast_changes(&mut inv, &sink);
     assert_eq!(sink.0.into_inner(), 1, "a wrong hash resends the slot");
+    assert_eq!(cached(&inv), 2, "each value is hashed once");
 }

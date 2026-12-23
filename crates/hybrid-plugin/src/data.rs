@@ -74,7 +74,8 @@ pub fn data_dir() -> Result<PathBuf> {
     raw::lifecycle::data_dir().map(PathBuf::from)
 }
 
-/// A server rule (`server.properties` style setting) by name.
+/// The value of a `hybrid.toml` rule as TOML text, e.g. `chat.max-pending-messages`
+/// (settings of `server.properties` are none).
 pub fn server_rule(name: &str) -> Result<String> {
     raw::data::server_rule(name)
 }

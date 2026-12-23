@@ -21,7 +21,7 @@ use hybrid_config::GameMode;
 use hybrid_data::entity::{EntityTypeId, ids};
 use hybrid_data::registry::qualify;
 use hybrid_nbt::{Compound, List, Tag};
-use hybrid_world::entity::{EntityFlags, EntityId};
+use hybrid_world::entity::{EntityFlags, EntityId, Rotation};
 
 use crate::state::Entities;
 use hybrid_item::effect::MobEffect;
@@ -84,9 +84,33 @@ pub fn vec3(tag: Option<&Tag>) -> Option<Vec3> {
     numbers::<3>(tag).map(|[x, y, z]| Vec3::new(x, y, z))
 }
 
+/// `Pos` of an entity, kept within the limits of `Entity.load`.
+pub fn position(tag: &Compound) -> Option<Vec3> {
+    vec3(tag.get("Pos")).map(clamp_position)
+}
+
+/// The limits `Entity.load` keeps a position within.
+pub(crate) fn clamp_position(pos: Vec3) -> Vec3 {
+    Vec3::new(
+        pos.x.clamp(-3.000_051_2e7, 3.000_051_2e7),
+        pos.y.clamp(-2.0e7, 2.0e7),
+        pos.z.clamp(-3.000_051_2e7, 3.000_051_2e7),
+    )
+}
+
 /// `Rotation` as yaw and pitch (`Vec2.CODEC`).
 pub fn rotation(tag: Option<&Tag>) -> Option<(f32, f32)> {
     numbers::<2>(tag).map(|[y, x]| (y as f32, x as f32))
+}
+
+/// `Entity.load`: the head takes the stored yaw, then `setRot` keeps yaw and pitch `% 360`.
+pub fn loaded_rotation(tag: &Compound) -> Rotation {
+    let (y_rot, x_rot) = rotation(tag.get("Rotation")).unwrap_or_default();
+    Rotation {
+        y_rot: y_rot % 360.0,
+        x_rot: x_rot % 360.0,
+        y_head_rot: y_rot,
+    }
 }
 
 /// `Entity.load`'s motion: a component beyond 10 becomes 0.
@@ -296,6 +320,8 @@ pub fn save_full(
     id: EntityId,
 ) -> Option<Compound> {
     let mut nbt = save_own(data, entities, id)?;
+    // Paper's `Entity.saveWithoutId`.
+    entities.save_spawn_info(id, &mut nbt);
     // `Leashable.writeLeashData`: the holder, a knot by its block.
     if let Some(h) = entities.leash_holder(id)
         && let Some(holder) = entities.store.get(h)
@@ -318,9 +344,7 @@ pub fn save_full(
             let kind = entities.store.get(p)?.kind();
             let mut c = Compound::new();
             c.insert("id", Tag::String(kind.name().to_owned()));
-            for (k, v) in save_full(data, entities, p)?.iter() {
-                c.insert(k, v.clone());
-            }
+            c.insert_all(&save_full(data, entities, p)?);
             Some(Tag::Compound(c))
         })
         .collect();
@@ -476,6 +500,9 @@ fn save_own(
             )),
         );
         out.insert("recipeBook", p.recipe_book.save());
+        if !entities.dimension.is_empty() {
+            out.insert("Dimension", &*entities.dimension);
+        }
         // `LivingEntity.addAdditionalSaveData`: an empty brain and the impulse grace time.
         let mut brain = Compound::new();
         brain.insert("memories", Compound::new());
@@ -592,4 +619,18 @@ pub fn tag_component(tag: &Tag) -> Option<Box<[u8]>> {
     let mut out = Vec::new();
     hybrid_nbt::write::write_network(tag, &mut out).ok()?;
     Some(out.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_position_stays_within_the_limits_of_a_loaded_entity() {
+        let tag = Compound::new().with("Pos", vec3_list(Vec3::new(1.0e300, -1.0e9, -4.0e7)));
+        let limit = 3.000_051_2e7;
+        assert_eq!(position(&tag), Some(Vec3::new(limit, -2.0e7, -limit)));
+        let tag = Compound::new().with("Pos", vec3_list(Vec3::new(1.5, 64.0, -2.5)));
+        assert_eq!(position(&tag), Some(Vec3::new(1.5, 64.0, -2.5)));
+    }
 }

@@ -51,7 +51,7 @@ pub(super) fn containing(pos: Vec3) -> BlockPos {
 
 /// Whether a plugin's destination is a place an entity can be (finite, inside the world's
 /// coordinate limits).
-pub(super) fn valid_destination(pos: Vec3) -> bool {
+pub(crate) fn valid_destination(pos: Vec3) -> bool {
     [pos.x, pos.y, pos.z].iter().all(|v| v.is_finite())
         && pos.x.abs() < 30_000_000.0
         && pos.z.abs() < 30_000_000.0

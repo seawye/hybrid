@@ -1,0 +1,35 @@
+{
+  "description": "OwnerHurtByTargetGoal: a tame wolf leaves the attacker alone after `#no_anger` damage of its owner (a goat's ram) and after `#no_wolf_retaliation` damage (a hot sulfur cube), and attacks it after a plain mob hit.",
+  "tier": "fast",
+  "time": 18000,
+  "rules": {
+    "spawn_monsters": "false",
+    "mob_griefing": "false",
+    "natural_health_regeneration": "false"
+  },
+  "region": [
+    [
+      0,
+      -61,
+      0
+    ],
+    [
+      15,
+      -55,
+      15
+    ]
+  ],
+  "ticks": 150,
+  "entities": [
+    {"name": "steve", "type": "minecraft:player", "pos": [3.5, -60.0, 8.5]},
+    {"name": "wolf", "type": "minecraft:wolf", "pos": [4.5, -60.0, 6.5], "seed": 3, "finalize": false},
+    {"name": "zombie", "type": "minecraft:zombie", "pos": [12.5, -60.0, 8.5], "seed": 5, "finalize": false}
+  ],
+  "actions": [
+    {"tick": 1, "op": "command", "command": "data merge entity @e[type=minecraft:wolf,limit=1] {Owner:[I;1447120457,1,0,0]}"},
+    {"tick": 1, "op": "command", "command": "data merge entity @e[type=minecraft:zombie,limit=1] {NoAI:1b}"},
+    {"tick": 90, "op": "command", "command": "damage steve 1 minecraft:sulfur_cube_hot by @e[type=minecraft:zombie,limit=1]"},
+    {"tick": 65, "op": "command", "command": "damage steve 1 minecraft:mob_attack_no_aggro by @e[type=minecraft:zombie,limit=1]"},
+    {"tick": 115, "op": "command", "command": "damage steve 1 minecraft:mob_attack by @e[type=minecraft:zombie,limit=1]"}
+  ]
+}

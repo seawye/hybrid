@@ -82,12 +82,11 @@ impl Server {
         reason = "test-harness API with documented panics; the server itself never calls it"
     )]
     pub fn move_player(&mut self, world: WorldId, id: hybrid_world::entity::EntityId) {
-        let global = &self.global;
         match &mut self.worlds {
             Worlds::Sequential(worlds) => worlds[world.index()]
                 .as_mut()
                 .expect("world not loaded")
-                .move_player(global, id),
+                .move_player(id),
             Worlds::Parallel(_) => panic!("the harness needs sequential dimensions"),
         }
     }
@@ -137,6 +136,7 @@ impl Server {
             let Some((Some(world), after)) = rest.split_first_mut() else {
                 continue;
             };
+            let others = crate::world::idle::IdleWorlds::new(before, after);
             let mut ctx = TickContext::new(
                 world.id(),
                 tick,
@@ -148,8 +148,10 @@ impl Server {
                 &self.frame,
                 outbox,
             )
-            .with_others(before, after);
-            world.handle_packets_between_ticks(&mut ctx);
+            .with_others(&others);
+            crate::world::idle::with_registered(&others, || {
+                world.handle_packets_between_ticks(&mut ctx);
+            });
         }
         for (target, op) in outboxes.into_iter().flatten() {
             self.run_in_world(target, op);
@@ -232,14 +234,17 @@ impl Server {
     /// Sets the weather at once, without the fade (`setWeatherParameters(0, rain ? 1000000 : 0,
     /// rain, thunder)`, then the rain and thunder levels of every world with weather in full).
     pub fn set_weather(&mut self, rain: bool, thunder: bool) {
-        self.global
-            .world
-            .level
-            .weather()
-            .set(0, if rain { 1_000_000 } else { 0 }, rain, thunder);
+        self.global.world.level.values().weather().set(
+            0,
+            if rain { 1_000_000 } else { 0 },
+            rain,
+            thunder,
+        );
         if let Worlds::Sequential(worlds) = &mut self.worlds {
             for world in worlds.iter_mut().flatten() {
-                world.survival.set_full_weather(&self.global.world.level);
+                world
+                    .survival
+                    .set_full_weather(self.global.world.level.values());
             }
         }
     }
@@ -367,7 +372,7 @@ impl Server {
     }
 
     /// [`Server::join_unread`] with the player's `saved` data.
-    fn join_saved(
+    pub(super) fn join_saved(
         &mut self,
         name: &str,
         uuid: u128,

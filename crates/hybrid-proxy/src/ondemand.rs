@@ -88,6 +88,9 @@ pub(crate) trait Ops: Send + Sync {
 /// One server on demand.
 struct Server {
     state: watch::Sender<State>,
+    /// It must not start (its world is being deleted). Changed and read under the state's
+    /// lock only, so no start slips through.
+    barred: AtomicBool,
     inner: Mutex<Inner>,
 }
 
@@ -138,7 +141,8 @@ impl Server {
     /// Moves from one of `from` to `to`; whether it did.
     fn change(&self, from: &[State], to: State) -> bool {
         self.state.send_if_modified(|s| {
-            let allowed = from.contains(s);
+            let allowed =
+                from.contains(s) && !(to == State::Starting && self.barred.load(Ordering::Relaxed));
             if allowed {
                 *s = to;
             }
@@ -180,6 +184,7 @@ impl OnDemand {
         }
         let server = Arc::new(Server {
             state: watch::Sender::new(State::Unknown),
+            barred: AtomicBool::new(false),
             inner: Mutex::new(Inner {
                 last_active: Instant::now(),
                 error: String::new(),
@@ -201,6 +206,16 @@ impl OnDemand {
         servers
             .get(name)
             .map_or(State::Unknown, |s| *s.state.borrow())
+    }
+
+    /// Whether server `name` may start: `false` holds until it is allowed again; a start that
+    /// is under way goes on.
+    pub(crate) fn allow_start(&self, name: &str, allowed: bool) {
+        let server = self.server(name);
+        server.state.send_if_modified(|_| {
+            server.barred.store(!allowed, Ordering::Relaxed);
+            false
+        });
     }
 
     /// Whether server `name` is stopped and its process (if this proxy knows it) has ended,
@@ -265,6 +280,8 @@ impl OnDemand {
                             Arc::from(address),
                             Arc::clone(settings),
                         ));
+                    } else if server.barred.load(Ordering::Relaxed) {
+                        return Err("it is being deleted".to_owned());
                     }
                 }
                 State::Starting => saw_start = true,

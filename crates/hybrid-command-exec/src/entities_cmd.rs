@@ -67,7 +67,7 @@ fn on_entity(
 ) -> bool {
     let global = env.global;
     let dimension = global.world.dimensions.name_or_overworld(target.world);
-    if let Some((level, id)) = env.target_level(target) {
+    if let Some((mut level, id)) = env.target_level(target) {
         f(&mut level.entities, id, global, dimension);
         return true;
     }
@@ -268,7 +268,7 @@ fn effect_give(
             // The source's entity id only holds in its own world.
             let by = by.filter(|_| target.world == home);
             for instance in &instances {
-                let changed = if let Some((level, id)) = env.target_level(target) {
+                let changed = if let Some((mut level, id)) = env.target_level(target) {
                     add_queued_from(
                         level_data.as_deref(),
                         &mut level.entities,
@@ -335,7 +335,7 @@ fn remove_effects(
 /// `removeEffects`/`removeAllEffects` on one target (`only`: one effect, else all); whether it
 /// had it.
 fn clear_on(env: &mut Env<'_>, target: &Target, only: Option<MobEffect>) -> bool {
-    if let Some((level, id)) = env.target_level(target) {
+    if let Some((mut level, id)) = env.target_level(target) {
         remove_effects(&mut level.entities, id, only)
     } else {
         on_entity(env, target, move |entities, id, _, _| {
@@ -647,8 +647,8 @@ pub fn kill_any(
         .mob(id)
         .is_some_and(|m| m.kind == hybrid_game::mob::Kind::EnderDragon)
     {
-        frame.with_entities(level, dimension, |_, ents, _, cx| {
-            hybrid_game::mob::dragon_kill(ents, cx, id)
+        frame.with_entities(level, dimension, |level, ents, env, cx| {
+            hybrid_game::mob::dragon_kill(level, ents, env, cx, id)
         });
     } else if level.entities.mob(id).is_some() {
         let source = DamageSource::of(global.world.level.damage_types.generic_kill);
@@ -656,12 +656,13 @@ pub fn kill_any(
     } else if !frame.with_entities(level, dimension, |_, ents, e, cx| {
         hybrid_game::mob::kill_crystal(ents, e, cx, id)
     }) {
-        level.entities.despawn(id);
+        level.remove_killed(id);
     }
 }
 
 /// Runs `f` on the level of `world`: at once when `world` is at hand in `env`, otherwise on
-/// its thread without waiting.
+/// its thread without waiting. The plugin calls of the events `f` fires on another world reach
+/// this one ([`Env::at`]).
 pub fn on_level(
     env: &mut Env<'_>,
     world: crate::WorldId,
@@ -670,9 +671,9 @@ pub fn on_level(
     + 'static,
 ) {
     let (global, frame) = (env.global, env.frame);
-    if let Some(level) = env.level_of(world) {
+    if env.level_ref(world).is_some() {
         let dimension = global.world.dimensions.name_or_overworld(world);
-        f(level, global, frame, dimension);
+        env.at(world, |env| f(env.level, global, frame, dimension));
         return;
     }
     frame.run_in_world(world, move |w| {
@@ -954,6 +955,7 @@ fn damage(args: &Args, source: &CommandSource, env: &mut Env<'_>) -> Result<i32,
         remote: remote.filter(|_| cause_id.is_none()),
         cause_creative_player: causing
             .is_some_and(|t| t.is_player() && t.game_mode == hybrid_config::GameMode::Creative),
+        event_damager: None,
     };
     let hurt = if let Some(id) = target.entity {
         let dimension = env.global.world.dimensions.name_or_overworld(target.world);

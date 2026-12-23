@@ -327,6 +327,18 @@ fn load_json(p: &Path) -> Result<Tag> {
     Ok(conv(crate::read_json(p)?))
 }
 
+/// The kind of a value only `side` has: an empty list is `only <side> empty`, so the allow-list
+/// can accept a format's empty list without accepting lost contents.
+fn only(side: &str, value: &Tag) -> &'static str {
+    let empty = matches!(value, Tag::List(l) if l.is_empty());
+    match (side, empty) {
+        ("A", true) => "only A empty",
+        ("A", false) => "only A",
+        (_, true) => "only B empty",
+        (_, false) => "only B",
+    }
+}
+
 /// One group of differences: same normalised path and kind.
 #[derive(Clone)]
 pub(super) struct Group {
@@ -358,8 +370,8 @@ impl Diff {
     fn tag(&mut self, a: Option<&Tag>, b: Option<&Tag>, path: &str, norm: &str) {
         let (a, b) = match (a, b) {
             (Some(a), Some(b)) => (a, b),
-            (Some(a), None) => return self.add(path, norm, "only A", a.show()),
-            (None, Some(b)) => return self.add(path, norm, "only B", b.show()),
+            (Some(a), None) => return self.add(path, norm, only("A", a), a.show()),
+            (None, Some(b)) => return self.add(path, norm, only("B", b), b.show()),
             (None, None) => return,
         };
         if std::mem::discriminant(a) != std::mem::discriminant(b) {
@@ -762,6 +774,30 @@ mod tests {
         );
         let keys: Vec<_> = d.groups.keys().cloned().collect();
         assert_eq!(keys, [("e[U]/Fire".to_owned(), "value".to_owned())]);
+    }
+
+    #[test]
+    fn lost_contents_are_not_an_empty_list() {
+        let items = |n: usize| {
+            Tag::Compound(BTreeMap::from([(
+                "Items".to_owned(),
+                Tag::List(vec![Tag::String("x".to_owned()); n]),
+            )]))
+        };
+        let mut d = Diff {
+            groups: Groups::new(),
+        };
+        let none = Tag::Compound(BTreeMap::new());
+        d.tag(Some(&items(0)), Some(&none), "a", "a");
+        d.tag(Some(&none), Some(&items(1)), "b", "b");
+        let keys: Vec<_> = d.groups.keys().cloned().collect();
+        assert_eq!(
+            keys,
+            [
+                ("a/Items".to_owned(), "only A empty".to_owned()),
+                ("b/Items".to_owned(), "only B".to_owned())
+            ]
+        );
     }
 
     #[test]

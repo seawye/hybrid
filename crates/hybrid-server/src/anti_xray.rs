@@ -257,6 +257,14 @@ impl AntiXray {
             if center.y.saturating_sub(r) >= self.max_y {
                 continue;
             }
+            // A covered opaque block opens the view on nothing.
+            if chunks
+                .block(center)
+                .is_some_and(|s| BlockState(s).has(flags::SOLID_RENDER))
+                && hybrid_game::level::covered(chunks, center)
+            {
+                continue;
+            }
             for dy in -r..=r {
                 let y = center.y.saturating_add(dy);
                 if y >= self.max_y {
@@ -472,6 +480,14 @@ pub(crate) mod tests {
         assert_eq!(block_of(&sent, covered), state("minecraft:deepslate"));
         assert_eq!(block_of(&sent, near), state("minecraft:deepslate"));
         assert_eq!(block_of(&sent, exposed), diamond, "exposed ores stay");
+
+        // A change of a covered block shows nothing around it.
+        changed.clear();
+        let hidden = BlockPos::new(5, -63, 6);
+        let lit = state("minecraft:stone");
+        chunks.set_block(hidden, lit).expect("change");
+        packets.invalidate(&mut chunks, &[], &mut changed);
+        assert!(changed.is_empty());
 
         // Mine the dirt above the covered ore: the ores within the update radius get their real
         // state with the tick's block updates.

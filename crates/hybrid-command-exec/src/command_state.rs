@@ -136,6 +136,13 @@ impl TimerQueue {
     /// The queue of saved events, scheduled again in their order (`new TimerQueue(packed)`).
     pub fn from_nbt(data: &Compound) -> TimerQueue {
         let mut queue = TimerQueue::default();
+        queue.append(data);
+        queue.dirty = false;
+        queue
+    }
+
+    /// Schedules the saved events in `data` behind those there are.
+    pub fn append(&mut self, data: &Compound) {
         let events = match data.get("events") {
             Some(Tag::List(List(events))) => events.as_slice(),
             _ => &[],
@@ -161,10 +168,8 @@ impl TimerQueue {
                     continue;
                 }
             };
-            queue.schedule(&id, time, callback);
+            self.schedule(&id, time, callback);
         }
-        queue.dirty = false;
-        queue
     }
 }
 

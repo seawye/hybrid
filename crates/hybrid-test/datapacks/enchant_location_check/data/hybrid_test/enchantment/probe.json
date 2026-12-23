@@ -1,0 +1,326 @@
+{
+  "anvil_cost": 4,
+  "description": "Probe",
+  "max_cost": {
+    "base": 25,
+    "per_level_above_first": 10
+  },
+  "max_level": 1,
+  "min_cost": {
+    "base": 10,
+    "per_level_above_first": 10
+  },
+  "slots": [
+    "feet"
+  ],
+  "supported_items": "#minecraft:enchantable/foot_armor",
+  "weight": 2,
+  "effects": {
+    "minecraft:location_changed": [
+      {
+        "effect": {
+          "type": "minecraft:replace_block",
+          "offset": [
+            2,
+            0,
+            0
+          ],
+          "block_state": {
+            "id": "minecraft:gold_block"
+          }
+        },
+        "requirements": {
+          "type": "minecraft:location_check",
+          "predicate": {
+            "position": {
+              "y": {
+                "min": -60,
+                "max": -59.5
+              }
+            }
+          }
+        }
+      },
+      {
+        "effect": {
+          "type": "minecraft:replace_block",
+          "offset": [
+            2,
+            1,
+            0
+          ],
+          "block_state": {
+            "id": "minecraft:gold_block"
+          }
+        },
+        "requirements": {
+          "type": "minecraft:location_check",
+          "predicate": {
+            "position": {
+              "x": {
+                "max": 8.5
+              }
+            }
+          },
+          "offsetX": 2
+        }
+      },
+      {
+        "effect": {
+          "type": "minecraft:replace_block",
+          "offset": [
+            2,
+            2,
+            0
+          ],
+          "block_state": {
+            "id": "minecraft:gold_block"
+          }
+        },
+        "requirements": {
+          "type": "minecraft:location_check",
+          "predicate": {
+            "biomes": "minecraft:plains"
+          }
+        }
+      },
+      {
+        "effect": {
+          "type": "minecraft:replace_block",
+          "offset": [
+            2,
+            3,
+            0
+          ],
+          "block_state": {
+            "id": "minecraft:gold_block"
+          }
+        },
+        "requirements": {
+          "type": "minecraft:location_check",
+          "predicate": {
+            "biomes": "#minecraft:has_structure/village_plains"
+          }
+        }
+      },
+      {
+        "effect": {
+          "type": "minecraft:replace_block",
+          "offset": [
+            2,
+            4,
+            0
+          ],
+          "block_state": {
+            "id": "minecraft:gold_block"
+          }
+        },
+        "requirements": {
+          "type": "minecraft:inverted",
+          "term": {
+            "type": "minecraft:location_check",
+            "predicate": {
+              "structures": "#minecraft:village"
+            }
+          }
+        }
+      },
+      {
+        "effect": {
+          "type": "minecraft:replace_block",
+          "offset": [
+            2,
+            5,
+            0
+          ],
+          "block_state": {
+            "id": "minecraft:gold_block"
+          }
+        },
+        "requirements": {
+          "type": "minecraft:location_check",
+          "predicate": {
+            "dimension": "minecraft:the_nether"
+          }
+        }
+      },
+      {
+        "effect": {
+          "type": "minecraft:replace_block",
+          "offset": [
+            2,
+            6,
+            0
+          ],
+          "block_state": {
+            "id": "minecraft:gold_block"
+          }
+        },
+        "requirements": {
+          "type": "minecraft:location_check",
+          "predicate": {
+            "smokey": true
+          }
+        }
+      },
+      {
+        "effect": {
+          "type": "minecraft:replace_block",
+          "offset": [
+            2,
+            7,
+            0
+          ],
+          "block_state": {
+            "id": "minecraft:gold_block"
+          }
+        },
+        "requirements": {
+          "type": "minecraft:location_check",
+          "predicate": {
+            "light": {
+              "light": {
+                "max": 7
+              }
+            }
+          }
+        }
+      },
+      {
+        "effect": {
+          "type": "minecraft:replace_block",
+          "offset": [
+            2,
+            8,
+            0
+          ],
+          "block_state": {
+            "id": "minecraft:gold_block"
+          }
+        },
+        "requirements": {
+          "type": "minecraft:location_check",
+          "predicate": {
+            "block": {
+              "blocks": "minecraft:chest",
+              "nbt": "{Items:[{id:\"minecraft:stick\"}]}"
+            }
+          },
+          "offsetY": -1
+        }
+      },
+      {
+        "effect": {
+          "type": "minecraft:replace_block",
+          "offset": [
+            2,
+            9,
+            0
+          ],
+          "block_state": {
+            "id": "minecraft:gold_block"
+          }
+        },
+        "requirements": {
+          "type": "minecraft:location_check",
+          "predicate": {
+            "block": {
+              "blocks": "minecraft:water",
+              "state": {
+                "level": {
+                  "min": "1"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "effect": {
+          "type": "minecraft:replace_block",
+          "offset": [
+            2,
+            10,
+            0
+          ],
+          "block_state": {
+            "id": "minecraft:gold_block"
+          }
+        },
+        "requirements": {
+          "type": "minecraft:location_check",
+          "predicate": {
+            "fluid": {
+              "fluids": "#minecraft:water",
+              "state": {
+                "source": "true"
+              }
+            }
+          }
+        }
+      },
+      {
+        "effect": {
+          "type": "minecraft:replace_block",
+          "offset": [
+            2,
+            11,
+            0
+          ],
+          "block_state": {
+            "id": "minecraft:gold_block"
+          }
+        },
+        "requirements": {
+          "type": "minecraft:location_check",
+          "predicate": {
+            "can_see_sky": true
+          }
+        }
+      },
+      {
+        "effect": {
+          "type": "minecraft:replace_block",
+          "offset": [
+            2,
+            12,
+            0
+          ],
+          "block_state": {
+            "id": "minecraft:gold_block"
+          }
+        },
+        "requirements": {
+          "type": "minecraft:location_check"
+        }
+      },
+      {
+        "effect": {
+          "type": "minecraft:replace_block",
+          "offset": [
+            2,
+            13,
+            0
+          ],
+          "block_state": {
+            "id": "minecraft:gold_block"
+          }
+        },
+        "requirements": {
+          "type": "minecraft:location_check",
+          "predicate": {
+            "block": {
+              "blocks": [
+                "minecraft:chest"
+              ],
+              "components": {
+                "minecraft:custom_name": "box"
+              }
+            }
+          },
+          "offsetY": -1
+        }
+      }
+    ]
+  }
+}

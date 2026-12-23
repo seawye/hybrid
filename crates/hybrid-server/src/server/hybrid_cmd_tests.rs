@@ -395,9 +395,9 @@ fn run_silent(world: &mut ServerWorld, global: &Global, line: &str, prepare: boo
         level,
         global: &parts,
         world: crate::world::WorldId(0),
-        others: Vec::new(),
+        others: hybrid_command_exec::OtherLevels::none(),
     };
-    let mut engine = hybrid_command_exec::functions::new_engine(&parts);
+    let mut engine = hybrid_command_exec::functions::new_engine(&parts, env.world);
     let line = Line {
         parsed: Arc::new(parsed),
         signed: None,

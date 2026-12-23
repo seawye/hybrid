@@ -66,7 +66,16 @@ fn every_type_has_a_codec() {
 
 #[test]
 fn simple_values() {
-    assert_eq!(check("minecraft:max_stack_size", &[16]), Ok(()));
+    for (size, valid) in [(1, true), (99, true), (0, false), (100, false), (-1, false)] {
+        let value = varints(&[size]);
+        assert_eq!(check("minecraft:max_stack_size", &value).is_ok(), valid);
+        // Also in an item in a container.
+        let mut patch = varints(&[1, 0, i32::from(id("minecraft:max_stack_size"))]);
+        patch.extend_from_slice(&value);
+        let mut container = vec![1, 1];
+        container.extend(template(item("minecraft:stone"), 1, &patch));
+        assert_eq!(check("minecraft:container", &container).is_ok(), valid);
+    }
     assert_eq!(check("minecraft:damage", &varints(&[300])), Ok(()));
     assert_eq!(check("minecraft:unbreakable", &[]), Ok(()));
     assert_eq!(check("minecraft:enchantment_glint_override", &[1]), Ok(()));

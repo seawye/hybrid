@@ -1,4 +1,4 @@
-abi 1.8
+abi 1.9
 type CommandFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,invocation:*constCommandInvocation,result:*muti32,)->Status
 type SuggestFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,request:*constSuggestRequest,sink:*constListSink<Str>,)->Status
 const node::LITERAL: u32 = 0
@@ -83,12 +83,13 @@ struct CommandSpec size=72 align=8
   user: *mutc_void @40
   flags: u32 @48
   registries: Items<Str> @56
-struct Sender size=56 align=8
+struct Sender size=64 align=8
   size: u32 @0
   kind: u32 @4
   entity: Uuid @8
   world: WorldHandle @24
   pos: Vec3 @32
+  answer: u64 @56
 struct CommandArg size=120 align=8
   size: u32 @0
   name: Str @8
@@ -126,7 +127,7 @@ struct SuggestRequest size=72 align=8
   yaw: f32 @52
   pitch: f32 @56
   start: *mutu32 @64
-struct Commands size=112 align=8
+struct Commands size=136 align=8
   add(plugin:PluginId,spec:In<CommandSpec>) [host] @8
   run_console(plugin:PluginId,line:Str) [global] @16
   update(plugin:PluginId,player:Uuid) [global] @24
@@ -140,3 +141,6 @@ struct Commands size=112 align=8
   storage(plugin:PluginId,id:Str)->Bytes [global] @88
   set_storage(plugin:PluginId,id:Str,nbt:Bytes) [global] @96
   storage_keys(plugin:PluginId)->Each<Str> [global] @104
+  answer(plugin:PluginId,answer:u64,text:Str) [global] @112
+  hold_answer(plugin:PluginId,answer:u64)->u64 [global] @120
+  release_answer(plugin:PluginId,hold:u64) [global] @128

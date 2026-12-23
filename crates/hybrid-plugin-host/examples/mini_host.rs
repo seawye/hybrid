@@ -66,6 +66,7 @@ fn snapshot(tick: u64) -> Snapshot {
             dimension: "minecraft:overworld".to_owned(),
             folder: "world".to_owned(),
             dimension_dir: "world/dimensions/minecraft/overworld".to_owned(),
+            uid: 1,
             dimension_type: "minecraft:overworld".to_owned(),
             min_y: -64,
             height: 384,
@@ -131,6 +132,7 @@ impl api::PlayersRead for MiniWorld {}
 impl api::PlayersWrite for MiniWorld {}
 impl api::RaidsRead for MiniWorld {}
 impl api::RaidsWrite for MiniWorld {}
+impl api::FakePlayersWorld for MiniWorld {}
 impl api::RecipesRead for MiniWorld {}
 impl api::RecipesWrite for MiniWorld {}
 impl api::StructuresRead for MiniWorld {}

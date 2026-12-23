@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use hybrid_base::{BlockPos, ChunkPos};
 use hybrid_chunk::light::ChunkLight;
 use hybrid_chunk::slots::{
-    ChunkGenerator, ChunkStatus, LightEngine, Neighbours, NullCodec, NullStore, ProtoChunk,
-    WorldInfo,
+    ChunkGenerator, ChunkStatus, LightEngine, MemoryStore, Neighbours, NullCodec, NullStore,
+    ProtoChunk, WorldInfo,
 };
 
 use crate::chunks::{ChunkSettings, ChunkSlots, Chunks, Executor};
@@ -560,7 +560,7 @@ fn a_joint_save_point_leaves_its_encoding_to_the_pool() {
     assert!(chunks.is_loaded_full(pos));
     chunks.save_all(false);
     // The pool runs nothing here: waiting for the encoding would never return.
-    assert!(chunks.begin_group(&|n, job| (0..n).for_each(job)));
+    chunks.begin_group(&|n, job| (0..n).for_each(job));
     let queued = pool.queued();
     assert!(queued > 0 && !fence.drained(), "{queued} encode jobs");
     fence.hold();
@@ -677,13 +677,8 @@ impl Ranked {
     }
 }
 
-/// A save round's snapshot of a new chunk (its blocks) waits behind the urgent unload
-/// snapshot that writes only its entities (a pregeneration without players). Until the
-/// round's job submitted the blocks, the store holds entities without terrain: a load must
-/// still take the chunk from the save pipeline, else it is refused as torn and the
-/// pregeneration waits for it forever (#1763).
-#[test]
-fn a_reload_between_two_saves_of_a_chunk_takes_the_newest_snapshot() {
+/// An empty world (view distance 6) on a [`Ranked`] pool, with its store.
+fn ranked_world() -> (Chunks, Arc<Ranked>, Arc<MemoryStore>) {
     hybrid_chunk::facts::install_vanilla(&[], &[], 1);
     let info = WorldInfo {
         dimension: "minecraft:overworld".to_owned(),
@@ -697,8 +692,9 @@ fn a_reload_between_two_saves_of_a_chunk_takes_the_newest_snapshot() {
         air: 0,
     };
     let pool = Arc::new(Ranked::default());
+    let store = Arc::new(MemoryStore::default());
     let slots = ChunkSlots {
-        store: Arc::new(hybrid_chunk::slots::MemoryStore::default()),
+        store: store.clone(),
         codec: Arc::new(NullCodec),
         generator: Arc::new(Blank(info.clone())),
         light: Arc::new(NoLight),
@@ -710,7 +706,17 @@ fn a_reload_between_two_saves_of_a_chunk_takes_the_newest_snapshot() {
         max_jobs: 4,
         ..ChunkSettings::default()
     };
-    let mut chunks = Chunks::new(info, settings, slots);
+    (Chunks::new(info, settings, slots), pool, store)
+}
+
+/// A save round's snapshot of a new chunk (its blocks) waits behind the urgent unload
+/// snapshot that writes only its entities (a pregeneration without players). Until the
+/// round's job submitted the blocks, the store holds entities without terrain: a load must
+/// still take the chunk from the save pipeline, else it is refused as torn and the
+/// pregeneration waits for it forever (#1763).
+#[test]
+fn a_reload_between_two_saves_of_a_chunk_takes_the_newest_snapshot() {
+    let (mut chunks, pool, _) = ranked_world();
     let pos = ChunkPos::new(0, 0);
     let ticket = chunks.add_ticket(pos, super::FULL_LEVEL);
     for _ in 0..20_000 {
@@ -741,11 +747,7 @@ fn a_reload_between_two_saves_of_a_chunk_takes_the_newest_snapshot() {
     );
     // Loaded again before the round's job ran (it has the lowest priority, every other job
     // runs): the newest snapshot, not torn records.
-    let round = super::job_priority(
-        super::MAX_LEVEL + 1 + super::NOT_URGENT,
-        super::MAX_LEVEL + 1,
-        0,
-    );
+    let round = behind_generation();
     let ticket = chunks.add_ticket(pos, super::FULL_LEVEL);
     for _ in 0..20 {
         pool.run_below(round);
@@ -757,4 +759,73 @@ fn a_reload_between_two_saves_of_a_chunk_takes_the_newest_snapshot() {
     assert!(!chunks.blocked_by_refusal(pos), "refused as torn");
     assert!(chunks.is_loaded_full(pos), "loaded from the save pipeline");
     chunks.remove_ticket(ticket);
+}
+
+/// The priority of a save round's encode jobs: behind all generation.
+fn behind_generation() -> u32 {
+    super::job_priority(
+        super::MAX_LEVEL + 1 + super::NOT_URGENT,
+        super::MAX_LEVEL + 1,
+        0,
+    )
+}
+
+/// A joint save point is published once every encode job started before it submitted its
+/// records. While players explored, generation kept the save rounds' jobs waiting, so no
+/// point was published for over a minute and `save-all flush` had to write every new chunk.
+#[test]
+fn a_joint_save_point_does_not_wait_behind_generation() {
+    use hybrid_chunk::store::{
+        ChunkStore, Completion, CompletionTarget, DimensionId, Priority, RecordKey, StoreOp,
+        StoreResult, Token,
+    };
+    let (mut chunks, pool, store) = ranked_world();
+    let fence = Arc::new(crate::chunks::SaveFence::default());
+    chunks.share_save_fence(Arc::clone(&fence));
+    let _ticket = chunks.add_ticket(ChunkPos::new(0, 0), 30);
+    let area = || (-3..=3).flat_map(|x| (-3..=3).map(move |z| ChunkPos::new(x, z)));
+    for _ in 0..20_000 {
+        pool.run_below(u32::MAX);
+        chunks.tick();
+        if area().all(|pos| chunks.is_loaded_full(pos)) && pool.0.lock().unwrap().is_empty() {
+            break;
+        }
+    }
+    assert!(area().all(|pos| chunks.is_loaded_full(pos)));
+    let written = || {
+        let (to, inbox) = CompletionTarget::channel();
+        let ops: Vec<_> = area()
+            .map(|pos| StoreOp::Meta(RecordKey::chunk(DimensionId(0), pos)))
+            .collect();
+        let asked = ops.len();
+        store.submit(Token(0), ops, Priority::Background, to);
+        (0..asked)
+            .filter(|_| {
+                matches!(
+                    inbox.recv(),
+                    Ok(Completion::Op {
+                        result: StoreResult::Meta(_),
+                        ..
+                    })
+                )
+            })
+            .count()
+    };
+    chunks.save_all(false);
+    chunks.autosave_step(std::time::Duration::from_secs(1));
+    // Generation keeps the workers busy: they take none of the round's jobs.
+    pool.run_below(behind_generation());
+    assert_eq!((written(), fence.drained()), (0, false));
+
+    chunks.begin_group(&|n, job| (0..n).for_each(job));
+    fence.hold();
+    pool.run_below(behind_generation());
+    assert!(fence.drained(), "the point still waits for a round's job");
+    assert_eq!(written(), area().count());
+    fence.release();
+    chunks.finish_group();
+    // The jobs' own places in the pool are empty now.
+    pool.run_below(u32::MAX);
+    chunks.tick();
+    assert_eq!(written(), area().count());
 }

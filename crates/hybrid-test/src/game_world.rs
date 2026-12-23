@@ -304,10 +304,22 @@ pub(crate) fn install() {
         if let Some(table) = hybrid_server::spawn_table(Some(&packs)) {
             hybrid_game::mob::install_table(Arc::new(table));
         }
-        // Loot tables and item tags (block drops), as the server installs them.
-        let _ = GAME_DATA.set(Arc::new(hybrid_server::game_data(Some(&packs))));
         let _ = PACKS.set(packs);
     });
+}
+
+/// The Vanilla data pack with everything the server installs from it.
+pub fn vanilla_packs() -> &'static hybrid_datapack::LoadedPacks {
+    install();
+    PACKS.get().expect("installed")
+}
+
+/// Loot tables and item tags (block drops) of the Vanilla data pack, as the server installs
+/// them. Not part of [`install`]: the first game data of a process also sets the registry names
+/// of saved items, which a server with a data pack must do itself.
+fn base_game_data() -> Arc<hybrid_gamedata::GameData> {
+    let data = GAME_DATA.get_or_init(|| Arc::new(hybrid_server::game_data(PACKS.get())));
+    Arc::clone(data)
 }
 
 /// The server of [`command_server`], once a scenario ran a command.
@@ -459,8 +471,8 @@ impl GameWorld {
         }
         let (mut level, network_ids) = open_level(spec, Arc::clone(&store))?;
         level.seeds.share_parity(parity_seeds(&spec.spawn_seeds));
-        let mut rules = GameRules::default();
-        apply_rules(&mut LevelSettings::default(), &mut rules, &spec.rules)?;
+        let rules = GameRules::default();
+        apply_rules(&mut LevelSettings::default(), &rules, &spec.rules)?;
         let difficulty = match spec.difficulty.as_str() {
             "peaceful" => Difficulty::Peaceful,
             "easy" => Difficulty::Easy,
@@ -469,6 +481,8 @@ impl GameWorld {
             d => return Err(format!("unknown difficulty `{d}`")),
         };
         level.settings.difficulty = difficulty;
+        level.values.set_difficulty(difficulty);
+        level.values.rules.assign(&rules);
         if let Some(max) = spec.server.max_chained_neighbor_updates {
             level.settings.max_chained_neighbor_updates = max;
         }
@@ -578,6 +592,7 @@ impl GameWorld {
             let mut env = Env {
                 types,
                 data: level.game_data(),
+                level: Some(level),
                 seeds: &level.seeds,
                 facts,
                 blocks: &blocks,
@@ -845,7 +860,7 @@ fn open_level(
     };
     let chunks = Chunks::new(info, ChunkSettings::default(), slots);
     let mut settings = LevelSettings::default();
-    apply_rules(&mut settings, &mut GameRules::default(), &spec.rules)?;
+    apply_rules(&mut settings, &GameRules::default(), &spec.rules)?;
     apply_profile(&mut settings, &spec.profile)?;
     let network_ids = Arc::new(NetworkIds::new());
     let mut level = Level::new(
@@ -856,7 +871,7 @@ fn open_level(
         spec.seed,
     );
     level.set_tree_features(Arc::clone(TREES.get().expect("installed")));
-    level.set_game_data(GAME_DATA.get().cloned());
+    level.set_game_data(Some(base_game_data()));
     level.entities.minecart_improvements = spec
         .features
         .iter()
@@ -934,7 +949,7 @@ fn behaviours(profile: &str) -> Result<Behaviours, String> {
 
 fn apply_rules(
     settings: &mut LevelSettings,
-    game_rules: &mut GameRules,
+    game_rules: &GameRules,
     rules: &std::collections::BTreeMap<String, String>,
 ) -> Result<(), String> {
     settings.random_tick_speed = 0;

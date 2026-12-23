@@ -25,25 +25,48 @@ use std::sync::PoisonError;
 
 use hybrid_abi::status;
 
-use crate::Inner;
 use crate::api::{Error, HostCall, Result};
+use crate::permissions::{NodeDefault, check_node};
+use crate::{Inner, Plugin};
 
 /// The longest permission node in bytes.
 const MAX_NODE: usize = 256;
 
 impl Inner {
-    /// Registers who has a permission node when no provider decides.
-    pub(crate) fn register_permission(&self, node: &str, fallback: u32) -> Result<()> {
+    /// Registers who has a permission node when no provider decides. A child plugin does so
+    /// only for a node of its own ([`check_node`]) that no other plugin registered.
+    pub(crate) fn register_permission(
+        &self,
+        plugin: &Plugin,
+        node: &str,
+        fallback: u32,
+    ) -> Result<()> {
         if node.is_empty() || node.len() > MAX_NODE {
             return Err(Error::invalid("a permission node has 1 to 256 bytes"));
         }
         if fallback > permission_default::NOT_OP {
             return Err(Error::invalid("unknown permission default"));
         }
-        self.permission_defaults
+        check_node(self, plugin, node)?;
+        let mut defaults = self
+            .permission_defaults
             .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(node.to_owned(), fallback);
+            .unwrap_or_else(PoisonError::into_inner);
+        if plugin.parent.is_some() && defaults.get(node).is_some_and(|d| d.plugin != plugin.local) {
+            return Err(Error::new(
+                status::DENIED,
+                format!("another plugin registered the permission node {node}"),
+            ));
+        }
+        if !defaults.contains_key(node) {
+            let own = || defaults.values().filter(|d| d.plugin == plugin.local);
+            crate::quota::node(plugin, || own().count())?;
+        }
+        let default = NodeDefault {
+            plugin: plugin.local,
+            fallback,
+        };
+        defaults.insert(node.to_owned(), default);
         Ok(())
     }
 }
@@ -58,7 +81,7 @@ impl CommandsHost for HostCall<'_> {
     }
 
     fn register_permission(&self, node: &str, fallback: u32) -> Result<()> {
-        self.inner.register_permission(node, fallback)
+        self.inner.register_permission(self.plugin, node, fallback)
     }
 
     fn has_permission(&self, player: Uuid, node: &str) -> Result<bool> {

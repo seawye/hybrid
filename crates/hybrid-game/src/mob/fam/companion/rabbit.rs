@@ -133,7 +133,7 @@ pub fn apply_evil(m: &mut MobData) {
 
 /// `getRandomRabbitVariant`: white in snowy biomes, gold in deserts, else brown, salt or
 /// black.
-pub fn random_variant(ctx: &SpawnContext<'_>, r: &mut LegacyRandom) -> i32 {
+pub fn random_variant(ctx: &SpawnContext<'_>, r: &mut impl RandomSource) -> i32 {
     let roll = r.next_int_bounded(100);
     if ctx.biome_is(hybrid_data::tags::biome::SPAWNS_WHITE_RABBITS) {
         if roll < 80 { 1 } else { 3 }
@@ -149,15 +149,19 @@ pub fn random_variant(ctx: &SpawnContext<'_>, r: &mut LegacyRandom) -> i32 {
 }
 
 /// `finalizeSpawn`: the biome variant, kits after the first of a group.
-pub fn finalize_spawn(m: &mut MobData, ctx: &mut SpawnContext<'_>) {
-    let variant = random_variant(ctx, &mut m.random);
+pub fn finalize_spawn(
+    m: &mut MobData,
+    ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
+) {
+    let variant = random_variant(ctx, random);
     m.variant = if let GroupData::Rabbit(v) = ctx.group {
         v
     } else {
         ctx.group = GroupData::Rabbit(variant);
         variant
     };
-    super::ageable_group(m, ctx, true, 1.0);
+    super::ageable_group(m, ctx, true, 1.0, random);
 }
 
 /// `getBreedOffspring`: usually a parent's type.

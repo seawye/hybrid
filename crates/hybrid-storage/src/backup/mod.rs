@@ -24,8 +24,8 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipWriter};
 
 pub use restore::{
-    PENDING_RESTORE, RestoreStats, apply_pending, cancel_pending, export, folders, pending,
-    restore, schedule,
+    PENDING_RESTORE, RestoreStats, UNFINISHED_RESTORE, apply_pending, cancel_pending, export,
+    folders, pending, restore, schedule,
 };
 pub use store::OBJECTS;
 pub(crate) use store::hash_reader;
@@ -57,7 +57,8 @@ pub struct BackupSettings {
 /// folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Root {
-    /// The first path component of the backup's files.
+    /// What the paths of its files in the backup start with: its path relative to the server
+    /// folder (before Beta.38 only its last part), its name for a folder elsewhere.
     pub top: String,
     /// The folder relative to the server folder (`/`-separated).
     pub rel: String,
@@ -211,34 +212,60 @@ pub fn folder_size(dir: &Path) -> u64 {
     walk(dir)
 }
 
-/// The roots of `sources`: each under its folder name, placed relative to `base`.
-fn roots(base: &Path, sources: &[PathBuf]) -> Vec<(Root, PathBuf)> {
-    sources
-        .iter()
-        .filter(|s| s.is_dir())
-        .filter_map(|source| {
-            let top = source.file_name()?.to_string_lossy().into_owned();
-            let rel = source
-                .strip_prefix(base)
-                .ok()
-                .map(|r| {
-                    r.components()
-                        .map(|c| c.as_os_str().to_string_lossy())
-                        .collect::<Vec<_>>()
-                        .join("/")
-                })
-                .filter(|r| !r.is_empty())
-                .unwrap_or_else(|| top.clone());
-            Some((Root { top, rel }, source.clone()))
-        })
-        .collect()
+/// The roots of `sources`, each under its path relative to `base`: two folders with the same
+/// last part (dimensions of two data packs) never mix. Two with the same path are an error.
+fn roots(base: &Path, sources: &[PathBuf]) -> io::Result<Vec<(Root, PathBuf)>> {
+    let mut roots: Vec<(Root, PathBuf)> = Vec::new();
+    for source in sources.iter().filter(|s| s.is_dir()) {
+        let Some(name) = source.file_name() else {
+            continue;
+        };
+        let rel = source
+            .strip_prefix(base)
+            .ok()
+            .map(|r| {
+                r.components()
+                    .map(|c| c.as_os_str().to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("/")
+            })
+            .filter(|r| !r.is_empty())
+            .unwrap_or_else(|| name.to_string_lossy().into_owned());
+        if let Some((_, other)) = roots.iter().find(|(r, _)| r.rel == rel) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "{} and {} would be the same folder in the backup",
+                    other.display(),
+                    source.display()
+                ),
+            ));
+        }
+        let top = rel.clone();
+        roots.push((Root { top, rel }, source.clone()));
+    }
+    Ok(roots)
 }
 
-/// Writes a backup of the folders `sources` (each under its own folder name, placed relative to
-/// the server folder `base`) into `<directory>/<name>-<UTC date and time>[-<label>]` in the
+/// The first line of a zip backup's comment that lists its roots, one per line. Only a backup
+/// with a root deeper than one folder has it: else the first folders of the archive are the
+/// roots.
+const ZIP_ROOTS: &str = "hybrid-roots";
+
+/// The comment of a zip backup of `roots`, `None` if its folders tell them.
+fn zip_comment<'a>(roots: impl Iterator<Item = &'a Root> + Clone) -> Option<String> {
+    roots.clone().any(|r| r.top.contains('/')).then(|| {
+        roots.fold(ZIP_ROOTS.to_owned(), |text, r| {
+            format!("{text}\n{}\t{}", r.top, r.rel)
+        })
+    })
+}
+
+/// Writes a backup of the folders `sources` (each under its path relative to the server folder
+/// `base`) into `<directory>/<name>-<UTC date and time>[-<label>]` in the
 /// configured format, then deletes the oldest unnamed backups of `name` beyond `keep` and the
-/// objects no backup needs any more; named backups (with a label) are never deleted. Returns
-/// the backup's file.
+/// objects no backup needs any more; named backups (with a label) and the one whose restore is
+/// scheduled in `base` are never deleted. Returns the backup's file.
 pub fn create_backup(
     name: &str,
     label: Option<&str>,
@@ -247,7 +274,12 @@ pub fn create_backup(
     settings: &BackupSettings,
 ) -> io::Result<PathBuf> {
     let path = write_backup(name, label, base, sources, settings)?;
-    prune(&settings.directory, name, settings.keep)?;
+    prune(
+        &settings.directory,
+        name,
+        settings.keep,
+        pending(base).as_deref(),
+    )?;
     if (settings.format == Format::Incremental || store::has_objects(&settings.directory))
         && let Err(e) = store::collect_garbage(&settings.directory)
     {
@@ -284,7 +316,7 @@ fn write_backup(
     let path = settings.directory.join(&file_name);
     let tmp = settings.directory.join(format!("{file_name}.tmp"));
     let skip = fs::canonicalize(&settings.directory).ok();
-    let roots = roots(base, sources);
+    let roots = roots(base, sources)?;
     let result = match settings.format {
         Format::Zip => write_zip(&tmp, &roots, settings, skip.as_deref()),
         Format::Incremental => {
@@ -320,6 +352,9 @@ fn write_zip(
             add_file(&mut zip, path, inner, name, settings)
         })?;
     }
+    if let Some(comment) = zip_comment(roots.iter().map(|(r, _)| r)) {
+        zip.set_comment(comment).map_err(io::Error::other)?;
+    }
     let mut out = zip.finish().map_err(io::Error::other)?;
     out.flush()?;
     out.into_inner()
@@ -335,7 +370,12 @@ fn walk(
     skip: Option<&Path>,
     f: &mut dyn FnMut(&Path, &str, &str) -> io::Result<()>,
 ) -> io::Result<()> {
-    let mut entries: Vec<_> = fs::read_dir(dir)?.collect::<Result<_, _>>()?;
+    let entries = match fs::read_dir(dir) {
+        // Removed since the folder was listed, like a file ([`add_file`]).
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        entries => entries?,
+    };
+    let mut entries: Vec<_> = entries.collect::<Result<_, _>>()?;
     entries.sort_by_key(fs::DirEntry::file_name);
     for entry in entries {
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -434,8 +474,8 @@ fn zip_options(level: u8, len: u64, modified: Option<SystemTime>) -> SimpleFileO
 }
 
 /// Deletes the oldest unnamed backups `<name>-<stamp>.zip|.manifest` in `dir` so that `keep`
-/// remain (0: all remain).
-fn prune(dir: &Path, name: &str, keep: u32) -> io::Result<()> {
+/// remain (0: all remain) besides the file `scheduled`, which the next start restores.
+fn prune(dir: &Path, name: &str, keep: u32, scheduled: Option<&str>) -> io::Result<()> {
     if keep == 0 {
         return Ok(());
     }
@@ -443,6 +483,7 @@ fn prune(dir: &Path, name: &str, keep: u32) -> io::Result<()> {
         .into_iter()
         .filter(|b| b.label.is_none())
         .map(|b| b.path)
+        .filter(|p| scheduled.is_none_or(|s| p.file_name().is_none_or(|f| f != s)))
         .collect();
     backups.sort();
     let excess = backups

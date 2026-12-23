@@ -41,6 +41,8 @@ pub struct Stacks {
     /// The structure templates plugins hold (`structures.load`, `capture`, `find`).
     pub templates: super::structures::Templates,
     pub(super) drafts: super::prepared::Drafts,
+    /// The server, for the events a level's own hooks fire ([`crate::WorldHooks`]).
+    pub(super) frame: std::sync::OnceLock<std::sync::Weak<dyn super::PluginFrame>>,
 }
 
 #[derive(Debug, Default)]
@@ -70,6 +72,7 @@ impl Stacks {
             containers: super::inventories::Containers::default(),
             templates: super::structures::Templates::default(),
             drafts: super::prepared::Drafts::default(),
+            frame: std::sync::OnceLock::new(),
         }
     }
 }
@@ -199,6 +202,22 @@ pub fn stack_of(item: &Compound) -> Result<ItemStack> {
     Ok(stack)
 }
 
+/// Inputs above this length are checked for values that would be dropped: a string this long
+/// has no binary form.
+const CHECKED_LEN: usize = 65_535;
+
+/// [`stack_of`] for `len` bytes of a plugin: a large item (a full container, a plugin's stored
+/// items) reads whole or fails, so that a component that does not convert never leaves an
+/// emptied container behind.
+pub(super) fn plugin_stack(item: &Compound, len: usize) -> Result<ItemStack> {
+    if len > CHECKED_LEN
+        && let Some(components) = item.get("components").and_then(Tag::as_compound)
+    {
+        strict_patch(components)?;
+    }
+    stack_of(item)
+}
+
 /// The compound of a stack (`{}` for the empty stack).
 pub fn compound_of(stack: &ItemStack) -> Compound {
     if stack.is_empty() {
@@ -312,10 +331,9 @@ fn checked_count(count: u32) -> Result<i32> {
     i32::try_from(count).map_err(|_| Error::invalid("count out of range"))
 }
 
+/// A plugin's SNBT compound (empty text: an empty compound) of any length: whatever the host
+/// hands out it takes back.
 pub(super) fn snbt_compound(snbt: &str) -> Result<Compound> {
-    if snbt.len() > hybrid_abi::limits::MAX_SNBT as usize {
-        return Err(Error::invalid("the SNBT is too long"));
-    }
     if snbt.trim().is_empty() {
         return Ok(Compound::new());
     }
@@ -332,7 +350,8 @@ impl ItemsGlobal for Services {
     }
 
     fn from_snbt(&self, _caller: &Caller<'_>, snbt: &str) -> Result<Handle> {
-        self.stacks.insert(stack_of(&snbt_compound(snbt)?)?)
+        self.stacks
+            .insert(plugin_stack(&snbt_compound(snbt)?, snbt.len())?)
     }
 
     fn to_snbt(&self, _caller: &Caller<'_>, stack: Handle) -> Result<String> {
@@ -341,19 +360,12 @@ impl ItemsGlobal for Services {
     }
 
     fn from_nbt(&self, _caller: &Caller<'_>, nbt: &[u8]) -> Result<Handle> {
-        let mut input = nbt;
-        let mut budget = hybrid_nbt::Budget::network();
-        let item = hybrid_nbt::read::read_named(&mut input, &mut budget)
-            .map_err(|e| Error::invalid(format!("NBT: {e}")))?;
-        self.stacks.insert(stack_of(&item)?)
+        self.stacks
+            .insert(plugin_stack(&read_nbt(nbt)?, nbt.len())?)
     }
 
     fn to_nbt(&self, _caller: &Caller<'_>, stack: Handle) -> Result<Vec<u8>> {
-        let item = compound_of(&self.stacks.get(stack)?);
-        let mut out = Vec::new();
-        hybrid_nbt::write::write_named("", &item, &mut out)
-            .map_err(|e| Error::new(status::ERROR, format!("NBT: {e}")))?;
-        Ok(out)
+        named_nbt(&compound_of(&self.stacks.get(stack)?))
     }
 
     fn copy(&self, _caller: &Caller<'_>, stack: Handle) -> Result<Handle> {
@@ -409,9 +421,6 @@ impl ItemsGlobal for Services {
         name: &str,
         snbt: &str,
     ) -> Result<()> {
-        if snbt.len() > hybrid_abi::limits::MAX_SNBT as usize {
-            return Err(Error::invalid("the SNBT is too long"));
-        }
         let value = if snbt.trim().is_empty() {
             None
         } else {
@@ -456,9 +465,6 @@ impl ItemsGlobal for Services {
         value: &DataValue,
     ) -> Result<()> {
         let key = key_of(caller.id(), key)?;
-        if value.bytes.len > hybrid_abi::data_limits::MAX_VALUE as usize {
-            return Err(Error::invalid("the value is too long"));
-        }
         let bytes = if value.bytes.len == 0 || value.bytes.ptr.is_null() {
             &[][..]
         } else {
@@ -635,10 +641,11 @@ pub(super) fn named_nbt(c: &Compound) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// Uncompressed binary NBT of a plugin: a named root compound.
+/// Uncompressed binary NBT of a plugin: a named root compound. Its size alone bounds what is
+/// read: whatever the host hands out it takes back.
 pub(super) fn read_nbt(nbt: &[u8]) -> Result<Compound> {
     let mut input = nbt;
-    let mut budget = hybrid_nbt::Budget::network();
+    let mut budget = hybrid_nbt::Budget::input(nbt.len());
     hybrid_nbt::read::read_named(&mut input, &mut budget)
         .map_err(|e| Error::invalid(format!("NBT: {e}")))
 }

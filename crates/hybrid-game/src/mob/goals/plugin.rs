@@ -579,6 +579,10 @@ pub fn change_target(
             return false;
         }
     }
+    let had_target = ents
+        .mob(mob)
+        .and_then(|m| m.target)
+        .is_some_and(|old| valid_target(ents, mob, old));
     let Some(m) = ents.mob_mut(mob) else {
         return false;
     };
@@ -590,7 +594,7 @@ pub fn change_target(
             target.map(crate::mob::brain::MemValue::Entity),
         );
     }
-    super::assign_target(m, target);
+    super::assign_target(m, had_target, target);
     true
 }
 

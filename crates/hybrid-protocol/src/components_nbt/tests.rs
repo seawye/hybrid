@@ -86,7 +86,7 @@ fn equivalent(a: &Tag, b: &Tag) -> bool {
     }
     match (elements(a), elements(b)) {
         (Ok(x), Ok(y)) => {
-            return x.len() == y.len() && x.iter().zip(&y).all(|(a, b)| equivalent(a, b));
+            return x.len() == y.len() && x.iter().zip(y.iter()).all(|(a, b)| equivalent(a, b));
         }
         (Ok(_), Err(_)) | (Err(_), Ok(_)) => return false,
         _ => {}
@@ -533,4 +533,25 @@ fn snbt_strings_for_compound_components() {
     assert_eq!(c.get("NoAI"), Some(&Tag::Byte(1)));
     assert!(from_nbt(id("lock"), &snbt, &names).is_err());
     assert!(from_nbt(id("custom_data"), &Tag::String("{bad".into()), &names).is_err());
+}
+
+/// A stored stack size out of range becomes the nearest one and keeps the item and its
+/// container; a command gets an error.
+#[test]
+fn stored_stack_sizes_are_brought_into_range() {
+    let names = TestNames::default();
+    let container = type_by_name("minecraft:container").unwrap();
+    let with = |size: i32| {
+        from_json(
+            &serde_json::json!([{"slot": 0, "item": {"id": "minecraft:stone",
+            "components": {"minecraft:max_stack_size": size}}}]),
+        )
+    };
+    for (stored, read) in [(0, 1), (-5, 1), (7, 7), (1000, 99)] {
+        let wire = from_nbt(container, &with(stored), &names).unwrap();
+        let back = to_nbt(container, &wire, &names).unwrap();
+        assert!(equivalent(&back, &with(read)), "{stored}: {back:?}");
+        let command = from_nbt_message(container, &with(stored), &names);
+        assert_eq!(command.is_ok(), stored == read);
+    }
 }

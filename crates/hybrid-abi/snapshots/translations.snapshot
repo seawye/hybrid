@@ -1,0 +1,8 @@
+abi 1.0
+const translation_limits::MAX_JSON: u32 = 4194304
+const translation_limits::MAX_KEYS: u32 = 65536
+struct Translations size=40 align=8
+  add(plugin:PluginId,locale:Str,json:Bytes) [host] @8
+  set_default_locale(plugin:PluginId,locale:Str) [host] @16
+  clear(plugin:PluginId) [host] @24
+  pattern(plugin:PluginId,key:Str,locale:Str)->Str [host] @32

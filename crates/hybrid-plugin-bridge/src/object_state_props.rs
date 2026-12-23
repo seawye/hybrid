@@ -9,9 +9,9 @@ use hybrid_game::entities::Entities;
 use hybrid_game::mob::{MissileData, MissileKind};
 use hybrid_world::entity::EntityId;
 
+use super::ReadWorld;
 use super::entity_gaps::{boolean, flag, int, uuid_of, whole};
 use super::player_props::any_entity;
-use super::{PluginWorld, ReadWorld};
 
 type Result<T> = std::result::Result<T, i32>;
 
@@ -50,8 +50,8 @@ fn read(ents: &Entities, entity: u128, p: u32) -> Result<Value> {
 }
 
 /// Sets one of this module's properties, `None` for the others.
-pub(super) fn set(w: &mut PluginWorld<'_>, entity: u128, p: u32, v: &Value) -> Option<Result<()>> {
-    ours(p).then(|| write(w.0.entities_mut(), entity, p, v))
+pub(super) fn set(ents: &mut Entities, entity: u128, p: u32, v: &Value) -> Option<Result<()>> {
+    ours(p).then(|| write(ents, entity, p, v))
 }
 
 fn write(ents: &mut Entities, entity: u128, p: u32, v: &Value) -> Result<()> {

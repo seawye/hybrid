@@ -16,6 +16,8 @@ use hybrid_protocol::text::{Arg, Component};
 use hybrid_protocol::types::{Identifier, Nbt};
 use hybrid_world::entity::EntityId;
 
+use hybrid_command_exec::world_sync;
+
 use super::{permission_level, player_source, select};
 use crate::global::Global;
 use crate::world::WorldId;
@@ -55,16 +57,18 @@ pub(crate) fn handle(
                 );
             } else if !global.world.level.difficulty_locked() {
                 // `MinecraftServer.setDifficulty(difficulty, false)`.
-                global.world.level.set_difficulty(difficulty);
-                let packet = crate::survival::change_difficulty(&global.world.level);
-                global.roster.players.broadcast(&packet, None);
+                global.world.level.set_difficulty(&level.values, difficulty);
+                world_sync::broadcast_difficulty(&parts, world);
             }
         }
         AdminRequest::LockDifficulty(locked) => {
             if gamemaster {
                 global.world.level.set_difficulty_locked(locked);
-                let packet = crate::survival::change_difficulty(&global.world.level);
-                global.roster.players.broadcast(&packet, None);
+                // Locked for the whole server; each player gets its world's difficulty with it.
+                for of in global.world.dimensions.worlds() {
+                    let packet = crate::survival::change_difficulty(&global.world, of);
+                    global.roster.players.broadcast_in(&packet, |w| w == of);
+                }
             }
         }
         AdminRequest::ChangeGameMode(raw) => {
@@ -106,8 +110,8 @@ pub(crate) fn handle(
                 let Some(value) = deserialize(rule, &value) else {
                     continue;
                 };
-                global.world.level.rules_mut().set(rule, value);
-                super::survival::on_game_rule_changed(&parts, &**frame, rule, value);
+                level.values.rules.set(rule, value);
+                super::survival::on_game_rule_changed(&parts, &**frame, world, rule, value);
                 broadcast_to_operators(global, rule, value);
             }
         }
@@ -118,7 +122,7 @@ pub(crate) fn handle(
                 );
                 return;
             }
-            let rules = global.world.level.rules().clone();
+            let rules = &level.values.rules;
             let values = RULES
                 .iter()
                 .enumerate()

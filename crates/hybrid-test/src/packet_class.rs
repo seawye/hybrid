@@ -14,6 +14,8 @@
 //!   blocks the scenario players dig at (the positions of their `player_action` packets with a
 //!   dig action and of their `attack` actions) `block_destruction`, `block_update` and the
 //!   level events 2001 (block broken), 2019 and 2020 (dig particles and sounds).
+//! - `death`: the death messages: `player_combat_kill` (the death screen) and every
+//!   `system_chat` (the message to all players).
 //!
 //! Both recorders hand the class packets over per player and tick (the Java recorder as
 //! `"classes":{"<player>":["<id + body hex>", ...]}`, the scenario world from its players'
@@ -37,16 +39,19 @@ use crate::scenario::Op;
 pub enum Class {
     /// What digging makes the server send (see the module documentation).
     Dig,
+    /// The death messages (see the module documentation).
+    Death,
 }
 
 impl Class {
     /// Every class.
-    pub const ALL: [Class; 1] = [Class::Dig];
+    pub const ALL: [Class; 2] = [Class::Dig, Class::Death];
 
     /// The class's name in a scenario.
     pub fn name(self) -> &'static str {
         match self {
             Class::Dig => "dig",
+            Class::Death => "death",
         }
     }
 
@@ -71,6 +76,7 @@ impl Class {
                 ids::BLOCK_UPDATE,
                 ids::LEVEL_EVENT,
             ],
+            Class::Death => &[ids::PLAYER_COMBAT_KILL, ids::SYSTEM_CHAT],
         }
     }
 }
@@ -163,6 +169,7 @@ impl Classes {
                 }
                 _ => false,
             },
+            Class::Death => class.packets().contains(&id),
         })
     }
 

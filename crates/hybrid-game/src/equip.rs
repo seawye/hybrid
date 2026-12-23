@@ -219,10 +219,20 @@ impl MobEquipped {
 /// `setItemSlot(slot, stack)` of a mob: the new stack and [`mob_on_equip`], whose effects the
 /// caller emits ([`MobEquipped::emit`], [`MobEquipped::emit_to`]).
 pub fn mob_set_slot(m: &mut MobData, slot: EquipmentSlot, stack: ItemStack) -> MobEquipped {
+    mob_swap_slot(m, slot, stack).1
+}
+
+/// [`mob_set_slot`] that also hands out the stack the slot held: a stack the mob drops or
+/// gives away is moved out of the slot, never copied.
+pub fn mob_swap_slot(
+    m: &mut MobData,
+    slot: EquipmentSlot,
+    stack: ItemStack,
+) -> (ItemStack, MobEquipped) {
     let old = std::mem::take(&mut m.equipment.items[usize::from(slot.ordinal())]);
     let equipped = mob_on_equip(m, slot, &old, &stack);
     m.equipment.set(slot, stack);
-    equipped
+    (old, equipped)
 }
 
 /// `setItemSlot(slot, stack)` of a mob in a level: the new stack, the equipment packet and

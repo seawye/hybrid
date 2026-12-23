@@ -89,6 +89,10 @@ impl ChunkGenerator for Populating {
         self.inner.prepare();
     }
 
+    fn stop(&self) {
+        self.inner.stop();
+    }
+
     fn release_memory(&self) {
         self.inner.release_memory();
     }
@@ -117,6 +121,10 @@ impl ChunkGenerator for Populating {
     /// work keeps the workers' priority.
     fn runs_plugin_code(&self) -> bool {
         self.inner.runs_plugin_code()
+    }
+
+    fn plugins_write_blocks(&self) -> bool {
+        true
     }
 
     fn failed(&self) -> bool {
@@ -150,22 +158,26 @@ impl Populating {
                 ([t.pos.x, t.pos.z], blocks)
             })
             .collect();
-        let world = super::chunk_generator::generator_world(&self.world, "", "");
+        let world = super::chunk_generator::generator_world(&self.world, ("", 0), "");
         for populator in self.populators.iter().filter(|p| p.stage() == stage) {
             populator.populate(&world, &mut chunks);
         }
         // `Chunk::set_block` leaves unchanged blocks alone.
         for (target, (_, after)) in targets.iter_mut().zip(&chunks) {
+            let mut changed = false;
             for (y, layer) in (min_y..).zip(after.chunks(256)) {
                 for (z, row) in (0u32..).zip(layer.chunks(16)) {
                     for (x, &state) in (0u32..).zip(row) {
                         if let Ok(id) = u16::try_from(state)
                             && BlockState(id).is_valid()
                         {
-                            target.chunk.set_block(x, y, z, id);
+                            changed |= target.chunk.set_block(x, y, z, id).is_some();
                         }
                     }
                 }
+            }
+            if changed {
+                target.note_plugin_blocks();
             }
         }
     }

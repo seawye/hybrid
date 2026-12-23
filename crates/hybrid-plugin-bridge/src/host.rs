@@ -27,6 +27,7 @@ impl ServerHost for Services {
             crate::client_views::plugin_disabled(&*global, plugin);
             super::permission_grants::plugin_disabled(&*global, plugin);
             super::structures::plugin_disabled(self, plugin);
+            global.parts().systems.answers.plugin_disabled(plugin);
             self.stacks.drafts.plugin_disabled(plugin);
             if global
                 .parts()
@@ -56,6 +57,20 @@ impl ServerHost for Services {
         self.frame
             .upgrade()
             .is_some_and(|g| g.parts().roster.access.op_level(player).is_some())
+    }
+
+    fn take_fake_packet(&self, player: u128) -> Result<Option<Vec<u8>>, hybrid_abi::Status> {
+        let frame = self
+            .frame
+            .upgrade()
+            .ok_or(hybrid_abi::status::WRONG_PHASE)?;
+        let uuid = crate::player_list::Uuid(player);
+        let sink = frame.parts().roster.players.fake_sink(uuid);
+        Ok(sink.ok_or(hybrid_abi::status::NOT_FOUND)?.take_kept())
+    }
+
+    fn handover(&self) -> Option<&dyn hybrid_plugin_host::Handover> {
+        Some(self)
     }
 
     fn player_world(&self, player: u128) -> Option<u32> {

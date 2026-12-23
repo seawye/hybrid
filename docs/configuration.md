@@ -148,6 +148,13 @@ These apply to the whole server.
 | `after` | setting | yes | `1800` | `1800` | `1800` | `1800` | `1800` | Seconds without players after which the server sleeps (default 30 minutes); disabled never. Only a server that is paused (`pause-when-empty-seconds` of `server.properties` above 0) sleeps, at the earliest when it pauses, so no game time is lost: a paused server runs no ticks either. It stays awake while RCON, Query or the Bedrock frontend are on, and while plugins are loaded unless `with-plugins` is set (plugins whose `plugin.toml` says `sleep-safe = true`, such as the bundled trim, voice chat, tab-list and distant-terrain plugins, do not count; Paper/Spigot plugins always do). A running backup, pregeneration or a plugin's running job (a trim) holds the sleep back until it ended. The startup log says whether and when it sleeps. Integer from 1 to 86400. Also accepts `"disabled"`. Environment: `HYBRID_PERFORMANCE__SLEEP__AFTER`. |
 | `with-plugins` | setting | yes | `false` | `false` | `false` | `false` | `false` | Sleeps with plugins loaded too: for them a sleep is a stop and the wake a start (they are disabled and enabled again, as in a restart). Plugins that must run while nobody is online (web maps, chat bridges, timed tasks) stop meanwhile. Environment: `HYBRID_PERFORMANCE__SLEEP__WITH_PLUGINS`. |
 
+#### `[worlds]`
+
+| Key | Kind | Restart | `vanilla` | `balanced` | `spigot` | `performance` | `crowd` | Description |
+|---|---|---|---|---|---|---|---|---|
+| `separate-values` | setting | yes | `"auto"` | `"auto"` | `"auto"` | `"auto"` | `"auto"` | Whether each world has its own game rules, weather, time and difficulty, like on Paper, or all worlds share those of the main world, like in Vanilla. `"auto"`: shared, but separate once the server runs Java plugins (Paper or Spigot plugins in `plugins/`); it stays separate when they are removed later. When the worlds become separate, each starts with the values used until then. With separate values, commands such as `/gamerule`, `/weather`, `/time`, `/difficulty` and `/setworldspawn` change the world they run in: the console changes the main world, `/execute in minecraft:the_nether run gamerule keep_inventory true` the Nether. Also accepts `"auto"`. Environment: `HYBRID_WORLDS__SEPARATE_VALUES`. |
+| `separate-time` | setting | yes | `"auto"` | `"auto"` | `"auto"` | `"auto"` | `"auto"` | With separate values: whether each world also has its own time. `false`: all worlds share the time of the main world (Paper's `time.affects-all-worlds`). `"auto"` is `true`. Also accepts `"auto"`. Environment: `HYBRID_WORLDS__SEPARATE_TIME`. |
+
 #### `[performance.autosave]`
 
 | Key | Kind | Restart | `vanilla` | `balanced` | `spigot` | `performance` | `crowd` | Description |
@@ -216,8 +223,9 @@ These apply to the whole server.
 
 | Key | Kind | Restart | `vanilla` | `balanced` | `spigot` | `performance` | `crowd` | Description |
 |---|---|---|---|---|---|---|---|---|
-| `check` | setting |  | `true` | `true` | `true` | `true` | `true` | Say in the console when a newer release is out (once per release). Asks `https://api.github.com/repos/seawye/hybrid/releases` shortly after the start and then once a day; nothing is sent but the request, with `Hybrid/<version>` as its User-Agent. Off: no request at all. Environment: `HYBRID_UPDATES__CHECK`. |
-| `auto-update` | setting |  | `false` | `false` | `false` | `false` | `false` | Also download a newer release for the same Minecraft version in the background, verified against the checksums the release publishes, as `<program>.new` next to the server program: it replaces the program on the next start or restart (or at once with `/hybrid restart update`); the previous one is kept as `<program>.old`. Never restarts the server by itself. Needs `check`. Environment: `HYBRID_UPDATES__AUTO_UPDATE`. |
+| `check` | setting |  | `true` | `true` | `true` | `true` | `true` | Say in the console when a newer build of `channel` is out (once per build). Asks `https://api.github.com/repos/seawye/hybrid/releases` shortly after the start and then once a day; nothing is sent but the request, with `Hybrid/<version>` as its User-Agent. Off: no automatic request at all (`/hybrid update` still asks when it is run). Environment: `HYBRID_UPDATES__CHECK`. |
+| `channel` | setting |  | `"beta"` | `"beta"` | `"beta"` | `"beta"` | `"beta"` | Which builds the check, `auto-update` and `/hybrid update` offer; each channel also gets those of the more stable ones. "release": stable releases only. "beta": also pre-releases (`-beta.N`, `-rc.N`); the default while every release is a pre-release (it may become "release" once stable releases exist). "dev": also the development builds of the `dev` branch (unstable, for testing; every 12 hours), the newest for the same Minecraft version; a release published after it wins. Going to a more stable channel updates only once one of its builds is newer than the running one. An unknown channel is "beta", with a warning. Values: `"release"`, `"beta"`, `"dev"`. Environment: `HYBRID_UPDATES__CHANNEL`. |
+| `auto-update` | setting |  | `false` | `false` | `false` | `false` | `false` | Also download a newer build of `channel` for the same Minecraft version in the background, verified against the checksums the release publishes, as `<program>.new` next to the server program: it replaces the program on the next start or restart (or at once with `/hybrid restart update`); the previous one is kept as `<program>.old`. Never restarts the server by itself. Needs `check`. Environment: `HYBRID_UPDATES__AUTO_UPDATE`. |
 
 #### `[pregen]`
 
@@ -239,6 +247,7 @@ These apply to the whole server.
 | Key | Kind | Restart | `vanilla` | `balanced` | `spigot` | `performance` | `crowd` | Description |
 |---|---|---|---|---|---|---|---|---|
 | `file` | setting | yes | `true` | `true` | `true` | `true` | `true` | Also write the console's log lines, without colours, to `logs/latest.log` like Vanilla; at the start the previous file is compressed to `logs/<yyyy-MM-dd>-<n>.log.gz`. Plugins that read or share the server log need it. Environment: `HYBRID_LOGGING__FILE`. |
+| `keep-days` | setting | yes | `0` | `0` | `0` | `0` | `0` | Days the compressed logs `logs/<yyyy-MM-dd>-<n>.log.gz` are kept, counted from the date in their name; older ones are deleted at the start and whenever a new one is written. Other files in `logs/` are never touched. `0` keeps all of them. Integer from 0 to 36500. Environment: `HYBRID_LOGGING__KEEP_DAYS`. |
 
 #### `[security]`
 
@@ -254,6 +263,7 @@ These apply to the whole server.
 | `write-timeout` | security | yes | `30` | `30` | `30` | `30` | `30` | Seconds a client's connection may accept no data the server sends before it is closed (Vanilla: no limit), so clients that stop reading do not hold sockets and memory. Integer from 5 to 3600. Environment: `HYBRID_SECURITY__WRITE_TIMEOUT`. |
 | `degrade-oversized-packets` | security | yes | `false` | `true` | `true` | `true` | `true` | A packet too large to send to a client (an inventory, a chunk or an equipment update with oversized items another player made) is left out, the client stays connected; an inventory is then sent slot by slot (see also `performance.chunks.trim-block-entities`). `false` closes the client's connection like Vanilla. Chat packets are always left out, like in Vanilla. Environment: `HYBRID_SECURITY__DEGRADE_OVERSIZED_PACKETS`. |
 | `reasonable-player-names` | security | yes | `false` | `true` | `false` | `true` | `true` | Java player names at login may only use letters, digits, `_` and `.` (Paper); others are refused (`multiplayer.disconnect.invalid_player_data`). Vanilla accepts every printable ASCII character, which in offline mode or behind unsigned forwarding lets names look like selectors. Environment: `HYBRID_SECURITY__REASONABLE_PLAYER_NAMES`. |
+| `unique-offline-names` | security | yes | `false` | `true` | `false` | `true` | `true` | While names do not belong to Minecraft accounts (`online-mode=false`, or behind a proxy with `proxy.online-mode = false`), a player cannot join under the name of another player who is online, whatever the case: `steve` is refused while `Steve` plays (`multiplayer.disconnect.name_taken`). Vanilla and Paper let both play, and commands may then find the wrong one. The same player joining again still replaces their old connection. Environment: `HYBRID_SECURITY__UNIQUE_OFFLINE_NAMES`. |
 
 #### `[admin]`
 
@@ -324,6 +334,7 @@ These apply to the whole server.
 | `bungeecord` | setting | yes | `false` | `false` | `false` | `false` | `false` | `BungeeCord` forwarding (Spigot's `settings.bungeecord`), for `BungeeCord`, Waterfall and Velocity with `player-info-forwarding-mode = "legacy"` or `"bungeeguard"`: players' addresses, UUIDs and skins come from the proxy in the handshake, and `online-mode` only applies to direct connections. The data is not signed: without `bungeeguard-tokens`, anyone who reaches the server's port can join as any player, so let only the proxy reach it (firewall). Prefer `velocity-secret` where the proxy supports it. Environment: `HYBRID_PROXY__BUNGEECORD`. |
 | `bungeeguard-tokens` | setting | yes | `[]` | `[]` | `[]` | `[]` | `[]` | With `bungeecord`, the tokens of the `BungeeGuard` proxy plugin (or Velocity's `bungeeguard` mode, whose token is its forwarding secret) the proxy must present; a login without one of them is refused. Empty: no check. Like the `BungeeGuard` backend plugin, which is not needed on Hybrid. Environment: `HYBRID_PROXY__BUNGEEGUARD_TOKENS`. |
 | `trusted-proxies` | setting | yes | `[]` | `[]` | `[]` | `[]` | `[]` | Addresses or networks (`"10.0.0.0/8"`) of proxies and NAT gateways: exempt from the per-address connection limits. With `bungeecord`, forwarded data is then only taken from them (with `velocity-secret` also set: from them or with a token). Environment: `HYBRID_PROXY__TRUSTED_PROXIES`. |
+| `online-mode` | setting | yes | `true` | `true` | `true` | `true` | `true` | Whether the proxy checks its players' accounts (its own `online-mode`), like Paper's `proxies.velocity.online-mode`. With forwarding on, names in commands such as `/ban` and `/whitelist add` then stand for Minecraft accounts, also with `online-mode=false` on this server. Off, for a proxy in offline mode: for the offline-mode UUID of the name. Environment: `HYBRID_PROXY__ONLINE_MODE`. |
 | `allow-direct-connections` | setting | yes | `false` | `false` | `false` | `false` | `false` | With forwarding on, also accept players who connect directly instead of through the proxy. They are authenticated with the session server only in `online-mode`; with `online-mode=false` a direct player can join under any name (a warning is logged at startup). Off: they are refused. Environment: `HYBRID_PROXY__ALLOW_DIRECT_CONNECTIONS`. |
 
 #### `[multiversion]`
@@ -340,7 +351,8 @@ These apply to the whole server.
 | `skip-crashed` | setting | yes | `false` | `false` | `false` | `false` | `false` | A crash inside a plugin's code (a fatal signal or a watchdog kill) is recorded in `plugins/.crashed`. The server always starts again and loads the plugin again; only when it crashed the server at the last two runs in a row within ten minutes (a crash loop) one start goes without it, shown red in `/plugins`. `true` starts without a plugin after its first crash instead, until its library changes or `plugins/.crashed` is deleted. Environment: `HYBRID_PLUGINS__SKIP_CRASHED`. |
 | `development` | setting | yes | `false` | `false` | `false` | `false` | `false` | Development: the console command `hybrid plugin reload <id>` loads a new build of a plugin at runtime and moves its state. Old builds stay in memory. Not for production servers. Environment: `HYBRID_PLUGINS__DEVELOPMENT`. |
 | `pins` | security | yes | `""` | `""` | `""` | `""` | `""` | Pinned SHA-256 hashes of plugin libraries, `id=hex,id=hex`. Empty: every plugin package loads. Set: only listed plugins load, each only with its pinned hash (also at a development reload); others are refused and named in the log. Environment: `HYBRID_PLUGINS__PINS`. |
-| `runtime` | setting | yes | `"auto"` | `"auto"` | `"auto"` | `"auto"` | `"auto"` | Which build loads the plugins. The Linux release downloads and the Docker image run a static build, which cannot load libraries; it starts `hybrid-gnu` (built from the same commit against glibc) next to it in its place: `"auto"` when `plugins/` holds plugins (packages or Paper/Spigot jars), `"gnu"` always, `"static"` never (plugins are then not loaded). The archives and the image ship `hybrid-gnu`; the single Linux program downloads it from its own release. If it cannot be had, the server does not start. Other builds load plugins themselves and ignore this. Values: `"auto"`, `"gnu"`, `"static"`. Environment: `HYBRID_PLUGINS__RUNTIME`. |
+| `required` | security | yes | `[]` | `[]` | `[]` | `[]` | `[]` | Plugins the server must not run without, for example your land protection: `required = ["WorldGuard", "my-wasm-plugin"]`. Native, WebAssembly and Java plugins alike, by the name `/plugins` shows (or the id), whatever the case. While one of them is not running (it did not load, crashed or was disabled, or no plugin has the name), only operators can join, and the console says which one and why. Players who are online stay. Empty: the server runs without a plugin that failed, and everyone can join. Environment: `HYBRID_PLUGINS__REQUIRED`. |
+| `runtime` | setting | yes | `"auto"` | `"auto"` | `"auto"` | `"auto"` | `"auto"` | Which build loads the plugins. The Linux release downloads and the Docker image run a static build, which cannot load libraries; it starts `hybrid-gnu` (built from the same commit against glibc) next to it in its place: `"auto"` when `plugins/` holds plugins (packages, Paper/Spigot jars or WebAssembly plugins), `"gnu"` always, `"static"` never (plugins are then not loaded). The archives and the image ship `hybrid-gnu`; the single Linux program downloads it from its own release. If it cannot be had, the server does not start. Other builds load plugins themselves and ignore this. Values: `"auto"`, `"gnu"`, `"static"`. Environment: `HYBRID_PLUGINS__RUNTIME`. |
 
 #### `[plugins.openbukkit]`
 
@@ -349,6 +361,13 @@ These apply to the whole server.
 | `auto-setup` | setting | yes | `true` | `true` | `true` | `true` | `true` | When `plugins/` holds Paper or Spigot plugins and the layer is not installed, download the layer release made for this Hybrid version into `plugins/openbukkit/` and, without a runtime of the Java release the layer needs or newer, Eclipse Temurin of the newest Java release into `plugins/openbukkit/runtime/` (both checked by SHA-256); a runtime there that is older than that is replaced. Off (offline servers): the log says what to download and where to put it. Environment: `HYBRID_PLUGINS__OPENBUKKIT__AUTO_SETUP`. |
 | `auto-update` | setting | yes | `true` | `true` | `true` | `true` | `true` | When the installed layer (`plugins/openbukkit/`) is older than the release made for this Hybrid version, replace it at startup with that release (checked by SHA-256; the Java runtime and the layer's `config.toml` stay). Off for a layer you installed or built yourself: it is then never replaced. Downloads also need `auto-setup`. Environment: `HYBRID_PLUGINS__OPENBUKKIT__AUTO_UPDATE`. |
 | `pins` | security | yes | `""` | `""` | `""` | `""` | `""` | Allowed Paper and Spigot plugin jars by SHA-256, comma-separated (`hex` or `name=hex`). Empty: every Bukkit jar in `plugins/` loads, and the first one makes the server install and start the layer with its Java runtime. Set: the layer only starts when every Bukkit jar in `plugins/` has a listed hash; otherwise the log names each jar with its hash and no Java runtime starts. Environment: `HYBRID_PLUGINS__OPENBUKKIT__PINS`. |
+
+#### `[plugins.wasm]`
+
+| Key | Kind | Restart | `vanilla` | `balanced` | `spigot` | `performance` | `crowd` | Description |
+|---|---|---|---|---|---|---|---|---|
+| `auto-setup` | setting | yes | `true` | `true` | `true` | `true` | `true` | When `plugins/wasm/` holds WebAssembly plugins and the layer is not installed, download the layer release made for this Hybrid version into `plugins/wasm/` (checked by SHA-256). Off (offline servers): the log says what to download and where to put it. Environment: `HYBRID_PLUGINS__WASM__AUTO_SETUP`. |
+| `auto-update` | setting | yes | `true` | `true` | `true` | `true` | `true` | When the installed layer (`plugins/wasm/`) is older than the release made for this Hybrid version, replace it at startup with that release (checked by SHA-256; the plugins, `permissions.toml` and the plugins' folders stay). Off for a layer you installed or built yourself: it is then never replaced. Downloads also need `auto-setup`. Environment: `HYBRID_PLUGINS__WASM__AUTO_UPDATE`. |
 
 #### `[bedrock]`
 
@@ -364,6 +383,9 @@ These apply to the whole server.
 | `max-view-distance` | performance | yes | `12` | `12` | `12` | `12` | `12` | Largest chunk radius granted to Bedrock clients. Integer from 2 to 32. Environment: `HYBRID_BEDROCK__MAX_VIEW_DISTANCE`. |
 | `chunk-cache-sections` | performance | yes | `16384` | `16384` | `16384` | `16384` | `16384` | Translated chunk sections kept for all Bedrock players (each section is translated once for every viewer). About 4 KiB each. Integer from 0 to 1048576. Environment: `HYBRID_BEDROCK__CHUNK_CACHE_SECTIONS`. |
 | `threads` | performance | yes | `2` | `2` | `2` | `2` | `2` | Threads of the Bedrock frontend. Integer from 1 to 64. Environment: `HYBRID_BEDROCK__THREADS`. |
+| `attack-indicator` | setting | yes | `"actionbar"` | `"actionbar"` | `"actionbar"` | `"actionbar"` | `"actionbar"` | Where Bedrock players see the attack cooldown that Java shows at the crosshair: `"actionbar"` above the hotbar (action bar texts of the server take precedence), `"title"` as a title above the crosshair (it replaces the server's titles while it shows), `"off"` not at all. Values: `"actionbar"`, `"title"`, `"off"`. Environment: `HYBRID_BEDROCK__ATTACK_INDICATOR`. |
+| `lan-discovery` | security | yes | `false` | `false` | `false` | `false` | `false` | Show the server to consoles (Xbox, `PlayStation`, Switch) and other Bedrock clients on the same network under "Friends → LAN Games": answer NetherNet LAN discovery on `lan-discovery-bind` and accept joins from that list. An Xbox Live login is verified as usual; joins through the list from private addresses (RFC 1918, IPv6 unique local and link-local) may come without one even with `online-mode`: such players, and those whose connection offer names no identity, get the offline UUID of their name instead of their XUID's (whitelist and bans still apply). Anyone on the network can claim any name that way: never forward the discovery port from the internet. Broadcasts do not cross Docker's default bridge network: give the container its own address (macvlan) or the host network. Off: the port is not bound. Environment: `HYBRID_BEDROCK__LAN_DISCOVERY`. |
+| `lan-discovery-bind` | setting | yes | `"0.0.0.0:7551"` | `"0.0.0.0:7551"` | `"0.0.0.0:7551"` | `"0.0.0.0:7551"` | `"0.0.0.0:7551"` | Address and port of LAN discovery (`address:port`, or an address for port 7551). Clients ask on port 7551 by broadcast, which a socket bound to one address does not receive on Linux: several servers on one host need their own network namespace each (Docker macvlan). Environment: `HYBRID_BEDROCK__LAN_DISCOVERY_BIND`. |
 
 #### `[tunnel]`
 
@@ -419,6 +441,7 @@ view-distance = 8
 | `trade-maps-find-discovered` | performance |  | `false` | `false` | `false` | `false` | `false` | Cartographer maps may lead to structures other maps already lead to, so the search ends at the nearest one instead of searching on (Paper's `find-already-discovered.villager-trade`). Environment: `HYBRID_PERFORMANCE__STRUCTURE_SEARCHES__TRADE_MAPS_FIND_DISCOVERED`. |
 | `loot-maps-find-discovered` | performance |  | `"vanilla"` | `"vanilla"` | `"vanilla"` | `"vanilla"` | `"vanilla"` | The same for maps of loot tables; "vanilla" follows the table's `skip_existing_chunks` (Paper's `find-already-discovered.loot-tables`). Also accepts `"vanilla"`. Environment: `HYBRID_PERFORMANCE__STRUCTURE_SEARCHES__LOOT_MAPS_FIND_DISCOVERED`. |
 | `dolphin-treasure-search` | setting |  | `true` | `true` | `true` | `true` | `true` | Dolphins fed with fish search the nearest treasure structure; `false` skips it. Environment: `HYBRID_PERFORMANCE__STRUCTURE_SEARCHES__DOLPHIN_TREASURE_SEARCH`. |
+| `in-background` | performance |  | `false` | `true` | `true` | `true` | `true` | The searches run beside the world tick, which they can otherwise stop for a moment. Deviation: a container whose loot has a map opens, or gives items to a hopper, once the search is done, and a fed dolphin sets off then. The structures found are Vanilla's. `false` searches in the tick like Vanilla. Environment: `HYBRID_PERFORMANCE__STRUCTURE_SEARCHES__IN_BACKGROUND`. |
 
 #### `[performance.distances]`
 
@@ -455,7 +478,7 @@ view-distance = 8
 | `too-fast-lag-compensation` | fix |  | `false` | `true` | `true` | `true` | `true` | The "moved too quickly" check counts the moves a client sent in real time. Vanilla allows one move's distance per move packet handled since the last tick, but counts a batch of more than 5 as a single packet: on a lagging server, or behind a link that delivers packets in bursts, a player flying fast is teleported back. Deviation: up to 20 packets of a batch count as long as the client sent no more moves than 20 per second of real time (with a burst of up to 20); a client that sends more is still counted like Vanilla. Environment: `HYBRID_MOVEMENT__TOO_FAST_LAG_COMPENSATION`. |
 | `too-fast-exempt` | gameplay |  | `[]` | `[]` | `[]` | `[]` | `[]` | Players (names or UUIDs) the "moved too quickly" and "vehicle moved too quickly" checks skip, like Vanilla skips them for the owner of a singleplayer world: a player on a slow computer hosting a server for themselves is not teleported back. Names match regardless of case; the environment variable takes a comma-separated list. Example: `too-fast-exempt = ["Alex", "0f6d4b52-3b1e-4c7a-9a52-3d8c1e5f7a21"]`. Empty checks every player. Environment: `HYBRID_MOVEMENT__TOO_FAST_EXEMPT`. |
 | `wrong-movement-check` | security |  | `true` | `true` | `true` | `true` | `true` | Players whose movement does not match the server's collision result ("moved wrongly") or that move into a block are teleported back, like Vanilla's `handleMovePlayer`. Off accepts every move that passes the other checks. Environment: `HYBRID_MOVEMENT__WRONG_MOVEMENT_CHECK`. |
-| `unsent-chunk-check` | fix |  | `false` | `false` | `false` | `false` | `false` | Players that try to move into a chunk the server has not sent them yet (still loading or generating) are held where they are (teleported back) until it is there, so a fast flight (elytra, riptide) or a client that stopped waiting for its terrain never falls through the missing ground into the void or ends up inside the terrain once it arrives. Spectators are not held. Off in the `vanilla` profile: Vanilla accepts such moves, and its client glides on through chunks it does not have. Environment: `HYBRID_MOVEMENT__UNSENT_CHUNK_CHECK`. |
+| `unsent-chunk-check` | fix |  | `false` | `false` | `false` | `false` | `false` | Players that try to move into a chunk the server has not sent them yet (still loading or generating) are held where they are (teleported back) until it is there, so a fast flight (elytra, riptide) or a client that stopped waiting for its terrain never falls through the missing ground into the void or ends up inside the terrain once it arrives. A vehicle the player steers is held in the same way. Spectators are not held. Off in the `vanilla` profile: Vanilla accepts such moves, and its client glides on through chunks it does not have. Environment: `HYBRID_MOVEMENT__UNSENT_CHUNK_CHECK`. |
 | `dismount-releases-sneak` | gameplay |  | `false` | `true` | `true` | `true` | `true` | A player who gets off a vehicle with the sneak key stands up and lets go of the key, like Paper (`setShiftKeyDown(false)` after `stopRiding`): no crouching pose until the key is pressed again. Off keeps the key down like Vanilla, so the player crouches right after getting off. Environment: `HYBRID_MOVEMENT__DISMOUNT_RELEASES_SNEAK`. |
 
 #### `[hunger]`
@@ -637,12 +660,13 @@ view-distance = 8
 | Key | Kind | Restart | `vanilla` | `balanced` | `spigot` | `performance` | `crowd` | Description |
 |---|---|---|---|---|---|---|---|---|
 | `fast-break-check` | fix |  | `false` | `false` | `false` | `false` | `false` | Rejects a "stop digging" whose break progress stays short. Vanilla keeps such a dig pending without a limit and breaks the block once the time since the start covers the dig time (tool, Haste and Mining Fatigue, water, ground). On, the pending dig is rejected (the block is sent again, nothing drops) when it does not complete within the dig time seen so far plus one second. Instant mining, creative and normal digging with lag are not affected. Off in every profile, as Paper and Spigot have no such check. Environment: `HYBRID_ANTICHEAT__DIGGING__FAST_BREAK_CHECK`. |
+| `delayed-break-check` | fix |  | `false` | `true` | `true` | `true` | `true` | A block whose digging stopped too early breaks later, once the dig time is over. On, it breaks only if the player could still dig it then: in reach, inside the world border and outside the spawn protection. Otherwise the block stays (it is sent again, nothing drops), and a dig ends when the player changes the world. Vanilla checks this only when the digging starts. Environment: `HYBRID_ANTICHEAT__DIGGING__DELAYED_BREAK_CHECK`. |
 
 #### `[anticheat.interaction]`
 
 | Key | Kind | Restart | `vanilla` | `balanced` | `spigot` | `performance` | `crowd` | Description |
 |---|---|---|---|---|---|---|---|---|
-| `immobile-check` | fix |  | `false` | `true` | `true` | `true` | `true` | Ignores digging, placing, using items, interacting with entities, dropping and menu clicks of a dead player on the death screen or a sleeping player, like Paper. Vanilla handles them, so a client that does not respawn can still act. Environment: `HYBRID_ANTICHEAT__INTERACTION__IMMOBILE_CHECK`. |
+| `immobile-check` | fix |  | `false` | `true` | `true` | `true` | `true` | Ignores digging, placing, using items, interacting with entities, dropping and menu clicks of a dead player on the death screen or a sleeping player, like Paper. The same goes for arm swings, steering a vehicle, changing the hotbar slot, creative slots, bundle and crafter slots, beacons, signs and books. Vanilla handles them, so a client that does not respawn can still act. Environment: `HYBRID_ANTICHEAT__INTERACTION__IMMOBILE_CHECK`. |
 | `throttle` | fix |  | `false` | `true` | `true` | `true` | `true` | Ignores more than four item uses (placing blocks included) within 30 ms and disconnects a player that drops items more than 20 times in one tick, like Paper. Vanilla accepts as many as the per-tick packet limit lets through. Environment: `HYBRID_ANTICHEAT__INTERACTION__THROTTLE`. |
 
 #### `[anticheat.anti-xray]`
@@ -680,3 +704,56 @@ generate-structures = true
 | `generator` | `normal` | `normal`, `flat`, `void`, `amplified`, `large_biomes`, a dimension key, `plugin:<name>[:<id>]`, `bukkit:<Plugin>[:<id>]` | The terrain of a new world; a dimension key takes that dimension's generator, a plugin generator is stored in the world like `generation.generator`. |
 | `seed` | (empty) | text | The seed of a new world, like `level-seed`; empty for a random one. |
 | `generate-structures` | `true` | `true`, `false` | Whether a new world gets structures. |
+
+### Stand-in blocks for older clients
+
+Clients of an older version (`[multiversion]`) see each block their version lacks as a similar block it has. The optional `multiversion-blocks.toml` next to `hybrid.toml` changes that choice for single blocks; every other block keeps its built-in stand-in. The server never creates or rewrites the file: blocks of a new Minecraft version get their stand-ins from the built-in list with the Hybrid update. It is read at the start and by `/hybrid reload config` (players see a change when they join again); [`/hybrid multiversion blocks [<version>]`](commands.md) shows what applies.
+
+```toml
+[blocks]
+# Every older version that lacks the block (`minecraft:` may be left out).
+"minecraft:snow_bricks" = "minecraft:snow_block"
+# Property names that differ: <property of the block> = "<property of the stand-in>".
+"minecraft:icicle" = { block = "minecraft:amethyst_cluster", properties = { vertical_direction = "facing" } }
+
+# Only clients of one version (any of its release names); wins over [blocks] there.
+[versions."1.21.4".blocks]
+"minecraft:icicle" = "minecraft:pointed_dripstone"
+```
+
+Each state of the block shows as the stand-in with the same values of the properties it shares by name (or by the mapped name); other properties take the stand-in's default. An entry is skipped with one warning in the log and in the answer of the reload when the server does not know a block (also one a newer Minecraft version removed), a mapped property does not exist, the version has the block, or the version lacks the stand-in too (its clients keep the built-in one). Items keep their built-in stand-ins.
+
+### Resource packs per Minecraft version
+
+By default every player gets the same resource pack: `resource-pack` in `server.properties`. If that pack does not work in some Minecraft versions, you can give those versions their own pack, or none.
+
+**Do you need this?** Often one pack is enough: from Minecraft 1.20.2 on, a pack can contain [overlays](https://minecraft.wiki/w/Pack.mcmeta), folders that only some versions use. Use this file when one pack cannot cover all your players, for example for 1.20 and 1.20.1.
+
+1. Create the file `multiversion-resource-packs.toml` next to `hybrid.toml`.
+2. Add an entry for each version that needs something else than the normal pack. Write the version in quotes:
+
+```toml
+# Players on 1.21.4 get this pack.
+["1.21.4"]
+url = "https://example.com/pack-1.21.4.zip"
+sha1 = "0123456789abcdef0123456789abcdef01234567"
+
+# Players on 1.20.1 get no pack.
+["1.20.1"]
+send = false
+```
+
+3. Run `/hybrid reload config` or restart the server. Players get the new pack when they join again.
+
+| Key | Description |
+|---|---|
+| `url` | Where players download the pack (`https://` or `http://`). |
+| `sha1` | The SHA-1 of the zip file, 40 characters (`sha1sum pack.zip`). Optional, but without it players keep an old copy when you change the file under the same URL. |
+| `send` | `false`: these players get no pack and can join even with `require-resource-pack=true`. |
+
+- Versions without an entry get the normal pack from `server.properties`.
+- `require-resource-pack` and `resource-pack-prompt` count for the packs of this file too.
+- Some releases look the same to the server, such as 1.21 and 1.21.1. One entry covers both.
+- An entry with a mistake is skipped, and its players get the normal pack. The log and the answer of the reload name the entry and the mistake.
+- It also works behind the [Hybrid proxy](proxy.md) (update the proxy too) and behind other proxies. Only if another proxy translates older versions itself, the server sees every player on the proxy's version.
+- Packs that plugins send are not changed, and neither are Bedrock players. Hybrid does not convert packs between versions.

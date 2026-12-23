@@ -185,7 +185,7 @@ fn enchantment_levels(data: &[u8]) -> Option<Vec<(i32, i32)>> {
 /// One network NBT tag (component values come from the server's own stores or were validated).
 fn read_nbt(r: &mut Reader<'_>) -> Option<Tag> {
     let mut rest = r.rest();
-    let mut budget = hybrid_nbt::read::Budget::new(2 * 1024 * 1024, 512);
+    let mut budget = hybrid_nbt::read::Budget::input(rest.len());
     let tag = hybrid_nbt::read::read_network(&mut rest, &mut budget).ok()??;
     let used = r.remaining().checked_sub(rest.len())?;
     r.take(used).ok()?;

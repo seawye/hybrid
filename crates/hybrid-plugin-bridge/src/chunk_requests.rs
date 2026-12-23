@@ -6,24 +6,22 @@
 //! waiting requests get the freed tickets ([`between_ticks`]), so the workers do not wait for
 //! the next tick (Paper completes these requests on its main thread between ticks, too).
 //!
-//! Requests without generation first look the chunk's record up in the world's store (any
-//! world format) and are put into the pipeline only when the chunk exists. At most
+//! Requests without generation first look the chunk's status up in the world's store (any
+//! world format) and are put into the pipeline only when the chunk is finished: like Paper, one
+//! saved during its generation is not generated further for them. At most
 //! [`MAX_ADMITTED`] chunks have a request ticket at once (the rest waits in order), at most
 //! [`MAX_WAITING`] requests are open; a world without requests costs one emptiness check per
 //! tick.
 
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
-use std::sync::mpsc::Receiver;
 
 use hybrid_abi::{Status, status};
 use hybrid_base::ChunkPos;
 use hybrid_base::hash::FxHashMap;
-use hybrid_chunk::slots::{
-    Completion, CompletionTarget, InboxWaker, Priority, RecordKey, StoreOp, StoreResult, Token,
-};
+use hybrid_chunk::slots::{ChunkStatus, InboxWaker, Priority};
 use hybrid_plugin_host::ChunkRequestDone;
-use hybrid_world::chunks::{AdmissionKind, ChunkCapture, Chunks, FULL_LEVEL, TicketId};
+use hybrid_world::chunks::{AdmissionKind, Chunks, FULL_LEVEL, StoredStatuses, TicketId};
 
 use super::PluginWorld;
 use crate::PluginFrame;
@@ -78,20 +76,12 @@ struct Requested {
     waiters: Vec<Waiter>,
 }
 
-/// The record lookups of requests without generation: the store's inbox.
+/// The lookups of requests without generation.
+#[derive(Debug)]
 struct Lookups {
-    target: CompletionTarget,
-    results: Receiver<Completion>,
-    next_token: u64,
-    by_token: FxHashMap<u64, ChunkPos>,
-}
-
-impl std::fmt::Debug for Lookups {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Lookups")
-            .field("pending", &self.by_token.len())
-            .finish_non_exhaustive()
-    }
+    statuses: StoredStatuses,
+    next_number: u64,
+    by_number: FxHashMap<u64, ChunkPos>,
 }
 
 /// The plugins' asynchronous chunk requests of one world, owned by its thread.
@@ -186,37 +176,18 @@ impl ChunkRequests {
         self.waiting += 1;
     }
 
-    /// Asks the world's store whether a chunk was ever saved.
+    /// Asks the world's store whether a chunk is finished.
     fn look_up(&mut self, chunks: &Chunks, pos: ChunkPos) {
-        let ChunkCapture::Stored {
-            store, dimension, ..
-        } = chunks.capture_for_reader(pos)
-        else {
-            // Full in memory after all: load it like a generated one.
-            self.queue.push_back(pos);
-            self.wake(chunks);
-            return;
-        };
-        let waker = self.waker(chunks);
-        let lookups = self.lookups.get_or_insert_with(|| {
-            // The answers wake the world, so the found chunks are admitted between ticks.
-            let (target, results) = CompletionTarget::with_waker(waker);
-            Lookups {
-                target,
-                results,
-                next_token: 0,
-                by_token: FxHashMap::default(),
-            }
+        // The answers wake the world, so the found chunks are admitted between ticks.
+        let lookups = self.lookups.get_or_insert_with(|| Lookups {
+            statuses: StoredStatuses::new(chunks, Priority::ReadAhead),
+            next_number: 0,
+            by_number: FxHashMap::default(),
         });
-        let token = lookups.next_token;
-        lookups.next_token = lookups.next_token.wrapping_add(1);
-        lookups.by_token.insert(token, pos);
-        store.submit(
-            Token(token),
-            vec![StoreOp::Meta(RecordKey::chunk(dimension, pos))],
-            Priority::ReadAhead,
-            lookups.target.clone(),
-        );
+        let number = lookups.next_number;
+        lookups.next_number = lookups.next_number.wrapping_add(1);
+        lookups.by_number.insert(number, pos);
+        lookups.statuses.look_up(vec![(number, pos)]);
     }
 
     /// The world's waker for its other inboxes.
@@ -248,7 +219,10 @@ impl ChunkRequests {
             if let Some(requested) = self.chunks.get_mut(&pos)
                 && requested.stage == Stage::Queued
             {
-                if !chunks.admission_mut().try_acquire(pos, AdmissionKind::Plugin) {
+                if !chunks
+                    .admission_mut()
+                    .try_acquire(pos, AdmissionKind::Plugin)
+                {
                     self.queue.push_front(pos);
                     break;
                 }
@@ -276,14 +250,13 @@ impl ChunkRequests {
             return;
         };
         let mut results = Vec::new();
-        while let Ok(completion) = lookups.results.try_recv() {
-            if let Completion::Op { token, result, .. } = completion
-                && let Some(pos) = lookups.by_token.remove(&token.0)
-            {
-                results.push((pos, result));
+        let by_number = &mut lookups.by_number;
+        lookups.statuses.poll(|number, status| {
+            if let Some(pos) = by_number.remove(&number) {
+                results.push((pos, status));
             }
-        }
-        if lookups.by_token.is_empty() {
+        });
+        if by_number.is_empty() {
             // Nothing in flight: the inbox goes until the next lookup.
             self.lookups = None;
         }
@@ -296,16 +269,14 @@ impl ChunkRequests {
                 continue;
             }
             match result {
-                StoreResult::Meta(_) | StoreResult::Record(..) => {
+                Ok(Some(ChunkStatus::Full)) => {
                     if let Some(requested) = self.chunks.get_mut(&pos) {
                         requested.stage = Stage::Queued;
                         self.queue.push_back(pos);
                     }
                 }
-                StoreResult::Missing | StoreResult::Cancelled | StoreResult::Done => {
-                    self.finish(pos);
-                }
-                StoreResult::Failed(e) => {
+                Ok(_) => self.finish(pos),
+                Err(e) => {
                     log::warn!(
                         "A plugin's chunk request of {}, {} could not read the chunk: {e}",
                         pos.x,
@@ -643,7 +614,11 @@ mod tests {
         assert!(!requests.admit(&mut chunks));
         requests.drop_plugin(&mut chunks, "a");
         assert_eq!(requests.waiting, 1);
-        assert_eq!(requests.admitted.len(), 1, "b still waits on the shared ticket");
+        assert_eq!(
+            requests.admitted.len(),
+            1,
+            "b still waits on the shared ticket"
+        );
         requests.drop_plugin(&mut chunks, "b");
         assert!(requests.is_empty());
     }
@@ -668,12 +643,56 @@ mod tests {
     fn queue_saturation_refuses_excess_without_panic() {
         let pool = Arc::new(Held::default());
         let chunks = crate::test_level::flat_chunks(pool);
-        let mut requests = ChunkRequests::default();
-        requests.waiting = MAX_WAITING;
+        let mut requests = ChunkRequests {
+            waiting: MAX_WAITING,
+            ..ChunkRequests::default()
+        };
         requests.request(&chunks, "flood", ChunkPos::new(99, 99), true, 42);
         assert_eq!(requests.waiting, MAX_WAITING);
         let finished = requests.take_finished();
         assert_eq!(finished.len(), 1);
         assert_eq!(finished[0].token, 42);
+    }
+
+    /// A request without generation loads finished chunks only: one saved during its
+    /// generation is not generated further for it, also when the store does not know the
+    /// status and it is read from the record.
+    #[test]
+    fn requests_without_generation_leave_started_chunks() {
+        use hybrid_chunk::slots::{DimensionId, RecordKey, RecordMeta, StoreOp, Token};
+        use hybrid_chunk::store::{ChunkStore, CompletionTarget, MemoryStore};
+        let pool = Arc::new(Held::default());
+        let store = Arc::new(MemoryStore::default());
+        let mut chunks = crate::test_level::flat_chunks_in(pool.clone(), store.clone());
+        let info = chunks.info().clone();
+        let codec = hybrid_storage::AnvilCodec::new(&info, hybrid_storage::Compression::None);
+        let mut requests = ChunkRequests::default();
+        let saved = [ChunkStatus::Full, ChunkStatus::Terrain];
+        for (x, status) in (0..).zip(saved) {
+            use hybrid_chunk::slots::ChunkCodec as _;
+            let pos = ChunkPos::new(x, 0);
+            let mut chunk = hybrid_chunk::ProtoChunk::empty(pos, &info);
+            chunk.status = status;
+            let (_, bytes) = codec.encode(&chunk).unwrap();
+            let meta = RecordMeta {
+                status: RecordMeta::STATUS_UNKNOWN,
+                ..RecordMeta::default()
+            };
+            let key = RecordKey::chunk(DimensionId(0), pos);
+            let (to, _) = CompletionTarget::channel();
+            let put = vec![StoreOp::Put { key, meta, bytes }];
+            store.submit(Token(0), put, Priority::View(0), to);
+        }
+        for (token, x) in (0..3).zip(0..) {
+            requests.request(&chunks, "test", ChunkPos::new(x, 0), false, token);
+        }
+        for _ in 0..4 {
+            requests.admit(&mut chunks);
+            pool.run_all();
+        }
+        let refused: Vec<u64> = requests.take_finished().iter().map(|f| f.token).collect();
+        assert_eq!(refused.len(), 2, "{refused:?}");
+        assert!(refused.contains(&1) && refused.contains(&2), "{refused:?}");
+        assert!(requests.wants(ChunkPos::new(0, 0)));
     }
 }

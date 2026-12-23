@@ -171,12 +171,12 @@ pub fn blocked_by_item(t: &mut Tick<'_, '_>, defender: EntityId) {
             za = za * pow * f64::from(0.05_f32);
             if let Some(mut e) = t.ents.store.get_mut(defender) {
                 let v = e.as_ref().velocity();
-                e.set_velocity(Vec3::new(v.x - xa, v.y, v.z - za));
+                e.set_velocity(Vec3::new(v.x - xa, v.y + 0.0, v.z - za));
                 e.set_flags(EntityFlags::HAS_IMPULSE, true);
             }
             if t.ents.passengers_of(id).is_empty() {
                 let v = t.velocity();
-                t.set_velocity(Vec3::new(v.x + xa, v.y, v.z + za));
+                t.set_velocity(Vec3::new(v.x + xa, v.y + 0.0, v.z + za));
                 t.core_mut().set_flags(EntityFlags::HAS_IMPULSE, true);
             }
         }

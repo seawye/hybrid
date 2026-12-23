@@ -278,19 +278,45 @@ fn open_plugin_menu(
     .flatten()
 }
 
+/// What a block's menu does before a player sees it, for the [`open_bound`] of the same
+/// `session` (not 0) that follows: its lock and a crafter's first results, with their events.
+/// Whether the block may open; `None` when it or the player is gone.
+pub fn prepare_bound(
+    level: &mut Level,
+    player: EntityId,
+    name: &str,
+    pos: BlockPos,
+    session: u64,
+) -> Option<bool> {
+    let mut request = bound_request(level, Some(player), name, Component::text(""), pos)?;
+    // The locked message names the block, not the plugin's title.
+    if let Some(own) = level
+        .loaded_block(pos)
+        .and_then(|state| crate::block::container::menu_provider(level, state, pos))
+    {
+        request.title = own.title;
+    }
+    with_player(level, player, |inv, level, who, _, _, sink| {
+        super::prepare_with(inv, level, &request, who, session, sink)
+    })
+}
+
 /// Bind a plugin view to live slots. Resolve the block again after the plugin's open event:
-/// the container may have gone away or a chest may have acquired a second half.
+/// the container may have gone away or a chest may have acquired a second half. What
+/// [`prepare_bound`] did for the `session` is not done again.
 pub fn open_bound(
     level: &mut Level,
     player: EntityId,
     name: &str,
     title: Component,
     pos: BlockPos,
+    session: u64,
 ) -> Option<i32> {
     let request = bound_request(level, Some(player), name, title, pos)?;
     let ender = name == names::block::ENDER_CHEST;
     let kind = request.menu;
     with_player(level, player, |inv, level, who, _, drops, sink| {
+        inv.prepared.take_if(|p| p.session != session);
         open_with(inv, level, request, who, drops, sink, ender.then(Vec::new));
         let menu = inv.container.as_ref()?;
         (menu.kind == kind && menu.pos == pos).then_some(menu.state.container_id)
@@ -462,20 +488,38 @@ pub fn craft_prepare_now(
     hooks: &dyn crate::hooks::GameHooks,
     uuid: u128,
 ) {
+    let Some(container) = level
+        .entities
+        .player(player)
+        .map(|p| p.inventory.container.is_some())
+    else {
+        return;
+    };
     // The result goes out with it, so the player's tick does not ask the plugins again.
-    with_player(level, player, |inv, level, _, pos, _, sink| {
-        if inv.container.is_some() {
+    if container {
+        with_player(level, player, |inv, level, _, pos, _, sink| {
             // The crafting table's handlers ran when the plugin's change computed the result.
             with_view(inv, level, pos, None, None, |view| {
                 if view.menu.kind == MenuKind::Crafting && !view.menu.plugin {
                     view.flush_result_updates(sink);
                 }
             });
-        } else {
-            inv.craft_prepare_event(level.game_data(), hooks, uuid);
-            inv.flush_result_updates(sink);
-        }
+        });
+        return;
+    }
+    // The handlers of the 2 × 2 grid read the level with the player in it, as in its tick.
+    let world = crate::hooks::HookWorld::of(level);
+    let prepared = level.entities.player(player).and_then(|p| {
+        p.inventory
+            .craft_prepared(level.game_data(), hooks, world, uuid)
     });
+    if let Some(p) = level.entities.player_mut(player) {
+        if let Some(new) = prepared {
+            p.inventory.set_craft_prepared(new);
+        }
+        let sink = Arc::clone(&p.connection.sink);
+        p.inventory.flush_result_updates(sink.as_ref());
+    }
 }
 
 /// The stack in a slot of a player's open menu (its inventory menu when no container is
@@ -504,8 +548,13 @@ pub fn open_menu_size(level: &Level, player: EntityId) -> Option<usize> {
 /// `ServerPlayer.closeContainer`: the server closes a player's open container menu and tells
 /// the client. Returns whether the player is in the level.
 pub fn close_for(level: &mut Level, player: EntityId) -> bool {
+    close_for_as(level, player, 0)
+}
+
+/// [`close_for`] for the reason `why` ([`super::close_as`]).
+pub fn close_for_as(level: &mut Level, player: EntityId, why: u32) -> bool {
     with_player(level, player, |inv, level, who, _, drops, sink| {
-        close(inv, level, who, drops, Some(sink));
+        super::close_as(inv, level, who, drops, Some(sink), why);
     })
     .is_some()
 }
@@ -575,6 +624,30 @@ pub fn set_cursor(level: &mut Level, player: EntityId, stack: ItemStack) -> Opti
     })
 }
 
+/// Opens the menu of a container entity (its `createMenu`) or a mount's inventory
+/// (`openHorseInventory`) for a plugin, on the entity's live slots, with the plugin's title.
+pub fn open_entity(
+    level: &mut Level,
+    player: EntityId,
+    owner: EntityId,
+    mount: bool,
+    title: Component,
+) -> Option<i32> {
+    let mut request = if mount {
+        crate::menu::mount::menu_of(&level.entities, owner, player)?
+    } else {
+        crate::minecart::menu_request(&level.entities, owner, Some(player))?
+    };
+    request.title = title;
+    let storage = request.storage;
+    with_player(level, player, |inv, level, who, _, drops, sink| {
+        open_with(inv, level, request, who, drops, sink, None);
+        let menu = inv.container.as_ref()?;
+        (menu.storage == storage).then_some(menu.state.container_id)
+    })
+    .flatten()
+}
+
 /// Opens storage directly on its owner. No slot is copied on open or close.
 pub fn open_player_storage(
     level: &mut Level,
@@ -591,6 +664,7 @@ pub fn open_player_storage(
             names::block::ENDER_CHEST,
             title,
             BlockPos::default(),
+            0,
         );
     }
     let storage = Storage::Player(owner, ender);

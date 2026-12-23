@@ -352,7 +352,7 @@ pub fn use_on(
     if in_fire(level, &aabb) {
         // `destroyIfInFire` right away: killed by `inFire`, dropped without a cause.
         let name = level.entities.decor(id).and_then(|d| d.name.clone());
-        level.entities.despawn(id);
+        level.despawn(id);
         level.play_sound(
             None,
             entity_pos.x,
@@ -429,16 +429,15 @@ pub fn interact(
 
 /// `removePassenger` of a cushion that stays: the get-up sound.
 pub fn passenger_left(ents: &Entities, env: &mut Env<'_>, id: EntityId) {
-    if ents.store.get(id).is_some_and(|e| e.kind() == ids::CUSHION) {
-        super::play_sound(
-            ents,
-            env,
-            id,
-            names::sound_event::ENTITY_CUSHION_GET_UP,
-            1.0,
-            1.0,
-        );
+    if let Some(sound) = get_up_sound(ents, id) {
+        super::play_sound(ents, env, id, sound, 1.0, 1.0);
     }
+}
+
+/// The sound of a passenger that gets up from `id`, if that is a cushion that makes sounds.
+pub(crate) fn get_up_sound(ents: &Entities, id: EntityId) -> Option<&'static str> {
+    let d = ents.decor(id).filter(|d| !d.silent)?;
+    matches!(d.data, DecorData::Cushion(_)).then_some(names::sound_event::ENTITY_CUSHION_GET_UP)
 }
 
 /// `tickAtCheckInterval`: lava and fire at the cushion destroy it.

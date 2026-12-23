@@ -33,7 +33,7 @@ use crate::state::mob::brain::ActivityData;
 pub use crate::state::mob::brain::{Activity, Brain, Child, Node, Schedule};
 
 impl Tracker {
-    /// `EntityTracker.currentPosition` for the item after pickup.
+    /// `EntityTracker.currentPosition` for an item that left the world.
     fn item_eye(mut pos: Vec3) -> Tracker {
         pos.y += f64::from(hybrid_data::entity::ids::ITEM.info().eye_height);
         Tracker::at(pos)
@@ -470,7 +470,7 @@ impl Brain {
 
     /// `EntityTracker` keeps the discarded item visible at its final position. Preserve
     /// that position until the sensor or the running behaviours replace their memories.
-    pub(super) fn item_picked_up(&mut self, item: EntityId, pos: Vec3) {
+    pub(crate) fn item_left(&mut self, item: EntityId, pos: Vec3) {
         use MemoryType as M;
         if self.entity(M::NearestVisibleWantedItem) == Some(item) {
             self.set(M::NearestVisibleWantedItem, MemValue::Vec3(pos));

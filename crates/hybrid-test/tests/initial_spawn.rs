@@ -1,8 +1,11 @@
 //! The spawn a new world searches (`MinecraftServer.setInitialSpawn`, #554) for `level-seed=1`.
 //! The column it picks lies under trees of neighbouring chunks, so the height depends on the
 //! order in which chunks are decorated: Vanilla 26.3 itself wrote Y 78, 78, 78, 74 and 70 in
-//! five runs. The search decorates in Vanilla's order in every profile (the `balanced` profile
-//! otherwise decorates in its own order), which gives Vanilla's most frequent result.
+//! five runs, Vanilla 26.4.1 Y 78, 70, 70, 78 and 78 (its Y 78 runs have the birch leaves at
+//! Y 74 to 77 and leaf litter facing south below them, the Y 70 runs neither; Paper's own chunk
+//! system writes Y 70 with leaf litter facing west). The search decorates in Vanilla's order in
+//! every profile (the `balanced` profile otherwise decorates in its own order), which gives
+//! Vanilla's most frequent result.
 
 #![allow(
     clippy::unwrap_used,
@@ -15,7 +18,7 @@ use hybrid_server::{Server, ServerBuilder, VanillaPack};
 use hybrid_storage::level_dat::LevelData;
 
 /// The spawn of a new default overworld with `level-seed=1` in Vanilla's order of features
-/// steps, Vanilla 26.3's most frequent one.
+/// steps, the most frequent one of Vanilla 26.3 and 26.4.1.
 const VANILLA_SEED_1: [i32; 3] = [160, 78, 160];
 
 /// A new server folder with `level-seed=1` in `profile` (`name` keeps tests apart).

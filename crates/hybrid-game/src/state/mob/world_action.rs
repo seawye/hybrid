@@ -104,6 +104,10 @@ pub enum WorldAction {
     BurningInCauldron(BlockPos),
     /// `BellBlock.attemptToRing(entity, level, pos, null)`.
     RingBell(BlockPos, Option<EntityId>),
+    /// `Block.popResource(level, pos, stack)`.
+    PopResource(BlockPos, crate::item::ItemStack),
+    /// `CaveVines.use(entity, …)`: the entity picks the glow berries of the vine.
+    PickGlowBerries(BlockPos, EntityId),
     /// `BoneMealItem.growCrop` on the block (a villager's bone meal).
     BoneMeal(BlockPos),
     /// `ServerLevel.sendParticles`.
@@ -135,6 +139,7 @@ pub enum WorldAction {
     /// turtle eggs; `can_destroy` is `canDestroyEgg`.
     TrampleTurtleEgg {
         pos: BlockPos,
+        by: EntityId,
         can_destroy: bool,
         randomness: i32,
     },

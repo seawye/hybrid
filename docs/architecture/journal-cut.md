@@ -69,7 +69,11 @@ once. A chunk whose entities unload is written and cleared.
 The save rounds before a cut (`start_pre_rounds`, every 100 ticks in the second half of the
 interval, every 20 in its last 100) also start a record round (`Level::start_record_round`).
 The round writes every chunk with entities or block entities back from the time left in the ticks,
-at most 2 ms per tick. Its records join the next group like any record written before the cut.
+at most 2 ms per tick. A chunk's entity records are worked out in parts of 16 on the tick helper
+threads, and a chunk whose records would not fit the step's remaining budget at the recent time
+per record waits for the next tick; every step writes at least one chunk. A cut with fewer chunks
+than one part of its fork splits their records among the threads the same way. Its records join
+the next group like any record written before the cut.
 On an overloaded server the round falls behind. The cut stays correct, only the positions and
 timers in the journal get older.
 

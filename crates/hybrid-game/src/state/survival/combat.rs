@@ -1,5 +1,7 @@
-use crate::state::damage::DamageSource;
+use crate::state::damage::{DamageKind, DamageSource};
+use hybrid_base::Vec3;
 use hybrid_protocol::text::Component;
+use hybrid_world::entity::EntityId;
 
 /// `FallLocation`: where a fall started.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,15 +47,51 @@ pub struct SourceNames {
     pub lives: (u64, u64),
 }
 
-/// `CombatEntry`.
+/// `CombatEntry`: a hit as the death messages and the plugins read it. A tracker keeps one per
+/// hit, so it holds only that part of the damage source and the names of its entities.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CombatEntry {
-    pub source: DamageSource,
-    pub damage: f32,
+    /// The damage type.
+    pub kind: DamageKind,
     pub fall_location: Option<FallLocation>,
+    pub damage: f32,
     pub fall_distance: f32,
-    /// The names of the source's entities.
-    pub names: SourceNames,
+    /// The causing entity (`getEntity`).
+    pub cause: Option<EntityId>,
+    /// The direct entity (`getDirectEntity`).
+    pub direct: Option<EntityId>,
+    /// `damageSourcePosition`, else the direct entity's position at the hit.
+    pub position: Option<Vec3>,
+    /// Translation key of the causing entity's type ([`DamageSource::cause_name`]).
+    pub cause_name: Option<&'static str>,
+    /// The causing entity's name ([`SourceNames::cause`]).
+    pub cause_display: Option<Box<AttackerName>>,
+    /// The direct entity's name ([`SourceNames::direct`]).
+    pub direct_display: Option<Box<Component>>,
+}
+
+impl CombatEntry {
+    /// The entry of a hit of `damage` from `source`, whose entities have `names`.
+    pub fn new(
+        source: &DamageSource,
+        damage: f32,
+        fall_location: Option<FallLocation>,
+        fall_distance: f32,
+        names: SourceNames,
+    ) -> Self {
+        CombatEntry {
+            kind: source.kind,
+            fall_location,
+            damage,
+            fall_distance,
+            cause: source.cause,
+            direct: source.direct,
+            position: source.position,
+            cause_name: source.cause_name,
+            cause_display: names.cause,
+            direct_display: names.direct,
+        }
+    }
 }
 
 /// `CombatTracker`. `tick_count` is the owner's `tickCount`.

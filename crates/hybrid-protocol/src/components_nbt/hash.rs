@@ -9,6 +9,8 @@
 //! booleans (bytes in NBT), lists of numbers (arrays in NBT) and text components, which are
 //! hashed in the canonical form `ComponentSerialization.CODEC` writes after decoding.
 
+use std::borrow::Cow;
+
 use hybrid_nbt::{Compound, Tag};
 
 use super::{F, M, RegistryNames, S, elements, schema, to_nbt, type_name};
@@ -237,7 +239,7 @@ fn bool_or_generic(tag: &Tag) -> u32 {
 }
 
 /// The elements of a list-like tag, if it is one.
-fn items(tag: &Tag) -> Option<Vec<Tag>> {
+fn items(tag: &Tag) -> Option<Cow<'_, [Tag]>> {
     match tag {
         Tag::List(_) | Tag::ByteArray(_) | Tag::IntArray(_) | Tag::LongArray(_) => {
             elements(tag).ok()
@@ -398,7 +400,7 @@ fn text(tag: &Tag) -> u32 {
         Tag::Compound(c) => text_compound(c, &[]),
         _ => match items(tag) {
             Some(items) => match items.split_first() {
-                Some((first, rest)) => text_with(first, rest),
+                Some((first, rest)) => text_with(first, &rest.iter().collect::<Vec<_>>()),
                 None => generic(tag),
             },
             None => generic(tag),
@@ -407,7 +409,7 @@ fn text(tag: &Tag) -> u32 {
 }
 
 /// `first` with `rest` appended as siblings (`ComponentSerialization.createFromList`).
-fn text_with(first: &Tag, rest: &[Tag]) -> u32 {
+fn text_with(first: &Tag, rest: &[&Tag]) -> u32 {
     if rest.is_empty() {
         return text(first);
     }
@@ -415,12 +417,12 @@ fn text_with(first: &Tag, rest: &[Tag]) -> u32 {
         Tag::Compound(c) => text_compound(c, rest),
         Tag::String(s) => map(vec![
             (string("text"), string(s)),
-            (string("extra"), list(rest.iter().map(text))),
+            (string("extra"), list(rest.iter().map(|t| text(t)))),
         ]),
         _ => match items(first) {
             Some(inner) => match inner.split_first() {
                 Some((head, tail)) => {
-                    let all: Vec<Tag> = tail.iter().chain(rest).cloned().collect();
+                    let all: Vec<&Tag> = tail.iter().chain(rest.iter().copied()).collect();
                     text_with(head, &all)
                 }
                 None => generic(first),
@@ -430,7 +432,7 @@ fn text_with(first: &Tag, rest: &[Tag]) -> u32 {
     }
 }
 
-fn text_compound(c: &Compound, appended: &[Tag]) -> u32 {
+fn text_compound(c: &Compound, appended: &[&Tag]) -> u32 {
     let mut entries = Vec::with_capacity(c.len());
     let mut plain = true;
     for (k, v) in c.iter() {
@@ -455,11 +457,13 @@ fn text_compound(c: &Compound, appended: &[Tag]) -> u32 {
         plain &= k == "text";
         entries.push((string(k), h));
     }
-    let mut siblings: Vec<Tag> = c.get("extra").and_then(items).unwrap_or_default();
-    siblings.extend_from_slice(appended);
-    if !siblings.is_empty() {
+    let siblings = c.get("extra").and_then(items).unwrap_or_default();
+    if !siblings.is_empty() || !appended.is_empty() {
         plain = false;
-        entries.push((string("extra"), list(siblings.iter().map(text))));
+        entries.push((
+            string("extra"),
+            list(siblings.iter().chain(appended.iter().copied()).map(text)),
+        ));
     }
     if plain
         && entries.len() == 1

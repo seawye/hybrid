@@ -144,21 +144,28 @@ ProtocolLib reach.
 5. When `load` or `enable` fails, the host logs it and disables that plugin. The others keep
    running.
 6. A plugin call that panics answers `PANICKED`. The host disables the plugin and the server
-   keeps running.
+   keeps running. An event handler that panics leaves the plugin enabled and
+   [cancels the event](plugins-events.md#when-a-handler-panics); a child plugin is disabled.
 
 ## Owners, contexts and threads
 
 - `[global]` functions may be called from **any thread**, including plugin threads (the
   Open Bukkit Layer's JVM). They answer from server-wide state, which may be up to one tick old.
-- `[read(x)]` and `[write(x)]` take the `Ctx` of a callback. A host may accept any live context
-  that can reach the subject `x`, which is simplest for a single-threaded server. `WRONG_OWNER`
-  is the refusal a multithreaded host gives when the context's owner does not own `x`. A
-  context is valid only during its callback. Refuse a stale one with `WRONG_PHASE` *(crate)*.
-  *(Server)* A world's callback reads a player of another world as that world ended its last
-  tick (position, velocity, health, food, experience, game mode and similar values); writes
-  to it answer `WRONG_OWNER`. The events of player joins, leaves, chat, commands and plugin
-  messages run with every world lent, so their handlers read, change and teleport across
-  worlds at once.
+- `[read(x)]` and `[write(x)]` take a `Ctx`: the context of a callback, or, for code outside
+  every callback (plugin threads, the network), the thread's context from `scheduler.thread_ctx`
+  (ABI 1.2), which owns no world. A host may accept any live context that can reach the
+  subject `x`, which is simplest for a single-threaded server. `WRONG_OWNER` is the refusal a
+  multithreaded host without a handover gives when the context's owner does not own `x`. A
+  callback's context is valid only during its callback. Refuse a stale or NULL one with
+  `WRONG_PHASE` *(crate)*.
+  *(Server)* One gate routes every such call
+  ([plugin world access](architecture/plugin-world-access.md)): a world the context holds
+  answers at once; a write from a hook site that lends its world read-only applies right after
+  the current step (an entity's tick, a packet), and the plugin reads it back at once. Any other
+  world hands itself over to the caller at its next safe point. A player of another world reads
+  as that world ended its last tick (position, velocity, health, food, experience, game mode and
+  similar values). The events of player joins, leaves, chat, commands and plugin messages run
+  with every world lent, so their handlers read, change and teleport across worlds at once.
 - Owners (`owner::*`):
 
   | Owner | Runs |
@@ -191,7 +198,7 @@ server gives through `ServerHost::spawn_background`.
 
 - `events.subscribe` takes a kind and a priority:
   `LOWEST` < `LOW` < `NORMAL` < `HIGH` < `HIGHEST` < `MONITOR`.
-- **Which kinds first.** These 34 kinds carry the common plugins of the Open Bukkit Layer:
+- **Which kinds first.** These 35 kinds carry the common plugins of the Open Bukkit Layer:
   - joining: `PLAYER_PRE_LOGIN`, `PLAYER_LOGIN`, `PLAYER_JOIN`, `PLAYER_LEAVE`;
   - chat and commands: `PLAYER_CHAT`, `PLAYER_COMMAND`, `SERVER_COMMAND`;
   - moving: `PLAYER_MOVE`, `PLAYER_TELEPORT`, `PLAYER_CHANGE_WORLD`, `PLAYER_RESPAWN`,
@@ -200,8 +207,8 @@ server gives through `ServerHost::spawn_background`.
     `ENTITY_PICKUP_ITEM`;
   - blocks and protection: `BLOCK_BREAK`, `BLOCK_PLACE`, `BLOCK_IGNITE`, `BLOCK_PISTON`,
     `ENTITY_EXPLODE`, `ENTITY_CHANGE_BLOCK`;
-  - combat and life: `ENTITY_SPAWN`, `ENTITY_DAMAGE`, `PLAYER_DEATH`, `ENTITY_DROPS`,
-    `PLAYER_FOOD_LEVEL_CHANGE`;
+  - combat and life: `ENTITY_SPAWN`, `ENTITY_DAMAGE`, `PLAYER_DEATH`, `ENTITY_DYING`,
+    `ENTITY_DROPS`, `PLAYER_FOOD_LEVEL_CHANGE`;
   - menus: `INVENTORY_OPEN`, `INVENTORY_CLICK`, `INVENTORY_DRAG`, `INVENTORY_CLOSE`;
   - worlds: `CHUNK_LOAD`, `CHUNK_UNLOAD`, `WORLD_UNLOAD`.
 

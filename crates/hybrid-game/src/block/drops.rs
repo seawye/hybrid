@@ -55,7 +55,7 @@ pub fn drop_resources_by(
         pos,
         state,
         &tool,
-        breaker,
+        (breaker, breaker.is_some()),
         data,
         &mut random,
         &mut stacks,
@@ -88,15 +88,18 @@ pub fn drop_resources_by(
             .filter(|&b| level.entities.player(b).is_some())
             .and_then(|b| level.entities.store.get(b).map(|e| e.uuid()))
             .unwrap_or(0);
-        let xp = super::break_hooks::break_experience(level, state, &tool);
-        let world = crate::hooks::HookWorld::of(level);
-        let Some(xp) = block_drop_event(&*hooks, world, player, pos, state, &mut stacks, xp) else {
-            return;
-        };
+        let mut drops = BreakDrops::new(true, false);
         for stack in stacks {
-            pop_resource(level, pos, stack);
+            pop_into(level, pos, stack, &mut drops);
         }
-        super::break_hooks::spawn_after_break_with(level, state, pos, &tool, xp);
+        let xp = super::break_hooks::break_experience(level, state, &tool);
+        let mut ev = drops.event(level, player, pos, state, xp);
+        hooks.event_level(&mut crate::hooks::LentLevel::with_entities(level), &mut ev);
+        drops.finish(level, pos, &ev);
+        if !ev.cancelled {
+            let xp = crate::hooks::experience_value(ev.value);
+            super::break_hooks::spawn_after_break_with(level, state, pos, &tool, xp);
+        }
         return;
     }
     for stack in stacks {
@@ -117,7 +120,7 @@ pub fn block_loot(
     pos: BlockPos,
     state: BlockState,
     tool: &ItemStack,
-    breaker: Option<EntityId>,
+    (breaker, breaker_present): (Option<EntityId>, bool),
     data: &hybrid_gamedata::GameData,
     random: &mut dyn crate::loot::LootRandom,
     out: &mut Vec<ItemStack>,
@@ -135,7 +138,7 @@ pub fn block_loot(
         enchantment_level: &enchantment_level,
         item_in_tag: &item_in_tag,
         explosion_radius: None,
-        this_present: breaker.is_some(),
+        this_present: breaker_present,
         entity: None,
         block_entity: Some(&components),
         this_entity: breaker,
@@ -192,7 +195,7 @@ pub fn break_naturally(
             pos,
             loot,
             tool,
-            breaker,
+            (breaker, breaker.is_some()),
             data,
             &mut random,
             &mut stacks,
@@ -210,43 +213,6 @@ pub fn break_naturally(
         level.game_event_block(crate::game_events::events().block_destroy, pos, context);
     }
     destroyed
-}
-
-/// The most stacks a plugin may make a broken block drop.
-const MAX_PLUGIN_DROPS: usize = 64;
-
-/// The most experience a plugin may make a broken block drop.
-const MAX_PLUGIN_EXPERIENCE: i64 = 100_000;
-
-/// Fires `BLOCK_DROP` for the block `state` at `pos` that `player` (0 for none) broke:
-/// handlers may replace `stacks` and change the `experience`. `None` when cancelled (nothing
-/// drops).
-pub fn block_drop_event(
-    hooks: &dyn crate::hooks::GameHooks,
-    world: crate::hooks::HookWorld<'_>,
-    player: u128,
-    pos: BlockPos,
-    state: BlockState,
-    stacks: &mut Vec<ItemStack>,
-    experience: i32,
-) -> Option<i32> {
-    let mut ev = crate::hooks::Event {
-        player,
-        pos,
-        state: Some(state),
-        item: crate::hooks::items_snbt(stacks.iter()),
-        value: i64::from(experience),
-        ..crate::hooks::Event::new(crate::hooks::EventKind::BlockDrop)
-    };
-    hooks.event(world, &mut ev);
-    if ev.cancelled {
-        return None;
-    }
-    if let Some(mut items) = ev.item_out.as_deref().and_then(crate::hooks::parse_items) {
-        items.truncate(MAX_PLUGIN_DROPS);
-        *stacks = items;
-    }
-    Some(i32::try_from(ev.value.clamp(0, MAX_PLUGIN_EXPERIENCE)).unwrap_or(0))
 }
 
 /// The state whose loot `state` at `pos` drops: `MovingPistonBlock.getDrops` rolls the moved
@@ -323,13 +289,18 @@ pub fn explosion_loot(
 
 /// Item spawns belonging to one player break, before the drop event. No capture is
 /// installed on the world, so independent writes and neighbour drops cannot join it.
+///
+/// The item entities are made as the block drops them, but join the world only after the event
+/// ([`Self::finish`]): until then they are in `Entities::unadded`, where handlers read and
+/// change them. Every way out of the break ends in `finish` or [`Self::release`].
 #[derive(Default)]
 pub(crate) struct BreakDrops {
     pub(crate) suppressed: bool,
     pub(crate) snapshot: String,
     notify: bool,
+    /// The drops of a level that keeps no entities.
     pub(crate) stacks: Vec<ItemStack>,
-    motion: Vec<(Vec3, Option<Vec3>, i16)>,
+    made: Vec<EntityId>,
 }
 
 impl BreakDrops {
@@ -353,24 +324,103 @@ impl BreakDrops {
         velocity: Option<Vec3>,
         delay: i16,
     ) {
-        if self.suppressed {
+        if self.suppressed || stack.is_empty() {
             return;
         }
         if self.notify {
-            self.motion.push((at, velocity, delay));
-            self.stacks.push(stack);
+            let (uuid, y_rot, motion, random) = crate::seeds::new_item_entity(&level.seeds);
+            let network_id = level.network_ids().next();
+            let id = level.entities.make_item(
+                network_id,
+                uuid,
+                at,
+                velocity.unwrap_or(motion),
+                y_rot,
+                ItemData::new(stack, delay, None, random),
+            );
+            level.entities.unadded.push(id);
+            self.made.push(id);
         } else {
             spawn_item_moving(level, at, stack, velocity, delay, None);
         }
     }
 
-    pub(crate) fn release(self, level: &mut Level, pos: BlockPos) {
-        for (i, stack) in self.stacks.into_iter().enumerate() {
-            if let Some(&(at, velocity, delay)) = self.motion.get(i) {
-                spawn_item_moving(level, at, stack, velocity, delay, None);
-            } else {
-                pop_resource(level, pos, stack);
+    /// The `BLOCK_DROP` event of these drops: the stacks and their item entities, one for one.
+    pub(crate) fn event(
+        &mut self,
+        level: &Level,
+        player: u128,
+        pos: BlockPos,
+        state: BlockState,
+        experience: i32,
+    ) -> crate::hooks::Event {
+        let entities = &level.entities;
+        self.made.retain(|&id| entities.item(id).is_some());
+        let uuid = |&id: &EntityId| entities.store.get(id).map_or(0, |e| e.uuid());
+        let made = self.made.iter().filter_map(|&id| entities.item(id));
+        let stacks = made.map(|item| &*item.stack).chain(&self.stacks);
+        crate::hooks::Event {
+            player,
+            pos,
+            state: Some(state),
+            text: std::mem::take(&mut self.snapshot),
+            item: crate::hooks::items_snbt(stacks),
+            value: i64::from(experience),
+            entities: self.made.iter().map(uuid).collect(),
+            ..crate::hooks::Event::new(crate::hooks::EventKind::BlockDrop)
+        }
+    }
+
+    /// Adds the item entities the handlers of `ev` left to the world: not those of a cancelled
+    /// event, those a handler removed or took off the list (`text_out`, one `0` or `1` each).
+    /// A new list of stacks (`item_out`) replaces the stacks of the ones left, in order.
+    pub(crate) fn finish(self, level: &mut Level, pos: BlockPos, ev: &crate::hooks::Event) {
+        let add = match &ev.text_out {
+            Some(crate::hooks::NewText::Plain(add)) => add.as_bytes(),
+            _ => &[],
+        };
+        let mut stacks = crate::hooks::drops_out(ev).map(Vec::into_iter);
+        for (i, &id) in self.made.iter().enumerate() {
+            let there = level.entities.item(id).is_some();
+            let mut keep = there && !ev.cancelled && add.get(i) != Some(&b'0');
+            if keep && let Some(stacks) = &mut stacks {
+                let stack = stacks.next();
+                keep = stack.is_some();
+                if let (Some(stack), Some(item)) = (stack, level.entities.item_mut(id))
+                    && *item.stack != stack
+                {
+                    *item.stack = stack;
+                }
             }
+            Self::settle(level, id, keep);
+        }
+        if ev.cancelled {
+            return;
+        }
+        for stack in stacks.into_iter().flatten() {
+            pop_resource(level, pos, stack);
+        }
+    }
+
+    /// Adds the item entities to the world without the event.
+    pub(crate) fn release(self, level: &mut Level) {
+        for id in self.made {
+            Self::settle(level, id, true);
+        }
+    }
+
+    /// Ends the wait of the item entity `id`: it joins the world or goes unannounced. Nothing
+    /// for one a handler removed.
+    fn settle(level: &mut Level, id: EntityId, keep: bool) {
+        level.entities.unadded.retain(|&other| other != id);
+        let Some(item) = level.entities.item(id) else {
+            return;
+        };
+        if keep && !item.stack.is_empty() {
+            crate::gameplay_actions::added_to_world(&level.entities, id);
+            level.spawned(id, crate::hooks::codes::spawn_reason::DEFAULT, 0);
+        } else {
+            level.entities.despawn_unspawned(id);
         }
     }
 }

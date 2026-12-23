@@ -1,17 +1,17 @@
 //! The thread of a world in parallel mode: ticks on command, runs the world's tasks in between,
-//! and keeps a world whose tick panicked until the stop saves it.
+//! and keeps a world whose tick panicked until the server stops.
 
 use hybrid_platform::thread::mailbox::{self, Receiver, Sender};
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
-use super::{ServerMsg, StartError, crash, lent};
+use super::{Server, ServerMsg, StartError, crash, lent};
 use crate::budget::Budget;
 use crate::compute::Compute;
 use crate::global::Global;
 use crate::watchdog::Heartbeat;
-use crate::world::{ServerWorld, TickContext, WorldTask};
+use crate::world::{ServerWorld, TickContext, WorldId, WorldTask};
 
 /// What the server sends a world thread.
 pub(super) enum WorldMsg {
@@ -27,7 +27,7 @@ pub(super) enum WorldMsg {
     /// Lends the world to the server thread for global plugin callbacks and waits until it is
     /// given back ([`lent`]).
     Lend(std::sync::mpsc::Sender<lent::LentWorld>),
-    /// Saves (chunks only with `save`) and ends the thread.
+    /// Saves the world and ends the thread; without `save` nothing of it is saved.
     Stop {
         save: bool,
     },
@@ -35,7 +35,7 @@ pub(super) enum WorldMsg {
 
 pub(super) struct WorldThread {
     pub(super) sender: Sender<WorldMsg>,
-    /// Ends with an error when the world could not be saved after a crash.
+    /// Ends with an error when the world crashed: it is not saved then.
     pub(super) handle: JoinHandle<()>,
 }
 
@@ -116,6 +116,9 @@ fn world_loop(
     frame: &std::sync::Arc<crate::frame::Frame>,
     heartbeat: &Heartbeat,
 ) {
+    // The thread owns its world outside of holds: its own calls on it are refused instead of
+    // waiting for itself, and its synchronous chunk loads decline the generators they wait for.
+    let _owned = crate::plugins::own_worlds(global, slot.as_deref().into_iter());
     for msg in receiver {
         heartbeat.enter(&global.ticking.clock);
         let Some(world) = slot.as_deref_mut() else {
@@ -155,7 +158,11 @@ fn world_loop(
                 }
             }
             WorldMsg::Stop { save } => {
-                world.stop(global, frame, save);
+                if save {
+                    world.stop(global, frame);
+                } else {
+                    world.abandon(global);
+                }
                 heartbeat.leave();
                 return;
             }
@@ -165,10 +172,10 @@ fn world_loop(
     }
 }
 
-/// After a panic the world neither ticks nor runs tasks any more; the server stops, and the
-/// stop saves the world as it was at the crash, like Vanilla's `stopServer` after a crashed
-/// tick. A panic of that save ends the thread with an error, so the shutdown can say the world
-/// was not saved.
+/// After a panic the world neither ticks nor runs tasks any more, and it is not saved: what a
+/// phase had taken out of it (its entities, its players) went with the unwind, so it keeps its
+/// last save. The server stops, and the thread ends with an error, so the shutdown can say the
+/// world was not saved.
 fn crashed_loop(
     world: &mut ServerWorld,
     receiver: &Receiver<WorldMsg>,
@@ -183,10 +190,22 @@ fn crashed_loop(
             }
             // A dropped reply tells the server the world is not lent.
             WorldMsg::Task(_) | WorldMsg::Lend(_) => {}
-            WorldMsg::Stop { save } => {
-                world.stop(global, &Arc::clone(world.frame()), save);
-                return;
+            WorldMsg::Stop { .. } => {
+                world.abandon(global);
+                panic::resume_unwind(Box::new("a crashed world is not saved"));
             }
         }
+    }
+}
+
+impl Server {
+    /// Stops the server after a world's thread told of its crash.
+    pub(super) fn world_crashed(&mut self, id: WorldId) {
+        log::error!(
+            "The thread of world {} crashed; stopping the server",
+            self.global.world.dimensions.name(id).unwrap_or("?")
+        );
+        self.running = false;
+        self.crashed.push(id);
     }
 }

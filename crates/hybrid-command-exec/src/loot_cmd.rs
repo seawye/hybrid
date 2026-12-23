@@ -93,8 +93,9 @@ pub fn with_context<R>(
         let w = level.weather();
         (w.rain(), w.thunder())
     });
+    let values = level.values.clone();
     let environment = |attribute: u16, origin: Option<Vec3>| {
-        let clocks = global.world.level.clocks();
+        let clocks = values.clocks();
         let clock_ticks = |clock: usize| clocks.total_ticks(clock);
         data.environment.float_value(
             attribute,
@@ -676,7 +677,7 @@ fn output(
             for drop in drops.iter().filter(|d| !d.is_empty()) {
                 for player in &players {
                     let stack = drop.clone();
-                    let added = if let Some((level, id)) = env.target_level(player) {
+                    let added = if let Some((mut level, id)) = env.target_level(player) {
                         let Some(p) = level.entities.player_mut(id) else {
                             continue;
                         };

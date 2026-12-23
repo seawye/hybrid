@@ -10,10 +10,10 @@ use hybrid_protocol::ids;
 use hybrid_protocol::packets::play::clientbound::{PlayerPosition, relative};
 use hybrid_protocol::packets::play::serverbound::{
     AcceptTeleportation, Attack, ChunkBatchReceived, ClientCommand, ClientCommandAction,
-    ClientTickEnd, DigAction, Hand, MoveFlags, MovePlayerPos, MovePlayerPosRot, PickItemFromEntity,
-    PlayerActionPacket, PlayerLoaded, UseItemOn,
+    ClientTickEnd, DigAction, Hand, Interact, MoveFlags, MovePlayerPos, MovePlayerPosRot,
+    PickItemFromEntity, PlayerActionPacket, PlayerLoaded, UseItemOn,
 };
-use hybrid_protocol::types::BlockPos;
+use hybrid_protocol::types::{BlockPos, LpVec3, Vec3};
 use tokio::sync::{OwnedSemaphorePermit, watch};
 
 use super::{
@@ -81,6 +81,10 @@ pub(super) struct PlayState {
     pub(super) transferred: bool,
     /// The pattern modes' state (zigzag, circle, glide, hop, ...).
     pub(super) pattern: super::pattern::Pattern,
+    /// The voice listeners (`!voice`).
+    pub(super) voice: crate::voice::Voice,
+    /// The Axiom client mod (`!axiom`, `!noclip`).
+    pub(super) axiom: crate::axiom::Axiom,
 }
 
 /// Answers one packet `action` of the server.
@@ -150,6 +154,19 @@ pub(super) async fn handle_action(
         Action::Chat(kind, json, name) => {
             crate::control::log_text(bot.name, kind, &json, name.as_deref());
         }
+        Action::Payload(channel, data) => {
+            if let Some(channel) = channel.strip_prefix("axiom:") {
+                return st.axiom.payload(bot.name, conn, channel, &data);
+            }
+            st.voice.payload(
+                bot.name,
+                (&bot.config.host, bot.config.port),
+                conn,
+                &channel,
+                &data,
+            )?;
+        }
+        Action::Pack(pack) => conn.pack(bot.config.log_chat.then_some(bot.name), pack, true)?,
         Action::Screen(id, title) => {
             st.screen = id;
             crate::control::log_text(bot.name, "st.screen", &title, None);
@@ -171,7 +188,8 @@ pub(super) async fn handle_action(
             // players: the world comes anew.
             conn.queue(&hybrid_protocol::packets::play::serverbound::ConfigurationAcknowledged)?;
             conn.flush().await?;
-            conn.configure(None).await?;
+            conn.configure(bot.config.log_chat.then_some(bot.name), None)
+                .await?;
             eprintln!("reconfigured {}", bot.name);
             *pos = None;
             st.teleported = false;
@@ -388,12 +406,45 @@ pub(super) async fn tick_moves(
                 conn.view.print(bot.name);
             } else if text == "!skins" {
                 conn.view.print_skins(bot.name);
+            } else if text == "!tablist" {
+                conn.view.print_tab_list(bot.name);
+            } else if text == "!players" {
+                conn.view.print_players(bot.name);
+            } else if text == "!names" {
+                conn.view.print_names(bot.name);
+            } else if let Some(what) = text.strip_prefix("!voice ") {
+                st.voice.command(what.trim(), bot.name, conn)?;
+            } else if let Some(what) = text.strip_prefix("!axiom") {
+                st.axiom.command(what.trim(), bot.name, conn)?;
+            } else if text == "!fly" || text == "!unfly" {
+                st.axiom.fly(text == "!fly", conn)?;
+            } else if let Some(way) = text.strip_prefix("!noclip ") {
+                st.axiom.no_clip(way);
             } else if text == "!pickentity" {
                 // A middle click on the nearest mob the bot sees.
                 if let Some((id, ..)) = nearest_mob(&st.seen, (*x, *y, *z)) {
                     conn.queue(&PickItemFromEntity {
                         id,
                         include_data: false,
+                    })?;
+                }
+            } else if text == "!attackmob" {
+                // A left click on the nearest mob the bot sees.
+                if let Some((entity_id, ..)) = nearest_mob(&st.seen, (*x, *y, *z)) {
+                    conn.queue(&Attack { entity_id })?;
+                }
+            } else if let Some(rest) = text.strip_prefix("!interactmob") {
+                // A right click on the nearest mob the bot sees; `sneak` as a sneaking player.
+                if let Some((entity_id, ..)) = nearest_mob(&st.seen, (*x, *y, *z)) {
+                    conn.queue(&Interact {
+                        entity_id,
+                        hand: Hand::MainHand,
+                        location: LpVec3(Vec3 {
+                            x: 0.0,
+                            y: 0.5,
+                            z: 0.0,
+                        }),
+                        using_secondary_action: rest.trim() == "sneak",
                     })?;
                 }
             } else {
@@ -409,6 +460,11 @@ pub(super) async fn tick_moves(
         st.cheat
             .get_or_insert_with(|| CheatState::new(here, st.yaw))
             .tick(kind, conn, &st.seen, &st.ground, (x, y, z))?;
+        conn.queue(&ClientTickEnd)?;
+        conn.flush().await?;
+        return Ok(());
+    }
+    if st.axiom.step(conn, (&mut *x, &mut *y, &mut *z))? {
         conn.queue(&ClientTickEnd)?;
         conn.flush().await?;
         return Ok(());
@@ -582,6 +638,7 @@ fn speed(
         | Movement::BackForth { .. }
         | Movement::Glide
         | Movement::Hop { .. }
+        | Movement::Worlds { .. }
         | Movement::To { .. }
         | Movement::Look
         | Movement::Mix => 0.0,

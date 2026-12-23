@@ -122,6 +122,8 @@ use hybrid_test::world::Execution;
 use serde_json::Value;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(unix)]
+mod alloc;
 mod checks;
 mod determinism;
 mod progress;

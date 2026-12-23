@@ -407,8 +407,12 @@ pub(crate) struct Report {
     pub(crate) entity_types: Vec<Row>,
     pub(crate) chunks: Vec<Row>,
     pub(crate) plugins: Vec<Row>,
-    /// The random tick behaviours by block.
-    pub(crate) random_ticks: Vec<Row>,
+    /// Block entities, scheduled block and fluid ticks, block events, random ticks and the
+    /// precipitation checks, by kind.
+    pub(crate) block_work: Vec<Row>,
+    /// The time of each phase with detail rows that none of them took (the loops, untimed
+    /// work like entity movement, the profiler's own clock reads), by world.
+    pub(crate) unattributed: Vec<Row>,
     /// The natural spawn attempts by category.
     pub(crate) spawning: Vec<Row>,
     pub(crate) sync_loads: (u64, Duration),
@@ -420,6 +424,64 @@ pub(crate) struct Report {
 
 /// Rows of the report's top lists.
 const TOP: usize = 10;
+
+/// Rows past [`TOP`] stay in a list while they take at least this percentage of the tick time.
+const MIN_PERCENT: f64 = 1.0;
+
+/// The phases whose time the detail rows (entities, block work) break down.
+const DETAILED: [Phase; 5] = [
+    Phase::BlockTicks,
+    Phase::RandomTicks,
+    Phase::BlockEvents,
+    Phase::Entities,
+    Phase::BlockEntities,
+];
+
+/// The phase a block cost is timed in.
+fn phase_of(cost: BlockCost) -> Phase {
+    match cost {
+        BlockCost::BlockEntity(_) => Phase::BlockEntities,
+        BlockCost::BlockTick(_) | BlockCost::FluidTick(_) => Phase::BlockTicks,
+        BlockCost::BlockEvent(_) => Phase::BlockEvents,
+        BlockCost::RandomTick(_) | BlockCost::Precipitation => Phase::RandomTicks,
+    }
+}
+
+fn by_time(a: &Row, b: &Row) -> std::cmp::Ordering {
+    b.millis_per_tick.total_cmp(&a.millis_per_tick)
+}
+
+/// Sorts `rows` by time and folds those past [`TOP`] under [`MIN_PERCENT`] into one row: the
+/// list keeps every row that matters and still adds up to its whole time.
+fn fold_tail(rows: &mut Vec<Row>) {
+    rows.sort_by(by_time);
+    let keep = rows
+        .iter()
+        .position(|r| r.percent < MIN_PERCENT)
+        .unwrap_or(rows.len())
+        .max(TOP);
+    // Folding a single row would only hide its name.
+    if rows.len() <= keep + 1 {
+        return;
+    }
+    let rest = rows.split_off(keep);
+    let mut folded = Row {
+        name: format!(
+            "{} more, each under {MIN_PERCENT} % of the tick",
+            rest.len()
+        ),
+        millis_per_tick: 0.0,
+        percent: 0.0,
+        count: 0,
+        chunk: None,
+    };
+    for r in rest {
+        folded.millis_per_tick += r.millis_per_tick;
+        folded.percent += r.percent;
+        folded.count += r.count;
+    }
+    rows.push(folded);
+}
 
 /// Builds the report of a profile from the server's part and each world's
 /// (dimension name, profile).
@@ -460,7 +522,8 @@ pub(crate) fn report<S>(finished: &Finished<S>, worlds: &[(String, WorldProfile)
     let mut sync_loads = (0, Duration::ZERO);
     let mut relights = Relights::default();
     let mut waste = ChunkWaste::default();
-    let mut random_ticks: FxHashMap<&str, (Duration, u64)> = FxHashMap::default();
+    let mut block_work: FxHashMap<BlockCost, (Duration, u64)> = FxHashMap::default();
+    let mut unattributed = Vec::new();
     let mut spawning = [(Duration::ZERO, 0); 7];
     for (dimension, world) in worlds {
         let short = dimension.strip_prefix("minecraft:").unwrap_or(dimension);
@@ -474,8 +537,12 @@ pub(crate) fn report<S>(finished: &Finished<S>, worlds: &[(String, WorldProfile)
                 ));
             }
         }
+        let mut detailed = [Duration::ZERO; Phase::ALL.len()];
         let mut by_chunk: FxHashMap<ChunkPos, (Duration, u64)> = FxHashMap::default();
         for ((kind, pos), (time, count)) in &world.entities.by {
+            if let Some(slot) = detailed.get_mut(Phase::Entities.index()) {
+                *slot += *time;
+            }
             for slot in [
                 types.entry(*kind).or_default(),
                 by_chunk.entry(*pos).or_default(),
@@ -490,16 +557,24 @@ pub(crate) fn report<S>(finished: &Finished<S>, worlds: &[(String, WorldProfile)
             chunks.push(r);
         }
         for ((cost, _), (time, count)) in &world.blocks.costs {
-            let name = match cost {
-                BlockCost::RandomTick(block) => hybrid_data::registry::BLOCK
-                    .name(*block)
-                    .map_or("unknown", short_name),
-                BlockCost::Precipitation => "precipitation (snow, ice)",
-                _ => continue,
-            };
-            let slot = random_ticks.entry(name).or_default();
+            if let Some(slot) = detailed.get_mut(phase_of(*cost).index()) {
+                *slot += *time;
+            }
+            let slot = block_work.entry(*cost).or_default();
             slot.0 += *time;
             slot.1 += *count;
+        }
+        for phase in DETAILED {
+            let i = phase.index();
+            let time = world.phases.get(i).copied().unwrap_or_default();
+            if time > Duration::ZERO {
+                let rest = time.saturating_sub(detailed.get(i).copied().unwrap_or_default());
+                unattributed.push(row(
+                    format!("{short}: {}", phase.label()),
+                    rest,
+                    world.ticks,
+                ));
+            }
         }
         for (slot, (time, count)) in spawning.iter_mut().zip(world.blocks.spawning) {
             slot.0 += time;
@@ -512,8 +587,8 @@ pub(crate) fn report<S>(finished: &Finished<S>, worlds: &[(String, WorldProfile)
         relights.time += world.relights.time;
         waste.add(world.waste);
     }
-    let by_time = |a: &Row, b: &Row| b.millis_per_tick.total_cmp(&a.millis_per_tick);
     phases.sort_by(by_time);
+    unattributed.sort_by(by_time);
     let mut entity_types: Vec<Row> = types
         .into_iter()
         .map(|(kind, (time, count))| {
@@ -525,8 +600,7 @@ pub(crate) fn report<S>(finished: &Finished<S>, worlds: &[(String, WorldProfile)
             )
         })
         .collect();
-    entity_types.sort_by(by_time);
-    entity_types.truncate(TOP);
+    fold_tail(&mut entity_types);
     chunks.sort_by(by_time);
     chunks.truncate(TOP);
     let mut plugins: Vec<Row> = finished
@@ -535,12 +609,11 @@ pub(crate) fn report<S>(finished: &Finished<S>, worlds: &[(String, WorldProfile)
         .map(|p| row(p.name.clone(), p.time, p.calls))
         .collect();
     plugins.sort_by(by_time);
-    let mut random_ticks: Vec<Row> = random_ticks
+    let mut block_work: Vec<Row> = block_work
         .into_iter()
-        .map(|(name, (time, count))| row(name.to_owned(), time, count))
+        .map(|(cost, (time, count))| row(lag::block_name(cost), time, count))
         .collect();
-    random_ticks.sort_by(by_time);
-    random_ticks.truncate(TOP);
+    fold_tail(&mut block_work);
     let mut spawning: Vec<Row> = Category::ALL
         .into_iter()
         .zip(spawning)
@@ -556,16 +629,13 @@ pub(crate) fn report<S>(finished: &Finished<S>, worlds: &[(String, WorldProfile)
         entity_types,
         chunks,
         plugins,
-        random_ticks,
+        block_work,
+        unattributed,
         spawning,
         sync_loads,
         relights,
         waste,
     }
-}
-
-fn short_name(name: &str) -> &str {
-    name.strip_prefix("minecraft:").unwrap_or(name)
 }
 
 /// The report as text (the file under `profiles/`).
@@ -612,12 +682,16 @@ pub(crate) fn report_text(report: &Report, version: &str) -> String {
     );
     for (title, rows) in [
         ("Tick phases", &report.phases),
+        (
+            "Phase time outside the detail rows below (loops, untimed work such as entity movement, profiler overhead)",
+            &report.unattributed,
+        ),
         ("Entities by type", &report.entity_types),
         ("Chunks by entity time", &report.chunks),
         ("Plugins (own time, calls)", &report.plugins),
         (
-            "Random ticks by block (behaviours, calls)",
-            &report.random_ticks,
+            "Block work by kind (block entities, scheduled ticks, block events, random ticks; calls)",
+            &report.block_work,
         ),
         (
             "Spawning by category (attempts; tile mode sums the threads)",
@@ -679,6 +753,14 @@ mod tests {
             (BlockCost::RandomTick(grass), ChunkPos::new(0, 0)),
             (Duration::from_millis(4), 80),
         );
+        world.add(Phase::BlockEntities, Duration::from_millis(10));
+        let hopper = hybrid_data::registry::BLOCK_ENTITY_TYPE
+            .id("minecraft:hopper")
+            .unwrap();
+        world.blocks.costs.insert(
+            (BlockCost::BlockEntity(hopper), ChunkPos::new(0, 0)),
+            (Duration::from_millis(6), 40),
+        );
         world.blocks.spawning[Category::Ambient.index()] = (Duration::from_millis(2), 50);
         let report = report(
             &finished(20, 5),
@@ -693,6 +775,7 @@ mod tests {
                 "overworld: entities",
                 "overworld: chunk system (load, light)",
                 "server: before worlds (console, global tasks, joins)",
+                "overworld: block entities",
                 "server: after worlds (hand-offs, saving)",
             ]
         );
@@ -706,14 +789,58 @@ mod tests {
             report.chunks[0].chunk,
             Some(("minecraft:overworld".to_owned(), ChunkPos::new(1, 2)))
         );
-        assert_eq!(report.random_ticks[0].name, "grass_block");
-        assert_eq!(report.random_ticks[0].count, 80);
+        let work: Vec<(&str, u64)> = report
+            .block_work
+            .iter()
+            .map(|r| (r.name.as_str(), r.count))
+            .collect();
+        assert_eq!(
+            work,
+            [
+                ("hopper (block entity)", 40),
+                ("grass_block (random tick)", 80)
+            ]
+        );
+        // Block entities: 10 ms phase, 6 ms in rows; entities: 60 ms phase, all in rows.
+        let rest: Vec<&str> = report
+            .unattributed
+            .iter()
+            .map(|r| r.name.as_str())
+            .collect();
+        assert_eq!(rest, ["overworld: block entities", "overworld: entities"]);
+        assert!((report.unattributed[0].millis_per_tick - 0.2).abs() < 1e-9);
+        assert!(report.unattributed[1].millis_per_tick.abs() < 1e-9);
         assert_eq!(report.spawning.len(), 1);
         assert_eq!(report.spawning[0].name, "ambient");
         assert!((report.spawning[0].millis_per_tick - 0.1).abs() < 1e-9);
         let text = report_text(&report, "Hybrid test");
         assert!(text.contains("20 ticks"), "{text}");
         assert!(text.contains("zombie"), "{text}");
+        assert!(text.contains("hopper (block entity)"), "{text}");
+    }
+
+    #[test]
+    fn long_lists_keep_rows_over_the_threshold_and_fold_the_rest() {
+        let row = |percent: f64| Row {
+            name: format!("{percent}"),
+            millis_per_tick: percent / 10.0,
+            percent,
+            count: 1,
+            chunk: None,
+        };
+        // 12 rows of 2 % stay; 5 rows under 1 % fold into one.
+        let mut rows: Vec<Row> = (0..5).map(|_| row(0.5)).collect();
+        rows.extend((0..12).map(|_| row(2.0)));
+        fold_tail(&mut rows);
+        assert_eq!(rows.len(), 13);
+        let last = rows.last().unwrap();
+        assert_eq!(last.name, "5 more, each under 1 % of the tick");
+        assert!((last.percent - 2.5).abs() < 1e-9);
+        assert_eq!(last.count, 5);
+        // Short lists stay whole, and one row is never folded alone.
+        let mut rows: Vec<Row> = (0..11).map(|_| row(0.5)).collect();
+        fold_tail(&mut rows);
+        assert_eq!(rows.len(), 11);
     }
 
     #[test]

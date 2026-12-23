@@ -737,6 +737,17 @@ extern "C" fn enable(ctx: Ctx) -> Status {
     #[cfg(target_family = "wasm")]
     let late = subscribe_late();
     record("late events.subscribe", late);
+    record(
+        "packs events.subscribe",
+        subscribe(hybrid_abi::events::event::PLAYER_CONFIGURE, offer_packs),
+    );
+    record(
+        "respawn events.subscribe",
+        subscribe(
+            hybrid_abi::events::event::PLAYER_RESPAWN_LOCATION,
+            move_respawn,
+        ),
+    );
     refuse_registrations(ctx);
     status::OK
 }
@@ -832,23 +843,11 @@ fn refuse_registrations(ctx: Ctx) {
 
 /// Event, packet and transaction handlers.
 fn refuse_listeners(plugin: PluginId) {
-    use hybrid_abi::events::{Events, SubscribeSpec, event};
+    use hybrid_abi::events::event;
     use hybrid_abi::network::{Network, PacketSpec, TransactionSpec};
     let mut handle = 0u64;
-    if let Some(events) = table::<Events>(Events::NAME, Events::MAJOR, 0) {
-        let spec = SubscribeSpec {
-            size: hybrid_abi::size_of::<SubscribeSpec>(),
-            kind: event::FIRST_CUSTOM + 0xFFFF,
-            priority: priority::NORMAL,
-            flags: 0,
-            run: no_event,
-            drop: Some(count_drop),
-            user: std::ptr::null_mut(),
-        };
-        // SAFETY: the spec and the out value live for the call.
-        let s = unsafe { (events.subscribe)(plugin, &raw const spec, &raw mut handle) };
-        record("refused events.subscribe", s);
-    }
+    let refused = subscribe_with(0, event::FIRST_CUSTOM + 0xFFFF, no_event, Some(count_drop));
+    record("refused events.subscribe", refused);
     if let Some(net) = table::<Network>(Network::NAME, Network::MAJOR, 0) {
         let spec = PacketSpec {
             size: 1,
@@ -860,6 +859,7 @@ fn refuse_listeners(plugin: PluginId) {
             run: no_packet,
             drop: Some(count_drop),
             user: std::ptr::null_mut(),
+            filter: hybrid_abi::Bytes::EMPTY,
         };
         // SAFETY: the spec and the out value live for the call.
         let s = unsafe { (net.subscribe)(plugin, &raw const spec, &raw mut handle) };
@@ -1004,20 +1004,35 @@ fn record(name: &str, status: Status) {
 
 /// Subscribes [`late_chat`] to chat messages.
 fn subscribe_late() -> Status {
-    use hybrid_abi::events::{Events, SubscribeSpec, event};
+    subscribe(hybrid_abi::events::event::PLAYER_CHAT, late_chat)
+}
+
+/// Subscribes `run` to a kind while the plugin is enabled (events 1.14).
+fn subscribe(kind: u32, run: hybrid_abi::events::EventFn) -> Status {
+    subscribe_with(14, kind, run, None)
+}
+
+/// Subscribes `run` to a kind through the events table of at least `minor`.
+fn subscribe_with(
+    minor: u16,
+    kind: u32,
+    run: hybrid_abi::events::EventFn,
+    drop: Option<hybrid_abi::DropFn>,
+) -> Status {
+    use hybrid_abi::events::{Events, SubscribeSpec};
     let Some(&(_, plugin)) = ROOT.get() else {
         return status::ERROR;
     };
-    let Some(events) = table::<Events>(Events::NAME, Events::MAJOR, 14) else {
+    let Some(events) = table::<Events>(Events::NAME, Events::MAJOR, minor) else {
         return status::UNSUPPORTED;
     };
     let spec = SubscribeSpec {
         size: hybrid_abi::size_of::<SubscribeSpec>(),
-        kind: event::PLAYER_CHAT,
+        kind,
         priority: priority::NORMAL,
         flags: 0,
-        run: late_chat,
-        drop: None,
+        run,
+        drop,
         user: std::ptr::null_mut(),
     };
     let mut handle = 0u64;
@@ -1027,6 +1042,57 @@ fn subscribe_late() -> Status {
 
 extern "C" fn late_chat(_: *mut c_void, _: Ctx, _: *mut EventHeader) -> Status {
     record("late events.handler", status::OK);
+    status::OK
+}
+
+/// Offers a resource pack (events 1.44) to a client in configuration, and one without a URL,
+/// which the host refuses.
+#[allow(
+    clippy::cast_ptr_alignment,
+    reason = "the host passes the whole record, aligned as its type"
+)]
+extern "C" fn offer_packs(_: *mut c_void, _: Ctx, event: *mut EventHeader) -> Status {
+    use hybrid_abi::events::PlayerConfigureEvent;
+    // SAFETY: the host passes the record of the kind; it and `packs_out` live for the call.
+    let Some((event, out)) = (unsafe {
+        let event: *mut PlayerConfigureEvent = event.cast();
+        event
+            .as_ref()
+            .and_then(|e| Some((e, e.packs_out.as_ref()?)))
+    }) else {
+        return status::INVALID_ARGUMENT;
+    };
+    let add = |url: &'static str| {
+        let hash = Str::new("0123456789ABCDEF0123456789abcdef01234567");
+        let prompt = Text {
+            text: Str::new("Please"),
+            format: text_format::PLAIN,
+        };
+        // SAFETY: the host's function with its own state; the texts live for the call.
+        unsafe { (out.add)(out.state, event.player, Str::new(url), hash, prompt, 1) }
+    };
+    record("packs add", add("https://example.com/pack.zip"));
+    record("packs refused", add(""));
+    status::OK
+}
+
+/// Sends a respawn (events 1.45) after a death one block up, one a plugin asked for to a world
+/// that is gone, and leaves the way out of the End alone.
+#[allow(
+    clippy::cast_ptr_alignment,
+    reason = "the host passes the whole record, aligned as its type"
+)]
+extern "C" fn move_respawn(_: *mut c_void, _: Ctx, event: *mut EventHeader) -> Status {
+    use hybrid_abi::events::{RespawnLocationEvent, respawn_reason};
+    // SAFETY: the host passes the record of the kind, which lives for the call.
+    let Some(event) = (unsafe { event.cast::<RespawnLocationEvent>().as_mut() }) else {
+        return status::INVALID_ARGUMENT;
+    };
+    match event.reason {
+        respawn_reason::DEATH => event.location.pos.y += 1.0,
+        respawn_reason::PLUGIN => event.location.world.generation += 1,
+        _ => {}
+    }
     status::OK
 }
 

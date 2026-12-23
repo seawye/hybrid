@@ -5,6 +5,9 @@ use hybrid_base::{Aabb, Vec3};
 
 use crate::physics::{self, Blocks};
 
+/// The most steps of 0.05 blocks a move backs off from an edge.
+const MAX_STEPS: u32 = 400;
+
 /// What `maybeBackOffFromEdge` reads of the player besides the blocks.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Edge {
@@ -30,23 +33,33 @@ pub fn back_off(blocks: &dyn Blocks, solid: &[Aabb], aabb: Aabb, delta: Vec3, ed
         return delta;
     }
     let (mut dx, mut dz) = (delta.x, delta.z);
+    // Vanilla steps back all the way; a move that far beyond the edge fails either way.
+    let mut steps = MAX_STEPS;
+    let mut go_on = || {
+        steps = steps.saturating_sub(1);
+        steps > 0
+    };
     let step_x = dx.signum() * 0.05;
     let step_z = dz.signum() * 0.05;
     while dx != 0.0 && can_fall(dx, 0.0, max_step) {
-        if dx.abs() <= 0.05 {
+        if dx.abs() <= 0.05 || !go_on() {
             dx = 0.0;
             break;
         }
         dx -= step_x;
     }
     while dz != 0.0 && can_fall(0.0, dz, max_step) {
-        if dz.abs() <= 0.05 {
+        if dz.abs() <= 0.05 || !go_on() {
             dz = 0.0;
             break;
         }
         dz -= step_z;
     }
     while dx != 0.0 && dz != 0.0 && can_fall(dx, dz, max_step) {
+        if !go_on() {
+            (dx, dz) = (0.0, 0.0);
+            break;
+        }
         if dx.abs() <= 0.05 {
             dx = 0.0;
         } else {

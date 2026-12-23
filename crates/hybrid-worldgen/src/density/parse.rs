@@ -107,6 +107,10 @@ pub trait DensityRegistries {
     fn entry_json(&self, registry: &str, id: &str) -> Option<&str>;
 }
 
+/// Deepest nesting of functions and splines, through references too, that is read; deeper ones
+/// fail instead of exhausting the stack here or while they are compiled.
+const MAX_NESTING: usize = 512;
+
 /// Parses density functions, resolving registry references against loaded data packs.
 pub struct DensityParser<'a> {
     packs: &'a dyn DensityRegistries,
@@ -115,6 +119,8 @@ pub struct DensityParser<'a> {
     /// Entries being parsed, to reject reference cycles.
     in_progress: FxHashSet<String>,
     noises: FxHashMap<String, NoiseRef>,
+    /// Functions and splines around the one being parsed.
+    depth: usize,
 }
 
 impl std::fmt::Debug for DensityParser<'_> {
@@ -133,7 +139,19 @@ impl<'a> DensityParser<'a> {
             references: FxHashMap::default(),
             in_progress: FxHashSet::default(),
             noises: FxHashMap::default(),
+            depth: 0,
         }
+    }
+
+    /// Runs `parse` one level deeper, up to [`MAX_NESTING`].
+    fn nested<T>(&mut self, parse: impl FnOnce(&mut Self) -> Result<T, Error>) -> Result<T, Error> {
+        if self.depth >= MAX_NESTING {
+            return Err(err(format!("nested deeper than {MAX_NESTING} functions")));
+        }
+        self.depth += 1;
+        let result = parse(self);
+        self.depth -= 1;
+        result
     }
 
     /// Parses an inline density function or a reference string (`DensityFunction.CODEC`).
@@ -141,7 +159,7 @@ impl<'a> DensityParser<'a> {
         match json {
             Value::String(id) => self.reference(id),
             Value::Number(_) => Ok(DensityFunction::constant(noise_value(json, "constant")?)),
-            Value::Object(map) => self.parse_object(map),
+            Value::Object(map) => self.nested(|p| p.parse_object(map)),
             _ => Err(err(format!("expected a function, got {json}"))),
         }
     }
@@ -160,7 +178,7 @@ impl<'a> DensityParser<'a> {
             .entry_json(DENSITY_FUNCTION_REGISTRY, &id)
             .ok_or_else(|| err(format!("unknown density function {id}")))?;
         let json: Value = serde_json::from_str(entry).map_err(|e| err(format!("{id}: {e}")))?;
-        let value = self.parse(&json);
+        let value = self.nested(|p| p.parse(&json));
         self.in_progress.remove(&id);
         let function = DensityFunction::new(Kind::Reference(Arc::new(Holder {
             id: id.as_str().into(),
@@ -168,6 +186,15 @@ impl<'a> DensityParser<'a> {
         })));
         self.references.insert(id, function.clone());
         Ok(function)
+    }
+
+    /// The value of the registry entry `id` (what a reference to it stands for).
+    pub fn entry(&mut self, id: &str) -> Result<DensityFunction, Error> {
+        let reference = self.reference(id)?;
+        Ok(match reference.kind() {
+            Kind::Reference(holder) => holder.value.clone(),
+            _ => reference,
+        })
     }
 
     /// A `worldgen/noise` holder (`NormalNoise.CODEC`); only registry references are supported,
@@ -540,7 +567,8 @@ impl<'a> DensityParser<'a> {
                 .as_object()
                 .ok_or_else(|| err("spline point must be an object"))?;
             locations.push(F32(f32_field(point, "location")?));
-            values.push(self.spline(field(point, "value")?)?);
+            let value = field(point, "value")?;
+            values.push(self.nested(|p| p.spline(value))?);
             derivatives.push(F32(f32_field(point, "derivative")?));
         }
         Ok(Spline::Multipoint(Arc::new(Multipoint {
@@ -549,5 +577,46 @@ impl<'a> DensityParser<'a> {
             values: values.into(),
             derivatives: derivatives.into(),
         })))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `chain:<n>` refers to `chain:<n - 1>`, down to a constant.
+    struct Chain(Vec<String>);
+
+    impl Chain {
+        fn of(len: usize) -> Self {
+            Chain(
+                (0..len)
+                    .map(|n| match n.checked_sub(1) {
+                        None => "1.0".to_owned(),
+                        Some(n) => format!(r#"{{"type":"minecraft:abs","input":"chain:{n}"}}"#),
+                    })
+                    .collect(),
+            )
+        }
+    }
+
+    impl DensityRegistries for Chain {
+        fn entry_json(&self, _registry: &str, id: &str) -> Option<&str> {
+            let n: usize = id.strip_prefix("chain:")?.parse().ok()?;
+            self.0.get(n).map(String::as_str)
+        }
+    }
+
+    #[test]
+    fn long_reference_chains_are_an_error() {
+        let chain = Chain::of(200);
+        let mut parser = DensityParser::new(&chain);
+        assert!(parser.reference("chain:199").is_ok());
+        let chain = Chain::of(100_000);
+        let mut parser = DensityParser::new(&chain);
+        let error = parser.reference("chain:99999").unwrap_err();
+        assert!(error.to_string().contains("nested deeper"), "{error}");
+        // The parser goes on after it.
+        assert!(parser.reference("chain:100").is_ok());
     }
 }

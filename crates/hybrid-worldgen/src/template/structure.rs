@@ -1,6 +1,7 @@
 //! `StructureTemplate`: a template loaded from a data pack's `.nbt` file and its placement.
 
 use hybrid_base::jcast;
+use hybrid_base::math::wrap_degrees_f;
 use hybrid_data::block::property::ORIENTATION;
 use hybrid_data::block::values::FrontAndTop;
 use hybrid_data::names;
@@ -1046,9 +1047,9 @@ impl StructureTemplate {
     }
 
     /// `placeEntities(level, position, mirror, rotation, pivot, boundingBox, finalizeEntities)`:
-    /// the template's entities whose block position is inside the box, with their `Pos` moved
-    /// into the world (`UUID` dropped). `finalizeSpawn` of mobs (with `finalizeEntities`) is not
-    /// run, so its draws from the level's random are not made either.
+    /// the template's entities whose block position is inside the box, moved into the world and
+    /// turned with the template. They have no `UUID`: whoever adds them to a level gives them a
+    /// new one. `EntityType.create` makes the entity alone, so stored `Passengers` are left out.
     fn place_entities(
         &self,
         level: &mut WorldGenRegion<'_>,
@@ -1086,15 +1087,89 @@ impl StructureTemplate {
                 ]),
             );
             tag.remove("UUID");
+            tag.remove("Passengers");
+            turn_entity(&mut tag, mirror, rotation);
+            // `snapTo` moves a block-attached entity to the block its position is in, whatever
+            // `block_pos` said.
             if tag.get("block_pos").is_some() {
-                tag.insert(
-                    "block_pos",
-                    Tag::IntArray(vec![block_pos.x, block_pos.y, block_pos.z]),
-                );
+                let block = BlockPos::containing(pos.x, pos.y, pos.z);
+                tag.insert("block_pos", Tag::IntArray(vec![block.x, block.y, block.z]));
             }
-            level.add_fresh_entity(tag);
+            level.add_entity(tag, settings.finalize_entities);
         }
     }
+}
+
+/// `Direction.from2DDataValue` (a painting's `facing`).
+const HORIZONTAL: [Direction; 4] = [
+    Direction::South,
+    Direction::West,
+    Direction::North,
+    Direction::East,
+];
+
+/// `entity.rotate(rotation)`, then `entity.mirror(mirror)` of a template's entity in its saved
+/// data: its yaw and the side an item frame or painting faces (`HangingEntity`).
+fn turn_entity(tag: &mut Compound, mirror: Mirror, rotation: Rotation) {
+    let (y_rot, x_rot) = match tag.get("Rotation") {
+        Some(Tag::List(List(l))) if l.len() == 2 => {
+            let angle = |i: usize| jcast::d2f(l[i].as_f64().unwrap_or(0.0)) % 360.0;
+            (angle(0), angle(1))
+        }
+        _ => (0.0, 0.0),
+    };
+    let id = tag.get("id").and_then(Tag::as_str).unwrap_or_default();
+    let facing: Option<(&str, &[Direction])> = match id.strip_prefix("minecraft:").unwrap_or(id) {
+        "item_frame" | "glow_item_frame" => Some(("Facing", &Direction::ALL)),
+        "painting" => Some(("facing", &HORIZONTAL)),
+        _ => None,
+    };
+    let y_rot = if let Some((key, sides)) = facing {
+        let side = tag.get(key).and_then(Tag::as_i64).unwrap_or(0);
+        let count = i64::from(jcast::len(sides.len()));
+        let side = sides[jcast::index(jcast::l2i(side % count).abs())];
+        let turned = rotation.rotate(side);
+        let flip = mirror.rotation_for(turned);
+        let last = flip.rotate(turned);
+        if let Some(i) = sides.iter().position(|&d| d == last) {
+            tag.insert(key, Tag::Byte(jcast::i2b(jcast::len(i))));
+        }
+        // `HangingEntity.rotate`: the turned side's yaw, turned back.
+        let yaw = |d: Direction| {
+            let quarter = HORIZONTAL.iter().position(|&h| h == d).unwrap_or(0);
+            jcast::i2f(jcast::len(quarter) * 90)
+        };
+        let back = |rotation: Rotation, d: Direction| {
+            wrap_degrees_f(yaw(d))
+                + match rotation {
+                    Rotation::None => 0.0,
+                    Rotation::Clockwise90 => 270.0,
+                    Rotation::Clockwise180 => 180.0,
+                    Rotation::Counterclockwise90 => 90.0,
+                }
+        };
+        if key == "facing" {
+            // `Painting.snapTo` moves only.
+            yaw(last)
+        } else {
+            back(rotation, turned) + (back(flip, last) - yaw(last))
+        }
+    } else {
+        let angle = wrap_degrees_f(y_rot);
+        let rotated = match rotation {
+            Rotation::None => angle,
+            Rotation::Clockwise90 => angle + 90.0,
+            Rotation::Clockwise180 => angle + 180.0,
+            Rotation::Counterclockwise90 => angle + 270.0,
+        };
+        let mirrored = match mirror {
+            Mirror::None => angle,
+            Mirror::LeftRight => 180.0 - angle,
+            Mirror::FrontBack => -angle,
+        };
+        rotated + (mirrored - y_rot)
+    };
+    tag.insert("Rotation", List(vec![Tag::Float(y_rot), Tag::Float(x_rot)]));
 }
 
 /// `blockEntity.loadWithComponents(nbt)` after the `LootTableSeed` draw of randomizable

@@ -1,0 +1,515 @@
+name: Dev build
+
+# Unstable builds of dev for testing, published as GitHub pre-releases (docs/development.md,
+# "Dev builds"): the server for Linux x86_64, Windows x86_64 and macOS (aarch64, x86_64), the
+# Open Bukkit Layer that fits it, with SHA256SUMS and its keyless signature. Tag dev-YYYYMMDD-HHMM
+# (Europe/Berlin time), title "Dev build <date> (dev@<sha>)", never marked latest; only the
+# newest ten are kept (older pre-releases and their tags are deleted). The tags never match the
+# release tags v*, so nothing that reads the releases (install.sh, the website's release, the
+# release train) takes a dev build for a release; the server's updater takes them only with
+# updates.channel = "dev" (the notes' line "Version: <version>+mc<mc>" names their version).
+#
+# Night (night.yml, on the default branch) starts it at 00:00 and 12:00 Berlin time with the slot
+# as input; a manual run without a slot takes the current Berlin time. It builds only when dev has
+# commits since the last dev build (or with force). A push to dev that changes this workflow or
+# its script runs it as a dry run (built, nothing published), so a broken dev build shows at once;
+# only while there is no dev build yet it publishes the first one (a manual run is possible only
+# once the workflow is on the default branch). Built like the release (scripts/release/), from
+# source without restored caches. Windows is signed only in a run that publishes, and
+# only when the repository variable DEV_BUILD_SIGNING is true; its secrets come from an environment
+# of its own (dev-signing), so nothing here reaches release-signing. Otherwise it is unsigned.
+on:
+  push:
+    branches: [dev]
+    paths:
+      - .github/workflows/dev-build.yml
+      - scripts/release/dev-build.sh
+  workflow_dispatch:
+    inputs:
+      slot:
+        description: "Time slot YYYYMMDD-HHMM (Berlin); empty: now"
+        required: false
+        default: ""
+      force:
+        description: "Build even without new commits since the last dev build"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One dev build at a time; a second start waits.
+concurrency:
+  group: dev-build
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_NET_RETRY: "10"
+  RUSTUP_MAX_RETRIES: "10"
+  LAYER_REPOSITORY: seawye/hybrid-bukkit-layer
+
+jobs:
+  # Whether to build, the tag and the layer commit that fits this server commit.
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      publish: ${{ steps.plan.outputs.publish }}
+      tag: ${{ steps.plan.outputs.tag }}
+      title: ${{ steps.plan.outputs.title }}
+      previous: ${{ steps.plan.outputs.previous }}
+      layer: ${{ steps.plan.outputs.layer }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The history: the layer's ABI pin is looked up in it, the notes list its commits.
+          fetch-depth: 0
+          filter: blob:none
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SLOT: ${{ inputs.slot }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          if [[ "$GITHUB_REF" != refs/heads/dev ]]; then
+            echo "::error::Dev builds are made from dev only (this run: $GITHUB_REF)."
+            exit 1
+          fi
+          slot="${SLOT:-$(TZ=Europe/Berlin date +%Y%m%d-%H%M)}"
+          [[ "$slot" =~ ^[0-9]{8}-[0-9]{4}$ ]] || { echo "::error::slot '$slot' is not YYYYMMDD-HHMM"; exit 1; }
+          tag="dev-$slot"
+          short="$(git rev-parse --short=7 HEAD)"
+          title="Dev build ${slot:0:4}-${slot:4:2}-${slot:6:2} ${slot:9:2}:${slot:11:2} (dev@$short)"
+          previous="$(gh release list -R "$GITHUB_REPOSITORY" --limit 200 --json tagName -q '.[].tagName' \
+              | grep -E '^dev-[0-9]{8}-[0-9]{4}$' | sort -r | head -n 1 || true)"
+          previous_sha=""
+          if [[ -n "$previous" ]]; then
+            previous_sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$previous" -q .sha)"
+          fi
+          build=true
+          if [[ "$previous" == "$tag" ]]; then
+            echo "::notice::$tag exists already."
+            build=false
+          elif [[ "$previous_sha" == "$GITHUB_SHA" && "$FORCE" != true ]]; then
+            echo "::notice::dev has no commits since the dev build $previous; nothing to build."
+            build=false
+          fi
+          publish=true
+          if [[ "$GITHUB_EVENT_NAME" == push && -n "$previous" ]]; then
+            echo "::notice::A push to dev: dry run, nothing is published."
+            publish=false
+            build=true
+          fi
+          git clone -q --filter=blob:none --no-checkout "https://github.com/$LAYER_REPOSITORY.git" "$RUNNER_TEMP/layer"
+          layer="$(scripts/release/dev-build.sh layer "$RUNNER_TEMP/layer" origin/main "$GITHUB_SHA")" \
+              || echo "::warning::No Open Bukkit Layer commit fits dev@$short; the build has no layer."
+          {
+            echo "build=$build"
+            echo "publish=$publish"
+            echo "tag=$tag"
+            echo "title=$title"
+            echo "previous=$previous_sha"
+            echo "layer=$layer"
+          } | tee -a "$GITHUB_OUTPUT"
+
+  # The Vanilla data, extracted once for every build (as in release.yml).
+  vanilla-data:
+    name: Vanilla data
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install --profile minimal
+      - run: cargo xtask vanilla export "$RUNNER_TEMP/vanilla-data"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vanilla-data
+          path: ${{ runner.temp }}/vanilla-data
+          if-no-files-found: error
+          retention-days: 1
+
+  # The server binaries, built like release.yml's job build (one job per binary).
+  build:
+    name: Build ${{ matrix.os }}-${{ matrix.arch }} ${{ matrix.file }}
+    needs: [plan, vanilla-data]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: linux, arch: x86_64, file: hybrid, runner: ubuntu-latest, target: x86_64-unknown-linux-musl, zig: true, smoke: true, licences: x86_64-unknown-linux-musl x86_64-unknown-linux-gnu }
+          - { os: linux, arch: x86_64, file: hybrid-x86-64-v3, runner: ubuntu-latest, target: x86_64-unknown-linux-musl, zig: true, rustflags: -C target-cpu=x86-64-v3, licences: x86_64-unknown-linux-musl x86_64-unknown-linux-gnu }
+          - { os: linux, arch: x86_64, file: hybrid-gnu, runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, glibc: ".2.28", features: release-allocator, zig: true, smoke: true, licences: x86_64-unknown-linux-musl x86_64-unknown-linux-gnu }
+          - { os: windows, arch: x86_64, file: hybrid.exe, runner: windows-latest, target: x86_64-pc-windows-msvc, smoke: true, licences: x86_64-pc-windows-msvc }
+          - { os: macos, arch: aarch64, file: hybrid, runner: macos-latest, target: aarch64-apple-darwin, smoke: true, licences: aarch64-apple-darwin }
+          - { os: macos, arch: x86_64, file: hybrid, runner: macos-latest, target: x86_64-apple-darwin, licences: x86_64-apple-darwin }
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+      CFLAGS_x86_64_unknown_linux_musl: -mevex512
+      CFLAGS_x86_64_unknown_linux_gnu: -mevex512
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: samypr100/setup-dev-drive@562171fe8df7401fdf582d766cd3b6ab80d5b1a0 # v4.1.0
+        if: runner.os == 'Windows'
+        with:
+          drive-size: 40GB
+      - name: Build folder on the Dev Drive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "$env:DEV_DRIVE\target" | Out-Null
+          New-Item -ItemType Junction -Path target -Target "$env:DEV_DRIVE\target" | Out-Null
+      - run: rustup toolchain install --profile minimal && rustup target add ${{ matrix.target }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vanilla-data
+          path: ${{ runner.temp }}/vanilla-data
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        if: matrix.zig
+        with:
+          version: 0.14.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        if: matrix.zig
+        with:
+          tool: cargo-zigbuild
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-about
+      - name: Third-party licences
+        run: |
+          file="$PWD/target/THIRD-PARTY-LICENSES"
+          python=python3
+          if [[ "${{ runner.os }}" == Windows ]]; then file="$(cygpath -m "$file")" python=python; fi
+          targets=()
+          for target in ${{ matrix.licences }}; do targets+=(--target "$target"); done
+          "$python" scripts/release/third-party-licenses.py --crate hybrid "${targets[@]}" --output "$file"
+          echo "HYBRID_THIRD_PARTY_LICENSES=$file" >> "$GITHUB_ENV"
+      - name: Build
+        env:
+          HYBRID_DATA_DIR: ${{ runner.temp }}/vanilla-data
+          EXTRA_RUSTFLAGS: ${{ matrix.rustflags }}
+          # The program knows its dev build: its version line names the tag, the updater
+          # (updates.channel = "dev") compares by it and the Open Bukkit Layer comes from it.
+          HYBRID_DEV_BUILD: ${{ needs.plan.outputs.tag }}
+        run: |
+          build=build
+          [[ "${{ matrix.zig }}" == true ]] && build=zigbuild
+          features=()
+          [[ -n "${{ matrix.features }}" ]] && features=(--features "${{ matrix.features }}")
+          [[ -n "$EXTRA_RUSTFLAGS" ]] && export RUSTFLAGS="$EXTRA_RUSTFLAGS"
+          cargo "$build" --release --locked -p hybrid ${features[@]+"${features[@]}"} \
+              --target "${{ matrix.target }}${{ matrix.glibc }}"
+          exe=hybrid
+          [[ "${{ matrix.os }}" == windows ]] && exe=hybrid.exe
+          mkdir -p bin
+          cp "target/${{ matrix.target }}/release/$exe" "bin/${{ matrix.file }}"
+          cp "$HYBRID_THIRD_PARTY_LICENSES" bin/THIRD-PARTY-LICENSES
+      - name: Smoke test
+        if: matrix.smoke
+        run: |
+          bin/${{ matrix.file }} --version
+          bin/${{ matrix.file }} license --third-party > "$RUNNER_TEMP/embedded.txt"
+          cmp "$RUNNER_TEMP/embedded.txt" bin/THIRD-PARTY-LICENSES
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bin-${{ matrix.os }}-${{ matrix.arch }}-${{ matrix.file }}
+          path: bin/*
+          if-no-files-found: error
+          retention-days: 3
+
+  # Each platform's archive (scripts/release/package.sh, as in a release).
+  package:
+    name: Package ${{ matrix.os }}-${{ matrix.arch }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: linux, arch: x86_64, main: hybrid }
+          - { os: windows, arch: x86_64, main: hybrid.exe }
+          - { os: macos, arch: aarch64, main: hybrid }
+          - { os: macos, arch: x86_64, main: hybrid }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: bin-${{ matrix.os }}-${{ matrix.arch }}-*
+          path: bin
+      - name: Package
+        env:
+          PLATFORM: ${{ matrix.os }}-${{ matrix.arch }}
+          MAIN_FILE: ${{ matrix.main }}
+        run: |
+          main="bin/bin-$PLATFORM-$MAIN_FILE"
+          # A single matching artifact lands in bin/ itself.
+          if [[ ! -d "$main" ]]; then
+            single="$(mktemp -d)"
+            mv bin/* "$single/"
+            mv "$single" "$main"
+          fi
+          extra=()
+          for dir in bin/bin-"$PLATFORM"-*; do
+            cmp "$main/THIRD-PARTY-LICENSES" "$dir/THIRD-PARTY-LICENSES"
+            file="${dir#bin/bin-"$PLATFORM"-}"
+            [[ "$file" != "$MAIN_FILE" ]] && extra+=("$dir/$file")
+          done
+          HYBRID_THIRD_PARTY_LICENSES="$main/THIRD-PARTY-LICENSES" scripts/release/package.sh \
+              "$main/$MAIN_FILE" ${{ matrix.os }} ${{ matrix.arch }} dist ${extra[@]+"${extra[@]}"}
+          ls -l dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 3
+
+  # The layer's native library at the commit that fits (as the layer's own release builds it).
+  layer-library:
+    name: Layer library ${{ matrix.target }}
+    needs: plan
+    if: needs.plan.outputs.build == 'true' && needs.plan.outputs.layer != ''
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-22.04, target: x86_64-unknown-linux-gnu, library: libopenbukkit_jvm.so }
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, library: openbukkit_jvm.dll, rustflags: "-C target-feature=+crt-static" }
+          - { runner: macos-latest, target: aarch64-apple-darwin, library: libopenbukkit_jvm.dylib }
+          - { runner: macos-15-intel, target: x86_64-apple-darwin, library: libopenbukkit_jvm.dylib }
+    env:
+      RUSTFLAGS: ${{ matrix.rustflags }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.LAYER_REPOSITORY }}
+          ref: ${{ needs.plan.outputs.layer }}
+      - run: rustup toolchain install --profile minimal
+      - run: cargo build --release --locked -p openbukkit-jvm --lib
+      - shell: bash
+        run: |
+          test "$(rustc -vV | sed -n 's/^host: //p')" = "${{ matrix.target }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: layer-library-${{ matrix.target }}
+          path: target/release/${{ matrix.library }}
+          if-no-files-found: error
+          retention-days: 3
+
+  # The layer's archives (its scripts/build.sh and scripts/package.sh), repacked as
+  # openbukkit-<os>-<arch>.zip with the folder openbukkit/ for the server's plugins/.
+  layer:
+    name: Open Bukkit Layer
+    needs: [plan, layer-library]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.LAYER_REPOSITORY }}
+          ref: ${{ needs.plan.outputs.layer }}
+      # The JDK the layer's own release pins (URL and SHA-256 from its release workflow).
+      - name: Pinned JDK
+        run: |
+          url="$(sed -n 's/^ *JDK_URL: *//p' .github/workflows/release.yml | head -n 1)"
+          sum="$(sed -n 's/^ *JDK_SHA256: *//p' .github/workflows/release.yml | head -n 1)"
+          [[ -n "$url" && -n "$sum" ]] || { echo "::error::no JDK pin in the layer's release workflow"; exit 1; }
+          curl -fsSL --retry 5 -o "$RUNNER_TEMP/jdk.tar.gz" "$url"
+          echo "$sum  $RUNNER_TEMP/jdk.tar.gz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/jdk"
+          tar -xzf "$RUNNER_TEMP/jdk.tar.gz" -C "$RUNNER_TEMP/jdk" --strip-components=1
+          echo "JAVA_HOME=$RUNNER_TEMP/jdk" >> "$GITHUB_ENV"
+      - run: rustup toolchain install --profile minimal
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: layer-library-*
+          path: libraries
+      - name: Package
+        run: |
+          scripts/build.sh
+          for dir in libraries/layer-library-*; do
+            target="${dir#libraries/layer-library-}"
+            scripts/package.sh "$target" "$(ls "$dir"/*)"
+          done
+          mkdir dist
+          for archive in build/release/openbukkit-*.tar.gz; do
+            case "$archive" in
+              *-x86_64-unknown-linux-gnu.tar.gz) platform=linux-x86_64 ;;
+              *-x86_64-pc-windows-msvc.tar.gz) platform=windows-x86_64 ;;
+              *-aarch64-apple-darwin.tar.gz) platform=macos-aarch64 ;;
+              *-x86_64-apple-darwin.tar.gz) platform=macos-x86_64 ;;
+              *) echo "::error::unknown layer archive $archive"; exit 1 ;;
+            esac
+            stage="$(mktemp -d)"
+            tar -xzf "$archive" -C "$stage"
+            (cd "$stage" && zip -qrX "$GITHUB_WORKSPACE/dist/openbukkit-$platform.zip" openbukkit)
+          done
+          ls -l dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: layer
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 3
+
+  # Signs the Windows server like release.yml's job sign, only when the repository variable
+  # DEV_BUILD_SIGNING is true and the run publishes: a dry run never enters the environment, so
+  # it never reaches the signing account. The environment dev-signing admits only dev;
+  # release-signing stays with the release tags. A failure here leaves the dev build unsigned, it
+  # does not stop it.
+  sign:
+    name: Sign the Windows build
+    needs: [plan, package]
+    if: ${{ !cancelled() && vars.DEV_BUILD_SIGNING == 'true' && needs.plan.outputs.publish == 'true' && needs.package.result == 'success' }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    environment: dev-signing
+    outputs:
+      signed: ${{ steps.upload.outcome == 'success' }}
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      SIMPLYSIGN_MSI_URL: https://files.certum.eu/software/SimplySignDesktop/Windows/9.4.5.95/SimplySignDesktop-9.4.5.95-64-bit-en.msi
+      SIMPLYSIGN_MSI_SHA256: 6309e8b46f1f4e786288e777aef515a2c30d885165b71a21191e9941badebd6b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: server-windows-x86_64
+          path: dist
+      - name: Install SimplySign Desktop
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP simplysign
+          $msi = Join-Path $dir SimplySignDesktop.msi
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Invoke-WebRequest -Uri $env:SIMPLYSIGN_MSI_URL -OutFile $msi -MaximumRetryCount 5 -RetryIntervalSec 20
+          $hash = (Get-FileHash -Algorithm SHA256 $msi).Hash.ToLowerInvariant()
+          if ($hash -ne $env:SIMPLYSIGN_MSI_SHA256) { throw "SimplySign Desktop installer checksum mismatch: $hash" }
+          $p = Start-Process msiexec.exe -ArgumentList @('/i', "`"$msi`"", '/qn', '/norestart') -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "SimplySign Desktop installation failed (msiexec exit code $($p.ExitCode))" }
+      - name: Log in to SimplySign
+        timeout-minutes: 8
+        env:
+          CERTUM_SIMPLYSIGN_USER: ${{ secrets.CERTUM_SIMPLYSIGN_USER }}
+          CERTUM_TOTP_URI: ${{ secrets.CERTUM_TOTP_URI }}
+        run: scripts/release/simplysign-login.ps1
+      - name: Sign and verify
+        env:
+          CERT_THUMBPRINT: ${{ vars.CERTUM_CERT_THUMBPRINT }}
+        run: |
+          $select = if ($env:CERT_THUMBPRINT) { @{ Thumbprint = $env:CERT_THUMBPRINT } } else { @{ CertificateSubject = 'Open Source Developer' } }
+          scripts/release/sign-windows.ps1 -ArchiveDir dist -Repository $env:GITHUB_REPOSITORY @select
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-windows
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 3
+
+  # Publishes the pre-release once every server archive is there (the layer is optional: when it
+  # failed, it is left out), then deletes all but the newest ten dev builds.
+  publish:
+    name: ${{ needs.plan.outputs.publish == 'true' && 'Publish the dev build' || 'Dry run (nothing published)' }}
+    needs: [plan, package, layer, sign]
+    if: ${{ !cancelled() && needs.plan.outputs.build == 'true' && needs.package.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      id-token: write # the keyless signature of SHA256SUMS
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: server-*
+          path: in
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.layer.result == 'success'
+        with:
+          name: layer
+          path: in
+      # The signed Windows archives replace the unsigned ones.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.sign.outputs.signed == 'true'
+        with:
+          name: signed-windows
+          path: in
+      - name: Files, checksums and notes
+        env:
+          PREVIOUS: ${{ needs.plan.outputs.previous }}
+          LAYER: ${{ needs.layer.result == 'success' && needs.plan.outputs.layer || '' }}
+          SIGNED: ${{ needs.sign.outputs.signed == 'true' }}
+        run: |
+          mkdir dist
+          # The server archives without version in the name (hybrid-<os>-<arch>.<ext>); the
+          # bare programs of a release stay out.
+          for platform in linux-x86_64 windows-x86_64 macos-aarch64 macos-x86_64; do
+            ext=tar.xz
+            [[ "$platform" == windows-* ]] && ext=zip
+            found=(in/hybrid-*-mc*-"$platform.$ext")
+            [[ ${#found[@]} == 1 && -f "${found[0]}" ]] || { echo "::error::no server archive for $platform"; exit 1; }
+            cp "${found[0]}" "dist/hybrid-$platform.$ext"
+          done
+          shopt -s nullglob
+          for f in in/openbukkit-*.zip; do cp "$f" dist/; done
+          (cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+          scripts/release/dev-build.sh notes "$GITHUB_SHA" "$PREVIOUS" "$LAYER" "$SIGNED" > notes.md
+          cat notes.md
+      # Signed like a release's (release.yml): the server's updater and the layer's setup of a dev
+      # build take only what this workflow on dev signed.
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: needs.plan.outputs.publish == 'true'
+      - name: Sign SHA256SUMS
+        if: needs.plan.outputs.publish == 'true'
+        run: |
+          for wait in 15 45 120 0; do
+            cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS && break
+            [[ "$wait" == 0 ]] && exit 1
+            echo "trying again in $wait s"; sleep "$wait"
+          done
+          cosign verify-blob --bundle dist/SHA256SUMS.sigstore.json \
+              --certificate-identity "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/dev-build.yml@refs/heads/dev" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com dist/SHA256SUMS
+      - name: Create the pre-release
+        if: needs.plan.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          TITLE: ${{ needs.plan.outputs.title }}
+        run: |
+          # gh uploads to a draft and publishes it last; a broken attempt is deleted and made again.
+          for wait in 20 60 180 0; do
+            gh release create "$TAG" dist/* --target "$GITHUB_SHA" --prerelease --latest=false \
+                --title "$TITLE" --notes-file notes.md && break
+            [[ "$(gh release view "$TAG" --json isDraft -q .isDraft 2>/dev/null || true)" == false ]] && break
+            gh release delete "$TAG" --cleanup-tag --yes 2>/dev/null || true
+            [[ "$wait" == 0 ]] && exit 1
+            echo "trying again in $wait s"; sleep "$wait"
+          done
+          echo "::notice::published $TAG: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG"
+      - name: Keep the newest ten dev builds
+        if: needs.plan.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/release/dev-build.sh prune "$GITHUB_REPOSITORY" 10

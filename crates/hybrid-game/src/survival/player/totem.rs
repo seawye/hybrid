@@ -57,6 +57,7 @@ pub(super) fn use_totem(
             env: &mut *env,
             players: &[],
             names: &[],
+            attackers: None,
         };
         let mut rolls = rolls.into_iter();
         let mut roll = || rolls.next().unwrap_or(0.0);

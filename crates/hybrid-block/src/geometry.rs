@@ -163,7 +163,7 @@ pub fn is_full_block(shape: Shape) -> bool {
 }
 
 /// `shape.getFaceShape(direction).isEmpty()`.
-pub(crate) fn is_face_empty(shape: Shape, direction: Direction) -> bool {
+pub fn is_face_empty(shape: Shape, direction: Direction) -> bool {
     face_rects(shape, direction).next().is_none()
 }
 

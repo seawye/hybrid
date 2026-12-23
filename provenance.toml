@@ -14,7 +14,7 @@ min_tokens = 50
 min_distinct = 15
 max_common = 40
 # Links to source files of these repositories are ours.
-own_urls = ["https://github.com/hthoene/"]
+own_urls = ["https://github.com/hthoene/", "https://github.com/seawye/hybrid/"]
 
 # Allowed SPDX identifiers per path prefix (the longest prefix wins).
 [licences]
@@ -479,7 +479,7 @@ source = "pumpkin"
 anchor = "/// `ROUND_OFF`: coordinates are wrapped into one period of this size."
 reason = "vanilla-data"
 [[clone]]
-path = "crates/hybrid-worldgen/src/structure/state.rs"
+path = "crates/hybrid-worldgen/src/structure/rings.rs"
 source = "pumpkin"
 anchor = "angle += random.next_double() * std::f64::consts::PI * 2.0;"
 reason = "vanilla-port"

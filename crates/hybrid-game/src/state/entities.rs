@@ -5,6 +5,30 @@ use hybrid_base::{BlockPos, Vec3};
 use hybrid_data::block::BlockState;
 use hybrid_world::entity::{EntityId, EntityStore};
 
+/// What a passenger that got off while only the entities were at hand leaves for the level.
+#[derive(Debug)]
+pub(crate) enum LeftBehind {
+    /// A game event of the entity `source`, which may be gone by then: `entity_dismount` of the
+    /// passenger where its vehicle was, `entity_die` of a killed vehicle. `radius`: how far it
+    /// reaches, `None` where the plugins have not heard it yet.
+    Event {
+        event: u16,
+        source: EntityId,
+        uuid: u128,
+        at: Vec3,
+        radius: Option<i32>,
+    },
+    /// The vehicle's sound.
+    Sound { sound: u16, at: Vec3 },
+    /// The contents of a container entity that was removed, with its loot table and seed when
+    /// they were never rolled.
+    Contents {
+        at: Vec3,
+        items: Vec<crate::item::ItemStack>,
+        loot: Option<(String, i64)>,
+    },
+}
+
 /// A leash knot (`LeashFenceKnotEntity`).
 #[derive(Clone, Copy, Debug, PartialEq, hybrid_macros::CutTracked)]
 pub struct KnotData {
@@ -90,6 +114,10 @@ pub struct EntityExtra {
     pub attributes: crate::state::mob::entity_nbt::NbtAttributes,
 }
 
+/// How long [`Entities::look_candidate`] knows a removed player or mob: the longest a mob walks
+/// to one target (`MoveToTargetSink`).
+pub(crate) const REMOVED_MOB_TICKS: i64 = 250;
+
 /// All entities of a world. Kinds without own data yet only live in the core store.
 ///
 /// The core columns of each entity live in the store, its kind data and side state in
@@ -98,6 +126,9 @@ pub struct EntityExtra {
 pub struct Entities {
     /// A foreign inventory lent for the duration of a viewer's packet handling.
     pub(crate) menu_slots: (Option<(EntityId, bool)>, Vec<crate::item::ItemStack>),
+    /// The living data of the player whose own action runs, while the handlers of its events
+    /// read it here ([`crate::state::acting::Acting`]); the player itself is out of the level then.
+    pub(crate) acting: Option<Box<crate::state::acting::Acting>>,
     /// Whether the world has the `minecart_improvements` experiment
     /// (`AbstractMinecart.useExperimentalMovement`): minecarts move with `NewMinecartBehavior`.
     pub minecart_improvements: bool,
@@ -109,9 +140,16 @@ pub struct Entities {
     /// The time of the overworld day now, like [`Entities::game_time`]; the world sets it with
     /// each tick's environment.
     pub day_time: i64,
+    /// The key of the level's dimension; empty for entities in no level.
+    pub(crate) dimension: Box<str>,
     /// Core columns, tick order and section index.
     pub store: EntityStore,
     pub(crate) ticking_mob: Option<EntityId>,
+    /// The entities a spawn, launch, transform or block drop event announces
+    /// ([`Entities::spawned`], [`Entities::transforming_into`], the drops of a broken block): in
+    /// the store for its handlers' reads and writes, not in the world yet, so the plugins'
+    /// entity queries leave them out as Paper's do. Empty outside such events.
+    pub unadded: Vec<EntityId>,
     /// The kind data and side state.
     pub(crate) kinds: KindData,
     /// Network id → entity of mobs (attack and interaction packets name their target by it).
@@ -146,7 +184,8 @@ pub struct Entities {
     /// their next player update and still reach the player through it, like Vanilla's
     /// `ServerBossEvent` holding the `ServerPlayer`.
     pub(crate) departed: FxHashMap<EntityId, (u128, i64)>,
-    /// Final type and position for look targets still in a brain's visibility cache.
+    /// Final type and position of players and mobs that brains may still look at or walk to
+    /// ([`Entities::look_candidate`]).
     pub(crate) removed_mobs: FxHashMap<EntityId, (hybrid_data::entity::EntityTypeId, Vec3, i64)>,
     /// The points of interest of the world's live chunks (`ServerLevel.getPoiManager`): here,
     /// so mob ticks can claim and release tickets while the entities are out of the level.
@@ -156,6 +195,10 @@ pub struct Entities {
     /// Mobs whose equipment a menu changed: the next tick sends it to the players tracking
     /// them (`LivingEntity.detectEquipmentUpdates`).
     pub equipment_updates: Vec<EntityId>,
+    /// The players each entity is shown to (`TrackedEntity.seenBy`). Only the world's entity
+    /// tracker changes it ([`Entities::tracking_parts`]); whatever reads the entities reads it
+    /// ([`Entities::viewers`]), also in the middle of a step.
+    pub(crate) seen_by: hybrid_world::tracking::SeenBy,
     /// Projectiles just shot whose ammo or weapon has `projectile_spawned` effects beyond an
     /// unconditional `ignite`, with that stack (`Projectile.applyOnProjectileSpawned`; run by
     /// [`crate::mob::projectile::run_projectile_spawned`]).
@@ -169,6 +212,16 @@ pub struct Entities {
     pub remote_awards: Vec<crate::state::advancements::view::RemoteAward>,
     /// Vehicles and their passengers (`Entity.vehicle`, `Entity.passengers`).
     pub(crate) riding: Riding,
+    /// The passengers whose exit events run now, innermost last: the step that fired the event
+    /// gets them off.
+    pub(crate) leaving: Vec<EntityId>,
+    /// The entities whose removal began and whose own exit event runs now: removing one of them
+    /// again does nothing.
+    pub(crate) removing: Vec<EntityId>,
+    /// What waits for [`crate::level::Level::post_dismounts`].
+    pub(crate) left_behind: Vec<LeftBehind>,
+    /// The source of the game event being posted when it may be gone, with its UUID.
+    pub(crate) event_source: Option<(EntityId, u128)>,
     /// The leashed entities and what holds them (`leashHolder`): a player, mob or leash knot.
     pub(crate) leashes:
         crate::state::cut::TrackedMap<EntityId, EntityId, hybrid_base::hash::FxBuildHasher>,
@@ -222,13 +275,7 @@ pub fn mod_data_key(key: &str) -> bool {
 /// The keys of saved entity data that [`foreign_entity_key`] accepts; empty (and allocating
 /// nothing) for data without any.
 pub fn foreign_entity_data(nbt: &hybrid_nbt::Compound) -> hybrid_nbt::Compound {
-    let mut foreign = hybrid_nbt::Compound::new();
-    for (key, value) in nbt.iter() {
-        if foreign_entity_key(key) {
-            foreign.insert(key, value.clone());
-        }
-    }
-    foreign
+    nbt.filtered(|key, _| foreign_entity_key(key))
 }
 
 /// `ServerLevel.isPositionEntityTicking`: the entities of the chunk at `pos` tick
@@ -288,4 +335,12 @@ pub fn java_hash_order_sized<T>(items: &mut [T], entries: usize, hash_code: impl
         usize::try_from(h ^ (h >> 16)).unwrap_or(0) & (capacity - 1)
     };
     items.sort_by_key(|item| bucket(hash_code(item)));
+}
+
+impl Entities {
+    /// Whether the acting player's inventory here misses its open menu, which its event's site
+    /// holds: its cursor and slots cannot be read.
+    pub fn menu_out(&self) -> bool {
+        self.acting.as_deref().is_some_and(|a| a.menu_out)
+    }
 }

@@ -62,58 +62,61 @@ impl Connection {
                 creative,
                 play.drops,
             );
-            play.inventory
-                .craft_prepare_event(Some(play.data), play.hooks, play.actor.uuid);
+            play.craft_prepare_event();
             play.inventory.flush_result_updates(sink);
             ghost
         } else {
-            let PlayContext {
-                level,
-                inventory,
-                drops,
-                survival,
-                ..
-            } = play;
-            let Some(level) = level.level_mut() else {
-                return;
-            };
-            let in_range = |pos| actor.within_block_range(pos, 4.0);
-            if !crate::menu::container::still_valid(
-                inventory,
-                level,
-                actor.entity,
-                &in_range,
-                &|b| actor.within_entity_range(b, 4.0),
-            ) {
-                log::debug!("A player interacted with an invalid menu");
-                return;
-            }
-            let (xp, random) = survival
-                .as_deref_mut()
-                .map(|s| (&mut s.xp, &mut s.random))
-                .unzip();
-            crate::menu::container::with_view(inventory, level, actor.pos, xp, random, |view| {
-                crate::menu::container::plugin::locked(view, true, |view| {
-                    let Some((grid, matches)) =
-                        place::container_grid(view, play.data, entry.recipe)
-                    else {
-                        return false;
-                    };
-                    let ghost = place::place(
-                        Some(play.data),
-                        view,
-                        &grid,
-                        &placement,
-                        matches,
-                        use_max_items,
-                        creative,
-                        drops,
-                    );
-                    view.flush_result_updates(sink);
-                    ghost
+            play.acting(|play| {
+                let PlayContext {
+                    level,
+                    inventory,
+                    drops,
+                    survival,
+                    ..
+                } = play;
+                let Some(level) = level.level_mut() else {
+                    return false;
+                };
+                let in_range = |pos| actor.within_block_range(pos, 4.0);
+                if !crate::menu::container::still_valid(
+                    inventory,
+                    level,
+                    actor.entity,
+                    &in_range,
+                    &|b| actor.within_entity_range(b, 4.0),
+                ) {
+                    log::debug!("A player interacted with an invalid menu");
+                    return false;
+                }
+                let (xp, random) = survival
+                    .as_deref_mut()
+                    .map(|s| (&mut s.xp, &mut s.random))
+                    .unzip();
+                let acting = level.entities.acting.is_some();
+                crate::menu::container::with_view(inventory, level, actor.pos, xp, random, |view| {
+                    view.acting = acting;
+                    crate::menu::container::plugin::locked(view, true, |view| {
+                        let Some((grid, matches)) =
+                            place::container_grid(view, play.data, entry.recipe)
+                        else {
+                            return false;
+                        };
+                        let ghost = place::place(
+                            Some(play.data),
+                            view,
+                            &grid,
+                            &placement,
+                            matches,
+                            use_max_items,
+                            creative,
+                            drops,
+                        );
+                        view.flush_result_updates(sink);
+                        ghost
+                    })
                 })
+                .unwrap_or(false)
             })
-            .unwrap_or(false)
         };
         if ghost && let Some(display) = recipes.book.display(Some(play.data), p.recipe) {
             sink.send(

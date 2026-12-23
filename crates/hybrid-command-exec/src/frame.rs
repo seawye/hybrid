@@ -94,6 +94,19 @@ pub trait CommandFrame: Send + Sync + 'static {
     /// Adds an entity [`CommandFrame::take_entity`] took to `level`.
     fn load_moved(&self, level: &mut Level, nbt: Compound);
 
+    /// Runs `f` while `level`, the level of `world` an execution left for another world
+    /// ([`Env::at`]), is lent to the plugin calls of the events `f` fires, whenever no command
+    /// uses it: they reach it at once, as the commands inside `f` do.
+    fn lend_left_level(
+        &self,
+        world: WorldId,
+        level: &std::cell::RefCell<&mut Level>,
+        f: &mut dyn FnMut(),
+    ) {
+        let _ = (world, level);
+        f();
+    }
+
     // --- The network edge: texts, settings, broadcasts to clients ---
 
     /// `Component.getString` in English, as the console and RCON show texts.
@@ -124,12 +137,20 @@ pub trait CommandFrame: Send + Sync + 'static {
     /// Whether a plugin listens to the event `kind` (`hybrid_abi::events::event`).
     fn wants_event(&self, kind: u32) -> bool;
 
-    /// Fires a game event of a command on `world` to the plugins.
-    fn fire_event(&self, world: WorldId, event: &mut hybrid_game::hooks::Event);
+    /// Fires a game event of a command on `world` to the plugins; `level` is that world's
+    /// level when the command has it at hand: the handlers read it.
+    fn fire_event(
+        &self,
+        world: WorldId,
+        level: Option<&Level>,
+        event: &mut hybrid_game::hooks::Event,
+    );
 
-    /// Bukkit's `PlayerGameModeChangeEvent`: whether the change may happen.
+    /// Bukkit's `PlayerGameModeChangeEvent`: whether the change may happen. `at`: the
+    /// player's level and world when the command has it at hand (the handlers read it).
     fn game_mode_change(
         &self,
+        at: Option<(&Level, WorldId)>,
         player: u128,
         from: hybrid_config::GameMode,
         to: hybrid_config::GameMode,
@@ -139,22 +160,37 @@ pub trait CommandFrame: Send + Sync + 'static {
     /// player.
     fn player_kick(&self, world: WorldId, player: u128, reason: Component) -> Option<Component>;
 
-    /// Bukkit's `UnknownCommandEvent`.
+    /// Bukkit's `UnknownCommandEvent`; `at`: the level and world the command runs in, which
+    /// the handlers read.
     fn unknown_command(
         &self,
+        at: Option<(&Level, WorldId)>,
         player: Option<u128>,
         command: &str,
         message: &Component,
     ) -> UnknownCommand;
 
     /// Bukkit's `ServerCommandEvent`/`RemoteServerCommandEvent` (`sender`:
-    /// `hybrid_abi::events::command_sender`): the line that runs, `None` when cancelled.
+    /// `hybrid_abi::events::command_sender`; `from`: the RCON client's address and the id
+    /// of its answer): the line that runs, `None` when cancelled.
     fn server_command<'a>(
         &self,
         sender: u32,
-        address: &str,
+        from: (&str, u64),
         command: &'a str,
     ) -> Option<Cow<'a, str>>;
+
+    /// Paper's `ServerCommandEvent` of a command block or command block minecart in `world`,
+    /// whose level the handlers read: `pos` the block's corner or the minecart's position,
+    /// `minecart` its UUID (0 for a block). The line that runs, `None` when cancelled.
+    fn block_command<'a>(
+        &self,
+        _at: (&Level, WorldId),
+        _sender: (hybrid_base::Vec3, u128),
+        command: &'a str,
+    ) -> Option<Cow<'a, str>> {
+        Some(Cow::Borrowed(command))
+    }
 
     /// Bukkit's `PlayerCommandPreprocessEvent` with the player's world readable.
     fn player_command(
@@ -363,6 +399,12 @@ pub trait WorldPorts {
 
     /// The world's game state to change, with the frame next to it.
     fn level_and_frame(&mut self) -> (&mut Level, &dyn CommandFrame);
+
+    /// Runs `f` with the frame while the command does not use this world (an event before
+    /// it runs): the plugin calls of this thread that `f` causes reach the world at once.
+    fn idle(&mut self, f: &mut dyn FnMut(&dyn CommandFrame)) {
+        f(self.frame());
+    }
 
     /// The world's entities.
     fn entities(&self) -> &Entities {

@@ -711,7 +711,22 @@ fn compatibility(min: Format, max: Format) -> Compatibility {
 
 /// A non-negative int.
 fn non_negative(v: &Value) -> Option<i64> {
-    v.as_i64().filter(|n| (0..=UNKNOWN).contains(n))
+    java_int(v).filter(|n| *n >= 0)
+}
+
+/// `Codec.INT` on a JSON number: Gson's `intValue()` cuts a fraction off (`121.0` is 121).
+fn java_int(v: &Value) -> Option<i64> {
+    let n = v.as_number()?;
+    let n = match n.as_i64() {
+        Some(n) => n,
+        #[allow(
+            clippy::as_conversions,
+            clippy::cast_possible_truncation,
+            reason = "Java's intValue; out of range fails below"
+        )]
+        None => n.as_f64()?.trunc() as i64,
+    };
+    i32::try_from(n).is_ok().then_some(n)
 }
 
 /// `PackFormat.BOTTOM_CODEC`/`TOP_CODEC`: `major` or `[major, minor, ...]`.
@@ -730,7 +745,7 @@ fn format_value(v: &Value, default_minor: i64) -> Option<Format> {
 
 /// `InclusiveRange.codec(Codec.INT)`: `n`, `[min, max]` or `{min_inclusive, max_inclusive}`.
 fn int_range(v: &Value) -> Option<(i64, i64)> {
-    let int = |v: &Value| v.as_i64().filter(|n| i32::try_from(*n).is_ok());
+    let int = java_int;
     let (min, max) = match v {
         Value::Array(list) if list.len() == 2 => (int(list.first()?)?, int(list.get(1)?)?),
         Value::Object(o) => (int(o.get("min_inclusive")?)?, int(o.get("max_inclusive")?)?),
@@ -841,9 +856,7 @@ fn pack_formats(pack: &Value) -> Result<(Format, Format), String> {
     Formats {
         min: field(pack, "min_format", |v| format_value(v, 0))?,
         max: field(pack, "max_format", |v| format_value(v, UNKNOWN))?,
-        format: field(pack, "pack_format", |v| {
-            v.as_i64().filter(|n| i32::try_from(*n).is_ok())
-        })?,
+        format: field(pack, "pack_format", java_int)?,
         supported: field(pack, "supported_formats", int_range)?,
     }
     .validate(true, false)
@@ -1180,6 +1193,13 @@ mod tests {
             Compatibility::Unknown
         );
         assert!(parse_metadata(r#"{"pack": {"min_format": 121, "max_format": 121}}"#).is_err());
+        // Numbers with a fraction count as their integer part, as `Codec.INT` reads them.
+        assert_eq!(
+            meta(r#"{"pack": {"description": "", "min_format": 121.0, "max_format": 300.5}}"#)
+                .compatibility,
+            meta(r#"{"pack": {"description": "", "min_format": 121, "max_format": 300}}"#)
+                .compatibility
+        );
         assert!(parse_metadata(r#"{"other": 1}"#).unwrap().is_none());
         assert!(parse_metadata(&mcmeta(r#", "features": {"enabled": ["nope"]}"#)).is_err());
         let f = current_format().0;

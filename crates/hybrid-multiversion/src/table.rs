@@ -57,7 +57,7 @@ impl Remap {
     }
 }
 
-fn lookup(table: &[u16], id: i32) -> Option<i32> {
+pub(crate) fn lookup(table: &[u16], id: i32) -> Option<i32> {
     let v = *table.get(usize::try_from(id).ok()?)?;
     (v != NONE).then_some(i32::from(v))
 }
@@ -109,6 +109,9 @@ pub struct Tables {
     pub new_configuration_serverbound: &'static [i16],
     pub play_serverbound: &'static [Sb],
     pub new_play_serverbound: &'static [i16],
+    /// Items and entity types of the older version whose names the newer one lacks:
+    /// (registry, (older id, name)).
+    pub old_only: &'static [(&'static str, &'static [(u16, &'static str)])],
     /// The table of a static registry whose ids differ.
     pub remap: fn(&str) -> Option<&'static Remap>,
     pub block_state: &'static Remap,
@@ -125,6 +128,8 @@ pub struct Tables {
     pub entity_data: &'static [&'static [u16]],
     /// The older version's static enchantment registry (before 1.21).
     pub old_enchantments: &'static [&'static str],
+    /// The older version's environment attributes (empty before 1.21.11).
+    pub old_environment_attributes: &'static [&'static str],
     /// Static registries of the older version that the newer one synchronises, with their
     /// entries by id (their tags map by name).
     pub old_static_synchronized: &'static [(&'static str, &'static [&'static str])],
@@ -135,6 +140,10 @@ pub struct Tables {
     /// Older entries merged into a newer one that a tag of the older version does not hold:
     /// (registry, tag, older ids).
     pub merge_excluded: &'static [(&'static str, &'static str, &'static [u16])],
+    /// The older id of the bed block entity type the newer version lacks (-1: none), and the
+    /// older bed states (first, count): the chunks list a bed block entity for each bed.
+    pub old_bed_block_entity: i32,
+    pub old_bed_states: &'static [(u16, u16)],
     /// What only the steps below 1.20.5 use.
     pub legacy: Option<&'static Legacy>,
 }
@@ -185,6 +194,13 @@ impl Tables {
             Some(r) => r.older(id),
             None => Some(id),
         }
+    }
+
+    /// The name of older id `id` of `registry` when the newer version lacks it.
+    pub fn old_only_name(&self, registry: &str, id: i32) -> Option<&'static str> {
+        let (_, names) = self.old_only.iter().find(|(r, _)| *r == registry)?;
+        let id = u16::try_from(id).ok()?;
+        names.iter().find(|(i, _)| *i == id).map(|(_, name)| *name)
     }
 
     /// The newer id of an older id of a static registry.

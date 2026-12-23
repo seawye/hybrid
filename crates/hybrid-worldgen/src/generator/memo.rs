@@ -1,52 +1,65 @@
 //! What a generator searched for on first use (spawn origin, stronghold rings), kept across
 //! rebuilds of the generator and, encoded, across server starts.
 
+use std::sync::Arc;
+
 use hybrid_base::ChunkPos;
+use hybrid_chunk::slots::PluginDensity;
 use hybrid_data::names;
 use hybrid_datapack::LoadedPacks;
 
 use super::TerrainGenerator;
-use crate::structure::StructurePlacement;
+use crate::structure::rings::{RingSearch, SearchControl};
+use crate::structure::{StructurePlacement, StructureState};
 
 /// Start of an encoded memo; the last byte is the format version.
-const MAGIC: &[u8; 8] = b"SSMEMO\0\x01";
+const MAGIC: &[u8; 8] = b"SSMEMO\0\x02";
 
 /// What a generator searched for on first use. A generator built again for the same world
 /// takes it over ([`TerrainGenerator::restore`]) instead of searching again.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TerrainMemo {
     origin: Option<ChunkPos>,
-    /// The ring positions of concentric rings placements, by structure set.
-    rings: Vec<(usize, Vec<ChunkPos>)>,
+    /// The ring positions of concentric rings placements found so far, by structure set.
+    rings: Vec<(usize, Vec<Option<ChunkPos>>)>,
 }
 
 impl TerrainMemo {
-    /// Whether it holds ring positions.
-    pub fn has_rings(&self) -> bool {
-        !self.rings.is_empty()
+    /// How many ring positions it holds.
+    pub fn rings_found(&self) -> usize {
+        self.rings.iter().flat_map(|(_, p)| p).flatten().count()
+    }
+
+    /// Adds what `other`, of the same generator, found.
+    pub fn merge(&mut self, other: Self) {
+        self.origin = self.origin.or(other.origin);
+        for (index, positions) in other.rings {
+            match self.rings.iter_mut().find(|(i, _)| *i == index) {
+                Some((_, own)) if own.len() == positions.len() => {
+                    for (own, other) in own.iter_mut().zip(positions) {
+                        *own = own.or(other);
+                    }
+                }
+                Some(_) => {}
+                None => self.rings.push((index, positions)),
+            }
+        }
     }
 
     /// The memo as bytes, tagged with `key` (what identifies the generator: seed, packs,
     /// dimension); [`Self::decode`] gives it back only for the same key.
     pub fn encode(&self, key: u64) -> Vec<u8> {
         let positions: usize = self.rings.iter().map(|(_, p)| p.len()).sum();
-        let mut out = Vec::with_capacity(32 + 8 * self.rings.len() + 8 * positions);
+        let mut out = Vec::with_capacity(32 + 8 * self.rings.len() + 9 * positions);
         out.extend_from_slice(MAGIC);
         out.extend_from_slice(&key.to_le_bytes());
-        let origin = self.origin.map_or([0; 9], |o| {
-            let mut b = [1; 9];
-            b[1..5].copy_from_slice(&o.x.to_le_bytes());
-            b[5..].copy_from_slice(&o.z.to_le_bytes());
-            b
-        });
-        out.extend_from_slice(&origin);
+        push_position(&mut out, self.origin);
         push_len(&mut out, self.rings.len());
         for (index, positions) in &self.rings {
             push_len(&mut out, *index);
             push_len(&mut out, positions.len());
-            for pos in positions {
-                out.extend_from_slice(&pos.x.to_le_bytes());
-                out.extend_from_slice(&pos.z.to_le_bytes());
+            for &position in positions {
+                push_position(&mut out, position);
             }
         }
         out
@@ -58,25 +71,19 @@ impl TerrainMemo {
         if r.take(8)? != MAGIC || r.u64()? != key {
             return None;
         }
-        let origin = match r.take(1)? {
-            [0] => {
-                r.take(8)?;
-                None
-            }
-            [1] => Some(ChunkPos::new(r.i32()?, r.i32()?)),
-            _ => return None,
-        };
+        let mut origin = None;
+        r.position(&mut origin)?;
         let sets = r.len()?;
         let mut rings = Vec::new();
         for _ in 0..sets {
             let index = r.len()?;
             let count = r.len()?;
-            if r.0.len() < count.checked_mul(8)? {
+            if r.0.len() < count.checked_mul(9)? {
                 return None;
             }
-            let mut positions = Vec::with_capacity(count);
-            for _ in 0..count {
-                positions.push(ChunkPos::new(r.i32()?, r.i32()?));
+            let mut positions = vec![None; count];
+            for position in &mut positions {
+                r.position(position)?;
             }
             rings.push((index, positions));
         }
@@ -98,15 +105,18 @@ const MEMO_REGISTRIES: [&str; 6] = [
 
 /// The key of a generator's memo ([`TerrainMemo::encode`]): `generator` is the dimension's
 /// generator JSON (type, settings, biome source), hashed with the seed, the height, this
-/// code's version, the biome ids and tags in registry order and every registry the searches
-/// read.
+/// code's version, the biome ids and tags in registry order, every registry the searches
+/// read and the plugin density functions `densities` in the place of some of them. `None` when
+/// one of those has no key ([`PluginDensity::key`]): nothing tells whether it still computes
+/// the same at the next start.
 pub fn memo_key(
     packs: &LoadedPacks,
     generator: &serde_json::Value,
     seed: i64,
     min_y: i32,
     height: i32,
-) -> u64 {
+    densities: &[PluginDensity],
+) -> Option<u64> {
     let mut data = Vec::new();
     let mut put = |bytes: &[u8]| {
         data.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
@@ -139,11 +149,27 @@ pub fn memo_key(
             put(entry.json.get().as_bytes());
         }
     }
-    twox_hash::XxHash3_64::oneshot(&data)
+    for density in densities {
+        put(density.target.as_bytes());
+        put(density.function.as_bytes());
+        put(&density.key?.to_le_bytes());
+        put(&density.min.to_le_bytes());
+        put(&density.max.to_le_bytes());
+        put(&[density.axes, u8::from(density.wraps)]);
+    }
+    Some(twox_hash::XxHash3_64::oneshot(&data))
 }
 
 fn push_len(out: &mut Vec<u8>, len: usize) {
     out.extend_from_slice(&u32::try_from(len).unwrap_or(u32::MAX).to_le_bytes());
+}
+
+/// A position in 9 bytes: whether it is known, x and z.
+fn push_position(out: &mut Vec<u8>, position: Option<ChunkPos>) {
+    let ChunkPos { x, z } = position.unwrap_or(ChunkPos::new(0, 0));
+    out.push(u8::from(position.is_some()));
+    out.extend_from_slice(&x.to_le_bytes());
+    out.extend_from_slice(&z.to_le_bytes());
 }
 
 struct Reader<'a>(&'a [u8]);
@@ -167,6 +193,18 @@ impl<'a> Reader<'a> {
         self.array().map(i32::from_le_bytes)
     }
 
+    /// Reads what [`push_position`] wrote into `position`; `None` if it is nothing of that.
+    fn position(&mut self, position: &mut Option<ChunkPos>) -> Option<()> {
+        let known = self.take(1)?;
+        let read = ChunkPos::new(self.i32()?, self.i32()?);
+        *position = match known {
+            [0] => None,
+            [1] => Some(read),
+            _ => return None,
+        };
+        Some(())
+    }
+
     fn len(&mut self) -> Option<usize> {
         self.array()
             .map(u32::from_le_bytes)
@@ -175,19 +213,54 @@ impl<'a> Reader<'a> {
 }
 
 impl TerrainGenerator {
+    /// Whether plugin density functions compute a part of it, so sampling its climate can take
+    /// long.
+    pub fn samples_plugins(&self) -> bool {
+        !self.program.externals().is_empty()
+    }
+
+    /// What ends its ring searches.
+    pub fn search_control(&self) -> &SearchControl {
+        &self.search_control
+    }
+
+    /// Shares `control` with the generators built for the same world before.
+    pub fn set_search_control(&mut self, control: Arc<SearchControl>) {
+        self.search_control = control;
+    }
+
+    /// `ChunkGeneratorStructureState.ensureStructuresGenerated`: searches the ring positions of
+    /// every concentric placement the generator can place (strongholds) at a low OS priority,
+    /// until they are found or the world stops. Vanilla starts this when the level loads.
+    pub fn prepare_structures(&self) {
+        let state = StructureState::new(self);
+        for &set in self.structures.possible_sets() {
+            if let StructurePlacement::ConcentricRings { rings, .. } =
+                &self.structures.set(set).placement
+            {
+                state.search_rings(rings, true);
+            }
+        }
+    }
+
     /// What this generator has searched for so far.
     pub fn memo(&self) -> TerrainMemo {
-        let rings = self.structures.sets().iter().enumerate();
+        let state = StructureState::new(self);
+        let sets = self.structures.sets().iter().enumerate();
+        let rings = sets.filter_map(|(index, set)| match &set.placement {
+            StructurePlacement::ConcentricRings { rings, .. } => {
+                let searches = state.ring_searches(rings);
+                let positions: Vec<_> = searches.iter().map(RingSearch::found).collect();
+                positions
+                    .iter()
+                    .any(Option::is_some)
+                    .then_some((index, positions))
+            }
+            _ => None,
+        });
         TerrainMemo {
             origin: self.origin.get().copied(),
-            rings: rings
-                .filter_map(|(index, set)| match &set.placement {
-                    StructurePlacement::ConcentricRings { rings, .. } => {
-                        Some((index, rings.positions.get()?.clone()))
-                    }
-                    _ => None,
-                })
-                .collect(),
+            rings: rings.collect(),
         }
     }
 
@@ -196,12 +269,33 @@ impl TerrainGenerator {
         if let Some(origin) = memo.origin {
             let _ = self.origin.set(origin);
         }
+        let state = StructureState::new(self);
         for (index, positions) in &memo.rings {
             if let Some(StructurePlacement::ConcentricRings { rings, .. }) =
                 self.structures.sets().get(*index).map(|set| &set.placement)
             {
-                let _ = rings.positions.set(positions.clone());
+                let searches = state.ring_searches(rings);
+                if searches.len() == positions.len() {
+                    for (search, position) in searches.iter().zip(positions) {
+                        if let Some(position) = position {
+                            search.restore(*position);
+                        }
+                    }
+                }
             }
         }
+    }
+
+    /// Whether [`Self::prepare_structures`] has nothing left to search.
+    pub fn structures_prepared(&self) -> bool {
+        let state = StructureState::new(self);
+        let mut sets = self.structures.possible_sets().iter();
+        sets.all(|&set| match &self.structures.set(set).placement {
+            StructurePlacement::ConcentricRings { rings, .. } => state
+                .ring_searches(rings)
+                .iter()
+                .all(|search| search.found().is_some()),
+            _ => true,
+        })
     }
 }

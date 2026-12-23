@@ -194,7 +194,8 @@ impl Server {
             let feedback: Vec<&str> = text.lines().collect();
             reply(json!({"ok": true, "feedback": feedback}));
         });
-        self.run_remote_command(line, RconOutput::control(level, colors), answer);
+        let id = self.global().systems.answers.new_id();
+        self.run_remote_command(line, RconOutput::control(level, colors, id), answer);
     }
 
     /// The state with the tick figures of the last 100 ticks and what the worlds hold
@@ -259,10 +260,10 @@ impl Server {
                     .collect::<Vec<_>>(),
             ),
             "difficulty" => Value::from(crate::level::difficulty_name(
-                global.world.level.difficulty(),
+                global.world.level.values().difficulty(),
             )),
             "gamerules" => {
-                let rules = global.world.level.rules().to_nbt();
+                let rules = global.world.level.values().rules.to_nbt();
                 let map: serde_json::Map<String, Value> = rules
                     .iter()
                     .map(|(key, tag)| {

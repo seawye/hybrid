@@ -1,0 +1,13 @@
+abi 1.1
+const fake_player_limits::KEPT_PACKETS: u32 = 64
+struct FakePlayerSpec size=104 align=8
+  size: u32 @0
+  id: Uuid @8
+  name: Str @24
+  properties: Str @40
+  at: Location @56
+  view_distance: i32 @96
+struct FakePlayers size=32 align=8
+  place(ctx:Ctx,spec:In<FakePlayerSpec>) [host] @8
+  remove(ctx:Ctx,player:Uuid) [host] @16
+  take_packet(ctx:Ctx,player:Uuid)->Bytes [host] @24

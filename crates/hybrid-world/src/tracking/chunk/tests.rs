@@ -41,8 +41,8 @@ fn parallel_checks_match_serial_order() {
             store.spawn(new, |_| u32::from(n))
         })
         .collect();
-    let mut serial = ChunkTracker::new(settings.clone());
-    let mut parallel = ChunkTracker::new(settings);
+    let mut serial = (ChunkTracker::new(settings.clone()), SeenBy::default());
+    let mut parallel = (ChunkTracker::new(settings), SeenBy::default());
     for round in 0..12 {
         for &id in &ids {
             if next(&mut seed) < 0.5 {
@@ -78,7 +78,7 @@ fn parallel_checks_match_serial_order() {
             (index(player) + chunk.x.unsigned_abs()).is_multiple_of(4)
         };
         let mut outputs = [TrackerOutput::default(), TrackerOutput::default()];
-        for (tracker, (threads, out)) in [&mut serial, &mut parallel]
+        for ((tracker, seen), (threads, out)) in [&mut serial, &mut parallel]
             .into_iter()
             .zip([1usize, 4].into_iter().zip(outputs.iter_mut()))
         {
@@ -97,21 +97,21 @@ fn parallel_checks_match_serial_order() {
                 threads,
                 fork,
             };
-            tracker.update(&input, out);
-            tracker.send_changes(&input, out);
+            tracker.update(&input, seen, out);
+            tracker.send_changes(&input, seen, out);
         }
         let [a, b] = &outputs;
         assert!(!a.messages.is_empty(), "round {round} sends nothing");
         assert_eq!(format!("{a:?}"), format!("{b:?}"), "round {round}");
-        let resolved = |out: &TrackerOutput, tracker: &ChunkTracker| {
+        let resolved = |out: &TrackerOutput, seen: &SeenBy| {
             out.messages()
                 .iter()
-                .map(|m| out.viewers_of(m, tracker).to_vec())
+                .map(|m| out.viewers_of(m, seen).to_vec())
                 .collect::<Vec<_>>()
         };
         assert_eq!(
-            resolved(a, &serial),
-            resolved(b, &parallel),
+            resolved(a, &serial.1),
+            resolved(b, &parallel.1),
             "round {round}"
         );
     }
@@ -129,6 +129,7 @@ fn position_sync_flag_sends_absolute_position() {
     let ghast = NewEntity::new(ids::HAPPY_GHAST, NetworkId(2), 2, Vec3::new(3.0, 70.0, 3.0));
     let ghast = store.spawn(ghast, |_| 2);
     let mut tracker = ChunkTracker::new(settings);
+    let mut seen = SeenBy::default();
     let viewers = [Viewer {
         entity: viewer,
         view_center: ChunkPos::new(0, 0),
@@ -148,8 +149,8 @@ fn position_sync_flag_sends_absolute_position() {
             threads: 1,
             fork: &inline_fork,
         };
-        tracker.update(&input, &mut out);
-        tracker.send_changes(&input, &mut out);
+        tracker.update(&input, &mut seen, &mut out);
+        tracker.send_changes(&input, &seen, &mut out);
         out.messages()
             .iter()
             .filter(|m| m.entity == ghast)
@@ -181,7 +182,11 @@ fn position_sync_flag_sends_absolute_position() {
 /// update: a crowd's lists, one entry per viewer and entity, are not copied every tick.
 #[test]
 fn movement_shares_the_trackers_viewer_list() {
-    fn step(tracker: &mut ChunkTracker, store: &EntityStore, viewers: &[Viewer]) -> TrackerOutput {
+    fn step(
+        (tracker, seen): (&mut ChunkTracker, &mut SeenBy),
+        store: &EntityStore,
+        viewers: &[Viewer],
+    ) -> TrackerOutput {
         let mut out = TrackerOutput::default();
         let input = TrackerInput {
             entities: store,
@@ -193,8 +198,8 @@ fn movement_shares_the_trackers_viewer_list() {
             threads: 1,
             fork: &inline_fork,
         };
-        tracker.update(&input, &mut out);
-        tracker.send_changes(&input, &mut out);
+        tracker.update(&input, seen, &mut out);
+        tracker.send_changes(&input, seen, &mut out);
         out
     }
     let settings =
@@ -217,13 +222,14 @@ fn movement_shares_the_trackers_viewer_list() {
         })
         .collect();
     let mut tracker = ChunkTracker::new(settings);
-    step(&mut tracker, &store, &viewers);
+    let mut seen = SeenBy::default();
+    step((&mut tracker, &mut seen), &store, &viewers);
     let mover = players[0];
     if let Some(mut e) = store.get_mut(mover) {
         e.set_pos(Vec3::new(0.5, 64.0, 0.5));
     }
     // The update interval of players sends every other tick.
-    let outs = [0; 2].map(|_| step(&mut tracker, &store, &viewers));
+    let outs = [0; 2].map(|_| step((&mut tracker, &mut seen), &store, &viewers));
     let (out, movement) = outs
         .iter()
         .find_map(|out| {
@@ -234,9 +240,9 @@ fn movement_shares_the_trackers_viewer_list() {
             Some((out, m))
         })
         .expect("the move");
-    let viewers = out.viewers_of(movement, &tracker);
+    let viewers = out.viewers_of(movement, &seen);
     assert_eq!(viewers.len(), 2);
-    assert!(std::ptr::eq(viewers, tracker.seen_by(mover)));
+    assert!(std::ptr::eq(viewers, seen.get(mover)));
     assert!(out.viewers.is_empty(), "copied {:?}", out.viewers);
 }
 
@@ -255,6 +261,7 @@ fn data_without_viewers_is_noted_as_sent() {
     let far = NewEntity::new(ids::BAT, NetworkId(3), 3, Vec3::new(900.0, 40.0, 900.0));
     let far = store.spawn(far, |_| 3);
     let mut tracker = ChunkTracker::new(settings);
+    let mut seen = SeenBy::default();
     let viewers = [Viewer {
         entity: viewer,
         view_center: ChunkPos::new(0, 0),
@@ -274,8 +281,8 @@ fn data_without_viewers_is_noted_as_sent() {
             threads: 1,
             fork: &inline_fork,
         };
-        tracker.update(&input, &mut out);
-        tracker.send_changes(&input, &mut out);
+        tracker.update(&input, &mut seen, &mut out);
+        tracker.send_changes(&input, &seen, &mut out);
         let data = |id| {
             out.messages()
                 .iter()

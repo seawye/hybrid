@@ -657,12 +657,25 @@ fn tracker_eye_y(t: &Tick<'_, '_>, id: EntityId, e: &hybrid_world::entity::Entit
     )
 }
 
+/// Where a tracked entity that left the world was (at its eyes for `eye`): Vanilla's
+/// `EntityTracker` holds the removed entity.
+#[cold]
+fn left_pos(t: &Tick<'_, '_>, id: EntityId, eye: bool) -> Option<Vec3> {
+    let (kind, mut pos) = t.ents.look_candidate(id)?;
+    if eye {
+        pos.y += f64::from(kind.info().eye_height);
+    }
+    Some(pos)
+}
+
 /// `PositionTracker.currentPosition`.
 pub fn tracker_pos(t: &Tick<'_, '_>, tr: &Tracker) -> Option<Vec3> {
     match *tr {
         Tracker::Block { center, .. } => Some(center),
         Tracker::Entity { id, track_eye, .. } => {
-            let e = t.ents.store.get(id)?;
+            let Some(e) = t.ents.store.get(id) else {
+                return left_pos(t, id, track_eye);
+            };
             if track_eye {
                 let eye = tracker_eye_y(t, id, &e);
                 Some(Vec3::new(e.pos().x, eye, e.pos().z))
@@ -678,7 +691,9 @@ pub fn tracker_block(t: &Tick<'_, '_>, tr: &Tracker) -> Option<BlockPos> {
     match *tr {
         Tracker::Block { pos, .. } => Some(pos),
         Tracker::Entity { id, target_eye, .. } => {
-            let e = t.ents.store.get(id)?;
+            let Some(e) = t.ents.store.get(id) else {
+                return left_pos(t, id, target_eye).map(|p| BlockPos::containing(p.x, p.y, p.z));
+            };
             let p = e.pos();
             let y = if target_eye {
                 tracker_eye_y(t, id, &e)

@@ -771,8 +771,8 @@ impl Program {
                     * 4.0
             }
             Op::EndIslands { noise } => end_islands(self.noise(noise), x, z),
-            Op::External { external } => {
-                let mut value = [0.0];
+            Op::External { external, input } => {
+                let mut value = [input.map_or(0.0, |input| self.value(ctx, input, x, y, z))];
                 self.externals[external as usize]
                     .sample_volume(&mut value, &DensityVolume::new(1, 1, 1, x, y, z));
                 value[0]

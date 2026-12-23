@@ -470,7 +470,7 @@ fn one_shot_water_and_poi(t: &mut Tick<'_, '_>, b: &mut Behavior, now: i64) -> b
             speed,
             next_ok,
         } => {
-            if crate::mob::is_water(t.level.block(t.block_pos())) {
+            if crate::physics::is_water_source(t.level.block(t.block_pos())) {
                 return false;
             }
             if now < *next_ok {
@@ -485,7 +485,9 @@ fn one_shot_water_and_poi(t: &mut Tick<'_, '_>, b: &mut Behavior, now: i64) -> b
                     return false;
                 }
                 let state = t.level.block(p);
-                if !(crate::mob::is_water(state) && state.block().name().ends_with("water")) {
+                if !(crate::physics::is_water_source(state)
+                    && state.block().name().ends_with("water"))
+                {
                     return false;
                 }
                 if t.level.block(BlockPos::new(p.x, p.y + 1, p.z)).is_air() {

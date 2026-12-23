@@ -47,7 +47,12 @@ const CORE: &[&str] = &[
 ];
 
 /// The interfaces of [`Tier::Extension`].
-const EXTENSION: &[&str] = &["hybrid.hosting", "hybrid.bedrock", "hybrid.trim"];
+const EXTENSION: &[&str] = &[
+    "hybrid.hosting",
+    "hybrid.bedrock",
+    "hybrid.trim",
+    "hybrid.audio",
+];
 
 /// The functions of [`Tier::Extension`] in interfaces of the other tiers.
 const EXTENSION_FUNCTIONS: &[(&str, &[&str])] = &[
@@ -64,7 +69,7 @@ const EXTENSION_FUNCTIONS: &[(&str, &[&str])] = &[
         ],
     ),
     ("hybrid.data", &["server_rule"]),
-    ("hybrid.events", &["take_stages", "fire_voice"]),
+    ("hybrid.events", &["take_stages", "fire_voice", "set_armed"]),
     ("hybrid.players", &["client"]),
     (
         "hybrid.chunks",

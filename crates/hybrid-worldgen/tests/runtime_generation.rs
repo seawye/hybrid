@@ -6,14 +6,17 @@
 
 mod common;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use hybrid_base::{BlockPos, ChunkPos};
 use hybrid_chunk::light::ChunkLight;
 use hybrid_chunk::slots::{
-    ChunkGenerator, LightEngine, Neighbours, NullCodec, NullStore, ProtoChunk, WorldInfo,
+    ChunkGenerator, ChunkStatus, LightEngine, Neighbours, NullCodec, NullStore, ProtoChunk,
+    WorldInfo,
 };
 use hybrid_data::block::BlockState;
+use hybrid_nbt::{Budget, Compound, List, Tag};
 use hybrid_world::chunks::{ChunkSettings, ChunkSlots, Chunks, InlineExecutor};
 use hybrid_worldgen::{DimensionSpec, TerrainGenerator, VanillaChunkGenerator};
 use serde_json::json;
@@ -66,7 +69,8 @@ fn forced_area_decorates_in_vanilla_order() {
 }
 
 /// The pieces of a structure that reach the populate area around its start chunk are listed
-/// once the area is generated: plugin generators keep their own blocks out of them.
+/// once the area is generated, and those that reach the start chunk alone for its terrain
+/// steps: plugin generators keep their own blocks out of them.
 #[test]
 fn populate_areas_list_the_structure_pieces_that_reach_them() {
     let (terrain, info) = overworld(372);
@@ -105,20 +109,165 @@ fn populate_areas_list_the_structure_pieces_that_reach_them() {
         .flat_map(|dx| (-8..=8).map(move |dz| ChunkPos::new(start.x + dx, start.z + dz)))
         .filter_map(|pos| chunks.chunk(pos).cloned())
         .collect();
-    let mut pieces = Vec::new();
-    generator.structure_pieces(start, 1, &[], &Neighbours::new(&mut loaded), &mut pieces);
+    let neighbours = Neighbours::new(&mut loaded);
     // Scattered features settle their height when they are placed: compare the columns.
-    let mut pieces: Vec<[i32; 4]> = pieces
-        .iter()
-        .map(|(min, max)| [min.x, min.z, max.x, max.z])
-        .collect();
-    pieces.sort_unstable();
+    let columns = |radius: u32| {
+        let mut pieces = Vec::new();
+        generator.structure_pieces(start, radius, &[], &neighbours, &mut pieces);
+        let mut columns: Vec<[i32; 4]> = pieces
+            .iter()
+            .map(|(min, max)| [min.x, min.z, max.x, max.z])
+            .collect();
+        columns.sort_unstable();
+        columns
+    };
+    let pieces = columns(1);
     expected.sort_unstable();
     assert_ne!(expected, [] as [[i32; 4]; 0]);
     assert!(
         expected.iter().all(|b| pieces.binary_search(b).is_ok()),
         "{expected:?} not all in {pieces:?}"
     );
+    let (min_x, min_z) = (start.x * 16, start.z * 16);
+    let in_chunk =
+        |b: &[i32; 4]| b[0] <= min_x + 15 && b[2] >= min_x && b[1] <= min_z + 15 && b[3] >= min_z;
+    let own = columns(0);
+    assert!(own.iter().all(in_chunk), "{own:?} outside {start:?}");
+    assert!(
+        expected
+            .iter()
+            .filter(|b| in_chunk(b))
+            .all(|b| own.binary_search(b).is_ok()),
+        "{expected:?} reaching {start:?} not all in {own:?}"
+    );
+}
+
+/// A chunk saved and loaded between its steps keeps the entities it was saved with when a
+/// structure adds more: a swamp hut's witch and cat (seed 0, chunk -114 19).
+#[test]
+fn half_finished_chunks_keep_their_stored_entities() {
+    let (terrain, info) = overworld(0);
+    let slot = VanillaChunkGenerator::new(terrain, info);
+    let center = ChunkPos::new(-114, 19);
+    let mut chunks: HashMap<ChunkPos, Arc<ProtoChunk>> = HashMap::new();
+    for (status, radius) in [
+        (ChunkStatus::StructureStarts, 10),
+        (ChunkStatus::StructureReferences, 2),
+        (ChunkStatus::Biomes, 2),
+        (ChunkStatus::Terrain, 1),
+        (ChunkStatus::Features, 0),
+    ] {
+        if status == ChunkStatus::Features {
+            for chunk in chunks.values_mut() {
+                store_with_pig(Arc::make_mut(chunk));
+            }
+        }
+        for (dx, dz) in (-radius..=radius).flat_map(|z| (-radius..=radius).map(move |x| (x, z))) {
+            let pos = ChunkPos::new(center.x + dx, center.z + dz);
+            step(&slot, &mut chunks, status, pos);
+        }
+    }
+    assert_eq!(
+        entity_kinds(&chunks[&center]),
+        ["minecraft:pig", "minecraft:witch", "minecraft:cat"]
+    );
+}
+
+/// What a plugin's populators add to a decorated chunk stays when a neighbour is decorated
+/// after it: an entity next to the swamp hut's.
+#[test]
+fn entities_of_populators_outlive_a_neighbours_decoration() {
+    let (terrain, info) = overworld(0);
+    let slot = VanillaChunkGenerator::new(terrain, info);
+    let center = ChunkPos::new(-114, 19);
+    let mut chunks: HashMap<ChunkPos, Arc<ProtoChunk>> = HashMap::new();
+    for (status, radius) in [
+        (ChunkStatus::StructureStarts, 11),
+        (ChunkStatus::StructureReferences, 3),
+        (ChunkStatus::Biomes, 3),
+        (ChunkStatus::Terrain, 2),
+        (ChunkStatus::Features, 0),
+    ] {
+        for (dx, dz) in (-radius..=radius).flat_map(|z| (-radius..=radius).map(move |x| (x, z))) {
+            let pos = ChunkPos::new(center.x + dx, center.z + dz);
+            step(&slot, &mut chunks, status, pos);
+        }
+    }
+    let chunk = Arc::make_mut(chunks.get_mut(&center).unwrap());
+    let mut tags = stored_tags(chunk);
+    let Some(Tag::List(List(entities))) = tags.get_mut("entities") else {
+        panic!("the hut has entities");
+    };
+    entities.push(Tag::Compound(Compound::new().with("id", "minecraft:pig")));
+    store_tags(chunk, &tags);
+    chunk.plugin_writes.entities = true;
+    let east = ChunkPos::new(center.x + 1, center.z);
+    step(&slot, &mut chunks, ChunkStatus::Features, east);
+    assert_eq!(
+        entity_kinds(&chunks[&center]),
+        ["minecraft:witch", "minecraft:cat", "minecraft:pig"]
+    );
+}
+
+/// Runs the step to `status` for the chunk at `pos`, a new one if it is not there yet.
+fn step(
+    slot: &VanillaChunkGenerator,
+    chunks: &mut HashMap<ChunkPos, Arc<ProtoChunk>>,
+    status: ChunkStatus,
+    pos: ChunkPos,
+) {
+    let mut target = [chunks
+        .remove(&pos)
+        .map_or_else(|| slot.new_chunk(pos), Arc::unwrap_or_clone)];
+    let near = |p: &ChunkPos| (p.x - pos.x).abs() <= 8 && (p.z - pos.z).abs() <= 8;
+    let mut neighbours: Vec<_> = chunks.extract_if(|p, _| near(p)).map(|e| e.1).collect();
+    slot.generate(status, &mut target, &mut Neighbours::new(&mut neighbours));
+    chunks.extend(neighbours.into_iter().map(|n| (n.pos, n)));
+    let [mut target] = target;
+    target.status = status;
+    chunks.insert(pos, Arc::new(target));
+}
+
+fn entity_kinds(chunk: &ProtoChunk) -> Vec<String> {
+    stored_entities(chunk)
+        .iter()
+        .filter_map(|e| Some(e.as_compound()?.get("id")?.as_str()?.to_owned()))
+        .collect()
+}
+
+/// The chunk's tags as they are saved.
+fn stored_tags(chunk: &ProtoChunk) -> Compound {
+    let tag = chunk.extra.as_ref().and_then(|bytes| {
+        hybrid_nbt::read::read_network(&mut &bytes[..], &mut Budget::file()).unwrap()
+    });
+    match tag {
+        Some(Tag::Compound(tags)) => tags,
+        _ => Compound::new(),
+    }
+}
+
+fn stored_entities(chunk: &ProtoChunk) -> Vec<Tag> {
+    match stored_tags(chunk).remove("entities") {
+        Some(Tag::List(entities)) => entities.0,
+        _ => Vec::new(),
+    }
+}
+
+/// The chunk as storage gives it back, with a pig among its entities.
+fn store_with_pig(chunk: &mut ProtoChunk) {
+    let mut tags = stored_tags(chunk);
+    let mut pig = Compound::new();
+    pig.insert("id", "minecraft:pig");
+    tags.insert("entities", List(vec![Tag::Compound(pig)]));
+    store_tags(chunk, &tags);
+    chunk.chunk.pack_blocks();
+    chunk.generation = None;
+}
+
+fn store_tags(chunk: &mut ProtoChunk, tags: &Compound) {
+    let mut bytes = Vec::new();
+    hybrid_nbt::write::write_network_compound(tags, &mut bytes).unwrap();
+    chunk.extra = Some(bytes.into());
 }
 
 /// The overworld generator of `seed` and its world.

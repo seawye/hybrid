@@ -1,3 +1,0 @@
-tick = 6422
-cause = "Session replay 30100/2026-12-13_15-08-30: p0 throws an ender pearl (use_item before the tick's move packet, standing on the ground after a sprint jump) and the pearl's motion is 0.0099 larger in x and z than Vanilla's while its y motion is equal: the throw's direction and spread match, so the thrower's known movement added by shootFromRotation (x and z only on the ground) differs; not analysed further"
-owner = "gameplay-developer (player known movement of projectile throws)"

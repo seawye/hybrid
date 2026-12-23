@@ -423,8 +423,8 @@ impl Session {
         self.send_entity_move(t.entity_id, t.on_ground, true);
     }
 
-    /// `update_attributes` of the own player: the movement speed without the sprint bonus
-    /// (Bedrock adds it itself).
+    /// `update_attributes`. The own player's movement speed holds every modifier, the sprint
+    /// bonus too: the value replaces what the client predicted (like Bedrock's own server).
     pub(super) fn java_attributes(&mut self, r: &mut JReader<'_>) {
         let Some(w) = &self.world else {
             return;
@@ -471,50 +471,32 @@ impl Session {
             return;
         };
         for _ in 0..n.clamp(0, 64) {
-            let (Ok(attribute), Ok(base), Ok(modifiers)) = (r.varint(), r.f64(), r.varint()) else {
+            let Some((attribute, value)) = read_attribute(r) else {
                 return;
             };
-            let (mut add, mut base_mul, mut total_mul) = (0.0f64, 0.0f64, 1.0f64);
-            for _ in 0..modifiers.clamp(0, 256) {
-                let (Ok(modifier), Ok(amount), Ok(op)) = (r.string(32767), r.f64(), r.u8()) else {
-                    return;
-                };
-                if modifier == "minecraft:sprinting" {
-                    continue;
-                }
-                match op {
-                    0 => add += amount,
-                    1 => base_mul += amount,
-                    _ => total_mul *= 1.0 + amount,
-                }
-            }
             match name_of(attribute) {
                 "minecraft:scale" => {
-                    let value = (base + add) * (1.0 + base_mul) * total_mul;
                     self.entity_scale(java_id, crate::num::f32_of(value));
                 }
                 name @ ("minecraft:attack_speed"
                 | "minecraft:jump_strength"
                 | "minecraft:gravity") => {
-                    let value = (base + add) * (1.0 + base_mul) * total_mul;
                     self.own_extra_attribute(name, value);
                 }
                 name @ ("minecraft:mining_efficiency"
                 | "minecraft:block_break_speed"
                 | "minecraft:submerged_mining_speed") => {
-                    self.mining_attribute(name, (base + add) * (1.0 + base_mul) * total_mul);
+                    self.mining_attribute(name, value);
                 }
                 _ => {}
             }
             if Some(attribute) == max_health_id {
-                let value = (base + add) * (1.0 + base_mul) * total_mul;
                 let value = crate::num::f32_of(value.clamp(1.0, 1024.0));
                 if let Some(w) = &mut self.world {
                     w.max_health = value;
                 }
             }
             if Some(attribute) == speed_id {
-                let value = (base + add) * (1.0 + base_mul) * total_mul;
                 let value = crate::num::f32_of(value.clamp(0.0, 1024.0));
                 self.send(
                     id::UPDATE_ATTRIBUTES,
@@ -555,7 +537,7 @@ impl Session {
             Some("minecraft:hanging_sign") => "minecraft:oak_hanging_sign",
             _ => "",
         };
-        let state = self.recent_blocks.get(&pos).copied().or_else(|| {
+        let state = self.blocks.get(pos).or_else(|| {
             hybrid_data::block::BlockId::by_name(fallback).map(|b| u32::from(b.default_state().0))
         });
         let Some(state) = state else {

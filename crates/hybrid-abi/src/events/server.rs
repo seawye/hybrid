@@ -65,7 +65,7 @@ decl! {
             pub header: EventHeader,
             /// The client's address.
             pub address: Str,
-            /// The host name and port the client connected to.
+            /// The host name and port the client connected to (e.g. `mc.example.org:25565`).
             pub hostname: Str,
             /// The client's protocol version.
             pub client_protocol: i32,
@@ -93,6 +93,9 @@ decl! {
             pub version_out: *const TextOut,
             /// The protocol version the client compares with its own; changeable.
             pub protocol: i32,
+            /// Since 1.46. `hostname` with the host exactly as the client sent it, up to a NUL
+            /// ([`LoginEvent::handshake_host`](crate::events::LoginEvent::handshake_host)).
+            pub handshake_host: Str,
         }
         /// `TICK_START` and `TICK_END`. Since 1.30.
         pub struct TickEvent {

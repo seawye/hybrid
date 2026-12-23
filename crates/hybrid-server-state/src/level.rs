@@ -1,6 +1,7 @@
-//! The server's level data that all worlds share: the game time (`level.dat` `Time`), the world
-//! clocks, the game rules, the weather and the difficulty, with the registries survival needs
-//! (damage types, block facts). Saved like Vanilla 26.3: `level.dat` and the saved data
+//! The server's level data: the game time (`level.dat` `Time`), the main world's game rules,
+//! weather, clocks and difficulty, which all worlds share unless each has its own
+//! ([`crate::world_values`]), and the registries survival needs (damage types, block facts).
+//! Saved like Vanilla 26.3: `level.dat` and the saved data
 //! `<world>/data/minecraft/{world_clocks,game_rules,weather}.dat`; other world-wide saved data
 //! is kept untouched until its system registers in [`LevelState::data`].
 
@@ -10,11 +11,12 @@
 )]
 
 use hybrid_data::names;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use hybrid_datapack::LoadedPacks;
+use hybrid_game::level::WorldValues;
 use hybrid_game::survival::{
     BlockFacts, Clock, Clocks, DamageType, DamageTypes, DeathMessageType, Difficulty, Effects,
     GameRules, Scaling, TimeMarker, TimelineInfo, WeatherData, tag,
@@ -25,9 +27,10 @@ use hybrid_storage::saved_data::SavedDataStore;
 use hybrid_storage::writer::FileWriter;
 use serde_json::Value;
 
-const WORLD_CLOCKS: &str = "minecraft:world_clocks";
-const GAME_RULES: &str = names::test_environment_definition_type::GAME_RULES;
-const WEATHER: &str = names::test_environment_definition_type::WEATHER;
+use crate::world_values::{
+    self, Files, GAME_RULES, LEVEL_OVERRIDES, LastWriter, Overrides, OwnValues, Separate,
+    ValuesSetup, WEATHER, WORLD_CLOCKS,
+};
 
 /// The server brand recorded in `level.dat` (`ServerBrands`).
 const BRAND: &str = "hybrid";
@@ -43,6 +46,8 @@ pub struct LevelSetup {
     pub hardcore: bool,
     /// The spawn the server uses when `level.dat` has none.
     pub spawn: (hybrid_base::Vec3, f32),
+    /// Whether each world has its own game rules, weather, clocks and difficulty.
+    pub values: ValuesSetup,
 }
 
 /// What the server needs of a dimension type beyond the world's height and sky light.
@@ -91,7 +96,7 @@ pub struct DimensionTimelines {
 
 /// Read access to the current server spawn for a world's hooks.
 #[derive(Clone, Debug)]
-pub struct SpawnReader(std::sync::Arc<Mutex<LevelData>>);
+pub struct SpawnReader(Arc<Mutex<LevelData>>);
 
 impl SpawnReader {
     /// The spawn block and rotation, without retaining the level data lock.
@@ -115,24 +120,30 @@ pub fn spawn_place(spawn: &Spawn) -> hybrid_game::hooks::Place {
 pub struct LevelState {
     /// `level.dat` `Time`: advanced by the overworld's tick.
     pub game_time: AtomicI64,
-    clocks: Mutex<Clocks>,
-    rules: RwLock<GameRules>,
-    /// Shared with the worlds' hooks: plugins set the weather flags during a hook too.
-    weather: std::sync::Arc<Mutex<WeatherData>>,
-    /// `Difficulty.getId` of the difficulty: `server.properties`', then `/difficulty`'s.
-    difficulty: std::sync::atomic::AtomicI32,
+    /// The main world's rules, weather, clocks and difficulty; every world's unless
+    /// [`Self::separate`].
+    values: Arc<WorldValues>,
+    /// The difficulty the world had on Paper when it moved here with shared values:
+    /// `server.properties` gets it, which decides from then on.
+    pub moved_difficulty: Option<Difficulty>,
+    /// The folders of all worlds but the main one when Paper wrote the world last: what this
+    /// server keeps once, Paper keeps in each of them.
+    pub paper_worlds: Vec<PathBuf>,
+    /// Set when each world has values of its own.
+    separate: Option<Separate>,
+    java_plugins: bool,
     pub damage_types: DamageTypes,
     pub block_facts: BlockFacts,
     /// `level.dat`.
-    level_data: std::sync::Arc<Mutex<LevelData>>,
+    level_data: Arc<Mutex<LevelData>>,
     spawn_reader: SpawnReader,
     /// The world-wide saved data (`<world>/data/`).
     pub data: SavedDataStore,
     /// The maps of all worlds (`data/minecraft/maps/`).
-    pub maps: std::sync::Arc<hybrid_game::map::Maps>,
+    pub maps: Arc<hybrid_game::map::Maps>,
     /// The files of clocks, rules and weather as they were read: fields this server does not
     /// know (rules of other servers, clocks of removed data packs) are written back.
-    loaded: [Compound; 3],
+    loaded: Files,
     /// The overworld's saved data when the world kept its clocks, rules or weather there
     /// (Paper 26 keeps them per world): they are written there too, so Paper reads them back.
     per_world: Option<SavedDataStore>,
@@ -145,6 +156,29 @@ pub struct LevelState {
     writer: FileWriter,
     /// Writes of the shared level.dat.
     pub level_writes: hybrid_storage::writer::WriteGroup,
+}
+
+/// Whether the world in `level_dir` has saved chunks or players: a file below one of their
+/// folders. A new world creates these folders empty before its level data is written; its
+/// dimensions' `data` folders already have files then (the world's UUID), so they do not count.
+fn has_saved_progress(level_dir: &Path) -> bool {
+    fn has_files(dir: &Path, skip: &str) -> bool {
+        hybrid_platform::fs::read_dir(dir).is_ok_and(|entries| {
+            entries.flatten().any(|e| match e.file_type() {
+                Ok(t) if t.is_dir() => e.file_name() != skip && has_files(&e.path(), skip),
+                Ok(_) => true,
+                Err(_) => false,
+            })
+        })
+    }
+    [
+        ("dimensions", "data"),
+        ("region", ""),
+        ("players", ""),
+        ("playerdata", ""),
+    ]
+    .iter()
+    .any(|(d, skip)| has_files(&level_dir.join(d), skip))
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -160,33 +194,28 @@ impl LevelState {
         setup: &LevelSetup,
         writer: FileWriter,
     ) -> LevelState {
-        let mut level_data = LevelData::read(level_dir)
-            .unwrap_or_else(|e| {
-                log::error!("Cannot read level.dat, starting with a new one: {e}");
-                None
-            })
-            .unwrap_or_else(|| {
-                // An existing world without level data: say so, Vanilla stays silent (#713).
-                if ["dimensions", "region", "players", "playerdata"]
-                    .iter()
-                    .any(|d| level_dir.join(d).is_dir())
-                {
-                    log::warn!(
-                        "{} and level.dat_old are missing, but the world has saved chunks or \
-                         players: starting with new level data (spawn point, time, weather and \
-                         world settings start over). Restore level.dat from a backup to keep \
-                         them.",
-                        level_dir.join("level.dat").display()
-                    );
-                }
-                let mut new = LevelData::new(&setup.level_name);
-                new.hardcore = setup.hardcore;
-                new
-            });
+        let saved = LevelData::read(level_dir).unwrap_or_else(|e| {
+            log::error!("Cannot read level.dat, starting with a new one: {e}");
+            None
+        });
+        let saved_level = saved.is_some();
+        let mut level_data = saved.unwrap_or_else(|| {
+            // An existing world without level data: say so, Vanilla stays silent (#713).
+            if has_saved_progress(level_dir) {
+                log::warn!(
+                    "{} and level.dat_old are missing, but the world has saved chunks or \
+                     players: starting with new level data (spawn point, time, weather and \
+                     world settings start over). Restore level.dat from a backup to keep \
+                     them.",
+                    level_dir.join("level.dat").display()
+                );
+            }
+            let mut new = LevelData::new(&setup.level_name);
+            new.hardcore = setup.hardcore;
+            new
+        });
         level_data.add_brand(BRAND, true);
         level_data.game_type = setup.game_type;
-        // Like `DedicatedServer.forceDifficulty`: `server.properties` decides.
-        difficulty_name(difficulty).clone_into(&mut level_data.difficulty);
         if level_data.spawn.is_none() {
             let (pos, yaw) = setup.spawn;
             let block = [pos.x, pos.y, pos.z].map(|v| v.floor() as i32);
@@ -205,25 +234,31 @@ impl LevelState {
             })
         };
         let game_time = level_data.game_time;
-        let legacy = &level_data.other;
         // Paper 26 keeps the clocks, rules and weather of each world in its own folder (its
-        // world-wide files are stale): the overworld's are the world's. Vanilla never writes
-        // them there.
+        // world-wide files are stale): the overworld's are the main world's. Vanilla never
+        // writes them there.
         let overworld = SavedDataStore::new(
             hybrid_storage::dimension_dir(level_dir, names::world_clock::OVERWORLD),
             writer.clone(),
         );
+        keep_world_gen_settings(level_dir, overworld.dir());
+        let overrides = world_values::read_logged(overworld.dir(), LEVEL_OVERRIDES);
+        let remembered = world_values::remembered(level_dir);
+        let last_writer = last_writer(&level_data, overrides.as_ref(), remembered.is_some());
         let mut per_world = false;
         let mut read_world = |id: &str| {
-            let data = overworld.read(id).unwrap_or_else(|e| {
-                log::error!("Cannot read {id} of the overworld: {e}");
-                None
-            });
+            let data = world_values::read_logged(overworld.dir(), id);
             per_world |= data.is_some();
-            data.or_else(|| read(id))
+            if last_writer == LastWriter::Vanilla {
+                read(id).or(data)
+            } else {
+                data.or_else(|| read(id))
+            }
         };
+        let legacy = &level_data.other;
 
-        let mut clocks = packs.map(load_clocks).unwrap_or_default();
+        let new_clocks = packs.map(load_clocks).unwrap_or_default();
+        let mut clocks = new_clocks.clone();
         let clocks_data = read_world(WORLD_CLOCKS);
         match &clocks_data {
             Some(data) => clocks.load(data),
@@ -251,21 +286,59 @@ impl LevelState {
             Some(packs) => (load_damage_types(packs), load_block_facts(packs)),
             None => (DamageTypes::built_in(), BlockFacts::without_tags()),
         };
-        let level_data = std::sync::Arc::new(Mutex::new(level_data));
+        let loaded = [clocks_data, rules_data, weather_data].map(Option::unwrap_or_default);
+        let values = Arc::new(WorldValues::new(rules, weather, clocks, difficulty));
+        let separate = separate(
+            level_dir,
+            (&values, &loaded),
+            // A new world has no values in force: other worlds keep the ones they have.
+            saved_level || !loaded.iter().all(Compound::is_empty),
+            &level_data,
+            &setup.values,
+            (remembered, last_writer),
+        );
+        if separate {
+            values.rules.set_of_one_world(true);
+        }
+        // Paper's `/difficulty` stays with the world; its `server.properties` is for new ones.
+        // A server that shares the values takes it over once, with the move.
+        let mut moved_difficulty = None;
+        if ((separate && remembered == Some(true)) || last_writer == LastWriter::Paper)
+            && let Some(saved) = overrides.as_ref().and_then(world_values::saved_difficulty)
+        {
+            let saved = if level_data.hardcore {
+                Difficulty::Hard
+            } else {
+                saved
+            };
+            values.set_difficulty(saved);
+            moved_difficulty = (!separate && saved != difficulty).then_some(saved);
+        }
+        // Else like `DedicatedServer.forceDifficulty`: `server.properties` decides.
+        difficulty_name(values.difficulty()).clone_into(&mut level_data.difficulty);
+        let separate =
+            separate.then(|| Separate::new(setup.values.separate_time, new_clocks, difficulty));
+        let level_data = Arc::new(Mutex::new(level_data));
         LevelState {
             time_sync: AtomicI64::new(i64::MIN),
             game_time: AtomicI64::new(game_time),
-            clocks: Mutex::new(clocks),
-            rules: RwLock::new(rules),
-            weather: std::sync::Arc::new(Mutex::new(weather)),
-            difficulty: std::sync::atomic::AtomicI32::new(difficulty.id()),
+            values,
+            moved_difficulty,
+            paper_worlds: if last_writer == LastWriter::Paper {
+                world_values::world_folders(level_dir, &setup.values)
+            } else {
+                Vec::new()
+            },
+            per_world: (per_world || separate.is_some()).then_some(overworld),
+            separate,
+            java_plugins: setup.values.java_plugins,
             damage_types,
             block_facts,
-            spawn_reader: SpawnReader(std::sync::Arc::clone(&level_data)),
+            spawn_reader: SpawnReader(Arc::clone(&level_data)),
             level_data,
             maps: {
                 let dir = data.dir().to_owned();
-                std::sync::Arc::new(hybrid_game::map::Maps::new(Box::new(move |id| {
+                Arc::new(hybrid_game::map::Maps::new(Box::new(move |id| {
                     hybrid_storage::saved_data::read_saved_data(&dir, id).unwrap_or_else(|e| {
                         log::error!("Cannot read {id}: {e}");
                         None
@@ -273,8 +346,7 @@ impl LevelState {
                 })))
             },
             data,
-            loaded: [clocks_data, rules_data, weather_data].map(Option::unwrap_or_default),
-            per_world: per_world.then_some(overworld),
+            loaded,
             auto_save: AtomicBool::new(true),
             writer,
             level_writes: hybrid_storage::writer::WriteGroup::default(),
@@ -286,21 +358,72 @@ impl LevelState {
         self.game_time.load(Ordering::Relaxed)
     }
 
-    /// The difficulty (`WorldData.getDifficulty`).
-    pub fn difficulty(&self) -> Difficulty {
-        Difficulty::from_id(self.difficulty.load(Ordering::Relaxed))
+    /// The main world's rules, weather, clocks and difficulty: those of every world unless
+    /// each has its own ([`crate::parts::WorldState::values`] has the ones of a world).
+    pub fn values(&self) -> &Arc<WorldValues> {
+        &self.values
     }
 
-    /// `MinecraftServer.setDifficulty`: kept in `level.dat`; hardcore worlds stay hard.
-    pub fn set_difficulty(&self, difficulty: Difficulty) {
+    /// The main world's own saved data where Paper keeps the server's too; `None` for a world
+    /// that never was on such a server.
+    pub fn main_folder(&self) -> Option<&SavedDataStore> {
+        self.per_world.as_ref()
+    }
+
+    /// Whether each world has its own values (`worlds.separate-values`).
+    pub fn separate_values(&self) -> bool {
+        self.separate.is_some()
+    }
+
+    /// Paper or Spigot plugins run on this server: what they expect of Paper applies where it
+    /// differs from Vanilla.
+    pub fn java_plugins(&self) -> bool {
+        self.java_plugins
+    }
+
+    /// The own values of the world with the saved data `data` (`root`: the world folder of a
+    /// world in a folder of its own); `None` when it uses the main world's.
+    pub fn open_values(&self, data: &SavedDataStore, root: Option<&Path>) -> Option<OwnValues> {
+        Some(self.separate.as_ref()?.open(data, root, &self.values))
+    }
+
+    /// Queues the write of a world's own values, and of the game time for Paper, which keeps
+    /// it with each world.
+    pub fn save_values(&self, own: Option<&OwnValues>, data: &SavedDataStore) {
+        if let Some(own) = own {
+            let improved = improved_minecarts(&lock(&self.level_data));
+            world_values::save_own(own, data, improved);
+        }
+        let values = own.map_or(&self.values, |own| &own.values);
+        self.overrides(values, own.is_some(), None).write(data);
+    }
+
+    fn overrides(&self, values: &WorldValues, own: bool, spawn: Option<Compound>) -> Overrides {
+        let data = lock(&self.level_data);
+        Overrides {
+            game_time: self.game_time(),
+            game_type: data.game_type,
+            hardcore: data.hardcore,
+            locked: data.difficulty_locked,
+            difficulty: values.difficulty(),
+            own,
+            spawn,
+        }
+    }
+
+    /// `MinecraftServer.setDifficulty` of the worlds with `values`: the main world's is kept
+    /// in `level.dat`; hardcore worlds stay hard.
+    pub fn set_difficulty(&self, values: &WorldValues, difficulty: Difficulty) {
         let mut data = lock(&self.level_data);
         let difficulty = if data.hardcore {
             Difficulty::Hard
         } else {
             difficulty
         };
-        self.difficulty.store(difficulty.id(), Ordering::Relaxed);
-        difficulty_name(difficulty).clone_into(&mut data.difficulty);
+        values.set_difficulty(difficulty);
+        if values.same_difficulty(&self.values) {
+            difficulty_name(difficulty).clone_into(&mut data.difficulty);
+        }
     }
 
     /// A field of `level.dat` the server does not model (fields of older versions).
@@ -388,67 +511,28 @@ impl LevelState {
         }
     }
 
-    /// The clocks.
-    pub fn clocks(&self) -> MutexGuard<'_, Clocks> {
-        lock(&self.clocks)
-    }
-
-    /// The weather timers.
-    pub fn weather(&self) -> MutexGuard<'_, WeatherData> {
-        lock(&self.weather)
-    }
-
-    /// The weather timers to share (the worlds' plugin hooks).
-    pub fn weather_cell(&self) -> &std::sync::Arc<Mutex<WeatherData>> {
-        &self.weather
-    }
-
-    /// The game rules.
-    pub fn rules(&self) -> RwLockReadGuard<'_, GameRules> {
-        self.rules.read().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// The game rules, to change them.
-    pub fn rules_mut(&self) -> RwLockWriteGuard<'_, GameRules> {
-        self.rules.write().unwrap_or_else(PoisonError::into_inner)
-    }
-
     /// The background writer of small files.
     pub fn writer(&self) -> &FileWriter {
         &self.writer
     }
 
-    /// The `data` of `game_rules.dat`: `max_minecart_speed` only with the
-    /// `minecart_improvements` experiment, like Vanilla visits only the rules of enabled
-    /// features.
-    fn game_rules_nbt(&self) -> hybrid_nbt::Compound {
-        let mut rules = self.rules().to_nbt();
-        let improved = lock(&self.level_data)
-            .enabled_features()
-            .is_some_and(|f| f.iter().any(|f| f == "minecraft:minecart_improvements"));
-        if !improved {
-            rules.remove(names::game_rule::MAX_MINECART_SPEED);
-        }
-        rules
-    }
-
-    /// Queues the writes of `level.dat`, the clocks, rules and weather and of every
-    /// registered world-wide saved data (Vanilla saves these also with `/save-off`).
+    /// Queues the writes of `level.dat`, the main world's clocks, rules and weather and of
+    /// every registered world-wide saved data (Vanilla saves these also with `/save-off`).
     pub fn save(&self) {
-        let files = [
-            (WORLD_CLOCKS, self.clocks().save()),
-            (GAME_RULES, self.game_rules_nbt()),
-            (WEATHER, self.weather().save()),
-        ];
-        for ((id, data), loaded) in files.into_iter().zip(&self.loaded) {
-            let mut merged = loaded.clone();
-            for (key, tag) in data.iter() {
-                merged.insert(key, tag.clone());
-            }
+        let improved = improved_minecarts(&lock(&self.level_data));
+        for (id, data) in world_values::merged(&self.values, &self.loaded, improved) {
             if let Some(per_world) = &self.per_world {
-                per_world.write(id, merged.clone());
+                per_world.write(id, data.clone());
             }
-            self.data.write(id, merged);
+            self.data.write(id, data);
+        }
+        if let Some(per_world) = &self.per_world {
+            let spawn = self
+                .spawn()
+                .filter(|s| s.dimension == names::dimension::OVERWORLD)
+                .map(|s| s.to_nbt());
+            self.overrides(&self.values, self.separate.is_some(), spawn)
+                .write(per_world);
         }
         for (id, data) in self.maps.take_dirty() {
             self.data.write(&id, data);
@@ -472,6 +556,7 @@ impl LevelState {
         let level_data = {
             let mut level_data = lock(&self.level_data);
             level_data.game_time = self.game_time();
+            mark_written(&mut level_data);
             level_data.clone()
         };
         let dir = self.data.dir().to_owned();
@@ -481,6 +566,130 @@ impl LevelState {
             move || level_data.write(&dir),
         );
     }
+}
+
+/// `Data.hybrid.time`: the game time of this server's last save. Other servers write
+/// `level.dat` without it or go on counting `Time`.
+const WRITTEN_AT: &str = "time";
+
+/// Whether the `minecart_improvements` experiment is on.
+fn improved_minecarts(level: &LevelData) -> bool {
+    level
+        .enabled_features()
+        .is_some_and(|f| f.iter().any(|f| f == "minecraft:minecart_improvements"))
+}
+
+fn mark_written(level: &mut LevelData) {
+    let mut own = match level.other.remove(BRAND) {
+        Some(Tag::Compound(own)) => own,
+        _ => Compound::new(),
+    };
+    own.insert(WRITTEN_AT, level.game_time);
+    level.other.insert(BRAND, own);
+}
+
+/// Vanilla starts only with `world_gen_settings.dat` in the world folder; Paper keeps it with
+/// each world. A world that came from there gets a copy of the main world's.
+fn keep_world_gen_settings(level_dir: &Path, overworld: &Path) {
+    use hybrid_platform::fs;
+    use hybrid_storage::saved_data::saved_data_path;
+    let [to, from] =
+        [level_dir, overworld].map(|dir| saved_data_path(dir, "minecraft:world_gen_settings"));
+    if to.exists() || !from.is_file() {
+        return;
+    }
+    let part = to.with_extension("part");
+    let copied = to
+        .parent()
+        .map_or(Ok(()), fs::create_dir_all)
+        .and_then(|()| fs::copy(&from, &part).map(|_| ()))
+        .and_then(|()| fs::rename(&part, &to));
+    if let Err(e) = copied {
+        log::error!("Cannot copy {} to {}: {e}", from.display(), to.display());
+    }
+}
+
+/// Which server wrote the world last. Paper keeps the game time of the main world in its
+/// `overrides` too, always the same as `level.dat`'s; a server `known` here that is neither
+/// Paper nor this one was Vanilla.
+fn last_writer(level: &LevelData, overrides: Option<&Compound>, known: bool) -> LastWriter {
+    let written = match level.other.get(BRAND) {
+        Some(Tag::Compound(own)) => own.get(WRITTEN_AT).and_then(Tag::as_i64),
+        _ => None,
+    };
+    let paper = overrides.and_then(|o| o.get("game_time").and_then(Tag::as_i64));
+    if written == Some(level.game_time) {
+        LastWriter::Hybrid
+    } else if paper == Some(level.game_time) {
+        LastWriter::Paper
+    } else if known {
+        LastWriter::Vanilla
+    } else {
+        LastWriter::Hybrid
+    }
+}
+
+/// Decides whether each world has its own values and, the first time, gives every world on
+/// disk the ones in force (`in_force`: there are any). `remembered`: how it was before.
+fn separate(
+    level_dir: &Path,
+    (values, loaded): (&WorldValues, &Files),
+    in_force: bool,
+    level: &LevelData,
+    setup: &ValuesSetup,
+    (remembered, last_writer): (Option<bool>, LastWriter),
+) -> bool {
+    let before = remembered == Some(true);
+    let separate = setup.separate.unwrap_or(before || setup.java_plugins);
+    if separate && !before && in_force && last_writer != LastWriter::Paper {
+        let overrides = Overrides {
+            game_time: level.game_time,
+            game_type: level.game_type,
+            hardcore: level.hardcore,
+            locked: level.difficulty_locked,
+            difficulty: values.difficulty(),
+            own: true,
+            spawn: None,
+        };
+        let mut folders = world_values::world_folders(level_dir, setup);
+        folders.retain(|f| !world_values::of_separated_server(f, level_dir, setup));
+        if let Err(e) = world_values::carry_over(
+            &folders,
+            values,
+            loaded,
+            &overrides,
+            improved_minecarts(level),
+        ) {
+            // Half of the worlds may have old values: none are used until all are written.
+            log::error!(
+                "Cannot give each world its own game rules, weather, time and difficulty: {e}. \
+                 All worlds share those of the main world until the next start."
+            );
+            return false;
+        }
+    }
+    if separate && !before {
+        log::info!(
+            "Each world now has its own game rules, weather, time and difficulty \
+             (worlds.separate-values)"
+        );
+    } else if !separate && setup.separate.is_none() && last_writer == LastWriter::Paper {
+        let folders = world_values::world_folders(level_dir, setup);
+        if world_values::any_differs(&folders, values) {
+            log::warn!(
+                "Other worlds have other game rules or another difficulty than the main world. \
+                 All worlds use those of the main world, as in Vanilla; set \
+                 worlds.separate-values = true for each world to use its own."
+            );
+        }
+    }
+    // The mark also tells later that this server knew the world before another one wrote it.
+    if remembered != Some(separate)
+        && let Err(e) = world_values::remember(level_dir, separate)
+    {
+        log::error!("Cannot write world_values.dat: {e}");
+    }
+    separate
 }
 
 /// The name of a difficulty in `level.dat`.
@@ -549,10 +758,13 @@ fn load_clocks(packs: &LoadedPacks) -> Clocks {
         else {
             continue;
         };
-        let period = json
-            .get("period_ticks")
-            .and_then(Value::as_i64)
-            .and_then(|p| i32::try_from(p).ok());
+        let period = match hybrid_gamedata::environment::timeline_period(&json) {
+            Ok(period) => period,
+            Err(e) => {
+                log::error!("{} {id}: {e}", names::registry::TIMELINE);
+                continue;
+            }
+        };
         if let Some(Value::Object(markers)) = json.get("time_markers") {
             for (marker, value) in markers {
                 let (ticks, show) = match value {
@@ -628,7 +840,13 @@ pub fn load_damage_types(packs: &LoadedPacks) -> DamageTypes {
             }
         })
         .collect();
-    DamageTypes::new(types)
+    let types = DamageTypes::new(types);
+    for id in types.missing() {
+        log::error!(
+            "The data packs have no damage type {id}: its damage counts as minecraft:generic"
+        );
+    }
+    types
 }
 
 /// Block tags and fluid ids for survival.
@@ -657,6 +875,28 @@ mod tests {
 
     use super::*;
 
+    /// The empty folders of a new world are no saved progress: no warning about a missing
+    /// level.dat on a first start.
+    #[test]
+    fn empty_world_folders_are_no_saved_progress() {
+        let dir = std::env::temp_dir().join(format!("vl-new-level-{}", std::process::id()));
+        let _ = hybrid_platform::fs::remove_dir_all(&dir);
+        let region = dir.join("dimensions/minecraft/overworld/region");
+        hybrid_platform::fs::create_dir_all(&region).unwrap();
+        let players = dir.join("players/data");
+        hybrid_platform::fs::create_dir_all(&players).unwrap();
+        let uuid = dir.join("dimensions/minecraft/overworld/data/paper");
+        hybrid_platform::fs::create_dir_all(&uuid).unwrap();
+        hybrid_platform::fs::write(uuid.join("metadata.dat"), b"x").unwrap();
+        assert!(!has_saved_progress(&dir));
+        hybrid_platform::fs::write(players.join("p.dat"), b"x").unwrap();
+        assert!(has_saved_progress(&dir));
+        hybrid_platform::fs::remove_file(players.join("p.dat")).unwrap();
+        hybrid_platform::fs::write(region.join("r.0.0.vwr"), b"x").unwrap();
+        assert!(has_saved_progress(&dir));
+        let _ = hybrid_platform::fs::remove_dir_all(&dir);
+    }
+
     /// A Paper 26 world keeps its rules, weather and clocks in the overworld's folder (its
     /// world-wide files are stale): they are read from there and written back there too (#461).
     #[test]
@@ -677,20 +917,22 @@ mod tests {
             game_type: 0,
             hardcore: false,
             spawn: (hybrid_base::Vec3::new(0.0, 64.0, 0.0), 0.0),
+            values: ValuesSetup::default(),
         };
         let writer = FileWriter::start().unwrap();
         let level = LevelState::load(&dir, None, Difficulty::Easy, &setup, writer.clone());
         let keep = Rule::by_name("keep_inventory").unwrap();
-        assert!(level.rules().bool(keep));
+        assert!(level.values().rules.bool(keep));
         assert_eq!(
             level
+                .values()
                 .weather()
                 .save()
                 .get("rain_time")
                 .and_then(Tag::as_i64),
             Some(1234)
         );
-        level.rules_mut().set(keep, 0);
+        level.values().rules.set(keep, 0);
         level.save();
         writer.flush();
         for folder in [&dir, &overworld] {
@@ -700,5 +942,212 @@ mod tests {
             assert_eq!(saved.get("minecraft:keep_inventory"), Some(&Tag::Byte(0)));
         }
         let _ = hybrid_platform::fs::remove_dir_all(&dir);
+    }
+
+    /// A world folder with the Nether's own files, as Paper leaves them.
+    struct Folder {
+        dir: PathBuf,
+        /// The server folder with other worlds.
+        server: Option<PathBuf>,
+        writer: FileWriter,
+    }
+
+    impl Folder {
+        fn new(name: &str) -> Folder {
+            let dir = std::env::temp_dir().join(format!("vl-values-{name}-{}", std::process::id()));
+            let _ = hybrid_platform::fs::remove_dir_all(&dir);
+            Folder {
+                dir,
+                server: None,
+                writer: FileWriter::start().unwrap(),
+            }
+        }
+
+        fn world(&self, dimension: &str) -> PathBuf {
+            hybrid_storage::dimension_dir(&self.dir, dimension)
+        }
+
+        fn write(folder: &Path, id: &str, data: Compound) {
+            hybrid_storage::write_saved_data(folder, id, data).unwrap();
+        }
+
+        fn keep(value: bool) -> Compound {
+            Compound::new().with("minecraft:keep_inventory", value)
+        }
+
+        fn load(&self, separate: Option<bool>, java_plugins: bool) -> LevelState {
+            let setup = LevelSetup {
+                level_name: "world".to_owned(),
+                game_type: 0,
+                hardcore: false,
+                spawn: (hybrid_base::Vec3::new(0.0, 64.0, 0.0), 0.0),
+                values: ValuesSetup {
+                    separate,
+                    java_plugins,
+                    dimensions: vec![self.world("minecraft:the_nether")],
+                    server_dir: self.server.clone(),
+                    ..ValuesSetup::default()
+                },
+            };
+            LevelState::load(
+                &self.dir,
+                None,
+                Difficulty::Easy,
+                &setup,
+                self.writer.clone(),
+            )
+        }
+
+        fn save(&self, level: &LevelState) {
+            level.save();
+            self.writer.flush();
+        }
+
+        /// Whether the Nether keeps the inventory; `None` when it shares the values.
+        fn nether_keeps(&self, level: &LevelState) -> Option<bool> {
+            let data = SavedDataStore::new(self.world("minecraft:the_nether"), self.writer.clone());
+            let own = level.open_values(&data, None)?;
+            assert!(own.values.rules.of_one_world());
+            Some(own.values.rules.bool(Rule::KEEP_INVENTORY))
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = hybrid_platform::fs::remove_dir_all(&self.dir);
+            if let Some(server) = &self.server {
+                let _ = hybrid_platform::fs::remove_dir_all(server);
+            }
+        }
+    }
+
+    /// Another world in the server folder keeps its values when the main world is a new one
+    /// (`level-name` changed) or when it has values of its own already.
+    #[test]
+    fn a_changed_main_world_leaves_the_values_of_the_other() {
+        let mut folder = Folder::new("main");
+        let server = folder.dir.clone();
+        folder.server = Some(server.clone());
+        let world = server.join("world");
+        let nether = hybrid_storage::dimension_dir(&world, "minecraft:the_nether");
+        LevelData::new("world").write(&world).unwrap();
+        for own in [&world, &nether] {
+            Folder::write(own, GAME_RULES, Folder::keep(true));
+        }
+        let keeps = || {
+            [&world, &nether].map(|own| {
+                hybrid_storage::read_saved_data(own, GAME_RULES)
+                    .unwrap()
+                    .unwrap()
+                    == Folder::keep(true)
+            })
+        };
+        folder.dir = server.join("other");
+        folder.save(&folder.load(None, true));
+        assert_eq!(keeps(), [true, true], "a new main world");
+
+        // A main world somebody played: its values are in force in worlds without their own.
+        for (name, separate, kept) in [("played", true, true), ("shared", false, false)] {
+            world_values::remember(&world, separate).unwrap();
+            folder.dir = server.join(name);
+            folder.save(&folder.load(Some(false), false));
+            folder.load(None, true);
+            assert_eq!(keeps(), [kept, kept], "{name}");
+        }
+    }
+
+    /// The first start with values per world gives each world the ones in force and keeps its
+    /// old files; it stays that way without the Java plugins until the owner says otherwise.
+    #[test]
+    fn worlds_get_the_values_in_force_once() {
+        let folder = Folder::new("carry");
+        let nether = folder.world("minecraft:the_nether");
+        Folder::write(&folder.dir, GAME_RULES, Folder::keep(true));
+        Folder::write(&nether, GAME_RULES, Folder::keep(false));
+
+        let shared = folder.load(None, false);
+        assert_eq!(folder.nether_keeps(&shared), None);
+        assert!(!shared.values().rules.of_one_world());
+        folder.save(&shared);
+        let old = |folder: &Path| {
+            hybrid_storage::read_saved_data(folder, GAME_RULES)
+                .unwrap()
+                .unwrap()
+        };
+        assert_eq!(old(&nether), Folder::keep(false), "shared: left alone");
+
+        let own = folder.load(None, true);
+        assert!(own.values().rules.of_one_world());
+        assert_eq!(folder.nether_keeps(&own), Some(true));
+        let kept = nether.join("data/hybrid/values_before_0/game_rules.dat");
+        let copy = hybrid_storage::files::read_gzip_nbt_or_old(&kept)
+            .unwrap()
+            .unwrap();
+        assert!(format!("{copy:?}").contains("keep_inventory"));
+        folder.save(&own);
+
+        // Another value of its own survives restarts, also without the plugins.
+        Folder::write(&nether, GAME_RULES, Folder::keep(false));
+        for java_plugins in [true, false] {
+            let again = folder.load(None, java_plugins);
+            assert_eq!(folder.nether_keeps(&again), Some(false));
+            assert!(again.values().rules.bool(Rule::KEEP_INVENTORY));
+            folder.save(&again);
+        }
+        assert_eq!(folder.nether_keeps(&folder.load(Some(false), true)), None);
+        // Switched on again, the values used meanwhile hold, not those from before.
+        assert_eq!(folder.nether_keeps(&folder.load(None, true)), Some(true));
+    }
+
+    /// After Paper the worlds' own values are the current ones; the difficulty is the world's.
+    #[test]
+    fn papers_values_are_used_when_it_wrote_last() {
+        let folder = Folder::new("paper");
+        let overworld = folder.world("minecraft:overworld");
+        let nether = folder.world("minecraft:the_nether");
+        let shared = folder.load(None, false);
+        shared.game_time.store(100, Ordering::Relaxed);
+        shared.values().rules.set(Rule::KEEP_INVENTORY, 1);
+        folder.save(&shared);
+        // Paper plays on: its time moves in both places, the marks of this server stay.
+        let mut level = LevelData::read(&folder.dir).unwrap().unwrap();
+        level.game_time = 250;
+        level.write(&folder.dir).unwrap();
+        let overrides = Compound::new().with("game_time", 250_i64).with(
+            "difficulty_settings",
+            Compound::new().with("difficulty", "hard"),
+        );
+        Folder::write(&overworld, LEVEL_OVERRIDES, overrides.clone());
+        Folder::write(&overworld, GAME_RULES, Folder::keep(false));
+        Folder::write(&nether, GAME_RULES, Folder::keep(true));
+
+        let moved = folder.load(None, false);
+        assert_eq!(folder.nether_keeps(&moved), None);
+        assert!(!moved.values().rules.bool(Rule::KEEP_INVENTORY));
+        assert_eq!(moved.moved_difficulty, Some(Difficulty::Hard));
+        assert_eq!(moved.values().difficulty(), Difficulty::Hard);
+
+        let own = folder.load(None, true);
+        assert_eq!(own.values().difficulty(), Difficulty::Hard);
+        assert_eq!(own.moved_difficulty, None);
+        assert!(!own.values().rules.bool(Rule::KEEP_INVENTORY));
+        assert_eq!(folder.nether_keeps(&own), Some(true));
+    }
+
+    /// Vanilla knows only the world-wide files and leaves the main world's own ones behind.
+    #[test]
+    fn vanillas_values_are_used_when_it_wrote_last() {
+        let folder = Folder::new("vanilla");
+        let own = folder.load(Some(true), false);
+        own.values().rules.set(Rule::KEEP_INVENTORY, 1);
+        folder.save(&own);
+        // Vanilla drops what it does not know from `level.dat`.
+        let mut level = LevelData::read(&folder.dir).unwrap().unwrap();
+        level.game_time = 40;
+        level.other.remove(BRAND);
+        level.write(&folder.dir).unwrap();
+        Folder::write(&folder.dir, GAME_RULES, Folder::keep(false));
+        let back = folder.load(Some(true), false);
+        assert!(!back.values().rules.bool(Rule::KEEP_INVENTORY));
     }
 }

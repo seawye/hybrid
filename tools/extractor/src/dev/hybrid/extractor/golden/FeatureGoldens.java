@@ -1234,6 +1234,8 @@ public final class FeatureGoldens {
     MinecraftServer server;
     FakeChunkCache chunkCache;
     int entityIds;
+    Difficulty difficulty;
+    long clockTime;
 
     @SuppressWarnings("DataFlowIssue")
     private FakeLevel() {
@@ -1243,6 +1245,7 @@ public final class FeatureGoldens {
     static FakeLevel create(World world) throws Exception {
       FakeLevel level = (FakeLevel) allocate(FakeLevel.class);
       level.world = world;
+      level.difficulty = Difficulty.EASY;
       DedicatedServer server = (DedicatedServer) allocate(DedicatedServer.class);
       setField(MinecraftServer.class, server, "structureTemplateManager", templates);
       level.server = server;
@@ -1339,7 +1342,7 @@ public final class FeatureGoldens {
 
         @Override
         public Difficulty getDifficulty() {
-          return Difficulty.EASY;
+          return difficulty;
         }
 
         @Override
@@ -1351,7 +1354,7 @@ public final class FeatureGoldens {
 
     @Override
     public Difficulty getDifficulty() {
-      return Difficulty.EASY;
+      return difficulty;
     }
 
     /** The dimension's constant attributes only (entity brains read them while constructed). */
@@ -1366,7 +1369,7 @@ public final class FeatureGoldens {
 
     @Override
     public long getOverworldClockTime() {
-      return 0L;
+      return clockTime;
     }
 
     /** The moon brightness at time 0 (full moon). */
@@ -1457,7 +1460,7 @@ public final class FeatureGoldens {
     return unsafe.getClass().getMethod("allocateInstance", Class.class).invoke(unsafe, type);
   }
 
-  private static void setField(Class<?> owner, Object target, String name, Object value) throws Exception {
+  static void setField(Class<?> owner, Object target, String name, Object value) throws Exception {
     Field f = owner.getDeclaredField(name);
     f.setAccessible(true);
     f.set(target, value);

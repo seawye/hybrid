@@ -11,14 +11,13 @@ use hybrid_protocol::sets::{ClientboundLogin, ClientboundPlay};
 
 impl Session {
     pub(crate) fn event(&mut self, e: Event) {
-        if self.phase != Phase::Playing {
-            return;
-        }
         match e {
-            Event::Form(form, json) => {
+            // Before the start too: the players online are listed by then.
+            Event::Skin(texture, skin) => self.skin_loaded(&texture, skin.as_ref()),
+            Event::Form(form, json) if self.phase == Phase::Playing => {
                 self.send(id::MODAL_FORM_REQUEST, &bp::modal_form_request(form, &json));
             }
-            Event::Skin(uuid, skin) => self.apply_skin(uuid, &skin),
+            Event::Form(..) => {}
         }
     }
 
@@ -78,6 +77,12 @@ impl Session {
                 return;
             }
         };
+        if self.spawning.is_some() {
+            self.finish_spawn(match &packet {
+                ClientboundPlay::SetEntityData(d) => Some(d),
+                _ => None,
+            });
+        }
         match packet {
             ClientboundPlay::Login(l) => self.java_join(&l),
             ClientboundPlay::PlayerPosition(p) => self.teleport(&p),
@@ -122,6 +127,7 @@ impl Session {
                 if text.is_empty() {
                     // Bedrock rejects an empty text; Java clears the action bar this way.
                 } else if c.overlay {
+                    self.server_action_bar();
                     self.send(id::TEXT, &bp::text_tip(&text));
                 } else {
                     self.send(id::TEXT, &bp::text_raw(&text));
@@ -157,13 +163,7 @@ impl Session {
             ClientboundPlay::PlayerInfoUpdate(u) => self.player_info(&u),
             ClientboundPlay::PlayerInfoRemove(r) => {
                 let ids: Vec<u128> = r.ids.iter().map(|u| u.0).collect();
-                if let Some(w) = &mut self.world {
-                    for id in &ids {
-                        w.names.remove(id);
-                        w.listed.remove(id);
-                    }
-                }
-                self.send(id::PLAYER_LIST, &bp::player_list_remove(&ids));
+                self.player_info_remove(&ids);
             }
             ClientboundPlay::AddEntity(e) => self.add_entity(&e),
             ClientboundPlay::RemoveEntities(r) => self.remove_entities(&r.ids.0),

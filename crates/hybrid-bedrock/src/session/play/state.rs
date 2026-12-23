@@ -219,6 +219,7 @@ impl Session {
                 );
             }
             7 => {
+                self.storm_level(|w| w.rain_level = e.param);
                 let (event, data) = if e.param > 0.0 {
                     (level_event::START_RAIN, level(e.param))
                 } else {
@@ -227,6 +228,7 @@ impl Session {
                 self.send(id::LEVEL_EVENT, &bp::level_event(event, pos, data));
             }
             8 => {
+                self.storm_level(|w| w.thunder_level = e.param);
                 let (event, data) = if e.param > 0.0 {
                     (level_event::START_THUNDER, level(e.param))
                 } else {
@@ -353,6 +355,7 @@ impl Session {
         self.clear_heads();
         self.pistons.clear();
         self.predictions.clear();
+        self.fuses.clear();
         self.combat_world_reset();
         let Some(w) = &mut self.world else {
             return;
@@ -364,6 +367,9 @@ impl Session {
             .map(|(&id, _)| id)
             .collect();
         w.entities.clear();
+        w.skins.retain(|u, _| w.listed.contains(u));
+        w.rain_level = 0.0;
+        w.thunder_level = 0.0;
         w.lecterns.clear();
         w.passengers.clear();
         w.vehicle = None;
@@ -383,6 +389,7 @@ impl Session {
         if w.dead || w.me.pose == entity::POSE_DYING {
             // The new Java player stands; Java does not send the default pose.
             w.me.pose = 0;
+            w.sprinting = false;
         }
         w.dead = false;
         w.breaking = None;

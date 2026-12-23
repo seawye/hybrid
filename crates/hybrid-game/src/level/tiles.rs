@@ -6,7 +6,7 @@
 //!
 //! 1. **Propose**, in parallel: every busy tile gets a worker that only reads the level (the
 //!    level is shared as `&Level` and nothing writes meanwhile) and its own random stream,
-//!    seeded from the world seed, the game time and the tile. It returns what it wants to
+//!    seeded from a key of the level, the game time and the tile. It returns what it wants to
 //!    change.
 //! 2. **Commit**, on the world's owner: the proposals are applied tile by tile in tile order
 //!    with the whole world writable, like the serial phase applies them.
@@ -473,10 +473,10 @@ pub(crate) fn sort_chunks(chunks: &mut [ChunkPos]) {
     chunks.sort_unstable_by_key(|c| (c.x, c.z));
 }
 
-/// The seed of a tile's random stream for one phase of one tick: a mix of the world seed, the
-/// game time and the tile, the same on every run and for every thread count.
-pub(crate) fn tile_seed(level_seed: i64, game_time: i64, tile: TilePos, phase: Phase) -> i64 {
-    let mut h = (level_seed as u64) ^ 0x9E37_79B9_7F4A_7C15;
+/// The seed of a tile's random stream for one phase of one tick: a mix of the level's key
+/// ([`Level::tile_key`]), the game time and the tile, the same for every thread count.
+pub(crate) fn tile_seed(key: i64, game_time: i64, tile: TilePos, phase: Phase) -> i64 {
+    let mut h = (key as u64) ^ 0x9E37_79B9_7F4A_7C15;
     for value in [
         game_time as u64,
         u64::from(tile.x as u32),
@@ -522,7 +522,7 @@ impl Level {
         let level: &Level = self;
         let replies = run.map(Phase::RandomTicks, tiles, |tile, mut chunks| {
             let mut random = LegacyRandom::new(tile_seed(
-                level.seed,
+                level.tile_key,
                 level.game_time,
                 tile,
                 Phase::RandomTicks,
@@ -579,6 +579,7 @@ impl Level {
                 Pick::Precipitation(pos) => self.tick_precipitation_at(pos),
                 Pick::Block(pos) => self.random_tick_at(pos),
             }
+            self.plugin_safe_point();
         }
     }
 
@@ -894,5 +895,31 @@ mod tests {
         assert_ne!(with(run(fork), false), serial);
         // A synchronous load at the border of the loaded chunks: still tiled, same result.
         assert_eq!(with(run(fork), true), with(run(fork), false));
+    }
+
+    /// Clients see the sound seeds and what is drawn from the level's random, and those must tell
+    /// nothing about the world seed.
+    #[test]
+    fn unique_randoms_do_not_follow_from_the_world_seed() {
+        use crate::level::tests::flat_level;
+        use hybrid_base::random::RandomSource;
+        let mut seeded = [flat_level(), flat_level()];
+        let [a, b] = seeded.each_mut().map(|l| l.sound_seeds.next_long());
+        assert_eq!(a, b, "scenarios repeat");
+        let mut unique = [flat_level(), flat_level()];
+        for level in &mut unique {
+            level.use_unique_randoms();
+        }
+        let [c, d] = unique.each_mut().map(|l| {
+            (
+                l.sound_seeds.next_long(),
+                l.random().next_long(),
+                l.rand_value,
+                l.tile_key(),
+            )
+        });
+        assert!(c.0 != a && d.0 != a);
+        assert!(c.0 != d.0 && c.1 != d.1 && c.2 != d.2 && c.3 != d.3);
+        assert_ne!(c.3, unique[0].seed());
     }
 }

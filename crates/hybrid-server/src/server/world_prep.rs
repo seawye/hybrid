@@ -1,6 +1,7 @@
 //! What a new extra world does before it ticks: its spawn, then the chunks of its saved tickets.
 
 use super::{ServerWorld, StartError, prepare_levels};
+use crate::global::Global;
 
 /// What a built extra world still does before it ticks: a new world searches its spawn
 /// (`MinecraftServer.setInitialSpawn`) and writes it to `level.dat` (and Paper's
@@ -8,6 +9,8 @@ use super::{ServerWorld, StartError, prepare_levels};
 /// saved tickets load (`prepareLevels`).
 pub(super) struct WorldPrep {
     pub(super) folder: crate::worlds::WorldFolder,
+    /// The spawn its `level.dat` holds; a plugin may have set another since.
+    pub(super) saved_spawn: Option<hybrid_game::hooks::Place>,
     pub(super) spawn: Option<NewSpawn>,
 }
 
@@ -17,6 +20,8 @@ pub(super) struct NewSpawn {
     pub(super) flat_height: Option<i32>,
     /// Whether a plugin generates it (the search starts at chunk 0, 0).
     pub(super) plugin_generator: bool,
+    /// Whether its dimension type has a ceiling (`hasCeiling`, a Nether's).
+    pub(super) has_ceiling: bool,
     /// The dimension key the spawn is stored for.
     pub(super) key: String,
     /// Its `level.dat`, written with the spawn into `folder`.
@@ -35,12 +40,22 @@ impl WorldPrep {
         self.spawn.as_ref().is_some_and(|s| s.fixed.is_none()) || world.has_saved_tickets()
     }
 
-    pub(super) fn run(self, world: &mut ServerWorld) -> Result<(), StartError> {
+    /// Runs on the opening thread, which owns the world meanwhile: nobody else can lend it
+    /// yet, so the calls of its generator threads on it are declined while the spawn search and
+    /// the saved tickets wait for their chunks, instead of waiting for an owner that never comes
+    /// ([`hybrid_handover::Refused::Generator`]).
+    pub(super) fn run(self, global: &Global, world: &mut ServerWorld) -> Result<(), StartError> {
+        let _owned = crate::plugins::own_worlds(global, std::iter::once(&*world));
+        let mut saved = self.saved_spawn;
         if let Some(new) = self.spawn {
             let (pos, yaw) = match new.fixed {
                 Some(([x, y, z], yaw)) => (hybrid_base::BlockPos::containing(x, y, z), yaw),
                 None => (
-                    world.search_initial_spawn(new.flat_height, new.plugin_generator),
+                    world.search_dimension_spawn(
+                        new.has_ceiling,
+                        new.flat_height,
+                        new.plugin_generator,
+                    ),
                     0.0,
                 ),
             };
@@ -59,18 +74,27 @@ impl WorldPrep {
                 yaw,
                 pitch: 0.0,
             };
-            world.level_mut().own_spawn = Some(hybrid_server_state::level::spawn_place(&spawn));
-            if let Some(defaults) = &new.paper_defaults {
-                crate::worlds::write_level_overrides(&self.folder.path, defaults, &spawn)
-                    .map_err(|e| StartError::io(&self.folder.path, &e))?;
-            }
-            data.spawn = Some(spawn);
-            data.initialized = true;
-            data.add_brand("hybrid", true);
-            data.write(&self.folder.path)
-                .map_err(|e| StartError::io(&self.folder.path, &e))?;
+            world
+                .level()
+                .own_spawn
+                .set(Some(hybrid_server_state::level::spawn_place(&spawn)));
+            let folder = &self.folder.path;
+            self.folder
+                .write(|| {
+                    if let Some(defaults) = &new.paper_defaults {
+                        crate::worlds::write_level_overrides(folder, defaults, &spawn)?;
+                    }
+                    data.spawn = Some(spawn);
+                    data.initialized = true;
+                    data.add_brand("hybrid", true);
+                    data.write(folder)
+                })
+                .map_err(|e| StartError::io(folder, &e))?;
+            saved = world.level().own_spawn.get();
         }
-        world.extra_spawn = world.level().own_spawn.map(|submitted| {
+        self.folder
+            .settle(&world.data.writes, global.world.level.writer(), true);
+        world.extra_spawn = saved.map(|submitted| {
             Box::new(crate::worlds::ExtraSpawn {
                 folder: self.folder,
                 submitted,

@@ -182,9 +182,10 @@ impl ChunkAdmission {
             AdmissionKind::Player => true,
             AdmissionKind::Plugin => self.active.len() < self.limit,
             AdmissionKind::Pregen => {
-                if self.memory_pressured {
-                    false
-                } else if self.active.len() >= self.limit || self.pregen_active >= self.pregen_cap {
+                if self.memory_pressured
+                    || self.active.len() >= self.limit
+                    || self.pregen_active >= self.pregen_cap
+                {
                     false
                 } else if self.plugin_waiting {
                     if self.consecutive_pregen_yields >= MAX_CONSECUTIVE_PREGEN_YIELDS {
@@ -284,8 +285,12 @@ impl ChunkAdmission {
             *mask != 0
         });
         match kind {
-            AdmissionKind::Plugin => self.plugin_active = self.plugin_active.saturating_sub(drop_count),
-            AdmissionKind::Pregen => self.pregen_active = self.pregen_active.saturating_sub(drop_count),
+            AdmissionKind::Plugin => {
+                self.plugin_active = self.plugin_active.saturating_sub(drop_count);
+            }
+            AdmissionKind::Pregen => {
+                self.pregen_active = self.pregen_active.saturating_sub(drop_count);
+            }
             AdmissionKind::Player => {}
         }
         if kind == AdmissionKind::Plugin {
@@ -415,7 +420,10 @@ mod tests {
         // Yields MAX_CONSECUTIVE_PREGEN_YIELDS times, then receives one fair turn.
         for i in 1..=MAX_CONSECUTIVE_PREGEN_YIELDS {
             assert_eq!(
-                adm.try_acquire_result(ChunkPos::new(i as i32, 0), AdmissionKind::Pregen),
+                adm.try_acquire_result(
+                    ChunkPos::new(i32::try_from(i).expect("bounded fairness counter"), 0),
+                    AdmissionKind::Pregen
+                ),
                 AdmissionResult::RetryLater
             );
         }

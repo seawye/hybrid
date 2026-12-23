@@ -208,10 +208,7 @@ fn extract_vanilla(dir: &Path) -> bool {
             continue;
         };
         let wanted = [
-            "data/minecraft/loot_table/blocks/",
-            "data/minecraft/loot_table/chests/",
-            "data/minecraft/loot_table/archaeology/",
-            "data/minecraft/loot_table/pots/",
+            "data/minecraft/loot_table/",
             "data/minecraft/predicate/",
             "data/minecraft/item_modifier/",
         ];
@@ -239,7 +236,7 @@ fn loot_vanilla_block_tables() {
     let tables = LootTables::load(std::slice::from_ref(&scratch.0));
     assert!(tables.broken.is_empty(), "broken: {:#?}", tables.broken);
     assert!(tables.len() > 1000, "only {} tables", tables.len());
-    // The only partly supported features of the Vanilla block tables.
+    // Every condition and modifier of Vanilla's own tables is evaluated.
     assert!(
         tables.unsupported.is_empty(),
         "unsupported: {:#?}",
@@ -435,7 +432,12 @@ fn loot_vanilla_container_tables() {
     let containers: Vec<String> = tables
         .by_name
         .keys()
-        .filter(|k| !k.starts_with("minecraft:blocks/"))
+        .filter(|k| {
+            ["chests/", "archaeology/", "pots/"].iter().any(|dir| {
+                k.strip_prefix("minecraft:")
+                    .is_some_and(|k| k.starts_with(dir))
+            })
+        })
         .map(ToString::to_string)
         .collect();
     assert!(containers.len() > 60, "only {} tables", containers.len());

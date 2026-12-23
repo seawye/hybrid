@@ -81,11 +81,12 @@ fn two_slots(
     Ok((id, a, b))
 }
 
-/// The source stays intact while the spawn event runs. After it returns, both
-/// the slot and the new entity must still hold the stacks we checked.
+/// The source stays intact while the spawn event runs. After it returns, the slot must still
+/// hold the stack we checked and the new entity a stack (the one of the spawn data or what a
+/// handler made of it).
 pub(super) struct SlotDrop {
     source: ItemStack,
-    item: ItemStack,
+    count: i32,
 }
 
 impl SlotDrop {
@@ -106,11 +107,10 @@ impl SlotDrop {
         let Some(hybrid_nbt::Tag::Compound(stack)) = nbt.get("Item") else {
             return Err(refused());
         };
-        let item = hybrid_game::inventory::stack_from_nbt(stack);
-        if item.count != n || !source.same_item_same_components(&item) {
+        if hybrid_game::inventory::stack_from_nbt(stack).is_empty() {
             return Err(refused());
         }
-        Ok(Self { source, item })
+        Ok(Self { source, count: n })
     }
 
     pub(super) fn commit(
@@ -120,11 +120,8 @@ impl SlotDrop {
         replace: impl FnOnce(&mut Level, &ItemStack, ItemStack) -> bool,
     ) -> Result<u128> {
         let drop = entity(&level.entities, uuid)?;
-        let rest = self.source.with_count(self.source.count - self.item.count);
-        if level
-            .entities
-            .item(drop)
-            .is_none_or(|d| *d.stack != self.item)
+        let rest = self.source.with_count(self.source.count - self.count);
+        if level.entities.item(drop).is_none_or(|d| d.stack.is_empty())
             || !replace(level, &self.source, rest)
         {
             level.entities.despawn_unspawned(drop);

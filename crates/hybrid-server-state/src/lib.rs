@@ -12,9 +12,10 @@ pub mod level;
 pub mod parts;
 pub mod player_list;
 pub mod tick_rate;
+pub mod world_values;
 
 /// A world (dimension): its index in Vanilla's tick order (overworld, nether, end, others).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct WorldId(pub u16);
 
 impl WorldId {

@@ -23,6 +23,8 @@ pub struct State {
     pub o_flap_time: f32,
     pub in_wall: bool,
     pub death_time: i32,
+    /// The experience of its death when plugins were asked about it.
+    pub death_experience: Option<i32>,
     pub y_rot_a: f32,
     pub nearest_crystal: Option<EntityId>,
     /// `fightOrigin`.
@@ -72,6 +74,10 @@ pub(crate) mod crystal {
         /// `hasBeenShot`.
         pub has_been_shot: bool,
         pub tick_count: i32,
+        /// The fluid contact of the last `baseTick`.
+        pub fluids: crate::state::motion::FluidTracking,
+        /// The state of its own random (`Entity.random`).
+        pub random_state: i64,
     }
 }
 

@@ -154,6 +154,8 @@ pub struct NetConfig {
     pub log_ips: bool,
     /// The resource pack sent in configuration. Default none.
     pub resource_pack: Option<ResourcePackInfo>,
+    /// The packs of single client versions, sent instead of `resource_pack`. Default none.
+    pub resource_packs: crate::ResourcePacks,
     /// Links sent in configuration (`bug-report-link`). Default none.
     pub server_links: Vec<hybrid_protocol::packets::common::ServerLink>,
     /// Plugin channels the server receives, announced with `minecraft:register` in
@@ -169,30 +171,42 @@ pub struct NetConfig {
     /// Asked before a status request is answered (plugins' server list ping). Default none:
     /// the cached status goes out as it is.
     pub status_hook: Option<std::sync::Arc<dyn StatusHook>>,
+    /// Asked which resource packs a client in its configuration gets besides the server's own
+    /// (plugins). Default none.
+    pub configure_hook: Option<std::sync::Arc<dyn ConfigureHook>>,
     /// Held by the server while its tick runs: the connections' writers start at its end
     /// instead of taking the core from it (machines with less than two cores). Default none:
     /// a flush wakes its writer at once.
     pub tick_gate: Option<std::sync::Arc<crate::TickGate>>,
-    /// Connections on the game port that start with a plain HTTP request (`GET ` or `POST`)
+    /// Connections on the game port that start with a plain HTTP request (`GET `, `HEAD` or `POST`)
     /// go here instead of being read as Minecraft: the Bedrock frontend's `NetherNet`
     /// signaling when Bedrock shares the Java port. Default none: every connection is
     /// Minecraft and nothing waits for its first bytes.
     pub http: Option<HttpSender>,
+    /// The plugins' HTTP handlers of the game port: while one is there, connections that
+    /// start with a plain HTTP request go to them first ([`crate::http`]). Default none.
+    pub http_plugins: Option<std::sync::Arc<crate::http::HttpPlugins>>,
 }
 
-/// See [`NetConfig::http`]: an HTTP connection of the game port and its peer address.
-pub type HttpSender =
-    tokio::sync::mpsc::Sender<(hybrid_platform::net::blocking::TcpStream, SocketAddr)>;
+/// See [`NetConfig::http`]: an HTTP connection of the game port, its peer address and what was
+/// read of it already (the head a plugin handler declined; usually nothing).
+pub type HttpHandoff = (
+    hybrid_platform::net::blocking::TcpStream,
+    SocketAddr,
+    Vec<u8>,
+);
+/// See [`NetConfig::http`].
+pub type HttpSender = tokio::sync::mpsc::Sender<HttpHandoff>;
 /// The receiving end of [`HttpSender`].
-pub type HttpReceiver =
-    tokio::sync::mpsc::Receiver<(hybrid_platform::net::blocking::TcpStream, SocketAddr)>;
+pub type HttpReceiver = tokio::sync::mpsc::Receiver<HttpHandoff>;
 
 /// A status request as [`StatusHook::answer`] sees it.
 #[derive(Debug, Clone, Copy)]
 pub struct StatusRequest<'a> {
     /// The client's address.
     pub address: SocketAddr,
-    /// The host name the client connected to, as its handshake names it.
+    /// The host name the client connected to, as its handshake sent it (with all that clients
+    /// and proxies append).
     pub host: &'a str,
     /// The port the client connected to.
     pub port: u16,
@@ -219,6 +233,44 @@ pub trait StatusHook: Send + Sync + std::fmt::Debug {
     /// The answer to a request, `json` the cached status; runs on a blocking thread and may
     /// wait.
     fn answer(&self, request: StatusRequest<'_>, json: &str) -> StatusAnswer;
+}
+
+/// A client in its configuration, as [`ConfigureHook::ask`] gets it.
+#[derive(Debug)]
+pub struct ConfigureRequest {
+    /// The player who joins.
+    pub player: hybrid_protocol::types::Uuid,
+    pub name: String,
+    /// The client's address.
+    pub address: SocketAddr,
+    /// The `host:port` the client connected to; empty when unknown.
+    pub host: String,
+    /// The client's language; empty when it has not sent it.
+    pub locale: String,
+    /// The client's own protocol version.
+    pub protocol: i32,
+    /// The connection's number.
+    pub connection: u64,
+    /// Takes the packs. Closed once the connection stopped waiting (it left, or the time is
+    /// over); dropping it means none.
+    pub answer: tokio::sync::oneshot::Sender<Vec<ResourcePackInfo>>,
+}
+
+/// See [`NetConfig::configure_hook`].
+pub trait ConfigureHook: Send + Sync + std::fmt::Debug {
+    /// Whether the hook wants to be asked now (one cheap check per joining client).
+    fn wants(&self) -> bool;
+    /// Takes a request; must return at once and answer from another thread.
+    fn ask(&self, request: ConfigureRequest);
+}
+
+/// The hooks through which the server's plugins take part in the network.
+#[derive(Debug, Clone, Default)]
+pub struct Hooks {
+    /// See [`NetConfig::status_hook`].
+    pub status: Option<std::sync::Arc<dyn StatusHook>>,
+    /// See [`NetConfig::configure_hook`].
+    pub configure: Option<std::sync::Arc<dyn ConfigureHook>>,
 }
 
 /// See [`NetConfig::on_idle`].
@@ -272,14 +324,17 @@ impl Default for NetConfig {
             rate_limit: 0,
             log_ips: true,
             resource_pack: None,
+            resource_packs: crate::ResourcePacks::default(),
             server_links: Vec::new(),
             channels: Vec::new(),
             code_of_conduct: std::collections::BTreeMap::new(),
             tap: std::sync::Arc::default(),
             on_idle: None,
             status_hook: None,
+            configure_hook: None,
             tick_gate: None,
             http: None,
+            http_plugins: None,
         }
     }
 }

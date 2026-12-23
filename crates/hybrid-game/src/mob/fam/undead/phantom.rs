@@ -151,6 +151,7 @@ pub fn finalize_spawn(
     _data: Option<&hybrid_gamedata::GameData>,
     m: &mut MobData,
     ctx: &mut SpawnContext<'_>,
+    _random: &mut crate::mob::fam::SpawnRandom,
 ) {
     let p = ctx.pos;
     ps_mut(m).anchor = Some(BlockPos::new(p.x, p.y + 5, p.z));

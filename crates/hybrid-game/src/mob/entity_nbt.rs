@@ -134,6 +134,16 @@ impl NbtAttributes {
         }
     }
 
+    /// The amount of the follow range's `random_spawn_bonus` (`Mob.finalizeSpawn`), 0 without.
+    pub fn spawn_bonus(&self) -> f64 {
+        self.0
+            .iter()
+            .filter(|a| a.attribute == Attribute::FOLLOW_RANGE)
+            .flat_map(|a| &a.modifiers)
+            .find(|x| &*x.id == "minecraft:random_spawn_bonus")
+            .map_or(0.0, |x| x.amount)
+    }
+
     /// [`Self::read`] for an entity type (players).
     pub fn read_type(&mut self, kind: EntityTypeId, tag: Option<&Tag>) {
         for a in read_attributes(kind, tag) {

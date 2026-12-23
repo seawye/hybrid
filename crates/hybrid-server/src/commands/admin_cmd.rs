@@ -39,6 +39,9 @@ pub(crate) fn run(
         HybridOp::Restart | HybridOp::RestartCancel | HybridOp::RestartUpdate => {
             super::restart_cmd::run(op, parsed, source, frame)
         }
+        HybridOp::Update | HybridOp::UpdateCancel | HybridOp::UpdateDownload => {
+            super::update_cmd::run(op, parsed, source, frame)
+        }
         HybridOp::BackupNow
         | HybridOp::BackupStatus
         | HybridOp::BackupList

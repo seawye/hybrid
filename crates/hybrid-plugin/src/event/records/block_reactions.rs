@@ -1098,7 +1098,7 @@ impl<'a> CompostEvent<'a> {
         self.raw.pos
     }
 
-    ///  The villager (`Uuid::NIL` for a hopper).
+    ///  The villager or player (`Uuid::NIL` for a hopper).
     pub fn entity(&self) -> abi::Uuid {
         self.raw.entity
     }
@@ -1108,7 +1108,7 @@ impl<'a> CompostEvent<'a> {
         crate::event::ItemRef::new(self.raw.item)
     }
 
-    ///  Whether the level rises; changeable.
+    ///  Whether the level rises; changeable. Before 1.52 it was set for every item.
     pub fn raise(&self) -> bool {
         self.raw.raise != 0
     }
@@ -1116,6 +1116,16 @@ impl<'a> CompostEvent<'a> {
     /// Changes `raise`.
     pub fn set_raise(&mut self, value: bool) {
         self.raw.raise = abi::Bool::from(value);
+    }
+
+    ///  Since 1.52. By how many levels it rises, 0 for none; changeable.
+    pub fn levels(&self) -> i32 {
+        self.raw.levels
+    }
+
+    /// Changes `levels`.
+    pub fn set_levels(&mut self, value: i32) {
+        self.raw.levels = value;
     }
 }
 

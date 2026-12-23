@@ -144,13 +144,14 @@ pub fn finalize_spawn(
     data: Option<&hybrid_gamedata::GameData>,
     m: &mut MobData,
     ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
 ) {
     if m.kind == Kind::PiglinBrute {
         // `PiglinBruteAi.initMemories`: home is the spawn position.
-        let dimension = ctx.level.map_or_else(
-            || names::dimension::THE_NETHER.into(),
-            |l| l.chunks.info().dimension.clone().into(),
-        );
+        let dimension = ctx
+            .dimension()
+            .unwrap_or(names::dimension::THE_NETHER)
+            .into();
         if let Some(b) = m.brain.as_deref_mut() {
             b.set(
                 M::Home,
@@ -167,11 +168,11 @@ pub fn finalize_spawn(
         return;
     }
     if ctx.reason != SpawnReason::Structure {
-        if m.random.next_float() < 0.2 {
+        if random.next_float() < 0.2 {
             m.baby = true;
         } else {
             // `createSpawnWeapon` draws from the piglin's own random.
-            let mut own = hybrid_base::random::LegacyRandom::from_state(ctx.own_state);
+            let own = &mut m.random;
             let weapon = if own.next_float() < 0.5 {
                 names::item::CROSSBOW
             } else if own.next_int_bounded(10) == 0 {
@@ -179,13 +180,12 @@ pub fn finalize_spawn(
             } else {
                 names::item::GOLDEN_SWORD
             };
-            ctx.own_state = own.state();
             m.equipment
                 .set(EquipmentSlot::MainHand, equipment::stack(weapon));
         }
     }
     // `PiglinAi.initMemories`.
-    let hunt = m.random.next_int_between_inclusive(600, 2400);
+    let hunt = random.next_int_between_inclusive(600, 2400);
     if let Some(b) = m.brain.as_deref_mut() {
         b.set_with_expiry(M::HuntedRecently, MemValue::Bool(true), i64::from(hunt));
     }
@@ -196,12 +196,12 @@ pub fn finalize_spawn(
             (EquipmentSlot::Legs, names::item::GOLDEN_LEGGINGS),
             (EquipmentSlot::Feet, names::item::GOLDEN_BOOTS),
         ] {
-            if m.random.next_float() < 0.1 {
+            if random.next_float() < 0.1 {
                 m.equipment.set(slot, equipment::stack(item));
             }
         }
     }
-    equipment::populate_default_enchantments(data, m, ctx.special_multiplier);
+    equipment::populate_default_enchantments(data, m, ctx.special_multiplier, random);
     apply_baby_speed(m);
 }
 
@@ -849,7 +849,8 @@ pub fn brute_was_hurt_by(t: &mut Tick<'_, '_>, attacker: EntityId) {
 /// `SimpleContainer.canAddItem`.
 fn can_add_to_inventory(m: &MobData, stack: &ItemStack) -> bool {
     state(m).inventory.iter().any(|s| {
-        s.is_empty() || (crate::item::matches(s, stack) && s.count < crate::item::max_stack_size(s))
+        s.is_empty()
+            || (s.same_item_same_components(stack) && s.count < crate::item::max_stack_size(s))
     })
 }
 
@@ -864,7 +865,7 @@ fn add_to_inventory(m: &mut MobData, stack: ItemStack) -> ItemStack {
         if stack.is_empty() {
             break;
         }
-        if !s.is_empty() && crate::item::matches(s, &stack) {
+        if !s.is_empty() && s.same_item_same_components(&stack) {
             let room = crate::item::max_stack_size(s) - s.count;
             let n = room.min(stack.count).max(0);
             s.count += n;
@@ -1014,8 +1015,8 @@ fn hold_in_off_hand(t: &mut Tick<'_, '_>, stack: ItemStack) {
         equipment::spawn_at_location(t, off, 0.0);
     }
     let currency = is_barter_currency(t.mob_ref(), &stack);
+    crate::equip::tick_set_item_slot(t, EquipmentSlot::OffHand, stack);
     let m = t.mob();
-    m.equipment.set(EquipmentSlot::OffHand, stack);
     m.equipment.set_guaranteed_drop(EquipmentSlot::OffHand);
     if !currency {
         m.persistent = true;
@@ -1125,9 +1126,7 @@ fn barter_items(t: &mut Tick<'_, '_>) -> Vec<ItemStack> {
 /// `PiglinAi.stopHoldingOffHandItem`.
 fn stop_holding_off_hand(t: &mut Tick<'_, '_>, bartering: bool) {
     let stack = t.mob_ref().equipment.get(EquipmentSlot::OffHand).clone();
-    t.mob()
-        .equipment
-        .set(EquipmentSlot::OffHand, ItemStack::default());
+    crate::equip::tick_set_item_slot(t, EquipmentSlot::OffHand, ItemStack::default());
     equipment::broadcast(t);
     let rules = PickupRules {
         wants: |_, _, _| true,
@@ -1142,8 +1141,8 @@ fn stop_holding_off_hand(t: &mut Tick<'_, '_>, bartering: bool) {
             } else {
                 throw_items_to_player_or_random(t, vec![main]);
             }
+            crate::equip::tick_set_item_slot(t, EquipmentSlot::MainHand, stack);
             let m = t.mob();
-            m.equipment.set(EquipmentSlot::MainHand, stack);
             m.equipment.set_guaranteed_drop(EquipmentSlot::MainHand);
             m.persistent = true;
             equipment::broadcast(t);
@@ -1168,14 +1167,12 @@ fn cancel_admiring(t: &mut Tick<'_, '_>) {
         let off = t.mob_ref().equipment.get(EquipmentSlot::OffHand).clone();
         if !off.is_empty() {
             equipment::spawn_at_location(t, off, 0.0);
-            t.mob()
-                .equipment
-                .set(EquipmentSlot::OffHand, ItemStack::default());
+            crate::equip::tick_set_item_slot(t, EquipmentSlot::OffHand, ItemStack::default());
         }
     }
 }
 
-/// `dropCustomDeathLoot` / conversion: the inventory falls out.
+/// `finishConversion`: the inventory falls out.
 pub fn drop_inventory(t: &mut Tick<'_, '_>) {
     let items = std::mem::take(&mut *state_mut(t.mob()).inventory);
     for s in items {

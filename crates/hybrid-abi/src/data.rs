@@ -301,6 +301,10 @@ interface! {
         /// (`{"crafting_remainder"}`: the item key, missing for none), `minecraft:block`
         /// (`{"instrument"}`: the note block instrument of its default state, e.g. `"harp"`)
         /// and `minecraft:data_component_type` (`{"persistent"}`: saved with item stacks).
+        /// Servers newer than 0.1.0-beta.35 also `minecraft:potion` (`{"effects": [{"id",
+        /// "duration", "amplifier", "ambient", "show_particles", "show_icon"}]}`) and
+        /// `minecraft:entity_type` (`{"attributes": {attribute key: default base}}`, empty for
+        /// a type that is not living).
         fn registry_entry(plugin: PluginId, registry: Str, entry: Str) -> Str [global];
         /// The tag names of a registry loaded from the data packs.
         fn registry_tags(plugin: PluginId, registry: Str) -> Each<Str> [global];

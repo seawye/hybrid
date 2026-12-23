@@ -1,7 +1,7 @@
 //! The loom (`LoomMenu`), cartography table (`CartographyTableMenu`), crafter (`CrafterMenu`)
 //! and lectern (`LecternMenu`) menus.
 
-use crate::hooks::EventKind;
+use crate::hooks::{EventKind, codes};
 use hybrid_base::BlockPos;
 use hybrid_data::block::BlockKind;
 use hybrid_data::item::ids as items;
@@ -160,14 +160,16 @@ impl ContainerView<'_> {
         provided_patterns(data, pattern).unwrap_or_default()
     }
 
-    /// `LoomMenu.slotsChanged` with `PREPARE_RESULT`.
+    /// `LoomMenu.slotsChanged` with `PREPARE_RESULT`, which Paper fires only with a banner and
+    /// a dye in the loom.
     pub(super) fn loom_changed(&mut self, game_data: Option<&hybrid_gamedata::GameData>) {
-        self.loom_update(game_data);
-        self.prepare_result();
+        if self.loom_update(game_data) {
+            self.prepare_result();
+        }
     }
 
-    /// `LoomMenu.slotsChanged`.
-    fn loom_update(&mut self, game_data: Option<&hybrid_gamedata::GameData>) {
+    /// `LoomMenu.slotsChanged`: whether the loom holds a banner and a dye.
+    fn loom_update(&mut self, game_data: Option<&hybrid_gamedata::GameData>) -> bool {
         let banner = self.station_local(0);
         let dye = self.station_local(1);
         let pattern = self.station_local(2);
@@ -175,7 +177,7 @@ impl ContainerView<'_> {
             self.station_set_local(3, ItemStack::EMPTY);
             self.menu.recipes.clear();
             self.set_selected(-1);
-            return;
+            return false;
         }
         let selected = self.selected();
         let valid = usize::try_from(selected).is_ok_and(|i| i < self.menu.recipes.len());
@@ -216,6 +218,7 @@ impl ContainerView<'_> {
             }
             None => self.station_set_local(3, ItemStack::EMPTY),
         }
+        true
     }
 
     /// `LoomMenu.setupResultSlot`.
@@ -441,30 +444,137 @@ impl ContainerView<'_> {
         }
     }
 
-    /// `CrafterMenu.refreshRecipeResult` when the grid changed.
-    pub(super) fn crafter_changed(&mut self, data: Option<&hybrid_gamedata::GameData>) {
-        let items = match self.menu.storage {
+    /// The grid of the crafter's menu.
+    fn crafter_items(&self) -> Option<&[ItemStack]> {
+        match self.menu.storage {
             Storage::Block(pos) => match self.level.block_entity(pos) {
-                Some(BlockEntity::Crafter(c)) => &c.items[..],
-                _ => return,
+                Some(BlockEntity::Crafter(c)) => Some(&c.items[..]),
+                _ => None,
             },
-            Storage::Local if self.menu.local.len() == 9 => &self.menu.local[..],
-            _ => return,
+            Storage::Local if self.menu.local.len() == 9 => Some(&self.menu.local[..]),
+            _ => None,
+        }
+    }
+
+    /// What a crafter makes of `items`.
+    fn crafter_result(
+        &self,
+        data: Option<&hybrid_gamedata::GameData>,
+        items: &[ItemStack],
+    ) -> ItemStack {
+        let input = crate::recipe::CraftingInput::of(3, 3, items);
+        data.and_then(|d| {
+            d.recipes
+                .crafting_for_in(&input, &|m| {
+                    crate::map::info(self.level, m).map(|i| i.scale)
+                })
+                .map(|r| d.recipes.assemble(data, r, &input))
+        })
+        .unwrap_or_default()
+    }
+
+    /// The hooks a crafter block's menu asks at every `refreshRecipeResult` (Bukkit's
+    /// `PrepareItemCraftEvent`).
+    fn crafter_hooks(&self) -> Option<std::sync::Arc<dyn crate::hooks::GameHooks + Send>> {
+        if self.menu.plugin || !matches!(self.menu.storage, Storage::Block(_)) {
+            return None;
+        }
+        self.level.hooks_for(crate::hooks::EventKind::CraftPrepare)
+    }
+
+    /// The constructor of `CrafterMenu`: the result, then every filled slot as a changed one
+    /// (`addSlotListener` broadcasts). Without listening plugins the result alone.
+    pub(super) fn crafter_built(&mut self) {
+        if let Some(hooks) = self.crafter_hooks() {
+            let opening = codes::craft_prepare::OPENING;
+            self.crafter_prepare(&*hooks, opening);
+            self.menu.crafter_seen = vec![ItemStack::EMPTY; self.menu.slot_count()];
+            self.crafter_ask(&*hooks, opening);
+        }
+    }
+
+    /// `CrafterMenu.slotChanged` of every slot that changed since the last time, in slot
+    /// order: each refreshes the result, which plugins see and may change.
+    pub(super) fn crafter_slots_changed(&mut self) {
+        if self.menu.preparing {
+            return;
+        }
+        let Some(hooks) = self.crafter_hooks() else {
+            self.menu.crafter_seen.clear();
+            return;
+        };
+        let slots = self.menu.slot_count();
+        if self.menu.crafter_seen.len() != slots {
+            // Plugins listen since the menu is open.
+            self.menu.crafter_seen = (0..slots).map(|i| self.item(i).clone()).collect();
+            return;
+        }
+        self.crafter_ask(&*hooks, 0);
+    }
+
+    /// `triggerSlotListeners`: [`Self::crafter_prepare`] once for every slot that changed.
+    fn crafter_ask(&mut self, hooks: &dyn crate::hooks::GameHooks, flags: u32) {
+        for slot in 0..self.menu.slot_count() {
+            let now = self.item(slot);
+            let Some(seen) = self.menu.crafter_seen.get(slot) else {
+                break;
+            };
+            if crate::item::matches(seen, now) {
+                continue;
+            }
+            let now = now.clone();
+            if let Some(seen) = self.menu.crafter_seen.get_mut(slot) {
+                *seen = now;
+            }
+            self.crafter_prepare(hooks, flags);
+        }
+    }
+
+    /// `CrafterMenu.refreshRecipeResult` with listening plugins: the result of the grid as it
+    /// is now, as their handlers leave it. They get the menu lent and may change it.
+    fn crafter_prepare(&mut self, hooks: &dyn crate::hooks::GameHooks, flags: u32) {
+        let data = self.level.game_data_arc().cloned();
+        let Some(result) = self
+            .crafter_items()
+            .map(|items| self.crafter_result(data.as_deref(), items))
+        else {
+            return;
+        };
+        if let Some(slot) = self.menu.local.first_mut() {
+            *slot = result;
+        }
+        self.menu.crafter_grid.clear();
+        self.menu.preparing = true;
+        let player = self.menu.player;
+        let flags = flags | codes::craft_prepare::CRAFTER;
+        let data = data.as_deref();
+        let new = super::craft_prepare_event_lent(data, hooks, player, self, flags, |view| {
+            (
+                view.menu.local.first().unwrap_or(&ItemStack::EMPTY),
+                (view.crafter_items().unwrap_or_default(), 3, 3),
+            )
+        });
+        self.menu.preparing = false;
+        if let (Some(new), Some(slot)) = (new, self.menu.local.first_mut()) {
+            *slot = new;
+        }
+    }
+
+    /// `CrafterMenu.refreshRecipeResult` when the grid changed. While plugins listen, the
+    /// next broadcast does it ([`Self::crafter_slots_changed`]).
+    pub(super) fn crafter_changed(&mut self, data: Option<&hybrid_gamedata::GameData>) {
+        if self.crafter_hooks().is_some() {
+            return;
+        }
+        let Some(items) = self.crafter_items() else {
+            return;
         };
         if self.menu.crafter_grid.as_slice() == items {
             return;
         }
-        self.menu.crafter_grid = items.to_vec();
-        let input = crate::recipe::CraftingInput::of(3, 3, items);
-        let result = data
-            .and_then(|d| {
-                d.recipes
-                    .crafting_for_in(&input, &|m| {
-                        crate::map::info(self.level, m).map(|i| i.scale)
-                    })
-                    .map(|r| d.recipes.assemble(data, r, &input))
-            })
-            .unwrap_or_default();
+        let items = items.to_vec();
+        let result = self.crafter_result(data, &items);
+        self.menu.crafter_grid = items;
         if self.menu.plugin {
             self.menu.preview = result;
         } else if let Some(slot) = self.menu.local.first_mut() {

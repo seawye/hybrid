@@ -24,6 +24,9 @@ decl! {
             ctx: Ctx,
             event: *const TransactionEvent,
         ) -> Status;
+        /// Since 1.5. An HTTP handler of the game port; the event is valid for the call.
+        pub type HttpFn =
+            unsafe extern "C" fn(user: *mut c_void, ctx: Ctx, event: *const HttpEvent) -> Status;
     }
     consts {
         /// Protocol states of packets.
@@ -108,6 +111,39 @@ decl! {
             /// Transactions that may wait for their answer at once, over all players; older
             /// ones are forgotten (never answered) to make room.
             MAX_PENDING_TRANSACTIONS = 65536,
+            /// Since 1.6. The longest [`PacketSpec::filter`] in bytes.
+            MAX_FILTER = 256,
+        }
+        /// Since 1.5. Kinds of [`HttpEvent`].
+        pub mod http_event: u32 {
+            /// A connection to the game port started with an HTTP request: [`HttpEvent::data`]
+            /// is its head (the request line and headers up to and with the empty line). The
+            /// handler answers [`status::OK`] to take the connection; any other status
+            /// declines it and leaves it to the next handler (after the last one the server
+            /// goes on as without handlers: Bedrock's `NetherNet` signaling when it shares the
+            /// port, else the connection is closed). Writes and closes of the handler during
+            /// this call are kept when it takes the connection and dropped when it declines.
+            REQUEST = 0,
+            /// More bytes of a taken connection (a request body, the next request of a
+            /// keep-alive connection); bytes that came right after the head are the first.
+            DATA = 1,
+            /// The write buffer has room again after `http_write` answered [`status::LIMIT`].
+            WRITABLE = 2,
+            /// The connection is closed (by the peer, the idle timeout or `http_close`); the
+            /// last event of a connection.
+            CLOSED = 3,
+        }
+        /// Since 1.5. Limits of HTTP connections on the game port.
+        pub mod http_limits: u32 {
+            /// Bytes of a request head; a longer head is answered with 431 and closed before
+            /// any handler sees it. So is a head that takes longer than the handshake may.
+            MAX_HEAD = 8192,
+            /// Bytes `http_write` buffers per connection before it answers
+            /// [`status::LIMIT`]; one write may not be longer.
+            MAX_BUFFERED = 4194304,
+            /// Seconds a taken connection may go without reading or writing before it is
+            /// closed.
+            IDLE_SECONDS = 30,
         }
     }
     structs {
@@ -134,6 +170,12 @@ decl! {
             pub drop: Option<DropFn>,
             /// Passed to `run` and `drop`.
             pub user: *mut c_void,
+            /// Since 1.6. The listener only sees packets whose body (as it would see it: after
+            /// the replacements of earlier listeners) contains these bytes, e.g. a string tag
+            /// named `translate`; the host tests that before it calls the plugin. Empty (or a
+            /// smaller record): every packet. At most [`network_limits::MAX_FILTER`] bytes,
+            /// copied by the host.
+            pub filter: Bytes,
         }
         /// Where a packet listener writes a replacement body or extra packets.
         pub struct PacketOut {
@@ -208,14 +250,44 @@ decl! {
             /// the answer arrived.
             pub round_trip: u64,
         }
+        /// Since 1.5. An HTTP handler for `subscribe_http`.
+        pub struct HttpSpec {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// The handler. It runs on network threads, for many connections at once, with a
+            /// context that owns no world; the events of one connection come one at a time and
+            /// in order. It may block: other connections go on meanwhile. Like a packet listener
+            /// with [`packet_listen::CONCURRENT`] it runs without a `serialized` plugin's lock:
+            /// the handler and what it touches must be thread-safe.
+            pub run: HttpFn,
+            /// Frees `user` once the handler is removed and no call is running; no event
+            /// follows.
+            pub drop: Option<DropFn>,
+            /// Passed to `run` and `drop`.
+            pub user: *mut c_void,
+        }
+        /// Since 1.5. What an HTTP handler sees.
+        pub struct HttpEvent {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// One of [`http_event`].
+            pub kind: u32,
+            /// The connection, a number unique in this server run.
+            pub connection: u64,
+            /// The connection's remote address, as [`PacketEvent::address`].
+            pub address: Str,
+            /// [`http_event::REQUEST`]: the head; [`http_event::DATA`]: the bytes; else empty.
+            pub data: Bytes,
+        }
     }
 }
 
 interface! {
     /// Packets, plugin channels and transactions.
-    pub interface Network = "hybrid.network" (1, 4), export hybrid_network {
+    pub interface Network = "hybrid.network" (1, 6), export hybrid_network {
         /// Adds a packet listener; writes its handle. At any time and from any thread. Packet
-        /// types without a listener cost the server nothing.
+        /// types without a listener cost the server nothing. Since 1.6
+        /// [`status::INVALID_ARGUMENT`] for a filter longer than [`network_limits::MAX_FILTER`].
         fn subscribe(plugin: PluginId, spec: In<PacketSpec>) -> u64 [host];
         /// Removes a packet listener by its handle; calls that are running finish first.
         fn unsubscribe(plugin: PluginId, listener: u64) [host];
@@ -302,6 +374,25 @@ interface! {
         /// checked with the server's own decoder. [`status::UNSUPPORTED`] for a packet without
         /// a value form, [`status::INVALID_ARGUMENT`] for a value that does not fit it.
         fn encode(plugin: PluginId, state: u32, direction: u32, id: i32, value: Bytes, flags: u32) -> Bytes [host];
+        /// Since 1.5. Adds a handler for HTTP requests on the game port (a plugin that serves
+        /// its resource pack there); writes its handle. From then on the game port tells HTTP
+        /// apart from Minecraft by the first bytes of a connection; without a handler it does
+        /// not wait for them. A connection a handler took belongs to its plugin: it stays open
+        /// when the handler is removed (without further events) and is closed when the plugin
+        /// is unloaded.
+        fn subscribe_http(plugin: PluginId, spec: In<HttpSpec>) -> u64 [host];
+        /// Since 1.5. Removes an HTTP handler by its handle; calls that are running finish
+        /// first.
+        fn unsubscribe_http(plugin: PluginId, handler: u64) [host];
+        /// Since 1.5. Writes bytes to a connection the plugin took (or is asked about in a
+        /// [`http_event::REQUEST`] call), in call order, from any thread.
+        /// [`status::LIMIT`] when [`http_limits::MAX_BUFFERED`] would be exceeded
+        /// ([`http_event::WRITABLE`] follows), [`status::NOT_FOUND`] once it is closed or
+        /// closing, [`status::INVALID_ARGUMENT`] for more than `MAX_BUFFERED` bytes at once.
+        fn http_write(plugin: PluginId, connection: u64, data: Bytes) [host];
+        /// Since 1.5. Closes a connection the plugin took once what was written is sent.
+        /// [`status::NOT_FOUND`] once it is closed or closing.
+        fn http_close(plugin: PluginId, connection: u64) [host];
     }
 }
 

@@ -739,7 +739,7 @@ fn summon_one(
         return Err(CommandError::new("commands.summon.invalidPosition", vec![]));
     }
     let path = id.strip_prefix("minecraft:").unwrap_or(id);
-    if env.global.world.level.difficulty() == hybrid_game::survival::Difficulty::Peaceful
+    if env.level.values.difficulty() == hybrid_game::survival::Difficulty::Peaceful
         && !hybrid_game::mob::allowed_in_peaceful(path)
     {
         return Err(CommandError::new("commands.summon.failed.peaceful", vec![]));
@@ -782,7 +782,7 @@ fn summon_one(
     {
         // Mobs with behaviour: `finalizeSpawn` with the command reason.
         let table = env.global.systems.game.mob_spawns.get().map(Arc::as_ref);
-        let difficulty = env.global.world.level.difficulty();
+        let difficulty = env.level.values.difficulty();
         let given_uuid = nbt.get_uuid("UUID").is_some();
         // `EntityType.loadEntityRecursive` before `addFreshEntity`: the spawn event and the
         // pairing see the given data.
@@ -840,6 +840,7 @@ fn summon_one(
         let network_ids = Arc::clone(env.level.network_ids_arc());
         let entities = &mut env.level.entities;
         let id = hybrid_game::mob::new_knot(entities, &network_ids, block, uuid);
+        entities.set_tags(id, tags(nbt));
         return spawned(env, id, reason, nbt);
     }
     if kind != ids::ITEM
@@ -883,7 +884,7 @@ fn load_summoned(
     // `Bat.readAdditionalSaveData` reads a missing `BatFlags` as 0: a summoned bat flies
     // unless the given data says it rests, though its constructor made it rest.
     loaded.remove("BatFlags");
-    super::data_cmd::merge_compound(&mut loaded, nbt);
+    loaded.merge(nbt);
     loaded.remove("Pos");
     data::apply_entity_nbt(seeds, game_data, entities, id, &loaded)
 }
@@ -927,20 +928,24 @@ fn load_decor(
         loaded.rot,
         loaded.data,
     );
-    let tags: Vec<String> = match nbt.get("Tags") {
+    if let Some(mut e) = level.entities.store.get_mut(id) {
+        e.set_velocity(loaded.velocity);
+    }
+    level.entities.set_tags(id, tags(nbt));
+    hybrid_game::mob::load_base(&mut level.entities, id, &full, true);
+    Ok(id)
+}
+
+/// The command tags of an entity's NBT.
+fn tags(nbt: &hybrid_nbt::Compound) -> Vec<String> {
+    match nbt.get("Tags") {
         Some(Tag::List(l)) => {
             l.0.iter()
                 .filter_map(|t| t.as_str().map(str::to_owned))
                 .collect()
         }
         _ => Vec::new(),
-    };
-    if let Some(mut e) = level.entities.store.get_mut(id) {
-        e.set_velocity(loaded.velocity);
     }
-    level.entities.set_tags(id, tags);
-    hybrid_game::mob::load_base(&mut level.entities, id, &full, true);
-    Ok(id)
 }
 
 /// [`summon_one`] of the other kinds with data of their own.
@@ -967,13 +972,10 @@ fn summon_with_data(
         ]),
     );
     full.insert("UUID", Tag::uuid(uuid));
-    // A projectile's or decoration's own random starts from the seed its constructor took.
-    let seed = fresh_seed.filter(|_| {
-        hybrid_game::mob::is_arrow_kind(kind)
-            || hybrid_game::mob::is_missile_kind(kind)
-            || hybrid_game::decoration::is_decor_kind(kind)
-    });
-    if !env.level.load_entity_seeded(full, seed) {
+    // [`summon_for`] makes the passengers.
+    full.remove("Passengers");
+    // The entity's own random starts from the seed its constructor took.
+    if !env.level.load_entity_seeded(full, fresh_seed) {
         return Err(failed());
     }
     let entities = &mut env.level.entities;

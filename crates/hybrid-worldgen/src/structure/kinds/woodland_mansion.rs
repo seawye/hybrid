@@ -2,10 +2,8 @@
 //! (`MansionGrid`, `SimpleGrid`), the placement of walls, roofs, corridors and rooms
 //! (`MansionPiecePlacer`) and the template pieces with their chests and mobs.
 //!
-//! Mobs (evokers, vindicators, allays) are entities: only the random draws of their creation
-//! and `finalizeSpawn` are made, and the data marker they stand on is cleared as Vanilla does
-//! once the mob exists (assuming a difficulty other than peaceful and below hard, where
-//! `getSpecialMultiplier()` is 0).
+//! Mobs (evokers, vindicators, allays) are entities; the data marker they stand on is cleared as
+//! Vanilla does once the mob exists (assuming a difficulty other than peaceful).
 
 use hybrid_base::jcast;
 use hybrid_data::names;
@@ -857,18 +855,16 @@ fn handle_data_marker(
         f64::from(pos.z) + 0.5,
     );
     for _ in 0..count {
-        let random = ctx.level.random();
-        mob_finalize_spawn(random);
-        if marker == "Warrior" {
-            // `Vindicator.finalizeSpawn`: `populateDefaultEquipmentEnchantments` rolls for the
-            // main hand axe (`nextFloat() < 0.25 * specialMultiplier`); the armour slots are
-            // empty and roll nothing. The special multiplier is 0 below an effective difficulty
-            // of 2 (always on easy, where the goldens are recorded); the enchanting that may
-            // follow on harder difficulties is not ported.
-            random.next_float();
+        if !ctx.level.has_structure_mobs() {
+            let random = ctx.level.random();
+            mob_finalize_spawn(random);
+            if marker == "Warrior" {
+                // `Vindicator.finalizeSpawn` rolls for enchanting the axe.
+                random.next_float();
+            }
         }
         let mob = entity_tag(kind, x, y, z).with("PersistenceRequired", true);
-        ctx.level.add_fresh_entity(mob);
+        ctx.level.add_entity(mob, true);
         ctx.level.set_block(pos, BlockState::AIR, 2);
     }
 }

@@ -614,6 +614,10 @@ pub enum Transaction {
         click: [f32; 3],
         /// Bedrock runtime id of the block as the client sees it.
         block: u32,
+        /// Sent because the button is still held, not for a new click.
+        repeat: bool,
+        /// The item the client holds.
+        held: crate::items::Instance,
     },
     /// Interact (0) with or attack (1) an entity.
     UseItemOnEntity {
@@ -662,14 +666,15 @@ pub(super) fn read_inventory_actions(r: &mut Reader<'_>, v: &Version) -> Result<
 
 pub(super) fn read_use_item(r: &mut Reader<'_>, v: &Version) -> Result<Transaction> {
     let action = u32::try_from(r.vari32()?).map_err(|_| io::Error::Invalid("use item action"))?;
-    let _trigger = r.u8()?;
+    // 1: a click, 2: a simulation tick with the button held.
+    let repeat = r.u8()? == 2;
     let pos = read_block_pos(r)?;
     let face = i32::from(r.u8()?);
     let hotbar = r.vari32()?;
     if !v.before_26_50() {
         let _hand = r.u8()?;
     }
-    crate::items::read_instance(r)?;
+    let held = crate::items::read_instance(r)?;
     let _player = r.vec3()?;
     let click = r.vec3()?;
     let block = r.varu32()?;
@@ -685,6 +690,8 @@ pub(super) fn read_use_item(r: &mut Reader<'_>, v: &Version) -> Result<Transacti
         hotbar,
         click,
         block,
+        repeat,
+        held,
     })
 }
 

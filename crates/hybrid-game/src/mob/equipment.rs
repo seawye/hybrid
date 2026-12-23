@@ -20,7 +20,7 @@ use hybrid_protocol::SharedPacket;
 use hybrid_protocol::packets::play::clientbound::TakeItemEntity;
 use hybrid_world::entity::EntityId;
 
-use super::{MobData, Tick};
+use super::{Kind, MobData, Tick};
 use crate::item::{self, EquipmentSlot, ItemStack};
 use crate::output::Effect;
 use crate::rules::{Difficulty, Rule};
@@ -140,8 +140,12 @@ pub fn equipment_for_slot(slot: EquipmentSlot, armor_type: i32) -> Option<&'stat
 }
 
 /// `Mob.populateDefaultEquipmentSlots`: random armour, more likely on higher difficulties.
-pub fn populate_default_armor(m: &mut MobData, difficulty: Difficulty, special_multiplier: f32) {
-    let random = &mut m.random;
+pub fn populate_default_armor(
+    m: &mut MobData,
+    difficulty: Difficulty,
+    special_multiplier: f32,
+    random: &mut crate::mob::fam::SpawnRandom,
+) {
     if random.next_float() >= 0.15 * special_multiplier {
         return;
     }
@@ -163,7 +167,7 @@ pub fn populate_default_armor(m: &mut MobData, difficulty: Difficulty, special_m
         EquipmentSlot::Legs,
         EquipmentSlot::Feet,
     ] {
-        if !first && m.random.next_float() < partial {
+        if !first && random.next_float() < partial {
             break;
         }
         first = false;
@@ -181,15 +185,23 @@ pub fn populate_default_enchantments(
     data: Option<&hybrid_gamedata::GameData>,
     m: &mut MobData,
     special_multiplier: f32,
+    random: &mut crate::mob::fam::SpawnRandom,
 ) {
-    enchant_spawned(data, m, EquipmentSlot::MainHand, 0.25, special_multiplier);
+    enchant_spawned(
+        data,
+        m,
+        EquipmentSlot::MainHand,
+        0.25,
+        special_multiplier,
+        random,
+    );
     for slot in [
         EquipmentSlot::Feet,
         EquipmentSlot::Legs,
         EquipmentSlot::Chest,
         EquipmentSlot::Head,
     ] {
-        enchant_spawned(data, m, slot, 0.5, special_multiplier);
+        enchant_spawned(data, m, slot, 0.5, special_multiplier, random);
     }
 }
 
@@ -200,11 +212,12 @@ pub fn enchant_spawned(
     slot: EquipmentSlot,
     chance: f32,
     special_multiplier: f32,
+    random: &mut crate::mob::fam::SpawnRandom,
 ) {
     if m.equipment.get(slot).is_empty() {
         return;
     }
-    if m.random.next_float() >= chance * special_multiplier {
+    if random.next_float() >= chance * special_multiplier {
         return;
     }
     let Some(data) = game_data else {
@@ -212,7 +225,7 @@ pub fn enchant_spawned(
     };
     let mut s = m.equipment.get(slot).clone();
     data.enchanting
-        .enchant_mob_spawn_equipment(&mut s, special_multiplier, &mut m.random);
+        .enchant_mob_spawn_equipment(&mut s, special_multiplier, random);
     m.equipment.set(slot, s);
 }
 
@@ -491,7 +504,8 @@ pub fn changed_event(t: &mut Tick<'_, '_>) {
         return;
     };
     let (uuid, name) = (e.uuid(), e.kind().name());
-    crate::inventory_events::equipment_changed(hooks.as_ref(), uuid, name, &changes);
+    let world = crate::hooks::HookWorld::split(t.level, t.ents);
+    crate::inventory_events::equipment_changed(hooks.as_ref(), world, uuid, name, &changes);
 }
 
 /// `spawnAtLocation(stack, yOffset)`: an item entity at the mob with the default motion, the
@@ -514,6 +528,66 @@ pub fn spawn_at_location(t: &mut Tick<'_, '_>, stack: ItemStack, y_offset: f64) 
         pickup_delay: 10,
         stack,
     });
+}
+
+/// What a mob does with an item after [`pickup_event`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PickupAnswer {
+    /// Take it: its stack and what the mob holds may be others than before.
+    Take,
+    /// Leave it: cancelled, or the item is gone.
+    Leave,
+    /// The mob was removed and picks up nothing more.
+    Gone,
+}
+
+/// Bukkit's `EntityPickupItemEvent` of the mob for `amount` of the item `id`. The handlers write
+/// the entities at once, so the caller reads the stack and the mob again.
+pub fn pickup_event(t: &mut Tick<'_, '_>, id: EntityId, amount: i32) -> PickupAnswer {
+    let Some(hooks) = t.level.hooks_for(crate::hooks::EventKind::EntityPickupItem) else {
+        return PickupAnswer::Take;
+    };
+    let (Some(me), Some(it), Some(data)) = (
+        t.ents.store.get(t.id),
+        t.ents.store.get(id),
+        t.ents.item(id),
+    ) else {
+        return PickupAnswer::Leave;
+    };
+    let mut ev = crate::hooks::Event {
+        entity: me.uuid(),
+        entity_type: me.kind().name().to_owned(),
+        other: it.uuid(),
+        other_type: it.kind().name().to_owned(),
+        item: crate::hooks::item_snbt(&data.stack),
+        value: i64::from(amount),
+        ..crate::hooks::Event::new(crate::hooks::EventKind::EntityPickupItem)
+    };
+    hooks.event_entities(Some(t.level), t.ents, &mut ev);
+    if ev.cancelled {
+        PickupAnswer::Leave
+    } else if t.mob_ref().removed {
+        PickupAnswer::Gone
+    } else if t.ents.item(id).is_none_or(|d| d.stack.is_empty()) {
+        PickupAnswer::Leave
+    } else {
+        PickupAnswer::Take
+    }
+}
+
+/// How many of `stack` the mob takes, as its `pickUpItem` tells the event: a villager what fits
+/// its inventory, a fox and a piglin one (of gold nuggets all), others the whole stack.
+fn takes(m: &MobData, stack: &ItemStack) -> i32 {
+    match m.kind {
+        Kind::Villager => {
+            let mut inventory = super::inventory(m).unwrap_or_default().to_vec();
+            let rest = super::fam::village::merchant::container_add(&mut inventory, stack.clone());
+            stack.count.saturating_sub(rest.count)
+        }
+        Kind::Fox => 1,
+        Kind::Piglin if item::item_id(stack).name() != names::item::GOLD_NUGGET => 1,
+        _ => stack.count,
+    }
 }
 
 /// `Mob.aiStep`'s looting: picks up the items in reach (`ITEM_PICKUP_REACH` 1, 0, 1) when the
@@ -550,32 +624,16 @@ pub fn pick_up_items(
         if !(rules.wants)(t.level.game_data(), t.mob_ref(), &data.stack) {
             continue;
         }
-        // Bukkit's `EntityPickupItemEvent`: cancelled, the mob leaves the item.
-        if let Some(hooks) = t.level.hooks_for(crate::hooks::EventKind::EntityPickupItem) {
-            let (Some(me), Some(it)) = (t.ents.store.get(t.id), t.ents.store.get(id)) else {
-                continue;
-            };
-            let mut ev = crate::hooks::Event {
-                entity: me.uuid(),
-                entity_type: me.kind().name().to_owned(),
-                other: it.uuid(),
-                other_type: it.kind().name().to_owned(),
-                item: crate::hooks::item_snbt(&data.stack),
-                value: i64::from(data.stack.count),
-                ..crate::hooks::Event::new(crate::hooks::EventKind::EntityPickupItem)
-            };
-            hooks.event_entities(Some(t.level), t.ents, &mut ev);
-            if ev.cancelled {
-                continue;
-            }
-            // The handlers write the entities at once: a mob they removed picks up nothing
-            // more, and an item they removed or emptied is not taken.
-            if t.mob_ref().removed {
-                break;
-            }
-            if t.ents.item(id).is_none_or(|d| d.stack.is_empty()) {
-                continue;
-            }
+        let listening = (t.level.hooks_for(crate::hooks::EventKind::EntityPickupItem)).is_some();
+        let count = if listening {
+            takes(t.mob_ref(), &data.stack)
+        } else {
+            data.stack.count
+        };
+        match pickup_event(t, id, count) {
+            PickupAnswer::Take => {}
+            PickupAnswer::Leave => continue,
+            PickupAnswer::Gone => break,
         }
         if let Some(f) = pick_up {
             f(t, id);
@@ -636,9 +694,6 @@ pub fn take(t: &mut Tick<'_, '_>, item: EntityId, amount: i32) {
         None => return,
     };
     if empty {
-        if let Some(brain) = t.mob().brain.as_deref_mut() {
-            brain.item_picked_up(item, pos);
-        }
         t.cx.discarded.push(item);
     } else if let Some(mut e) = t.ents.store.get_mut(item) {
         e.mark_data_dirty();
@@ -903,8 +958,8 @@ mod tests {
     #[test]
     fn peaceful_never_populates() {
         let mut m = MobData::new(Kind::Zombie, 3);
-        m.random = test_random(3);
-        populate_default_armor(&mut m, Difficulty::Easy, 0.0);
+        let mut random = crate::mob::fam::SpawnRandom::Legacy(test_random(3));
+        populate_default_armor(&mut m, Difficulty::Easy, 0.0, &mut random);
         assert!(m.equipment.is_empty());
     }
 }

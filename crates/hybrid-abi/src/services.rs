@@ -116,6 +116,8 @@ decl! {
             GROUPS = 3,
             /// Protection of places.
             PROTECTION = 4,
+            /// Audio for the players of a voice chat (`hybrid.audio`; since 1.1).
+            AUDIO = 5,
         }
         /// Flags of `placeholder_resolve`.
         pub mod placeholder_flag: u32 {
@@ -316,7 +318,7 @@ output_by_pointer!(EconomyResult);
 
 interface! {
     /// Standard contracts between plugins: placeholders, economy, groups, protection.
-    pub interface Services = "hybrid.services" (1, 0), export hybrid_services {
+    pub interface Services = "hybrid.services" (1, 1), export hybrid_services {
         /// Registers a placeholder namespace; replaces the plugin's earlier provider of it.
         fn placeholder_register(plugin: PluginId, spec: In<PlaceholderSpec>) [host];
         /// Removes the plugin's provider of a namespace.

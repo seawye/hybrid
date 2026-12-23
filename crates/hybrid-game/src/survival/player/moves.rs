@@ -94,6 +94,15 @@ pub fn on_move(
         let support = player.survival.supporting;
         movement_emission(entity, player, env, moving, movement, support);
     }
+    // `Entity.move` ends with the block speed factor where it took the player (`noPhysics`:
+    // none).
+    if player.game_mode != GameMode::Spectator {
+        let factor = f64::from(super::travel::block_speed_factor(
+            env, player, flags, moving.to,
+        ));
+        let v = entity.as_ref().velocity();
+        entity.set_velocity(v.multiply(factor, 1.0, factor));
+    }
     // A rejected move checks the fall after teleporting back. The collision's supporting
     // block can differ from the block under the restored position.
     let displacement = mv.to - mv.from;
@@ -492,6 +501,7 @@ fn check_fall_damage(
                 player.survival.world_actions.push(
                     crate::state::mob::world_action::WorldAction::TrampleTurtleEgg {
                         pos: on_pos,
+                        by: entity.as_ref().id(),
                         can_destroy: true,
                         randomness: 3,
                     },

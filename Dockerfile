@@ -119,15 +119,9 @@ COPY target/docker/${TARGETARCH}/ /
 
 FROM binary-${BINARY} AS binary
 
-# The data folder, owned by the server user (an empty base has no mkdir), and the applets of a
-# static busybox for the entrypoint (Pterodactyl's STARTUP command). The busybox binary comes
-# from the target platform's image by COPY, so multi-arch builds need no emulation.
+# The data folder, owned by the server user (an empty base has no mkdir).
 FROM --platform=$BUILDPLATFORM busybox:stable-musl@sha256:3c6ae8008e2c2eedd141725c30b20d9c36b026eb796688f88205845ef17aa213 AS data
-RUN mkdir -p /rootfs/data /rootfs/tmp /rootfs/bin && chown 10001:10001 /rootfs/data \
-    && chmod 1777 /rootfs/tmp \
-    && for applet in sh sed env; do ln -s busybox "/rootfs/bin/${applet}"; done
-
-FROM busybox:stable-musl@sha256:3c6ae8008e2c2eedd141725c30b20d9c36b026eb796688f88205845ef17aa213 AS busybox
+RUN mkdir -p /rootfs/data /rootfs/tmp && chown 10001:10001 /rootfs/data && chmod 1777 /rootfs/tmp
 
 # The glibc files hybrid-gnu and the Open Bukkit Layer's Java runtime load, from Debian of the
 # target platform. Only copied, nothing runs, so no emulation.
@@ -152,6 +146,8 @@ FROM scratch AS licenses
 COPY LICENSE NOTICE scripts/docker/THIRD-PARTY-IMAGE.txt /licenses/
 COPY --from=debian /usr/share/doc/libc6/copyright /licenses/debian/libc6/
 COPY --from=debian /usr/share/doc/libgcc-s1/copyright /licenses/debian/libgcc-s1/
+COPY --from=debian /usr/share/doc/dash/copyright /licenses/debian/dash/
+COPY --from=debian /usr/share/doc/coreutils/copyright /licenses/debian/coreutils/
 COPY --from=debian /usr/share/common-licenses/GPL-2 /usr/share/common-licenses/GPL-3 \
      /usr/share/common-licenses/LGPL-2.1 /licenses/debian/common-licenses/
 
@@ -190,8 +186,11 @@ CMD ["--dir", "/data"]
 
 FROM scratch
 COPY --from=data /rootfs/ /
-COPY --from=busybox /bin/busybox /bin/busybox
 COPY --from=glibc / /
+# What the entrypoint needs for Pterodactyl's STARTUP command, and no other program: a shell and
+# `env`.
+COPY --from=debian /usr/bin/dash /bin/sh
+COPY --from=debian /usr/bin/env /bin/env
 COPY --from=binary / /
 COPY --from=licenses / /
 COPY --chmod=755 scripts/docker/entrypoint.sh /entrypoint.sh

@@ -2,11 +2,58 @@
 
 use super::{
     ChargingSounds, Conditional, EnchantContext, Enchantment, Enchantments, EntityEffect,
-    FloatRandom, Party, ValueEffect,
+    FloatRandom, Party, Requirement, ValueEffect, WorldAnswers,
 };
 use hybrid_item::item::{EquipmentSlot, ItemStack};
 
 impl Enchantments {
+    pub fn new(mut list: Vec<Enchantment>) -> Self {
+        let mut player_reads_world = false;
+        for e in &mut list {
+            let protection = e.damage_protection.iter().map(|c| &c.requirements);
+            let immunity = e.damage_immunity.iter().map(|c| &c.requirements);
+            let defence: Vec<&Requirement> = protection.chain(immunity).flatten().collect();
+            let reads_attacker = defence.iter().any(|r| r.reads_attacker());
+            let reads_world = defence.iter().any(|r| r.reads_world());
+            let located = e.tick.iter().chain(&e.location_changed);
+            player_reads_world |= reads_world
+                || located
+                    .filter_map(|c| c.requirements.as_ref())
+                    .any(Requirement::reads_world);
+            e.defence_reads_attacker = reads_attacker;
+            e.defence_reads_world = reads_world;
+        }
+        Enchantments {
+            defence_reads_attacker: list.iter().any(|e| e.defence_reads_attacker),
+            player_reads_world,
+            list,
+        }
+    }
+
+    /// The answers of the entities of `cx` for the `armor_effectiveness` effects of `weapon`,
+    /// for [`Self::modify_armor_effectiveness`] once the entities are lent out.
+    pub fn armor_effectiveness_answers<'a>(
+        &'a self,
+        weapon: &ItemStack,
+        cx: &EnchantContext<'_>,
+    ) -> WorldAnswers<'a> {
+        let mut tests = Vec::new();
+        for (e, _) in self.of(weapon) {
+            for r in e
+                .armor_effectiveness
+                .iter()
+                .filter_map(|c| c.requirements.as_ref())
+            {
+                r.world_tests(&mut tests);
+            }
+        }
+        let answer = |(target, p)| {
+            let id = cx.entity_of(target)?;
+            Some((id, p, cx.entity_matches(target, p)))
+        };
+        WorldAnswers(tests.into_iter().filter_map(answer).collect())
+    }
+
     /// The enchantments of `stack` with their definitions.
     #[inline]
     pub fn of<'a>(

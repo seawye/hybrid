@@ -39,13 +39,14 @@ pub fn finalize_spawn(
     data: Option<&hybrid_gamedata::GameData>,
     m: &mut MobData,
     ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
 ) {
     m.equipment.set(
         EquipmentSlot::MainHand,
         equipment::stack(names::item::IRON_SWORD),
     );
     m.equipment.set_drop_chance(EquipmentSlot::MainHand, 0.0);
-    equipment::populate_default_enchantments(data, m, ctx.special_multiplier);
+    equipment::populate_default_enchantments(data, m, ctx.special_multiplier, random);
 }
 
 /// `Vex.tick` before `super.tick()`.
@@ -231,11 +232,20 @@ fn owner(t: &mut Tick<'_, '_>) -> Option<hybrid_world::entity::EntityId> {
     found
 }
 
+/// `Targeting.getTarget()` of the owner.
+fn owner_target(
+    t: &Tick<'_, '_>,
+    owner: hybrid_world::entity::EntityId,
+) -> Option<hybrid_world::entity::EntityId> {
+    let target = t.ents.mob(owner)?.target;
+    target.filter(|_| goals::has_target(t.ents, t.env.difficulty, owner))
+}
+
 pub fn copy_owner_can_use(t: &mut Tick<'_, '_>) -> bool {
     let Some(owner) = owner(t) else {
         return false;
     };
-    let Some(target) = t.ents.mob(owner).and_then(|m| m.target) else {
+    let Some(target) = owner_target(t, owner) else {
         return false;
     };
     // `canAttack(target, forNonCombat ignoring sight)`.
@@ -243,7 +253,7 @@ pub fn copy_owner_can_use(t: &mut Tick<'_, '_>) -> bool {
 }
 
 pub fn copy_owner_start(t: &mut Tick<'_, '_>, state: &mut TargetState) {
-    let target = owner(t).and_then(|o| t.ents.mob(o)).and_then(|m| m.target);
+    let target = owner(t).and_then(|o| owner_target(t, o));
     goals::set_target(t, target);
     state.unseen_ticks = 0;
 }

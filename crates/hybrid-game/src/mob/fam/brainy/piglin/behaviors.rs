@@ -421,9 +421,13 @@ pub fn trigger(b: &mut Behavior, t: &mut Tick<'_, '_>, _now: i64) -> bool {
             if !t.mob_ref().equipment.get(EquipmentSlot::OffHand).is_empty() {
                 return false;
             }
-            let near = brain_ref(t)
-                .entity(M::NearestVisibleWantedItem)
-                .is_some_and(|i| bh::closer_than(t, i, f64::from(*distance)));
+            let range = f64::from(*distance);
+            let near = match brain_ref(t).get(M::NearestVisibleWantedItem) {
+                Some(&MemValue::Entity(item)) => bh::closer_than(t, item, range),
+                // The item left the world at this position.
+                Some(&MemValue::Vec3(pos)) => t.pos().distance_to_sqr(pos) < range * range,
+                _ => false,
+            };
             if near {
                 return false;
             }

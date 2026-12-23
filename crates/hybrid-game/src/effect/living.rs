@@ -128,6 +128,11 @@ impl EffectHost for PlayerHost<'_, '_, '_> {
             .iter()
             .find(|(id, _, _)| Some(*id) == source.direct)
             .map(|(_, _, pos)| *pos);
+        // `scalesWithDifficulty`: caused by a living entity other than a player.
+        source.cause_is_mob = source.cause.is_some_and(|c| {
+            self.names.iter().any(|(id, _, _)| *id == c)
+                && !self.players.iter().any(|(p, _, _)| *p == c)
+        });
         // `resolvePlayerResponsibleForDamage`: a causing player.
         source.responsible_player = source
             .cause
@@ -185,7 +190,10 @@ impl EffectHost for PlayerHost<'_, '_, '_> {
             self.env,
             source,
             amount,
-            None,
+            player::HitFacts {
+                attackers: self.attackers,
+                ..player::HitFacts::default()
+            },
             attackers,
             names,
         )
@@ -418,6 +426,7 @@ pub fn tick_player(entity: &mut EntityMut<'_>, player: &mut PlayerData, env: &mu
             env,
             players: &[],
             names: &[],
+            attackers: None,
         };
         active::tick(env_data, &mut host);
         sync_player(host.entity, host.player, host.env);
@@ -629,19 +638,10 @@ pub fn sync_player_attributes(entity: &mut EntityMut<'_>, player: &mut PlayerDat
             }
         }
     }
-    // The equipment's modifiers go along: the client replaces an attribute's modifiers. The
-    // tracking sends them with the player's other dirty attributes.
-    let network_id = entity.as_ref().network_id().0;
-    let update = if s.equipment_modifiers.is_empty() {
-        attributes_update(network_id, &dirty, &s.effects, ids::PLAYER, None)
-    } else {
-        let mut fx = s.effects.clone();
-        for m in s.equipment_modifiers.iter() {
-            fx.modifiers.set(m.attribute, &m.id, m.amount, m.operation);
-        }
-        attributes_update(network_id, &dirty, &fx, ids::PLAYER, None)
-    };
-    s.attribute_updates.extend(update);
+    // Every modifier goes along (equipment, sprinting, creative ranges): the client replaces an
+    // attribute's modifiers. The tracking sends them with the player's other dirty attributes.
+    let update = player_attributes(entity.as_ref().network_id().0, player, &dirty);
+    player.survival.attribute_updates.extend(update);
 }
 
 /// `update_attributes` of the syncable attributes in `dirty` to everyone tracking the entity
@@ -1175,6 +1175,7 @@ pub fn with_host_from<R>(
             }
         }
     }
+    let attackers = Game::attackers(env.data, ents, target, &source_of(env, source));
     // The plugins' effect and damage events see the player in the world.
     let spares = &mut cx.lend_spares;
     player::lend_player(
@@ -1191,6 +1192,7 @@ pub fn with_host_from<R>(
                     env: &mut *env,
                     players: &players,
                     names: &names,
+                    attackers: attackers.as_deref(),
                 };
                 f(&mut host)
             };

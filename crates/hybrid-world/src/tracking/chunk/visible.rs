@@ -2,7 +2,7 @@
 
 use super::{Target, ViewerState};
 use crate::entity::EntityFlags;
-use crate::tracking::TrackerInput;
+use crate::tracking::{TrackerInput, may_see};
 
 /// `TrackedEntity.updatePlayer`'s condition: horizontal distance within the range (capped by
 /// the view distance), the entity's chunk inside the viewer's view and already sent.
@@ -44,12 +44,11 @@ fn broadcasts_to(input: &TrackerInput<'_>, target: &Target, viewer: &ViewerState
 /// Costs a flag test while no plugin hides anything.
 #[inline]
 fn shown_to(input: &TrackerInput<'_>, target: &Target, viewer: &ViewerState) -> bool {
-    let by_default = !target.flags.contains(EntityFlags::HIDDEN_BY_DEFAULT);
-    if !viewer.filtered {
-        return by_default;
-    }
-    let Some(&uuid) = input.entities.columns().uuid.get(target.row) else {
-        return by_default;
+    let told = if viewer.filtered {
+        let uuid = input.entities.columns().uuid.get(target.row);
+        uuid.and_then(|&uuid| (input.shown)(viewer.entity, uuid))
+    } else {
+        None
     };
-    (input.shown)(viewer.entity, uuid).unwrap_or(by_default)
+    may_see(told, target.flags.contains(EntityFlags::HIDDEN_BY_DEFAULT))
 }

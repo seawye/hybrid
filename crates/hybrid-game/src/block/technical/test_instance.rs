@@ -73,12 +73,21 @@ pub fn rotation_by_id(id: u8) -> Rotation {
         .unwrap_or_default()
 }
 
+/// The longest side of a test structure, as far as packets and saved data can set it: more
+/// than twice what `/test create` and structure blocks make.
+const MAX_SIDE: i32 = 128;
+
+/// `size` within what a structure can have: resetting a test clears the whole box.
+fn bounded(size: [i32; 3]) -> [i32; 3] {
+    size.map(|side| side.clamp(0, MAX_SIDE))
+}
+
 impl Data {
     /// The data of a `test_instance_block_action` packet.
     pub fn from_packet(data: TestInstanceData) -> Data {
         Data {
             test: data.test.map(|t| t.as_str().to_owned()),
-            size: data.size,
+            size: bounded(data.size),
             rotation: rotation_by_id(data.rotation),
             ignore_entities: data.ignore_entities,
             status: Status::by_id(data.status),
@@ -153,7 +162,7 @@ impl Data {
         };
         Some(Data {
             test,
-            size,
+            size: bounded(size),
             rotation,
             ignore_entities,
             status,
@@ -637,6 +646,22 @@ mod tests {
         let mut loaded = TestInstance::default();
         loaded.load(&nbt);
         assert_eq!(loaded, block);
+    }
+
+    #[test]
+    fn test_instance_sizes_stay_within_bounds() {
+        let mut nbt = Compound::new();
+        TestInstance {
+            data: Data {
+                size: [-2_000_000_000, 48, i32::MAX],
+                ..Data::default()
+            },
+            errors: Vec::new(),
+        }
+        .save(&mut nbt);
+        let mut loaded = TestInstance::default();
+        loaded.load(&nbt);
+        assert_eq!(loaded.data.size, [0, 48, MAX_SIDE]);
     }
 
     #[test]

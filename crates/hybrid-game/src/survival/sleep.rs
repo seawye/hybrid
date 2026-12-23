@@ -142,6 +142,9 @@ pub fn run_block_uses(level: &mut Level, hooks: &dyn GameHooks) {
             PlayerBlockUse::BlockUpdates(face) => {
                 if let Some(p) = level.entities.player(player) {
                     for pos in [pos, pos.relative(face)] {
+                        if level.hides_block(pos) {
+                            continue;
+                        }
                         p.connection.sink.send(&BlockUpdate {
                             pos,
                             state: i32::from(level.block(pos).0),

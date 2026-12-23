@@ -302,8 +302,7 @@ pub fn goal_can_continue(t: &mut Tick<'_, '_>, g: &mut GuardianGoal) -> bool {
             if t.mob_ref().kind == Kind::ElderGuardian {
                 return true;
             }
-            t.mob_ref()
-                .target
+            t.target()
                 .and_then(|id| t.other(id))
                 .is_some_and(|o| t.pos().distance_to_sqr(o.pos) > 9.0)
         }

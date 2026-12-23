@@ -123,11 +123,14 @@ impl Connection {
 
     /// Paper's `PlayerArmSwingEvent` for the main hand's swing of a `swing` packet
     /// (`PLAYER_ARM_SWING`): whether the swing is shown (not cancelled).
-    pub(super) fn arm_swing_event(play: &mut PlayContext<'_>) -> bool {
+    pub(super) fn arm_swing_event(
+        play: &mut PlayContext<'_>,
+        motion: crate::player::play::PacketMotion<'_>,
+    ) -> bool {
         let kind = EventKind::PlayerArmSwing;
         !play.hooks.wants(kind)
             || play
-                .player_event(kind, |_, e| {
+                .player_event_in_packet(kind, Some(motion), |_, e| {
                     e.cause = crate::hooks::codes::hand::MAIN;
                 })
                 .is_none_or(|e| !e.cancelled)

@@ -145,7 +145,7 @@ pub(super) fn prepare(
         .mob_spawns
         .get()
         .map(std::sync::Arc::as_ref);
-    let difficulty = parts.world.level.difficulty();
+    let difficulty = w.0.level().values.difficulty();
     let mob = mob::prepare_mob(w.0.level_mut(), table, kind, pos, difficulty, true, None);
     let drafts = &w.stacks().drafts;
     let mut entries = drafts.lock();

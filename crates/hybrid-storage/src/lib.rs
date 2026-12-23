@@ -12,7 +12,8 @@
 //! - [`datafix`] (the crate `hybrid-datafix`) upgrades chunks, entity chunks and player data
 //!   of older Minecraft versions (since 1.20) when they load, like Vanilla's data fixers.
 //! - [`level_dat`] reads and writes `level.dat`, [`saved_data`] the files below `data/`.
-//! - [`writer`] writes small files in the background, [`files`] makes every write atomic.
+//! - [`writer`] writes small files in the background, [`files`] makes every write atomic;
+//!   [`new_world`] creates a world without waiting for the disk.
 //! - [`health`] tells when writes fail (a full disk or quota) and when they work again.
 //! - [`backup`] archives a running world; [`trim`] removes barely visited chunks with an undo
 //!   store.
@@ -36,12 +37,14 @@ pub mod health;
 pub mod journal;
 pub mod layout;
 pub mod level_dat;
+pub mod new_world;
 pub mod old_world;
 pub mod own_codec;
 pub mod player_data;
 pub mod region;
 pub mod saved_data;
 pub mod service;
+mod set_aside;
 pub mod trim;
 pub mod unreadable;
 pub mod upgrade;
@@ -59,10 +62,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hybrid_base::ChunkPos;
-use hybrid_chunk::ProtoChunk;
 use hybrid_chunk::slots::{ChunkCodec, Decoded, RecordMeta, WorldInfo};
+use hybrid_chunk::{ChunkStatus, ProtoChunk};
 use hybrid_data::version::DATA_VERSION;
-use hybrid_nbt::Budget;
 
 pub use crate::chunk_nbt::Codec;
 pub use crate::compression::Compression;
@@ -142,7 +144,7 @@ impl AnvilCodec {
 
 /// The root compound of uncompressed named NBT.
 pub(crate) fn read_root(pos: ChunkPos, nbt: &[u8]) -> io::Result<hybrid_nbt::Compound> {
-    hybrid_nbt::read::read_named(&mut &nbt[..], &mut Budget::record(nbt.len()))
+    hybrid_nbt::read::read_named(&mut &nbt[..], &mut compression::record_budget(nbt)?)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("chunk {pos:?}: {e:?}")))
 }
 
@@ -184,7 +186,7 @@ impl AnvilCodec {
         record.extend_from_slice(&data);
         let meta = RecordMeta {
             data_version: DATA_VERSION as u32,
-            raw_len: u32::try_from(bytes.len()).unwrap_or(u32::MAX),
+            raw_len: compression::index_len(bytes.len()),
             checksum: 0,
             status,
             flags: 0,
@@ -201,6 +203,21 @@ impl ChunkCodec for AnvilCodec {
         record: &[u8],
     ) -> io::Result<Decoded<ProtoChunk>> {
         self.codec.read_bytes(pos, &Self::read_nbt(pos, record)?)
+    }
+
+    fn stored_status(
+        &self,
+        pos: ChunkPos,
+        _: &RecordMeta,
+        record: &[u8],
+    ) -> io::Result<ChunkStatus> {
+        let nbt = Self::read_nbt(pos, record)?;
+        if let Some(status) = chunk_nbt::stored_status(&nbt) {
+            return Ok(status);
+        }
+        self.codec
+            .read_bytes(pos, &nbt)
+            .map(|chunk| chunk.stored_status())
     }
 
     fn encode(&self, chunk: &ProtoChunk) -> io::Result<(RecordMeta, Arc<[u8]>)> {

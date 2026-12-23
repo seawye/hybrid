@@ -17,6 +17,7 @@ rustc-hash.workspace = true
 log.workspace = true
 hybrid-chunk.workspace = true
 hybrid-config.workspace = true
+hybrid-handover.workspace = true
 hybrid-platform.workspace = true
 
 [lints]

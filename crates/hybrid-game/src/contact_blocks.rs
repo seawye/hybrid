@@ -2,6 +2,8 @@
 //! touches (Vanilla's `EntityFluidInteraction`, `Entity.isInWall`, `checkInsideBlocks`).
 
 pub(crate) use crate::contact_inside::fluid_height;
+use crate::state::motion::FluidTracking;
+use hybrid_base::random::RandomSource;
 use hybrid_base::{Aabb, BlockPos, Direction, Vec3};
 use hybrid_data::block::property::{AGE, EXTENDED, LIT, THICKNESS, VERTICAL_DIRECTION};
 use hybrid_data::block::values::DripstoneThickness;
@@ -258,6 +260,49 @@ impl FluidContact {
     }
 }
 
+impl FluidTracking {
+    /// `updateFluidInteraction` found `contact`: whether the entity fell into water and splashes
+    /// (`forEnteredFluids`, never in its first tick).
+    pub fn update(&mut self, contact: &FluidContact) -> bool {
+        let entered = contact.in_water() && !self.in_water && self.ticked;
+        *self = FluidTracking {
+            ticked: true,
+            in_water: contact.in_water(),
+            tracked: contact.tracked(),
+        };
+        entered
+    }
+}
+
+/// The draws of `Entity.doWaterSplashEffect` for an entity of `width` moving with `v`: the
+/// volume and the pitch of the splash sound, then the bubble and splash particles (the
+/// server adds none, but they draw from the entity's random). `modifier` is 0.2, or 0.9
+/// when a passenger controls the entity.
+#[allow(clippy::cast_possible_truncation, reason = "Vanilla's `(float)` cast")]
+pub fn water_splash_draws(
+    random: &mut impl RandomSource,
+    v: Vec3,
+    width: f32,
+    modifier: f32,
+) -> (f32, f32) {
+    let point_two = f64::from(0.2_f32);
+    let volume = ((v.x * v.x * point_two + v.y * v.y + v.z * v.z * point_two).sqrt() as f32
+        * modifier)
+        .min(1.0);
+    let pitch = 1.0 + (random.next_float() - random.next_float()) * 0.4;
+    // The bubbles' x, z and y speed, then the splashes' x and z.
+    for draws in [3, 2] {
+        let mut i = 0_u16;
+        while f32::from(i) < 1.0 + width * 20.0 {
+            for _ in 0..draws {
+                random.next_double();
+            }
+            i += 1;
+        }
+    }
+    (volume, pitch)
+}
+
 fn floor(v: f64) -> i32 {
     hybrid_base::math::floor(v)
 }
@@ -476,7 +521,8 @@ pub fn inside_blocks(
 
 /// Whether the block of `state` has an `entityInside` of its own that [`inside_blocks`] works
 /// out rather than a `Level` behaviour: fire, cactus, cobwebs, sweet berry bushes, powder
-/// snow, honey, bubble columns, wither roses, campfires, eyeblossoms and crops. Paper's
+/// snow, honey, bubble columns, wither roses, campfires, eyeblossoms, crops and filled
+/// cauldrons. Paper's
 /// `EntityInsideBlockEvent` of these fires in [`inside_blocks_vetoed`], of the others in
 /// `Level::entity_inside`.
 pub fn acts_inside(state: BlockState) -> bool {
@@ -495,6 +541,8 @@ pub fn acts_inside(state: BlockState) -> bool {
             | K::WitherRoseBlock
             | K::CampfireBlock
             | K::EyeblossomBlock
+            | K::LavaCauldronBlock
+            | K::LayeredCauldronBlock
     ) || matches!(
         class_of_block(state.block()),
         Class::Crop | Class::PitcherCrop

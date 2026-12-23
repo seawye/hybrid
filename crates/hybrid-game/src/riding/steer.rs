@@ -31,6 +31,18 @@ fn send_back(ents: &Entities, player: EntityId, vehicle: EntityId, old: Vec3) {
     });
 }
 
+/// The vehicle the player steers stays where it is; its client gets that position back
+/// (`movement.unsent-chunk-check`).
+pub fn hold_vehicle(ents: &Entities, player: EntityId) {
+    if let Some(vehicle) = ents.vehicle_of(player)
+        && ents.vehicle_of(vehicle).is_none()
+        && controls(ents, player, vehicle)
+        && let Some(at) = ents.store.get(vehicle).map(|v| v.pos())
+    {
+        send_back(ents, player, vehicle, at);
+    }
+}
+
 /// `handleMoveVehicle`: the vehicle the player steers moves to where its client put it, unless
 /// that is too far or into blocks; then the client gets the server's position back. The
 /// target comes clamped ([`crate::player::movement::Movement::vehicle_target`]), which also
@@ -61,7 +73,12 @@ pub fn move_vehicle(
     let velocity = v.velocity();
     let x_rot = x_rot.clamp(-90.0, 90.0);
     let delta = target - old;
-    if delta.length_sqr() - velocity.length_sqr() > 100.0 && too_fast_check {
+    let was_on_ground = v.flags().contains(EntityFlags::ON_GROUND);
+    let no_gravity = v.flags().contains(EntityFlags::NO_GRAVITY);
+    let way = ents.player_mut(player).map_or(0.0, |p| {
+        p.connection.movement.vehicle_way(vehicle, old, target)
+    });
+    if way - velocity.length_sqr() > 100.0 && too_fast_check {
         send_back(ents, player, vehicle, old);
         return;
     }
@@ -70,8 +87,6 @@ pub fn move_vehicle(
     } else {
         0.0
     };
-    let was_on_ground = v.flags().contains(EntityFlags::ON_GROUND);
-    let no_gravity = v.flags().contains(EntityFlags::NO_GRAVITY);
     let on_lava = ents.mob(vehicle).is_some_and(|m| m.nav.stands_on_lava);
     let moved = physics::collide_for(
         &level.view(),
@@ -108,6 +123,16 @@ pub fn move_vehicle(
         if let Some(mut e) = ents.store.get_mut(vehicle) {
             e.set_pos(old);
         }
+    }
+    if ents.boat(vehicle).is_some() {
+        // `verticalCollisionBelow`; a move without a vertical part keeps the ground state.
+        let on_ground = if delta.y == 0.0 {
+            was_on_ground
+        } else {
+            delta.y < 0.0 && moved.y != delta.y
+        };
+        let at = (old + moved, moved, on_ground);
+        crate::mob::steps::boat_steps(level, ents, env, vehicle, at);
     }
     let (delta_y, moved_y) = (delta.y, moved.y);
     let mut err = target - (old + moved);

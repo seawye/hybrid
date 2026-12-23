@@ -756,16 +756,16 @@ pub fn run_function(function: &Function, sender: &CommandSource, env: &mut Env<'
     let Ok(instantiated) = function.instantiate(None, env.global, env.frame) else {
         return;
     };
-    let mut engine = new_engine(env.global);
+    let mut engine = new_engine(env.global, sender.world);
     engine.queue_function(instantiated, sender.clone(), Callback::Empty);
     engine.run(env);
 }
 
-/// An execution with the limits of the game rules (`Commands.executeCommandInContext`): at
+/// An execution with the limits of `world`'s game rules (`Commands.executeCommandInContext`): at
 /// least one command runs even with `max_command_sequence_length` 0.
-pub fn new_engine(global: &Parts<'_>) -> Engine {
+pub fn new_engine(global: &Parts<'_>, world: crate::WorldId) -> Engine {
     use hybrid_game::survival::Rule;
-    let rules = global.world.level.rules();
+    let rules = &global.world.values(world).rules;
     let get = |name: &str| Rule::by_name(name).map_or(65536, |r| rules.get(r));
     Engine::new(
         get("max_command_sequence_length").max(1),

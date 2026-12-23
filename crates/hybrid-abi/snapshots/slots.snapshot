@@ -1,4 +1,4 @@
-abi 1.12
+abi 1.15
 type GeneratorCreateFn = unsafeextern"C"fn(user:*mutc_void,world:*constGenWorld,instance:*mut*mutc_void,)->Status
 type GeneratorDestroyFn = unsafeextern"C"fn(instance:*mutc_void)
 type GeneratorStepsFn = unsafeextern"C"fn(instance:*mutc_void,out:*mutGenStepMask)->Status
@@ -21,6 +21,7 @@ type DensitySampleFn = unsafeextern"C"fn(instance:*mutc_void,grid:*constDensityG
 type GeneratorDensitiesFn = unsafeextern"C"fn(instance:*mutc_void,out:*constListSink<GenDensity>)->Status
 type GeneratorFeaturesFn = unsafeextern"C"fn(instance:*mutc_void,out:*constListSink<GenFeatureRule>,)->Status
 type GeneratorFeatureFactorsFn = unsafeextern"C"fn(instance:*mutc_void,chunk_x:i32,chunk_z:i32,out:ItemsMut<f32>,)->Status
+type GeneratorCarversFn = unsafeextern"C"fn(instance:*mutc_void,out:*constListSink<GenCarverRule>,)->Status
 const gen_stage::AFTER_SURFACE: u32 = 1
 const gen_stage::AFTER_FEATURES: u32 = 2
 const gen_step::NOISE: u32 = 1
@@ -40,7 +41,8 @@ const generator_flag::BLOCK_ENTITIES: u32 = 2
 const density_axis::X: u32 = 1
 const density_axis::Y: u32 = 2
 const density_axis::Z: u32 = 4
-struct GenWorld size=88 align=8
+const density_flag::WRAP: u32 = 1
+struct GenWorld size=104 align=8
   size: u32 @0
   dimension: Str @8
   min_y: i32 @24
@@ -49,6 +51,7 @@ struct GenWorld size=88 align=8
   name: Str @40
   generator_id: Str @56
   biomes: Items<Str> @72
+  uid: Uuid @88
 struct GenStepMask size=12 align=4
   size: u32 @0
   built_in: u32 @4
@@ -69,7 +72,7 @@ struct GenBlockEntity size=56 align=8
   pos: BlockPos @8
   kind: Str @24
   nbt: Bytes @40
-struct GeneratorSpec size=128 align=8
+struct GeneratorSpec size=136 align=8
   size: u32 @0
   name: Str @8
   flags: u32 @24
@@ -85,6 +88,12 @@ struct GeneratorSpec size=128 align=8
   features: Option<GeneratorFeaturesFn> @104
   spawn: Option<GeneratorSpawnFn> @112
   feature_factors: Option<GeneratorFeatureFactorsFn> @120
+  carvers: Option<GeneratorCarversFn> @128
+struct GenCarverRule size=32 align=8
+  size: u32 @0
+  carver: Str @8
+  scale: f32 @24
+  factor: u32 @28
 struct GenFeatureRule size=32 align=8
   size: u32 @0
   feature: Str @8
@@ -97,12 +106,14 @@ struct DensityFunctionSpec size=56 align=8
   create: DensityCreateFn @32
   destroy: DensityDestroyFn @40
   sample: DensitySampleFn @48
-struct DensityInstance size=32 align=8
+struct DensityInstance size=40 align=8
   size: u32 @0
   instance: *mutc_void @8
   min: f32 @16
   max: f32 @20
   axes: u32 @24
+  flags: u32 @28
+  key: u64 @32
 struct DensityGrid size=40 align=4
   size: u32 @0
   min_x: i32 @4

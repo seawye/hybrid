@@ -14,6 +14,14 @@ pub(crate) trait Maps {
     /// The table of a static registry whose ids differ; `None` if they are the same.
     fn registry(&self, name: &str) -> Option<&'static Remap>;
 
+    /// The older id of a newer id of a static registry.
+    fn id(&self, registry: &str, id: i32) -> Option<i32> {
+        match self.registry(registry) {
+            Some(remap) => remap.older(id),
+            None => Some(id),
+        }
+    }
+
     /// The older id of a (newer) component type; by name unless a step renamed it.
     fn component(&self, t: u16) -> Option<u16> {
         match self.registry("minecraft:data_component_type") {
@@ -38,10 +46,7 @@ pub(crate) trait Maps {
 }
 
 fn to_old(m: &dyn Maps, registry: &str, id: i32) -> Option<i32> {
-    match m.registry(registry) {
-        Some(remap) => remap.older(id),
-        None => Some(id),
-    }
+    m.id(registry, id)
 }
 
 fn component_to_old(m: &dyn Maps, t: u16) -> Option<u16> {
@@ -184,7 +189,7 @@ fn ref_start(r: &Ref) -> usize {
 }
 
 /// Rewrites one component value of (newer) type `t` at the start of `r` into `out`.
-fn value_to_old(
+pub(crate) fn value_to_old(
     t: u16,
     r: &mut Reader<'_>,
     out: &mut Vec<u8>,
@@ -315,48 +320,4 @@ fn template_rest_to_old(
     let item = r.varint()?;
     write_varint(out, to_old(m, "minecraft:item", item).unwrap_or(1));
     patch_to_old(r, out, m, refs)
-}
-
-/// `ItemStack.OPTIONAL_UNTRUSTED_STREAM_CODEC` from an older client: count, item and a patch
-/// with length-prefixed values. Item and component type ids are rewritten, components the
-/// newer version does not know are dropped. Values are copied (their codecs agree).
-pub(crate) fn untrusted_stack_to_new(
-    r: &mut Reader<'_>,
-    out: &mut Vec<u8>,
-    items: &Remap,
-    components: &dyn Fn(i32) -> Option<i32>,
-) -> Result<()> {
-    let count = io::varint(r, out)?;
-    if count <= 0 {
-        return Ok(());
-    }
-    write_varint(out, io::id_to_new(r, items)?);
-    let added = io::len(r, 256, 2)?;
-    let removed = io::len(r, 256, 1)?;
-    let mut values = Vec::new();
-    let mut kept = 0usize;
-    for _ in 0..added {
-        let t = r.varint()?;
-        let len = io::len(r, 1 << 20, 1)?;
-        let v = r.take(len)?;
-        if let Some(t) = components(t) {
-            write_varint(&mut values, t);
-            io::write_len(&mut values, len);
-            values.extend_from_slice(v);
-            kept = kept.saturating_add(1);
-        }
-    }
-    let mut removals = Vec::new();
-    let mut kept_removed = 0usize;
-    for _ in 0..removed {
-        if let Some(t) = components(r.varint()?) {
-            write_varint(&mut removals, t);
-            kept_removed = kept_removed.saturating_add(1);
-        }
-    }
-    io::write_len(out, kept);
-    io::write_len(out, kept_removed);
-    out.extend_from_slice(&values);
-    out.extend_from_slice(&removals);
-    Ok(())
 }

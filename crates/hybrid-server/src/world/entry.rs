@@ -7,7 +7,7 @@ use std::sync::Arc;
 use hybrid_data::entity::{ENTITY_TYPES, EntityTypeId, ids};
 use hybrid_game::entities::{Entities, EntityCallbacks, Pairing};
 use hybrid_game::player::encode_update;
-use hybrid_world::entity::{EntityFlags, EntityId};
+use hybrid_world::entity::EntityId;
 use hybrid_world::tracking::{EntityTracker, EntityUpdate, Message, Viewer, spawn_of};
 
 use super::ServerWorld;
@@ -44,8 +44,7 @@ impl PairAtOnce {
             return Vec::new();
         }
         let range = f64::from(range);
-        let (pos, uuid) = (e.pos(), e.uuid());
-        let hidden = e.flags().contains(EntityFlags::HIDDEN_BY_DEFAULT);
+        let pos = e.pos();
         let chunk = hybrid_base::ChunkPos::new(
             hybrid_base::math::floor(pos.x) >> 4,
             hybrid_base::math::floor(pos.z) >> 4,
@@ -73,12 +72,7 @@ impl PairAtOnce {
                 sent_radius: 0,
             };
             let chunks = &player.connection.chunks;
-            let shown = chunks
-                .entity_overrides
-                .get(&uuid)
-                .copied()
-                .unwrap_or(!hidden);
-            if shown
+            if entities.may_see(viewer, id)
                 && dx * dx + dz * dz <= range * range
                 && view.sees_chunk(chunk)
                 && !chunks.is_pending(chunk)

@@ -10,7 +10,7 @@ pub(crate) trait ElytraActions {
     fn fall_flying_movement(movement: Vec3, x_rot: f32, y_rot: f32, gravity: f64) -> Vec3;
     fn fly_into_wall_damage(last_speed: f64, new_speed: f64) -> Option<f32>;
     fn hurt_slot(
-        entity: &EntityMut<'_>,
+        entity: &mut EntityMut<'_>,
         player: &mut PlayerData,
         env: &mut Env<'_>,
         slot: EquipmentSlot,

@@ -10,6 +10,7 @@ use hybrid_protocol::types::BlockPos;
 use rustc_hash::FxHashMap;
 
 use super::{EYE, Kind, Session, f3, rid};
+use crate::AttackIndicator as CooldownIndicator;
 use crate::entity;
 use crate::packets::{self as bp, id, meta};
 
@@ -23,6 +24,12 @@ const JUMP_BOOST_STEP: f64 = 0.1;
 /// Glide boost of an attached rocket: ended when the rocket goes (Bedrock rejects much larger
 /// durations).
 const ROCKET_BOOST_TICKS: i32 = 1_000_000;
+
+/// Client ticks a Java action bar text stays (`Gui.overlayMessageTime`).
+const ACTION_BAR_TICKS: u64 = 60;
+
+/// Client ticks within which a use marked as a repeat belongs to the use before it.
+const REPEAT_TICKS: u64 = 10;
 
 /// A main-hand use on a block whose off-hand use waits for the server's answer.
 #[derive(Debug, Clone, Copy)]
@@ -49,11 +56,18 @@ pub(super) struct Combat {
     /// Client ticks (`player_auth_input`) and the tick of the last attack strength reset.
     ticks: u64,
     last_hit: u64,
-    cooldown_shown: bool,
+    indicator: CooldownIndicator,
+    /// The charge (tenths) shown, and the tick until which a server action bar text shows.
+    shown_tenths: Option<u8>,
+    server_bar_until: u64,
     /// The server's title times, and whether the client has the cooldown's instead.
     title_times: [i32; 3],
     times_ours: bool,
     pub(super) offhand: Option<OffhandUse>,
+    /// The hand whose item the own player keeps using (draws, eats, blocks) on the server.
+    using: Option<Hand>,
+    /// The client tick of the last use in the air.
+    air_use: Option<u64>,
     /// A stab was sent in this tick.
     stabbed: bool,
     /// The own `jump_strength` and the server's Jump Boost (amplifier, duration).
@@ -83,6 +97,15 @@ pub(super) struct Combat {
     rockets: rustc_hash::FxHashSet<i32>,
 }
 
+impl Combat {
+    pub(super) fn new(indicator: CooldownIndicator) -> Self {
+        Self {
+            indicator,
+            ..Self::default()
+        }
+    }
+}
+
 impl Default for Combat {
     fn default() -> Self {
         Self {
@@ -90,10 +113,14 @@ impl Default for Combat {
             // Fully charged at the start.
             ticks: 1000,
             last_hit: 0,
-            cooldown_shown: false,
+            indicator: CooldownIndicator::default(),
+            shown_tenths: None,
+            server_bar_until: 0,
             title_times: TITLE_TIMES,
             times_ours: false,
             offhand: None,
+            using: None,
+            air_use: None,
             stabbed: false,
             jump_strength: JUMP_STRENGTH,
             jump_boost: None,
@@ -131,6 +158,29 @@ fn passive(item: u16) -> bool {
         && info.equip_slot == 255
         // `TridentItem.use` starts charging.
         && item != hybrid_data::item::ids::TRIDENT.0
+}
+
+/// Whether the Java player uses the item until the button is released (nothing else ends it).
+fn needs_release(item: u16) -> bool {
+    use hybrid_data::item::ids;
+    let info = ItemId(item).info();
+    info.blocks_attacks.is_some()
+        || info.kinetic_weapon.is_some()
+        || [
+            ids::BOW,
+            ids::CROSSBOW,
+            ids::TRIDENT,
+            ids::SPYGLASS,
+            ids::BRUSH,
+            ids::ENDER_EYE,
+        ]
+        .contains(&ItemId(item))
+}
+
+/// Whether Bedrock uses the item with a click and never sends its release: ender eyes, and
+/// shields (raised by sneaking).
+fn click_only(item: u16) -> bool {
+    ItemId(item).info().blocks_attacks.is_some() || item == hybrid_data::item::ids::ENDER_EYE.0
 }
 
 /// Whether a block reacts to a use without an item (the 26.3 blocks overriding
@@ -209,10 +259,15 @@ fn interactive(state: u32) -> bool {
     )
 }
 
-/// The attack cooldown bar of the crosshair (Geyser's idea): ten dots, dark for the charge.
-fn cooldown_text(progress: f64) -> String {
+/// The charge in tenths (0 to 10) of an attack strength scale.
+fn cooldown_tenths(progress: f64) -> u8 {
     let tenths = crate::num::f32_to_i32(crate::num::f32_of(progress.clamp(0.0, 1.0) * 10.0));
-    let dark = usize::try_from(tenths.clamp(0, 10)).unwrap_or(0);
+    u8::try_from(tenths.clamp(0, 10)).unwrap_or(0)
+}
+
+/// The attack cooldown bar: ten dots, dark for the charge.
+fn cooldown_text(tenths: u8) -> String {
+    let dark = usize::from(tenths.min(10));
     let mut s = String::with_capacity(40);
     s.push_str("§8");
     s.extend(std::iter::repeat_n('˙', dark));
@@ -258,17 +313,62 @@ impl Session {
             let since = f64::from(u32::try_from(since).unwrap_or(u32::MAX));
             ((since + 0.5) * speed / 20.0).clamp(0.0, 1.0)
         };
-        if progress < 1.0 {
-            if !self.combat.times_ours {
-                self.combat.times_ours = true;
-                self.send(id::SET_TITLE, &bp::set_title(5, "", [0, 1000, 0]));
+        self.cooldown_indicator(progress);
+    }
+
+    /// Shows the attack cooldown like the Java crosshair indicator: only while charging, one
+    /// text box, sent when the charge changes.
+    fn cooldown_indicator(&mut self, progress: f64) {
+        let c = &mut self.combat;
+        let charging = progress < 1.0;
+        match c.indicator {
+            CooldownIndicator::Off => {}
+            CooldownIndicator::ActionBar => {
+                if c.ticks < c.server_bar_until {
+                    return;
+                }
+                let tenths = cooldown_tenths(progress);
+                let shown = if charging {
+                    c.shown_tenths.replace(tenths)
+                } else {
+                    // The full bar ends it and fades out like any action bar text.
+                    c.shown_tenths.take().filter(|_| tenths != 10)
+                };
+                if shown != Some(tenths) && (charging || shown.is_some()) {
+                    self.send(
+                        id::SET_TITLE,
+                        &bp::set_title(4, &cooldown_text(tenths), [0; 3]),
+                    );
+                }
             }
-            self.send(id::SET_TITLE, &bp::set_title(2, " ", [0; 3]));
-            let text = cooldown_text(progress);
-            self.send(id::SET_TITLE, &bp::set_title(3, &text, [0; 3]));
-            self.combat.cooldown_shown = true;
-        } else if std::mem::take(&mut self.combat.cooldown_shown) {
-            self.send(id::SET_TITLE, &bp::set_title(0, "", [0; 3]));
+            CooldownIndicator::Title => {
+                if !charging {
+                    if c.shown_tenths.take().is_some() {
+                        self.send(id::SET_TITLE, &bp::set_title(0, "", [0; 3]));
+                    }
+                    return;
+                }
+                let tenths = cooldown_tenths(progress);
+                if c.shown_tenths.replace(tenths) == Some(tenths) {
+                    return;
+                }
+                if !std::mem::replace(&mut c.times_ours, true) {
+                    self.send(id::SET_TITLE, &bp::set_title(5, "", [0, 1000, 0]));
+                }
+                self.send(
+                    id::SET_TITLE,
+                    &bp::set_title(2, &cooldown_text(tenths), [0; 3]),
+                );
+            }
+        }
+    }
+
+    /// A server action bar text: the cooldown indicator leaves the action bar to it.
+    pub(super) fn server_action_bar(&mut self) {
+        let c = &mut self.combat;
+        if c.indicator == CooldownIndicator::ActionBar {
+            c.server_bar_until = c.ticks.saturating_add(ACTION_BAR_TICKS);
+            c.shown_tenths = None;
         }
     }
 
@@ -324,18 +424,122 @@ impl Session {
             });
     }
 
-    /// A use of the item in the air: the off hand follows a passive main hand.
-    pub(super) fn offhand_after_use(&mut self, yaw: f32, pitch: f32) {
-        if self.held(45) == 0 || !passive(self.main_hand_item()) {
-            return;
-        }
+    fn send_use(&mut self, hand: Hand) {
+        let (yaw, pitch) = self.world.as_ref().map_or((0.0, 0.0), |w| (w.yaw, w.pitch));
         let sequence = self.next_sequence();
         self.java_send(&psb::UseItem {
-            hand: Hand::OffHand,
+            hand,
             sequence,
             y_rot: yaw,
             x_rot: pitch,
         });
+    }
+
+    /// A use of the item in the air; the off hand follows a passive main hand. Bedrock repeats
+    /// it while the button is held (`repeat`); `held` is the item the client holds.
+    pub(super) fn use_in_air(&mut self, repeat: bool, held: &crate::items::Instance) {
+        let last = self.combat.air_use.replace(self.combat.ticks);
+        let repeat =
+            repeat && last.is_some_and(|t| self.combat.ticks.saturating_sub(t) <= REPEAT_TICKS);
+        // The Java client uses nothing behind a screen: the click that opened a plugin's menu
+        // would open it again.
+        if self.inv.menu_form_open() {
+            return;
+        }
+        let item = self.main_hand_item();
+        let blocking = self.world.as_ref().and_then(|w| w.blocking);
+        if blocking.is_none() && self.combat.using.is_some() {
+            return;
+        }
+        if blocking.is_some() {
+            if click_only(item) {
+                return;
+            }
+            // Drawing or eating lowers the shield raised by sneaking.
+            if needs_release(item) || ItemId(item).info().consumable.is_some() {
+                if let Some(w) = &mut self.world {
+                    w.blocking = None;
+                }
+                self.release_use();
+            }
+        }
+        // The click still belongs to loading the crossbow: a use would fire it.
+        if self.main_hand_charged() {
+            let outdated = held.id != 0 && !held.charged;
+            if outdated {
+                self.send_slot(36 + usize::from(self.inv.selected));
+            }
+            if outdated || repeat {
+                return;
+            }
+        }
+        if click_only(item) {
+            if !repeat {
+                self.send_use(Hand::MainHand);
+                self.release_use();
+            }
+            return;
+        }
+        self.send_use(Hand::MainHand);
+        let off = self.held(45);
+        if off == 0 || !passive(item) {
+            return;
+        }
+        if !needs_release(off) {
+            self.send_use(Hand::OffHand);
+        } else if !repeat && blocking.is_none() {
+            // The client does not know it uses this item and never releases it.
+            self.send_use(Hand::OffHand);
+            self.release_use();
+        }
+    }
+
+    /// The used item is released.
+    pub(super) fn release_use(&mut self) {
+        self.combat.using = None;
+        self.dig(DigAction::ReleaseUseItem, [0; 3], 0);
+    }
+
+    /// The own player's living entity flags: whether and with which hand it uses an item.
+    pub(super) fn own_use(&mut self, flags: u8) {
+        self.combat.using = (flags & 1 != 0).then_some(if flags & 2 != 0 {
+            Hand::OffHand
+        } else {
+            Hand::MainHand
+        });
+    }
+
+    /// Another hotbar slot is selected: the server ends the use of the main hand.
+    pub(super) fn main_hand_changed(&mut self) {
+        if self.combat.using == Some(Hand::MainHand) {
+            self.combat.using = None;
+        }
+    }
+
+    fn main_hand_charged(&self) -> bool {
+        self.inv
+            .slots
+            .get(36 + usize::from(self.inv.selected))
+            .is_some_and(|s| crate::items::is_charged(&s.stack))
+    }
+
+    /// Slot `menu` changed: a crossbow loaded in the hand ends its use on Bedrock, which fires
+    /// it with a new click (the Java client keeps it in use until the release).
+    pub(super) fn crossbow_loaded(&mut self, menu: usize) {
+        if self.combat.using != Some(Hand::MainHand)
+            || menu != 36 + usize::from(self.inv.selected)
+            || !self.main_hand_charged()
+        {
+            return;
+        }
+        let Some(own) = self.world.as_ref().map(|w| rid(w.entity_id)) else {
+            return;
+        };
+        self.send(
+            id::ACTOR_EVENT,
+            &bp::actor_event(own, bp::actor_event::FINISHED_CHARGING_ITEM, 0),
+        );
+        self.release_use();
     }
 
     /// A block update: the state of the block a pending off-hand use was on.
@@ -480,6 +684,11 @@ impl Session {
         self.send(id::MOB_EFFECT, &body);
     }
 
+    /// The `scale` attribute of an entity, 1 by default.
+    pub(super) fn scale_attribute(&self, java: i32) -> f32 {
+        self.combat.scaled.get(&java).copied().unwrap_or(1.0)
+    }
+
     /// The `scale` attribute of an entity: Bedrock's scale (players also get a box).
     pub(super) fn entity_scale(&mut self, java: i32, scale: f32) {
         let scale = scale.clamp(0.0625, 16.0);
@@ -501,7 +710,7 @@ impl Session {
                 .get(&java)
                 .is_some_and(|e| e.kind == Kind::Player)
         });
-        let mut m = bp::Metadata::default().float(meta::SCALE, scale);
+        let mut m = bp::Metadata::default().float(meta::SCALE, self.actor_scale(java));
         if player {
             m = m
                 .float(meta::WIDTH, 0.6 * scale)
@@ -519,7 +728,7 @@ impl Session {
         let Some(w) = &self.world else {
             return;
         };
-        let scale = self.combat.scaled.get(&w.java_id).copied().unwrap_or(1.0);
+        let scale = self.scale_attribute(w.java_id);
         let (width, height) = match w.me.pose {
             entity::POSE_SLEEPING | entity::POSE_DYING => (0.2, 0.2),
             entity::POSE_FALL_FLYING | entity::POSE_SWIMMING | entity::POSE_SPIN_ATTACK => {

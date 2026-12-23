@@ -568,8 +568,9 @@ impl EventKind for BlockDestroy {
     type Event<'a> = BlockDestroyEvent<'a>;
 }
 
-///  Since 1.7. An item is about to be composted by a hopper or a villager
-///  (`CompostEvent`); cancellable.
+///  Since 1.7. An item is about to be composted by a hopper, since 1.52 also by a
+///  villager or player (`CompostEvent`); cancellable:
+///  an entity keeps the item.
 #[derive(Debug)]
 pub enum CompostItem {}
 
@@ -863,7 +864,9 @@ impl EventKind for VillagerReplenishTrade {
 }
 
 ///  Since 1.5. A slot of a player's inventory changed
-///  (`SlotChangeEvent`).
+///  (`SlotChangeEvent`). A menu that opens reports
+///  every filled slot of the inventory it shows, with an empty old stack; one a
+///  plugin opened does with `broadcast_changes` or the player's next tick.
 #[derive(Debug)]
 pub enum InventorySlotChange {}
 
@@ -959,6 +962,29 @@ pub enum LecternPage {}
 impl EventKind for LecternPage {
     const KIND: u32 = abi::events::event::LECTERN_PAGE;
     type Event<'a> = LecternEvent<'a>;
+}
+
+///  Since 1.39. A merchant menu computed its result
+///  (`ResultPrepareEvent`, `menu_type`
+///  `minecraft:merchant`; the result is only to read).
+#[derive(Debug)]
+pub enum TradeResultUpdate {}
+
+impl EventKind for TradeResultUpdate {
+    const KIND: u32 = abi::events::event::TRADE_RESULT_UPDATE;
+    type Event<'a> = ResultPrepareEvent<'a>;
+}
+
+///  Since 1.43. A player is about to open the menu of a block that can be locked,
+///  or a plugin opens it for them
+///  (`MenuLockEvent`): once for each half of a
+///  chest, the second only when the first may open.
+#[derive(Debug)]
+pub enum MenuLock {}
+
+impl EventKind for MenuLock {
+    const KIND: u32 = abi::events::event::MENU_LOCK;
+    type Event<'a> = MenuLockEvent<'a>;
 }
 
 ///  A chunk was loaded (`ChunkEvent`).
@@ -1190,6 +1216,20 @@ pub enum StructuresLocate {}
 impl EventKind for StructuresLocate {
     const KIND: u32 = abi::events::event::STRUCTURES_LOCATE;
     type Event<'a> = StructuresLocateEvent<'a>;
+}
+
+///  Since 1.47. An extra world is built and has no chunk yet
+///  (`WorldLoadEvent`): before a new one's spawn is
+///  searched and the chunks of its saved tickets load. The handlers run with the
+///  world, for the settings that must hold from its first chunk on (spawn limits and
+///  flags, distances, border). A new world's spawn set here is replaced by the
+///  searched one. `WORLD_LOAD` follows once it is loaded.
+#[derive(Debug)]
+pub enum WorldInit {}
+
+impl EventKind for WorldInit {
+    const KIND: u32 = abi::events::event::WORLD_INIT;
+    type Event<'a> = WorldLoadEvent<'a>;
 }
 
 ///  Since 1.7. A raid is about to start (`RaidEvent`); cancellable.

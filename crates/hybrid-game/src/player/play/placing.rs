@@ -136,7 +136,7 @@ impl Digging {
             if let Some(level) = ctx.level.level_mut() {
                 level.update_neighbors_at(target, existing.block());
             }
-        } else if !ctx.level.set_block(target, state, update::ALL_IMMEDIATE) {
+        } else if !ctx.lend_level(|level| level.set_block(target, state, update::ALL_IMMEDIATE)) {
             return false;
         }
         // `placedState.is(block)`: the block components, `setPlacedBy` and `PLACED_BLOCK` only
@@ -149,7 +149,7 @@ impl Digging {
         let placed = ctx.level.block(target);
         set_placed_by(ctx, stack, target, state, placed);
         if placed.block() == state.block() {
-            ctx.level.placed_by(target, placed);
+            ctx.lend_level(|level| level.placed_by(target, placed));
         }
         if still_there {
             ctx.trigger_at(TriggerKind::PLACED_BLOCK, target, |state| {
@@ -175,12 +175,10 @@ impl Digging {
             (sound.volume + 1.0) / 2.0,
             sound.pitch * 0.8,
         );
-        ctx.level.game_event(
-            events_ids().block_place,
-            target,
-            ctx.actor.entity,
-            Some(placed),
-        );
+        let player = ctx.actor.entity;
+        ctx.lend_level(|level| {
+            level.game_event(events_ids().block_place, target, player, Some(placed));
+        });
         consume(ctx, hand, stack, solid_bucket);
         true
     }
@@ -483,9 +481,14 @@ fn set_placed_by(
     state: BlockState,
     placed: BlockState,
 ) {
-    if let Some(level) = ctx.level.level_mut()
-        && placed.block() == state.block()
-    {
+    if placed.block() != state.block() {
+        return;
+    }
+    let actor = ctx.actor;
+    ctx.lend_level(|level| {
+        let Some(level) = level.level_mut() else {
+            return;
+        };
         // `BlockItem.updateCustomBlockEntityTag`, `updateBlockEntityComponents` and
         // `Block.setPlacedBy`.
         crate::level::block_entity::apply_block_entity_data(
@@ -493,8 +496,8 @@ fn set_placed_by(
             target,
             stack,
             crate::block::technical::can_use_game_master_blocks(
-                ctx.actor.creative(),
-                ctx.actor.permission_level,
+                actor.creative(),
+                actor.permission_level,
             ),
         );
         crate::level::block_entity::apply_components(level, target, stack);
@@ -507,11 +510,7 @@ fn set_placed_by(
             stack.component(ids::BLOCK_ENTITY_DATA).is_some(),
         );
         if placed.block() == hybrid_data::block::ids::STRUCTURE_BLOCK {
-            crate::block::technical::structure_block::set_placed_by(
-                level,
-                target,
-                ctx.actor.entity,
-            );
+            crate::block::technical::structure_block::set_placed_by(level, target, actor.entity);
         }
         if placed.block() == hybrid_data::block::ids::TRIPWIRE_HOOK {
             crate::block::tripwire::hook_set_placed_by(level, target, placed);
@@ -536,15 +535,15 @@ fn set_placed_by(
         // `SignBlock.setPlacedBy`: the editor of the front opens unless the sign is waxed
         // or its front has text that is not plain.
         if crate::block::sign::is_sign(placed.block())
-            && let Some(player) = ctx.actor.entity
+            && let Some(player) = actor.entity
             && let Some(crate::level::BlockEntity::Sign(sign)) = level.block_entity(target)
             && !sign.waxed
             && sign.front.has_editable_text()
             && crate::block::sign::open_allowed(level, player, target, true, true)
             && let Some(crate::level::BlockEntity::Sign(sign)) = level.block_entity_mut(target)
         {
-            sign.editor = Some(ctx.actor.uuid);
+            sign.editor = Some(actor.uuid);
             level.request_sign_editor(player, target, true);
         }
-    }
+    });
 }

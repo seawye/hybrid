@@ -5,7 +5,6 @@
 use hybrid_base::BlockPos;
 use hybrid_data::block::property::{BITES, LIT};
 use hybrid_data::block::{BlockId, BlockKind, BlockState, ids};
-use hybrid_data::names;
 use hybrid_world::entity::EntityId;
 
 use super::{BlockBehaviour, Interaction, ItemInteraction, PlayerEffect, UseContext, sound_id};
@@ -60,6 +59,9 @@ fn cake_use_item_on(
         .and_then(candle_cake_of);
     match cake {
         Some(cake) if is_candle && state.get(BITES) == Some(0) => {
+            if !may_change(level, pos, cake.default_state(), ctx) {
+                return ItemInteraction::TryWithEmptyHand;
+            }
             stack.shrink(1);
             level.play_block_sound(
                 None,
@@ -78,6 +80,16 @@ fn cake_use_item_on(
     }
 }
 
+/// Bukkit's `EntityChangeBlockEvent` of the player: whether plugins let it turn the cake into
+/// `state`.
+fn may_change(level: &mut Level, pos: BlockPos, state: BlockState, ctx: &UseContext) -> bool {
+    let allowed = crate::hook_events::change_block_in(level, ctx.player, pos, state);
+    if !allowed {
+        level.player_effect(ctx.player, PlayerEffect::Denied);
+    }
+    allowed
+}
+
 /// `CakeBlock.useWithoutItem`.
 fn cake_use_without_item(
     level: &mut Level,
@@ -93,17 +105,21 @@ fn eat(level: &mut Level, pos: BlockPos, state: BlockState, ctx: &UseContext) ->
     if !ctx.can_eat {
         return Interaction::Pass;
     }
-    level.award_stat(
-        ctx.player,
-        Stat::custom_named(names::custom_stat::EAT_CAKE_SLICE),
-        1,
-    );
+    let bites = state.get(BITES).unwrap_or(0);
+    let bitten = if bites < 6 {
+        state.set(BITES, bites + 1)
+    } else {
+        level.block(pos).fluid_state().block_state()
+    };
+    if !may_change(level, pos, bitten, ctx) {
+        return Interaction::Pass;
+    }
+    level.award_stat(ctx.player, crate::stats::custom::EAT_CAKE_SLICE, 1);
     // `FoodData.eat(2, 0.1F)`: saturation `nutrition * modifier * 2`.
     level.player_effect(ctx.player, PlayerEffect::Eat(2, 2.0 * 0.1 * 2.0));
-    let bites = state.get(BITES).unwrap_or(0);
     level.game_event_at(Some(ctx.player), events().eat, pos);
     if bites < 6 {
-        level.set_block_and_update(pos, state.set(BITES, bites + 1));
+        level.set_block_and_update(pos, bitten);
     } else {
         level.remove_block(pos, false);
         level.game_event_at(Some(ctx.player), events().block_destroy, pos);

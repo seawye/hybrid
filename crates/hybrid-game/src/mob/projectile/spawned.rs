@@ -46,29 +46,13 @@ pub fn run_projectile_spawned(
     }
     let combat = crate::mob::attack::combat_data(env.data);
     for (projectile, stack) in std::mem::take(&mut ents.projectile_spawned) {
-        let Some(pos) = ents.store.get(projectile).map(|e| e.pos()) else {
+        if !ents.store.contains(projectile) {
             continue;
-        };
-        let block = hybrid_base::BlockPos::containing(pos.x, pos.y, pos.z);
-        let mut this = crate::mob::attack::facts(env.data, ents, projectile);
-        if let Some(f) = this.as_mut() {
-            f.can_see_sky = crate::mob::can_see_sky(level, block);
         }
         let effects = {
-            let ecx = hybrid_gamedata::enchant::EnchantContext {
-                types: env.types,
-                tags: combat,
-                this,
-                attacker: None,
-                direct_attacker: None,
-                attacking_player: None,
-                source: None,
-                raining: level.is_raining(),
-                thundering: level.is_thundering(),
-                location: Some((level.block(block), crate::mob::can_see_sky(level, block))),
-                enchantment_active: None,
-                block_state: None,
-            };
+            let world = crate::loot::EnchantWorld::new(Some(level), ents);
+            let ecx =
+                crate::mob::attack::entity_context(&world, env.data, env.types, combat, projectile);
             combat
                 .enchants
                 .projectile_spawned_effects(env.data, &stack, &ecx, env.random)

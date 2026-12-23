@@ -603,6 +603,7 @@ fn sonic_boom_tick(t: &mut Tick<'_, '_>) {
         own_blocked_by_item: false,
         remote: None,
         cause_creative_player: false,
+        event_damager: None,
     };
     let hurt = combat::hurt(t.level, t.ents, t.env, t.cx, target, damage, 10.0);
     if hurt {

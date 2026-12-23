@@ -120,6 +120,80 @@ fn dropper_keeps_what_the_handler_left() {
     assert_eq!((count(&level, HOPPER), count(&level, BELOW)), (0, 0));
 }
 
+/// A plugin that puts `.0` in place of the moved item.
+struct Replace(ItemStack);
+
+impl GameHooks for Replace {
+    fn wants(&self, kind: EventKind) -> bool {
+        kind == EventKind::InventoryMoveItem
+    }
+
+    fn event_level(&self, _: &mut LentLevel<'_>, event: &mut Event) {
+        event.item_out = Some(crate::hooks::item_snbt(&self.0));
+    }
+}
+
+/// A changed item goes into the target; a hopper gives one item for it, also when it pulls, and
+/// a dropper keeps its own.
+#[test]
+fn a_changed_item_arrives_in_place_of_the_moved_one() {
+    let stacks = |level: &Level, pos| -> Vec<ItemStack> {
+        let items = crate::block::container::items(level, pos).expect("container");
+        items.iter().filter(|s| !s.is_empty()).cloned().collect()
+    };
+    let stone = |n| ItemStack::new(items::STONE.0, n);
+    let logs = |n| ItemStack::new(items::OAK_LOG.0, n);
+
+    let mut level = hopper_over_chest(5, |_| {});
+    level.set_hooks(Arc::new(Replace(logs(2))));
+    tick(&mut level);
+    assert_eq!(stacks(&level, HOPPER), [stone(4)]);
+    assert_eq!(stacks(&level, BELOW), [logs(2)]);
+
+    let mut level = flat_level();
+    place(&mut level, ABOVE, ids::CHEST);
+    place(&mut level, HOPPER, ids::HOPPER);
+    put(&mut level, ABOVE, 0, 3);
+    level.set_hooks(Arc::new(Replace(logs(2))));
+    tick(&mut level);
+    assert_eq!(stacks(&level, ABOVE), [stone(2)]);
+    assert_eq!(stacks(&level, HOPPER), [logs(2)]);
+
+    let mut level = flat_level();
+    place(&mut level, BELOW, ids::CHEST);
+    let facing_down = ids::DROPPER.default_state().with(FACING, Direction::Down);
+    level.set_block(HOPPER, facing_down.expect("state"), update::ALL);
+    put(&mut level, HOPPER, 0, 5);
+    level.set_hooks(Arc::new(Replace(logs(2))));
+    assert!(crate::block::dispenser::dispense_from(&mut level, HOPPER));
+    assert_eq!(stacks(&level, HOPPER), [stone(5)]);
+    assert_eq!(stacks(&level, BELOW), [logs(2)]);
+}
+
+/// More of the same item than fits: what is left stays in the hopper, and nothing is made or
+/// lost when nothing fits.
+#[test]
+fn a_changed_stack_that_does_not_fit_stays() {
+    for (free, hopper, chest) in [(2, 7, 27 * 64), (0, 5, 27 * 64)] {
+        let mut level = hopper_over_chest(5, |_| {});
+        for slot in 0..27 {
+            put(
+                &mut level,
+                BELOW,
+                slot,
+                if slot == 0 { 64 - free } else { 64 },
+            );
+        }
+        // A plugin that adds four items to the one moved.
+        level.set_hooks(Arc::new(Replace(ItemStack::new(items::STONE.0, 5))));
+        tick(&mut level);
+        assert_eq!(
+            (count(&level, HOPPER), count(&level, BELOW)),
+            (hopper, chest)
+        );
+    }
+}
+
 #[test]
 fn partial_pickup_by_hoppers_syncs_the_remainder_even_in_vanilla() {
     use crate::block::container::ContainerRef;
@@ -195,4 +269,35 @@ fn partial_pickup_by_hoppers_syncs_the_remainder_even_in_vanilla() {
         assert_eq!(into.get(&level, 0), logs(64));
         assert!(level.entities.item(drop).is_none());
     }
+}
+
+/// A full chest stays full after lowering its stack limit, even with an existing larger stack.
+#[test]
+fn hopper_respects_lowered_limit() {
+    let mut level = hopper_over_chest(5, |_| {});
+    let chest = super::ContainerRef::Block(BELOW);
+    for slot in 0..chest.size(&level) {
+        put(&mut level, BELOW, slot, if slot == 0 { 7 } else { 2 });
+    }
+    assert!(chest.set_plugin_max_stack(&mut level, 2));
+    tick(&mut level);
+    assert_eq!((count(&level, HOPPER), count(&level, BELOW)), (5, 59));
+}
+
+/// The same insertion path also accepts batches from crafters. Return anything that did not fit.
+#[test]
+fn batch_insertion_respects_lowered_limit() {
+    let mut level = hopper_over_chest(5, |_| {});
+    let chest = super::ContainerRef::Block(BELOW);
+    assert!(chest.set_plugin_max_stack(&mut level, 2));
+    put(&mut level, BELOW, 0, 1);
+    let rest = super::add_item(
+        &mut level,
+        None,
+        chest,
+        ItemStack::new(items::STONE.0, 60),
+        Some(Direction::Up),
+    );
+    assert_eq!(rest, ItemStack::new(items::STONE.0, 7));
+    assert!((0..chest.size(&level)).all(|i| chest.get(&level, i).count == 2));
 }

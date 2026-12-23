@@ -232,45 +232,55 @@ impl BiomeSource {
         self.create_resolver(program, sampler, SamplerContext::new(true))
     }
 
-    /// The noise biomes of the `side` × `side` quarts from `(min_quart_x, quart_y, min_quart_z)`,
-    /// row by row (z outer, x inner), as one `createCachingResolver` answers them in that order
-    /// (`findBiomeHorizontal`'s scan of a whole square). The multi-noise source samples the six
-    /// climate functions over the square at once (the values of `sampleValue` at each quart),
-    /// then searches each quart's target in that order with one search cache.
-    pub fn noise_biomes_square(
+    /// The noise biomes of the `size` (x, z) quarts from `min_quart`, row by row (z outer, x
+    /// inner), as one `createCachingResolver` answers them in that order (`findBiomeHorizontal`'s
+    /// scan of a whole square; a scan in several calls passes the same `cache`). The multi-noise
+    /// source samples the six climate functions over the rows at once (the values of
+    /// `sampleValue` at each quart), then searches each quart's target in that order.
+    pub fn noise_biomes_rows(
         &self,
         program: &Program,
         sampler: &ClimateSampler,
         min_quart: (i32, i32, i32),
-        side: i32,
+        size: (i32, i32),
+        cache: &mut SearchCache,
     ) -> Vec<BiomeId> {
         let (min_x, quart_y, min_z) = min_quart;
-        let mut out = Vec::with_capacity((side.max(0) * side.max(0)) as usize);
+        let (columns, rows) = size;
+        let mut out = Vec::with_capacity((columns.max(0) * rows.max(0)) as usize);
         let Self::MultiNoise(list) = self else {
             let mut resolver = self.create_caching_resolver(program, sampler);
-            for quart_z in min_z..min_z + side {
-                for quart_x in min_x..min_x + side {
+            for quart_z in min_z..min_z + rows {
+                for quart_x in min_x..min_x + columns {
                     out.push(resolver.noise_biome(quart_x, quart_y, quart_z));
                 }
             }
             return out;
         };
-        let volume =
-            DensityVolume::with_step(side, 1, side, min_x << 2, quart_y << 2, min_z << 2, 4, 4, 4);
+        let volume = DensityVolume::with_step(
+            columns,
+            1,
+            rows,
+            min_x << 2,
+            quart_y << 2,
+            min_z << 2,
+            4,
+            4,
+            4,
+        );
         let mut ctx = SamplerContext::new(true);
         let buffers = sampler.functions().map(|f| {
             let mut buffer = vec![0.0f32; volume.len()];
             program.sample_volume(&mut ctx, f, &mut buffer, &volume);
             buffer
         });
-        let mut cache = SearchCache::default();
-        for row in 0..side {
-            for column in 0..side {
+        for row in 0..rows {
+            for column in 0..columns {
                 let index = volume.index(column, 0, row);
                 let [temperature, humidity, continents, erosion, depth, ridges] =
                     buffers.each_ref().map(|buffer| buffer[index]);
                 let point = target(temperature, humidity, continents, erosion, depth, ridges);
-                out.push(*list.find_value(&point, &mut cache));
+                out.push(*list.find_value(&point, cache));
             }
         }
         out

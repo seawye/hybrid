@@ -833,7 +833,7 @@ fn tear_down(level: &mut Level, id: EntityId) {
     {
         creaking_sound(level, id, sound);
     }
-    level.entities.despawn(id);
+    level.despawn(id);
 }
 
 /// `Mob.makeSound(sound)` of a creaking from the level: the mob's voice pitch.

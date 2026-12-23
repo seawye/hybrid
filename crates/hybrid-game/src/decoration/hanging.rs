@@ -824,6 +824,7 @@ fn frame_change_event(
         entities: Some(ents),
         player: None,
         attributes: None,
+        held: None,
     };
     hooks.event(world, &mut ev);
     if ev.cancelled {
@@ -1022,7 +1023,8 @@ pub fn load_frame(tag: &Compound, pos: Vec3) -> (Frame, bool) {
         }
         _ => ItemStack::EMPTY,
     };
-    f.rotation = super::int(tag, "ItemRotation").unwrap_or(0).rem_euclid(8);
+    // `setRotation` keeps the sign.
+    f.rotation = super::int(tag, "ItemRotation").unwrap_or(0) % 8;
     f.drop_chance = super::float(tag, "ItemDropChance").unwrap_or(1.0);
     f.fixed = tag.get_bool_or("Fixed", false);
     (f, tag.get_bool_or("Invisible", false))

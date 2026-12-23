@@ -10,7 +10,7 @@ use hybrid_data::names;
 use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
-use hybrid_base::random::{LegacyRandom, RandomSource};
+use hybrid_base::random::RandomSource;
 use hybrid_data::registry::{HolderSetRef, qualify};
 use serde_json::Value;
 
@@ -191,7 +191,7 @@ impl Variants {
         &self,
         v: Variant,
         holds: impl Fn(&Condition) -> bool,
-        random: &mut LegacyRandom,
+        random: &mut impl RandomSource,
     ) -> Option<i32> {
         let selectors = &self.selectors[v as usize];
         let mut best = i32::MIN;
@@ -222,7 +222,7 @@ impl Variants {
 
     /// `*SoundVariants.pickRandomSoundVariant` (`Registry.getRandom`): any entry.
     #[inline]
-    pub fn random_sound(&self, v: SoundVariant, random: &mut LegacyRandom) -> Option<u8> {
+    pub fn random_sound(&self, v: SoundVariant, random: &mut impl RandomSource) -> Option<u8> {
         let n = i32::try_from(self.sound_count(v)?).ok()?;
         u8::try_from(random.next_int_bounded(n)).ok()
     }
@@ -367,7 +367,7 @@ pub fn entry_id(
 pub fn random_sound(
     data: Option<&crate::GameData>,
     v: SoundVariant,
-    random: &mut LegacyRandom,
+    random: &mut impl RandomSource,
     built_in: usize,
 ) -> u8 {
     let n = data

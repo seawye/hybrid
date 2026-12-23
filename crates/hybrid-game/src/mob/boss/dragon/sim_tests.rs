@@ -37,7 +37,10 @@ fn types() -> DamageTypes {
     };
     DamageTypes::new(vec![
         t("minecraft:generic", tag::BYPASSES_ARMOR),
-        t("minecraft:explosion", tag::IS_EXPLOSION),
+        t(
+            "minecraft:explosion",
+            tag::IS_EXPLOSION | tag::ALWAYS_HURTS_ENDER_DRAGONS,
+        ),
         t("minecraft:mob_attack", 0),
         t("minecraft:fall", tag::IS_FALL),
     ])
@@ -76,6 +79,7 @@ impl World {
         let names = |name: &str, _| hybrid_protocol::text::Component::text(name);
         let mut env = Env {
             hooks: &crate::hooks::NoHooks,
+            level: None,
             hook_world: crate::hooks::HookWorld::NONE,
             types: &self.types,
             data: None,
@@ -280,6 +284,7 @@ fn respawn_stages_take_604_ticks() {
         let names = |name: &str, _| hybrid_protocol::text::Component::text(name);
         let mut env = Env {
             hooks: &crate::hooks::NoHooks,
+            level: None,
             hook_world: crate::hooks::HookWorld::NONE,
             types,
             data: None,
@@ -344,6 +349,7 @@ impl World {
         let names = |name: &str, _| hybrid_protocol::text::Component::text(name);
         let mut env = Env {
             hooks: &crate::hooks::NoHooks,
+            level: None,
             hook_world: crate::hooks::HookWorld::NONE,
             types,
             data: None,
@@ -449,7 +455,7 @@ fn kill_removes_the_fight_dragon_at_once_and_ends_the_fight() {
         .unwrap()
         .in_fight = true;
     w.cx.dragon_events.clear();
-    assert!(w.with(|_, ents, _, cx| kill(ents, cx, id)));
+    assert!(w.with(|level, ents, env, cx| kill(level, ents, env, cx, id)));
     // `remove(KILLED)`: gone at once, without the dying phase.
     for d in std::mem::take(&mut w.cx.discarded) {
         w.level.entities.despawn(d);
@@ -474,6 +480,7 @@ fn kill_removes_the_fight_dragon_at_once_and_ends_the_fight() {
     let names = |name: &str, _| hybrid_protocol::text::Component::text(name);
     let mut env = Env {
         hooks: &crate::hooks::NoHooks,
+        level: None,
         hook_world: crate::hooks::HookWorld::NONE,
         types,
         data: None,

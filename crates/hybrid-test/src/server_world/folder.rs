@@ -7,12 +7,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use super::VIEW_DISTANCE;
 use crate::scenario::WorldSpec;
 
-/// Copies the scenario data pack `name` into the world's `datapacks/` folder; returns the flat
-/// layers of its dimensions.
-pub(super) fn install_datapack(
-    world_dir: &Path,
-    name: &str,
-) -> Result<super::PackDimensions, String> {
+/// Copies the scenario data pack `name` into the world's `datapacks/` folder; returns the
+/// keys of its dimensions.
+pub(super) fn install_datapack(world_dir: &Path, name: &str) -> Result<Vec<String>, String> {
     fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
         std::fs::create_dir_all(to)?;
         for entry in std::fs::read_dir(from)? {
@@ -38,29 +35,13 @@ pub(super) fn install_datapack(
         };
         for file in files {
             let path = file.map_err(|e| e.to_string())?.path();
-            let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-            let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-            let layers = json
-                .pointer("/generator/settings/layers")
-                .and_then(serde_json::Value::as_array)
-                .ok_or_else(|| format!("{}: only flat dimensions are supported", path.display()))?
-                .iter()
-                .map(|l| {
-                    let block = l.get("block").and_then(serde_json::Value::as_str);
-                    let height = l.get("height").and_then(serde_json::Value::as_u64);
-                    match (block, height.and_then(|h| u32::try_from(h).ok())) {
-                        (Some(b), Some(h)) => Ok((b.to_owned(), h)),
-                        _ => Err(format!("{}: invalid layer {l}", path.display())),
-                    }
-                })
-                .collect::<Result<Vec<_>, String>>()?;
             let stem = path
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .ok_or("invalid dimension file name")?;
-            dimensions.push((
-                format!("{}:{stem}", namespace.file_name().to_string_lossy()),
-                layers,
+            dimensions.push(format!(
+                "{}:{stem}",
+                namespace.file_name().to_string_lossy()
             ));
         }
     }
@@ -225,7 +206,8 @@ pub(super) fn server_dir(spec: &WorldSpec) -> Result<PathBuf, String> {
             spec.seed,
             spec.view_distance,
             spec.server.spawn_protection,
-            spec.snapshot.is_none(),
+            // The recorder's worlds have none; `/place` puts a data pack's into the world.
+            spec.snapshot.is_none() && spec.datapack.is_none(),
             spec.hardcore,
             // The recorder's server allows flight unless the scenario says otherwise
             // (`MinecraftServer.allowFlight`, not the dedicated server's property).

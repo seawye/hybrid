@@ -11,6 +11,7 @@ use hybrid_base::ChunkPos;
 use hybrid_chunk::slots::{
     FeatureSteps, StructureDecision, StructureHook, StructurePart, StructureTransform,
 };
+use hybrid_worldgen::generator::regions::Surroundings;
 use hybrid_worldgen::{
     DimensionSpec, NeighbourBiomes, NeighbourStarts, ProtoChunk, ReferencedStarts,
     TerrainGenerator, TerrainJob,
@@ -145,7 +146,10 @@ impl<'g> World<'g> {
             region,
             &structures,
             FeatureSteps::ALL,
-            (None, hook, [false; 9]),
+            Surroundings {
+                hook,
+                ..Surroundings::default()
+            },
         );
         area
     }

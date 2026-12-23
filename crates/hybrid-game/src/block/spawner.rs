@@ -253,6 +253,25 @@ pub fn create_mob(level: &mut Level, data: &SpawnData, pos: Vec3) -> Option<(Mob
     Some((loaded.data, loaded.pos))
 }
 
+/// The entities of the type within `spawn_range` around the spawner.
+fn nearby(level: &Level, type_id: EntityTypeId, pos: BlockPos, spawn_range: i32) -> i32 {
+    let range = f64::from(spawn_range);
+    let area = Aabb::new(
+        f64::from(pos.x) - range,
+        f64::from(pos.y) - range,
+        f64::from(pos.z) - range,
+        f64::from(pos.x + 1) + range,
+        f64::from(pos.y + 1) + range,
+        f64::from(pos.z + 1) + range,
+    );
+    let mut nearby = 0;
+    let store = &level.entities.store;
+    store.for_each_in(&area, false, |id| {
+        nearby += i32::from(store.get(id).is_some_and(|e| e.kind() == type_id));
+    });
+    nearby
+}
+
 /// `BaseSpawner.serverTick` for an entity that is not a mob (primed TNT, items, minecarts, …):
 /// created from the spawn data at `at` (its constructor takes the next entity seed and a
 /// UUID), refused when `max_nearby` entities of its type are around the spawner, turned to a
@@ -268,27 +287,9 @@ fn spawn_other(
 ) -> Option<EntityId> {
     let mut tag = data.entity()?.clone();
     let (uuid, seed) = level.new_uuid_and_seed();
-    let range = f64::from(spawn_range);
-    let area = Aabb::new(
-        f64::from(pos.x) - range,
-        f64::from(pos.y) - range,
-        f64::from(pos.z) - range,
-        f64::from(pos.x + 1) + range,
-        f64::from(pos.y + 1) + range,
-        f64::from(pos.z + 1) + range,
-    );
-    let mut nearby = 0;
-    level.entities.store.for_each_in(&area, false, |id| {
-        if level
-            .entities
-            .store
-            .get(id)
-            .is_some_and(|e| e.kind() == type_id)
-        {
-            nearby += 1;
-        }
-    });
-    if nearby >= max_nearby {
+    if nearby(level, type_id, pos, spawn_range) >= max_nearby {
+        // The rejected entity was created all the same: its entity id is taken.
+        let _ = level.network_ids().next();
         return None;
     }
     let y_rot = level.random().next_float() * 360.0;
@@ -621,32 +622,15 @@ fn server_tick(level: &mut Level, holder: Holder, pos: BlockPos) {
             delay(level, holder);
             return;
         };
-        // Entities of the same type around the spawner.
-        let range = f64::from(spawn_range);
-        let area = Aabb::new(
-            f64::from(pos.x) - range,
-            f64::from(pos.y) - range,
-            f64::from(pos.z) - range,
-            f64::from(pos.x + 1) + range,
-            f64::from(pos.y + 1) + range,
-            f64::from(pos.z + 1) + range,
-        );
-        let mut nearby = 0;
-        level.entities.store.for_each_in(&area, false, |id| {
-            if level
-                .entities
-                .mob(id)
-                .is_some_and(|m| m.kind.type_id() == type_id)
-            {
-                nearby += 1;
-            }
-        });
-        if nearby >= max_nearby {
+        if nearby(level, type_id, pos, spawn_range) >= max_nearby {
+            // The rejected mob was created all the same: its entity id is taken.
+            let _ = level.network_ids().next();
             delay(level, holder);
             return;
         }
         let y_rot = level.random().next_float() * 360.0;
         if !mob_spawn_checks(level, &mob, at, custom.is_none()) {
+            let _ = level.network_ids().next();
             continue;
         }
         let mut mob = mob;

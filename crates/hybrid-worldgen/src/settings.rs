@@ -203,14 +203,17 @@ impl NoiseGeneratorSettings {
     }
 
     /// Makes the generator sample a plugin's `densities` instead of the named functions they
-    /// replace: a field of the noise router here, a `worldgen/density_function` entry of
-    /// `packs` wherever a function the generator compiles references it. An error for an
-    /// unknown router field or entry, a target given twice or invalid bounds.
+    /// replace: a field of the noise router or of the aquifers here, a
+    /// `worldgen/density_function` entry of `packs` wherever a function the generator compiles
+    /// references it (the ore veins' too). A density that wraps ([`PluginDensity::wraps`]) gets
+    /// the replaced function's values. An error for an unknown router field or entry, an
+    /// aquifer field of settings without aquifers, a target given twice or invalid bounds.
     pub fn replace_densities(
         &mut self,
         packs: &LoadedPacks,
         densities: &[PluginDensity],
     ) -> Result<(), Error> {
+        let mut parser = DensityParser::new(packs);
         for (i, density) in densities.iter().enumerate() {
             let err = |what: &str| {
                 Error::new(format!(
@@ -229,7 +232,13 @@ impl NoiseGeneratorSettings {
                 density.axes,
             )
             .ok_or_else(|| err("invalid bounds"))?;
-            let function = DensityFunction::external(external);
+            let replace = |replaced: &DensityFunction| {
+                if density.wraps {
+                    DensityFunction::wrapping(external.clone(), replaced.clone())
+                } else {
+                    DensityFunction::external(external.clone())
+                }
+            };
             let router = &mut self.router;
             let field = match density.target.as_str() {
                 "temperature" => &mut router.temperature,
@@ -240,17 +249,37 @@ impl NoiseGeneratorSettings {
                 "ridges" => &mut router.ridges,
                 "chunk_surface_level" => &mut router.chunk_surface_level,
                 "final_density" => &mut router.final_density,
+                "barrier"
+                | "fluid_level_floodedness"
+                | "fluid_level_spread"
+                | "lava"
+                | "exclusion"
+                | "surface_level" => {
+                    let aquifers = self
+                        .aquifers
+                        .as_mut()
+                        .ok_or_else(|| err("the noise settings have no aquifers"))?;
+                    match density.target.as_str() {
+                        "barrier" => &mut aquifers.barrier,
+                        "fluid_level_floodedness" => &mut aquifers.fluid_level_floodedness,
+                        "fluid_level_spread" => &mut aquifers.fluid_level_spread,
+                        "lava" => &mut aquifers.lava,
+                        "exclusion" => &mut aquifers.exclusion,
+                        _ => &mut aquifers.surface_level,
+                    }
+                }
                 id if id.contains(':') => {
                     packs
                         .registry(names::registry::WORLDGEN_DENSITY_FUNCTION)
                         .and_then(|r| r.get(id))
                         .ok_or_else(|| err("no such density function"))?;
-                    self.replaced.push((id.to_owned(), function));
+                    let entry = parser.entry(id)?;
+                    self.replaced.push((id.to_owned(), replace(&entry)));
                     continue;
                 }
                 _ => return Err(err("no such noise router field")),
             };
-            *field = function;
+            *field = replace(field);
         }
         Ok(())
     }
@@ -268,5 +297,9 @@ impl ExternalDensity for PluginSampler {
             [v.size_x, v.size_y, v.size_z],
             out,
         );
+    }
+
+    fn failed(&self) -> bool {
+        self.0.failed()
     }
 }

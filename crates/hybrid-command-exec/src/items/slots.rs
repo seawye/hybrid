@@ -37,6 +37,8 @@ pub enum EntitySlot {
     /// A slot of a mob's inventory (`getSlot(300 + i)` of villagers, wandering traders and
     /// pillagers).
     MobInventory(usize),
+    /// A slot of a mount's chest (`getSlot(500 + i)` of donkeys, mules and llamas).
+    MountChest(usize),
 }
 
 /// The slot `index` of an entity, if it has it.
@@ -54,6 +56,11 @@ pub fn entity_slot(entities: &Entities, id: EntityId, index: i32) -> Option<Enti
             && hybrid_game::mob::inventory(m).is_some_and(|inv| i < inv.len())
         {
             return Some(EntitySlot::MobInventory(i));
+        }
+        if let Some(i) = index.checked_sub(500).and_then(|i| usize::try_from(i).ok())
+            && hybrid_game::menu::mount_chest(m, i).is_some()
+        {
+            return Some(EntitySlot::MountChest(i));
         }
         // `LivingEntity.getEquipmentSlot(slot)`.
         return Some(EntitySlot::Equipment(match index {
@@ -106,6 +113,9 @@ pub fn slot_get(entities: &Entities, id: EntityId, slot: EntitySlot) -> ItemStac
         EntitySlot::MobInventory(i) => entities
             .mob(id)
             .and_then(|m| hybrid_game::mob::inventory(m)?.get(i)),
+        EntitySlot::MountChest(i) => entities
+            .mob(id)
+            .and_then(|m| hybrid_game::menu::mount_chest(m, i)),
     };
     stack.cloned().unwrap_or_default()
 }
@@ -210,6 +220,17 @@ pub fn slot_write(
                 }),
         );
     }
+    if let EntitySlot::MountChest(i) = slot {
+        return written(
+            entities
+                .mob_mut(id)
+                .and_then(|m| hybrid_game::menu::mount_chest_mut(m, i))
+                .is_some_and(|s| {
+                    *s = stack;
+                    true
+                }),
+        );
+    }
     if let EntitySlot::Equipment(e) = slot {
         // `createEquipmentSlotAccess`: below the head only items the mob would equip in that
         // slot (`getEquipmentSlotForItem`: the item's slot, if the mob can use it).
@@ -244,7 +265,14 @@ fn written(ok: bool) -> Option<MobEquipped> {
 
 /// The stack in a slot of a player's inventory ([`player_slot`]).
 pub fn player_slot_get(inventory: &PlayerInventory, slot: EntitySlot) -> ItemStack {
-    let stack = match slot {
+    player_slot_ref(inventory, slot)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// The stack of [`player_slot_get`] without copying it; `None` for a slot players lack.
+pub fn player_slot_ref(inventory: &PlayerInventory, slot: EntitySlot) -> Option<&ItemStack> {
+    match slot {
         EntitySlot::Inventory(i) => Some(inventory.get(i)),
         EntitySlot::EnderChest(i) => inventory.ender_chest.get(i),
         EntitySlot::Cursor => Some(inventory.carried()),
@@ -252,9 +280,9 @@ pub fn player_slot_get(inventory: &PlayerInventory, slot: EntitySlot) -> ItemSta
         EntitySlot::ItemEntity
         | EntitySlot::Equipment(_)
         | EntitySlot::Frame
-        | EntitySlot::MobInventory(_) => None,
-    };
-    stack.cloned().unwrap_or_default()
+        | EntitySlot::MobInventory(_)
+        | EntitySlot::MountChest(_) => None,
+    }
 }
 
 /// `SlotAccess.set` of a player's inventory slot; `armour_only`: armour slots below the head
@@ -284,7 +312,8 @@ pub fn player_slot_set(
         EntitySlot::ItemEntity
         | EntitySlot::Equipment(_)
         | EntitySlot::Frame
-        | EntitySlot::MobInventory(_) => None,
+        | EntitySlot::MobInventory(_)
+        | EntitySlot::MountChest(_) => None,
     };
     target.is_some_and(|t| {
         *t = stack;

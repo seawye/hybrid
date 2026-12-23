@@ -8,6 +8,7 @@ use hybrid_base::{BlockPos, ChunkPos};
 use hybrid_data::block::BlockState;
 use hybrid_nbt::Tag;
 use hybrid_worldgen::feature::WorldGenRegion;
+use hybrid_worldgen::feature::region::NewEntity;
 use hybrid_worldgen::generator::TerrainGenerator;
 use hybrid_worldgen::proto::ProtoChunk;
 
@@ -22,6 +23,7 @@ pub struct PlaceArea {
     /// Which chunks are live in the level.
     live: Vec<bool>,
     writes: Vec<(BlockPos, BlockState, i32)>,
+    entities: Vec<NewEntity>,
 }
 
 impl PlaceArea {
@@ -75,6 +77,7 @@ impl PlaceArea {
             chunks,
             live,
             writes: Vec::new(),
+            entities: Vec::new(),
         }
     }
 
@@ -88,6 +91,7 @@ impl PlaceArea {
         region.record_writes();
         let result = f(&mut region);
         self.writes.extend(region.take_writes());
+        self.entities.extend(region.take_entities());
         result
     }
 
@@ -105,6 +109,7 @@ impl PlaceArea {
         region.record_writes();
         let result = f(&mut region);
         self.writes.extend(region.take_writes());
+        self.entities.extend(region.take_entities());
         result
     }
 
@@ -131,15 +136,15 @@ impl PlaceArea {
                     level.load_block_entity_nbt(pos, nbt);
                 }
             }
-            for entity in chunk.entities() {
-                level.load_new_entity(entity.clone(), crate::hooks::codes::spawn_reason::STRUCTURE);
-            }
             for tick in chunk.block_ticks().ticks() {
                 level.schedule_block_tick(tick.pos, tick.kind, 0);
             }
             for tick in chunk.fluid_ticks().ticks() {
                 level.schedule_fluid_tick(tick.pos, tick.kind, 0);
             }
+        }
+        for entity in self.entities {
+            level.place_entity(entity.nbt, entity.finalize);
         }
         any
     }

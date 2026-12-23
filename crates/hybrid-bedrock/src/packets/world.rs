@@ -179,7 +179,7 @@ pub fn set_actor_data(runtime_id: u64, metadata: &Metadata) -> Vec<u8> {
     let mut out = Vec::new();
     io::write_varu64(&mut out, runtime_id);
     metadata.write(&mut out);
-    out.extend_from_slice(&[0, 0]); // no entity properties
+    metadata.write_properties(&mut out);
     io::write_varu64(&mut out, 0);
     out
 }

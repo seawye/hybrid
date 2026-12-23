@@ -15,6 +15,7 @@ pub(crate) fn structure_searches(
         trade_maps_find_discovered: s.trade_maps_find_discovered,
         loot_maps_find_discovered: s.loot_maps_find_discovered.map(|find| find),
         dolphin_treasure: s.dolphin_treasure,
+        in_background: s.in_background,
     }
 }
 
@@ -81,6 +82,31 @@ impl super::Server {
             net.updates = Some(crate::updates::Updates::new(self.global.host.clone()));
             net.apply_updates(&self.config);
         }
+    }
+
+    /// Reads `multiversion-blocks.toml` and `multiversion-resource-packs.toml` again
+    /// (`/hybrid reload config`), if the network runs; the warnings about their entries.
+    pub(crate) fn reload_multiversion(&self) -> Vec<String> {
+        let Some(net) = &self.net else {
+            return Vec::new();
+        };
+        let mut warnings = crate::net::load_stand_ins(&self.dir, &net.stand_ins);
+        warnings.extend(crate::admin::load_resource_packs(
+            &self.dir,
+            &self.config.properties,
+            &net.resource_packs,
+        ));
+        warnings
+    }
+
+    /// The server owner's stand-in blocks for older clients, while the network runs.
+    pub(crate) fn stand_ins(&self) -> Option<&hybrid_multiversion::StandIns> {
+        Some(&self.net.as_ref()?.stand_ins)
+    }
+
+    /// The update check, in the server binary (see [`Self::check_updates`]).
+    pub(crate) fn updates(&self) -> Option<&crate::updates::Updates> {
+        self.net.as_ref()?.updates.as_ref()
     }
 
     /// The tunnel, while it is on.

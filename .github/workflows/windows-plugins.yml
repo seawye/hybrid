@@ -7,8 +7,9 @@ name: Windows plugins
 # and WorldInitEvent inside a synchronized method) created from the console. A JVM call on a Windows thread that ends the
 # process (a stack the JVM cannot grow, a fault in its handler) fails the run, which keeps the
 # console, the logs and the analysed crash dump; a hang keeps the native stacks of all threads. Runs when a push to dev changes the JVM's
-# host, the server's threads or the pinned Open Bukkit Layer, every night and on demand (also
-# against a published release).
+# host, the server's threads or the pinned Open Bukkit Layer, every night on dev (started by
+# night.yml, so the run is listed under dev, not main) and on demand (also against a published
+# release).
 on:
   push:
     branches: [dev]
@@ -19,8 +20,6 @@ on:
       - crates/hybrid-plugin-bridge/openbukkit.txt
       - scripts/windows-plugins/**
       - .github/workflows/windows-plugins.yml
-  schedule:
-    - cron: "30 3 * * *"
   workflow_dispatch:
     inputs:
       runs:
@@ -33,8 +32,9 @@ on:
 permissions:
   contents: read
 
+# A push to dev does not cancel the night's run (a manual one) and the other way round.
 concurrency:
-  group: windows-plugins-${{ github.ref }}-${{ inputs.release }}
+  group: windows-plugins-${{ github.ref }}-${{ github.event_name }}-${{ inputs.release }}
   cancel-in-progress: true
 
 env:
@@ -46,26 +46,40 @@ jobs:
   plotsquared:
     name: PlotSquared jar
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # The night's run checks dev (a schedule runs on the default branch).
-          ref: ${{ github.event_name == 'schedule' && 'dev' || github.ref }}
       - id: cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: PlotSquared.jar
           key: plotsquared-${{ env.PLOTSQUARED }}-${{ hashFiles('scripts/windows-plugins/strip-publish.py') }}
-      # Built from the pinned source tag: the project publishes no jar for direct download.
+      # The jar's build dependencies (Gradle, its plugins, PlotSquared's libraries) for a build
+      # after a change of strip-publish.py: those come from third-party Maven repositories that
+      # time out or rate-limit at times.
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: plotsquared-gradle-${{ env.PLOTSQUARED }}
+      # Built from the pinned source tag: the project publishes no jar for direct download. A
+      # download that fails is tried again a few minutes later; one that keeps failing fails the
+      # job (scripts/nightly-status.sh in the infrastructure repository reports it).
       - if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          curl -fsSL -o ps.tgz "https://codeload.github.com/IntellectualSites/PlotSquared/tar.gz/refs/tags/$PLOTSQUARED"
+          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 -o ps.tgz "https://codeload.github.com/IntellectualSites/PlotSquared/tar.gz/refs/tags/$PLOTSQUARED"
           echo "557e8d48cde68b3bacf16c35e67a530d4cebe3bd6c1d0484bf9eedb06832657d  ps.tgz" | sha256sum -c -
           mkdir ps && tar xzf ps.tgz -C ps --strip-components=1
           python3 -I scripts/windows-plugins/strip-publish.py ps/build.gradle.kts
           cd ps && git init -q && git add -A && git -c user.name=ci -c user.email=ci@localhost commit -qm source
-          JAVA_HOME=$JAVA_HOME_25_X64 ./gradlew --no-daemon -q -Pskip.signing -Porg.gradle.java.installations.fromEnv=JAVA_HOME_21_X64 :plotsquared-bukkit:shadowJar
+          for wait in 60 240 0; do
+            JAVA_HOME=$JAVA_HOME_25_X64 ./gradlew --no-daemon -q -Pskip.signing -Porg.gradle.java.installations.fromEnv=JAVA_HOME_21_X64 :plotsquared-bukkit:shadowJar && break
+            [ "$wait" = 0 ] && exit 1
+            echo "::warning::PlotSquared build failed (a dependency download?); again in $wait s"
+            sleep "$wait"
+          done
           cp "Bukkit/build/libs/plotsquared-bukkit-$PLOTSQUARED.jar" ../PlotSquared.jar
       # The layer's reentrancy test plugin, from the layer's newest source.
       - name: Reentrancy test plugin
@@ -116,9 +130,6 @@ jobs:
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # The night's run checks dev (a schedule runs on the default branch).
-          ref: ${{ github.event_name == 'schedule' && 'dev' || github.ref }}
       - uses: samypr100/setup-dev-drive@562171fe8df7401fdf582d766cd3b6ab80d5b1a0 # v4.1.0
         if: env.RELEASE == ''
         with:

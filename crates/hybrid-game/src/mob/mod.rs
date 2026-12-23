@@ -15,6 +15,7 @@ pub(crate) mod boss;
 pub(crate) mod brain;
 pub(crate) mod combat;
 pub(crate) mod common;
+pub(crate) mod consume;
 pub(crate) mod conversion;
 mod cut_watch;
 pub(crate) mod entity_nbt;
@@ -38,8 +39,10 @@ pub(crate) use crate::physics;
 pub(crate) mod projectile;
 pub(crate) mod randompos;
 pub(crate) mod spawn;
+pub(crate) mod steps;
 pub(crate) mod structures;
 pub(crate) mod supporting;
+pub use supporting::set_on_ground;
 pub(crate) mod tame;
 pub(crate) mod teleport;
 pub(crate) mod variants;
@@ -69,12 +72,14 @@ mod world_action;
 pub use activation::{
     Activation, ActivationSettings, Decision, Dynamic, WakeUp, age as activation_age,
 };
-pub use animal::{Interaction, can_use_slot, held, interact_on, item_picked_up};
+pub use animal::{
+    Interaction, can_use_slot, chest_vehicle_opened, held, interact_on, item_picked_up,
+};
 pub use arrow_pickup::take as arrow_pickup_take;
 pub use attack::{
     PacketAttack, SavedPose, attack_strength_delay, attack_strength_scale,
     equipment as attack_equipment, facts as attack_facts, hit_block_effects, player_attack,
-    survival_attack_strength, with_attack_pose,
+    step_player_hurt, survival_attack_strength, with_attack_pose,
 };
 pub use boss::dragon::crystal::kill_crystal;
 pub use boss::dragon::fight::{DragonFight, PluginAct, use_end_crystal};
@@ -151,14 +156,15 @@ pub use fam::wildlife::{st as wildlife_st, st_mut as wildlife_st_mut};
 pub use fam::{FamGoal, SpawnContext, SpawnReason, perform_ranged_attack};
 pub use goals::plugin as plugin_goals;
 pub use goals::{Goal, MeleeKind, Slot};
-pub use item_components::entity_component;
+pub use item_components::{class_components, entity_component};
 pub use kinds::{
     FarmClimate, experience_reward, explode_creeper, finalize_spawn, max_head_x_rot,
     mob_dimensions, teleport_randomly, teleport_towards,
 };
 pub use living::sun_burn::is_sun_burn_tick;
 pub use living::{
-    check_despawn_idle, despawns_in_peaceful, fluid_currents, player_ai_step_end, player_touch_area,
+    FluidTracking, check_despawn_idle, despawns_in_peaceful, fluid_currents, player_ai_step_end,
+    player_touch_area,
 };
 pub use missile::{
     MissileData, MissileKind, apply as missile_apply, is_missile_kind, resolve_owner,
@@ -183,9 +189,9 @@ pub use projectile::{
 #[cfg(feature = "embedding")]
 pub use spawn::retire;
 pub use spawn::{
-    BiomeSpawns, CatSpawner, Category, PreparedMob, SpawnEntry, SpawnInput, SpawnLimits,
-    SpawnTable, Spawner, StructureOverride, allowed_in_peaceful, cat_spawner_tick, due_categories,
-    install_table, prepare_mob, region_random_factory, spawn_for_chunk_generation,
+    BiomeSpawns, CatSpawner, Category, GeneratedMobs, PreparedMob, SpawnEntry, SpawnInput,
+    SpawnLimits, SpawnTable, Spawner, StructureOverride, allowed_in_peaceful, cat_spawner_tick,
+    due_categories, install_table, prepare_mob, region_random_factory, spawn_for_chunk_generation,
     tick as spawn_tick, tick_tiled,
 };
 pub use structures::{StructureIndex, chunk_structures};
@@ -259,9 +265,9 @@ pub fn tempt_range(kind: EntityTypeId) -> f64 {
 }
 
 /// The `SimpleContainer` of a mob that has one (`InventoryCarrier`), as `getSlot(300 + i)`
-/// reaches it: villagers and wandering traders (8 slots), pillagers (5), allays (1).
+/// reaches it: villagers, wandering traders and piglins (8 slots), pillagers (5), allays (1).
 pub fn inventory(m: &MobData) -> Option<&[crate::item::ItemStack]> {
-    static EMPTY: [crate::item::ItemStack; 5] = [const { crate::item::ItemStack::EMPTY }; 5];
+    static EMPTY: [crate::item::ItemStack; 8] = [const { crate::item::ItemStack::EMPTY }; 8];
     match m.kind {
         Kind::Villager | Kind::WanderingTrader => {
             Some(&fam::village::state(m).merchant.inventory[..])
@@ -270,11 +276,15 @@ pub fn inventory(m: &MobData) -> Option<&[crate::item::ItemStack]> {
             fam::mount::State::Allay(a) => Some(std::slice::from_ref(&a.inventory)),
             _ => Some(&EMPTY[..1]),
         },
+        Kind::Piglin => {
+            let items = &fam::brainy::state(m).inventory[..];
+            Some(if items.is_empty() { &EMPTY } else { items })
+        }
         Kind::Pillager => Some(
             fam::illager::st(m)
                 .inventory
                 .as_deref()
-                .map_or(&EMPTY[..], |i| &i[..]),
+                .map_or(&EMPTY[..5], |i| &i[..]),
         ),
         _ => None,
     }
@@ -289,6 +299,13 @@ pub fn inventory_mut(m: &mut MobData) -> Option<&mut [crate::item::ItemStack]> {
         Kind::Allay => Some(std::slice::from_mut(
             &mut fam::mount::allay::allay_mut(m).inventory,
         )),
+        Kind::Piglin => {
+            let items = &mut fam::brainy::state_mut(m).inventory;
+            if items.is_empty() {
+                items.resize(8, crate::item::ItemStack::EMPTY);
+            }
+            Some(&mut items[..])
+        }
         Kind::Pillager => Some(
             &mut fam::illager::st_mut(m)
                 .inventory
@@ -646,15 +663,38 @@ impl Default for MobSettings {
 }
 
 impl MobContext {
+    /// `discard` of a projectile that hit something (`onHit`, `onHitEntity`): plugins see the
+    /// removal cause `HIT`, as on Paper.
+    pub fn discard_hit(&mut self, id: EntityId) {
+        self.discarded.push(id);
+        self.discard_causes
+            .insert(id, crate::gameplay_actions::remove_cause::HIT);
+    }
+
     /// Despawns the entities the tick discarded.
-    pub fn despawn_removed(&mut self, ents: &mut crate::state::Entities) {
+    pub fn despawn_removed(
+        &mut self,
+        level: Option<&crate::state::Level>,
+        ents: &mut crate::state::Entities,
+    ) {
+        use crate::state::entities::LeftBehind;
         for d in std::mem::take(&mut self.discarded) {
             let cause = self
                 .discard_causes
                 .remove(&d)
                 .unwrap_or(crate::gameplay_actions::remove_cause::DISCARD);
-            ents.despawn_for(d, cause);
+            let killed = ents.store.get(d).filter(|_| self.killed.contains(&d));
+            let died = killed.map(|e| LeftBehind::Event {
+                event: crate::game_events::events().entity_die,
+                source: d,
+                uuid: e.uuid(),
+                at: e.pos(),
+                radius: None,
+            });
+            ents.despawn_in(level, d, cause);
+            ents.left_behind.extend(died);
         }
+        self.killed.clear();
     }
 
     /// `ServerLevel.sendParticles(particle, x, y, z, count, xDist, yDist, zDist, speed)`.

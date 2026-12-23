@@ -95,4 +95,7 @@ pub struct KindData {
     /// looks at these only ([`crate::mob::nav::block_shape_changed`]), which also drops those
     /// whose path is gone or done.
     pub(crate) pathing: FxHashSet<EntityId>,
+    /// The item entities brains remember, with those mobs: their memories keep the item's final
+    /// position when it leaves the world, as Vanilla's keep the removed `ItemEntity`.
+    pub(crate) wanted_items: FxHashMap<EntityId, Vec<EntityId>>,
 }

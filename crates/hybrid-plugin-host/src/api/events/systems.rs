@@ -85,6 +85,8 @@ pub(crate) fn fire(
     match e.kind {
         s::PLAYER_ADVANCEMENT_CRITERION_REVOKE
         | s::PLAYER_ADVANCEMENT_REVOKE
+        | s::PLAYER_TRACK_ENTITY
+        | s::PLAYER_UNTRACK_ENTITY
         | s::ENTITY_PORTAL_ENTER
         | s::ENTITY_PORTAL_READY
         | s::ENTITY_PORTAL_EXIT => player_entity(e, kind, c, conv, h),
@@ -137,6 +139,22 @@ fn player_entity(e: &mut GameEvent<'_>, kind: u32, c: &mut bool, conv: &mut Conv
                     advancement: hybrid_abi::Str::new(e.key),
                     message: hybrid_abi::Str::new(""),
                     message_out: std::ptr::null()
+                }
+            );
+        }
+        s::PLAYER_TRACK_ENTITY | s::PLAYER_UNTRACK_ENTITY => {
+            let at = conv.location(e.from);
+            record!(
+                h,
+                c,
+                kind,
+                ev::TrackEntityEvent {
+                    player: u(e.entity),
+                    entity: u(e.other),
+                    kind: Conv::key(e.other_type),
+                    removed: flag(e.flags, 1),
+                    network_id: i32::try_from(e.value).unwrap_or(0),
+                    at
                 }
             );
         }
@@ -867,10 +885,16 @@ fn block_items(
                     pos: at,
                     entity: u(e.entity),
                     item,
-                    raise: flag(e.flags, 1)
+                    raise: Bool::from(e.value > 0),
+                    levels: int(e.value)
                 }
             );
-            set_flag(&mut e.flags, 1, r.raise);
+            // `raise` alone says no, or one level where none was due.
+            e.value = i64::from(match (e.value > 0, r.raise != 0) {
+                (true, false) => 0,
+                (false, true) => r.levels.max(1),
+                _ => r.levels,
+            });
         }
         _ => return false,
     }

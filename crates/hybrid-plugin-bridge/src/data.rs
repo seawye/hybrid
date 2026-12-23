@@ -6,6 +6,7 @@ use hybrid_abi::data::{
     block_type_flag, entity_type_flag, item_type_flag, mob_category, push_reaction,
 };
 use hybrid_abi::{BlockState, Key, Str, status};
+use hybrid_config::{RuleSet as _, ServerRules, WorldRules};
 use hybrid_data::block::{BlockId, BlockKind, PushReaction, flags, ids};
 use hybrid_data::item::{ItemId, Rarity};
 use hybrid_plugin_host::PluginHost;
@@ -85,8 +86,22 @@ fn collides(info: &hybrid_data::block::BlockInfo) -> bool {
     })
 }
 
+/// Whether a rule holds a password or a shared key.
+fn is_secret(rule: &str) -> bool {
+    ServerRules::RULES
+        .iter()
+        .chain(WorldRules::RULES)
+        .any(|info| info.secret && info.key == rule)
+}
+
 impl DataGlobal for Services {
-    fn server_rule(&self, _caller: &Caller<'_>, name: &str) -> Result<String> {
+    fn server_rule(&self, caller: &Caller<'_>, name: &str) -> Result<String> {
+        if caller.sandboxed() && is_secret(name) {
+            return Err(Error::new(
+                status::DENIED,
+                format!("{name} is a secret: a sandboxed plugin does not read it"),
+            ));
+        }
         self.rules
             .get(name)
             .cloned()
@@ -352,5 +367,16 @@ impl hybrid_datapack::RegistryModifier for RegistryChanges<'_> {
 
     fn modify(&self, registry: &str, id: &str, json: &str) -> Option<String> {
         self.0.modify_registry_entry(registry, id, json)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn passwords_and_shared_keys_are_secret() {
+        for rule in ["proxy.velocity-secret", "proxy.bungeeguard-tokens"] {
+            assert!(super::is_secret(rule), "{rule}");
+        }
+        assert!(!super::is_secret("network.compression-threshold"));
     }
 }

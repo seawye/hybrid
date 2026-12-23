@@ -7,7 +7,7 @@
 )]
 
 use hybrid_base::random::RandomSource;
-use hybrid_base::{BlockPos, Vec3};
+use hybrid_base::{BlockPos, Direction, Vec3};
 use hybrid_data::names;
 use hybrid_nbt::{Compound, Tag};
 use hybrid_protocol::packets::play::clientbound::SoundSource;
@@ -314,18 +314,14 @@ pub fn finalize_spawn(
     data: Option<&hybrid_gamedata::GameData>,
     m: &mut MobData,
     ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
 ) {
-    if let Some(v) = crate::mob::variants::pick(
-        data,
-        crate::mob::variants::Variant::Frog,
-        ctx,
-        &mut m.random,
-    ) {
+    if let Some(v) =
+        crate::mob::variants::pick(data, crate::mob::variants::Variant::Frog, ctx, random)
+    {
         state_mut(m).variant = v;
     }
-    let mut r = m.random.clone();
-    init_memories(m, &mut r);
-    m.random = r;
+    init_memories(m, random);
 }
 
 /// `FrogAi.updateActivity` / `TadpoleAi.updateActivity`.
@@ -792,7 +788,8 @@ pub fn tick(b: &mut Behavior, t: &mut Tick<'_, '_>, _now: i64) {
     }
 }
 
-/// `ShootTongue.eatEntity`: the frog bites; a killed slime or magma cube drops a froglight.
+/// `ShootTongue.eatEntity`: the frog bites; what it kills is gone at once (a magma cube's
+/// froglight is in its loot table).
 fn eat_entity(t: &mut Tick<'_, '_>) {
     super::entity_sound_at(
         t,
@@ -807,34 +804,11 @@ fn eat_entity(t: &mut Tick<'_, '_>) {
     if !bh::is_alive(t, target) {
         return;
     }
-    let target_kind = t.ents.mob(target).map(|m| m.kind);
     crate::mob::combat::mob_attack(t.level.game_data(), t, target);
     if !t.exists() {
         return;
     }
     if !bh::is_alive(t, target) {
-        // `MagmaCube`/`Slime` killed by a frog drop a froglight by the frog's variant.
-        if target_kind == Some(Kind::MagmaCube) {
-            let light = match state(t.mob_ref()).variant {
-                0 => names::block::VERDANT_FROGLIGHT,
-                2 => names::block::PEARLESCENT_FROGLIGHT,
-                _ => names::block::OCHRE_FROGLIGHT,
-            };
-            if let Some(p) = bh::entity_pos(t, target) {
-                let (uuid, y_rot, velocity, item_random) =
-                    crate::seeds::new_item_entity(&t.level.seeds);
-                t.env.out.push(crate::output::Effect::DropItem {
-                    dropper: None,
-                    random: item_random,
-                    uuid,
-                    pos: p,
-                    velocity,
-                    y_rot,
-                    pickup_delay: 10,
-                    stack: crate::mob::equipment::stack(light),
-                });
-            }
-        }
         if let Some(m) = t.ents.mob_mut(target) {
             m.removed = true;
         }
@@ -861,13 +835,12 @@ pub fn trigger(b: &mut Behavior, t: &mut Tick<'_, '_>, now: i64) -> bool {
                 return false;
             }
             let below = BlockPos::new(t.block_pos().x, t.block_pos().y - 1, t.block_pos().z);
-            let tags = crate::block::block_tags();
             for (dx, dz) in [(0, -1), (1, 0), (0, 1), (-1, 0)] {
                 let rel = BlockPos::new(below.x + dx, below.y, below.z + dz);
                 let state = t.level.block(rel);
-                let supports =
-                    crate::mob::is_water(state) || tags.supports_frogspawn.contains(state);
-                if state.collision_shape().is_empty() && supports {
+                if hybrid_block::is_face_empty(state.collision_shape(), Direction::Up)
+                    && hybrid_block::supports_frogspawn(state)
+                {
                     let spawn = BlockPos::new(rel.x, rel.y + 1, rel.z);
                     if t.level.block(spawn).is_air()
                         && let Some(id) = hybrid_data::registry::BLOCK.id(names::block::FROGSPAWN)
@@ -875,6 +848,12 @@ pub fn trigger(b: &mut Behavior, t: &mut Tick<'_, '_>, now: i64) -> bool {
                         let block = hybrid_data::block::BlockId(id).default_state();
                         t.cx.actions
                             .push(crate::mob::WorldAction::SetBlock(spawn, block, 3));
+                        crate::mob::living::post_game_event(
+                            t,
+                            crate::game_events::events().block_place,
+                            crate::game_events::center(spawn),
+                            Some(block),
+                        );
                         super::entity_sound_at(
                             t,
                             names::sound_event::ENTITY_FROG_LAY_SPAWN,
@@ -894,7 +873,7 @@ pub fn trigger(b: &mut Behavior, t: &mut Tick<'_, '_>, now: i64) -> bool {
             speed,
             next_ok,
         } => {
-            if crate::mob::is_water(t.level.block(t.block_pos())) {
+            if crate::physics::is_water_source(t.level.block(t.block_pos())) {
                 return false;
             }
             if now < *next_ok {
@@ -920,7 +899,9 @@ pub fn trigger(b: &mut Behavior, t: &mut Tick<'_, '_>, now: i64) -> bool {
                 for (dx, dz) in [(0, -1), (1, 0), (0, 1), (-1, 0)] {
                     let side = BlockPos::new(p.x + dx, p.y, p.z + dz);
                     let below = BlockPos::new(side.x, side.y - 1, side.z);
-                    if t.level.block(side).is_air() && crate::mob::is_water(t.level.block(below)) {
+                    if t.level.block(side).is_air()
+                        && crate::physics::is_water_source(t.level.block(below))
+                    {
                         found = Some(p);
                         return true;
                     }

@@ -43,6 +43,47 @@ each value as Vanilla's codec reads it.
 
 Events lend their stacks for the call (`ItemRef`): read them, or keep a copy with `to_owned()`.
 
+### Custom music discs
+
+A music disc is an item with the `minecraft:jukebox_playable` component, which names an entry of
+the `minecraft:jukebox_song` registry. Jukeboxes play such a disc as in Vanilla (players within
+64 blocks hear it; hoppers, comparators and ejecting work as usual), so a plugin needs no
+jukebox code of its own:
+
+1. **The song**, as a data pack file in the plugin package
+   ([Plugin data packs](plugins.md#plugin-data-packs)),
+   `data/myplugin/jukebox_song/my_song.json`:
+
+   ```json
+   {
+     "sound_event": { "sound_id": "myplugin:my_song" },
+     "description": "My Song",
+     "length_in_seconds": 180,
+     "comparator_output": 15
+   }
+   ```
+
+   The registry loads at startup, as in Vanilla: a new song needs a restart.
+2. **The sound**, in a resource pack: `assets/myplugin/sounds.json` with
+   `{"my_song": {"sounds": [{"name": "myplugin:my_song", "stream": true}]}}` and the audio as
+   `assets/myplugin/sounds/my_song.ogg` (Ogg Vorbis, mono so that it fades with distance).
+   Players get the pack from `resource-pack` and `resource-pack-sha1` in `server.properties`, or
+   from the plugin with `raw::players::push_resource_pack`; the plugin can serve the file on the
+   game port itself ([HTTP on the game port](plugins-packets.md#http-on-the-game-port)). Without
+   the pack the client plays nothing.
+3. **The disc:**
+
+   ```rust
+   let disc = ItemStack::of("minecraft:music_disc_13", 1)?.with(
+       &ItemMeta::new().component("minecraft:jukebox_playable", "\"myplugin:my_song\""),
+   )?;
+   ctx.player(player).give(&disc)?;
+   ```
+
+The same sound plays without a jukebox through `Player::sound` or `raw::worlds::play_sound`.
+Audio that is not in a resource pack (files downloaded at runtime, streams) cannot be played to
+players yet: the voice chat plugin passes no audio to other plugins ([Voice chat](voice.md#plugins)).
+
 ## Inventories
 
 On the owner of a player or entity (`ctx.player(uuid)`, `ctx.entity(uuid)`):
@@ -152,6 +193,10 @@ Since 1.8 `slot_contents` and `set_slot_contents` read and write the same slots 
 item's protocol id and count alone, so it costs no handle, no text and no release; any other
 stack comes and goes as a handle.
 
+Since 1.9 `player_stamps` gives one number per slot of a player's inventory, cursor, crafting grid
+and ender chest. A number stays the same while the slot does not change, so a plugin that keeps a
+copy reads only the slots with another number; 0 means that a write is still waiting.
+
 `offers` and `set_offers` read and replace a merchant's trades as `MerchantOffer` records (price
 stacks, result, uses, demand, ...): a villager's or wandering trader's (`ENTITY`), or those of a
 player's open merchant menu (`MENU`, a plugin merchant to change them). Players trading with it
@@ -172,15 +217,106 @@ In the Rust SDK these are methods of `PlayerView` ([Client views](plugins-packet
 - `send_equipment` shows other equipment of an entity, by its network id
   (`entities::prop::NETWORK_ID`).
 - `push_resource_pack` and `pop_resource_pack` load and unload resource packs; the client's
-  answers arrive as `PLAYER_RESOURCE_PACK` events.
+  answers arrive as `PLAYER_RESOURCE_PACK` events. To load a pack before the player is in the world,
+  offer it in [`event::PlayerConfigure`](plugins-events.md#resource-packs-before-the-join).
 - `set_list_name` and `set_list_order` change the player's entry in everyone's player list,
   also for players that join later. A player hidden with `set_entity_hidden` also leaves the
-  viewer's player list.
+  viewer's player list. The hide ends when that player quits: hide it again when it joins, before
+  its entry goes out (in the join event).
 - `cooldown` and `set_cooldown` read and set item cooldowns by group (the `use_cooldown`
   group or the item id, e.g. `minecraft:ender_pearl`).
 - `open_book` opens a book's screen without touching the player's items; `open_sign` opens
   the sign editor: on a real sign the edit is applied with the `SIGN_CHANGE` event, elsewhere
   only packet listeners see it.
+
+## Names, message of the day and server version
+
+A placeholder or chat plugin reads these from any thread, without a task on the player's owner:
+
+```rust
+use hybrid_plugin::{Player, Result, Text, Uuid, server};
+
+/// `%player_displayname%`, `%player_listname%`, `%server_motd%`: texts as JSON components.
+fn text_placeholder(player: Uuid, name: &str) -> Result<Text> {
+    match name {
+        "player_displayname" => Player::new(player).display_name(),
+        "player_listname" => Player::new(player).list_name(),
+        _ => server::motd(),
+    }
+}
+
+/// `%server_version%`, e.g. `26.4.1`.
+fn version_placeholder() -> Result<String> {
+    Ok(server::version()?.game)
+}
+```
+
+| Value | Read | Set | When no plugin set it |
+|---|---|---|---|
+| Display name: chat messages (`Player.displayName`) | `Player::display_name` | `Player::set_display_name` | The player's name as plain text |
+| Player list name (`Player.playerListName`) | `Player::list_name` | `Player::set_list_name` | The player's name as plain text |
+| Server list text | `server::motd` | `server::set_motd` | The configured `motd` |
+| Minecraft version, protocol number, software name and version | `server::version` | | |
+
+- The two names are independent: setting one does not change the other. Neither contains the
+  prefix, suffix and colour of the player's team, which the server and the clients add only to a
+  name no plugin set. An empty text resets a name; both end when the player leaves. For a player
+  who is not online the answer is `NotFound`.
+- `server::motd` returns a text a plugin set at once; the server list shows it from the next tick
+  on. What a plugin changes for a single request in `event::ServerListPing` is not included.
+- `server::version` describes the server; the version of a player's client is in `Player::client`.
+
+They need `hybrid.server` 1.11 and `hybrid.players` 1.24; an older server refuses a plugin
+built with them and names the version it lacks.
+
+## Tick times, memory and CPU use
+
+For a status command, a tab list footer or a placeholder, from any thread:
+
+```rust
+use hybrid_plugin::{Result, server};
+
+fn status() -> Result<String> {
+    let mspt = server::stats()?.mspt;
+    let r = server::resources()?;
+    let gib = |bytes: u64| bytes as f64 / f64::from(1 << 30);
+    let memory = match (r.memory_used, r.memory_limit) {
+        (Some(used), Some(limit)) => format!("{:.1} of {:.1} GiB", gib(used), gib(limit)),
+        (Some(used), None) => format!("{:.1} GiB", gib(used)),
+        (None, _) => "unknown".to_owned(),
+    };
+    let cpu = match (r.cpu_used, r.cpu_cores) {
+        (Some(used), Some(cores)) => format!("{used:.1} of {cores:.1} cores"),
+        _ => "unknown".to_owned(),
+    };
+    Ok(format!("{mspt:.1} ms per tick, memory {memory}, CPU {cpu}"))
+}
+```
+
+| Value | Read with |
+|---|---|
+| Average milliseconds per tick (MSPT) and ticks per second over the last 100 ticks | `server::stats`: `mspt`, `tps` |
+| Mean, median, minimum, maximum and percentiles over up to 6000 ticks | `raw::server::tick_window` |
+| Memory and CPU use of the server process | `server::resources` |
+
+`server::resources` has four values:
+
+| Field | Linux | Windows | macOS |
+|---|---|---|---|
+| `memory_used`: memory of the process in bytes, Java plugins included | Resident memory | Working set | Resident memory |
+| `memory_limit`: the limit it runs under, in bytes | The lowest cgroup limit (container, systemd service) | The job object's limit | `None` |
+| `cpu_used`: cores in use, on average over the last 5 seconds | Yes | Yes | Yes |
+| `cpu_cores`: cores it may use | The lowest cgroup quota, else the CPUs it may run on | The machine's | The machine's |
+
+- `None` means that the system does not tell the value or, for the limit, that there is none. It
+  is never 0 instead.
+- The first call of any plugin starts the readings: call it once in `load` when you show the values
+  later. The memory is there a moment after it, the CPU use a second later.
+- The server reads the values once per second for all plugins together, not on a tick thread. A
+  call only returns the latest ones. This goes on while the server is paused.
+- In C and other languages: `resources` of `hybrid.server` 1.12, with -1 for `None`.
+- Bukkit plugins use Java's own ways: `Runtime` for the Java heap and
+  `com.sun.management.OperatingSystemMXBean` for the CPU.
 
 ## Known players
 

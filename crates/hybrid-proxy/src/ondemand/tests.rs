@@ -195,3 +195,18 @@ async fn lost_and_observed_servers() {
     reach(&on_demand, State::Running).await;
     assert_eq!(fake.stops.load(Ordering::SeqCst), 0);
 }
+
+/// A server that must not start is not started, whoever waits for it; one that runs stays
+/// reachable.
+#[tokio::test]
+async fn a_barred_server_does_not_start() {
+    let (fake, on_demand, _) = setup(Duration::ZERO);
+    let s = settings();
+    on_demand.allow_start("s", false);
+    assert!(on_demand.ensure("s", "127.0.0.1:1", &s).await.is_err());
+    assert_eq!(fake.starts.load(Ordering::SeqCst), 0);
+    on_demand.allow_start("s", true);
+    assert_eq!(on_demand.ensure("s", "127.0.0.1:1", &s).await, Ok(false));
+    on_demand.allow_start("s", false);
+    assert_eq!(on_demand.ensure("s", "127.0.0.1:1", &s).await, Ok(true));
+}

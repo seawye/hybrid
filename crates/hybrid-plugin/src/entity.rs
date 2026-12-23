@@ -8,7 +8,7 @@ use hybrid_abi::{self as abi, Location, Uuid, Vec3};
 
 use crate::ctx::Ctx;
 use crate::entry::{Handover, drop_box};
-use crate::error::Result;
+use crate::error::{ErrorCode, Result};
 use crate::item::ItemStack;
 use crate::key::Key;
 use crate::props::{Action, Props};
@@ -22,6 +22,16 @@ use crate::value::Value;
 pub struct EntityMut<'c> {
     ctx: &'c Ctx<'c>,
     uuid: Uuid,
+}
+
+/// Another entity an entity names, if any. The ABI answers `NOT_FOUND` both when it names none
+/// and when it is gone itself: only then `kind` looks it up to tell them apart.
+fn named(answer: Result<Uuid>, kind: impl FnOnce() -> Result<Key>) -> Result<Option<Uuid>> {
+    match answer {
+        Ok(uuid) => Ok((uuid.to_u128() != 0).then_some(uuid)),
+        Err(e) if e.code() == ErrorCode::NotFound => kind().map(|_| None),
+        Err(e) => Err(e),
+    }
 }
 
 impl<'c> EntityMut<'c> {
@@ -74,7 +84,7 @@ impl<'c> EntityMut<'c> {
         raw::entities::set(self.ctx, self.uuid, prop, &value.to_raw())
     }
 
-    /// Its custom name (or its name).
+    /// Its custom name as JSON text; [`ErrorCode::NotFound`] without one.
     pub fn name(&self) -> Result<String> {
         raw::entities::name(self.ctx, self.uuid)
     }
@@ -89,9 +99,10 @@ impl<'c> EntityMut<'c> {
         raw::values(|out| raw::entities::passengers(self.ctx, self.uuid, out))
     }
 
-    /// What it rides, if anything.
+    /// What it rides; `None` when it rides nothing, [`ErrorCode::NotFound`] when the entity is
+    /// gone.
     pub fn vehicle(&self) -> Result<Option<Uuid>> {
-        raw::entities::vehicle(self.ctx, self.uuid).map(|v| (v.to_u128() != 0).then_some(v))
+        named(raw::entities::vehicle(self.ctx, self.uuid), || self.kind())
     }
 
     /// Lets it ride `vehicle`.
@@ -169,7 +180,7 @@ impl<'c> EntityMut<'c> {
     }
 
     /// A value of its persistent data (`namespace:key`): its type and bytes; `None` without
-    /// one. Typed: [`DataHolder::get_data`](crate::DataHolder::get_data).
+    /// one, also when the entity is gone. Typed: [`DataHolder::get_data`](crate::DataHolder::get_data).
     pub fn data(&self, key: &str) -> Result<Option<(u32, Vec<u8>)>> {
         crate::data_holder::found(|out| raw::entities::data(self.ctx, self.uuid, key, out))
     }
@@ -213,9 +224,9 @@ impl<'c> EntityMut<'c> {
         raw::inventories::set_slot(self.ctx, self.uuid, slot, stack.handle())
     }
 
-    /// A mob's attack target.
+    /// A mob's attack target; `None` without one, [`ErrorCode::NotFound`] when the mob is gone.
     pub fn target(&self) -> Result<Option<Uuid>> {
-        raw::ai::target(self.ctx, self.uuid).map(|v| (v.to_u128() != 0).then_some(v))
+        named(raw::ai::target(self.ctx, self.uuid), || self.kind())
     }
 
     /// Sets a mob's attack target ([`Uuid::NIL`] for none).
@@ -423,5 +434,32 @@ impl Goal {
             user: user.user(),
         };
         user.settle(raw::ai::add_goal(ctx, mob, &spec))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::Error;
+
+    /// `vehicle` and `target` of an entity that rides or targets nothing are `None`; of one
+    /// that is gone they stay an error, and only a `NOT_FOUND` looks it up.
+    #[test]
+    fn naming_no_entity_is_none_and_a_gone_entity_an_error() {
+        let refuse = |code| Error::new(code, "refused");
+        let here = || Ok(Key::from_raw(1));
+        let unasked = || -> Result<Key> { panic!("asked without need") };
+        let other = Uuid::from_u128(7);
+        let found = named(Ok(other), unasked).unwrap();
+        assert_eq!(found.map(Uuid::to_u128), Some(7));
+        assert!(named(Ok(Uuid::NIL), unasked).unwrap().is_none());
+        let none = Err(refuse(ErrorCode::NotFound));
+        assert!(named(none, here).unwrap().is_none());
+        let gone = named(Err(refuse(ErrorCode::NotFound)), || {
+            Err(refuse(ErrorCode::NotFound))
+        });
+        assert_eq!(gone.unwrap_err().code(), ErrorCode::NotFound);
+        let wrong = named(Err(refuse(ErrorCode::WrongOwner)), unasked);
+        assert_eq!(wrong.unwrap_err().code(), ErrorCode::WrongOwner);
     }
 }

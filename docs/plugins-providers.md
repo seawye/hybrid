@@ -44,8 +44,10 @@ In the populate step, `GenChunkView::structures()` lists the boxes (lowest and h
 the structure pieces that reach the area, also in its chunks whose structures the server
 places later, so a generator can keep its trees and rocks out of villages and outposts
 (`hybrid.slots` 1.12). A piece that settles on the ground only when it is placed (a temple,
-an igloo, a shipwreck, a buried treasure) reaches over the world's whole height until then. It
-is empty in other steps and without the built-in structures.
+an igloo, a shipwreck, a buried treasure) reaches over the world's whole height until then. In
+the terrain steps (noise, surface, bedrock, caves) it lists the pieces that reach the chunk, so
+a generator shaping caves or riverbeds there can keep its distance too (`hybrid.slots` 1.13).
+It is empty in the biome step and without the built-in structures.
 
 ```rust
 slots::Generator::named("lands").biomes_at().population().register(|world| {
@@ -63,9 +65,13 @@ A generator that keeps the server's terrain steps can still shape the terrain an
 `<plugin>:<name>`, and a generator registered with `.densities()` names in
 `ChunkGenerator::densities` which density functions of the world's noise settings its types
 replace, as (target, type) pairs. A target is a noise router field (`final_density`, `depth`,
-`continents`, `erosion`, `ridges`, `temperature`, `vegetation`, `chunk_surface_level`) or a
-`worldgen/density_function` entry (`minecraft:overworld/sloped_cheese`), which is then replaced
-wherever the settings use it. Everything else of the built-in generator follows: biomes, noise
+`continents`, `erosion`, `ridges`, `temperature`, `vegetation`, `chunk_surface_level`), a field
+of the aquifers (`barrier`, `fluid_level_floodedness`, `fluid_level_spread`, `lava`,
+`exclusion`, `surface_level`: where caves fill with water or lava and how high;
+`hybrid.slots` 1.13) or a
+`worldgen/density_function` entry (`minecraft:overworld/sloped_cheese`, the caves'
+`minecraft:overworld/caves/noodle`, the ore veins' `minecraft:overworld/ore_vein/toggle`), which
+is then replaced wherever the settings use it. Everything else of the built-in generator follows: biomes, noise
 caves, aquifers, ore veins, surface rules, carvers, structure heights and their terrain
 adaptation, `/locate` and the spawn search.
 
@@ -88,6 +94,39 @@ slots::Generator::named("lands").densities().register(|world| {
 // In Lands: fn densities(&self) -> Vec<(String, String)> {
 //     vec![("minecraft:overworld/continents".into(), "lands:height".into())]
 // }
+```
+
+Where strongholds lie depends on the climate, and the server searches it once per world, in the
+background: with an expensive density function that takes minutes. It keeps the result for the
+next start if every density function of the world names what its values depend on besides the
+plugin's library and the world (`hybrid.slots` 1.14):
+
+```rust
+Ok(Density::new(f, min, max).keyed(config.to_string()))
+```
+
+Pass everything that changes a value: the configuration in effect, the content of other files the
+function reads; an empty text if there is nothing. The server adds the seed, the data packs, its
+own version and the plugin's version and library, so a new build searches again by itself.
+Without `keyed` the server searches at every start. While it searches, `/locate structure
+minecraft:stronghold` says so, eyes of ender find nothing and chunks generate as always.
+
+A density function can also wrap the function it replaces instead of computing it anew
+(`Density::new(f, min, max).wrapping()`, `hybrid.slots` 1.13): `sample` then finds the
+replaced function's values at the grid's points in `out` and writes its own in their place.
+Returning them unchanged keeps the built-in terrain block for block; taking the minimum with
+its own value carves (`minecraft:overworld/caves/entrances`), the maximum fills
+(`minecraft:overworld/caves/pillars`), a factor scales noodle or spaghetti caves where the
+generator wants more or fewer of them. `min` and `max` then bound only the values it writes in
+place of its input: the server widens them by the replaced function's bounds and adds that
+function's axes to its own.
+
+```rust
+slots::density_function("caverns", |world| {
+    Ok(Density::new(Caverns::new(world.seed()), -1.0, -1.0).wrapping())
+})?;
+// In Caverns::sample: out[i] = out[i].min(self.carve(point)) where a cavern lies.
+// In Lands::densities: ("minecraft:overworld/caves/entrances".into(), "lands:caverns".into())
 ```
 
 ### Feature rules
@@ -127,6 +166,29 @@ fn regional_feature_rules(&self) -> Vec<(String, f32, u32)> {
 fn feature_factors(&self, chunk_x: i32, chunk_z: i32, out: &mut [f32]) -> Result<()> {
     out[0] = if self.lowland(chunk_x, chunk_z) { 2.0 } else { 0.5 };
     Ok(())
+}
+```
+
+### Carver rules
+
+A generator that keeps the server's carvers step can change how often its carvers start
+(`hybrid.slots` 1.13): registered with `.carver_rules()`, it returns from
+`ChunkGenerator::carver_rules` (carver, scale, factor) rules for its world. The carver is a
+`worldgen/carver` key as the biomes list it (`minecraft:cave`, `minecraft:canyon`) or `#` and
+a tag of them; its start probability in a chunk is multiplied by the scale, 0 to 64 (0 never,
+1 keeps Vanilla's carving block for block, 2 twice as often). With a factor index, the scale is
+also multiplied by that factor of `ChunkGenerator::feature_factors` for the chunk the carver
+starts in, so a whole tunnel or ravine follows the region it starts in; the factors are asked
+once per such chunk. A later rule overrides an earlier one; an unknown key or tag or a scale
+out of range stops the world from starting.
+
+```rust
+// In Lands: no ravines, and caves only where the region wants them.
+fn carver_rules(&self) -> Vec<(String, f32, Option<u32>)> {
+    vec![
+        ("minecraft:canyon".into(), 0.0, None),
+        ("minecraft:cave".into(), 1.0, Some(1)),
+    ]
 }
 ```
 
@@ -222,6 +284,60 @@ With the Open Bukkit Layer, the contracts connect to Paper plugins in both direc
 economy, groups provider and placeholders serve Vault and PlaceholderAPI users, and Vault
 economies and groups, PlaceholderAPI expansions and WorldGuard regions answer native plugins.
 Without a native provider, Paper plugins behave exactly as on Paper.
+
+## Audio
+
+`hybrid.audio` 1.0 lets plugins play audio to the players of the
+[voice chat](voice.md): music from a jukebox, a voice line of an NPC, an announcement. The voice
+chat plugin provides it (`hybrid_plugin::audio::register_provider`); every other plugin opens
+channels with `hybrid_plugin::audio`. Without the voice chat plugin every call answers
+`NotFound`; while no channel is open nothing runs.
+
+A channel is heard by the players with a voice chat mod (Simple Voice Chat or Plasmo Voice) who
+did not turn it off, quieter with distance, like a player's voice:
+
+| Channel | Heard | Open with |
+|---|---|---|
+| Locational | around a fixed point | `ChannelSpec::locational(world, [x, y, z])` |
+| Entity | around an entity; a player is followed by the voice chat, any other entity is moved with `update` | `ChannelSpec::entity(world, entity, [x, y, z])` |
+| Static | by its targets only, at full volume | `ChannelSpec::targets()`, then `add_target(player)` |
+
+`.distance(blocks)` sets how far it is heard (default: the voice chat's `max-distance`,
+`audio::distance()`), `.category(id)` puts it into a volume category that players turn up or
+down in their voice chat settings (`audio::add_category`; ids are 1 to 16 of `a`-`z` and `_`).
+
+Frames are 20 ms of 48 kHz mono audio: one Opus packet (`send_opus`, `queue_opus`) or 960
+samples of 16-bit PCM (`send_pcm`, `queue_pcm`), which the voice chat encodes on the calling
+thread. `send_*` sends at once (call it every 20 ms from your own thread); `queue_*` hands the
+frame to the voice chat, which plays queued frames one every 20 ms, so a plugin can queue up to a
+minute at once from a scheduler task and top it up later (`Limit` when the queue is full).
+`end()` ends a sound. Dropping a `Channel` stops it; the host closes the channels, codecs and
+categories of a disabled plugin. `Encoder` and `Decoder` are the voice chat's Opus codecs, for
+plugins that keep Opus themselves; `voice_state(player)` says whether a player has the mod, is
+connected, turned the voice chat off, and its group. Every call works from any thread; encode
+PCM off the world's tick (a scheduler task off the main thread or your own thread).
+
+```rust
+use hybrid_plugin::audio::{self, Category, Channel, ChannelSpec};
+
+audio::add_category(&Category {
+    id: "music_discs".into(),
+    name: "Music Discs".into(),
+    ..Category::default()
+})?;
+let channel = Channel::open(
+    &ChannelSpec::locational(world, [10.5, 64.5, 20.5]).distance(64.0).category("music_discs"),
+)?;
+for frame in song.chunks_exact(audio::FRAME_SAMPLES) {
+    channel.queue_pcm(frame)?; // a minute at most; `Limit`: try again later
+}
+// keep `channel` until the song has played
+```
+
+Plugins of other languages use the same functions through the C ABI (the `SoulAudio` table of
+`hybrid.h`) and WASM plugins through their generated bindings. With the Open Bukkit
+Layer, Paper plugins written for Simple Voice Chat's API (custom music discs, audio players)
+play through it when the Simple Voice Chat plugin is not installed.
 
 ## Services
 

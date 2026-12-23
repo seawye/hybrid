@@ -630,20 +630,25 @@ impl FamilyHooks for Hooks {
         fish::finalize_spawn_own(m);
     }
 
-    fn finalize_spawn(data: Option<&GameData>, m: &mut MobData, ctx: &mut SpawnContext<'_>) {
+    fn finalize_spawn(
+        data: Option<&GameData>,
+        m: &mut MobData,
+        ctx: &mut SpawnContext<'_>,
+        random: &mut crate::mob::fam::SpawnRandom,
+    ) {
         match m.kind {
-            k if is_fish(k) => fish::finalize_spawn(m, ctx),
-            Kind::Squid | Kind::GlowSquid => ageable_group_baby(m, ctx, 0.05),
+            k if is_fish(k) => fish::finalize_spawn(m, ctx, random),
+            Kind::Squid | Kind::GlowSquid => ageable_group_baby(m, ctx, 0.05, random),
             Kind::Dolphin => {
                 m.air = 4800;
-                ageable_group_baby(m, ctx, 0.1);
+                ageable_group_baby(m, ctx, 0.1, random);
             }
             Kind::Turtle => {
                 st_mut(m).home_pos = ctx.pos;
-                ageable_group_baby(m, ctx, 0.05);
+                ageable_group_baby(m, ctx, 0.05, random);
             }
-            Kind::Strider => strider::finalize_spawn(data, m, ctx),
-            Kind::Bee | Kind::Mooshroom => ageable_group_baby(m, ctx, 0.05),
+            Kind::Strider => strider::finalize_spawn(data, m, ctx, random),
+            Kind::Bee | Kind::Mooshroom => ageable_group_baby(m, ctx, 0.05, random),
             _ => {}
         }
         st_mut(m).was_baby = m.baby;
@@ -1242,8 +1247,13 @@ impl FamilyHooks for Hooks {
 
 /// `AgeableMob.finalizeSpawn` with `AgeableMobGroupData(babyChance)`: later members of a group
 /// may be babies.
-pub(crate) fn ageable_group_baby(m: &mut MobData, ctx: &SpawnContext<'_>, chance: f32) {
-    if ctx.group_index > 0 && m.random.next_float() <= chance {
+pub(crate) fn ageable_group_baby(
+    m: &mut MobData,
+    ctx: &SpawnContext<'_>,
+    chance: f32,
+    random: &mut crate::mob::fam::SpawnRandom,
+) {
+    if ctx.group_index > 0 && random.next_float() <= chance {
         m.age = crate::mob::age_lock::baby_start_age(m.kind);
         m.baby = true;
     }

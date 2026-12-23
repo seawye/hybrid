@@ -24,8 +24,11 @@ pub struct Roster {
     pub chat: ChatSettings,
     /// Network ids of the chat types.
     pub chat_types: ChatTypes,
-    /// `online-mode`.
+    /// Whether names belong to Minecraft accounts: `online-mode`, or a proxy whose players
+    /// are checked (`proxy.online-mode`).
     pub online_mode: bool,
+    /// Account names in commands of players without operator rights.
+    pub lookups: hybrid_net::profiles::PlayerLookup,
     /// `force-gamemode`.
     pub force_game_mode: bool,
 }
@@ -33,7 +36,7 @@ pub struct Roster {
 /// The game state all worlds share. Owner: the level and world handling.
 #[derive(Debug)]
 pub struct WorldState {
-    /// Game time, clocks, game rules, weather and the survival registries.
+    /// Game time, the main world's clocks, game rules and weather, the survival registries.
     pub level: crate::level::LevelState,
     /// The dimensions; a world's index here is its [`WorldId`](crate::WorldId).
     pub dimensions: crate::dimensions::Dimensions,
@@ -78,6 +81,15 @@ impl WorldState {
                 .read()
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
         )
+    }
+
+    /// The game rules, weather, clocks and difficulty of `world`: its own, or the ones all
+    /// worlds share. The world's own tick reads them from its level
+    /// ([`Level::values`](hybrid_game::level::Level::values)).
+    pub fn values(&self, world: crate::WorldId) -> &Arc<hybrid_game::level::WorldValues> {
+        self.dimensions
+            .own_values(world)
+            .unwrap_or_else(|| self.level.values())
     }
 
     /// Replaces the game data after a reload; each world hands it to its level at the start

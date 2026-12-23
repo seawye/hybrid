@@ -1,0 +1,38 @@
+{
+  "description": "A falling zombie with a mace smashes a player (Mob.doHurtTarget, MaceItem): the bonus of the fall distance, `mace_smash` damage, the smash sound and the push of the pig beside the player.",
+  "tier": "fast",
+  "dimensions": true,
+  "client_view": true,
+  "client_combat": true,
+  "client_effects": true,
+  "client_classes": [
+    "death"
+  ],
+  "time": 18000,
+  "rules": {
+    "spawn_monsters": "false",
+    "mob_griefing": "false",
+    "natural_health_regeneration": "false"
+  },
+  "region": [
+    [
+      -16,
+      -62,
+      -16
+    ],
+    [
+      31,
+      -55,
+      31
+    ]
+  ],
+  "ticks": 60,
+  "entities": [
+    {"name": "steve", "type": "minecraft:player", "client": true, "pos": [6.5, -60.0, 6.5], "rot": [0, 0]},
+    {"name": "pig", "type": "minecraft:pig", "pos": [8.5, -60.0, 6.5], "seed": 4, "finalize": false}
+  ],
+  "actions": [
+    {"tick": 1, "op": "command", "command": "data merge entity @e[type=minecraft:pig,limit=1] {NoAI:1b}"},
+    {"tick": 2, "op": "command", "command": "summon minecraft:zombie 6.5 -59.9 7.6 {UUID:[I;1,4,2,9],NoGravity:1b,fall_distance:2.0d,PersistenceRequired:1b,equipment:{mainhand:{id:\"minecraft:mace\",count:1}}}"}
+  ]
+}

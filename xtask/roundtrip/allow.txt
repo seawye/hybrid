@@ -34,6 +34,23 @@ p0-p0x file only B data/minecraft/game_rules.dat
 p0-p0x file only B data/minecraft/weather.dat
 p0-p0x value data/minecraft/world_clocks.dat/data/*/total_ticks
 p0-p0x value level.dat/Data/Time
+# Values per world: the game time of our last save, by which we notice that another server wrote
+# since, and Paper's own file of each world, whose game time we keep current. Our spawn names its
+# dimension, as in level.dat; Paper leaves it out when it saves. Vanilla needs the world generation
+# settings Paper keeps with each world in the world folder too, so we copy them there.
+n0-n0x value level.dat/Data/hybrid/time
+p0-p0x value dimensions/*/data/paper/level_overrides.dat/data/game_time
+p0-p0x only B dimensions/*/data/paper/level_overrides.dat/data/spawn/dimension
+p0x-p0xp only A dimensions/*/data/paper/level_overrides.dat/data/spawn/dimension
+p0-p0x file only B data/minecraft/world_gen_settings.dat
+# The test sets a rule in the overworld only, which is that world's own on Paper.
+p0-p0x log WARN Other worlds have other game rules or another difficulty than the main world.*
+
+# --- World UUIDs -------------------------------------------------------------------------------
+# A world has its UUID where Paper keeps it; Vanilla ignores the file. Two servers that upgrade
+# the same old world without one draw two random ones.
+v0-x1,v0-x2e,v0-xu,o1204v-o1204x,o1214v-o1214x,o12111v-o12111x file only B dimensions/*/data/paper/metadata.dat
+o12111x-o12111s value dimensions/*/data/paper/metadata.dat/data/uuid
 
 # --- Entities: format differences Vanilla reads alike (#461) ------------------------------------
 # No Air/Fire/fall_distance on area effect clouds, end crystals, ominous item spawners,
@@ -47,9 +64,10 @@ p0-p0x value level.dat/Data/Time
 * only * */Entities[U]/Pose/*
 * len */attributes
 * only * */attributes[*
-# Paper writes empty Items/Inventory lists and the experience orb Value as an int.
-p0-p0x,p0x-p0xp only * */Entities[U]/Items
-p0-p0x,p0x-p0xp only * */block_entities[P]/Items
+# Paper writes empty Items lists (only empty ones: a missing filled list is lost contents) and
+# the experience orb Value as an int.
+p0-p0x,p0x-p0xp only * empty */Entities[U]/Items
+p0-p0x,p0x-p0xp only * empty */block_entities[P]/Items
 p0-p0x,p0x-p0xp type */Entities[U]/Value
 # Paper and Spigot add their keys again on entities Hybrid saved (it keeps those it read).
 p0x-p0xp,s0x-s0xs only B */Entities[U]/Bukkit.updateLevel
@@ -144,6 +162,10 @@ s0x-s0xs value */region/r.mca@/sections[]/block_states
 # it, the next Hybrid run updates it.
 * only * players/data/<uuid>.dat/hybrid
 * value players/data/<uuid>.dat/hybrid/*
+# Paper and Spigot look for the player's world by these keys before Dimension; Hybrid drops them, as they
+# name the world of the last session there, and they write them again.
+p0-p0x,s0-s0x only A players/data/<uuid>.dat/WorldUUID*
+p0x-p0xp,s0x-s0xs only B players/data/<uuid>.dat/WorldUUID*
 
 # --- Old worlds upgraded (old) -----------------------------------------------------------------
 # Both servers save every chunk, entity and POI record they upgraded (#1049), but they load a

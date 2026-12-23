@@ -34,9 +34,14 @@ hybrid-world.workspace = true
 hybrid-worldgen.workspace = true
 zstd.workspace = true
 
+# The allocator of `parity_fuzz` (Unix only: its C++ part does not build with clang-cl for Windows).
+[target.'cfg(unix)'.dependencies]
+mimalloc = { version = "0.1", default-features = false }
+
 [dev-dependencies]
 hybrid-datagen.workspace = true
 microbench.workspace = true
+# The allocator of the parity tests (see `tests/parity.rs`).
 mimalloc = { version = "0.1", default-features = false }
 tokio.workspace = true
 

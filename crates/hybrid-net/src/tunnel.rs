@@ -4,9 +4,9 @@
 //! `tunnel.key` in the server folder); the relay names the address players join. For every
 //! player the relay asks for a stream: the server opens a plain TCP connection to the relay,
 //! reads the PROXY protocol v2 header with the player's address and hands the connection to
-//! the network like an accepted one. The header is trusted because the server opened the
-//! connection itself to the configured relay. The protocol is described in the relay's
-//! `PROTOCOL.md`.
+//! the network like an accepted one. The relay signs the header with a key of the TLS connection
+//! (see `signed`); a relay from before that is trusted because the server opened the connection
+//! itself. The protocol is described in the relay's `PROTOCOL.md`.
 //!
 //! The relay host may stand for several relays (#679): the server probes them, connects to the
 //! best one with room and fails over to the next (see `select`).
@@ -26,6 +26,7 @@
 //! connection once they left. When no other relay takes it, the old connection stays.
 
 mod select;
+mod signed;
 
 use hybrid_platform::time::{Duration, Instant};
 use std::net::SocketAddr;
@@ -43,6 +44,7 @@ use tokio_rustls::rustls::client::danger::{
 use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 
 use crate::StreamAcceptor;
+use signed::{ALPN_SIGNED, StreamKey};
 
 /// The file of the key pair in the server folder.
 pub const KEY_FILE: &str = "tunnel.key";
@@ -52,7 +54,7 @@ pub const PASS_FILE: &str = "tunnel.pass";
 pub const TICKET_ENV: &str = "HYBRID_TUNNEL_TICKET";
 /// Wait between attempts while the relay waits for its captcha.
 const CAPTCHA_RETRY: Duration = Duration::from_secs(5);
-const ALPN: &[u8] = b"hybrid-relay/1";
+const ALPN: &[u8] = b"soulshale-relay/1";
 /// The control protocol of relays without [`MoveAsk`].
 const VERSION: u16 = 1;
 /// The control protocol with the relay's Move message, tried first.
@@ -65,8 +67,8 @@ const HANDOFF_MIN: Duration = Duration::from_secs(5);
 const HANDOFF_MAX: Duration = Duration::from_secs(90);
 const STREAM_MAGIC: &[u8; 8] = b"SSRSTRM1";
 const MAX_FRAME: usize = 1024;
-const EXPORTER_LABEL: &[u8] = b"EXPORTER-hybrid-relay-auth";
-const AUTH_CONTEXT: &[u8] = b"hybrid-relay auth v1\0";
+const EXPORTER_LABEL: &[u8] = b"EXPORTER-soulshale-relay-auth";
+const AUTH_CONTEXT: &[u8] = b"soulshale-relay auth v1\0";
 const PROXY_SIGNATURE: &[u8; 12] = b"\r\n\r\n\0\r\nQUIT\n";
 /// Connecting, the TLS handshake, the authentication and opening a stream each get this.
 const STEP_TIMEOUT: Duration = Duration::from_secs(10);
@@ -221,6 +223,7 @@ impl Tunnel {
                 ticket: ticket.unwrap_or_else(|| hex(&crate::rand_bytes::<16>())),
                 shown: String::new(),
             }),
+            passes: Arc::default(),
         };
         acceptor
             .runtime()
@@ -359,6 +362,51 @@ fn store_pass(dir: &Path, relay: &str, pass: &str, expires: u64) -> std::io::Res
     hybrid_platform::fs::rename(&tmp, &path)
 }
 
+/// The passes on their way to [`PASS_FILE`]: only the newest one waits.
+#[derive(Debug, Default)]
+struct Passes(Mutex<PassQueue>);
+
+#[derive(Debug, Default)]
+struct PassQueue {
+    /// Pass and expiry offered last.
+    newest: Option<(String, u64)>,
+    /// The newest one is not written yet.
+    waiting: bool,
+    /// A writer runs.
+    writing: bool,
+}
+
+impl Passes {
+    /// Takes a pass to write; whether the caller has to start a writer ([`Passes::write`]).
+    fn offer(&self, pass: String, expires: u64) -> bool {
+        let mut q = lock(&self.0);
+        let new = Some((pass, expires));
+        if q.newest == new {
+            return false;
+        }
+        q.newest = new;
+        q.waiting = true;
+        !std::mem::replace(&mut q.writing, true)
+    }
+
+    /// Writes with `store` until nothing waits.
+    fn write(&self, mut store: impl FnMut(&str, u64)) {
+        loop {
+            let next = {
+                let mut q = lock(&self.0);
+                if !std::mem::take(&mut q.waiting) {
+                    q.writing = false;
+                    return;
+                }
+                q.newest.clone()
+            };
+            if let Some((pass, expires)) = next {
+                store(&pass, expires);
+            }
+        }
+    }
+}
+
 /// The link in a captcha refusal: the first word that is an http(s) URL.
 fn captcha_link(message: &str) -> String {
     message
@@ -457,6 +505,8 @@ struct Task {
     handoff: Arc<Mutex<Option<Handoff>>>,
     /// Pass and ticket for relays with a captcha.
     captcha: Mutex<Captcha>,
+    /// Writes of [`PASS_FILE`].
+    passes: Arc<Passes>,
     /// Hears every state change ([`Tunnel::start_observed`]).
     observer: Option<StateObserver>,
 }
@@ -586,14 +636,24 @@ impl Task {
         true
     }
 
-    /// Keeps a pass the relay sent.
+    /// Keeps a pass the relay sent. The file is written on a blocking thread, one write at a
+    /// time and only for a pass that is not the stored one.
     fn keep_pass(&self, pass: String, expires: u64) {
-        if let Err(e) = store_pass(&self.settings.dir, &self.settings.relay, &pass, expires) {
-            log::warn!("Tunnel: cannot keep the relay's pass in {PASS_FILE}: {e}");
+        {
+            let mut captcha = self.captcha.lock().unwrap_or_else(PoisonError::into_inner);
+            captcha.known = true;
+            captcha.pass.clone_from(&pass);
         }
-        let mut captcha = self.captcha.lock().unwrap_or_else(PoisonError::into_inner);
-        captcha.known = true;
-        captcha.pass = pass;
+        if self.passes.offer(pass, expires) {
+            let (passes, settings) = (Arc::clone(&self.passes), self.settings.clone());
+            tokio::task::spawn_blocking(move || {
+                passes.write(|pass, expires| {
+                    if let Err(e) = store_pass(&settings.dir, &settings.relay, pass, expires) {
+                        log::warn!("Tunnel: cannot keep the relay's pass in {PASS_FILE}: {e}");
+                    }
+                });
+            });
+        }
     }
 
     /// One connection to the best relay that takes it, from connecting to its end. `moving`:
@@ -677,6 +737,9 @@ impl Task {
         {
             return next("TLS keying material unavailable".into());
         }
+        let Ok(stream_key) = StreamKey::of(tls.get_ref().1) else {
+            return next("TLS keying material unavailable".into());
+        };
         let ready = tokio::time::timeout(STEP_TIMEOUT, self.handshake(&mut tls, &exporter)).await;
         let (name, address, max_players) = match ready {
             Ok(Ok(Ok(ready))) => ready,
@@ -713,7 +776,7 @@ impl Task {
             since: hybrid_platform::time::now(),
             relay: relay.label(),
         });
-        self.online(tls, addr, conn).await
+        self.online(tls, addr, conn, stream_key.map(Arc::new)).await
     }
 
     /// Ends once the players of the connection `conn` moved to a new one (or the handoff
@@ -786,7 +849,13 @@ impl Task {
     }
 
     /// The online tunnel: keep-alives and streams, until the relay closes it.
-    async fn online<S>(&self, tls: S, relay: SocketAddr, conn: u32) -> End
+    async fn online<S>(
+        &self,
+        tls: S,
+        relay: SocketAddr,
+        conn: u32,
+        stream_key: Option<Arc<StreamKey>>,
+    ) -> End
     where
         S: AsyncRead + tokio::io::AsyncWrite + Unpin,
     {
@@ -825,9 +894,13 @@ impl Task {
                         };
                         self.joins.fetch_add(1, Ordering::Relaxed);
                         let acceptor = self.acceptor.clone();
+                        let key = stream_key.clone();
                         tokio::spawn(async move {
-                            if let Err(e) = open_stream(&acceptor, relay, token, conn).await {
-                                log::debug!("Tunnel stream failed: {e}");
+                            match open_stream(relay, token, key.as_deref()).await {
+                                Ok((socket, player)) => {
+                                    acceptor.accept_tunnel(socket, player, conn);
+                                }
+                                Err(e) => log::debug!("Tunnel stream failed: {e}"),
                             }
                             drop(permit);
                         });
@@ -926,19 +999,19 @@ fn refused(r: &mut Reader<'_>) -> End {
     refusal(code, message)
 }
 
-/// Opens the stream of `token` and hands it to the network with the player's address.
 /// A place for one more player stream being opened, if fewer than [`MAX_OPENING`] are.
 fn opening_permit(opening: &Arc<Semaphore>) -> Option<OwnedSemaphorePermit> {
     Arc::clone(opening).try_acquire_owned().ok()
 }
 
+/// Opens the stream of `token`; returns it with the player's address. With the connection's
+/// `key` only a header the relay signed for this stream counts.
 async fn open_stream(
-    acceptor: &StreamAcceptor,
     relay: SocketAddr,
     token: [u8; 16],
-    conn: u32,
-) -> std::io::Result<()> {
-    let (socket, player) = tokio::time::timeout(STEP_TIMEOUT, async {
+    key: Option<&StreamKey>,
+) -> std::io::Result<(hybrid_platform::net::TcpStream, SocketAddr)> {
+    tokio::time::timeout(STEP_TIMEOUT, async {
         let mut s = hybrid_platform::net::connect(relay).await?;
         let _ = s.set_nodelay(true);
         let mut greeting = [0u8; 24];
@@ -955,13 +1028,14 @@ async fn open_stream(
         }
         let mut body = vec![0u8; len];
         s.read_exact(&mut body).await?;
+        if key.is_some_and(|k| !k.verify(&token, &head, &body)) {
+            return Err(invalid());
+        }
         let player = proxy_source(&head, &body).ok_or_else(invalid)?;
-        Ok::<_, std::io::Error>((s, player))
+        Ok((s, player))
     })
     .await
-    .map_err(|_| std::io::Error::from(std::io::ErrorKind::TimedOut))??;
-    acceptor.accept_tunnel(socket, player, conn);
-    Ok(())
+    .map_err(|_| std::io::Error::from(std::io::ErrorKind::TimedOut))?
 }
 
 /// The source address of a PROXY protocol v2 header (`head` = its first 16 bytes).
@@ -1119,7 +1193,8 @@ fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
-/// TLS 1.3 with the tunnel's ALPN; the web PKI, or a pinned fingerprint.
+/// TLS 1.3 with the tunnel's ALPN (with signed streams, and the one of relays before them); the
+/// web PKI, or a pinned fingerprint.
 fn client_config(fingerprint: &str) -> Result<rustls::ClientConfig, String> {
     let provider = provider();
     let builder = rustls::ClientConfig::builder_with_provider(Arc::clone(&provider))
@@ -1142,7 +1217,7 @@ fn client_config(fingerprint: &str) -> Result<rustls::ClientConfig, String> {
             }))
             .with_no_client_auth()
     };
-    config.alpn_protocols = vec![ALPN.to_vec()];
+    config.alpn_protocols = vec![ALPN_SIGNED.to_vec(), ALPN.to_vec()];
     Ok(config)
 }
 
@@ -1236,6 +1311,26 @@ mod tests {
         store_pass(&dir, "relay:25580", "00bb", 200).unwrap();
         assert_eq!(load_pass(&dir, "relay:25580", 150).as_deref(), Some("00bb"));
         hybrid_platform::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A pass sent again is not written again, and of several that come during a write only the
+    /// newest one is.
+    #[test]
+    fn a_pass_is_written_once() {
+        let passes = Passes::default();
+        assert!(passes.offer("a".into(), 1));
+        assert!(!passes.offer("b".into(), 1), "the writer takes it");
+        let mut written = Vec::new();
+        passes.write(|pass, expires| {
+            if written.is_empty() {
+                assert!(!passes.offer("c".into(), 2));
+                assert!(!passes.offer("d".into(), 3));
+            }
+            written.push((pass.to_owned(), expires));
+        });
+        assert_eq!(written, [("b".to_owned(), 1), ("d".to_owned(), 3)]);
+        assert!(!passes.offer("d".into(), 3), "written already");
+        assert!(passes.offer("d".into(), 4), "a new expiry");
     }
 
     #[test]

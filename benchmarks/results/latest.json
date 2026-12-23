@@ -862,22 +862,22 @@
         "unit": "ms",
         "better": "lower"
       },
-      "date": "20261210T221208Z",
-      "commit": "97bf210649f2",
+      "date": "20261221T224558Z",
+      "commit": "7255550d25a1",
       "results": {
         "paper": {
           "commands": 204,
           "mspt": {
             "source": "/tick query, mean of 100-tick windows",
             "windows": 12,
-            "mean": 4.48,
-            "p50": 4.08,
-            "p95": 7.57,
-            "p99": 13.98,
-            "max": 37.2
+            "mean": 4.31,
+            "p50": 3.93,
+            "p95": 7.63,
+            "p99": 11.86,
+            "max": 35.2
           },
-          "rss_mib": 1569.77,
-          "cpu_percent": 21.66,
+          "rss_mib": 1540.47,
+          "cpu_percent": 23.33,
           "observer_online": 1,
           "status": "ok",
           "limits": {
@@ -889,31 +889,32 @@
             "swap": false
           },
           "load": {
-            "seconds": 116.34,
-            "host_load": 0.86,
-            "host_load_per_cpu": 0.07,
-            "cpu_pressure_percent": 1.81,
-            "steal_percent": 0.0,
+            "seconds": 116.26,
+            "host_load": 0.74,
+            "host_load_per_cpu": 0.06,
+            "cpu_pressure_percent": 1.79,
+            "steal_percent": 0,
             "unreliable": false
           },
-          "headline": 4.48
+          "headline": 4.31
         },
         "hybrid-paper": {
           "commands": 204,
           "mspt": {
             "source": "tick log",
             "ticks": 1200,
-            "mean": 2.2,
-            "p50": 1.84,
-            "p95": 2.45,
-            "p99": 12.85,
-            "max": 33.75
+            "mean": 2.02,
+            "p50": 1.63,
+            "p95": 4.07,
+            "p99": 5.54,
+            "max": 9.61,
+            "stddev": 0.93
           },
-          "rss_mib": 239.38,
-          "cpu_percent": 6.07,
+          "rss_mib": 251.43,
+          "cpu_percent": 6.98,
           "observer_online": 1,
           "status": "ok",
-          "profile": "paper",
+          "profile": "balanced",
           "limits": {
             "profile": "4c8g",
             "cpus": 4,
@@ -923,28 +924,29 @@
             "swap": false
           },
           "load": {
-            "seconds": 95.0,
-            "host_load": 0.88,
+            "seconds": 94.37,
+            "host_load": 0.78,
             "host_load_per_cpu": 0.07,
-            "cpu_pressure_percent": 1.46,
-            "steal_percent": 0.0,
+            "cpu_pressure_percent": 1.58,
+            "steal_percent": 0,
             "unreliable": false
           },
-          "headline": 2.2
+          "headline": 2.02
         },
         "hybrid": {
           "commands": 204,
           "mspt": {
             "source": "tick log",
             "ticks": 1200,
-            "mean": 2.8,
-            "p50": 2.52,
-            "p95": 2.81,
-            "p99": 13.08,
-            "max": 31.12
+            "mean": 2.6,
+            "p50": 2.28,
+            "p95": 4.59,
+            "p99": 5.7,
+            "max": 8.62,
+            "stddev": 0.87
           },
-          "rss_mib": 240.99,
-          "cpu_percent": 6.63,
+          "rss_mib": 248.3,
+          "cpu_percent": 7.43,
           "observer_online": 1,
           "status": "ok",
           "profile": "vanilla",
@@ -957,28 +959,28 @@
             "swap": false
           },
           "load": {
-            "seconds": 95.0,
-            "host_load": 0.81,
+            "seconds": 94.37,
+            "host_load": 0.78,
             "host_load_per_cpu": 0.07,
-            "cpu_pressure_percent": 1.37,
-            "steal_percent": 0.0,
+            "cpu_pressure_percent": 1.39,
+            "steal_percent": 0,
             "unreliable": false
           },
-          "headline": 2.8
+          "headline": 2.6
         },
         "vanilla": {
           "commands": 204,
           "mspt": {
             "source": "/tick query, mean of 100-tick windows",
             "windows": 12,
-            "mean": 5.59,
-            "p50": 5.27,
-            "p95": 9.88,
-            "p99": 14.73,
-            "max": 42.0
+            "mean": 4.89,
+            "p50": 4.65,
+            "p95": 8.17,
+            "p99": 13.4,
+            "max": 30.6
           },
-          "rss_mib": 1308.14,
-          "cpu_percent": 23.61,
+          "rss_mib": 1289.36,
+          "cpu_percent": 24.91,
           "observer_online": 1,
           "status": "ok",
           "limits": {
@@ -990,14 +992,14 @@
             "swap": false
           },
           "load": {
-            "seconds": 110.85,
-            "host_load": 0.99,
-            "host_load_per_cpu": 0.08,
-            "cpu_pressure_percent": 7.5,
-            "steal_percent": 0.0,
+            "seconds": 111.48,
+            "host_load": 0.8,
+            "host_load_per_cpu": 0.07,
+            "cpu_pressure_percent": 8.03,
+            "steal_percent": 0,
             "unreliable": false
           },
-          "headline": 5.59
+          "headline": 4.89
         }
       }
     },
@@ -30274,22 +30276,22 @@
         "unit": "ms",
         "better": "lower"
       },
-      "date": "20261210T213254Z",
-      "commit": "97bf210649f2",
+      "date": "20261221T215638Z",
+      "commit": "7255550d25a1",
       "results": {
         "paper": {
           "commands": 4005,
           "mspt": {
             "source": "/tick query, mean of 100-tick windows",
             "windows": 12,
-            "mean": 34.67,
-            "p50": 33.82,
-            "p95": 40.09,
-            "p99": 51.56,
-            "max": 58.3
+            "mean": 33.73,
+            "p50": 33.03,
+            "p95": 39.66,
+            "p99": 46.59,
+            "max": 52.6
           },
-          "rss_mib": 1609.09,
-          "cpu_percent": 85.04,
+          "rss_mib": 1583.46,
+          "cpu_percent": 78.41,
           "observer_online": 1,
           "status": "ok",
           "limits": {
@@ -30301,31 +30303,32 @@
             "swap": false
           },
           "load": {
-            "seconds": 133.93,
-            "host_load": 1.05,
-            "host_load_per_cpu": 0.09,
-            "cpu_pressure_percent": 2.14,
-            "steal_percent": 0.0,
+            "seconds": 132.13,
+            "host_load": 1.02,
+            "host_load_per_cpu": 0.08,
+            "cpu_pressure_percent": 1.88,
+            "steal_percent": 0,
             "unreliable": false
           },
-          "headline": 34.67
+          "headline": 33.73
         },
         "hybrid-paper": {
           "commands": 4005,
           "mspt": {
             "source": "tick log",
             "ticks": 1200,
-            "mean": 18.07,
-            "p50": 18.07,
-            "p95": 18.86,
-            "p99": 19.12,
-            "max": 22.52
+            "mean": 18.87,
+            "p50": 18.46,
+            "p95": 25.34,
+            "p99": 33.19,
+            "max": 37.33,
+            "stddev": 3.37
           },
-          "rss_mib": 215.38,
-          "cpu_percent": 37.91,
+          "rss_mib": 222.9,
+          "cpu_percent": 41.59,
           "observer_online": 1,
           "status": "ok",
-          "profile": "paper",
+          "profile": "balanced",
           "limits": {
             "profile": "4c8g",
             "cpus": 4,
@@ -30335,28 +30338,29 @@
             "swap": false
           },
           "load": {
-            "seconds": 394.31,
-            "host_load": 0.76,
+            "seconds": 294.28,
+            "host_load": 0.72,
             "host_load_per_cpu": 0.06,
-            "cpu_pressure_percent": 0.53,
-            "steal_percent": 0.0,
+            "cpu_pressure_percent": 0.88,
+            "steal_percent": 0,
             "unreliable": false
           },
-          "headline": 18.07
+          "headline": 18.87
         },
         "hybrid": {
           "commands": 4005,
           "mspt": {
             "source": "tick log",
             "ticks": 1200,
-            "mean": 29.31,
-            "p50": 29.34,
-            "p95": 30.03,
-            "p99": 30.71,
-            "max": 31.87
+            "mean": 29.05,
+            "p50": 29.74,
+            "p95": 33.31,
+            "p99": 33.87,
+            "max": 41.05,
+            "stddev": 2.49
           },
-          "rss_mib": 210.49,
-          "cpu_percent": 59.84,
+          "rss_mib": 209.81,
+          "cpu_percent": 61.19,
           "observer_online": 1,
           "status": "ok",
           "profile": "vanilla",
@@ -30369,28 +30373,28 @@
             "swap": false
           },
           "load": {
-            "seconds": 393.69,
-            "host_load": 0.61,
-            "host_load_per_cpu": 0.05,
-            "cpu_pressure_percent": 0.45,
-            "steal_percent": 0.0,
+            "seconds": 294.31,
+            "host_load": 0.76,
+            "host_load_per_cpu": 0.06,
+            "cpu_pressure_percent": 0.64,
+            "steal_percent": 0,
             "unreliable": false
           },
-          "headline": 29.31
+          "headline": 29.05
         },
         "vanilla": {
           "commands": 4005,
           "mspt": {
             "source": "/tick query, mean of 100-tick windows",
             "windows": 11,
-            "mean": 92.58,
-            "p50": 92.36,
-            "p95": 93.76,
-            "p99": 99.42,
-            "max": 101.4
+            "mean": 96.32,
+            "p50": 96.04,
+            "p95": 97.68,
+            "p99": 103.51,
+            "max": 105.3
           },
-          "rss_mib": 1376.1,
-          "cpu_percent": 103.95,
+          "rss_mib": 1393.05,
+          "cpu_percent": 102.37,
           "observer_online": 1,
           "status": "ok",
           "limits": {
@@ -30402,14 +30406,14 @@
             "swap": false
           },
           "load": {
-            "seconds": 265.02,
-            "host_load": 0.94,
-            "host_load_per_cpu": 0.08,
-            "cpu_pressure_percent": 3.19,
-            "steal_percent": 0.0,
+            "seconds": 275.58,
+            "host_load": 1.11,
+            "host_load_per_cpu": 0.09,
+            "cpu_pressure_percent": 3.45,
+            "steal_percent": 0,
             "unreliable": false
           },
-          "headline": 92.58
+          "headline": 96.32
         }
       }
     },
@@ -32799,9 +32803,9 @@
     }
   },
   "suite": 1,
-  "date": "20261218T171640Z",
-  "commit": "9cd00194db0d",
-  "code_commit": "f07574801a69",
+  "date": "20261221T213659Z",
+  "commit": "7255550d25a1",
+  "code_commit": "7255550d25a1",
   "environment": {
     "host": "benchmark server: 10 CPUs (2-11) of an AMD Ryzen 5 5560U with Radeon Graphics, 12 GiB RAM, Linux 7.0.14-31-pve (lxc) on a host with 12 CPUs and 28 GiB; nothing else runs on it during runs",
     "limits": "every server (and the proxy's backend) runs in a cgroup pinned to the first 4 CPUs of the test server with a CPU quota of 400 % and 8 GiB memory, no swap (profile 4c8g; the weak scenario: 1 CPU, 1 GiB), so numbers stay comparable when the test server gets more cores or RAM",

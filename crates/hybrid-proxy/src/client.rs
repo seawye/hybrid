@@ -6,7 +6,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use hybrid_net::{AuthResult, ConnectionGuard, is_valid_player_name};
-use hybrid_protocol::packets::handshake::Intent;
+use hybrid_protocol::packets::handshake::{Intent, plain_host};
 use hybrid_protocol::packets::{login, status};
 use hybrid_protocol::sets::{ServerboundHandshake, ServerboundLogin, ServerboundStatus};
 use hybrid_protocol::text::{Component, JsonComponent};
@@ -116,7 +116,7 @@ pub(crate) async fn handle(
 pub(crate) async fn handle_virtual(
     shared: Arc<Shared>,
     from_client: tokio::sync::mpsc::Receiver<Vec<u8>>,
-    to_client: tokio::sync::mpsc::Sender<Vec<u8>>,
+    to_client: hybrid_net::BodySender,
     addr: SocketAddr,
     guard: ConnectionGuard,
     profile: GameProfile,
@@ -199,13 +199,7 @@ async fn pre_play(
     let flush = limits.read_timeout;
     let ServerboundHandshake::Intention(hs) =
         recv(rx, deadline, ServerboundHandshake::decode).await?;
-    // Forge and similar clients append data after a NUL; a trailing dot is a FQDN.
-    let address = hs
-        .host
-        .split('\0')
-        .next()
-        .unwrap_or_default()
-        .trim_end_matches('.');
+    let address = plain_host(&hs.host);
     let host = address.to_ascii_lowercase();
     // Where the client reconnects to after a transfer: the address it used.
     let transfer_to = (hs.protocol_version >= TRANSFER_SINCE && vouched.is_none())
@@ -297,6 +291,7 @@ async fn pre_play(
             Online {
                 name: profile.name.clone(),
                 server: None,
+                playing: false,
                 address: addr,
                 control,
                 transfer_to,

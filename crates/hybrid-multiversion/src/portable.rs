@@ -1,26 +1,43 @@
-//! Item stacks below the newest step. The newest step keeps only the *portable* data
-//! components for clients older than its own version: the ones whose codec every version from
-//! 1.20.5 on can read and every step can convert (names, lore, damage, enchantments, colours,
-//! potions, maps, trims, model data). Each older step reads them in its newer version's codec
-//! and writes them in its older one; their registry ids follow the step's tables.
+//! Item stacks below the newest steps. The step to 26.2 keeps only the *portable* data
+//! components for clients older than its own version: the ones every step below it can convert
+//! (names, lore, damage, enchantments, colours, potions, maps, books, contents) and the ones
+//! that decide how an item looks ([`crate::looks`]). Each older step reads them in its newer
+//! version's codec and writes them in its older one; their registry ids follow the step's
+//! tables.
+//!
+//! A portable component need not exist in every version: the tables of component types, which
+//! are generated from each version's registry, say since when a client knows it. A step whose
+//! older version lacks a component reads its value and leaves it out (`item_model` ends at the
+//! step to 1.21.1, `tooltip_display` becomes the older hide flags at the step to 1.21.4,
+//! [`crate::looks::tooltip`]).
 //!
 //! Every vanilla item keeps its default components (the client has them built in), so what is
 //! lost for older clients is only what a stack changes beyond the portable ones.
+//!
+//! The way back (creative inventory) goes through the same code, up to the server's version:
+//! clients of 26.2 and 26.3 have every component, so theirs are all kept ([`Items::other`]).
 
 use crate::Result;
 use crate::common::Registries;
 use crate::io;
+use crate::items::{self, Maps};
 use crate::legacy::V1_20_5;
-use crate::step::{V1_21, V1_21_2, V1_21_4, V1_21_5, V26_1};
-use crate::table::Tables;
+use crate::looks::copy_sound;
+use crate::looks::tooltip::{self, Tooltip};
+use crate::step::{V1_21, V1_21_2, V1_21_4, V1_21_5, V26_1, V26_2, V26_4};
+use crate::table::{Remap, Tables};
 use hybrid_base::jcast;
 use hybrid_protocol::Error;
 use hybrid_protocol::codec::{Reader, write_varint};
+use hybrid_protocol::components::{MAX_LIST, registry_refs_in};
 
-/// The components older clients get, sorted.
+/// The components clients older than 26.2 get (each from the version on that has it), sorted.
 pub(crate) const PORTABLE: &[&str] = &[
+    "minecraft:banner_patterns",
     "minecraft:base_color",
+    "minecraft:block_state",
     "minecraft:bundle_contents",
+    "minecraft:charged_projectiles",
     "minecraft:container",
     "minecraft:custom_model_data",
     "minecraft:custom_name",
@@ -28,28 +45,87 @@ pub(crate) const PORTABLE: &[&str] = &[
     "minecraft:dyed_color",
     "minecraft:enchantment_glint_override",
     "minecraft:enchantments",
+    "minecraft:equippable",
+    "minecraft:firework_explosion",
+    "minecraft:fireworks",
+    "minecraft:item_model",
     "minecraft:item_name",
+    "minecraft:lodestone_tracker",
     "minecraft:lore",
     "minecraft:map_id",
     "minecraft:max_damage",
     "minecraft:max_stack_size",
+    "minecraft:pot_decorations",
     "minecraft:potion_contents",
+    "minecraft:profile",
     "minecraft:rarity",
     "minecraft:repair_cost",
     "minecraft:stored_enchantments",
+    "minecraft:tooltip_display",
+    "minecraft:tooltip_style",
     "minecraft:trim",
     "minecraft:unbreakable",
     "minecraft:writable_book_content",
     "minecraft:written_book_content",
 ];
 
+/// The components the steps from 26.2 to the server's version cannot take over with only their
+/// registry ids rewritten: their codec changed or they hold stacks that may have such ones.
+const RESHAPED: &[&str] = &[
+    "minecraft:bundle_contents",
+    "minecraft:charged_projectiles",
+    "minecraft:container",
+    "minecraft:equippable",
+    "minecraft:pot_decorations",
+    "minecraft:sulfur_cube_content",
+    "minecraft:tooltip_display",
+    "minecraft:use_remainder",
+];
+
 /// Most container and bundle levels a stack may be nested in (a shulker box in a bundle in a
 /// shulker box is two).
 const MAX_NESTING: u8 = 4;
+/// The same for stacks of 26.2 and 26.3 clients, which see every level.
+const MAX_NESTING_FULL: u8 = 32;
+/// Hidden effects under one effect (`hybrid_protocol::components::MAX_HIDDEN_EFFECTS`).
+pub(crate) const MAX_EFFECT_DEPTH: u8 = 32;
+
+/// Most bytes of a stack from an older client, with room for forms longer than the server's.
+const MAX_CLIENT_STACK: usize = 2 * hybrid_protocol::item::MAX_PATCH_BYTES;
 
 /// Whether older clients get a component.
 pub(crate) fn portable(name: &str) -> bool {
     PORTABLE.binary_search(&name).is_ok()
+}
+
+/// How a patch holds its values: as they are (trusted) or each after its length (untrusted,
+/// from clients since 1.21.5).
+#[derive(Clone, Copy)]
+pub(crate) enum Form {
+    Trusted,
+    Delimited,
+}
+
+/// Writes one component (type, value) of a patch.
+pub(crate) fn write_component(out: &mut Vec<u8>, t: i32, value: &[u8], form: Form) {
+    write_varint(out, t);
+    if matches!(form, Form::Delimited) {
+        io::write_len(out, value.len());
+    }
+    out.extend_from_slice(value);
+}
+
+/// The stack of a 26.2 or 26.3 client's `set_creative_mode_slot` (the rest of the packet) in
+/// the step's newer version. `false`: the server cannot read it, the packet is dropped.
+pub(crate) fn creative_stack(t: &Tables, r: &mut Reader<'_>, out: &mut Vec<u8>) -> bool {
+    let items = Items {
+        t,
+        // Its synchronised entries are the server's.
+        regs: &Registries::default(),
+        clientbound: false,
+        depth: 0,
+    };
+    items.client_stack(r, out).is_ok()
 }
 
 /// Translation direction of one step.
@@ -80,6 +156,20 @@ impl Items<'_> {
         }
     }
 
+    /// The direction for the stacks inside a component of this one, up to the most levels.
+    pub(crate) fn nested(&self) -> Result<Self> {
+        // The steps after this one stop at the lower limit: drop deeper stacks here already.
+        let full = self.from() >= V26_2 && !(self.clientbound && self.to() < V26_2);
+        let max = if full { MAX_NESTING_FULL } else { MAX_NESTING };
+        if self.depth >= max {
+            return Err(Error::Invalid("item nesting"));
+        }
+        Ok(Self {
+            depth: self.depth.saturating_add(1),
+            ..*self
+        })
+    }
+
     /// A static registry id in the target version.
     pub(crate) fn id(&self, registry: &str, id: i32) -> Option<i32> {
         if self.clientbound {
@@ -98,7 +188,8 @@ impl Items<'_> {
             Some(d) => d
                 .to_old
                 .iter()
-                .position(|&o| o == id)
+                .zip(&d.fallback)
+                .position(|(&o, &fallback)| o == id && !fallback)
                 .and_then(|i| i32::try_from(i).ok()),
             None => Some(id),
         }
@@ -128,20 +219,68 @@ impl Items<'_> {
 
     /// The target id of a component type, if the target version has it.
     pub(crate) fn component_type(&self, id: i32) -> Option<i32> {
+        if !self.clientbound && self.t.protocol == V26_2 {
+            return crate::v26_2::component_to_new(id);
+        }
         self.id("minecraft:data_component_type", id)
     }
 
-    /// The name of a component type of the source version.
-    fn component_name(&self, id: i32) -> Option<&'static str> {
-        let new = if self.clientbound {
-            id
+    /// The component types of the step's older version, by id.
+    fn old_component_types(&self) -> &'static [&'static str] {
+        crate::STEPS
+            .iter()
+            .find(|t| t.next_protocol == self.t.protocol)
+            .map_or(&[], |t| t.new_data_component_types)
+    }
+
+    /// The target id of a component type by name.
+    pub(crate) fn target_type(&self, name: &str) -> Option<i32> {
+        let names = if self.clientbound {
+            self.old_component_types()
         } else {
-            self.t.newer("minecraft:data_component_type", id)?
+            self.t.new_data_component_types
         };
-        self.t
-            .new_data_component_types
-            .get(usize::try_from(new).ok()?)
-            .copied()
+        let i = names.iter().position(|n| *n == name)?;
+        i32::try_from(i).ok()
+    }
+
+    /// The name of a component type of the source version.
+    pub(crate) fn component_name(&self, id: i32) -> Option<&'static str> {
+        let (names, id) = match (self.clientbound, self.component_type(id)) {
+            (true, _) => (self.t.new_data_component_types, id),
+            (false, Some(new)) => (self.t.new_data_component_types, new),
+            // Only the older version has it.
+            (false, None) => (self.old_component_types(), id),
+        };
+        names.get(usize::try_from(id).ok()?).copied()
+    }
+
+    /// A component of a 26.2 or 26.3 client with the registry ids of the newer version. The
+    /// codecs are the server's, except that the sound of `consumable` became optional in 26.4.
+    fn other(&self, t: i32, name: &str, r: &mut Reader<'_>, out: &mut Vec<u8>) -> Result<()> {
+        let t = u16::try_from(t).map_err(|_| Error::Invalid("component type"))?;
+        let mut refs = Vec::new();
+        if name != "minecraft:consumable" {
+            return items::value_to_old(t, r, out, &ToNewer(*self), &mut refs);
+        }
+        let mut value = Vec::new();
+        io::bytes(r, &mut value, 4)?;
+        io::varint(r, &mut value)?;
+        self.sound_to_optional(r, &mut value, copy_sound)?;
+        let head = value.len();
+        value.extend_from_slice(r.rest());
+        let mut v = Reader::new(&value);
+        let mut new = Vec::new();
+        items::value_to_old(t, &mut v, &mut new, &ToNewer(*self), &mut refs)?;
+        if self.to() < V26_4 {
+            // 26.3 still requires the sound.
+            let empty = crate::generated::v26_3::OLD_SOUND_EVENT_INTENTIONALLY_EMPTY;
+            crate::v26_3::consumable(&new, out, empty)?;
+        } else {
+            out.extend_from_slice(&new);
+        }
+        let used = value.len().saturating_sub(v.remaining());
+        r.skip(used.checked_sub(head).ok_or(Error::UnexpectedEnd)?)
     }
 
     /// `ItemStack.OPTIONAL_STREAM_CODEC`: count, then item and patch unless empty.
@@ -206,9 +345,19 @@ impl Items<'_> {
     /// `DataComponentPatch` (trusted): components of other than the portable types cannot be
     /// read; such a stack fails (the packet is dropped).
     pub(crate) fn patch(&self, r: &mut Reader<'_>, out: &mut Vec<u8>) -> Result<()> {
+        self.patch_as(r, out, Form::Trusted, Form::Trusted)
+    }
+
+    fn patch_as(
+        &self,
+        r: &mut Reader<'_>,
+        out: &mut Vec<u8>,
+        read: Form,
+        write: Form,
+    ) -> Result<()> {
         let added = io::len(r, 256, 1)?;
         let removed = io::len(r, 256, 1)?;
-        let (kept, values) = self.typed(r, added)?;
+        let (kept, values) = self.typed(r, added, read, write)?;
         let mut removals = Vec::new();
         let mut kept_removed = 0usize;
         for _ in 0..removed {
@@ -227,77 +376,105 @@ impl Items<'_> {
     /// A list of typed components (an exact component predicate of a merchant cost).
     pub(crate) fn components(&self, r: &mut Reader<'_>, out: &mut Vec<u8>) -> Result<()> {
         let n = io::len(r, 256, 1)?;
-        let (kept, values) = self.typed(r, n)?;
+        let (kept, values) = self.typed(r, n, Form::Trusted, Form::Trusted)?;
         io::write_len(out, kept);
         out.extend_from_slice(&values);
         Ok(())
     }
 
-    /// `n` components (type, value): how many the target keeps and their bytes.
-    fn typed(&self, r: &mut Reader<'_>, n: usize) -> Result<(usize, Vec<u8>)> {
+    /// `n` components (type, value): how many the target keeps and their bytes. Types that
+    /// cannot be read are left out where their length is known and fail otherwise.
+    fn typed(
+        &self,
+        r: &mut Reader<'_>,
+        n: usize,
+        read: Form,
+        write: Form,
+    ) -> Result<(usize, Vec<u8>)> {
         let mut values = Vec::new();
         let mut kept = 0usize;
+        let mut tooltip = Tooltip::new(self);
+        // A value of the server that this code cannot convert is left out: its packet has more
+        // than this one component.
+        let skips = self.clientbound && self.from() >= V26_2 && matches!(read, Form::Trusted);
         for _ in 0..n {
             let t = r.varint()?;
-            let name = self
-                .component_name(t)
-                .filter(|n| portable(n))
-                .ok_or(Error::Invalid(
-                    "data component an older version cannot read",
-                ))?;
+            let mut own;
+            let value = match read {
+                Form::Trusted => &mut *r,
+                Form::Delimited => {
+                    let len = io::len(r, 1 << 20, 1)?;
+                    own = Reader::new(r.take(len)?);
+                    &mut own
+                }
+            };
+            let start = value.rest();
+            let at = value.clone();
             let mut v = Vec::new();
-            let keep = self.component(name, r, &mut v)?;
-            if keep && let Some(t) = self.component_type(t) {
-                write_varint(&mut values, t);
-                values.extend_from_slice(&v);
+            let name = self.component_name(t);
+            // Clients of 26.2 and 26.3 have every component the newer version has.
+            let full = self.from() >= V26_2 && self.component_type(t).is_some();
+            let keep = match name {
+                Some(name) if tooltip.read(self, name, value)? => Ok(false),
+                Some(name) if full && !RESHAPED.contains(&name) => {
+                    self.other(t, name, value, &mut v).map(|()| true)
+                }
+                Some(name) if full || self.reads(name) => self.component(name, value, &mut v),
+                _ if matches!(read, Form::Delimited) => continue,
+                _ => Err(Error::Invalid(
+                    "data component an older version cannot read",
+                )),
+            };
+            let keep = match keep {
+                Err(_) if skips => {
+                    *value = at;
+                    self.skip(t, value)?;
+                    false
+                }
+                keep => keep?,
+            };
+            if matches!(read, Form::Delimited) && value.remaining() != 0 {
+                return Err(Error::Invalid("data component length"));
+            }
+            if keep
+                && let Some(name) = name
+                && let Some(t) = self.component_type(t)
+            {
+                let used = start.len().saturating_sub(value.remaining());
+                write_component(&mut values, t, &v, write);
                 kept = kept.saturating_add(1);
+                let value = start.get(..used).unwrap_or_default();
+                tooltip.kept(self, name, value, values.len());
             }
         }
+        kept = kept.saturating_add(tooltip.finish(self, &mut values, write)?);
         Ok((kept, values))
     }
 
-    /// `DataComponentPatch` with length-prefixed values (untrusted, from clients, 1.21.5): the
-    /// portable components are converted, the others left out.
-    pub(crate) fn delimited_patch(&self, r: &mut Reader<'_>, out: &mut Vec<u8>) -> Result<()> {
-        let added = io::len(r, 256, 2)?;
-        let removed = io::len(r, 256, 1)?;
-        let mut values = Vec::new();
-        let mut kept = 0usize;
-        for _ in 0..added {
-            let t = r.varint()?;
-            let len = io::len(r, 1 << 20, 1)?;
-            let mut value = Reader::new(r.take(len)?);
-            let Some(name) = self.component_name(t).filter(|n| portable(n)) else {
-                continue;
-            };
-            let mut v = Vec::new();
-            if self.component(name, &mut value, &mut v)?
-                && let Some(t) = self.component_type(t)
-            {
-                write_varint(&mut values, t);
-                io::write_len(&mut values, v.len());
-                values.extend_from_slice(&v);
-                kept = kept.saturating_add(1);
-            }
-        }
-        let mut removals = Vec::new();
-        let mut kept_removed = 0usize;
-        for _ in 0..removed {
-            if let Some(t) = self.component_type(r.varint()?) {
-                write_varint(&mut removals, t);
-                kept_removed = kept_removed.saturating_add(1);
-            }
-        }
-        io::write_len(out, kept);
-        io::write_len(out, kept_removed);
-        out.extend_from_slice(&values);
-        out.extend_from_slice(&removals);
-        Ok(())
+    /// Skips a value of component type `t` of the source version, 26.2 or newer: its codecs are
+    /// the server's.
+    fn skip(&self, t: i32, r: &mut Reader<'_>) -> Result<()> {
+        let codec = |t: u16| {
+            let newest = crate::step::to_newest;
+            newest("minecraft:data_component_type", self.from(), i32::from(t))
+        };
+        let t = u16::try_from(t).map_err(|_| Error::Invalid("component type"))?;
+        let len = registry_refs_in(t, r.rest(), &mut Vec::new(), &codec)?;
+        r.skip(len)
+    }
+
+    /// Whether [`Self::component`] reads a component of the source version.
+    fn reads(&self, name: &str) -> bool {
+        portable(name) || self.from() < V1_21_5 && tooltip::OLD_TYPES.contains(&name)
     }
 
     /// A stack a client sends for its creative inventory: trusted codec before 1.21.5,
     /// length-prefixed values from then on.
     pub(crate) fn client_stack(&self, r: &mut Reader<'_>, out: &mut Vec<u8>) -> Result<()> {
+        // The server takes no larger stack: not worth translating.
+        if r.remaining() > MAX_CLIENT_STACK {
+            return Err(Error::Invalid("item stack size"));
+        }
         if self.from() < V1_20_5 {
             return crate::legacy::client_stack(self, r, out, true);
         }
@@ -311,47 +488,14 @@ impl Items<'_> {
             .ok_or(Error::Invalid("item unknown to the newer version"))?;
         write_varint(out, count);
         write_varint(out, item);
-        let mut patch = Vec::new();
-        if self.from() >= V1_21_5 {
-            self.delimited_patch(r, &mut patch)?;
-        } else {
-            self.patch(r, &mut patch)?;
-        }
-        if self.to() >= V1_21_5 && self.from() < V1_21_5 {
-            // Trusted → delimited: prefix each value with its length.
-            let mut pr = Reader::new(&patch);
-            let added = io::len(&mut pr, 256, 1)?;
-            let removed = io::len(&mut pr, 256, 1)?;
-            io::write_len(out, added);
-            io::write_len(out, removed);
-            for _ in 0..added {
-                let t = pr.varint()?;
-                let name = self
-                    .t
-                    .new_data_component_types
-                    .get(usize::try_from(t).unwrap_or(usize::MAX))
-                    .copied()
-                    .ok_or(Error::Invalid("component type"))?;
-                let start = pr.rest();
-                skip_component(
-                    name,
-                    &mut pr,
-                    self.to(),
-                    self.t.new_data_component_types,
-                    MAX_NESTING.saturating_add(2),
-                )?;
-                let len = start.len().saturating_sub(pr.remaining());
-                write_varint(out, t);
-                io::write_len(out, len);
-                out.extend_from_slice(start.get(..len).ok_or(Error::UnexpectedEnd)?);
+        let form = |protocol: i32| {
+            if protocol >= V1_21_5 {
+                Form::Delimited
+            } else {
+                Form::Trusted
             }
-            for _ in 0..removed {
-                io::varint(&mut pr, out)?;
-            }
-        } else {
-            out.extend_from_slice(&patch);
-        }
-        Ok(())
+        };
+        self.patch_as(r, out, form(self.from()), form(self.to()))
     }
 
     /// A stack in a container click before 1.21.5, for a newer version: item and count, the
@@ -403,7 +547,7 @@ impl Items<'_> {
         if io::boolean(r, out)? {
             io::bytes(r, out, 4)?;
         }
-        let n = io::len(r, 256, 2)?;
+        let n = io::len(r, MAX_LIST, 7)?;
         let mut list = Vec::new();
         let mut kept = 0usize;
         for _ in 0..n {
@@ -443,7 +587,7 @@ impl Items<'_> {
     ) -> Result<bool> {
         if from >= V1_21_4 {
             let mut value = Vec::new();
-            let floats = io::len(r, 1024, 4)?;
+            let floats = io::len(r, MAX_LIST, 4)?;
             let mut first = None;
             io::write_len(&mut value, floats);
             for _ in 0..floats {
@@ -451,15 +595,15 @@ impl Items<'_> {
                 first.get_or_insert(f);
                 value.extend_from_slice(&f.to_be_bytes());
             }
-            let flags = io::len(r, 1024, 1)?;
+            let flags = io::len(r, MAX_LIST, 1)?;
             io::write_len(&mut value, flags);
             io::bytes(r, &mut value, flags)?;
-            let strings = io::len(r, 1024, 1)?;
+            let strings = io::len(r, MAX_LIST, 1)?;
             io::write_len(&mut value, strings);
             for _ in 0..strings {
                 io::string(r, &mut value)?;
             }
-            let colors = io::len(r, 1024, 4)?;
+            let colors = io::len(r, MAX_LIST, 4)?;
             io::write_len(&mut value, colors);
             io::bytes(r, &mut value, colors.saturating_mul(4))?;
             if to >= V1_21_4 {
@@ -489,10 +633,7 @@ impl Items<'_> {
     /// `container`: optional stacks (templates with a presence flag from 26.1 on).
     #[inline]
     fn container(&self, from: i32, to: i32, r: &mut Reader<'_>, out: &mut Vec<u8>) -> Result<()> {
-        let nested = Items {
-            depth: self.depth.saturating_add(1),
-            ..*self
-        };
+        let nested = self.nested()?;
         // Optional stacks: templates with a presence flag from 26.1 on.
         let n = io::len(r, 256, 1)?;
         io::write_len(out, n);
@@ -524,7 +665,12 @@ impl Items<'_> {
     }
 
     /// One portable component value from the source into the target version. `false` drops it.
-    fn component(&self, name: &str, r: &mut Reader<'_>, out: &mut Vec<u8>) -> Result<bool> {
+    pub(crate) fn component(
+        &self,
+        name: &str,
+        r: &mut Reader<'_>,
+        out: &mut Vec<u8>,
+    ) -> Result<bool> {
         let (from, to) = (self.from(), self.to());
         // `show_in_tooltip` flags until 1.21.4 (1.21.5 moved them to `tooltip_display`).
         let read_show = |r: &mut Reader<'_>| -> Result<bool> {
@@ -563,7 +709,7 @@ impl Items<'_> {
                 write_show(out, show);
             }
             "enchantments" | "stored_enchantments" => {
-                let n = io::len(r, 1024, 2)?;
+                let n = io::len(r, MAX_LIST, 2)?;
                 let mut list = Vec::new();
                 let mut kept = 0usize;
                 for _ in 0..n {
@@ -582,23 +728,17 @@ impl Items<'_> {
             }
             "potion_contents" => self.potion_contents(from, to, r, out)?,
             "custom_model_data" => return Self::custom_model_data(from, to, r, out),
-            "container" | "bundle_contents" if self.depth >= MAX_NESTING => {
-                return Err(Error::Invalid("item nesting"));
-            }
             "container" => self.container(from, to, r, out)?,
-            "bundle_contents" => {
-                let nested = Items {
-                    depth: self.depth.saturating_add(1),
-                    ..*self
-                };
-                let n = io::len(r, 1024, 3)?;
+            "bundle_contents" | "charged_projectiles" => {
+                let nested = self.nested()?;
+                let n = io::len(r, MAX_LIST, 3)?;
                 io::write_len(out, n);
                 for _ in 0..n {
                     nested.particle_item(r, out)?;
                 }
             }
             "writable_book_content" => {
-                let n = io::len(r, 1024, 2)?;
+                let n = io::len(r, MAX_LIST, 2)?;
                 io::write_len(out, n);
                 for _ in 0..n {
                     io::string(r, out)?;
@@ -616,7 +756,7 @@ impl Items<'_> {
                 }
                 io::string(r, out)?;
                 io::varint(r, out)?;
-                let n = io::len(r, 1024, 2)?;
+                let n = io::len(r, MAX_LIST, 2)?;
                 io::write_len(out, n);
                 // Pages may hold click events (1.21.5 changed their shape).
                 let old_events = self.clientbound
@@ -647,16 +787,43 @@ impl Items<'_> {
                 write_show(out, show);
                 return Ok(ok);
             }
-            _ => return Err(Error::Invalid("data component")),
+            _ => return self.look(name, r, out),
         }
         Ok(true)
+    }
+}
+
+/// The ids of a step's newer version in a value of its older one (for [`Items::other`]).
+struct ToNewer<'a>(Items<'a>);
+
+impl Maps for ToNewer<'_> {
+    fn registry(&self, name: &str) -> Option<&'static Remap> {
+        (self.0.t.remap)(name)
+    }
+
+    fn id(&self, registry: &str, id: i32) -> Option<i32> {
+        self.0.id(registry, id)
+    }
+
+    fn component(&self, t: u16) -> Option<u16> {
+        self.0
+            .component_type(i32::from(t))
+            .and_then(|t| u16::try_from(t).ok())
+    }
+
+    fn codec_type(&self, t: u16) -> Option<u16> {
+        crate::step::to_newest(
+            "minecraft:data_component_type",
+            self.0.t.next_protocol,
+            i32::from(self.component(t)?),
+        )
     }
 }
 
 /// `MobEffectInstance.Details`: amplifier, duration, ambient, particles, icon, and optionally
 /// the hidden effect underneath (recursive; the same in every version).
 fn effect_details(r: &mut Reader<'_>, out: &mut Vec<u8>, depth: u8) -> Result<()> {
-    if depth > 16 {
+    if depth > MAX_EFFECT_DEPTH {
         return Err(Error::Invalid("effect details too deep"));
     }
     io::varint(r, out)?;
@@ -664,148 +831,6 @@ fn effect_details(r: &mut Reader<'_>, out: &mut Vec<u8>, depth: u8) -> Result<()
     io::bytes(r, out, 3)?;
     if io::boolean(r, out)? {
         effect_details(r, out, depth.saturating_add(1))?;
-    }
-    Ok(())
-}
-
-/// Skips a stack (`optional`: may be empty) in the codec of protocol `proto`, with portable
-/// components named by `names`.
-fn skip_stack(
-    r: &mut Reader<'_>,
-    proto: i32,
-    names: &[&str],
-    optional: bool,
-    depth: u8,
-) -> Result<()> {
-    if proto >= V26_1 {
-        if optional && r.u8()? == 0 {
-            return Ok(());
-        }
-        r.varint()?;
-        r.varint()?;
-    } else {
-        if r.varint()? <= 0 {
-            return Ok(());
-        }
-        r.varint()?;
-    }
-    let added = io::len(r, 256, 1)?;
-    let removed = io::len(r, 256, 1)?;
-    for _ in 0..added {
-        let t = r.varint()?;
-        let name = names
-            .get(usize::try_from(t).unwrap_or(usize::MAX))
-            .ok_or(Error::Invalid("component type"))?;
-        skip_component(name, r, proto, names, depth)?;
-    }
-    for _ in 0..removed {
-        r.varint()?;
-    }
-    Ok(())
-}
-
-/// Skips one portable component value in the codec of protocol `proto` (nested component
-/// types named by `names`).
-fn skip_component(
-    name: &str,
-    r: &mut Reader<'_>,
-    proto: i32,
-    names: &[&str],
-    depth: u8,
-) -> Result<()> {
-    let depth = depth.checked_sub(1).ok_or(Error::Invalid("item nesting"))?;
-    let mut sink = Vec::new();
-    let show = usize::from(proto < V1_21_5);
-    match name.trim_start_matches("minecraft:") {
-        "max_stack_size" | "max_damage" | "damage" | "rarity" | "repair_cost" | "map_id"
-        | "base_color" => {
-            r.varint()?;
-        }
-        "enchantment_glint_override" => r.skip(1)?,
-        "custom_name" | "item_name" => io::nbt(r, &mut sink)?,
-        "lore" => {
-            for _ in 0..io::len(r, 256, 1)? {
-                io::nbt(r, &mut sink)?;
-            }
-        }
-        "unbreakable" => r.skip(show)?,
-        "dyed_color" => r.skip(4usize.saturating_add(show))?,
-        "enchantments" | "stored_enchantments" => {
-            for _ in 0..io::len(r, 1024, 2)? {
-                r.varint()?;
-                r.varint()?;
-            }
-            r.skip(show)?;
-        }
-        "potion_contents" => {
-            if r.u8()? != 0 {
-                r.varint()?;
-            }
-            if r.u8()? != 0 {
-                r.skip(4)?;
-            }
-            for _ in 0..io::len(r, 256, 2)? {
-                r.varint()?;
-                effect_details(r, &mut sink, 0)?;
-            }
-            if proto >= V1_21_2 && r.u8()? != 0 {
-                r.string(io::MAX_STRING)?;
-            }
-        }
-        "custom_model_data" => {
-            if proto >= V1_21_4 {
-                let n = io::len(r, 1024, 4)?;
-                r.skip(n.saturating_mul(4))?;
-                let n = io::len(r, 1024, 1)?;
-                r.skip(n)?;
-                for _ in 0..io::len(r, 1024, 1)? {
-                    r.string(io::MAX_STRING)?;
-                }
-                let n = io::len(r, 1024, 4)?;
-                r.skip(n.saturating_mul(4))?;
-            } else {
-                r.varint()?;
-            }
-        }
-        "trim" => {
-            r.varint()?;
-            r.varint()?;
-            r.skip(show)?;
-        }
-        "container" => {
-            for _ in 0..io::len(r, 256, 1)? {
-                skip_stack(r, proto, names, true, depth)?;
-            }
-        }
-        "bundle_contents" => {
-            for _ in 0..io::len(r, 1024, 3)? {
-                skip_stack(r, proto, names, false, depth)?;
-            }
-        }
-        "writable_book_content" => {
-            for _ in 0..io::len(r, 1024, 2)? {
-                r.string(io::MAX_STRING)?;
-                if r.u8()? != 0 {
-                    r.string(io::MAX_STRING)?;
-                }
-            }
-        }
-        "written_book_content" => {
-            r.string(io::MAX_STRING)?;
-            if r.u8()? != 0 {
-                r.string(io::MAX_STRING)?;
-            }
-            r.string(io::MAX_STRING)?;
-            r.varint()?;
-            for _ in 0..io::len(r, 1024, 2)? {
-                io::nbt(r, &mut sink)?;
-                if r.u8()? != 0 {
-                    io::nbt(r, &mut sink)?;
-                }
-            }
-            r.skip(1)?;
-        }
-        _ => return Err(Error::Invalid("data component")),
     }
     Ok(())
 }

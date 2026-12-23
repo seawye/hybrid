@@ -171,10 +171,12 @@ pub fn convert_to(
         (c.pos(), c.velocity(), c.rot())
     };
     let uuid = crate::seeds::new_uuid(&t.level.seeds);
-    if !t.ents.transforming(t.id, kind.type_id(), uuid, reason) {
+    // Paper makes the new mob before the event and adds it after: it is not added yet.
+    let id = crate::mob::spawn(t.ents, t.level.network_ids(), uuid, pos, rot, new);
+    if !t.ents.transforming_into(t.id, id, reason) {
+        t.ents.despawn_unspawned(id);
         return None;
     }
-    let id = crate::mob::spawn(t.ents, t.level.network_ids(), uuid, pos, rot, new);
     let old_uuid = t.core().uuid();
     if !t.spawned(id, crate::hooks::codes::spawn_reason::CONVERSION, old_uuid) {
         return None;
@@ -628,14 +630,15 @@ impl FamilyHooks for Hooks {
         game_data: Option<&hybrid_gamedata::GameData>,
         m: &mut MobData,
         ctx: &mut SpawnContext<'_>,
+        random: &mut crate::mob::fam::SpawnRandom,
     ) {
         match m.kind {
-            Kind::Piglin | Kind::PiglinBrute => piglin::finalize_spawn(game_data, m, ctx),
-            Kind::Hoglin | Kind::Zoglin => hoglin::finalize_spawn(m, ctx),
-            Kind::Goat => goat::finalize_spawn(m, ctx),
-            Kind::Axolotl => axolotl::finalize_spawn(m, ctx),
-            Kind::Frog => frog::finalize_spawn(game_data, m, ctx),
-            Kind::Armadillo | Kind::Sniffer => animal_group_baby(m, ctx),
+            Kind::Piglin | Kind::PiglinBrute => piglin::finalize_spawn(game_data, m, ctx, random),
+            Kind::Hoglin | Kind::Zoglin => hoglin::finalize_spawn(m, ctx, random),
+            Kind::Goat => goat::finalize_spawn(m, ctx, random),
+            Kind::Axolotl => axolotl::finalize_spawn(m, ctx, random),
+            Kind::Frog => frog::finalize_spawn(game_data, m, ctx, random),
+            Kind::Armadillo | Kind::Sniffer => animal_group_baby(m, ctx, random),
             _ => {}
         }
     }
@@ -786,16 +789,6 @@ impl FamilyHooks for Hooks {
         }
     }
 
-    fn on_die(h: &mut Hurt<'_, '_>) {
-        let Some(kind) = h.ents.mob(h.target).map(|m| m.kind) else {
-            return;
-        };
-        if kind == Kind::Piglin {
-            let mut t = hurt_tick(h);
-            piglin::drop_inventory(&mut t);
-        }
-    }
-
     fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
         let Some(kind) = ix.ents.mob(ix.target).map(|m| m.kind) else {
             return Interaction::Pass;
@@ -933,9 +926,13 @@ fn animal_bright(level: &Level, pos: BlockPos, reason: SpawnReason) -> bool {
 }
 
 /// `AgeableMob.finalizeSpawn`: later group members may be babies (5 %).
-fn animal_group_baby(m: &mut MobData, ctx: &mut SpawnContext<'_>) {
+fn animal_group_baby(
+    m: &mut MobData,
+    ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
+) {
     use hybrid_base::random::RandomSource;
-    if ctx.group_index > 0 && m.random.next_float() <= 0.05 {
+    if ctx.group_index > 0 && random.next_float() <= 0.05 {
         m.age = crate::mob::age_lock::baby_start_age(m.kind);
         m.baby = true;
     }

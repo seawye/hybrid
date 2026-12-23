@@ -212,40 +212,51 @@ fn register_enderman_goals(m: &mut MobData) {
 }
 
 /// `finalizeSpawn`: the random spawn bonus, babies, colours and variants. Vanilla draws them
-/// from the level's random (`ServerLevelAccessor.getRandom()`), passed as `random`: while it
-/// runs, the mob's `random` is that random.
+/// from the level's random (`ServerLevelAccessor.getRandom()`), passed as `random`.
 pub fn finalize_spawn(
     data: Option<&hybrid_gamedata::GameData>,
     m: &mut MobData,
     ctx: &mut fam::SpawnContext<'_>,
-    random: &mut hybrid_base::random::LegacyRandom,
+    random: &mut LegacyRandom,
+) {
+    let mut lent = fam::SpawnRandom::Legacy(std::mem::replace(random, LegacyRandom::from_state(0)));
+    finalize_spawn_with(data, m, ctx, &mut lent);
+    if let fam::SpawnRandom::Legacy(back) = lent {
+        *random = back;
+    }
+}
+
+/// [`finalize_spawn`] with a random of either algorithm: a generation region of the overworld
+/// has a Xoroshiro one.
+pub fn finalize_spawn_with(
+    data: Option<&hybrid_gamedata::GameData>,
+    m: &mut MobData,
+    ctx: &mut fam::SpawnContext<'_>,
+    random: &mut fam::SpawnRandom,
 ) {
     if !m.kind.classic() {
         fam::finalize_spawn_own(m);
     }
-    std::mem::swap(&mut m.random, random);
-    ctx.own_state = random.state();
-    finalize_spawn_inner(data, m, ctx);
-    if ctx.own_state != random.state() {
-        *random = hybrid_base::random::LegacyRandom::from_state(ctx.own_state);
-    }
-    std::mem::swap(&mut m.random, random);
+    finalize_spawn_inner(data, m, ctx, random);
 }
 
 /// `Mob.finalizeSpawn`'s own part: the follow range bonus and left-handedness, drawn from
-/// the random [`finalize_spawn`] lends the mob.
-pub fn mob_spawn_part(m: &mut MobData) {
-    let bonus = m.random.triangle(0.0, 0.114_850_000_000_000_01);
-    m.attrs.follow_range *= 1.0 + bonus;
-    m.nav.update_max_visited_nodes(m.attrs.follow_range);
-    m.spawn_bonus = bonus;
-    m.left_handed = m.random.next_float() < 0.05;
+/// the level's random.
+pub fn mob_spawn_part(m: &mut MobData, random: &mut crate::mob::fam::SpawnRandom) {
+    if m.spawn_bonus == 0.0 {
+        let bonus = random.triangle(0.0, 0.114_850_000_000_000_01);
+        m.attrs.follow_range *= 1.0 + bonus;
+        m.nav.update_max_visited_nodes(m.attrs.follow_range);
+        m.spawn_bonus = bonus;
+    }
+    m.left_handed = random.next_float() < 0.05;
 }
 
 fn finalize_spawn_inner(
     data: Option<&hybrid_gamedata::GameData>,
     m: &mut MobData,
     ctx: &mut fam::SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
 ) {
     if m.kind == Kind::CaveSpider
         || m.kind == Kind::Axolotl && ctx.reason == fam::SpawnReason::Bucket
@@ -260,16 +271,16 @@ fn finalize_spawn_inner(
     let mob_part = mob_spawn_part;
     if !m.kind.classic() {
         if fam::mob_spawn_part_inside(m.kind) {
-            fam::finalize_spawn(data, m, ctx);
+            fam::finalize_spawn(data, m, ctx, random);
             return;
         }
         let last = fam::mob_spawn_part_last(m.kind);
         if !last {
-            mob_part(m);
+            mob_part(m, random);
         }
-        fam::finalize_spawn(data, m, ctx);
+        fam::finalize_spawn(data, m, ctx, random);
         if last {
-            mob_part(m);
+            mob_part(m, random);
         }
         return;
     }
@@ -280,44 +291,43 @@ fn finalize_spawn_inner(
         // sound variant; `Sheep.finalizeSpawn`: the colour. Then `AgeableMob.finalizeSpawn`
         // (5 % babies after the first of a group) and `Mob.finalizeSpawn` last.
         if m.kind == Kind::Sheep {
-            let color = sheep_color(climate, &mut m.random);
+            let color = sheep_color(climate, random);
             classic::sheep_mut(m).color = color;
         } else {
             let (variant, sound) = farm_variants(m.kind);
-            if let Some(v) = super::super::variants::pick(data, variant, ctx, &mut m.random) {
+            if let Some(v) = super::super::variants::pick(data, variant, ctx, random) {
                 m.variant = v;
             }
             // `*SoundVariants.pickRandomSoundVariant`: any entry of the registry.
             let sounds = sound_variant_names(m.kind).len();
-            m.sound_variant =
-                super::super::variants::random_sound(data, sound, &mut m.random, sounds);
+            m.sound_variant = super::super::variants::random_sound(data, sound, random, sounds);
         }
-        if group_index > 0 && m.random.next_float() <= 0.05 {
+        if group_index > 0 && random.next_float() <= 0.05 {
             m.age = crate::mob::age_lock::baby_start_age(m.kind);
             m.baby = true;
         }
-        mob_part(m);
+        mob_part(m, random);
         return;
     }
-    mob_part(m);
+    mob_part(m, random);
     match m.kind {
         Kind::Zombie => {
             // `Zombie.finalizeSpawn`, shared with the zombie variants.
-            fam::undead::zombies::finalize_spawn(data, m, ctx);
+            fam::undead::zombies::finalize_spawn(data, m, ctx, random);
         }
         Kind::Skeleton => {
             // `populateDefaultEquipmentSlots`: armour and the bow.
-            equipment::populate_default_armor(m, difficulty, ctx.special_multiplier);
+            equipment::populate_default_armor(m, difficulty, ctx.special_multiplier, random);
             m.equipment.set(
                 crate::item::EquipmentSlot::MainHand,
                 equipment::stack(names::item::BOW),
             );
-            equipment::populate_default_enchantments(data, m, ctx.special_multiplier);
+            equipment::populate_default_enchantments(data, m, ctx.special_multiplier, random);
             fam::undead::skeletons::reassess_weapon_goal(m, difficulty);
-            m.can_pick_up_loot = m.random.next_float() < 0.55 * ctx.special_multiplier;
-            halloween_head(m);
+            m.can_pick_up_loot = random.next_float() < 0.55 * ctx.special_multiplier;
+            halloween_head(m, random);
         }
-        Kind::Spider => spider_finalize(data, m, ctx),
+        Kind::Spider => spider_finalize(data, m, ctx, random),
         _ => {}
     }
 }
@@ -328,9 +338,10 @@ fn spider_finalize(
     data: Option<&hybrid_gamedata::GameData>,
     m: &mut MobData,
     ctx: &mut fam::SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
 ) {
     use crate::effect::{EffectInstance, MobEffect};
-    if m.random.next_int_bounded(100) == 0 {
+    if random.next_int_bounded(100) == 0 {
         let seed = crate::seeds::new_entity_seed(&ctx.seeds);
         let mut rider = MobData::new(Kind::Skeleton, seed);
         let mut inner = fam::SpawnContext {
@@ -341,7 +352,7 @@ fn spider_finalize(
             ride: None,
             ..*ctx
         };
-        finalize_spawn(data, &mut rider, &mut inner, &mut m.random);
+        finalize_spawn_with(data, &mut rider, &mut inner, random);
         ctx.extra.push(fam::ExtraMob {
             mob: rider,
             offset: Vec3::ZERO,
@@ -352,11 +363,10 @@ fn spider_finalize(
         effect
     } else {
         let mut effect = None;
-        if ctx.difficulty == Difficulty::Hard
-            && m.random.next_float() < 0.1 * ctx.special_multiplier
+        if ctx.difficulty == Difficulty::Hard && random.next_float() < 0.1 * ctx.special_multiplier
         {
             // `SpiderEffectsGroupData.setRandomEffect`.
-            effect = Some(match m.random.next_int_bounded(5) {
+            effect = Some(match random.next_int_bounded(5) {
                 0 | 1 => MobEffect::SPEED,
                 2 => MobEffect::STRENGTH,
                 3 => MobEffect::REGENERATION,
@@ -379,10 +389,10 @@ fn spider_finalize(
 )]
 pub fn zombie_chicken_jockey(
     data: Option<&hybrid_gamedata::GameData>,
-    m: &mut MobData,
     ctx: &mut fam::SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
 ) {
-    if m.random.next_float() < 0.05 {
+    if random.next_float() < 0.05 {
         let p = ctx.pos;
         let center = Vec3::new(f64::from(p.x) + 0.5, f64::from(p.y), f64::from(p.z) + 0.5);
         let area = hybrid_base::Aabb::new(
@@ -408,7 +418,7 @@ pub fn zombie_chicken_jockey(
                 ctx.ride = Some(chicken);
             }
         }
-    } else if m.random.next_float() < 0.05 {
+    } else if random.next_float() < 0.05 {
         let seed = crate::seeds::new_entity_seed(&ctx.seeds);
         let mut chicken = MobData::new(Kind::Chicken, seed);
         let mut inner = fam::SpawnContext {
@@ -418,7 +428,7 @@ pub fn zombie_chicken_jockey(
             ride: None,
             ..*ctx
         };
-        finalize_spawn(data, &mut chicken, &mut inner, &mut m.random);
+        finalize_spawn_with(data, &mut chicken, &mut inner, random);
         classic::chicken_mut(&mut chicken).jockey = true;
         ctx.extra.push(fam::ExtraMob {
             mob: chicken,
@@ -430,13 +440,13 @@ pub fn zombie_chicken_jockey(
 
 /// The pumpkin heads of Halloween (`SpecialDates.isHalloween`): 25 % without a helmet, 10 %
 /// of them a jack o'lantern; they never drop.
-pub fn halloween_head(m: &mut MobData) {
+pub fn halloween_head(m: &mut MobData, random: &mut crate::mob::fam::SpawnRandom) {
     use crate::item::EquipmentSlot;
     if m.equipment.get(EquipmentSlot::Head).is_empty()
         && fam::is_halloween()
-        && m.random.next_float() < 0.25
+        && random.next_float() < 0.25
     {
-        let head = if m.random.next_float() < 0.1 {
+        let head = if random.next_float() < 0.1 {
             names::item::JACK_O_LANTERN
         } else {
             names::item::CARVED_PUMPKIN
@@ -447,7 +457,7 @@ pub fn halloween_head(m: &mut MobData) {
 }
 
 /// `SheepColorSpawnRules.getSheepColor`.
-fn sheep_color(climate: FarmClimate, random: &mut LegacyRandom) -> u8 {
+fn sheep_color(climate: FarmClimate, random: &mut impl RandomSource) -> u8 {
     const WHITE: u8 = 0;
     const LIGHT_GRAY: u8 = 8;
     const GRAY: u8 = 7;

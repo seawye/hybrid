@@ -3,7 +3,8 @@
 //! Vanilla: `RegionFile`. The header holds 1024 sector offsets (3 bytes offset, 1 byte count)
 //! and 1024 timestamps. A chunk starts with its length (4 bytes, including the compression byte)
 //! and its compression id; chunks above 255 sectors live in an external file `c.<x>.<z>.mcc`
-//! and set bit 128 of the compression id.
+//! and set bit 128 of the compression id. Older Spigot regions may instead use a count of
+//! 255 for a larger inline record. Reserve its full span, but keep new writes standard.
 //!
 //! A record is what follows the length: the compression id and the compressed chunk NBT. All IO
 //! is positional, so one open instance serves reads and writes without seeking. Sectors a write
@@ -17,6 +18,7 @@
 use hybrid_base::jcast;
 use hybrid_platform::fs::{self, File, OpenOptions};
 use hybrid_platform::time::UNIX_EPOCH;
+use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -25,7 +27,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use hybrid_base::ChunkPos;
 use hybrid_chunk::store::RecordMeta;
 
-use crate::compression::{Compression, MAX_DECOMPRESSED};
+use crate::compression::Compression;
 
 const SECTOR: usize = 4096;
 const HEADER_SECTORS: usize = 2;
@@ -58,6 +60,8 @@ pub struct RegionFile {
     dir: PathBuf,
     offsets: [u32; 1024],
     timestamps: [u32; 1024],
+    /// Actual counts for legacy inline records larger than the header field.
+    extended: HashMap<u32, usize>,
     used: Vec<bool>,
     /// Sectors of replaced records, free after the next sync.
     freed: Vec<(usize, usize)>,
@@ -138,14 +142,15 @@ impl RegionFile {
             dir: path.parent().map(Path::to_path_buf).unwrap_or_default(),
             offsets: [0; 1024],
             timestamps: [0; 1024],
+            extended: HashMap::new(),
             used: vec![true; HEADER_SECTORS],
             freed: Vec::new(),
             ordered: false,
             header_dirty: false,
             stale_external: Vec::new(),
         };
-        let len = region.file.metadata()?.len() as usize;
-        if len < HEADER_SECTORS * SECTOR {
+        let len = region.file.metadata()?.len();
+        if len < (HEADER_SECTORS * SECTOR) as u64 {
             if len != 0 {
                 return Err(invalid(format!("{}: truncated region header", region.name)));
             }
@@ -159,7 +164,7 @@ impl RegionFile {
         }
         let mut header = vec![0u8; HEADER_SECTORS * SECTOR];
         fs::read_exact_at(&region.file, &mut header, 0)?;
-        let sectors_in_file = len.div_ceil(SECTOR);
+        let sectors_in_file = usize::try_from(len.div_ceil(SECTOR as u64)).unwrap_or(usize::MAX);
         for i in 0..1024 {
             let offset =
                 u32::from_be_bytes(header[i * 4..i * 4 + 4].try_into().unwrap_or_default());
@@ -168,9 +173,23 @@ impl RegionFile {
                     .try_into()
                     .unwrap_or_default(),
             );
-            let (start, count) = ((offset >> 8) as usize, (offset & 255) as usize);
             if offset == 0 {
                 continue;
+            }
+            let start = (offset >> 8) as usize;
+            let mut count = (offset & 255) as usize;
+            if count == MAX_SECTORS && start >= HEADER_SECTORS && start + count <= sectors_in_file {
+                let mut length = [0; 4];
+                fs::read_exact_at(&region.file, &mut length, start as u64 * SECTOR as u64)?;
+                let bytes = u64::from(u32::from_be_bytes(length));
+                if bytes > crate::files::MAX_FILE + 1 {
+                    return Err(invalid(format!("{}: oversized slot {i}", region.name)));
+                }
+                let span = (bytes as usize + 4).div_ceil(SECTOR);
+                if span > count {
+                    region.extended.insert(offset, span);
+                    count = span;
+                }
             }
             if start < HEADER_SECTORS
                 || count == 0
@@ -201,6 +220,15 @@ impl RegionFile {
         &self.name
     }
 
+    fn sector_count(&self, offset: u32) -> usize {
+        let count = (offset & 255) as usize;
+        if count == MAX_SECTORS {
+            self.extended.get(&offset).copied().unwrap_or(count)
+        } else {
+            count
+        }
+    }
+
     fn is_free(&self, start: usize, count: usize) -> bool {
         (start..start + count).all(|s| !self.used.get(s).copied().unwrap_or(false))
     }
@@ -212,13 +240,19 @@ impl RegionFile {
         self.used[start..start + count].fill(used);
     }
 
-    fn allocate(&mut self, count: usize) -> usize {
+    fn free_start(&self, count: usize) -> io::Result<usize> {
         let mut start = HEADER_SECTORS;
         while !self.is_free(start, count) {
             start += 1;
         }
-        self.mark(start, count, true);
-        start
+        // A region with many legacy inline records can outgrow a 24-bit sector address.
+        if start > 0x00ff_ffff {
+            return Err(invalid(format!(
+                "{}: sector offset out of range",
+                self.name
+            )));
+        }
+        Ok(start)
     }
 
     fn external_path(&self, pos: ChunkPos) -> PathBuf {
@@ -280,13 +314,23 @@ impl RegionFile {
                     record: Ok(None),
                 });
             } else {
-                entries.push(((offset >> 8) as usize, (offset & 255) as usize, slot, false));
+                entries.push((
+                    (offset >> 8) as usize,
+                    self.sector_count(offset),
+                    slot,
+                    false,
+                ));
             }
         }
         for &slot in ahead {
             let offset = self.offsets[slot & 1023];
             if offset != 0 && !wanted.contains(&slot) {
-                entries.push(((offset >> 8) as usize, (offset & 255) as usize, slot, true));
+                entries.push((
+                    (offset >> 8) as usize,
+                    self.sector_count(offset),
+                    slot,
+                    true,
+                ));
             }
         }
         entries.sort_unstable_by_key(|e| e.0);
@@ -315,16 +359,19 @@ impl RegionFile {
                 continue;
             }
             buffer.clear();
-            buffer.resize((run_end - run_start) * SECTOR, 0);
-            reads += 1;
-            bytes += buffer.len();
-            let result = read_sectors(&self.file, &mut buffer, run_start * SECTOR);
+            let size = (run_end - run_start) * SECTOR;
+            let result = crate::compression::large_fits(size).and_then(|()| {
+                buffer.resize(size, 0);
+                reads += 1;
+                bytes += size;
+                read_sectors(&self.file, &mut buffer, run_start as u64 * SECTOR as u64)
+            });
             for &(start, count, slot, ahead) in run {
                 let record = match &result {
-                    Ok(()) => {
+                    Ok(have) => {
                         let at = (start - run_start) * SECTOR;
                         let pos = Self::pos_of(slot, region);
-                        let sectors = &buffer[at..at + count * SECTOR];
+                        let sectors = &buffer[at..(at + count * SECTOR).min(*have)];
                         let record = self.parse(pos, sectors, count).map(Some);
                         if record.is_err() && !ahead {
                             crate::unreadable::keep_raw(&self.dir, pos, sectors);
@@ -350,16 +397,19 @@ impl RegionFile {
 
     /// The record in the sectors of a chunk.
     fn parse(&self, pos: ChunkPos, sectors: &[u8], count: usize) -> io::Result<Vec<u8>> {
+        if sectors.len() < 5 {
+            return Err(invalid(format!("chunk {pos:?}: truncated record header")));
+        }
         let length = u32::from_be_bytes([sectors[0], sectors[1], sectors[2], sectors[3]]) as usize;
         let id = sectors[4];
-        if length == 0 || length > count * SECTOR - 4 {
+        if length == 0 || length > sectors.len() - 4 {
             return Err(invalid(format!(
                 "chunk {pos:?}: invalid length {length} for {count} sectors"
             )));
         }
         if id & EXTERNAL != 0 {
             let path = self.external_path(pos);
-            let data = crate::files::read_limited(&path, MAX_DECOMPRESSED as u64)?;
+            let data = crate::files::read_limited(&path, crate::files::MAX_FILE)?;
             let mut record = Vec::with_capacity(data.len() + 1);
             record.push(id & !EXTERNAL);
             record.extend_from_slice(&data);
@@ -396,6 +446,8 @@ impl RegionFile {
         let index = slot(pos);
         let external_path = self.external_path(pos);
         let needed = (data.len() + 5).div_ceil(SECTOR);
+        let count = if needed > MAX_SECTORS { 1 } else { needed };
+        let start = self.free_start(count)?;
         let (id, body): (u8, &[u8]) = if needed > MAX_SECTORS {
             crate::files::write_atomic(&external_path, data, false)?;
             self.stale_external.retain(|&p| p != pos);
@@ -403,14 +455,13 @@ impl RegionFile {
         } else {
             (id, data)
         };
-        let count = (body.len() + 5).div_ceil(SECTOR);
-        let start = self.allocate(count);
+        self.mark(start, count, true);
         let mut buffer = Vec::with_capacity(count * SECTOR);
         buffer.extend_from_slice(&(body.len() as u32 + 1).to_be_bytes());
         buffer.push(id);
         buffer.extend_from_slice(body);
         buffer.resize(count * SECTOR, 0);
-        if let Err(e) = fs::write_all_at(&self.file, &buffer, (start * SECTOR) as u64) {
+        if let Err(e) = fs::write_all_at(&self.file, &buffer, start as u64 * SECTOR as u64) {
             self.mark(start, count, false);
             return Err(e);
         }
@@ -462,7 +513,11 @@ impl RegionFile {
         let old = std::mem::replace(&mut self.offsets[index], offset);
         self.timestamps[index] = now;
         if old != 0 {
-            self.freed.push(((old >> 8) as usize, (old & 255) as usize));
+            let count = self.sector_count(old);
+            if count > MAX_SECTORS {
+                self.extended.remove(&old);
+            }
+            self.freed.push(((old >> 8) as usize, count));
         }
         Ok(())
     }
@@ -521,19 +576,21 @@ impl Drop for RegionFile {
 
 /// Reads whole sectors at `offset`. The file may end inside its last sector: Vanilla pads the
 /// last sector of a region file only when it closes the file cleanly, and its reader takes
-/// such a record anyway. The missing tail stays zero; a file shorter by more than that fails.
-fn read_sectors(file: &File, buf: &mut [u8], offset: usize) -> io::Result<()> {
-    match fs::read_exact_at(file, buf, offset as u64) {
+/// such a record anyway. Return only the actual byte count: missing padding is fine, but
+/// missing payload must not be silently filled with zeros.
+fn read_sectors(file: &File, buf: &mut [u8], offset: u64) -> io::Result<usize> {
+    match fs::read_exact_at(file, buf, offset) {
         Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
-            let len = usize::try_from(file.metadata()?.len()).unwrap_or(usize::MAX);
-            let have = len.saturating_sub(offset).min(buf.len());
+            let available = file.metadata()?.len().saturating_sub(offset);
+            let have = available.min(buf.len() as u64) as usize;
             if have + SECTOR <= buf.len() {
                 return Err(e);
             }
-            buf[have..].fill(0);
-            fs::read_exact_at(file, &mut buf[..have], offset as u64)
+            fs::read_exact_at(file, &mut buf[..have], offset)?;
+            Ok(have)
         }
-        other => other,
+        Ok(()) => Ok(buf.len()),
+        Err(e) => Err(e),
     }
 }
 
@@ -659,6 +716,104 @@ mod tests {
             assert_eq!(record.len(), 5001);
             assert_eq!(record[1], read.slot as u8);
         }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A count of 255 can stand for a larger inline chunk in a Spigot world.
+    fn extended_region(label: &str) -> (PathBuf, Vec<u8>) {
+        let dir =
+            std::env::temp_dir().join(format!("hybrid-region-{label}-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("r.0.0.mca");
+        let mut bytes = vec![0; HEADER_SECTORS * SECTOR];
+        bytes[..4].copy_from_slice(&[0, 0, 2, 255]);
+        let payload = vec![42; 256 * SECTOR - 5];
+        bytes.extend_from_slice(&(payload.len() as u32 + 1).to_be_bytes());
+        bytes.push(Compression::None.id());
+        bytes.extend_from_slice(&payload);
+        fs::write(&path, bytes).unwrap();
+        (path, payload)
+    }
+
+    #[test]
+    fn extended_inline_tail_survives_neighbour_write() {
+        let (path, payload) = extended_region("extended");
+        let mut region = RegionFile::open(&path, false).unwrap().unwrap();
+        let neighbour = ChunkPos::new(1, 0);
+        region.write(neighbour, Compression::None, &[7]).unwrap();
+        region.sync().unwrap();
+        drop(region);
+        let bytes = fs::read(&path).unwrap();
+        assert_eq!(bytes[(2 + 256) * SECTOR - 1], 42);
+        let mut region = RegionFile::open(&path, false).unwrap().unwrap();
+        let pos = ChunkPos::new(0, 0);
+        assert_eq!(region.read(pos).unwrap().unwrap().1, payload);
+        assert_eq!(region.read(neighbour).unwrap().unwrap().1, [7]);
+        region.order_writes();
+        region.write(pos, Compression::None, &[8]).unwrap();
+        assert!(region.used[257]);
+        region.sync().unwrap();
+        assert!(!region.used[257]);
+        assert_eq!(region.read(pos).unwrap().unwrap().1, [8]);
+        drop(region);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn full_region_refuses_to_wrap_a_sector_offset() {
+        let (path, _) = extended_region("full");
+        let mut region = RegionFile::open(&path, false).unwrap().unwrap();
+        region.used.resize(1 << 24, true);
+        let neighbour = ChunkPos::new(1, 0);
+        assert!(region.write(neighbour, Compression::None, &[7]).is_err());
+        assert!(!region.contains(neighbour));
+        drop(region);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn extended_inline_overlap_rejected_on_open() {
+        let (path, _) = extended_region("overlap");
+        let file = OpenOptions::new().write(true).open(&path).unwrap();
+        fs::write_all_at(&file, &[0, 1, 1, 1], 4).unwrap();
+        drop(file);
+        let result = RegionFile::open_read_only(&path);
+        assert!(matches!(result, Err(e) if e.kind() == io::ErrorKind::InvalidData));
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn truncated_tail_is_not_zero_filled_in_a_batch() {
+        let dir = std::env::temp_dir().join(format!("hybrid-region-tail-{}", std::process::id()));
+        let folder = dir.join("region");
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("r.0.0.mca");
+        let _ = fs::remove_file(&path);
+        let mut region = RegionFile::open(&path, true).unwrap().unwrap();
+        for x in 0..2 {
+            region
+                .write(ChunkPos::new(x, 0), Compression::None, &[9; 4])
+                .unwrap();
+        }
+        drop(region);
+        let file = OpenOptions::new().write(true).open(&path).unwrap();
+        for remaining in [8, 4, 1] {
+            file.set_len((3 * SECTOR + remaining) as u64).unwrap();
+            let region = RegionFile::open_read_only(&path).unwrap().unwrap();
+            let mut out = Vec::new();
+            region.read_many((0, 0), &[0, 1], &[], &mut out);
+            assert_eq!(
+                out[0].record.as_ref().unwrap().as_ref().unwrap()[1..],
+                [9; 4]
+            );
+            assert!(out[1].record.is_err(), "{remaining} bytes: {:?}", out[1]);
+            assert!(
+                fs::read_dir(dir.join("unreadable"))
+                    .unwrap()
+                    .any(|entry| { entry.unwrap().metadata().unwrap().len() == remaining as u64 })
+            );
+        }
+        drop(file);
         fs::remove_dir_all(dir).unwrap();
     }
 }

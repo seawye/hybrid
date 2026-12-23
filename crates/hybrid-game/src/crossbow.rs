@@ -23,6 +23,7 @@ use hybrid_protocol::components::ids;
 use hybrid_protocol::packets::play::clientbound::SoundSource;
 use hybrid_world::entity::{EntityId, NetworkIds};
 
+use crate::hook_events::Shot;
 use crate::item::{self, ItemStack};
 use crate::output::Effect;
 use crate::state::Entities;
@@ -142,7 +143,7 @@ pub fn use_tick(flags: &mut UseFlags, used: i32, duration: i32) -> UseTick {
 }
 
 /// The intangible marker (`intangible_projectile`, a unit as an empty compound tag).
-fn set_intangible(stack: &mut ItemStack) {
+pub(crate) fn set_intangible(stack: &mut ItemStack) {
     stack.set_component(ids::INTANGIBLE_PROJECTILE, vec![10, 0].into_boxed_slice());
 }
 
@@ -179,7 +180,8 @@ fn use_ammo(
 }
 
 /// `ProjectileWeaponItem.draw`: the projectiles one load takes from `projectile`; the first
-/// costs ammo (unless the holder has infinite materials), Multishot's extra ones are free.
+/// costs ammo (unless it is `infinite`: the holder has infinite materials or a plugin lets the
+/// load cost nothing), Multishot's extra ones are free.
 pub fn draw(
     data: Option<&hybrid_gamedata::GameData>,
     weapon: &ItemStack,
@@ -383,7 +385,8 @@ pub struct Target {
 /// `ProjectileWeaponItem.shoot` with `CrossbowItem.createProjectile` and `shootProjectile`:
 /// every loaded projectile flies off (Multishot spreads them by its angle), each with its
 /// shot sound, and costs the weapon durability through `hurt_weapon` (1, 3 for a rocket),
-/// which stops the volley on breakage or replacement. Returns whether any projectile fired.
+/// which stops the volley on breakage or replacement. A cancelled shot (Bukkit's
+/// `EntityShootBowEvent`) ends it too, as on Paper: heard, without wear, the projectiles gone.
 #[allow(clippy::too_many_arguments, reason = "split borrows of world state")]
 pub fn shoot(
     seeds: &crate::seeds::Seeds,
@@ -400,8 +403,7 @@ pub fn shoot(
     uncertainty: f32,
     target: Option<Target>,
     mut hurt_weapon: impl FnMut(&mut Entities, i32) -> bool,
-) -> bool {
-    let mut fired = false;
+) {
     let max_angle = data.map_or(0.0, |d| {
         d.enchants.projectile_spread(data, weapon, random, 0.0)
     });
@@ -436,11 +438,12 @@ pub fn shoot(
             None => shot_vector_view(shooter.x_rot, shooter.y_rot, angle),
         };
         let start = Vec3::new(shooter.pos.x, start_y, shooter.pos.z);
-        if rocket {
+        let shot = if rocket {
             // `new FireworkRocketEntity(level, projectile, shooter, x, eyeY - 0.15, z, true)`.
-            let Some(id) = Game::crossbow_rocket(
+            Game::crossbow_rocket(
                 seeds,
                 ents,
+                level,
                 network_ids,
                 shooter.id,
                 start,
@@ -449,10 +452,7 @@ pub fn shoot(
                 to_vec3(dir),
                 power,
                 uncertainty,
-            ) else {
-                break;
-            };
-            ents.launched(level, id, Some(shooter.id));
+            )
         } else {
             // `Arrow(owner)`: players' arrows can be picked up, free ones in creative only.
             let pickup = if !shooter.player {
@@ -465,7 +465,7 @@ pub fn shoot(
             let pierce = data.map_or(0, |d| {
                 d.enchants.piercing_count(data, weapon, projectile, random)
             });
-            let Some(arrow) = crate::mob::projectile::shoot_arrow(
+            crate::mob::projectile::shoot_arrow(
                 seeds,
                 data,
                 ents,
@@ -475,20 +475,13 @@ pub fn shoot(
                 to_vec3(dir),
                 (power, uncertainty, Vec3::ZERO),
                 Some(shooter.id),
-                Some(weapon),
+                Some((weapon, power)),
                 projectile,
                 shooter.player,
                 pickup,
-            ) else {
-                // Bukkit's `EntityShootBowEvent` cancelled: no more shots.
-                break;
-            };
-            if let Some(a) = ents.arrow_mut(arrow) {
-                a.pierce_level = u8::try_from(pierce.clamp(0, 127)).unwrap_or(0);
-                a.crossbow_sound = true;
-            }
-        }
-        fired = true;
+                Some(u8::try_from(pierce.clamp(0, 127)).unwrap_or(0)),
+            )
+        };
         let pitch = shot_pitch(random, i);
         let seed = crate::output::sound_seed(seeds);
         crate::output::play_sound(
@@ -501,11 +494,12 @@ pub fn shoot(
             pitch,
             seed,
         );
-        if hurt_weapon(ents, if rocket { 3 } else { 1 }) {
+        if matches!(shot, Shot::Removed | Shot::Cancelled)
+            || hurt_weapon(ents, if rocket { 3 } else { 1 })
+        {
             break;
         }
     }
-    fired
 }
 
 /// `getShootingPower`: rockets fly slower.
@@ -565,7 +559,7 @@ pub fn mob_use_tick(t: &mut crate::mob::Tick<'_, '_>, flags: &mut UseFlags, used
     }
     if stage.full
         && !is_charged(&weapon)
-        && mob_load(t, slot, weapon)
+        && mob_load(t, slot, &weapon)
         && let Some(sound) = sounds.end.as_deref()
     {
         // `level.getRandom()`.
@@ -579,14 +573,28 @@ pub fn mob_use_tick(t: &mut crate::mob::Tick<'_, '_>, flags: &mut UseFlags, used
 }
 
 /// `tryLoadProjectiles` of a mob: `Monster.getProjectile` (a held arrow or rocket, else a new
-/// arrow) drawn into the crossbow.
+/// arrow) drawn into the crossbow. Plugins may cancel it or let it cost nothing, which is not
+/// heard either, as on Paper: whether the end sound plays.
 fn mob_load(
     t: &mut crate::mob::Tick<'_, '_>,
     slot: item::EquipmentSlot,
-    weapon: ItemStack,
+    weapon: &ItemStack,
 ) -> bool {
     use item::EquipmentSlot as S;
+    let off = slot == S::OffHand;
+    let level = Some(t.level);
+    let Some(consume) = crate::hook_events::load_crossbow(t.ents, level, t.id, weapon, off) else {
+        return false;
+    };
+    if !t.exists() {
+        return false;
+    }
     let m = t.mob_ref();
+    // The handlers may have changed what the mob holds.
+    let mut weapon = m.equipment.get(slot).clone();
+    if !is_crossbow(&weapon) {
+        return false;
+    }
     let (main, off) = (m.equipment.get(S::MainHand), m.equipment.get(S::OffHand));
     let from = if is_held_projectile(t.level.game_data(), off) {
         Some(S::OffHand)
@@ -596,12 +604,11 @@ fn mob_load(
         None
     };
     let mut projectile = mob_projectile(t.level.game_data(), main, off);
-    let mut weapon = weapon;
     let drawn = draw(
         t.level.game_data(),
         &weapon,
         &mut projectile,
-        false,
+        !consume,
         &mut *t.env.random,
     );
     if let Some(from) = from {
@@ -613,7 +620,7 @@ fn mob_load(
     set_charged(&mut weapon, &drawn);
     t.mob().equipment.set(slot, weapon);
     crate::mob::equipment::broadcast(t);
-    true
+    consume
 }
 
 /// `CrossbowAttackMob.performCrossbowAttack(body, power)`: a loaded crossbow fires at the
@@ -626,8 +633,7 @@ pub fn mob_shoot(t: &mut crate::mob::Tick<'_, '_>, target: Option<EntityId>, pow
     }
     let projectiles = charged(&weapon);
     set_charged(&mut weapon, &[]);
-    let set_weapon = |t: &mut crate::mob::Tick<'_, '_>, stack| t.mob().equipment.set(slot, stack);
-    set_weapon(t, weapon.clone());
+    t.mob().equipment.set(slot, weapon.clone());
     if projectiles.is_empty() {
         return;
     }
@@ -657,7 +663,7 @@ pub fn mob_shoot(t: &mut crate::mob::Tick<'_, '_>, target: Option<EntityId>, pow
         .cloned();
     let level_random = &mut *t.env.random;
     let mut expected = weapon.clone();
-    let fired = shoot(
+    shoot(
         &t.level.seeds,
         t.level.game_data(),
         t.ents,
@@ -707,10 +713,6 @@ pub fn mob_shoot(t: &mut crate::mob::Tick<'_, '_>, target: Option<EntityId>, pow
             broke
         },
     );
-    if !fired && t.mob_ref().equipment.get(slot) == &weapon {
-        set_charged(&mut weapon, &projectiles);
-        set_weapon(t, weapon);
-    }
     t.mob().random = random;
     if broke {
         crate::mob::living::entity_event(t, id, crate::durability::break_event(slot));

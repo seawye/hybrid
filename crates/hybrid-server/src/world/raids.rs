@@ -30,13 +30,12 @@ impl ServerWorld {
         hybrid_game::raid::start_pending_raids(
             &self.level.seeds,
             &mut ents,
-            global
-                .world
-                .level
-                .rules()
+            self.level
+                .values
+                .rules
                 .bool(hybrid_game::survival::Rule::RAIDS),
             &can_start,
-            global.world.level.difficulty(),
+            self.level.values.difficulty(),
         );
         self.level.entities = ents;
     }

@@ -17,6 +17,7 @@ impl Default for StructureSearchSettings {
             trade_maps_find_discovered: false,
             loot_maps_find_discovered: None,
             dolphin_treasure: true,
+            in_background: false,
         }
     }
 }
@@ -113,6 +114,7 @@ impl SpawnProtection {
 impl Default for LevelSettings {
     fn default() -> Self {
         LevelSettings {
+            uid: 0,
             max_block_ticks: 65536,
             max_fluid_ticks: 65536,
             max_chained_neighbor_updates: 1_000_000,
@@ -139,6 +141,7 @@ impl Default for LevelSettings {
             snow_golem_melts: false,
             cloud_height: Some(192.33),
             portal_dimension: true,
+            end_stem: false,
             exploits: ExploitSettings::default(),
             item_obfuscation: crate::item_obfuscation::ItemObfuscation::default(),
             writing: WritingSettings::default(),
@@ -146,6 +149,7 @@ impl Default for LevelSettings {
             hopper_transfer_cooldown: 8,
             hopper_check_cooldown: 1,
             hopper_sleep: true,
+            hidden_below: None,
             report_partial_pickups: false,
             invulnerable_heal_exhaustion: true,
             dismount_releases_sneak: false,

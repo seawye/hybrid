@@ -6,6 +6,7 @@ use hybrid_base::random::{LegacyRandom, RandomSource};
 use hybrid_game::entities::Entities;
 use hybrid_game::level::Level;
 use hybrid_game::survival::Effect;
+use hybrid_world::entity::EntityId;
 
 use crate::global::Global;
 
@@ -24,10 +25,9 @@ pub(super) fn spawn_drops(
 ) {
     for effect in effects {
         if let Effect::PearlsVanish(uuid) = *effect
-            && global
-                .world
-                .level
-                .rules()
+            && level
+                .map_or_else(|| global.world.level.values(), |level| &level.values)
+                .rules
                 .bool(hybrid_game::survival::Rule::ENDER_PEARLS_VANISH_ON_DEATH)
         {
             for index in global.world.dimensions.worlds().map(|w| w.0) {
@@ -36,12 +36,13 @@ pub(super) fn spawn_drops(
                 });
             }
         }
-        if let Effect::RocketElsewhere(rocket) = *effect
+        if let Effect::RocketElsewhere(rocket) = effect
             && let Some(world) = global
                 .roster
                 .players
                 .world_of(crate::player_list::Uuid(rocket.player))
         {
+            let rocket = **rocket;
             frame.run_in_world(world, move |w| w.rocket_from_elsewhere(rocket));
         }
         award_experience(seeds, effect, entities, level, network_ids, random);
@@ -112,9 +113,8 @@ pub(super) fn spawn_drops(
                 ),
             );
             if let Some(dropper) = *dropper
-                && !drop_event(entities, level, *uuid, dropper, stack)
+                && !drop_event(entities, level, (id, *uuid), dropper, stack)
             {
-                entities.despawn_unspawned(id);
                 continue;
             }
             entities.spawned(level, id, hybrid_abi::events::spawn_reason::DEFAULT, 0);
@@ -173,16 +173,21 @@ pub(super) fn award_experience(
     }
 }
 
-/// Bukkit's `EntityDropItemEvent` of the item entity `uuid` (made, not yet in the world) that `dropper` drops: whether it may
-/// join the world. Without a listener one check.
+/// Bukkit's `EntityDropItemEvent` of the item entity `item` (made, not yet in the world) that
+/// `dropper` drops, a player's `PlayerDropItemEvent`: whether it may join the world, else it is
+/// gone again. Without a listener one check.
 fn drop_event(
-    entities: &Entities,
+    entities: &mut Entities,
     level: Option<&Level>,
-    uuid: u128,
+    (id, uuid): (EntityId, u128),
     dropper: (u128, hybrid_data::entity::EntityTypeId),
     stack: &hybrid_game::item::ItemStack,
 ) -> bool {
-    let Some(hooks) = entities.hooks_for(hybrid_game::hooks::EventKind::EntityDropItem) else {
+    use hybrid_game::hooks::EventKind;
+    if dropper.1 == hybrid_data::entity::ids::PLAYER {
+        return player_drop_event(entities, level, (id, uuid), dropper.0, stack);
+    }
+    let Some(hooks) = entities.hooks_for(EventKind::EntityDropItem) else {
         return true;
     };
     let world = hybrid_game::hooks::HookWorld {
@@ -190,12 +195,40 @@ fn drop_event(
         entities: Some(entities),
         player: None,
         attributes: None,
+        held: None,
     };
-    hybrid_game::hook_events::entity_drop_item(
-        &*hooks,
-        world,
-        dropper,
-        uuid,
-        hybrid_game::item::item_id(stack),
-    )
+    let item = hybrid_game::item::item_id(stack);
+    let falls = hybrid_game::hook_events::entity_drop_item(&*hooks, world, dropper, uuid, item);
+    if !falls {
+        entities.despawn_unspawned(id);
+    }
+    falls
+}
+
+/// [`drop_event`] of the player `player`: a cancelled drop goes back into its inventory.
+fn player_drop_event(
+    entities: &mut Entities,
+    level: Option<&Level>,
+    (id, uuid): (EntityId, u128),
+    player: u128,
+    stack: &hybrid_game::item::ItemStack,
+) -> bool {
+    use hybrid_game::player::{Dropped, after_drop_event, drop_event, take_back_drop};
+    let Some(hooks) = entities.hooks_for(hybrid_game::hooks::EventKind::PlayerDropItem) else {
+        return true;
+    };
+    let mut ev = drop_event(player, uuid, stack);
+    hooks.event_entities(level, entities, &mut ev);
+    match after_drop_event(entities, id, uuid, ev.cancelled) {
+        Dropped::Falls(_) => true,
+        Dropped::Back(stack) => {
+            if let Some(id) = crate::commands::find_uuid(entities, player)
+                && let Some(p) = entities.player_mut(id)
+            {
+                take_back_drop(&mut p.inventory, stack, false);
+            }
+            false
+        }
+        Dropped::Gone => false,
+    }
 }

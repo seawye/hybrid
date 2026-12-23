@@ -6,6 +6,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError};
 
+use hybrid_abi::audio::AudioSpec;
 use hybrid_abi::services::{
     EconomySpec, GroupsListener, GroupsSpec, PlaceholderSpec, ProtectionSpec, service_priority,
 };
@@ -113,6 +114,38 @@ impl<S: Copy> List<S> {
             })
     }
 
+    /// The provider of registration `seq`, while it is registered and its plugin exists.
+    pub(crate) fn by_seq(&self, inner: &Inner, seq: u64) -> Option<Called<S>> {
+        let list = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        let p = list.iter().find(|p| p.seq == seq)?;
+        Some(Called {
+            plugin: inner.plugin(p.plugin)?,
+            spec: p.spec.0,
+            user: Arc::clone(&p.user),
+        })
+    }
+
+    /// The provider that answers with the sequence number of its registration.
+    pub(crate) fn first_seq(&self, inner: &Inner) -> Option<(u64, Called<S>)> {
+        let list = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        list.iter().find_map(|p| {
+            Some((
+                p.seq,
+                Called {
+                    plugin: inner.plugin(p.plugin)?,
+                    spec: p.spec.0,
+                    user: Arc::clone(&p.user),
+                },
+            ))
+        })
+    }
+
+    /// The sequence numbers of the registrations in the list.
+    fn seqs(&self) -> Vec<u64> {
+        let list = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        list.iter().map(|p| p.seq).collect()
+    }
+
     /// Whether `plugin` has a provider in the list.
     pub(crate) fn has(&self, plugin: u32) -> bool {
         let list = self.0.read().unwrap_or_else(PoisonError::into_inner);
@@ -143,6 +176,10 @@ pub(crate) struct Services {
     pub(crate) groups: List<GroupsSpec>,
     pub(crate) protection: List<ProtectionSpec>,
     pub(crate) listeners: CheckedRwLock<Vec<Listener>>,
+    /// Audio providers (`hybrid.audio`).
+    pub(crate) audio: List<AudioSpec>,
+    /// The channels, codecs and volume categories consumers opened with them.
+    pub(crate) audio_handles: crate::audio::Handles,
 }
 
 impl Services {
@@ -154,6 +191,8 @@ impl Services {
             groups: List::new("host.services.groups"),
             protection: List::new("host.services.protection"),
             listeners: CheckedRwLock::new("host.services.listeners", Vec::new()),
+            audio: List::new("host.services.audio"),
+            audio_handles: crate::audio::Handles::new(),
         }
     }
 
@@ -227,12 +266,30 @@ impl Services {
         self.protection.add(p);
     }
 
+    pub(crate) fn add_audio(&self, plugin: &Plugin, spec: AudioSpec) {
+        let p = self.provider(
+            plugin,
+            spec.priority,
+            String::new(),
+            spec,
+            spec.user,
+            spec.drop,
+        );
+        self.audio.add(p);
+        self.audio_handles.retain_providers(&self.audio.seqs());
+    }
+
     pub(crate) fn remove(&self, plugin: &Plugin, contract: u32) -> bool {
         use hybrid_abi::services::contract;
         match contract {
             contract::ECONOMY => self.economy.remove(plugin.local, ""),
             contract::GROUPS => self.groups.remove(plugin.local, ""),
             contract::PROTECTION => self.protection.remove(plugin.local, ""),
+            contract::AUDIO => {
+                let removed = self.audio.remove(plugin.local, "");
+                self.audio_handles.retain_providers(&self.audio.seqs());
+                removed
+            }
             _ => false,
         }
     }
@@ -248,8 +305,12 @@ impl Services {
             });
     }
 
-    /// Removes everything `plugin` registered.
-    pub(crate) fn remove_plugin(&self, plugin: u32) {
+    /// Removes everything `plugin` registered, and closes the audio channels and codecs it
+    /// opened with their providers.
+    pub(crate) fn remove_plugin(&self, inner: &Inner, plugin: u32) {
+        self.audio.remove_plugin(plugin);
+        self.audio_handles.retain_providers(&self.audio.seqs());
+        self.audio_handles.close_plugin(inner, &self.audio, plugin);
         self.placeholders.remove_plugin(plugin);
         self.economy.remove_plugin(plugin);
         self.groups.remove_plugin(plugin);

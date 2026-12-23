@@ -1,3 +1,3 @@
 tick = 184
-cause = "Vanilla draws the level random five more times at the end of tick 184 in peaceful (the level random state is five LCG steps ahead); the draws before match call by call. Not found yet: replacing the level random with a logging one in the recorder hides them too."
+cause = "Vanilla itself varies: of four fresh recordings of this scenario two are equal to Hybrid and two leave it at tick 196, and none has the stored golden's level random at tick 184 (five LCG steps ahead). The draws before match call by call, so no draw of Hybrid is missing"
 owner = "gameplay-developer"

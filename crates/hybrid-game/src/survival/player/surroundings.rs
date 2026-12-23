@@ -111,28 +111,17 @@ fn fluid_impulse(entity: &EntityMut<'_>, env: &Env<'_>, water: bool, scale: f64)
 /// their positions from the player's random (`1 + width * 20` of each).
 fn water_splash(entity: &EntityMut<'_>, player: &mut PlayerData, env: &mut Env<'_>) {
     let e = entity.as_ref();
-    let v = e.velocity();
-    let point_two = f64::from(0.2f32);
-    let speed =
-        ((v.x * v.x * point_two + v.y * v.y + v.z * v.z * point_two).sqrt() as f32 * 0.2).min(1.0);
+    let (speed, pitch) = crate::contact_blocks::water_splash_draws(
+        &mut player.survival.random,
+        e.velocity(),
+        e.dims().width,
+        0.2,
+    );
     let sound = if speed < 0.25 {
         names::sound_event::ENTITY_PLAYER_SPLASH
     } else {
         names::sound_event::ENTITY_PLAYER_SPLASH_HIGH_SPEED
     };
-    let r = &mut player.survival.random;
-    let pitch = 1.0 + (r.next_float() - r.next_float()) * 0.4;
-    let count = 1.0 + e.dims().width * 20.0;
-    let mut i = 0_u16;
-    while f32::from(i) < count {
-        let _ = (r.next_double(), r.next_double(), r.next_double());
-        i += 1;
-    }
-    let mut i = 0_u16;
-    while f32::from(i) < count {
-        let _ = (r.next_double(), r.next_double());
-        i += 1;
-    }
     let seed = crate::output::sound_seed(env.seeds);
     let id = e.id();
     crate::output::play_sound(
@@ -169,8 +158,10 @@ pub(super) fn enter_portals(
         now.offset(step.x, step.y, step.z),
         Some(blocks::swept_box(now, player.survival.last_box)),
     );
-    // `canUsePortal(false)` of the portal blocks' `entityInside`: riders stay out.
-    if entity.as_ref().flags().contains(EntityFlags::PASSENGER) {
+    // `canUsePortal(false)` of the portal blocks' `entityInside`: riders stay out, and so does
+    // a player on its way to another place.
+    if entity.as_ref().flags().contains(EntityFlags::PASSENGER) || player.survival.portal.departing
+    {
         return false;
     }
     let mut portals = blocks::inside_portals(env.blocks, swept);
@@ -317,6 +308,7 @@ fn step_on_floor(
             player.survival.world_actions.push(
                 crate::state::mob::world_action::WorldAction::TrampleTurtleEgg {
                     pos: on,
+                    by: id,
                     can_destroy: true,
                     randomness: 100,
                 },
@@ -376,6 +368,7 @@ fn wither_rose(entity: &mut EntityMut<'_>, player: &mut PlayerData, env: &mut En
         env,
         players: &[],
         names: &[],
+        attackers: None,
     };
     if crate::status::active::EffectHost::wants_effect_changes(&host) {
         crate::status::active::EffectHost::effects(&mut host)

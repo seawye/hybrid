@@ -303,6 +303,7 @@ impl<'c> WorldMut<'c> {
             entity,
             world: self.world,
             pos,
+            answer: 0,
         };
         raw::commands::run(self.ctx, self.world, &sender, line)
     }
@@ -480,8 +481,8 @@ impl World {
     /// it in its parallel chunk pipeline after the chunks its players need, and with `generate`
     /// generates (and later saves) it when it never was, as Vanilla does. `f` runs once on the
     /// chunk's owner when the request ended, while the chunk is held loaded; it is not loaded
-    /// then when it was never generated (without `generate`) or could not be read. Dropped
-    /// unrun with the plugin.
+    /// then when it was never generated to the end (without `generate`) or could not be read.
+    /// Dropped unrun with the plugin.
     pub fn request_chunk(
         &self,
         x: i32,

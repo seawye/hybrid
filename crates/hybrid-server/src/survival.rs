@@ -18,9 +18,9 @@ use hybrid_chunk::HeightmapKind;
 use hybrid_data::block::BlockState;
 use hybrid_game::block::Climate;
 use hybrid_game::entities::Entities;
-use hybrid_game::level::Level;
+use hybrid_game::level::{Level, WorldValues};
 use hybrid_game::survival::{
-    self, BlockAccess, Difficulty, Effect, Env, GameRules, LevelWeather, Rule, WeatherPacket,
+    self, BlockAccess, Difficulty, Effect, Env, LevelWeather, Rule, WeatherPacket,
 };
 use hybrid_protocol::SharedPacket;
 use hybrid_protocol::compress::Codec;
@@ -45,7 +45,8 @@ mod player_ticks;
 )]
 pub use deliver::*;
 pub(crate) use hybrid_command_exec::world_sync::{
-    broadcast_time, change_difficulty, clock_update, full_time_sync, thunder_bits, weather_code,
+    self, broadcast_time, change_difficulty, clock_update, full_time_sync, thunder_bits,
+    weather_code,
 };
 pub(crate) use player_ticks::PortalRequests;
 
@@ -73,6 +74,10 @@ pub(crate) struct WorldSurvival {
     pub(crate) weather: LevelWeather,
     /// `canHaveWeather` ([`crate::dimensions::Dimensions::can_have_weather`]).
     can_have_weather: bool,
+    /// Its ticks move the weather timers: in a world with its own weather or of the default
+    /// world (Vanilla). Extra worlds that share it only follow, so it does not run faster with
+    /// each of them.
+    moves_weather: bool,
     /// The overworld advances the game time.
     ticks_time: bool,
     /// The game time this world's tick runs on, while it ticks after the overworld advanced it
@@ -104,6 +109,9 @@ pub(crate) struct WorldSurvival {
     /// The players by row while effects are delivered.
     receivers: Vec<Receiver>,
     scratch: Vec<EntityId>,
+    /// Dead players whose trackers got Paper's untrack event at the death
+    /// ([`crate::world::untrack_viewers`]): the tracker's later removal of them fires none.
+    pub(crate) untracked_dead: Vec<EntityId>,
     /// The players of a tick (reused).
     ticking: Vec<EntityId>,
     /// What the players' ticks ask of the blocks, worked out ahead on the tick phase threads
@@ -319,9 +327,9 @@ impl WorldSurvival {
     /// The levels at full rain and thunder of the shared weather (`setRainLevel`,
     /// `setThunderLevel`), as the parity harness starts a scenario.
     #[cfg(feature = "test-support")]
-    pub(crate) fn set_full_weather(&mut self, level: &LevelState) {
+    pub(crate) fn set_full_weather(&mut self, values: &WorldValues) {
         if self.can_have_weather {
-            let w = LevelWeather::prepare(&level.weather());
+            let w = LevelWeather::prepare(&values.weather());
             self.weather = LevelWeather {
                 o_rain_level: w.rain_level,
                 o_thunder_level: w.thunder_level,
@@ -332,8 +340,8 @@ impl WorldSurvival {
 
     pub(crate) fn new(
         dimension: &str,
-        can_have_weather: bool,
-        level: &LevelState,
+        (can_have_weather, moves_weather): (bool, bool),
+        values: &WorldValues,
         (min_y, _height): (i32, u32),
         logical_height: i32,
         tracker: Box<dyn hybrid_world::tracking::EntityTracker>,
@@ -342,11 +350,12 @@ impl WorldSurvival {
         let overworld = dimension == names::dimension::OVERWORLD;
         WorldSurvival {
             weather: if can_have_weather {
-                LevelWeather::prepare(&level.weather())
+                LevelWeather::prepare(&values.weather())
             } else {
                 LevelWeather::default()
             },
             can_have_weather,
+            moves_weather,
             ticks_time: overworld,
             dimension: dimension.to_owned(),
             tick_time: None,
@@ -364,6 +373,7 @@ impl WorldSurvival {
             grid: FxHashMap::default(),
             receivers: Vec::new(),
             scratch: Vec::new(),
+            untracked_dead: Vec::new(),
             ticking: Vec::new(),
             ahead: Vec::new(),
             outgoing: Outgoing::default(),
@@ -384,17 +394,18 @@ impl WorldSurvival {
     }
 
     /// `advanceWeatherCycle` and `tickTime`, at the start of the world tick when it runs.
-    /// Every world that can have weather advances the server's shared timers with its own
-    /// level random (in Vanilla's level order when the dimensions tick one after another).
+    /// Every world that can have weather advances its timers with its own level random; those
+    /// of the default world share theirs in Vanilla (and advance them in its level order when
+    /// the dimensions tick one after another).
     pub(crate) fn tick_level(
         &mut self,
         world: &mut hybrid_game::level::Level,
         global: &Global,
         dimension: &str,
     ) {
+        let values = Arc::clone(&world.values);
         let (entities, _, random) = world.entity_parts();
-        let level = &global.world.level;
-        let advance = level.rules().bool(Rule::ADVANCE_WEATHER);
+        let advance = self.moves_weather && values.rules.bool(Rule::ADVANCE_WEATHER);
         self.weather_out.clear();
         if self.can_have_weather {
             if advance
@@ -403,12 +414,12 @@ impl WorldSurvival {
                     .plugins
                     .wants(hybrid_abi::events::event::WEATHER_CHANGE)
             {
-                weather_change_event(global, dimension, random);
-                let mut data = level.weather();
+                weather_change_event(global, &values, dimension, random);
+                let mut data = values.weather();
                 self.weather
                     .advance(Some(&mut data), false, random, &mut self.weather_out);
             } else {
-                let mut data = level.weather();
+                let mut data = values.weather();
                 self.weather
                     .advance(Some(&mut data), advance, random, &mut self.weather_out);
             }
@@ -437,11 +448,19 @@ impl WorldSurvival {
                         p.connection.sink.send_shared(&shared);
                     }
                 }
-                WeatherPacket::All(event) => global.roster.players.broadcast_weather(&event),
+                WeatherPacket::All(event) => {
+                    let world = global.world.dimensions.world(dimension).unwrap_or_default();
+                    global.roster.players.broadcast_weather(
+                        &event,
+                        world_sync::sharing(&global.world, world, WorldValues::same_weather),
+                    );
+                }
             }
         }
         if self.ticks_time {
-            level
+            global
+                .world
+                .level
                 .game_time
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
@@ -456,7 +475,7 @@ impl WorldSurvival {
         seeds: &'a hybrid_game::seeds::Seeds,
         random: &'a mut LegacyRandom,
         level: &'a LevelState,
-        rules: &'a GameRules,
+        values: &'a WorldValues,
         blocks: &'a dyn BlockAccess,
         raining_at: &'a dyn Fn(BlockPos) -> bool,
         dimension: &'a str,
@@ -468,11 +487,12 @@ impl WorldSurvival {
         Env {
             types: &level.damage_types,
             data,
+            level: None,
             seeds,
             facts: &level.block_facts,
             blocks,
-            rules,
-            difficulty: level.difficulty(),
+            rules: &values.rules,
+            difficulty: values.difficulty(),
             game_time: self.tick_time.unwrap_or_else(|| level.game_time()),
             min_y: self.min_y,
             logical_height: self.logical_height,
@@ -518,7 +538,7 @@ impl WorldSurvival {
             return;
         }
         let level = &global.world.level;
-        let rules = level.rules().clone();
+        let values = std::sync::Arc::clone(&world.values);
         let mut random = world.lend_random();
         // The entities are lent to the moves: the plugins' damage events (fall damage) see
         // the world.
@@ -536,14 +556,20 @@ impl WorldSurvival {
                 |name: &str, uuid| crate::scoreboard::display_name(&global.parts(), name, uuid);
             let teams = |holder: &str| crate::scoreboard::entity_team(&global.parts(), holder);
             let mut spares = self.lend_spares.take();
-            let mut lend = survival::PlayerLend::new(Some(world), &mut ents, &hooks, &mut spares);
+            let mut lend = survival::PlayerLend::new(
+                world.game_data(),
+                Some(world),
+                &mut ents,
+                &hooks,
+                &mut spares,
+            );
             {
                 let mut env = self.env(
                     world.game_data(),
                     &world.seeds,
                     &mut random,
                     level,
-                    &rules,
+                    &values,
                     &blocks,
                     &raining,
                     dimension,
@@ -552,6 +578,7 @@ impl WorldSurvival {
                     &names,
                     &teams,
                 );
+                env.level = Some(world);
                 env.lend = Some(&mut lend);
                 // The moves run on their packets' time (the level's, see
                 // `TickContext::packet_time`).
@@ -641,11 +668,6 @@ impl WorldSurvival {
             id.and_then(|i| world.entities.store.get(i))
                 .map(|e| e.uuid())
         };
-        // The causing entity's UUID: the player remembers it (`last_hurt_by_mob`).
-        let names = hybrid_game::survival::SourceNames {
-            cause_uuid: uuid_of(source.cause),
-            ..hybrid_game::survival::SourceNames::default()
-        };
         // The causing and direct entities for the plugins' damage and death events.
         let attackers = if global
             .plugin
@@ -656,11 +678,12 @@ impl WorldSurvival {
                 .plugins
                 .wants(hybrid_abi::events::event::PLAYER_DEATH)
         {
-            (names.cause_uuid, uuid_of(source.direct))
+            (uuid_of(source.cause), uuid_of(source.direct))
         } else {
             (None, None)
         };
         Self::on_player(world, global, frame, dimension, id, |uuid| {
+            let names = hybrid_game::survival::SourceNames::default();
             survival::PlayerHurt::new(uuid, source, amount, attackers, names)
         })
     }
@@ -681,25 +704,34 @@ impl WorldSurvival {
         ) -> R,
     ) -> R {
         let state = &global.world.level;
-        let rules = state.rules().clone();
+        let values = std::sync::Arc::clone(&level.values);
         // The level random, as in the world's tick (`level.random` of Vanilla).
         let mut random = level.lend_random();
-        let mut out = Vec::new();
-        let mut cx = hybrid_game::mob::MobContext::default();
+        // The level's context and effect list, kept with their capacity between uses.
+        let mut session = level.lend_session();
+        let hybrid_game::level::EntitySession { cx, out } = &mut *session;
         let mut ents = level.lend_entities();
         let r = {
             let level: &hybrid_game::level::Level = level;
             let blocks = WorldBlocks(&level.chunks);
             let raining = |_| false;
             let mut no_gateway = |_| false;
-            let hooks = crate::plugins::hooks(global, dimension);
+            // The hooks the level keeps, else those of its dimension.
+            let fallback;
+            let hooks: &dyn hybrid_game::hooks::GameHooks = if let Some(hooks) = level.hooks() {
+                &**hooks
+            } else {
+                fallback = crate::plugins::hooks(global, dimension);
+                &fallback
+            };
             let names =
                 |name: &str, uuid| crate::scoreboard::display_name(&global.parts(), name, uuid);
             let teams = |holder: &str| crate::scoreboard::entity_team(&global.parts(), holder);
             let mut env = Env {
                 data: level.game_data(),
+                level: Some(level),
                 seeds: &level.seeds,
-                hooks: &hooks,
+                hooks,
                 // The entities are lent to `f`: plugins read only the level's blocks here
                 // (a command's dismount: the exit event and the teleport).
                 hook_world: hybrid_game::hooks::HookWorld {
@@ -707,13 +739,14 @@ impl WorldSurvival {
                     entities: None,
                     player: None,
                     attributes: None,
+                    held: None,
                 },
                 display_name: &names,
                 entity_team: &teams,
                 types: &state.damage_types,
                 facts: &state.block_facts,
                 blocks: &blocks,
-                rules: &rules,
+                rules: &values.rules,
                 // The level's own (the server's, kept in sync every tick).
                 difficulty: level.settings.difficulty,
                 // The level's time, not the shared one another world may be advancing.
@@ -727,20 +760,20 @@ impl WorldSurvival {
                 invulnerable_heal_exhaustion: level.settings.invulnerable_heal_exhaustion,
                 enter_gateway: &mut no_gateway,
                 random: &mut random,
-                out: &mut out,
+                out,
                 ahead: &[],
                 lend: None,
             };
-            f(level, &mut ents, &mut env, &mut cx)
+            f(level, &mut ents, &mut env, cx)
         };
         level.return_entities(ents);
         level.restore_random(random);
-        for action in std::mem::take(&mut cx.actions) {
+        for action in cx.actions.drain(..) {
             use hybrid_game::mob::WorldAction;
             match action {
                 // The entities an explosion hurts take the damage in the world's next tick.
                 WorldAction::Explode(_) | WorldAction::ExplodeWith { .. } => {
-                    action.explode(level, &rules);
+                    action.explode(level, &values.rules);
                 }
                 WorldAction::Level(action) => action.apply(level),
                 WorldAction::ConvertTeam { from, to, leave } => {
@@ -753,45 +786,53 @@ impl WorldSurvival {
             }
         }
         // With the causes the hurt gave (an armor stand's kill: `DEATH`).
-        cx.despawn_removed(&mut level.entities);
+        level.despawn_removed(cx);
         // The End fight is the world's: it takes these before its next tick.
         level.output().dragon_events.append(&mut cx.dragon_events);
-        // To the trackers with the world's next delivery.
-        level.tracking_effects.extend(out.extract_if(.., |e| {
-            matches!(e, Effect::Tracking { .. } | Effect::TrackingAt { .. })
-        }));
-        kills::award_now(level, global, frame, dimension, &mut out);
-        let seeds = level.seeds.clone();
-        let deliver = |level: &mut Level, part: &[Effect]| {
-            if part.iter().all(|e| matches!(e, Effect::GameEvent { .. })) {
-                return;
-            }
-            let mut random = level.lend_random();
-            level.with_spawn_world(|entities, level, network_ids| {
-                deliver_simple(
-                    &seeds,
-                    part,
-                    entities,
-                    level,
-                    network_ids,
-                    &mut random,
-                    global,
-                    frame,
-                );
-            });
-            level.restore_random(random);
-        };
-        kills::spawn_with_deaths(level, global, frame, dimension, &mut out, deliver);
-        for effect in &out {
-            if let Effect::GameEvent {
-                event,
-                pos,
-                context,
-            } = effect
-            {
-                level.game_event(*event, *pos, *context);
+        // Most uses that only look (the filters of a hit) leave no effect.
+        if !out.is_empty() {
+            // To the trackers with the world's next delivery.
+            level.tracking_effects.extend(out.extract_if(.., |e| {
+                matches!(
+                    e,
+                    Effect::Tracking { .. } | Effect::Damage { .. } | Effect::TrackingAt { .. }
+                )
+            }));
+            kills::award_now(level, global, frame, dimension, out);
+            let seeds = level.seeds.clone();
+            let deliver = |level: &mut Level, part: &[Effect]| {
+                if part.iter().all(|e| matches!(e, Effect::GameEvent { .. })) {
+                    return;
+                }
+                let mut random = level.lend_random();
+                level.with_spawn_world(|entities, level, network_ids| {
+                    deliver_simple(
+                        &seeds,
+                        part,
+                        entities,
+                        level,
+                        network_ids,
+                        &mut random,
+                        global,
+                        frame,
+                    );
+                });
+                level.restore_random(random);
+            };
+            kills::spawn_with_deaths(level, global, frame, dimension, out, deliver);
+            for effect in out.iter() {
+                if let Effect::GameEvent {
+                    event,
+                    pos,
+                    context,
+                } = effect
+                {
+                    level.game_event(*event, *pos, *context);
+                }
             }
         }
+        level.post_dismounts();
+        level.return_session(session);
         r
     }
 
@@ -811,7 +852,7 @@ impl WorldSurvival {
         let mut hurt = hurt(uuid);
         let mut random = world.lend_random();
         let level = &global.world.level;
-        let rules = level.rules().clone();
+        let values = std::sync::Arc::clone(&world.values);
         let mut out = Vec::new();
         let raining = |_| false;
         let mut no_gateway = |_| false;
@@ -827,11 +868,13 @@ impl WorldSurvival {
         let teams = |holder: &str| crate::scoreboard::entity_team(&global.parts(), holder);
         let game = global.world.game();
         let mut spares = None;
+        let mut named = false;
         let done = loop {
             let mut entities = std::mem::take(&mut world.entities);
             let blocks = WorldBlocks(&world.chunks);
             let mut env = Env {
                 data: Some(&*game),
+                level: Some(world),
                 seeds: &world.seeds,
                 hooks,
                 hook_world: hybrid_game::hooks::HookWorld::NONE,
@@ -840,8 +883,8 @@ impl WorldSurvival {
                 types: &level.damage_types,
                 facts: &level.block_facts,
                 blocks: &blocks,
-                rules: &rules,
-                difficulty: level.difficulty(),
+                rules: &values.rules,
+                difficulty: values.difficulty(),
                 // The entities' level time, not the shared one another world may be advancing.
                 game_time: entities.game_time,
                 min_y: 0,
@@ -857,13 +900,17 @@ impl WorldSurvival {
                 ahead: &[],
                 lend: None,
             };
-            let step = survival::lend_player(
-                Some(world),
+            if !std::mem::replace(&mut named, true) {
+                let source = *hurt.source();
+                hurt.set_names(hybrid_game::mob::source_names(&entities, &env, &source));
+            }
+            let step = hybrid_game::mob::step_player_hurt(
+                world,
                 &mut entities,
                 &mut env,
                 &mut spares,
                 id,
-                |e, data, env| hurt.step(e, data, env, None),
+                &mut hurt,
             );
             world.entities = entities;
             match step {
@@ -960,7 +1007,7 @@ fn send_departed(
 
 /// The clock packet for a player in `world`, with its own time if it has one.
 pub(crate) fn time_for(global: &Global, uuid: u128, world: crate::world::WorldId) -> SetTime {
-    let packet = full_time_sync(&global.world.level);
+    let packet = full_time_sync(&global.world, world);
     match global
         .roster
         .players
@@ -1005,9 +1052,14 @@ pub(crate) fn own_weather_packets(downfall: bool) -> Vec<GameEvent> {
 /// The weather timers of `advanceWeatherCycle` with `WEATHER_CHANGE` (Bukkit's
 /// `WeatherChangeEvent` and `ThunderChangeEvent`): when the rain or thunder flips, plugins
 /// may cancel it and the old weather stays. The timers are not locked while handlers run.
-fn weather_change_event(global: &Global, dimension: &str, random: &mut LegacyRandom) {
+fn weather_change_event(
+    global: &Global,
+    values: &WorldValues,
+    dimension: &str,
+    random: &mut LegacyRandom,
+) {
     let (old, new) = {
-        let mut data = global.world.level.weather();
+        let mut data = values.weather();
         let old = (data.raining, data.thundering);
         data.advance(random);
         (old, (data.raining, data.thundering))
@@ -1024,7 +1076,7 @@ fn weather_change_event(global: &Global, dimension: &str, random: &mut LegacyRan
     };
     crate::plugins::hooks(global, dimension).event(&mut ev);
     if ev.cancelled {
-        let mut data = global.world.level.weather();
+        let mut data = values.weather();
         data.raining = old.0;
         data.thundering = old.1;
     }

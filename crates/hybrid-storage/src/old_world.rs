@@ -25,7 +25,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use hybrid_base::ChunkPos;
 use hybrid_data::registry::{BLOCK, BLOCK_ENTITY_TYPE, ENTITY_TYPE};
 use hybrid_data::version::DATA_VERSION;
-use hybrid_nbt::read::Budget;
 use hybrid_nbt::{Compound, Tag};
 
 use crate::datafix::pre120::{self, ChunkContext, LegacyStructures, Refusal};
@@ -484,7 +483,7 @@ impl Job {
             let root = compression.decompress(&raw).and_then(|bytes| {
                 hybrid_nbt::read::read_named(
                     &mut bytes.as_slice(),
-                    &mut Budget::record(bytes.len()),
+                    &mut crate::compression::record_budget(&bytes)?,
                 )
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("{e:?}")))
             });

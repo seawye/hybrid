@@ -11,7 +11,6 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
-use crate::actions::{ExperienceOrbActions, Game};
 use hybrid_data::names;
 
 use hybrid_base::random::{LegacyRandom, RandomSource};
@@ -257,11 +256,9 @@ fn fireball_tick(t: &mut MissileTick<'_, '_>) {
     let Some(e) = t.ents.store.get(me) else {
         return;
     };
-    let (pos, mut v, aabb) = (e.pos(), e.velocity(), e.aabb());
-    // `applyInertia`; `isInWater()`: water reaches into the box (where the last tick's
-    // `baseTick` saw it).
-    let in_water = Game::touching_water(t.level, &aabb);
-    v = fireball_inertia(v, d.acceleration, in_water);
+    let (pos, mut v) = (e.pos(), e.velocity());
+    // `applyInertia`; `isInWater()`: what the last tick's `baseTick` saw.
+    v = fireball_inertia(v, d.acceleration, d.fluids.in_water);
     // `(owner == null || !owner.isRemoved()) && hasChunkAt`: `getOwner` never returns a
     // removed entity, so only an unloaded chunk discards it.
     if !t.level.is_loaded(BlockPos::containing(pos.x, pos.y, pos.z)) {
@@ -276,8 +273,12 @@ fn fireball_tick(t: &mut MissileTick<'_, '_>) {
         *slot = d.clone();
     }
     crate::mob::missile::shoot_after_move(t);
-    // `shouldBurn`: the fireball itself burns.
-    if let Some(mut e) = t.ents.store.get_mut(me) {
+    crate::mob::missile::update_fluids(t);
+    // `shouldBurn`: the fireball itself burns; its clients see it from the next tick on
+    // (`baseTick` ran before `igniteForSeconds`).
+    if (d.life > 1 || hit != Hit::Miss)
+        && let Some(mut e) = t.ents.store.get_mut(me)
+    {
         e.set_flags(EntityFlags::ON_FIRE, true);
     }
     if hit != Hit::Miss && !deflected(t, hit, true) {
@@ -312,10 +313,17 @@ fn fireball_hit(t: &mut MissileTick<'_, '_>, d: &MissileData, hit: Hit, at: Vec3
     hit_block(t, hit);
     redirect(t, d, hit);
     let me = t.id;
-    let fireball = t.env.types.named(names::entity_type::FIREBALL);
+    // `damageSources().fireball(this, owner)`.
+    let fireball = if owner(t.ents, d).is_some() {
+        t.env.types.fireball
+    } else {
+        t.env.types.unattributed_fireball
+    };
     match hit {
         Hit::Entity(target, _) => {
-            let src = source(t.ents, fireball, me, d);
+            let mut src = source(t.ents, fireball, me, d);
+            // `unattributed_fireball`: the fireball is its own causing entity.
+            src.cause = src.cause.or(Some(me));
             if d.kind == MissileKind::SmallFireball {
                 let before = fire_ticks(t.ents, target);
                 crate::mob::living::ignite_by(t.level.game_data(), t.ents, target, 100, Some(me));
@@ -339,7 +347,12 @@ fn fireball_hit(t: &mut MissileTick<'_, '_>, d: &MissileData, hit: Hit, at: Vec3
                 if t.ents.incendiary(me).unwrap_or(vanilla) {
                     let (x, y, z) = super::shulker::step(face);
                     let fire_pos = BlockPos::new(pos.x + x, pos.y + y, pos.z + z);
-                    if t.level.block(fire_pos).is_air() {
+                    let shooter = owner(t.ents, d);
+                    if t.level.block(fire_pos).is_air()
+                        && crate::block::hook_events::may_projectile_ignite(
+                            t.level, t.ents, fire_pos, me, shooter,
+                        )
+                    {
                         let below =
                             t.level
                                 .block(BlockPos::new(fire_pos.x, fire_pos.y - 1, fire_pos.z));
@@ -784,7 +797,10 @@ fn fangs_bite(t: &mut MissileTick<'_, '_>, d: &MissileData) {
             continue;
         }
         let src = match owner_id {
-            None => DamageSource::of(t.env.types.magic),
+            None => DamageSource {
+                event_damager: Some(me),
+                ..DamageSource::of(t.env.types.magic)
+            },
             Some(o) => {
                 if crate::mob::attack::is_allied(t.ents, t.env, o, target) {
                     continue;
@@ -810,12 +826,11 @@ fn potion_tick(t: &mut MissileTick<'_, '_>) {
     let Some(e) = t.ents.store.get(me) else {
         return;
     };
-    let (pos, aabb) = (e.pos(), e.aabb());
+    let pos = e.pos();
     let mut v = e.velocity();
     v = v + Vec3::new(0.0, -0.05, 0.0);
-    // `isInWater()`: water reaches into the box (where the last tick's `baseTick` saw it).
-    let in_water = Game::touching_water(t.level, &aabb);
-    v = v * f64::from(if in_water { 0.8_f32 } else { 0.99_f32 });
+    // `isInWater()`: what the last tick's `baseTick` saw.
+    v = v * f64::from(if d.fluids.in_water { 0.8_f32 } else { 0.99_f32 });
     let hit = hit_on_move(t.level, t.ents, me, &d, pos, v);
     let new_pos = hit.location().unwrap_or(pos + v);
     place(t.ents, me, new_pos, v);
@@ -824,6 +839,7 @@ fn potion_tick(t: &mut MissileTick<'_, '_>) {
         *slot = d.clone();
     }
     crate::mob::missile::shoot_after_move(t);
+    crate::mob::missile::update_fluids(t);
     if hit != Hit::Miss && !deflected(t, hit, false) {
         potion_hit(t, &d, hit, new_pos);
     }

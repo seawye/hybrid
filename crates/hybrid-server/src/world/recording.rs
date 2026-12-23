@@ -70,7 +70,7 @@ impl ServerWorld {
 
     /// The state of the world a session recording keeps besides its chunks.
     pub(super) fn session_start(&self, global: &Global) -> crate::session_recording::SessionStart {
-        let day_time = global.world.level.clocks().overworld_ticks();
+        let day_time = self.level.values.clocks().overworld_ticks();
         let weather = &self.survival.weather;
         crate::session_recording::SessionStart {
             seed: self.level.chunks.info().seed,
@@ -83,7 +83,7 @@ impl ServerWorld {
             } else {
                 "clear"
             },
-            difficulty: match global.world.level.difficulty() {
+            difficulty: match self.level.values.difficulty() {
                 hybrid_game::survival::Difficulty::Peaceful => "peaceful",
                 hybrid_game::survival::Difficulty::Easy => "easy",
                 hybrid_game::survival::Difficulty::Normal => "normal",
@@ -108,7 +108,7 @@ impl ServerWorld {
         let spawn = global.world.level.spawn().map(|s| {
             serde_json::json!({"dimension": s.dimension, "pos": s.pos, "yaw": s.yaw, "pitch": s.pitch})
         });
-        let rules = global.world.level.rules();
+        let rules = &self.level.values.rules;
         let changed: serde_json::Map<String, serde_json::Value> = RULES
             .iter()
             .filter_map(|info| {
@@ -122,7 +122,6 @@ impl ServerWorld {
                 })
             })
             .collect();
-        drop(rules);
         let border = &self.level.border;
         let packs = global.systems.packs.repository().selected().to_vec();
         serde_json::json!({

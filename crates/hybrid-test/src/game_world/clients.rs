@@ -121,6 +121,22 @@ impl GameWorld {
         Ok(())
     }
 
+    /// The client players of a [`Self::client_round`].
+    fn round_clients(&self, resume: bool) -> Vec<EntityId> {
+        self.clients
+            .iter()
+            .map(|c| c.id)
+            .filter(|&id| {
+                !resume
+                    || self
+                        .level
+                        .entities
+                        .player(id)
+                        .is_some_and(|p| p.connection.waiting())
+            })
+            .collect()
+    }
+
     /// One round of [`GameWorld::handle_clients`]; `resume`: only the packets that waited.
     #[allow(
         clippy::too_many_lines,
@@ -155,20 +171,9 @@ impl GameWorld {
             solids: None,
             resend_block: None,
         };
-        let ids: Vec<EntityId> = self
-            .clients
-            .iter()
-            .map(|c| c.id)
-            .filter(|&id| {
-                !resume
-                    || self
-                        .level
-                        .entities
-                        .player(id)
-                        .is_some_and(|p| p.connection.waiting())
-            })
-            .collect();
+        let ids = self.round_clients(resume);
         let mut players = self.level.entities.lend_players();
+        self.level.lend_path_targets(&players);
         let spectators = hybrid_base::hash::FxHashSet::default();
         let mut kicked = None;
         for &id in &ids {
@@ -232,6 +237,7 @@ impl GameWorld {
                     stats: Some(std::cell::RefCell::new(&mut player.stats)),
                     advancements: Some(&mut player.advancements),
                     connection: None,
+                    moved: Vec::new(),
                 };
                 let chat = ChatContext {
                     uuid,
@@ -274,8 +280,10 @@ impl GameWorld {
                 continue;
             };
             apply_client_state(&mut entity, player, &state, &before);
+            self.level.update_lent_path_target(id, player);
         }
         self.level.entities.restore_players(players);
+        self.level.end_path_target_loan();
         if let Some(reason) = kicked {
             return Err(format!("a client player left: {reason}"));
         }
@@ -383,6 +391,7 @@ impl GameWorld {
             return;
         };
         let mut players = self.level.entities.lend_players();
+        self.level.lend_path_targets(&players);
         let spectators = hybrid_base::hash::FxHashSet::default();
         if let Some(entity) = self.level.entities.store.get(id)
             && let Some(player) = self
@@ -427,11 +436,13 @@ impl GameWorld {
                     stats: Some(std::cell::RefCell::new(&mut player.stats)),
                     advancements: Some(&mut player.advancements),
                     connection: None,
+                    moved: Vec::new(),
                 };
                 player.connection.play.tick(&mut play, &NoSink);
             }
         }
         self.level.entities.restore_players(players);
+        self.level.end_path_target_loan();
     }
 
     /// The connection tick of the client players (`WorldPlayers::tick_connections`): item
@@ -559,7 +570,7 @@ pub(super) fn touch_orb(
         &mut player.inventory,
         &data.enchanting,
         &mut |n| random.next_int_bounded(n),
-        &mut |_, _, repair, _| Some(repair),
+        &mut |_, _, _, repair, _| Some(repair),
     ) else {
         return;
     };

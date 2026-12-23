@@ -144,6 +144,7 @@ fn with_tick<R>(
     let names = |name: &str, _| hybrid_protocol::text::Component::text(name);
     let mut env = Env {
         hooks: &crate::hooks::NoHooks,
+        level: None,
         hook_world: crate::hooks::HookWorld::NONE,
         types: &types,
         data: None,
@@ -233,6 +234,7 @@ fn skull_hit_withers_by_difficulty() {
             Rotation::default(),
             false,
             9,
+            0,
         );
         if let Some(SpecialData::WitherSkull(s)) = ents.special_mut(skull) {
             s.left_owner = true;
@@ -251,6 +253,7 @@ fn skull_hit_withers_by_difficulty() {
         let names = |name: &str, _| hybrid_protocol::text::Component::text(name);
         let mut env = Env {
             hooks: &crate::hooks::NoHooks,
+            level: None,
             hook_world: crate::hooks::HookWorld::NONE,
             types: &types,
             data: None,
@@ -328,8 +331,7 @@ fn powered_wither_ignores_arrows() {
             random_state: 0,
             knockback: 0.0,
             fire: 0,
-            touching_water: false,
-            fluid_tracked: false,
+            fluids: crate::state::motion::FluidTracking::default(),
             item: crate::state::cut::Tracked::new(crate::item::ItemStack::default()),
             in_ground_time: 0,
             spectral_duration: 200,
@@ -364,6 +366,7 @@ fn powered_wither_ignores_arrows() {
         let names = |name: &str, _| hybrid_protocol::text::Component::text(name);
         let mut env = Env {
             hooks: &crate::hooks::NoHooks,
+            level: None,
             hook_world: crate::hooks::HookWorld::NONE,
             types: &types,
             data: None,

@@ -133,7 +133,8 @@ them) and named in the report; porting them is part of the switch.
    - the behaviour of new blocks, items and entity types;
    - the Bedrock tables (`tools/bedrock-data/generate.py`) once the Java and Bedrock
      mappings of the new version are published;
-   - a release of the Open Bukkit Layer for the new server (`scripts/release/pin-openbukkit.sh`);
+   - a release of the Open Bukkit Layer for the new server (`scripts/release/pin-layer.sh openbukkit`)
+     and of the WebAssembly plugin layer when the plugin ABI grew (`scripts/release/pin-layer.sh wasm`);
    - `cargo xtask lints` and `cargo xtask parity quick`.
 4. Commit the pins, goldens, vectors, block tags and version texts with the code changes.
 
@@ -196,8 +197,8 @@ see [Build profiles](#build-profiles)):
 calibrates its iterations per sample and prints min, median and max time per iteration
 (`MICROBENCH_MEASURE_MS`, default 3000, sets the measuring time). `cargo test --bench '*'`
 runs every routine once; CI and the train check do that for every bench, the quick check for
-the benches whose file a change touches (`scripts/bench-smoke.sh`), so they keep compiling and
-working.
+the benches whose file a change touches (`scripts/bench-smoke.sh`; what its time limit cuts off is
+left to CI), so they keep compiling and working.
 Under `cargo xtask callgrind -p <crate> --bench <name> -- <filter>`, `--set
 MICROBENCH_SMOKE_ITERS=N --set MICROBENCH_SMOKE_ITERS=2N` gives the instructions of N iterations
 without the setup. The `tick`, `worldgen` benches need the Vanilla data pack
@@ -355,7 +356,10 @@ while it is stale, so a new or changed rule only needs its doc comment in the ca
 
 `fuzz/` holds the cargo-fuzz targets of the input decoders (crate `hybrid-fuzz`, its own
 workspace, built with nightly): binary NBT, SNBT, inbound framing and decompression, the framing
-round trip, and one target per connection state for the serverbound packet decoders. Committed
+round trip, one target per connection state for the serverbound packet decoders, item stacks
+with the registries of a running server, texts, and the multi-version layer: the packets of
+clients of every supported older version, translated and then decoded (`multiversion_serverbound`),
+and the server's packets translated for them (`multiversion_clientbound`). An input that takes longer than 10 s fails too. Committed
 seeds are in `fuzz/seeds/<target>`; the growing corpus (`fuzz/corpus`) and crashes
 (`fuzz/artifacts`) are not committed.
 
@@ -367,6 +371,21 @@ seeds are in `fuzz/seeds/<target>`; the growing corpus (`fuzz/corpus`) and crash
 
 A crash becomes a regular regression test next to the exploit tests in
 `crates/<crate>/tests/exploits.rs`, which name the SEC rule of the security research they cover.
+
+## Memory checks
+
+`scripts/memory-check.sh [miri|address]` runs the tests of the crates that hold the plugin ABI's
+unsafe code (`hybrid-abi`, `hybrid-plugin`, `hybrid-plugin-host`) with a nightly toolchain:
+
+| Check | What it sees |
+|---|---|
+| `miri` | The unit tests in the interpreter: breaches of the language's memory model (freed or foreign memory, wrong lifetimes, invalid values, data races). It loads no libraries. |
+| `address` | All tests with the address sanitizer, also those that load real plugin libraries through the C ABI: the examples and the conformance plugins. |
+
+Leaks are not reported: the host keeps every plugin's record until the process ends, on purpose.
+It needs `rustup toolchain install nightly --component miri --component rust-src`. The nightly
+runs both. The count of `unsafe` per crate is held by `unsafe-baseline.toml` (`cargo xtask
+unsafe-count`): a changed count needs its reason there.
 
 ## Parity tests
 
@@ -515,9 +534,16 @@ for plugin in trim voice tablist distant; do
 done
 ```
 
-The workflows build from `plugins.lock`. Each repository
+The workflows build from `plugins.lock`: the commit it pins must be on the plugin's main branch
+(main may already hold newer changes) and gets the release tag. Each repository
 publishes the matching server tag, one package, signed checksums and build attestations.
 Wait for all four releases. If one fails, retry only the missing release for the same commit.
+The release train (hybrid-infra, "Release train") does all of this for every server release:
+when it cuts a candidate it moves each pin to the newest commit of the plugin's main whose
+`hybrid-*` dependencies the candidate contains and whose own check is green, pins a newer
+WebAssembly layer release the same way (`scripts/release/pin-layer.sh`, releasing the layer
+first with its "release if changed" workflow when its code changed), and after approval it
+releases the four plugins for the candidate's head before the server is tagged.
 `scripts/release/publish.sh` verifies the downloads, signatures, attestations and embedded
 server commit before promotion. The server workflow repeats this check before publishing.
 
@@ -619,6 +645,34 @@ that lists or reads data pack files uses `hybrid_datapack::files::{read_dir, rea
 is_file}`, never `std::fs` directly, so it gets the bundle too. The browser build makes no bundle:
 its host already serves the pack folder from one archive (`folder_archive`).
 
+### Dev builds
+
+`.github/workflows/dev-build.yml` publishes unstable builds of `dev` for testing as GitHub
+pre-releases, at 00:00 and 12:00 Berlin time (`night.yml` starts it; cron is UTC, so both
+candidate UTC hours are scheduled and the one that is not 00:00/12:00 in Berlin is skipped),
+only when `dev` has commits since the last dev build. A manual run (`gh workflow run
+dev-build.yml --ref dev`, input `force` to build without new commits) takes the current Berlin
+time; it is possible only once the workflow is on `main`. A push to `dev` that changes the
+workflow or `scripts/release/dev-build.sh` runs it as a dry run (nothing published; the first
+dev build, while none exists, is published). Each holds the server archives `hybrid-<os>-<arch>.tar.xz` (`.zip` on Windows; Linux
+x86_64, Windows x86_64, macOS aarch64 and x86_64, built and packed like a release), the Open
+Bukkit Layer as `openbukkit-<os>-<arch>.zip` (the newest layer `main` commit whose plugin ABI the
+server has, the builder's *Matching* rule, `scripts/release/dev-build.sh layer`) and `SHA256SUMS`
+(the [builder app](builder.md) has releases of its own); the notes name the commits (`Server: <sha>`, `Layer: <sha>`) and list
+the changes since the previous dev build, and a line `Version: <version>+mc<minecraft>` that
+the server's updater reads. The tag is `dev-YYYYMMDD-HHMM` (Berlin time), never
+`v*`: install.sh, the website's release and the release train only take `v…` tags; the
+server's updater takes dev builds only with `updates.channel = "dev"` ([Updating](updating.md#update-channels)).
+The programs are built with `HYBRID_DEV_BUILD=<tag>`: their version line names the tag, the
+updater compares by it, and the Open Bukkit Layer setup takes the layer of that dev build. Dev builds are never marked latest, and only the newest ten are kept (older ones lose
+their pre-release and tag). Windows is signed only in a run that publishes, and only
+when the repository variable `DEV_BUILD_SIGNING` is `true`; otherwise the build is unsigned and
+its notes say so. A dry run never gets at the signing account: the job `sign` does not start in it.
+The secrets come from an environment of its own, `dev-signing` (set up like `release-signing`
+[below](#signing-the-windows-build), with the branch `dev` as its only deployment branch), so
+`release-signing` admits release tags only. Create the environment with its rule before setting the
+variable: GitHub creates a missing one without any rule.
+
 ### Signing the Windows build
 
 `hybrid.exe` is signed with a Certum code signing certificate kept in Certum's cloud
@@ -659,8 +713,9 @@ Setting it up, once:
 2. On GitHub, in the repository: Settings > Environments > New environment, name
    `release-signing`, Configure environment.
 3. Deployment branches and tags: "Selected branches and tags" > Add deployment branch or tag
-   rule > Ref type "Tag", name pattern `v*` > Add rule. Leave "Required reviewers" off, so a
-   tag is signed and published without waiting.
+   rule > Ref type "Tag", name pattern `v*` > Add rule. Never add a branch. "Required reviewers"
+   stays off for the betas, so a tag is signed without waiting; from the first stable version on
+   it is on (see "Approval of stable releases").
 4. Environment secrets > Add environment secret, twice:
    - `CERTUM_SIMPLYSIGN_USER`: the e-mail address of the SimplySign account (the "ID" of the
      SimplySign Desktop login).
@@ -674,6 +729,25 @@ Setting it up, once:
 
 The next release tag is then signed; check the job "Sign the Windows build" and Properties >
 Digital Signatures of the downloaded `hybrid.exe`.
+
+#### Approval of stable releases
+
+From the first stable version on, every release waits for the approval of the repository owner
+before anything is signed or published. Not for betas. To switch it on, before the first stable
+tag is pushed:
+
+1. Settings > Environments > `release-signing` > "Required reviewers": check it, add the
+   repository owner, Save protection rules. The rule for `v*` tags stays.
+2. Leave "Allow administrators to bypass configured protection rules" off, otherwise an
+   administrator's token skips the approval.
+
+The release run then stops at the job "Sign the Windows build" (after all builds), and GitHub asks
+the reviewer: open the run, "Review deployments", compare the tag and its commit with the release
+branch, then "Approve and deploy". The jobs `jar` and `publish` need that job, so nothing is
+public before; "Reject" ends the run with nothing published, and the approval expires after 30
+days. Check it once with the first stable tag: the run must show "Waiting" at that job. A required
+reviewer of the environment `docker-hub` has the same effect on `docker` and `publish`, in every
+release run, betas included.
 
 #### No signing after publishing
 
@@ -731,5 +805,7 @@ first: the release profile stays at opt-level 3 with fat LTO, never opt-level `s
 `.github/workflows/nightly.yml` records missing bulk goldens, makes the Vanilla reference worlds
 (`scripts/reference-worlds.sh`, cached) and runs the ignored bulk tests (with Java 25 and a goldens
 cache), a
-release build and the fuzz targets (`scripts/fuzz.sh`, corpus cached between nights) once a
-night.
+release build, the fuzz targets (`scripts/fuzz.sh`, corpus cached between nights) and the memory
+checks (`scripts/memory-check.sh`, see [Memory checks](#memory-checks)) once a night. `.github/workflows/night.yml` starts it and `windows-plugins.yml` each night as runs on
+dev: a schedule runs on the default branch main, where a red night would show as a red release
+branch.

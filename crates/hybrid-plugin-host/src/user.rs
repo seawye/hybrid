@@ -51,6 +51,16 @@ impl UserData {
         Self::with(user, drop, Release::Contained(plugin.tag))
     }
 
+    /// No data (tests of the registries).
+    #[cfg(test)]
+    pub(crate) fn none() -> Self {
+        Self::with(
+            std::ptr::null_mut(),
+            None,
+            Release::Contained(crash::Tag::new("test", "0")),
+        )
+    }
+
     fn with(user: *mut c_void, drop: Option<abi::DropFn>, release: Release) -> Self {
         UserData {
             ptr: Shared(user),

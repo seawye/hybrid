@@ -221,3 +221,29 @@ fn locator_bar_interval_by_profile() {
     assert_eq!(interval(Profile::Performance), 5);
     assert_eq!(interval(Profile::Crowd), 10);
 }
+
+/// `bedrock.attack-indicator`: the action bar by default, the three names in any case, an
+/// unknown value refused.
+#[test]
+fn bedrock_attack_indicator_is_parsed() {
+    use crate::{AttackIndicator, Config, EnvOverrides, ServerProperties};
+    let config = |text: &str| {
+        Config::from_parts(
+            ServerProperties::default(),
+            text.parse().unwrap(),
+            &EnvOverrides::from_vars([]),
+        )
+    };
+    let indicator = |value: &str| {
+        config(&format!("[bedrock]\nattack-indicator = \"{value}\"\n"))
+            .map(|c| c.server.bedrock.attack_indicator)
+    };
+    assert_eq!(
+        config("").unwrap().server.bedrock.attack_indicator,
+        AttackIndicator::ActionBar
+    );
+    assert_eq!(indicator("actionbar").unwrap(), AttackIndicator::ActionBar);
+    assert_eq!(indicator("Title").unwrap(), AttackIndicator::Title);
+    assert_eq!(indicator("off").unwrap(), AttackIndicator::Off);
+    assert!(indicator("subtitle").is_err());
+}

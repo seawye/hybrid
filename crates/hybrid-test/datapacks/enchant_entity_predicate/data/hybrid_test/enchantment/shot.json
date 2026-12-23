@@ -1,0 +1,46 @@
+{
+  "anvil_cost": 4,
+  "description": "Test",
+  "max_cost": {
+    "base": 25,
+    "per_level_above_first": 10
+  },
+  "max_level": 1,
+  "min_cost": {
+    "base": 10,
+    "per_level_above_first": 10
+  },
+  "slots": [
+    "mainhand"
+  ],
+  "supported_items": "#minecraft:enchantable/durability",
+  "weight": 2,
+  "effects": {
+    "minecraft:hit_block": [
+      {
+        "effect": {
+          "type": "minecraft:replace_block",
+          "offset": [
+            0,
+            0,
+            0
+          ],
+          "block_state": {
+            "id": "minecraft:gold_block"
+          }
+        },
+        "requirements": {
+          "type": "minecraft:entity_properties",
+          "entity": "this",
+          "predicate": {
+            "minecraft:entity_tags": {
+              "any_of": [
+                "shot"
+              ]
+            }
+          }
+        }
+      }
+    ]
+  }
+}

@@ -45,6 +45,14 @@ macro_rules! packet_set {
                 }
             }
 
+            /// [`Self::cost`] of an encoded packet (`id` + body) without decoding it.
+            pub fn cost_of(packet: &[u8]) -> (Bucket, u16) {
+                match Reader::new(packet).varint() {
+                    $(Ok(id) if id == <$ty as Packet>::ID => (<$ty as Packet>::BUCKET, <$ty as Packet>::COST),)*
+                    _ => (Bucket::Default, 1),
+                }
+            }
+
             /// Encodes the packet as `id` + body (empty for unhandled packets).
             pub fn encode_body(&self) -> Vec<u8> {
                 match self {

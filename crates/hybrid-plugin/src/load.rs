@@ -146,7 +146,7 @@ impl<P: Send + 'static, M: Mode<P>, E: EventKind> On<'_, P, M, E> {
     }
 
     /// Registers the handler. An error it returns is logged under the plugin's name; a panic
-    /// disables the plugin.
+    /// cancels the event if it can be cancelled.
     pub fn handle<F>(self, handler: F) -> Result<Subscription>
     where
         F: Fn(M::This<'_>, &Ctx<'_>, &mut E::Event<'_>) -> Result<()> + Send + Sync + 'static,

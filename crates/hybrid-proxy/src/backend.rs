@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use hybrid_net::velocity::{self, Secret};
 use hybrid_protocol::State;
+use hybrid_protocol::codec::write_varint;
 use hybrid_protocol::packets::handshake::{Intent, Intention};
 use hybrid_protocol::packets::login::{
     CookieResponse, CustomQueryAnswer, Hello, LoginAcknowledged,
@@ -86,6 +87,8 @@ pub(crate) struct Player {
     pub(crate) link_threshold: Option<i32>,
     /// [`velocity::Standing::bits`] of the player for the next login (admin).
     pub(crate) standing: Arc<std::sync::atomic::AtomicU8>,
+    /// The client's own protocol number, 0 for a Bedrock player.
+    pub(crate) client_version: i32,
 }
 
 /// Connects and logs in.
@@ -155,6 +158,12 @@ async fn login(name: Arc<str>, address: &str, player: &Player) -> Result<Backend
         match packet {
             ClientboundLogin::CustomQuery(q) => {
                 let payload = match secret {
+                    // No secret needed: it only chooses the resource pack.
+                    _ if q.channel.as_str() == hybrid_net::CLIENT_VERSION_CHANNEL => {
+                        let mut version = Vec::new();
+                        write_varint(&mut version, player.client_version);
+                        Some(RawBytes(version))
+                    }
                     Some(secret) if q.channel.as_str() == velocity::CHANNEL => {
                         answer.clear();
                         let version = velocity::answer_version(&q.payload.0);
@@ -467,6 +476,7 @@ mod tests {
             compression_level: 4,
             link_threshold,
             standing: Arc::default(),
+            client_version: hybrid_protocol::PROTOCOL_VERSION,
         });
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -502,6 +512,7 @@ mod tests {
             compression_level: 4,
             link_threshold: None,
             standing: Arc::default(),
+            client_version: hybrid_protocol::PROTOCOL_VERSION,
         };
         assert_eq!(
             legacy_host("lobby", &player, None),

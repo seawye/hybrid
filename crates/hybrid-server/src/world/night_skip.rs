@@ -13,13 +13,9 @@ impl ServerWorld {
         if !hybrid_game::survival::skip_night(&mut self.level, &hooks) {
             return;
         }
-        let (advance_time, advance_weather) = {
-            let rules = global.world.level.rules();
-            (
-                rules.bool(Rule::ADVANCE_TIME),
-                rules.bool(Rule::ADVANCE_WEATHER),
-            )
-        };
+        let values = Arc::clone(&self.level.values);
+        let advance_time = values.rules.bool(Rule::ADVANCE_TIME);
+        let advance_weather = values.rules.bool(Rule::ADVANCE_WEATHER);
         let clock = global.world.dimensions.default_clock(self.id);
         if advance_time && let Some(clock) = clock {
             // `modifyClock` sends the clock whatever the marker did; a skip a plugin
@@ -31,9 +27,7 @@ impl ServerWorld {
             {
                 self.time_skip(global, clock) == hybrid_game::survival::MoveResult::Moved
             } else {
-                global
-                    .world
-                    .level
+                values
                     .clocks()
                     .move_to_marker(clock, "minecraft:wake_up_from_sleep");
                 true
@@ -41,13 +35,14 @@ impl ServerWorld {
             if moved {
                 crate::survival::broadcast_time(
                     &global.parts(),
-                    &crate::survival::clock_update(&global.world.level, clock),
+                    self.id,
+                    &crate::survival::clock_update(&global.world, self.id, clock),
                 );
             }
         }
         if advance_weather && self.survival.weather.is_raining() {
             // `resetWeatherCycle`.
-            let mut weather = global.world.level.weather();
+            let mut weather = values.weather();
             weather.rain_time = 0;
             weather.raining = false;
             weather.thunder_time = 0;
@@ -67,7 +62,7 @@ impl ServerWorld {
         /// The most ticks a plugin may skip at once (a thousand days).
         const MAX_SKIP: i64 = 24_000_000;
         let skip = {
-            let clocks = global.world.level.clocks();
+            let clocks = self.level.values.clocks();
             let Some(c) = clocks.clocks.get(clock) else {
                 return MoveResult::NoTimeMarkerFound;
             };
@@ -91,7 +86,7 @@ impl ServerWorld {
         if ev.cancelled {
             return MoveResult::NotMoved;
         }
-        let mut clocks = global.world.level.clocks();
+        let mut clocks = self.level.values.clocks();
         let Some(total) = clocks.ticks(clock) else {
             return MoveResult::NoTimeMarkerFound;
         };

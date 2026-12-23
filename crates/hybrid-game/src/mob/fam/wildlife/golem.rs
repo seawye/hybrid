@@ -184,6 +184,7 @@ pub(super) fn snow_ranged_attack(t: &mut Tick<'_, '_>, target: EntityId) {
         super::snowball::shoot(&mut own, Vec3::new(xd, yd + yo - start.y, zd), 1.6, 12.0);
     let mut data = MissileData::new(MissileKind::Snowball);
     *data.item = crate::mob::equipment::stack(names::entity_type::SNOWBALL);
+    data.random_state = own.state();
     crate::mob::missile::spawn_shot(t, start, velocity, rot, data);
     let r = t.mob().random.next_float();
     kinds::play_sound(
@@ -671,7 +672,8 @@ fn offer_flower_can_use(t: &mut Tick<'_, '_>, target: &mut Option<EntityId>) -> 
             continue;
         };
         let d = pos.distance_to_sqr(p);
-        if d > 36.0 || !living::has_line_of_sight(t, id) {
+        let visible = (6.0 * crate::mob::brain::sensing::visibility_percent(t, id)).max(2.0);
+        if d > visible * visible || !living::has_line_of_sight(t, id) {
             continue;
         }
         if best.is_none_or(|(b, _)| d < b) {
@@ -714,12 +716,14 @@ fn give_flower(t: &mut Tick<'_, '_>, id: EntityId) {
     {
         return;
     }
-    m.equipment.set(
+    let equipped = crate::equip::mob_set_slot(
+        m,
         crate::item::EquipmentSlot::Saddle,
         crate::mob::equipment::stack(names::item::POPPY),
     );
     m.equipment
         .set_guaranteed_drop(crate::item::EquipmentSlot::Saddle);
+    equipped.emit_to(t.ents, t.env.out, id);
     if let Some(mut e) = t.ents.store.get_mut(id) {
         e.mark_data_dirty();
     }

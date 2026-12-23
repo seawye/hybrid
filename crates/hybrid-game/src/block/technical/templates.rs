@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use hybrid_base::{Aabb, BlockPos, Vec3};
 use hybrid_data::block::BlockId;
+use hybrid_nbt::{Compound, Tag};
 use hybrid_worldgen::template::StructureProcessor;
 use hybrid_worldgen::template::settings::StructurePlaceSettings;
 use hybrid_worldgen::template::structure::{
@@ -163,8 +164,14 @@ impl Level {
                 .store
                 .for_each_non_player_in(&aabb, |id| ids.push(id));
             for id in ids {
-                let (Some(entity), Some(nbt)) = (self.entities.store.get(id), self.save_entity(id))
-                else {
+                // `Entity.save` writes nothing for a passenger (its vehicle's data holds it),
+                // but the template lists it.
+                let nbt = if self.entities.vehicle_of(id).is_some() {
+                    Some(Compound::new())
+                } else {
+                    self.save_with_passengers(id)
+                };
+                let (Some(entity), Some(nbt)) = (self.entities.store.get(id), nbt) else {
                     continue;
                 };
                 let p = entity.pos();
@@ -173,9 +180,18 @@ impl Level {
                     p.y - f64::from(min.y),
                     p.z - f64::from(min.z),
                 );
+                // `Painting.getPos`: its middle may be in another block.
+                let block_pos = match nbt.get("block_pos") {
+                    Some(Tag::IntArray(p))
+                        if p.len() == 3 && entity.kind() == hybrid_data::entity::ids::PAINTING =>
+                    {
+                        BlockPos::new(p[0] - min.x, p[1] - min.y, p[2] - min.z)
+                    }
+                    _ => BlockPos::containing(pos.x, pos.y, pos.z),
+                };
                 entities.push(StructureEntityInfo {
                     pos,
-                    block_pos: BlockPos::containing(pos.x, pos.y, pos.z),
+                    block_pos,
                     nbt,
                 });
             }

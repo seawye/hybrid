@@ -1,5 +1,8 @@
 //! Plugin SDK for Hybrid: a safe Rust API over the plugin C ABI.
 //!
+//! Building a plugin with an AI agent? Start with
+//! [Building plugins with an AI agent](https://github.com/seawye/hybrid/blob/dev/docs/plugins-agents.md).
+//!
 //! A plugin is a `cdylib` with a `plugin.toml` next to it. Its main type implements [`Plugin`]
 //! (or [`ConcurrentPlugin`]) and is exported with [`export_plugin!`]:
 //!
@@ -41,11 +44,12 @@
 //! - **Values**: players and entities are [`Uuid`]s, worlds [`World`] handles, types of
 //!   blocks, items and entities [`Key`]s, item stacks [`ItemStack`] handles; text is [`Text`].
 //! - **Errors**: calls return [`Result`]; a failed host call carries the host's message.
-//!   Handlers return `Result` too: an error is logged under the plugin's name, a panic
-//!   disables the plugin.
+//!   Handlers return `Result` too: an error is logged under the plugin's name. A panic in an
+//!   event handler cancels the event, any other panic disables the plugin.
 //! - **Boss bars and scoreboards**: [`bossbar`] and [`scoreboard`], global and per player.
 //! - **Everything else**: [`raw`] has one function per function of the ABI.
 
+pub mod audio;
 mod block_entity;
 pub mod bossbar;
 mod color;
@@ -79,6 +83,7 @@ pub mod server;
 pub mod services;
 pub mod slots;
 mod text;
+pub mod translations;
 mod value;
 pub mod view;
 mod world;

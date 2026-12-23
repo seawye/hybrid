@@ -191,6 +191,7 @@ impl StructureStart {
         let center_bb = *first.bounding_box();
         let center = center_bb.center();
         let reference = BlockPos::new(center.x, center_bb.min_y(), center.z);
+        ctx.level.set_placing(Some(self.structure));
         for piece in pieces.iter_mut() {
             if piece.bounding_box().intersects(chunk_bb) {
                 piece.post_process(ctx, chunk_bb, chunk_pos, reference);
@@ -202,6 +203,7 @@ impl StructureStart {
             chunk_pos,
             &mut pieces[..],
         );
+        ctx.level.set_placing(None);
     }
 }
 

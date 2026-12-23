@@ -25,7 +25,9 @@ pub mod eula;
 pub mod events;
 mod frame;
 use hybrid_command_exec::{command_state, scoreboard, systems};
-use hybrid_server_state::{access, clock, dimensions, host, level, player_list, tick_rate};
+use hybrid_server_state::{
+    access, clock, dimensions, host, level, player_list, tick_rate, world_values,
+};
 mod generator_choice;
 mod global;
 mod hardware;
@@ -60,7 +62,7 @@ mod world_updates;
 mod worlds;
 
 pub use backup_tool::{backup_export, backup_list, backup_restore};
-pub use blocks::{ItemScratch, ItemSettings, WorldLevel, game_data, tick_item};
+pub use blocks::{ItemScratch, ItemSettings, WorldLevel, finish_item, game_data, tick_item};
 pub use clock::Clock;
 pub use commands::{console_suggestions, install_command_runner, run_command_on_level};
 pub use compute::{Compute, ComputePool, InlineScheduler, Job, Scheduler, Scope};

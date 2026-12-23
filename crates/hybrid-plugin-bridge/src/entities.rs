@@ -11,7 +11,7 @@ use hybrid_abi::entities::{
     entity_limits, prop,
 };
 use hybrid_abi::{
-    Aabb, DataValue, Key, Location, Str, Uuid, Value, Vec3, WorldHandle, data_limits, key, limits,
+    Aabb, DataValue, Key, Location, Str, Uuid, Value, Vec3, WorldHandle, data_limits, key,
     value_tag,
 };
 use hybrid_data::entity::ENTITY_TYPES;
@@ -27,7 +27,6 @@ use super::{
     player_props,
 };
 use hybrid_game::entities::Entities;
-use hybrid_game::hooks::DamageWorld;
 
 /// The largest radius of `near` in blocks.
 const MAX_RADIUS: f64 = 1024.0;
@@ -87,13 +86,7 @@ fn opt_name(kind: Key) -> Result<Option<&'static str>> {
 
 /// Parses SNBT of a plugin as a compound (empty text: an empty compound).
 pub(super) fn parse_snbt(text: &str) -> Result<Compound> {
-    if text.len() > limits::MAX_SNBT as usize {
-        return Err(Error::invalid("the SNBT is too long"));
-    }
-    if text.trim().is_empty() {
-        return Ok(Compound::new());
-    }
-    hybrid_nbt::snbt::parse_compound(text).map_err(|e| Error::invalid(format!("bad SNBT: {e}")))
+    super::items::snbt_compound(text)
 }
 
 /// Whether a property is one of the player-only ones `player_props` handles.
@@ -227,70 +220,6 @@ fn persistent_mut(entities: &mut Entities, entity: u128) -> Result<&mut Compound
         .ok_or_else(|| Error::not_found("the entity keeps no persistent data"))
 }
 
-impl LevelView<'_> {
-    fn merge_event_nbt(&mut self, entity: Uuid, nbt: &Compound) -> Result<()> {
-        if nbt.len() != 1 {
-            return Err(Error::wrong_owner());
-        }
-        let uuid = entity.to_u128();
-        if let Some(tag) = nbt.get("respawn") {
-            let respawn = entity_ops::respawn_config(tag).map_err(err)?;
-            let survival = if self.lent_play(uuid).is_some() {
-                self.acting_player(uuid)?
-                    .survival_mut()
-                    .ok_or_else(Error::wrong_owner)?
-            } else {
-                let entities = self.event_entities()?;
-                let id = player_props::any_entity(entities, uuid).map_err(err)?;
-                &mut entities
-                    .player_mut(id)
-                    .ok_or_else(Error::wrong_owner)?
-                    .survival
-            };
-            survival.respawn = respawn;
-            return Ok(());
-        }
-        let Some(Tag::List(tags)) = nbt.get("Tags") else {
-            return Err(Error::wrong_owner());
-        };
-        let entities = self.event_entities()?;
-        let id = player_props::any_entity(entities, uuid).map_err(err)?;
-        entity_ops::set_tags(entities, id, tags).map_err(err)
-    }
-
-    fn event_level(&mut self) -> Result<&mut hybrid_game::level::Level> {
-        if let Some(level) = self.peers.as_deref_mut() {
-            return Ok(level);
-        }
-        if let Some(DamageWorld::Level(level)) = &mut self.damage {
-            return Ok(level);
-        }
-        self.play
-            .as_deref_mut()
-            .and_then(|play| play.level_mut())
-            .ok_or_else(Error::wrong_owner)
-    }
-
-    pub(super) fn event_entities(&mut self) -> Result<&mut Entities> {
-        if let Some(level) = self.peers.as_deref_mut() {
-            return Ok(&mut *level.entities);
-        }
-        if let Some(entities) = self.lent_entities.as_deref_mut() {
-            return Ok(entities);
-        }
-        match &mut self.damage {
-            Some(DamageWorld::Split(_, entities)) => Ok(entities),
-            Some(DamageWorld::Level(level)) => Ok(&mut *level.entities),
-            _ => self
-                .play
-                .as_deref_mut()
-                .and_then(|play| play.level_mut())
-                .map(|level| &mut *level.entities)
-                .ok_or_else(Error::wrong_owner),
-        }
-    }
-}
-
 impl PersistentData for PluginWorld<'_> {
     fn persistent(&self, entity: u128) -> Result<Option<&Compound>> {
         let entities = self.0.entities();
@@ -346,10 +275,8 @@ impl Viewers for PluginWorld<'_> {
 
 impl Viewers for LevelView<'_> {
     fn viewers_of(&self, entity: u128) -> Result<Vec<u128>> {
-        Ok(entity_props::viewers_in(
-            ReadWorld::entities(self).map_err(err)?,
-            entity,
-        ))
+        let entities = ReadWorld::entities(self).map_err(err)?;
+        entity_props::tracked_by(entities, entity).map_err(err)
     }
 }
 
@@ -750,8 +677,36 @@ fn checked_velocity(velocity: Vec3) -> Result<[f64; 3]> {
     Ok(v)
 }
 
+/// The packet's relative bits of `teleport_with`'s `flags`, and whether a rider stays on its
+/// vehicle.
+fn teleport_bits(flags: u32) -> Result<(i32, bool)> {
+    use hybrid_abi::entities::teleport_flag::VEHICLE;
+    Ok((teleport_relatives(flags & !VEHICLE)?, flags & VEHICLE != 0))
+}
+
+/// The packet's relative bits of a teleport's `flags`, whose values they are.
+pub fn teleport_relatives(flags: u32) -> Result<i32> {
+    use hybrid_abi::entities::teleport_flag as f;
+    const ALL: u32 = f::POSITION_X
+        | f::POSITION_Y
+        | f::POSITION_Z
+        | f::VELOCITY_X
+        | f::VELOCITY_Y
+        | f::VELOCITY_Z
+        | f::VELOCITY_ROTATION;
+    i32::try_from(flags)
+        .ok()
+        .filter(|_| flags & !ALL == 0)
+        .ok_or_else(|| Error::invalid("unknown teleport flags"))
+}
+
 impl EntitiesWrite for PluginWorld<'_> {
     fn teleport(&mut self, entity: Uuid, to: &Location) -> Result<()> {
+        self.teleport_with(entity, to, 0)
+    }
+
+    fn teleport_with(&mut self, entity: Uuid, to: &Location, flags: u32) -> Result<()> {
+        let bits = teleport_bits(flags)?;
         let pos = vec3(to.pos);
         if !valid_pos(pos) || !to.yaw.is_finite() || !to.pitch.is_finite() {
             return Err(Error::invalid("the location is out of range"));
@@ -762,7 +717,7 @@ impl EntitiesWrite for PluginWorld<'_> {
             yaw: to.yaw,
             pitch: to.pitch,
         };
-        entity_ops::teleport(self, entity.to_u128(), to).map_err(err)
+        entity_ops::teleport(self, entity.to_u128(), to, bits).map_err(err)
     }
 
     fn set_velocity(&mut self, entity: Uuid, velocity: Vec3) -> Result<()> {
@@ -801,43 +756,19 @@ impl EntitiesWrite for PluginWorld<'_> {
     }
 
     fn remove(&mut self, entity: Uuid) -> Result<()> {
-        entity_ops::remove_entity(self.0.entities_mut(), entity.to_u128()).map_err(err)
+        entity_props::remove(self, entity.to_u128()).map_err(err)
     }
 
     fn set(&mut self, entity: Uuid, p: u32, value: &Value) -> Result<()> {
-        if matches!(
-            p,
-            prop::CLEAR_POTION_COLOR | prop::CLEAR_BASE_POTION | prop::FORGET_MEMORY
-        ) {
-            return entity_props::clear_field(self.0.entities_mut(), entity, p, value);
-        }
-        if p == prop::PLAYER_SPECTATOR_TARGET {
-            return player_props::set_spectator_target(
-                self.0.entities_mut(),
-                entity.to_u128(),
-                value,
-            )
-            .map_err(err);
-        }
-        if let Some(r) = entity_objects::set(self, entity.to_u128(), p, value) {
-            return r.map_err(err);
+        if let Some(r) =
+            super::stored_writes::set(self.0.entities_mut(), entity.to_u128(), p, value)
+        {
+            return r;
         }
         if let Some(r) = super::entity_gaps::set(self, entity.to_u128(), p, value) {
             return r.map_err(err);
         }
-        if let Some(r) = super::body_props::set(self, entity.to_u128(), p, value) {
-            return r.map_err(err);
-        }
-        if let Some(r) = super::combat_props::set(self, entity.to_u128(), p, value) {
-            return r.map_err(err);
-        }
         if let Some(r) = super::mob_state_props::set(self, entity.to_u128(), p, value) {
-            return r.map_err(err);
-        }
-        if let Some(r) = super::mob_more_props::set(self, entity.to_u128(), p, value) {
-            return r.map_err(err);
-        }
-        if let Some(r) = super::object_state_props::set(self, entity.to_u128(), p, value) {
             return r.map_err(err);
         }
         // Paper's setLastDamage keeps any value, Infinity and NaN included.
@@ -989,6 +920,14 @@ impl EntitiesWrite for PluginWorld<'_> {
         entity_ops::merge_entity_nbt(self, entity.to_u128(), &nbt).map_err(err)
     }
 
+    fn load_nbt_bytes(&mut self, entity: Uuid, nbt: &[u8]) -> Result<()> {
+        let nbt = super::items::read_nbt(nbt)?;
+        let (seeds, data) = (crate::seeds_of(&*self), crate::game_data_of(&*self));
+        let entities = self.0.entities_mut();
+        entity_ops::load_entity_nbt(&seeds, data.as_deref(), entities, entity.to_u128(), &nbt)
+            .map_err(err)
+    }
+
     fn set_data(&mut self, entity: Uuid, k: &str, value: &DataValue) -> Result<()> {
         set_data(self, entity, k, value)
     }
@@ -1033,11 +972,22 @@ fn modifier_change(
 
 impl EntitiesWrite for LevelView<'_> {
     fn remove(&mut self, entity: Uuid) -> Result<()> {
+        if let Some((entities, id)) = self.waiting_item(entity) {
+            entities.despawn_unspawned(id);
+            return Ok(());
+        }
+        let level = self.world.level;
         let entities = self
             .lent_entities
             .as_deref_mut()
             .ok_or_else(Error::wrong_owner)?;
-        entity_ops::remove_entity(entities, entity.to_u128()).map_err(err)
+        entity_ops::remove_in_event(entities, level, entity.to_u128()).map_err(err)
+    }
+
+    fn set_name(&mut self, entity: Uuid, name: Text<'_>) -> Result<()> {
+        let name = (!name.as_str().is_empty()).then_some(name);
+        let (entities, id) = self.waiting_item(entity).ok_or_else(Error::wrong_owner)?;
+        entity_props::set_name_of(entities, id, name).map_err(err)
     }
 
     fn set_velocity(&mut self, entity: Uuid, velocity: Vec3) -> Result<()> {
@@ -1129,10 +1079,10 @@ impl EntitiesWrite for LevelView<'_> {
         spec: &SpawnSpec,
     ) -> Result<Uuid> {
         let (pos, nbt) = drop_data(spec)?;
-        let expected = self.stacks.get(expected)?;
+        let stacks = self.stacks;
+        let expected = stacks.get(expected)?;
         let (level, inventory) = self
-            .play
-            .as_deref_mut()
+            .play_mut()
             .filter(|play| {
                 play.world()
                     .player
@@ -1180,9 +1130,45 @@ impl EntitiesWrite for LevelView<'_> {
             }
             return entity_props::set_glowing(entities, id, on).map_err(err);
         }
+        // A mode change needs the whole world in entity callbacks. Its flight reset and
+        // later plugin changes belong to one ordered stream, even with live player data.
+        if matches!(
+            p,
+            prop::PLAYER_GAME_MODE | prop::PLAYER_MAY_FLY | prop::PLAYER_FLYING
+        ) && self.behind.is_some_and(|behind| {
+            use hybrid_plugin_host::api::write_behind::Aspect;
+            [
+                prop::PLAYER_GAME_MODE,
+                prop::PLAYER_MAY_FLY,
+                prop::PLAYER_FLYING,
+            ]
+            .into_iter()
+            .any(|key| behind.changed(&Aspect::Prop(uuid, key)))
+        }) {
+            return Err(Error::wrong_owner());
+        }
         if self.lent_play(uuid).is_none() {
             let entities = self.event_entities()?;
             let id = player_props::any_entity(entities, uuid).map_err(err)?;
+            // The players are out of the level while one of them acts, and what needs the whole
+            // world (a player's view distance, a piglin's dance) is not lent: such writes wait
+            // for the world's next apply point.
+            if entities.player_row(id).is_some() && entities.player(id).is_none() {
+                return Err(Error::wrong_owner());
+            }
+            if entities.player_row(id).is_none()
+                && matches!(p, prop::YAW | prop::PITCH | prop::HEAD_YAW | prop::BODY_YAW)
+            {
+                return super::npcs::set_rotation(entities, id, p, number(value)?).map_err(err);
+            }
+            // What only the entity store holds is written as outside events (`setMemory(..., null)`
+            // of a mob a player clicks).
+            if let Some(r) = super::stored_writes::set(entities, uuid, p, value) {
+                return r;
+            }
+            if super::stored_writes::needs_world(p) {
+                return Err(Error::wrong_owner());
+            }
             let value = number(value)?;
             if entities.player(id).is_some() {
                 // A player that is not acting (its quit event): what its own data holds is set
@@ -1198,6 +1184,17 @@ impl EntitiesWrite for LevelView<'_> {
             let on = matches!(p, prop::NO_AI | prop::SILENT | prop::PERSISTENT)
                 && player_props::whole(value, 0..=1).map_err(err)? == 1;
             return entity_props::set_live_mob(entities, id, p, value, on).map_err(err);
+        }
+        if matches!(p, prop::PLAYER_MAY_FLY | prop::PLAYER_FLYING) {
+            return player_props::set_acting_flight(self, uuid, p, number(value)?).map_err(err);
+        }
+        if p == prop::PLAYER_GAME_MODE {
+            return player_props::set_acting_game_mode(self, uuid, number(value)?).map_err(err);
+        }
+        // The acting player's own numbers apply at once; the rest of its data is out of reach
+        // while its packets are handled and waits for the world's next apply point.
+        if !player_props::survival_key(p) {
+            return Err(Error::wrong_owner());
         }
         let play = self.acting_player(uuid)?;
         let survival = play
@@ -1221,6 +1218,14 @@ impl EntitiesWrite for LevelView<'_> {
         self.merge_event_nbt(entity, &super::items::read_nbt(nbt)?)
     }
 
+    fn load_nbt_bytes(&mut self, entity: Uuid, nbt: &[u8]) -> Result<()> {
+        let nbt = super::items::read_nbt(nbt)?;
+        let (seeds, data) = (crate::seeds_of(&*self), crate::game_data_of(&*self));
+        let entities = self.event_entities()?;
+        entity_ops::load_entity_nbt(&seeds, data.as_deref(), entities, entity.to_u128(), &nbt)
+            .map_err(err)
+    }
+
     fn set_data(&mut self, entity: Uuid, k: &str, value: &DataValue) -> Result<()> {
         set_data(self, entity, k, value)
     }
@@ -1230,6 +1235,11 @@ impl EntitiesWrite for LevelView<'_> {
     }
 
     fn teleport(&mut self, entity: Uuid, to: &Location) -> Result<()> {
+        self.teleport_with(entity, to, 0)
+    }
+
+    fn teleport_with(&mut self, entity: Uuid, to: &Location, flags: u32) -> Result<()> {
+        let (relatives, keep_vehicle) = teleport_bits(flags)?;
         let pos = vec3(to.pos);
         if !valid_pos(pos)
             || !to.yaw.is_finite()
@@ -1245,7 +1255,30 @@ impl EntitiesWrite for LevelView<'_> {
         }
         let uuid = entity.to_u128();
         if self.lent_play(uuid).is_none() {
+            // A packet or peer callback has a live level. A step handover (damage)
+            // must instead defer the complete teleport to the world owner.
+            let live = self.peers.is_some() || self.play.is_some();
             let level = self.event_level()?;
+            if live
+                && let Some(id) = level.entities.store.by_uuid(uuid)
+                && level.entities.mob(id).is_some()
+                && !level.entities.unadded.contains(&id)
+                // A rider may temporarily be out of the level: defer the whole stack.
+                && level.entities.passengers_of(id).is_empty()
+                && level.entities.vehicle_of(id).is_none()
+            {
+                return hybrid_command_exec::exec::teleport_entity(
+                    level,
+                    id,
+                    hybrid_base::Vec3::new(pos[0], pos[1], pos[2]),
+                    to.yaw,
+                    to.pitch,
+                    relatives,
+                    keep_vehicle,
+                )
+                .then_some(())
+                .ok_or_else(|| err(hybrid_abi::status::ERROR));
+            }
             let id = level
                 .entities
                 .player_by_uuid(uuid)
@@ -1256,9 +1289,21 @@ impl EntitiesWrite for LevelView<'_> {
                 hybrid_base::Vec3::new(pos[0], pos[1], pos[2]),
                 to.yaw,
                 to.pitch,
+                relatives,
+                keep_vehicle,
             )
             .then_some(())
             .ok_or_else(|| err(hybrid_abi::status::ERROR));
+        }
+        // The acting player's own movement takes no flags: with some, the teleport waits. So
+        // does one out of a vehicle in a menu's event, which has to leave it first.
+        let rides = self.play.is_none()
+            && ReadWorld::entities(self).is_ok_and(|entities| {
+                let id = entities.player_by_uuid(uuid);
+                id.is_some_and(|id| entities.vehicle_of(id).is_some())
+            });
+        if relatives != 0 || rides {
+            return Err(Error::wrong_owner());
         }
         self.acting_player(uuid)?
             .teleport(hybrid_game::hooks::Place {
@@ -1288,13 +1333,6 @@ impl EntitiesWrite for LevelView<'_> {
             .then_some(())
             .ok_or_else(|| err(hybrid_abi::status::ERROR));
         }
-        let (entities, survival) = self
-            .acting_player(uuid)?
-            .entities_and_survival()
-            .ok_or_else(Error::wrong_owner)?;
-        let id = entities
-            .player_by_uuid(uuid)
-            .ok_or_else(Error::wrong_owner)?;
         if !hybrid_game::effect::can_be_affected(
             data.as_deref(),
             hybrid_data::entity::ids::PLAYER,
@@ -1302,7 +1340,9 @@ impl EntitiesWrite for LevelView<'_> {
         ) {
             return Err(Error::invalid("the player cannot receive this effect"));
         }
-        hybrid_game::effect::add_lent(entities, id, survival, instance)
+        self.acting_player(uuid)?
+            .add_effect(instance)
+            .ok_or_else(Error::wrong_owner)?
             .then_some(())
             .ok_or_else(|| err(hybrid_abi::status::ERROR))
     }
@@ -1423,7 +1463,7 @@ fn plugin_teleports_a_player_to_an_unloaded_chunk() {
     let to = hybrid_base::Vec3::new(10_000.5, -60.0, 0.5);
     assert!(!level.is_loaded(hybrid_base::BlockPos::containing(to.x, to.y, to.z)));
     assert!(hybrid_command_exec::exec::teleport_local_player(
-        &mut level, id, to, 0.0, 0.0
+        &mut level, id, to, 0.0, 0.0, 0, false
     ));
     assert_eq!(level.entities.store.get(id).expect("player").pos(), to);
 }

@@ -452,6 +452,12 @@ impl Book {
         self.by_recipe.contains_key(id)
     }
 
+    /// Whether unlocking recipe `id` shows a toast.
+    #[inline]
+    pub fn notifies(&self, id: &str) -> bool {
+        self.notify.get(id).copied().unwrap_or(true)
+    }
+
     /// The display ids of recipe `id`.
     #[inline]
     pub fn displays(&self, id: &str) -> &[i32] {
@@ -600,7 +606,7 @@ impl PlayerRecipeBook {
             if self.contains(id) || !book.contains(id) {
                 continue;
             }
-            let notify = book.notify.get(id).copied().unwrap_or(true);
+            let notify = book.notifies(id);
             let Some(notify) = discover(id, notify) else {
                 continue;
             };

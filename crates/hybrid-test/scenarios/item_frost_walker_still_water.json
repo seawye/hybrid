@@ -1,0 +1,482 @@
+{
+  "description": "Frost Walker I, II and V (radius 3, 4 and 7) on still water (GitHub #61): husks landing on a block in a pool freeze the open water sources around them, but not water covered by a block or a lily pad, water plants, bubble columns, waterlogged blocks or water an armor stand, a boat or a fish is in (an item does not hinder it); the ice melts back into sources.",
+  "tier": "fast",
+  "rules": {
+    "spawn_monsters": "false"
+  },
+  "region": [
+    [
+      0,
+      -62,
+      0
+    ],
+    [
+      32,
+      -59,
+      37
+    ]
+  ],
+  "ticks": 420,
+  "entities": [
+    {
+      "name": "one",
+      "type": "minecraft:husk",
+      "pos": [
+        8.5,
+        -57.0,
+        8.5
+      ],
+      "rot": [
+        0,
+        0
+      ],
+      "seed": 1
+    },
+    {
+      "name": "two",
+      "type": "minecraft:husk",
+      "pos": [
+        24.5,
+        -57.0,
+        8.5
+      ],
+      "rot": [
+        0,
+        0
+      ],
+      "seed": 2
+    },
+    {
+      "name": "five",
+      "type": "minecraft:husk",
+      "pos": [
+        16.5,
+        -57.0,
+        26.5
+      ],
+      "rot": [
+        0,
+        0
+      ],
+      "seed": 3
+    }
+  ],
+  "setup": [
+    {
+      "op": "fill",
+      "from": [
+        2,
+        -61,
+        2
+      ],
+      "to": [
+        14,
+        -61,
+        14
+      ],
+      "block": "minecraft:water"
+    },
+    {
+      "op": "set",
+      "pos": [
+        8,
+        -61,
+        8
+      ],
+      "block": "minecraft:stone"
+    },
+    {
+      "op": "set",
+      "pos": [
+        7,
+        -60,
+        6
+      ],
+      "block": "minecraft:glass"
+    },
+    {
+      "op": "set",
+      "pos": [
+        8,
+        -60,
+        6
+      ],
+      "block": "minecraft:lily_pad"
+    },
+    {
+      "op": "set",
+      "pos": [
+        9,
+        -60,
+        6
+      ],
+      "block": "minecraft:stone_slab"
+    },
+    {
+      "op": "set",
+      "pos": [
+        6,
+        -61,
+        9
+      ],
+      "block": "minecraft:seagrass"
+    },
+    {
+      "op": "set",
+      "pos": [
+        6,
+        -61,
+        8
+      ],
+      "block": "minecraft:kelp"
+    },
+    {
+      "op": "set",
+      "pos": [
+        6,
+        -62,
+        7
+      ],
+      "block": "minecraft:soul_sand"
+    },
+    {
+      "op": "set",
+      "pos": [
+        6,
+        -61,
+        7
+      ],
+      "block": "minecraft:bubble_column[drag=false]"
+    },
+    {
+      "op": "set",
+      "pos": [
+        10,
+        -61,
+        7
+      ],
+      "block": "minecraft:oak_slab[waterlogged=true]"
+    },
+    {
+      "op": "set",
+      "pos": [
+        10,
+        -61,
+        8
+      ],
+      "block": "minecraft:oak_fence[waterlogged=true]"
+    },
+    {
+      "op": "set",
+      "pos": [
+        10,
+        -61,
+        9
+      ],
+      "block": "minecraft:oak_leaves[persistent=true,waterlogged=true]"
+    },
+    {
+      "op": "fill",
+      "from": [
+        18,
+        -61,
+        2
+      ],
+      "to": [
+        30,
+        -61,
+        14
+      ],
+      "block": "minecraft:water"
+    },
+    {
+      "op": "set",
+      "pos": [
+        24,
+        -61,
+        8
+      ],
+      "block": "minecraft:stone"
+    },
+    {
+      "op": "set",
+      "pos": [
+        23,
+        -60,
+        6
+      ],
+      "block": "minecraft:glass"
+    },
+    {
+      "op": "set",
+      "pos": [
+        24,
+        -60,
+        6
+      ],
+      "block": "minecraft:lily_pad"
+    },
+    {
+      "op": "set",
+      "pos": [
+        25,
+        -60,
+        6
+      ],
+      "block": "minecraft:stone_slab"
+    },
+    {
+      "op": "set",
+      "pos": [
+        22,
+        -61,
+        9
+      ],
+      "block": "minecraft:seagrass"
+    },
+    {
+      "op": "set",
+      "pos": [
+        22,
+        -61,
+        8
+      ],
+      "block": "minecraft:kelp"
+    },
+    {
+      "op": "set",
+      "pos": [
+        22,
+        -62,
+        7
+      ],
+      "block": "minecraft:soul_sand"
+    },
+    {
+      "op": "set",
+      "pos": [
+        22,
+        -61,
+        7
+      ],
+      "block": "minecraft:bubble_column[drag=false]"
+    },
+    {
+      "op": "set",
+      "pos": [
+        26,
+        -61,
+        7
+      ],
+      "block": "minecraft:oak_slab[waterlogged=true]"
+    },
+    {
+      "op": "set",
+      "pos": [
+        26,
+        -61,
+        8
+      ],
+      "block": "minecraft:oak_fence[waterlogged=true]"
+    },
+    {
+      "op": "set",
+      "pos": [
+        26,
+        -61,
+        9
+      ],
+      "block": "minecraft:oak_leaves[persistent=true,waterlogged=true]"
+    },
+    {
+      "op": "fill",
+      "from": [
+        7,
+        -61,
+        17
+      ],
+      "to": [
+        25,
+        -61,
+        35
+      ],
+      "block": "minecraft:water"
+    },
+    {
+      "op": "set",
+      "pos": [
+        16,
+        -61,
+        26
+      ],
+      "block": "minecraft:stone"
+    },
+    {
+      "op": "set",
+      "pos": [
+        15,
+        -60,
+        24
+      ],
+      "block": "minecraft:glass"
+    },
+    {
+      "op": "set",
+      "pos": [
+        16,
+        -60,
+        24
+      ],
+      "block": "minecraft:lily_pad"
+    },
+    {
+      "op": "set",
+      "pos": [
+        17,
+        -60,
+        24
+      ],
+      "block": "minecraft:stone_slab"
+    },
+    {
+      "op": "set",
+      "pos": [
+        14,
+        -61,
+        27
+      ],
+      "block": "minecraft:seagrass"
+    },
+    {
+      "op": "set",
+      "pos": [
+        14,
+        -61,
+        26
+      ],
+      "block": "minecraft:kelp"
+    },
+    {
+      "op": "set",
+      "pos": [
+        14,
+        -62,
+        25
+      ],
+      "block": "minecraft:soul_sand"
+    },
+    {
+      "op": "set",
+      "pos": [
+        14,
+        -61,
+        25
+      ],
+      "block": "minecraft:bubble_column[drag=false]"
+    },
+    {
+      "op": "set",
+      "pos": [
+        18,
+        -61,
+        25
+      ],
+      "block": "minecraft:oak_slab[waterlogged=true]"
+    },
+    {
+      "op": "set",
+      "pos": [
+        18,
+        -61,
+        26
+      ],
+      "block": "minecraft:oak_fence[waterlogged=true]"
+    },
+    {
+      "op": "set",
+      "pos": [
+        18,
+        -61,
+        27
+      ],
+      "block": "minecraft:oak_leaves[persistent=true,waterlogged=true]"
+    }
+  ],
+  "actions": [
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "item replace entity @e[type=minecraft:husk,x=8.5,y=-57.0,z=8.5,distance=..4,limit=1] armor.feet with minecraft:diamond_boots[minecraft:enchantments={\"minecraft:frost_walker\":1}]"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "item replace entity @e[type=minecraft:husk,x=24.5,y=-57.0,z=8.5,distance=..4,limit=1] armor.feet with minecraft:diamond_boots[minecraft:enchantments={\"minecraft:frost_walker\":2}]"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "item replace entity @e[type=minecraft:husk,x=16.5,y=-57.0,z=26.5,distance=..4,limit=1] armor.feet with minecraft:diamond_boots[minecraft:enchantments={\"minecraft:frost_walker\":5}]"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "summon minecraft:armor_stand 7.5 -60.9 10.5 {NoGravity:1b}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "summon minecraft:oak_boat 9.5 -60.9 10.5 {NoGravity:1b}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "summon minecraft:cod 8.5 -60.9 9.5 {NoAI:1b}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "summon minecraft:item 7.5 -60.9 7.5 {Item:{id:\"minecraft:stick\"},NoGravity:1b}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "summon minecraft:armor_stand 23.5 -60.9 10.5 {NoGravity:1b}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "summon minecraft:oak_boat 25.5 -60.9 10.5 {NoGravity:1b}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "summon minecraft:cod 24.5 -60.9 9.5 {NoAI:1b}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "summon minecraft:item 23.5 -60.9 7.5 {Item:{id:\"minecraft:stick\"},NoGravity:1b}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "summon minecraft:armor_stand 15.5 -60.9 28.5 {NoGravity:1b}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "summon minecraft:oak_boat 17.5 -60.9 28.5 {NoGravity:1b}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "summon minecraft:cod 16.5 -60.9 27.5 {NoAI:1b}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "summon minecraft:item 15.5 -60.9 25.5 {Item:{id:\"minecraft:stick\"},NoGravity:1b}"
+    }
+  ]
+}

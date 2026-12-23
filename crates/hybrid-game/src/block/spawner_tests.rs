@@ -156,9 +156,12 @@ fn spawner_stops_at_max_nearby_entities() {
             crate::mob::fam::SpawnReason::Command,
         );
     }
+    let before = level.network_ids().next().0;
     level.tick_block_entities();
     assert_eq!(zombies(&level), 6);
     assert!(spawner_delay(&level) >= 200);
+    // The refused zombie took an entity id: goals run on every other tick by it.
+    assert_eq!(level.network_ids().next().0, before + 2);
 }
 
 #[test]

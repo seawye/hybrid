@@ -212,6 +212,52 @@ fn login_down_every_step() {
     }
 }
 
+/// A client before 1.20.2 has no configuration: the server's wait for the pack is answered at
+/// once, and the client gets the pack right after its login.
+#[test]
+fn resource_pack_of_the_configuration_follows_the_login_before_1_20_2() {
+    let ids = Ids::load("1.20.1");
+    let (mut s, mut c) = Accepted::all()
+        .adapter(ids.protocol, State::Configuration)
+        .expect("supported")
+        .split();
+    let configuration = &ids.new_packets["configuration"];
+    let mut pack = 7u128.to_be_bytes().to_vec();
+    let mut file = Vec::new();
+    write_str(&mut file, "https://example.com/pack.zip");
+    write_str(&mut file, "");
+    file.extend([1, 0]);
+    pack.extend(&file);
+    let push = Ids::find(&configuration["clientbound"], "resource_pack_push");
+    assert_eq!(cb(&mut c, &body(push, &pack)), None);
+    let answer = |list: &Value, status: i32| {
+        let mut b = 7u128.to_be_bytes().to_vec();
+        b.extend(varint(status));
+        body(Ids::find(list, "resource_pack"), &b)
+    };
+    assert_eq!(
+        s.pending().map(<[u8]>::to_vec),
+        Some(answer(&configuration["serverbound"], 0))
+    );
+    let finish = |list: &Value| body(Ids::find(list, "finish_configuration"), &[]);
+    assert_eq!(cb(&mut c, &finish(&configuration["clientbound"])), None);
+    assert_eq!(
+        s.pending().map(<[u8]>::to_vec),
+        Some(finish(&configuration["serverbound"]))
+    );
+    assert!(cb(&mut c, &ids.new_cb("login", &new_login())).is_some());
+    let mut after = Vec::new();
+    while let Some(b) = c.pending() {
+        after.push(b.to_vec());
+    }
+    assert_eq!(after, [ids.old_cb("resource_pack", &file)]);
+    // Its own answer names the pack.
+    assert_eq!(
+        sb(&mut s, &ids.old_sb("resource_pack", &varint(1))),
+        Some(answer(&ids.new_packets["play"]["serverbound"], 1))
+    );
+}
+
 #[test]
 fn animation_packets_down_every_supported_version() {
     for version in hybrid_multiversion::SUPPORTED {

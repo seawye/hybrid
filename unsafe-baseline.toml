@@ -1,6 +1,10 @@
 # The `unsafe` keywords in the code of each crate (#915), checked by `cargo xtask lints`: a crate
-# may not gain any. After removing some, lower its count here in the same change; never raise it.
+# may not gain any without a reason. When the count changes, add a line `# <new count>: <reason>`
+# below the crate's earlier ones: `+` what needs `unsafe` and why no safe way or existing safe
+# wrapper does, `-` what went. The lint fails while the last such line is not for the count.
 # A crate not named here has none and forbids it (`#![forbid(unsafe_code)]`).
+# 33: the allocators with their settings read before `main` (`alloc.rs`), the Windows console
+# (`terminal.rs`) and taking over an inherited process (`main.rs`).
 "crates/hybrid" = 33
 # 51: + the function pointer type of hosting 1.2's hang report (`HangReportFn`), a C ABI
 # callback the host calls; like every callback type of the ABI it cannot be a safe `fn`.
@@ -18,13 +22,23 @@
 # (`events` 1.36).
 # 78: + the function pointer type of slots 1.10's generator spawn origin (`GeneratorSpawnFn`).
 # 79: + `GeneratorFeatureFactorsFn` of slots 1.11's per-chunk feature factors.
-"crates/hybrid-abi" = 79
+# 80: + `GeneratorCarversFn` of slots 1.13's carver rules.
+# 81: + `HttpFn` of network 1.5's HTTP handlers of the game port.
+# 91: + the ten function pointer types of the audio provider (`hybrid.audio`), C ABI
+# callbacks the host calls.
+# 92: + `ResourcePackAddFn` of events 1.44, which offers packs to a client in configuration.
+"crates/hybrid-abi" = 92
+# 17: the floating point environment, prefetching and the FMA kernels (CPU instructions without a
+# safe function) and the counting allocator of the memory tests.
 "crates/hybrid-base" = 17
-# Embedding FFI entry, shims, validated buffer access and callbacks.
+# 14: the embedding FFI entry, shims, validated buffer access and callbacks.
 "crates/hybrid-embed" = 14
-# 4: the levels a world lends to its command blocks while they run (`LentLevels`),
-# moved from hybrid-server with command execution.
-"crates/hybrid-command-exec" = 4
+# 3: the lender of the other worlds' levels that a world's command blocks reach while they run
+# (`LentLevels`): its erased lifetime, its use under the lock and sending it with the lock.
+"crates/hybrid-command-exec" = 3
+# 9: lending a world's `&mut` to another thread (way H, `lend.rs`, with the soundness argument
+# in its module docs): the cast back of a frame's address and the reads of live frames.
+"crates/hybrid-handover" = 9
 # 15: + `pread`/`pwrite` of the WASI backend (positional file IO; std's WASI `FileExt` is
 # unstable).
 # 20: + the process inheritance (`process::inherit`) and the close-on-exec marks of a player
@@ -66,7 +80,13 @@
 # 200: + per-chunk feature factors (`ChunkGenerator::feature_factors`): their C callback and the
 # write to the host's output array.
 # 201: + the read of a populate area's structure boxes (`GenChunkView::structures`).
-"crates/hybrid-plugin" = 201
+# 204: + carver rules (`ChunkGenerator::carver_rules`): their C callback, the read of its
+# arguments and the push of each rule to the host's sink.
+# 233: + the audio provider (`audio.rs`): its eleven C callbacks with the reads of their
+# records, strings and bytes, the writes to the host's outputs and sink, and its box.
+# 234: + the call of the host's `ResourcePacksOut::add` (`event/packs.rs`).
+# 235: + reading the strings of `server::version`.
+"crates/hybrid-plugin" = 235
 # 27: the plugin bridge's calls into the host's C views and buffers, moved from hybrid-server.
 "crates/hybrid-plugin-bridge" = 27
 # 157: + the calls into a plugin's player data store and the push of its player list
@@ -82,11 +102,25 @@
 # click callback call.
 # 192: + the call of a generator's spawn origin (`GeneratorInstance::spawn`).
 # 193: + the call of a generator's `feature_factors` (`generator.rs`).
-"crates/hybrid-plugin-host" = 193
-"crates/hybrid-plugin-host/tests/plugins/conformance" = 21
+# 198: + the call of a generator's `carver_rules` and its sink `push_carver_rule` with the
+# reads of the record and its carver name (`generator.rs`).
+# 199: + the call of an HTTP handler of the game port (`http.rs`).
+# 232: + the calls into the audio provider and the reads of the consumers' strings
+# (`api/audio.rs`, `audio.rs`), and the fake provider of their test (`api/audio_tests.rs`).
+# 234: + `ResourcePacksOut::add` and its reads of the plugin's texts (`events/packs.rs`).
+"crates/hybrid-plugin-host" = 234
+# 23: + reading the configuration event and its call of `ResourcePacksOut::add`.
+"crates/hybrid-plugin-host/tests/plugins/conformance" = 23
+# 3: the allocator setting jemalloc reads by symbol name and the two steps of taking over an
+# inherited process and its sockets.
 "crates/hybrid-proxy" = 3
 # 2: what stayed after the plugin bridge (27) moved to hybrid-plugin-bridge.
-"crates/hybrid-server" = 2
+# 3: + the read of the ticking thread's waiting worlds that its plugin calls reach
+# (`world/idle.rs`, registered for the scope of the tick).
+"crates/hybrid-server" = 3
+# 2: reading a section a holder keeps alive through its raw pointer (`chunks/holders.rs`).
 "crates/hybrid-world" = 2
+# 2: the AVX2 noise kernel and its gather instruction (`noise/perlin.rs`).
 "crates/hybrid-worldgen" = 2
+# 6: the C function table one plugin offers another (`Greeter`), its call and its buffer.
 "examples/service" = 6

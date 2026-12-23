@@ -56,23 +56,40 @@ pub(crate) fn remote(config: &Config) -> Option<Remote> {
     })
 }
 
-/// Locks the world in `level_dir`, then applies a scheduled restore.
+/// Locks the world in `level_dir`, then applies a scheduled restore and the upgrade of an old
+/// world.
 pub(super) fn lock_and_restore(
     dir: &Path,
     level_dir: &Path,
     config: &Config,
-) -> Result<hybrid_platform::fs::File, StartError> {
+) -> Result<super::WorldLock, StartError> {
     let lock = super::lock_world(level_dir)?;
     super::recover_world(dir, level_dir)?;
     apply_pending_restore(dir, config)?;
     super::recover_world(dir, level_dir)?;
-    Ok(lock)
+    crate::worlds::upgrade_old_world(dir, &config.properties.level_name, config)?;
+    if level_dir.join("session.lock").exists() {
+        return Ok(lock);
+    }
+    // The upgraded copy took the place of the locked folder, which is the backup now.
+    super::lock_world(level_dir)
 }
 
 /// Applies the restore scheduled in the server folder `dir` (`/hybrid backup restore`,
 /// `hybrid backup restore`) while the worlds are locked and not loaded yet.
 pub(crate) fn apply_pending_restore(dir: &Path, config: &Config) -> Result<(), StartError> {
     let Some(backup) = hybrid_storage::backup::pending(dir) else {
+        let unfinished = dir
+            .join(&config.properties.level_name)
+            .join(hybrid_storage::backup::UNFINISHED_RESTORE);
+        if unfinished.exists() {
+            return Err(StartError::Io(format!(
+                "{} is there: a restore into this folder was interrupted, so the world in it is \
+                 incomplete. Restore a backup again (hybrid backup restore), for example the \
+                 one named before-restore",
+                unfinished.display()
+            )));
+        }
         return Ok(());
     };
     log::info!("Restoring the backup {backup}");
@@ -219,10 +236,10 @@ impl Server {
             .backups
             .set_location(settings.directory.clone(), level_name.clone());
         let mut sources: Vec<PathBuf> = Vec::new();
-        for world in self.global.world.dimensions.worlds() {
-            let key = self.global.world.dimensions.name_or_overworld(world);
-            let level_dir = self.dir.join(&level_name);
-            let dims = &self.global.world.dimensions;
+        let level_dir = self.dir.join(&level_name);
+        let dims = &self.global.world.dimensions;
+        for world in dims.worlds() {
+            let key = dims.name_or_overworld(world);
             let dir = match dims.folder(world) {
                 Some(folder) => match dims.dir(world) {
                     Some(dir) if dir.starts_with(&level_dir) => dir.to_owned(),
@@ -233,6 +250,17 @@ impl Server {
             };
             // A world in a dimension folder lies inside the default world's folder.
             if !sources.iter().any(|s| dir.starts_with(s)) {
+                sources.push(dir);
+            }
+        }
+        // Worlds unloaded since the start keep their own folders; nothing writes into them.
+        for world in dims.unloaded() {
+            let own = dims.dir(world).is_some_and(|d| !d.starts_with(&level_dir));
+            if let Some(folder) = dims.folder(world).filter(|_| own)
+                && let dir = self.dir.join(folder)
+                && dir.join("level.dat").is_file()
+                && !sources.iter().any(|s| dir.starts_with(s))
+            {
                 sources.push(dir);
             }
         }
@@ -260,9 +288,15 @@ impl Server {
                         &settings,
                     )
                 };
-                match writer.journal() {
-                    Some(j) => j.backup(create),
-                    None => create(),
+                if let Some(j) = writer.journal() {
+                    j.backup(create)
+                } else {
+                    log::warn!(
+                        "A plugin stores the chunks or the players: this backup may hold a world \
+                         and its players from slightly different moments. For an exact one, back \
+                         up the stopped server"
+                    );
+                    create()
                 }
                 .map_err(|e| e.to_string())
             } else {

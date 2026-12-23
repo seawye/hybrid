@@ -32,6 +32,8 @@ const AUDIENCE: &str = "api://auth-minecraft-services/multiplayer";
 const LEEWAY: u64 = 60;
 /// Largest JWT accepted (a client data JWT carries the skin).
 const MAX_JWT: usize = 4 << 20;
+/// Longest identity part of a login: a few tokens and certificates of 1 to 2 KiB each.
+const MAX_CHAIN: usize = 128 << 10;
 
 /// Why a login is refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,6 +66,21 @@ pub struct Identity {
     pub authenticated: bool,
     /// The client's key for the client data and the key exchange.
     pub client_key: p384::PublicKey,
+}
+
+impl Identity {
+    /// Leaves what others (plugins, the log) may rely on: the XUID only when Xbox Live vouched
+    /// for it, and a gamertag without control characters, of an unproven identity without
+    /// anything a Java account name or a gamertag's space is not.
+    pub(crate) fn keep_proven(&mut self) {
+        let proven = self.authenticated;
+        if !proven {
+            self.xuid.clear();
+        }
+        self.gamertag.retain(|c| {
+            !c.is_control() && (proven || c.is_ascii_alphanumeric() || matches!(c, '_' | ' '))
+        });
+    }
 }
 
 /// Signing keys of the authorization service (RSA, by key id).
@@ -268,6 +285,9 @@ pub fn verify(
 ) -> Result<Request, LoginError> {
     let mut r = Reader::new(request);
     let chain_len = usize::try_from(r.u32().or_else(|_| err("short request"))?).unwrap_or(0);
+    if chain_len > MAX_CHAIN {
+        return err("identity too long");
+    }
     let chain = r.take(chain_len).or_else(|_| err("short request"))?;
     let raw_len = usize::try_from(r.u32().or_else(|_| err("short request"))?).unwrap_or(0);
     let raw = r.take(raw_len).or_else(|_| err("short request"))?;
@@ -426,7 +446,14 @@ pub fn java_profile(identity: &Identity, prefix: &str) -> (u128, String) {
         .chars()
         .map(|c| if c == ' ' { '_' } else { c })
         .collect();
-    let kept = |c: &char| ('!'..='~').contains(c) && *c != SUFFIX_MARK;
+    // A name nobody vouches for has only what Java account names have.
+    let kept = |c: &char| {
+        if identity.authenticated {
+            ('!'..='~').contains(c) && *c != SUFFIX_MARK
+        } else {
+            c.is_ascii_alphanumeric() || *c == '_'
+        }
+    };
     let clean: Vec<char> = tag.iter().copied().filter(kept).collect();
     let mut name: String = prefix
         .chars()
@@ -568,8 +595,49 @@ pub fn spawn_key_refresh(keys: Arc<TokenKeys>, runtime: &tokio::runtime::Handle)
 
 #[cfg(test)]
 #[allow(clippy::indexing_slicing, reason = "tests build input by hand")]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// A connection request with a token of a made-up authority, and that authority's key set.
+    pub(crate) fn online_request(
+        secret: &p384::SecretKey,
+        xuid: &str,
+        gamertag: &str,
+    ) -> (Vec<u8>, Value) {
+        use rsa::pkcs1v15::SigningKey;
+        use rsa::signature::{SignatureEncoding, Signer};
+        use rsa::traits::PublicKeyParts;
+        let mut rng = rsa::rand_core::UnwrapErr(hybrid_platform::random::SystemRng::default());
+        let authority = rsa::PrivateKey::new(&mut rng, 2048).unwrap();
+        let encode = |v: &[u8]| URL_SAFE_NO_PAD.encode(v);
+        let keys = serde_json::json!({ "keys": [{
+            "kty": "RSA", "kid": "test",
+            "n": encode(&authority.n().to_be_bytes_trimmed_vartime()),
+            "e": encode(&authority.e().to_be_bytes_trimmed_vartime()),
+        }]});
+        let input = format!(
+            "{}.{}",
+            encode(br#"{"alg":"RS256","kid":"test"}"#),
+            encode(
+                serde_json::json!({
+                    "xid": xuid, "xname": gamertag, "cpk": encode_key(&secret.public_key()),
+                    "iss": ISSUER, "aud": AUDIENCE, "exp": now_secs().saturating_add(3600),
+                })
+                .to_string()
+                .as_bytes()
+            )
+        );
+        let signature = SigningKey::<Sha256>::new(authority).sign(input.as_bytes());
+        let token = format!("{input}.{}", encode(&signature.to_vec()));
+        let outer = serde_json::json!({ "AuthenticationType": 0, "Token": token }).to_string();
+        let data = sign_jwt(secret, &serde_json::json!({}));
+        let mut request = Vec::new();
+        for part in [&outer, &data] {
+            request.extend_from_slice(&u32::try_from(part.len()).unwrap().to_le_bytes());
+            request.extend_from_slice(part.as_bytes());
+        }
+        (request, keys)
+    }
 
     #[test]
     fn offline_request_verifies_offline_only() {
@@ -585,6 +653,31 @@ mod tests {
         let (uuid, name) = java_profile(&ok.identity, ".");
         assert_eq!(name, ".Some_Tag");
         assert_eq!(uuid, hybrid_protocol::types::Uuid::offline(".Some_Tag").0);
+    }
+
+    #[test]
+    fn unproven_identities_keep_no_claims() {
+        let secret = <p384::SecretKey as Generate>::generate();
+        let mut id = Identity {
+            xuid: "2535400000000001".into(),
+            gamertag: "So\nme \"Tag/1".into(),
+            authenticated: false,
+            client_key: secret.public_key(),
+        };
+        let (_, name) = java_profile(&id, ".");
+        assert!(name.starts_with(".Some_Tag1-"), "{name}");
+        id.keep_proven();
+        assert_eq!((id.xuid.as_str(), id.gamertag.as_str()), ("", "Some Tag1"));
+
+        let mut proven = Identity {
+            xuid: "2535400000000001".into(),
+            gamertag: "\u{e9}t\u{e9}\n".into(),
+            authenticated: true,
+            ..id
+        };
+        proven.keep_proven();
+        assert_eq!(proven.xuid, "2535400000000001");
+        assert_eq!(proven.gamertag, "\u{e9}t\u{e9}");
     }
 
     #[test]
@@ -659,5 +752,18 @@ mod tests {
         let token = sign_jwt(&secret, &serde_json::json!({ "xid": "1", "xname": "A" }));
         let jwt = parse_jwt(&token).unwrap();
         assert!(jwt.check_time(now_secs()).is_err());
+    }
+
+    /// Only the client data may be large.
+    #[test]
+    fn identity_part_is_small() {
+        let mut request = (200_000u32).to_le_bytes().to_vec();
+        request.extend(vec![b' '; 200_000]);
+        request.extend(0u32.to_le_bytes());
+        let refused = verify(&request, &TokenKeys::default(), false, 0);
+        assert_eq!(
+            refused.map_err(|e| e.to_string()).err().as_deref(),
+            Some("identity too long")
+        );
     }
 }

@@ -36,6 +36,7 @@ pub mod tap;
 pub mod text;
 pub mod types;
 pub mod value;
+pub mod work;
 
 pub use codec::{Decode, DecodeLimited, Encode, Error, Reader, Result};
 pub use hybrid_data::version::{PROTOCOL_VERSION, VERSION_ID};

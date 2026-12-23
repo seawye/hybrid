@@ -46,8 +46,7 @@ pub fn this_world(source: &CommandSource, env: &Env<'_>) -> Result<(), CommandEr
 
 /// The game rule `max_block_modifications`.
 pub fn max_block_modifications(env: &Env<'_>) -> i32 {
-    Rule::by_name("max_block_modifications")
-        .map_or(32768, |rule| env.global.world.level.rules().get(rule))
+    Rule::by_name("max_block_modifications").map_or(32768, |rule| env.level.values.rules.get(rule))
 }
 
 fn block_input<'a>(args: &'a Args, name: &str) -> Result<&'a BlockStateArg, CommandError> {
@@ -587,7 +586,7 @@ pub fn clone(
                 level,
                 global,
                 world: from_world,
-                others: Vec::new(),
+                others: crate::OtherLevels::none(),
             };
             collect(&mut env);
         });

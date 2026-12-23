@@ -199,8 +199,9 @@ impl FamilyHooks for Hooks {
         data: Option<&hybrid_gamedata::GameData>,
         m: &mut MobData,
         ctx: &mut SpawnContext<'_>,
+        random: &mut crate::mob::fam::SpawnRandom,
     ) {
-        by_kind!(m.kind, finalize_spawn(data, m, ctx));
+        by_kind!(m.kind, finalize_spawn(data, m, ctx, random));
     }
     fn before_tick(t: &mut Tick<'_, '_>) {
         by_kind!(t.mob_ref().kind, before_tick(t));
@@ -269,6 +270,12 @@ impl FamilyHooks for Hooks {
         by_kind!(
             h.ents.mob(h.target).map_or(Kind::Villager, |m| m.kind),
             after_hurt(h, amount)
+        );
+    }
+    fn on_dying(h: &mut Hurt<'_, '_>) {
+        by_kind!(
+            h.ents.mob(h.target).map_or(Kind::Villager, |m| m.kind),
+            on_dying(h)
         );
     }
     fn on_die(h: &mut Hurt<'_, '_>) {

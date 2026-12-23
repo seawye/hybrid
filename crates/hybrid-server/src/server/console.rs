@@ -40,15 +40,9 @@ impl Server {
         });
     }
 
-    /// An RCON command (`DedicatedServer.runCommand`): run like a console command, its
-    /// feedback (also of what runs in other worlds) goes to `reply`.
-    pub(crate) fn run_rcon_command(&mut self, line: String, address: String, reply: RconReply) {
-        let out = crate::commands::RconOutput::new(address);
-        self.run_remote_command(line, out, reply);
-    }
-
-    /// An RCON command or one of the control socket ([`crate::control`]): its feedback goes to
-    /// `reply`.
+    /// An RCON command (`DedicatedServer.runCommand`) or one of the control socket
+    /// ([`crate::control`]): run like a console command, its feedback (also of what runs in
+    /// other worlds) goes to `reply`.
     pub(crate) fn run_remote_command(
         &mut self,
         line: String,
@@ -61,25 +55,37 @@ impl Server {
         });
     }
 
-    /// Runs `task` on the overworld now with the other worlds' levels at hand, like Vanilla
-    /// runs console input between the ticks with every level: in sequential mode directly, in
+    /// Runs `task` on the overworld now with the other worlds at hand, like Vanilla runs
+    /// console input between the ticks with every level: in sequential mode directly, in
     /// parallel mode with the worlds their threads lend meanwhile (no world ticks in the
     /// global phases). Else (no overworld at hand) as a task of the overworld's thread without
-    /// them.
+    /// them. The task's command takes their levels only while it runs ([`LevelSource`]);
+    /// meanwhile the plugin calls of its events reach each of them at once.
+    ///
+    /// [`LevelSource`]: crate::commands::LevelSource
     pub(super) fn run_on_overworld(
         &mut self,
-        task: impl FnOnce(&mut ServerWorld, crate::commands::OtherLevels<'_>) + Send + 'static,
+        task: impl FnOnce(&mut ServerWorld, &dyn crate::commands::LevelSource) + Send + 'static,
     ) {
+        let global = Arc::clone(&self.global);
+        let mut task = Some(task);
+        let mut run = |overworld: &mut ServerWorld, others: &crate::world::idle::IdleWorlds<'_>| {
+            if let Some(task) = task.take() {
+                crate::world::idle::with_registered(others, || {
+                    task(overworld, &crate::world::LentOthers(others, &global));
+                });
+            }
+        };
         match &mut self.worlds {
             Worlds::Sequential(worlds) => {
+                // A plugin call into a level the command uses is refused at once, not posted
+                // to an owner nobody is.
+                let _owned = crate::plugins::own_worlds(&global, worlds.iter().flatten());
                 if let Some((Some(overworld), rest)) = worlds.split_first_mut() {
-                    let others = std::iter::once(None)
-                        .chain(
-                            rest.iter_mut()
-                                .map(|w| w.as_mut().map(ServerWorld::level_mut)),
-                        )
-                        .collect();
-                    task(overworld, others);
+                    let others = crate::world::idle::IdleWorlds::of(
+                        std::iter::once(None).chain(rest.iter_mut().map(Option::as_mut)),
+                    );
+                    run(overworld, &others);
                     return;
                 }
             }
@@ -88,14 +94,16 @@ impl Server {
                 let mut lent = lent::LentWorlds::new(self);
                 lent.lend();
                 if let Some((overworld, others)) = lent.overworld_and_others() {
-                    task(overworld, others);
+                    run(overworld, &others);
                     return;
                 }
             }
         }
-        self.run_in_world(
-            WorldId(0),
-            Box::new(move |w: &mut ServerWorld| task(w, Vec::new())),
-        );
+        if let Some(task) = task {
+            self.run_in_world(
+                WorldId(0),
+                Box::new(move |w: &mut ServerWorld| task(w, &crate::commands::NoOtherLevels)),
+            );
+        }
     }
 }

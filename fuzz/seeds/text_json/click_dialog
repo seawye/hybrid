@@ -1,0 +1,1 @@
+{"translate": "a", "with": [1, "b"], "click_event": {"action": "show_dialog", "dialog": {"type": "minecraft:notice", "title": "t"}}}

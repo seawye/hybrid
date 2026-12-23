@@ -31,7 +31,8 @@ use std::path::{Path, PathBuf};
 use hybrid_base::ChunkPos;
 use hybrid_chunk::store::RecordMeta;
 
-use crate::compression::MAX_DECOMPRESSED;
+use crate::compression::{LARGE_RECORD, MAX_RECORD};
+use crate::files::MAX_FILE;
 use crate::region::{RecordRead, gate, slot};
 
 /// Magic and format version at the start of every file.
@@ -332,7 +333,7 @@ impl VwrFile {
         for entry in entries {
             if (entry.offset == 0 && *entry != Entry::default())
                 || (entry.offset != 0 && entry.len == 0)
-                || entry.meta.raw_len as usize > MAX_DECOMPRESSED
+                || entry.meta.raw_len as usize > MAX_RECORD
                 || entry.meta.flags & !7 != 0
                 || (entry.meta.status != RecordMeta::STATUS_UNKNOWN
                     && entry.meta.status as usize >= hybrid_chunk::ChunkStatus::ALL.len())
@@ -348,11 +349,7 @@ impl VwrFile {
         used.sort_unstable();
         let mut at = DATA_START;
         for &(start, space, len) in &used {
-            if len > MAX_DECOMPRESSED as u64
-                || start < at
-                || start % ALIGN != 0
-                || start + len > length
-            {
+            if len > MAX_FILE || start < at || start % ALIGN != 0 || start + len > length {
                 return Err(invalid(format!("{name}: invalid or overlapping records")));
             }
             at = start + space;
@@ -436,8 +433,8 @@ impl VwrFile {
             self.flush(true)?;
         }
         if record.is_empty()
-            || record.len() > MAX_DECOMPRESSED
-            || meta.raw_len as usize > MAX_DECOMPRESSED
+            || record.len() as u64 > MAX_FILE
+            || meta.raw_len as usize > MAX_RECORD
             || meta.flags & !7 != 0
             || (meta.status != RecordMeta::STATUS_UNKNOWN
                 && meta.status as usize >= hybrid_chunk::ChunkStatus::ALL.len())
@@ -580,7 +577,7 @@ impl VwrFile {
         for slot in slots {
             let entry = self.entries[slot & 1023];
             let cost = entry.len.max(entry.meta.raw_len) as usize;
-            if count != 0 && bytes + cost > MAX_DECOMPRESSED {
+            if count != 0 && bytes + cost > LARGE_RECORD {
                 break;
             }
             bytes += cost;

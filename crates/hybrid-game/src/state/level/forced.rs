@@ -299,10 +299,16 @@ mod tests {
             let pos = hybrid_base::BlockPos::new(c.min_block_x(), -60, c.min_block_z());
             assert!(level.is_loaded(pos));
         }
-        assert!(level.set_chunks_forced_batch(&batch, true).is_empty());
+        assert_eq!(
+            level.set_chunks_forced_batch(&batch, true),
+            [] as [ChunkPos; 0]
+        );
         let removed = level.set_chunks_forced_batch(&batch, false);
         assert_eq!(removed.len(), 3);
-        assert!(level.set_chunks_forced_batch(&batch, false).is_empty());
+        assert_eq!(
+            level.set_chunks_forced_batch(&batch, false),
+            [] as [ChunkPos; 0]
+        );
     }
 
     #[test]

@@ -88,6 +88,33 @@ pub fn fluid_is_water(state: BlockState) -> bool {
     matches!(state.fluid_state().info().fluid, fluid::WATER)
 }
 
+/// `state.getFluidState().is(tag)` of a fluid tag that holds water in Vanilla's data pack (used
+/// without data packs).
+pub fn fluid_in_tag(
+    data: Option<&hybrid_gamedata::GameData>,
+    state: BlockState,
+    tag: hybrid_data::tags::FluidTag,
+) -> bool {
+    let fluid = state.fluid_state().info().fluid;
+    match data {
+        Some(d) => d
+            .registry_tags
+            .get(hybrid_data::names::registry::FLUID)
+            .and_then(|tags| tags.get(tag.name()))
+            .is_some_and(|entries| entries.contains(&u32::from(fluid))),
+        None => fluid == self::fluid::WATER,
+    }
+}
+
+/// `state.getFluidState().isSourceOfType(tag)`, see [`fluid_in_tag`].
+pub fn fluid_source_in_tag(
+    data: Option<&hybrid_gamedata::GameData>,
+    state: BlockState,
+    tag: hybrid_data::tags::FluidTag,
+) -> bool {
+    state.fluid_state().info().source && fluid_in_tag(data, state, tag)
+}
+
 /// `state.getFluidState().is(FluidTags.LAVA)`.
 #[inline]
 pub fn fluid_is_lava(state: BlockState) -> bool {

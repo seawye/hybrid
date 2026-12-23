@@ -234,6 +234,7 @@ impl Chunks {
         };
         let chunk = &mut Arc::make_mut(chunk).chunk;
         let mut any = false;
+        let mut relight = Vec::new();
         for index in 0..4096usize {
             let Some(state) = new(index) else {
                 continue;
@@ -253,13 +254,16 @@ impl Chunks {
             );
             self.block_changes.push(block);
             if self.slots.light.changes_light(old, state) {
-                self.relight.entry(pos).or_default().push(block);
+                relight.push(block);
             }
             changed(block, old, state);
             any = true;
         }
         if any {
             holder.touch(pos, &mut self.changed);
+        }
+        if !relight.is_empty() {
+            self.relight.entry(pos).or_default().append(&mut relight);
         }
         true
     }

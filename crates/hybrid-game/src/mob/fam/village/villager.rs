@@ -804,6 +804,8 @@ fn try_spawn_golem(t: &mut Tick<'_, '_>) -> bool {
             SpawnReason::MobSummoned,
         );
         if !rules_ok || !crate::mob::spawn::check_spawn_obstruction(t.level, &env, &mob, at) {
+            // The rejected golem was created all the same: its entity id is taken.
+            let _ = t.level.network_ids().next();
             continue;
         }
         let uuid = crate::seeds::new_uuid(&t.level.seeds);

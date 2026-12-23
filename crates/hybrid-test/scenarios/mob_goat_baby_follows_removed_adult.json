@@ -1,0 +1,111 @@
+{
+  "description": "Baby goats follow an adult that dies and disappears on the way: they go on to where the adult was and stop within the follow distance (MoveToTargetSink with the EntityTracker of a removed mob).",
+  "tier": "fast",
+  "time": 6000,
+  "region": [
+    [
+      0,
+      -61,
+      0
+    ],
+    [
+      15,
+      -57,
+      15
+    ]
+  ],
+  "ticks": 160,
+  "setup": [],
+  "entities": [
+    {
+      "name": "baby0",
+      "type": "minecraft:goat",
+      "pos": [
+        4.5,
+        -60.0,
+        2.5
+      ],
+      "seed": 31,
+      "finalize": false,
+      "baby": true
+    },
+    {
+      "name": "baby1",
+      "type": "minecraft:goat",
+      "pos": [
+        2.5,
+        -60.0,
+        4.5
+      ],
+      "seed": 32,
+      "finalize": false,
+      "baby": true
+    },
+    {
+      "name": "baby2",
+      "type": "minecraft:goat",
+      "pos": [
+        4.5,
+        -60.0,
+        6.5
+      ],
+      "seed": 33,
+      "finalize": false,
+      "baby": true
+    },
+    {
+      "name": "baby3",
+      "type": "minecraft:goat",
+      "pos": [
+        2.5,
+        -60.0,
+        8.5
+      ],
+      "seed": 34,
+      "finalize": false,
+      "baby": true
+    },
+    {
+      "name": "baby4",
+      "type": "minecraft:goat",
+      "pos": [
+        4.5,
+        -60.0,
+        10.5
+      ],
+      "seed": 35,
+      "finalize": false,
+      "baby": true
+    },
+    {
+      "name": "baby5",
+      "type": "minecraft:goat",
+      "pos": [
+        2.5,
+        -60.0,
+        12.5
+      ],
+      "seed": 36,
+      "finalize": false,
+      "baby": true
+    },
+    {
+      "name": "adult",
+      "type": "minecraft:goat",
+      "pos": [
+        13.5,
+        -60.0,
+        7.5
+      ],
+      "seed": 40,
+      "finalize": false
+    }
+  ],
+  "actions": [
+    {
+      "tick": 84,
+      "op": "command",
+      "command": "kill @e[type=minecraft:goat,x=14.5,y=-60,z=3.5,sort=nearest,limit=1]"
+    }
+  ]
+}

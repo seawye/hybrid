@@ -22,8 +22,12 @@ impl RidingActions for Game {
         crate::riding::eject_passengers(ents, env, vehicle);
     }
     #[inline(always)]
-    fn eject_passengers_of_removed(ents: &mut Entities, env: &mut Env<'_>, vehicle: EntityId) {
-        crate::riding::eject_passengers_of_removed(ents, env, vehicle);
+    fn eject_passengers_lent(ents: &mut Entities, level: &Level, vehicle: EntityId) {
+        crate::riding::eject_passengers_lent(ents, level, vehicle);
+    }
+    #[inline(always)]
+    fn leave_removed(ents: &mut Entities, level: Option<&Level>, id: EntityId) {
+        crate::riding::leave_removed(ents, level, id);
     }
     #[inline(always)]
     fn mob_passenger_point(m: &MobData, index: usize, height: f32) -> Vec3 {
@@ -32,6 +36,10 @@ impl RidingActions for Game {
     #[inline(always)]
     fn passenger_removed(ents: &mut Entities, passenger: EntityId) {
         crate::riding::passenger_removed(ents, passenger);
+    }
+    #[inline(always)]
+    fn remove_silently(ents: &mut Entities, passenger: EntityId) {
+        crate::riding::remove_silently(ents, passenger);
     }
     #[inline(always)]
     fn start_riding(
@@ -54,5 +62,9 @@ impl RidingActions for Game {
     #[inline(always)]
     fn stop_riding_in_level(level: &mut Level, passenger: EntityId) {
         crate::riding::stop_riding_in_level(level, passenger);
+    }
+    #[inline(always)]
+    fn stop_riding_lent(ents: &mut Entities, level: &Level, passenger: EntityId) {
+        crate::riding::stop_riding_lent(ents, level, passenger);
     }
 }

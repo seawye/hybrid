@@ -1,7 +1,8 @@
 //! Clients of older versions through the proxy (the previous release 26.2 and the oldest
 //! supported, 1.20.5): the server list shows the proxy as compatible, the client joins a
 //! current-version backend, and the proxy's own command `/glist` works in its protocol. The
-//! backend only ever sees the current version.
+//! backend only ever sees the current version, but sends the resource pack chosen for the client's
+//! own one.
 
 #![allow(
     clippy::unwrap_used,
@@ -105,7 +106,13 @@ fn through_the_proxy(data: &str, release: &str, protocol: i32) {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("server.properties"),
-        "view-distance=2\nonline-mode=false\n",
+        "view-distance=2\nonline-mode=false\nrequire-resource-pack=true\n\
+         resource-pack=https\\://example.com/pack.zip\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("multiversion-resource-packs.toml"),
+        "[\"26.2\"]\nurl = \"https://example.com/26.2.zip\"\n[\"1.20.5\"]\nsend = false\n",
     )
     .unwrap();
     std::fs::write(
@@ -181,6 +188,7 @@ fn through_the_proxy(data: &str, release: &str, protocol: i32) {
         }
     }
     old.send("login", "login_acknowledged", &[]);
+    let mut pack = None;
     loop {
         let (name, data) = old.recv("configuration");
         match name.as_str() {
@@ -188,6 +196,12 @@ fn through_the_proxy(data: &str, release: &str, protocol: i32) {
                 old.send("configuration", "select_known_packs", &data);
             }
             "keep_alive" => old.send("configuration", "keep_alive", &data),
+            "resource_pack_push" => {
+                let (id, rest) = data.split_at(16);
+                pack = Some(Reader::new(rest).string(32767).unwrap().to_owned());
+                // Successfully loaded.
+                old.send("configuration", "resource_pack", &[id, &[0]].concat());
+            }
             "finish_configuration" => {
                 old.send("configuration", "finish_configuration", &[]);
                 break;
@@ -196,6 +210,10 @@ fn through_the_proxy(data: &str, release: &str, protocol: i32) {
             _ => {}
         }
     }
+
+    // Its own pack, or none (also with a required normal pack) for the excluded version.
+    let expected = (release == "26.2").then_some("https://example.com/26.2.zip");
+    assert_eq!(pack.as_deref(), expected);
 
     // Play: the backend's login arrives; the proxy's /glist answers in the older packets.
     let deadline = Instant::now() + TIMEOUT;

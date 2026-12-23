@@ -7,6 +7,8 @@
 //! - `synchronized.json`: the entries of every synchronised data-driven registry in the
 //!   version's built-in data pack (what a client of that version knows by name);
 //! - `tags.json`: the built-in tags of every registry with their members resolved ([`tags`]);
+//! - `network_data.json` (from 1.20.5): the network data of those entries, which the server sends
+//!   a client that does not confirm the core pack;
 //! - `registry_data.json` (versions before 1.20.5, which know no data packs on the network):
 //!   the data of those entries, which the server must send them.
 
@@ -63,11 +65,38 @@ pub fn keep(x: &Extracted, out: &Path) -> Result<()> {
     let known_packs = packets["configuration"]["clientbound"]
         .as_array()
         .is_some_and(|a| a.iter().any(|p| p == "minecraft:select_known_packs"));
-    if !known_packs {
+    if known_packs {
+        let data = read_json(&x.extracted.join("network_data.json"))?;
+        check_network_data(&data, &read_json(&out.join("synchronized.json"))?)?;
+        write(&out.join("network_data.json"), &compact_object(&data)?)?;
+    } else {
         write(
             &out.join("registry_data.json"),
             &registry_data(&x.inner_jar, &dynamic)?,
         )?;
+    }
+    Ok(())
+}
+
+/// Fails unless `data` has exactly the entries of `synchronized`.
+fn check_network_data(data: &Value, synchronized: &Value) -> Result<()> {
+    let synchronized = synchronized
+        .as_object()
+        .ok_or("synchronized.json: expected an object")?;
+    for (registry, names) in synchronized {
+        let mut encoded: Vec<&str> = data[registry]
+            .as_object()
+            .map(|o| o.keys().map(String::as_str).collect())
+            .unwrap_or_default();
+        encoded.sort_unstable();
+        let mut names: Vec<&str> = names
+            .as_array()
+            .map(|a| a.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        names.sort_unstable();
+        if encoded != names {
+            return Err(format!("network_data.json: other entries in {registry}"));
+        }
     }
     Ok(())
 }

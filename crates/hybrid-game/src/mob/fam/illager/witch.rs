@@ -75,9 +75,11 @@ pub fn ai_step_start(t: &mut Tick<'_, '_>) {
             let speed = s.speed_before_drinking.take();
             dirty(t);
             let held = t.mob_ref().equipment.get(EquipmentSlot::MainHand).clone();
-            t.mob()
-                .equipment
-                .set(EquipmentSlot::MainHand, crate::item::ItemStack::default());
+            crate::equip::tick_set_item_slot(
+                t,
+                EquipmentSlot::MainHand,
+                crate::item::ItemStack::default(),
+            );
             super::super::super::equipment::broadcast(t);
             if let Some(p) = potion::of_stack(&held)
                 && crate::item::item_id(&held).name() == names::item::POTION
@@ -141,7 +143,7 @@ pub fn ai_step_start(t: &mut Tick<'_, '_>) {
 /// The start of a drink in `Witch.aiStep`: the potion in the main hand, `usingTime`, the
 /// sound and the drinking speed modifier.
 fn start_drinking(t: &mut Tick<'_, '_>, stack: crate::item::ItemStack, duration: i32) {
-    t.mob().equipment.set(EquipmentSlot::MainHand, stack);
+    crate::equip::tick_set_item_slot(t, EquipmentSlot::MainHand, stack);
     super::super::super::equipment::broadcast(t);
     let s = st_mut(t.mob());
     s.using_time = duration;
@@ -177,9 +179,11 @@ pub fn drink(t: &mut Tick<'_, '_>, stack: crate::item::ItemStack) -> bool {
     if let Some(speed) = speed {
         t.mob().attrs.movement_speed = speed;
     }
-    t.mob()
-        .equipment
-        .set(EquipmentSlot::MainHand, crate::item::ItemStack::default());
+    crate::equip::tick_set_item_slot(
+        t,
+        EquipmentSlot::MainHand,
+        crate::item::ItemStack::default(),
+    );
     super::super::super::equipment::broadcast(t);
     dirty(t);
     true
@@ -272,6 +276,9 @@ pub fn perform_ranged_attack(t: &mut Tick<'_, '_>, target: EntityId) {
                 left_owner: false,
                 tick_count: 0,
                 has_been_shot: false,
+                fall_distance: 0.0,
+                fluids: crate::state::motion::FluidTracking::default(),
+                random_state: own.state(),
             },
         )),
     );

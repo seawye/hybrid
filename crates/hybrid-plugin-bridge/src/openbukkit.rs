@@ -5,17 +5,18 @@
 //! runtime, Eclipse Temurin from Adoptium (`java-runtime.txt`, the newest feature release; a
 //! runtime in `plugins/openbukkit/runtime/` older than that is replaced). An installed layer older than
 //! the pinned release is replaced by it (`plugins.openbukkit.auto-update`), as a whole: a start
-//! after an interrupted update finds the old layer. Without Bukkit jars nothing happens; with
+//! after an interrupted update finds the old layer. A development build (`dev-…`) installs the
+//! layer of its own dev build instead (`openbukkit-<os>-<arch>.zip`, checked against that
+//! build's `SHA256SUMS`), which fits its plugin ABI, and marks it in `dev-build.txt`; a release
+//! replaces such a layer with its pinned one. Without Bukkit jars nothing happens; with
 //! `plugins.openbukkit.pins` set, the layer only starts when every jar is pinned.
 
 use hybrid_platform::fs;
-use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
+use crate::layer_setup::{Archive, Layer, Result, download, remove_dir, sha256_file, unpack};
 use hybrid_config::OpenBukkitRules;
 use hybrid_plugin_host::loader;
-use hybrid_protocol::text::style;
-use sha2::{Digest as _, Sha256};
 
 /// The pinned layer release (see the file).
 const PINS: &str = include_str!("../openbukkit.txt");
@@ -23,16 +24,29 @@ const PINS: &str = include_str!("../openbukkit.txt");
 const RUNTIME_PINS: &str = include_str!("../java-runtime.txt");
 /// The plugin id of the layer.
 pub const LAYER_ID: &str = "openbukkit";
-/// Where an update keeps the replaced layer until the new one is in place
-/// (below `plugins/`).
-const PREVIOUS_LAYER: &str = ".cache/openbukkit-previous";
+/// The layer, its pin and where it is released.
+const LAYER: Layer = Layer {
+    id: LAYER_ID,
+    name: "Open Bukkit Layer",
+    pins: PINS,
+    releases: "https://github.com/seawye/hybrid-bukkit-layer/releases",
+    settings: "plugins.openbukkit",
+    build: "https://github.com/seawye/hybrid-bukkit-layer, scripts/build.sh",
+    kept: "its Java runtime and config.toml",
+    // Its adapters are all its own: older ones are not carried over.
+    own: &["compat"],
+};
+
+/// The file in the layer's folder that names the development build whose layer it is.
+const DEV_MARK: &str = "dev-build.txt";
+/// Where the development builds are published (`<tag>/<file>` appended).
+const DEV_DOWNLOADS: &str = "https://github.com/seawye/hybrid/releases/download/";
+
 /// The plugin id and folder of the layer before its rename (layer 0.1.30 and older).
 pub const FORMER_LAYER_ID: &str = "bukkit";
 /// Where the former layer's folder is kept once the Open Bukkit Layer replaces it (below
 /// `plugins/`).
 const FORMER_LAYER_KEPT: &str = ".cache/bukkit-former-layer";
-/// Where the layer releases are published.
-const RELEASES: &str = "https://github.com/seawye/hybrid-bukkit-layer/releases";
 /// Oldest Java release the pinned layer runs on (an operator's Java of at least this is used as
 /// it is): the pin's `java` line, which carries `java` of the layer's plugin.toml.
 const JAVA: u32 = pinned_java(PINS.as_bytes());
@@ -62,44 +76,76 @@ const fn leading_number(mut digits: &[u8]) -> u32 {
     n
 }
 
-type Result<T> = std::result::Result<T, String>;
-
-/// The layer archive for this platform: file name, download URL and SHA-256.
-struct Archive {
-    version: String,
-    file: String,
-    url: String,
-    sha256: String,
-}
-
-/// The pinned archive of this target, if the pinned release has one.
-fn pinned(target: &str) -> Option<Archive> {
-    let lines = PINS
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'));
-    let mut version = None;
-    for line in lines {
-        if let Some(v) = line.strip_prefix("version ") {
-            version = Some(v.trim().to_owned());
-            continue;
+/// Installs the layer of the development build `tag` (the layer in `installed`, if any, is
+/// another one) and marks it with [`DEV_MARK`].
+fn install_dev(plugins: &Path, rules: &OpenBukkitRules, tag: &str, installed: Option<&PathBuf>) {
+    let archive = match dev_archive(tag) {
+        Ok(archive) => archive,
+        Err(e) => {
+            log::error!(
+                "Cannot find the Open Bukkit Layer of the development build {tag}: {e}. Download \
+                 openbukkit-<os>-<arch>.zip of {tag} from https://github.com/seawye/hybrid/\
+                 releases and unpack it into {}.",
+                plugins.display()
+            );
+            return;
         }
-        let (Some(version), Some((sha256, file))) =
-            (&version, line.split_once(char::is_whitespace))
-        else {
-            continue;
-        };
-        let file = file.trim().trim_start_matches('*');
-        if file == format!("{LAYER_ID}-{version}-{target}.tar.gz") {
-            return Some(Archive {
-                url: format!("{RELEASES}/download/v{version}/{file}"),
-                file: file.to_owned(),
-                sha256: sha256.to_ascii_lowercase(),
-                version: version.clone(),
-            });
+    };
+    let done = match installed {
+        Some(layer) => {
+            let old = fs::read_to_string(layer.join(DEV_MARK))
+                .map_or_else(|_| "a release's layer".to_owned(), |t| t.trim().to_owned());
+            LAYER.update(
+                plugins,
+                (rules.auto_setup, rules.auto_update),
+                &old,
+                &archive,
+            )
+        }
+        None => LAYER.install(plugins, rules.auto_setup, Some(archive)),
+    };
+    if done {
+        let mark = LAYER.dir(plugins).join(DEV_MARK);
+        if let Err(e) = fs::write(&mark, format!("{tag}\n")) {
+            log::warn!("{}: {e}", mark.display());
         }
     }
-    None
+}
+
+/// The layer archive of the development build `tag` for this platform, with its SHA-256 from
+/// the build's `SHA256SUMS`.
+fn dev_archive(tag: &str) -> Result<Archive> {
+    let file = dev_file();
+    let sums = crate::layer_setup::agent()
+        .get(format!("{DEV_DOWNLOADS}{tag}/SHA256SUMS"))
+        .call()
+        .and_then(|r| r.read_to_string(1 << 20))
+        .map_err(|e| format!("SHA256SUMS: {e}"))?;
+    let sha256 = dev_checksum(&sums, &file).ok_or_else(|| format!("{tag} has no {file}"))?;
+    Ok(Archive {
+        version: tag.to_owned(),
+        url: format!("{DEV_DOWNLOADS}{tag}/{file}"),
+        file,
+        sha256,
+    })
+}
+
+/// `openbukkit-<os>-<arch>.zip`, the layer of a development build for this platform.
+fn dev_file() -> String {
+    format!(
+        "openbukkit-{}-{}.zip",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    )
+}
+
+/// The SHA-256 `SHA256SUMS` names for `file`.
+fn dev_checksum(sums: &str, file: &str) -> Option<String> {
+    sums.lines()
+        .filter_map(|line| line.split_once(char::is_whitespace))
+        .find(|(_, name)| name.trim_start().trim_start_matches('*') == file)
+        .map(|(hash, _)| hash.to_ascii_lowercase())
+        .filter(|hash| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// Whether the Bukkit jars in `plugins` may run: always without `plugins.openbukkit.pins`, else only
@@ -185,21 +231,6 @@ pub fn retire_former(plugins: &Path) -> bool {
     !moved
 }
 
-/// Puts the layer an interrupted update moved away back in place.
-fn recover(plugins: &Path) {
-    let previous = plugins.join(PREVIOUS_LAYER);
-    let layer = plugins.join(LAYER_ID);
-    if previous.is_dir() && !layer.exists() {
-        match fs::rename(&previous, &layer) {
-            Ok(()) => log::warn!(
-                "An update of the Open Bukkit Layer was interrupted: {} is restored",
-                layer.display()
-            ),
-            Err(e) => log::error!("Cannot restore {}: {e}", layer.display()),
-        }
-    }
-}
-
 /// Installs what the Paper and Spigot plugins in `plugins` need, as far as `rules` allow.
 /// Failures are logged; the server starts anyway (the layer then reports what is missing).
 ///
@@ -211,10 +242,21 @@ pub fn prepare(plugins: &Path, rules: &OpenBukkitRules) {
     if jars.is_empty() {
         return;
     }
-    recover(plugins);
+    LAYER.recover(plugins);
     let layer = plugins.join(LAYER_ID);
     let installed = layer.join("plugin.toml").is_file();
-    let outdated = if installed { outdated(&layer) } else { None };
+    let dev = hybrid_server_state::host::DEV_BUILD;
+    let marked = fs::read_to_string(layer.join(DEV_MARK))
+        .ok()
+        .map(|tag| tag.trim().to_owned())
+        .filter(|_| installed);
+    // A development build wants its own layer; a release replaces a development build's.
+    let dev_due = dev.filter(|tag| marked.as_deref() != Some(*tag));
+    let outdated = match (installed, dev, &marked) {
+        (false, ..) | (true, Some(_), _) => None,
+        (true, None, Some(tag)) => LAYER.pinned(loader::TARGET).map(|a| (tag.clone(), a)),
+        (true, None, None) => LAYER.outdated(plugins),
+    };
     // The layer's archive holds no runtime and no `config.toml`: a layer installed now finds
     // the same Java as before.
     let java = java_found(&layer);
@@ -222,7 +264,7 @@ pub fn prepare(plugins: &Path, rules: &OpenBukkitRules) {
     let pinned_java = pinned_runtime(RUNTIME_PINS, loader::TARGET)
         .map_or_else(|_| JAVA.to_string(), |(version, ..)| version);
     let stale = rules.auto_setup && java && runtime_outdated(&layer, &pinned_java);
-    if installed && java && !stale && outdated.is_none() {
+    if installed && java && !stale && outdated.is_none() && dev_due.is_none() {
         return;
     }
     let names = jars
@@ -234,8 +276,8 @@ pub fn prepare(plugins: &Path, rules: &OpenBukkitRules) {
         "Found {} Paper/Spigot plugin(s) ({names}). They run on the Open Bukkit Layer.",
         jars.len()
     );
-    let pinned = pinned(loader::TARGET);
-    let will_have_layer = installed || (rules.auto_setup && pinned.is_some());
+    let pinned = LAYER.pinned(loader::TARGET);
+    let will_have_layer = installed || (rules.auto_setup && (pinned.is_some() || dev.is_some()));
     let java_job = ((!java || stale) && will_have_layer && rules.auto_setup).then(|| {
         if stale {
             log::info!(
@@ -262,10 +304,20 @@ pub fn prepare(plugins: &Path, rules: &OpenBukkitRules) {
         let _ = fetched.recv();
         job
     });
-    if let Some((old, archive)) = outdated {
-        update(plugins, rules, &old, &archive);
+    if let Some(tag) = dev_due {
+        install_dev(plugins, rules, tag, installed.then_some(&layer));
+    } else if let Some((old, archive)) = outdated {
+        let updated = LAYER.update(
+            plugins,
+            (rules.auto_setup, rules.auto_update),
+            &old,
+            &archive,
+        );
+        if updated {
+            let _ = fs::remove_file(layer.join(DEV_MARK));
+        }
     } else if !installed {
-        install(plugins, rules, pinned);
+        LAYER.install(plugins, rules.auto_setup, pinned);
     }
     if java && !stale {
         return;
@@ -311,223 +363,6 @@ pub fn prepare(plugins: &Path, rules: &OpenBukkitRules) {
             runtime.display()
         ),
     }
-}
-
-/// Installs the pinned layer `archive` into `plugins/openbukkit/`, as far as `rules` allow.
-fn install(plugins: &Path, rules: &OpenBukkitRules, archive: Option<Archive>) {
-    let layer = plugins.join(LAYER_ID);
-    let Some(archive) = archive else {
-        log::warn!(
-            "There is no released Open Bukkit Layer for this Hybrid version on {} yet. Build it \
-             (https://github.com/seawye/hybrid-bukkit-layer, scripts/build.sh) and copy \
-             build/dist/plugins/openbukkit/ to {}.",
-            loader::TARGET,
-            layer.display()
-        );
-        return;
-    };
-    if !rules.auto_setup {
-        log::warn!(
-            "The Open Bukkit Layer is not installed and plugins.openbukkit.auto-setup is off. Download \
-             {} (SHA-256 {}) and put it into {}; the next start unpacks it.",
-            archive.url,
-            archive.sha256,
-            plugins.display()
-        );
-        return;
-    }
-    log::info!("Installing the Open Bukkit Layer {} ...", archive.version);
-    match install_layer(plugins, &archive) {
-        Ok(()) => log::info!(
-            "Open Bukkit Layer {} installed in {}.",
-            archive.version,
-            layer.display()
-        ),
-        Err(e) => log::error!(
-            "Cannot install the Open Bukkit Layer: {e}. Download {} (SHA-256 {}) and put it into {}; \
-             the next start unpacks it.",
-            archive.url,
-            archive.sha256,
-            plugins.display()
-        ),
-    }
-}
-
-/// The installed layer's version and the pinned archive, when the installed one is older. A
-/// version that is not `<number>.<number>...` (a build of its own) is never replaced.
-fn outdated(layer: &Path) -> Option<(String, Archive)> {
-    let archive = pinned(loader::TARGET)?;
-    let installed = fs::read_to_string(layer.join("plugin.toml"))
-        .ok()?
-        .parse::<hybrid_config::toml::Table>()
-        .ok()?
-        .get("version")?
-        .as_str()?
-        .to_owned();
-    let key = |v: &str| {
-        v.split('.')
-            .map(|part| part.parse::<u64>().ok())
-            .collect::<Option<Vec<_>>>()
-    };
-    (key(&installed)? < key(&archive.version)?).then_some((installed, archive))
-}
-
-/// Replaces the installed layer `old` with the pinned `archive`, as far as `rules` allow.
-fn update(plugins: &Path, rules: &OpenBukkitRules, old: &str, archive: &Archive) {
-    let layer = plugins.join(LAYER_ID);
-    if !rules.auto_update {
-        log::info!(
-            "The Open Bukkit Layer in {} is {old}; this Hybrid version is made for {}. It stays \
-             on {old} (plugins.openbukkit.auto-update is off).",
-            layer.display(),
-            archive.version
-        );
-        return;
-    }
-    if !rules.auto_setup && !plugins.join(&archive.file).is_file() {
-        log::warn!(
-            "The Open Bukkit Layer in {} is {old}; this Hybrid version is made for {}. \
-             plugins.openbukkit.auto-setup is off: download {} (SHA-256 {}) into {}; the next start \
-             updates the layer.",
-            layer.display(),
-            archive.version,
-            archive.url,
-            archive.sha256,
-            plugins.display()
-        );
-        return;
-    }
-    log::info!(
-        "Updating the Open Bukkit Layer in {} from {old} to {}, the release made for this Hybrid \
-         version (its Java runtime and config.toml stay) ...",
-        layer.display(),
-        archive.version
-    );
-    match install_layer(plugins, archive) {
-        Ok(()) => {
-            let line = format!(
-                "Open Bukkit Layer updated from {old} to {}.",
-                archive.version
-            );
-            log::info!("{}", style::console(style::SUCCESS, line));
-        }
-        Err(e) => log::error!(
-            "Cannot update the Open Bukkit Layer to {}: {e}. It stays on {old}. Download {} (SHA-256 \
-             {}) into {}; the next start updates it.",
-            archive.version,
-            archive.url,
-            archive.sha256,
-            plugins.display()
-        ),
-    }
-}
-
-/// A bundled layer archive placed alongside the `hybrid` executable (release zip/tarball or
-/// server jar unpack directory), avoiding network downloads on private builds.
-fn bundled_archive(file: &str) -> Option<PathBuf> {
-    let candidate = hybrid_platform::env::current_exe()
-        .ok()?
-        .parent()?
-        .join(file);
-    candidate.is_file().then_some(candidate)
-}
-
-/// Unpacks the layer archive (`plugins/<file>`, then alongside the server executable, else
-/// downloaded into `plugins/.cache/`) into `plugins/`: it holds `openbukkit/`.
-fn install_layer(plugins: &Path, archive: &Archive) -> Result<()> {
-    let local = plugins.join(&archive.file);
-    let (path, actual) = if local.is_file() {
-        (local, None)
-    } else if let Some(bundled) = bundled_archive(&archive.file) {
-        log::info!("Using bundled Open Bukkit Layer {}", bundled.display());
-        (bundled, None)
-    } else {
-        let cache = plugins.join(".cache");
-        fs::create_dir_all(&cache).map_err(|e| format!("{}: {e}", cache.display()))?;
-        let path = cache.join(&archive.file);
-        let cached = sha256_file(&path).ok();
-        let actual = if cached.as_deref() == Some(archive.sha256.as_str()) {
-            cached
-        } else {
-            log::debug!("Downloading {}", archive.url);
-            let what = format!("the Open Bukkit Layer {}", archive.version);
-            Some(download(&archive.url, &path, &what)?)
-        };
-        (path, actual)
-    };
-    let actual = match actual {
-        Some(actual) => actual,
-        None => sha256_file(&path)?,
-    };
-    if actual != archive.sha256 {
-        return Err(format!(
-            "{}: SHA-256 is {actual}, expected {}",
-            path.display(),
-            archive.sha256
-        ));
-    }
-    let staging = plugins.join(".cache").join("openbukkit");
-    unpack(&path, &staging)?;
-    let unpacked = staging.join(LAYER_ID);
-    if !unpacked.join("plugin.toml").is_file() {
-        return Err(format!("{} has no openbukkit/plugin.toml", archive.file));
-    }
-    swap_in(plugins, &unpacked)?;
-    remove_dir(&staging)?;
-    Ok(())
-}
-
-/// Makes the unpacked layer `unpacked` the layer in `plugins/openbukkit/`. Files of an earlier
-/// install (config, libraries, runtime) are carried over, the layer's own files are replaced;
-/// its adapters (`compat/`) are all its own, so older ones are not carried over. The old layer
-/// stays whole in [`PREVIOUS_LAYER`] until the new one is in place.
-fn swap_in(plugins: &Path, unpacked: &Path) -> Result<()> {
-    let layer = plugins.join(LAYER_ID);
-    let previous = plugins.join(PREVIOUS_LAYER);
-    remove_dir(&previous)?;
-    if layer.exists() {
-        fs::rename(&layer, &previous).map_err(|e| format!("{}: {e}", layer.display()))?;
-    }
-    let compat = previous.join("compat");
-    let swapped = if previous.is_dir() {
-        carry_over(&previous, unpacked, &|path| path == compat)
-    } else {
-        Ok(())
-    }
-    .and_then(|()| fs::rename(unpacked, &layer).map_err(|e| format!("{}: {e}", layer.display())));
-    if swapped.is_err() {
-        recover(plugins);
-        return swapped;
-    }
-    remove_dir(&previous)
-}
-
-/// Links (or copies) the entries of `from` that `to` lacks into `to`, through directories both
-/// have; `from` stays as it is. Entries `skip` names are left out.
-fn carry_over(from: &Path, to: &Path, skip: &dyn Fn(&Path) -> bool) -> Result<()> {
-    fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
-    for entry in fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let (source, target) = (entry.path(), to.join(entry.file_name()));
-        let kind = entry.file_type().map_err(|e| e.to_string())?;
-        if skip(&source) || (target.exists() && !(kind.is_dir() && target.is_dir())) {
-            continue;
-        }
-        if kind.is_dir() {
-            carry_over(&source, &target, skip)?;
-        } else if kind.is_symlink() {
-            copy_link(&source, &target)?;
-        } else if fs::hard_link(&source, &target).is_err() {
-            fs::copy(&source, &target).map_err(|e| format!("{}: {e}", target.display()))?;
-        }
-    }
-    Ok(())
-}
-
-/// Recreates the symbolic link `source` (runtimes have some) as `target`.
-fn copy_link(source: &Path, target: &Path) -> Result<()> {
-    let link = fs::read_link(source).map_err(|e| format!("{}: {e}", source.display()))?;
-    fs::symlink(&link, target, source.is_dir()).map_err(|e| format!("{}: {e}", target.display()))
 }
 
 /// The pinned Java runtime of `target`: `(version, file name, URL, SHA-256)`.
@@ -738,131 +573,6 @@ fn usable_java(home: &Path) -> bool {
         .is_none_or(|major| major >= JAVA)
 }
 
-fn agent() -> hybrid_platform::http::Client {
-    hybrid_platform::http::Client::new(&hybrid_platform::http::Config {
-        connect: Some(std::time::Duration::from_secs(30)),
-        send: Some(std::time::Duration::from_secs(30)),
-        response: Some(std::time::Duration::from_secs(60)),
-        per_read: Some(std::time::Duration::from_secs(60)),
-        https_only: true,
-        ..hybrid_platform::http::Config::default()
-    })
-}
-
-/// Downloads `url` (the download `what`, for the log) to `to` (through `<to>.part`); returns
-/// its SHA-256 (hex), hashed while it downloads.
-fn download(url: &str, to: &Path, what: &str) -> Result<String> {
-    let part = to.with_extension("part");
-    let result = (|| {
-        let mut file = std::io::BufWriter::with_capacity(
-            256 * 1024,
-            fs::File::create(&part).map_err(|e| format!("{}: {e}", part.display()))?,
-        );
-        let response = agent().get(url).call().map_err(|e| format!("{url}: {e}"))?;
-        let total = response
-            .header("content-length")
-            .and_then(|v| v.parse().ok());
-        let body = response.into_reader(1 << 30);
-        let mut reader = hybrid_datapack::download::Progress::new(body, what, total).quiet();
-        let mut hasher = Sha256::new();
-        let mut buf = vec![0u8; 64 * 1024];
-        loop {
-            let n = reader.read(&mut buf).map_err(|e| format!("{url}: {e}"))?;
-            let Some(chunk) = buf.get(..n).filter(|c| !c.is_empty()) else {
-                break;
-            };
-            hasher.update(chunk);
-            file.write_all(chunk)
-                .map_err(|e| format!("{}: {e}", part.display()))?;
-        }
-        file.flush()
-            .map_err(|e| format!("{}: {e}", part.display()))?;
-        drop(file);
-        fs::rename(&part, to).map_err(|e| format!("{}: {e}", to.display()))?;
-        Ok(hex(&hasher.finalize()))
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&part);
-    }
-    result
-}
-
-/// Unpacks a `.tar.gz` or `.zip` into `dir` (emptied first); entries cannot leave `dir`.
-fn unpack(archive: &Path, dir: &Path) -> Result<()> {
-    remove_dir(dir)?;
-    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let file = fs::File::open(archive).map_err(|e| format!("{}: {e}", archive.display()))?;
-    if archive.extension().is_some_and(|e| e == "zip") {
-        return zip::ZipArchive::new(std::io::BufReader::new(file))
-            .and_then(|mut zip| zip.extract(dir))
-            .map_err(|e| format!("{}: {e}", archive.display()));
-    }
-    // One thread inflates, this one writes the files: side by side they take about half as
-    // long as one after the other.
-    let fail = |e: std::io::Error| format!("{}: {e}", archive.display());
-    let (reader, writer) = std::io::pipe().map_err(fail)?;
-    std::thread::scope(|scope| {
-        let inflate = scope.spawn(move || {
-            let mut gz = flate2::read::GzDecoder::new(std::io::BufReader::new(file));
-            let mut out = std::io::BufWriter::with_capacity(1 << 20, writer);
-            std::io::copy(&mut gz, &mut out)?;
-            out.flush()
-        });
-        let mut tar = tar::Archive::new(std::io::BufReader::with_capacity(1 << 20, reader));
-        tar.set_preserve_permissions(true);
-        let unpacked = match tar.unpack(dir) {
-            // The padding after the last entry is read too, so the inflating thread ends.
-            Ok(()) => std::io::copy(&mut tar.into_inner(), &mut std::io::sink()).map(drop),
-            Err(e) => {
-                // Stops the inflating thread.
-                drop(tar);
-                Err(e)
-            }
-        };
-        let inflated = inflate
-            .join()
-            .unwrap_or_else(|_| Err(std::io::Error::other("the inflating thread panicked")));
-        match (inflated, unpacked) {
-            // The inflating thread stopped because the files could not be written.
-            (Err(i), Err(u)) if i.kind() == std::io::ErrorKind::BrokenPipe => Err(fail(u)),
-            (inflated, unpacked) => inflated.and(unpacked).map_err(fail),
-        }
-    })
-}
-
-fn remove_dir(dir: &Path) -> Result<()> {
-    match fs::remove_dir_all(dir) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-            Err(format!("{}: {e}", dir.display()))
-        }
-        _ => Ok(()),
-    }
-}
-
-fn sha256_file(path: &Path) -> Result<String> {
-    let mut file = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut hasher = Sha256::new();
-    let mut buf = vec![0u8; 64 * 1024];
-    loop {
-        let n = file
-            .read(&mut buf)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    Ok(hex(&hasher.finalize()))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(String::with_capacity(64), |mut s, b| {
-        use std::fmt::Write as _;
-        let _ = write!(s, "{b:02x}");
-        s
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -888,9 +598,9 @@ mod tests {
 
     #[test]
     fn pins_parse() {
-        assert!(super::pinned("no-such-target").is_none());
+        assert!(LAYER.pinned("no-such-target").is_none());
         let target = hybrid_plugin_host::loader::TARGET;
-        if let Some(archive) = super::pinned(target) {
+        if let Some(archive) = LAYER.pinned(target) {
             assert_eq!(archive.sha256.len(), 64);
             assert!(archive.url.ends_with(&archive.file));
         }
@@ -976,7 +686,7 @@ mod tests {
         let unpacked = plugins.join(".cache/openbukkit/openbukkit");
         write(&unpacked.join("plugin.toml"), "new");
         write(&unpacked.join("compat/new.jar"), "new adapter");
-        assert_eq!(swap_in(&plugins, &unpacked), Ok(()));
+        assert_eq!(LAYER.swap_in(&plugins, &unpacked), Ok(()));
         let read = |path: &str| fs::read_to_string(layer.join(path)).ok();
         assert_eq!(read("plugin.toml").as_deref(), Some("new"));
         assert_eq!(read("config.toml").as_deref(), Some("mine"));
@@ -986,10 +696,10 @@ mod tests {
         );
         assert_eq!(read("compat/new.jar").as_deref(), Some("new adapter"));
         assert_eq!(read("compat/old.jar"), None);
-        assert!(!plugins.join(PREVIOUS_LAYER).exists());
+        assert!(!plugins.join(".cache/openbukkit-previous").exists());
         // An update interrupted after the old layer moved away: the next start restores it.
-        assert!(fs::rename(&layer, plugins.join(PREVIOUS_LAYER)).is_ok());
-        recover(&plugins);
+        assert!(fs::rename(&layer, plugins.join(".cache/openbukkit-previous")).is_ok());
+        LAYER.recover(&plugins);
         assert_eq!(read("plugin.toml").as_deref(), Some("new"));
         let _ = fs::remove_dir_all(&plugins);
     }

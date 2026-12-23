@@ -149,8 +149,8 @@ impl MissileData {
             owner_uuid: None,
             left_owner: false,
             life: 0,
-            touching_water: false,
-            fluid_tracked: false,
+            fluids: crate::state::motion::FluidTracking::default(),
+            fall_distance: 0.0,
             has_been_shot: false,
             item: crate::state::cut::Tracked::new(ItemStack::default()),
             acceleration: 0.1,
@@ -196,10 +196,10 @@ pub fn spawn_from(
     pos: Vec3,
     velocity: Vec3,
     rot: Rotation,
-    data: MissileData,
+    mut data: MissileData,
 ) -> EntityId {
-    let uuid = crate::seeds::new_entity_uuid(&t.level.seeds);
-    spawn_owned(t, uuid, pos, velocity, rot, data)
+    data.random_state = new_projectile_random(&t.level.seeds).state();
+    spawn_shot(t, pos, velocity, rot, data)
 }
 
 /// `ProjectileUtil.computeMargin`: how much the boxes of the entities a projectile may hit
@@ -419,6 +419,10 @@ pub fn tick(
             if let Some(d) = t.data() {
                 d.has_been_shot = true;
             }
+        }
+        // Tridents and the kinds that move first call it in their `super.tick()`.
+        if !kind.moves_before_shot() && kind != MissileKind::Trident {
+            update_fluids(&mut t);
         }
         if let Some(d) = t.data() {
             d.life += 1;
@@ -645,6 +649,22 @@ pub fn shoot_after_move(t: &mut MissileTick<'_, '_>) {
     let owner = d.owner;
     if let Some(pos) = t.ents.store.get(t.id).map(|e| e.pos()) {
         shoot_event(t.env.out, pos, owner);
+    }
+}
+
+/// `Entity.updateFluidInteraction` of `baseTick`, where the missile is now
+/// ([`crate::mob::projectile::flight_fluids`]).
+pub fn update_fluids(t: &mut MissileTick<'_, '_>) {
+    let Some(d) = t.ents.missile(t.id) else {
+        return;
+    };
+    let (state, pushed) = ((d.fluids, d.random_state), !d.in_ground);
+    let new =
+        crate::mob::projectile::stored_flight_fluids(t.level, t.ents, t.env, t.id, state, pushed);
+    if new != state
+        && let Some(d) = t.data()
+    {
+        (d.fluids, d.random_state) = new;
     }
 }
 

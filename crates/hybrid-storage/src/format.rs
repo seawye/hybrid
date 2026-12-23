@@ -41,7 +41,7 @@ use hybrid_chunk::{
 };
 use hybrid_data::version::DATA_VERSION;
 
-use crate::compression::{Compression, zstd_compress, zstd_decompress};
+use crate::compression::{Compression, index_len, zstd_compress, zstd_decompress};
 use crate::own_codec::OwnCodec;
 use crate::region::{RecordRead, RegionFile};
 use crate::service::OpenFile;
@@ -1341,7 +1341,7 @@ fn convert_file(
                 let (meta, stored) = match to {
                     WorldFormat::Hybrid => (
                         RecordMeta {
-                            raw_len: u32::try_from(nbt.len()).unwrap_or(u32::MAX),
+                            raw_len: index_len(nbt.len()),
                             ..RecordMeta::default()
                         },
                         zstd_compress(&nbt, settings.level)?,

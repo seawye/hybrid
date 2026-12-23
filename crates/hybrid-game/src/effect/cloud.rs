@@ -587,7 +587,11 @@ pub fn tick(
     c.age += 1;
     let age = c.age;
     if c.duration != -1 && age - c.wait_time >= c.duration {
-        ents.despawn(id);
+        ents.despawn_in(
+            Some(level),
+            id,
+            crate::gameplay_actions::remove_cause::DISCARD,
+        );
         return;
     }
     let should_wait = age < c.wait_time;
@@ -605,7 +609,11 @@ pub fn tick(
     if c.radius_per_tick != 0.0 {
         radius += c.radius_per_tick;
         if radius < 0.5 {
-            ents.despawn(id);
+            ents.despawn_in(
+                Some(level),
+                id,
+                crate::gameplay_actions::remove_cause::DISCARD,
+            );
             return;
         }
         set_radius(ents, id, radius);
@@ -769,7 +777,11 @@ impl Pass<'_> {
         if c.radius_on_use != 0.0 {
             *radius += c.radius_on_use;
             if *radius < 0.5 {
-                ents.despawn(id);
+                ents.despawn_in(
+                    Some(level),
+                    id,
+                    crate::gameplay_actions::remove_cause::DISCARD,
+                );
                 return false;
             }
             set_radius(ents, id, *radius);
@@ -780,7 +792,11 @@ impl Pass<'_> {
         if c.duration_on_use != 0 && c.duration != -1 {
             c.duration += c.duration_on_use;
             if c.duration <= 0 {
-                ents.despawn(id);
+                ents.despawn_in(
+                    Some(level),
+                    id,
+                    crate::gameplay_actions::remove_cause::DISCARD,
+                );
                 return false;
             }
         }

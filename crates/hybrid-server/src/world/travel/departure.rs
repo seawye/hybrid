@@ -2,8 +2,8 @@
 
 use super::super::{ServerWorld, TickContext, WorldId};
 use super::{
-    END, EntityTraveller, EntityWaiting, HandOver, KEEP_MOTION_AND_ROTATION, NETHER, OVERWORLD,
-    Route, Traveller, Waiting, arrival_area, is_nether, landing, placement, respawn_dimension,
+    Departure, END, EntityTraveller, EntityWaiting, KEEP_MOTION_AND_ROTATION, NETHER, OVERWORLD,
+    Route, Traveller, arrival_area, is_nether, landing, placement, respawn_dimension,
 };
 use crate::dimensions::Environment;
 use crate::global::Global;
@@ -14,7 +14,7 @@ use hybrid_game::portal::{self, PortalKind, TravelRequest};
 use hybrid_game::survival::Rule;
 use hybrid_protocol::packets::play::clientbound::{RemoveEntities, relative};
 use hybrid_world::chunks::FULL_LEVEL;
-use hybrid_world::entity::EntityId;
+use hybrid_world::entity::{EntityId, Pose};
 use landing::Landing;
 use placement::{containing, size, valid_destination};
 use std::sync::Arc;
@@ -39,7 +39,8 @@ impl ServerWorld {
             };
             // Vanilla handles a player's portal in its connection tick (`ServerPlayer.doTick`),
             // after every level ticked: it arrives after the world phase.
-            self.send_away(ctx, id, target, route, true);
+            let departure = self.departure(id, target, route);
+            self.depart(ctx.global, departure);
         }
     }
 
@@ -120,14 +121,14 @@ impl ServerWorld {
                     pos: new,
                     y_rot: rot.y_rot,
                     x_rot: rot.x_rot,
-                    keep_rotation: false,
+                    relatives: 0,
                 },
                 // Entities keep their motion and rotation (see `place_entity`).
                 _ => Route::Command {
                     pos: new,
                     y_rot: 0.0,
                     x_rot: 0.0,
-                    keep_rotation: false,
+                    relatives: 0,
                 },
             },
         ))
@@ -151,10 +152,10 @@ impl ServerWorld {
                 };
                 // `isAllowedToEnterPortal`.
                 if target == NETHER
-                    && !global
-                        .world
+                    && !self
                         .level
-                        .rules()
+                        .values
+                        .rules
                         .bool(Rule::ALLOW_ENTERING_NETHER_USING_PORTALS)
                 {
                     return None;
@@ -213,20 +214,26 @@ impl ServerWorld {
 
     /// `handlePortal`'s teleport of an entity besides players through a nether or end portal
     /// (`teleportCrossDimension`): it leaves this world with its stored data, without its
-    /// passengers, and arrives in the other one. Returns whether it went.
+    /// passengers, and arrives in the other one; without a landing there it stays
+    /// ([`super::refused`]). `removed_here`: it is gone in this world all the same.
     fn send_entity(
         &mut self,
         ctx: &mut TickContext<'_>,
         id: EntityId,
         kind: PortalKind,
         entry: BlockPos,
-    ) -> bool {
+        removed_here: bool,
+    ) {
         let Some((target, route)) = self.portal_route(ctx.global, id, kind, entry) else {
-            return false;
+            return;
         };
-        // `ThrownEnderpearl.canTeleport`: out of the End to the overworld only once its
-        // player owner has seen the credits.
-        if self.id == END && target == OVERWORLD {
+        // `ThrownEnderpearl.canTeleport`: out of the End to the overworld (Bukkit's
+        // `getTypeKey`) only once its player owner has seen the credits.
+        if super::main_dimension(ctx.global, self.id)
+            == Some(hybrid_data::names::dimension::THE_END)
+            && super::main_dimension(ctx.global, target)
+                == Some(hybrid_data::names::dimension::OVERWORLD)
+        {
             let entities = &self.level.entities;
             if entities.missile(id).is_some_and(|d| {
                 d.kind == hybrid_game::mob::MissileKind::EnderPearl
@@ -234,33 +241,72 @@ impl ServerWorld {
                         .and_then(|o| entities.player(o))
                         .is_some_and(|p| !p.survival.portal.seen_credits)
             }) {
-                return false;
+                return;
             }
         }
         let Some((target, route)) = self.portal_event(ctx.global, id, kind, target, route) else {
-            return false;
+            return;
         };
-        let Some(entity) = self.level.entities.store.get(id) else {
-            return false;
+        // A stack, and what hangs on a lead, leaves in the hand-over step, all of it at once
+        // and only when its landing is known: getting off and dropping the lead cannot be taken
+        // back. So does everything whose landing can be looked up now (sequential dimensions):
+        // it ticks there in this tick as on Vanilla.
+        let entities = &self.level.entities;
+        let bound = !entities.passengers_of(id).is_empty() || entities.is_leashed(id);
+        if bound || self.lands_at_once(ctx, target, &route) {
+            let departure = self.vehicle_departure(id, target, route);
+            self.depart_now(ctx, departure);
+            return;
+        }
+        let Some(global) = ctx.global.arc() else {
+            return;
         };
+        let Some(mut traveller) = self.take_vehicle(&global, id, target, route) else {
+            return;
+        };
+        traveller.home = (!removed_here).then_some(self.id);
+        if target == self.id {
+            self.arrive_entity(&global, traveller);
+            return;
+        }
+        ctx.in_world(target, move |world: &mut ServerWorld| {
+            world.arrive_entity(&global, traveller);
+        });
+    }
+
+    /// `teleportCrossDimension` of the entity `id` to `target`: `ejectPassengers` first, then
+    /// it leaves this world with its stored data, without its passengers, which come along
+    /// (players taken out like by their own teleport, also those riding its passengers) and
+    /// ride it again in the new world.
+    pub(super) fn take_vehicle(
+        &mut self,
+        global: &Global,
+        id: EntityId,
+        target: WorldId,
+        route: Route,
+    ) -> Option<EntityTraveller> {
+        let entity = self.level.entities.store.get(id)?;
         let (width, height) = size(&entity.aabb());
         // `teleportCrossDimension`: `ejectPassengers` first. In the portal they stay where
         // they are (`dismountVehicle`), a player by a teleport its client still sees in this
         // world; their offset to the vehicle from there carries over.
         let old_passengers = self.level.entities.passengers_of(id).to_vec();
-        if !old_passengers.is_empty() {
+        if !old_passengers.is_empty() || self.level.entities.is_leashed(id) {
             let dimension = self.dimension.clone();
+            let frame = Arc::clone(&self.frame);
             crate::survival::WorldSurvival::with_entities(
                 &mut self.level,
-                ctx.global,
-                ctx.frame,
+                global,
+                &frame,
                 &dimension,
-                |_, ents, env, _| hybrid_game::riding::eject_passengers(ents, env, id),
+                |_, ents, env, _| {
+                    hybrid_game::riding::eject_travellers(ents, env, id);
+                    // `Leashable.dropLeash`: the lead stays in this world.
+                    hybrid_game::mob::drop_leash(ents, env, id, true);
+                },
             );
         }
-        let Some(mut nbt) = self.level.save_entity(id) else {
-            return false;
-        };
+        let mut nbt = self.level.save_entity(id)?;
         nbt.remove("Passengers");
         let cooldown = self
             .level
@@ -272,34 +318,24 @@ impl ServerWorld {
         // entity again.
         let mut passengers = Vec::new();
         let mut riders = Vec::new();
-        for p in old_passengers {
-            if !self.level.entities.store.contains(p) {
-                continue;
-            }
-            if self.level.entities.player(p).is_some() {
-                if let Some(mut rider) = self.take_player(p, Route::Back, target) {
-                    rider.mount = hybrid_game::mob::uuid_of(&nbt);
-                    ctx.global
-                        .roster
-                        .players
-                        .set_world(Uuid(rider.uuid), target);
-                    riders.push(rider);
-                }
-            } else if let Some(mut tag) = self.level.save_entity(p) {
-                tag.remove("Passengers");
-                self.level.entities.despawn_kept(p);
-                passengers.push(tag);
-            }
-        }
+        let vehicle_uuid = hybrid_game::mob::uuid_of(&nbt);
+        self.take_passengers(
+            global,
+            target,
+            old_passengers,
+            vehicle_uuid,
+            &mut passengers,
+            &mut riders,
+        );
         self.level.entities.despawn_kept(id);
-        let traveller = EntityTraveller {
-            _transit: ctx
-                .global
+        Some(EntityTraveller {
+            _transit: global
                 .world
                 .level
                 .writer()
                 .journal()
                 .map(|j| j.travelling(self.id.0, target.0)),
+            home: None,
             nbt,
             width,
             height,
@@ -307,18 +343,70 @@ impl ServerWorld {
             route,
             passengers,
             riders,
-        };
-        let Some(global) = ctx.global.arc() else {
-            return true;
-        };
-        if target == self.id {
-            self.arrive_entity(&global, traveller);
-            return true;
+        })
+    }
+
+    /// Takes `list`, which rode `mount`, and everything that rides them, the innermost first
+    /// (each `teleport`s its own passengers before itself).
+    fn take_passengers(
+        &mut self,
+        global: &Global,
+        target: WorldId,
+        list: Vec<EntityId>,
+        mount: Option<u128>,
+        passengers: &mut Vec<(hybrid_nbt::Compound, Option<u128>)>,
+        riders: &mut Vec<Traveller>,
+    ) {
+        for p in list {
+            if !self.level.entities.store.contains(p) {
+                continue;
+            }
+            if self.level.entities.player(p).is_some() {
+                riders.extend(self.take_rider(global, p, mount, target));
+                continue;
+            }
+            let uuid = self.level.entities.store.get(p).map(|e| e.uuid());
+            let on_it = self.level.entities.passengers_of(p).to_vec();
+            if let Some(mut tag) = self.level.save_entity(p) {
+                self.take_passengers(global, target, on_it, uuid, passengers, riders);
+                tag.remove("Passengers");
+                self.level.entities.despawn_kept(p);
+                passengers.push((tag, mount));
+            }
         }
-        ctx.in_world(target, move |world: &mut ServerWorld| {
-            world.arrive_entity(&global, traveller);
-        });
-        true
+    }
+
+    /// Takes the player `id` riding along with a vehicle to `target`; it rides `mount` again.
+    fn take_rider(
+        &mut self,
+        global: &Global,
+        id: EntityId,
+        mount: Option<u128>,
+        target: WorldId,
+    ) -> Option<Traveller> {
+        // Its own landing is set once the vehicle's is known (`calculatePassengerTransition`).
+        let route = Route::Command {
+            pos: Vec3::new(0.0, 0.0, 0.0),
+            y_rot: 0.0,
+            x_rot: 0.0,
+            relatives: 0,
+        };
+        let mut rider = self.take_player(id, route)?;
+        rider.mount = mount;
+        global.roster.players.set_world(Uuid(rider.uuid), target);
+        Some(rider)
+    }
+
+    /// Whether `entity`, or what comes along with it, left another world and waits here for the
+    /// chunks of its destination.
+    pub(crate) fn awaits_entity(&self, entity: u128) -> bool {
+        self.entity_arrivals.iter().any(|wait| {
+            let t = &wait.traveller;
+            std::iter::once(&t.nbt)
+                .chain(t.passengers.iter().map(|(nbt, _)| nbt))
+                .any(|nbt| hybrid_game::mob::uuid_of(nbt) == Some(entity))
+                || t.riders.iter().any(|r| r.uuid == entity)
+        })
     }
 
     /// An entity reached this world through a portal: it waits here until the chunks its
@@ -338,33 +426,49 @@ impl ServerWorld {
         self.place_arrivals(global, &std::sync::Arc::clone(&self.frame));
     }
 
-    /// Finds or builds the destination of an entity and adds it there; it is lost when there
-    /// is no place for it (Vanilla's `teleport` returns `null`).
+    /// Finds or builds the destination of an entity and adds it there; when there is no place
+    /// for it, it goes back to its world (Vanilla looks before the entity leaves).
     pub(super) fn place_entity(
         &mut self,
         global: &Global,
         frame: &std::sync::Arc<crate::frame::Frame>,
         traveller: EntityTraveller,
     ) {
+        let uuid = hybrid_game::mob::uuid_of(&traveller.nbt).unwrap_or(0);
+        let landing = self.entity_landing(
+            global,
+            &traveller.route,
+            uuid,
+            traveller.width,
+            traveller.height,
+        );
+        match landing {
+            Some(landing) => self.place_entity_at(global, frame, traveller, landing),
+            None => self.send_back(global, traveller),
+        }
+    }
+
+    /// Adds an entity (with its passengers and riding players) at `landing`.
+    pub(super) fn place_entity_at(
+        &mut self,
+        global: &Global,
+        frame: &std::sync::Arc<crate::frame::Frame>,
+        traveller: EntityTraveller,
+        mut landing: Landing,
+    ) {
         let EntityTraveller {
             _transit,
             mut nbt,
-            width,
-            height,
             cooldown,
             route,
             passengers,
             riders,
+            ..
         } = traveller;
-        let landing = self.entity_landing(global, &route, &nbt, width, height);
-        let Some(mut landing) = landing else {
-            // No place for the vehicle: its riders go back where they came from.
-            for rider in riders {
-                self.send_back(global, &std::sync::Arc::clone(&self.frame), rider);
-            }
-            return;
-        };
-        self.portal_exit(&nbt, &mut landing);
+        // A plugin's teleport ([`Route::Passenger`]) leaves no portal.
+        if !matches!(route, Route::Passenger(_)) {
+            self.portal_exit(&nbt, &mut landing);
+        }
         let vehicle_rot = stored_rotation(&nbt);
         // `teleportSetPosition` (`PositionMoveRotation.calculateAbsolute`).
         let old_pos = teleport_set_position(&mut nbt, &landing);
@@ -377,7 +481,7 @@ impl ServerWorld {
         // `teleportCrossDimension`: the passengers arrive first, each by its own transition
         // (`calculatePassengerTransition`), then the vehicle.
         let mut arrived = Vec::new();
-        for mut tag in passengers {
+        for (mut tag, mount) in passengers {
             let own = nbt_doubles(tag.get("Pos"));
             let own = Vec3::new(
                 own.first().copied().unwrap_or(0.0),
@@ -393,25 +497,26 @@ impl ServerWorld {
             let Some(p) = self.level.load_travelled_entity(tag) else {
                 continue;
             };
-            if self
-                .level
-                .spawned(p, hybrid_abi::events::spawn_reason::DIMENSION_TRAVEL, 0)
-            {
-                arrived.push(p);
-            }
+            self.level.travelled(p);
+            arrived.push((p, mount));
         }
-        let placed = self.level.load_travelled_entity(nbt).filter(|&id| {
-            self.level
-                .spawned(id, hybrid_abi::events::spawn_reason::DIMENSION_TRAVEL, 0)
-        });
-        let Some(id) = placed else {
+        let Some(id) = self.level.load_travelled_entity(nbt) else {
+            // The vehicle did not come in: its players land where they would have ridden it.
             for rider in riders {
-                self.send_back(global, &std::sync::Arc::clone(&self.frame), rider);
+                let at = passenger_landing(
+                    &landing,
+                    old_pos,
+                    vehicle_rot,
+                    rider.pos,
+                    (rider.y_rot, rider.x_rot),
+                );
+                self.place_rider(global, frame, rider, at, None);
             }
             return;
         };
+        self.level.travelled(id);
         // `PrimedTnt.teleport`: `setUsedPortal(true)`.
-        for &e in arrived.iter().chain(std::iter::once(&id)) {
+        for e in arrived.iter().map(|&(p, _)| p).chain(std::iter::once(id)) {
             if let Some(tnt) = self.level.entities.primed_tnt_mut(e) {
                 tnt.used_portal = true;
             }
@@ -419,13 +524,9 @@ impl ServerWorld {
         mob::ender_pearl_arrived(&mut self.level.entities, id, |uuid| {
             global.roster.players.contains(Uuid(uuid))
         });
-        if cooldown > 0
-            && let Some(kinds) = self.level.entities.kinds_of_mut(id)
-        {
-            kinds.portals.entry(id).or_default().cooldown = cooldown;
-        }
+        self.set_portal_cooldown(id, cooldown);
         crate::blocks::merge_after_teleport(
-            &mut self.level.entities,
+            &mut self.level,
             id,
             crate::blocks::ItemSettings {
                 lifetime: i16::try_from(self.rules.items.despawn_ticks).unwrap_or(i16::MAX),
@@ -437,18 +538,31 @@ impl ServerWorld {
             self.place_portal_ticket(pos);
         }
         // The passengers ride the new vehicle again (`startRiding(newEntity, true, false)`).
-        for p in arrived {
+        let arrived: Vec<_> = arrived
+            .into_iter()
+            .filter_map(|(p, mount)| Some((p, self.level.entities.store.by_uuid(mount?)?)))
+            .collect();
+        for &(p, vehicle) in &arrived {
             let dimension = self.dimension.clone();
             crate::survival::WorldSurvival::with_entities(
                 &mut self.level,
                 global,
                 frame,
                 &dimension,
-                |_, ents, env, _| hybrid_game::riding::start_riding(ents, env, p, id, true),
+                |_, ents, env, _| hybrid_game::riding::start_riding(ents, env, p, vehicle, true),
             );
         }
-        for mut rider in riders {
-            rider.mount = vehicle_uuid;
+        // They mounted from the top of the stack down: seat them from the vehicle up.
+        let data = self.level.game_data_arc().cloned();
+        for &(p, vehicle) in arrived.iter().rev() {
+            hybrid_game::riding::position_rider(
+                data.as_deref(),
+                &mut self.level.entities,
+                vehicle,
+                p,
+            );
+        }
+        for rider in riders {
             let at = passenger_landing(
                 &landing,
                 old_pos,
@@ -456,17 +570,41 @@ impl ServerWorld {
                 rider.pos,
                 (rider.y_rot, rider.x_rot),
             );
-            rider.route = Route::Passenger(at);
-            self.arrive(global, rider);
+            let mount = rider.mount.or(vehicle_uuid);
+            self.place_rider(global, frame, rider, at, Some(mount).flatten());
         }
     }
 
+    /// `setPortalCooldown` of an entity that keeps what it had left.
+    pub(super) fn set_portal_cooldown(&mut self, id: EntityId, cooldown: i32) {
+        if cooldown > 0
+            && let Some(kinds) = self.level.entities.kinds_of_mut(id)
+        {
+            kinds.portals.entry(id).or_default().cooldown = cooldown;
+        }
+    }
+
+    /// Places a player that came along with a vehicle at its own landing next to the
+    /// vehicle's (`calculatePassengerTransition`); it rides `mount` again.
+    fn place_rider(
+        &mut self,
+        global: &Global,
+        frame: &std::sync::Arc<crate::frame::Frame>,
+        mut rider: Traveller,
+        at: Landing,
+        mount: Option<u128>,
+    ) {
+        rider.mount = mount;
+        rider.route = Route::Passenger(at);
+        self.place(global, frame, rider, at);
+    }
+
     /// Where an entity lands here (`teleport`'s `TeleportTransition`), by its route.
-    fn entity_landing(
+    pub(super) fn entity_landing(
         &mut self,
         global: &Global,
         route: &Route,
-        nbt: &hybrid_nbt::Compound,
+        uuid: u128,
         width: f32,
         height: f32,
     ) -> Option<Landing> {
@@ -476,12 +614,9 @@ impl ServerWorld {
                 to_nether,
                 entry,
                 ..
-            } => {
-                let uuid = hybrid_game::mob::uuid_of(nbt).unwrap_or(0);
-                self.nether_landing(
-                    global, *approx, *to_nether, entry, width, height, false, uuid,
-                )
-            }
+            } => self.nether_landing(
+                global, *approx, *to_nether, entry, width, height, false, uuid,
+            ),
             Route::EndPlatform => {
                 let spawn = portal::END_SPAWN_POINT;
                 portal::create_end_platform(&mut self.level, spawn.offset(0, -1, 0));
@@ -540,34 +675,9 @@ impl ServerWorld {
         }
     }
 
-    /// Sends a traveller back to the world it left (its destination had no place for it).
-    fn send_back(
-        &mut self,
-        global: &Global,
-        frame: &std::sync::Arc<crate::frame::Frame>,
-        mut traveller: Traveller,
-    ) {
-        traveller.route = Route::Back;
-        traveller.mount = None;
-        let target = traveller.from;
-        if target == self.id {
-            self.place_back(traveller);
-            return;
-        }
-        global
-            .roster
-            .players
-            .set_world(Uuid(traveller.uuid), target);
-        if let Some(global_arc) = global.arc() {
-            frame.run_in_world(target, move |world: &mut ServerWorld| {
-                world.arrive(&global_arc, traveller);
-            });
-        }
-    }
-
     /// `PlayerList.respawn` for a player that asked for it: dead, or back from the end
-    /// credits. Players respawn in the overworld.
-    pub(crate) fn respawn(&mut self, ctx: &mut TickContext<'_>, id: EntityId) {
+    /// credits; `by_plugin`: a plugin asked for it. Players respawn in the overworld.
+    pub(crate) fn respawn(&mut self, ctx: &mut TickContext<'_>, id: EntityId, by_plugin: bool) {
         let Some(player) = self.level.entities.player(id) else {
             return;
         };
@@ -586,12 +696,7 @@ impl ServerWorld {
         // `removePlayerImmediately(KILLED)` → `triggerOnDeathMobEffects` of a player that
         // respawns before `tickDeath` removed it.
         if !keep_all && !removed {
-            let cramming = ctx
-                .global
-                .world
-                .level
-                .rules()
-                .get(Rule::MAX_ENTITY_CRAMMING);
+            let cramming = self.level.values.rules.get(Rule::MAX_ENTITY_CRAMMING);
             hybrid_game::effect::player_death_effects(&mut self.level, id, cramming);
         }
         // `Player.remove(KILLED)`: the open menu closes; the carried stack and the crafting grid
@@ -610,6 +715,7 @@ impl ServerWorld {
         let mut seen = Vec::new();
         if !removed {
             self.survival.tracker.seen_of(id, &mut seen);
+            super::super::track_events::untrack_seen(&self.level, id, &seen);
         }
         if !seen.is_empty()
             && let Some(player) = self.level.entities.player(id)
@@ -618,7 +724,12 @@ impl ServerWorld {
                 ids: hybrid_protocol::types::VarIntList(seen.into_iter().map(|n| n.0).collect()),
             });
         }
-        self.send_away(ctx, id, target, Route::Respawn { keep_all }, false);
+        let route = Route::Respawn {
+            keep_all,
+            by_plugin,
+        };
+        let departure = self.departure(id, target, route);
+        self.depart_now(ctx, departure);
     }
 
     /// `Entity.teleportTo(level, ...)` of `/tp` and `/teleport` into another world: a player
@@ -685,33 +796,19 @@ impl ServerWorld {
                 keep_rotation &= (place.yaw, place.pitch) == (y_rot, x_rot);
                 (pos, y_rot, x_rot) = (place.vec(), place.yaw, place.pitch);
             }
-            // `ServerPlayer.teleportTo`: `resetFlyingTicks`.
-            if let Some(p) = self.level.entities.player_mut(id) {
-                p.connection.movement.floating.reset_ticks();
-            }
+            // `ServerPlayer.teleportTo`: `resetFlyingTicks`, the motion dropped (in the step).
             let route = Route::Command {
                 pos,
                 y_rot,
                 x_rot,
-                keep_rotation,
+                relatives: if keep_rotation {
+                    relative::Y_ROT | relative::X_ROT
+                } else {
+                    0
+                },
             };
-            let Some(mut traveller) = self.take_player(id, route, target) else {
-                return;
-            };
-            traveller.velocity = Vec3::new(0.0, 0.0, 0.0);
-            if target == self.id {
-                self.arrive(global, traveller);
-                return;
-            }
-            global
-                .roster
-                .players
-                .set_world(Uuid(traveller.uuid), target);
-            if let Some(global_arc) = global.arc() {
-                frame.run_in_world(target, move |world: &mut ServerWorld| {
-                    world.arrive(&global_arc, traveller);
-                });
-            }
+            let departure = self.departure(id, target, route).drop_motion();
+            self.depart(global, departure);
             return;
         }
         let Some(nbt) = Self::take_entity(&mut self.level, id, pos, y_rot, x_rot) else {
@@ -739,6 +836,8 @@ impl ServerWorld {
         x_rot: f32,
     ) -> Option<hybrid_nbt::Compound> {
         use hybrid_nbt::{List, Tag};
+        // `Entity.teleport`: `stopRiding`, then `ejectPassengers`.
+        level.leave_removed(id);
         let mut nbt = level.save_entity(id)?;
         level.entities.despawn_kept(id);
         nbt.insert(
@@ -759,59 +858,48 @@ impl ServerWorld {
         Some(nbt)
     }
 
-    /// Loads an entity [`Self::take_entity`] took out of another world into `level` and fires
-    /// the plugins' spawn event with the dimension travel reason.
+    /// Loads an entity [`Self::take_entity`] took out of another world into `level`.
     pub(crate) fn load_moved(level: &mut hybrid_game::level::Level, nbt: hybrid_nbt::Compound) {
         if level.load_entity(nbt) {
             // The entity just loaded is the last one.
             if let Some(id) = level.entities.store.last_row() {
-                level.spawned(id, hybrid_abi::events::spawn_reason::DIMENSION_TRAVEL, 0);
+                level.travelled(id);
             }
         }
     }
 
-    /// Removes the player `id` from this world and hands it to `target` (this world too): at
-    /// once, or after the world phase (`after_worlds`).
-    fn send_away(
-        &mut self,
-        ctx: &mut TickContext<'_>,
-        id: EntityId,
-        target: WorldId,
-        route: Route,
-        after_worlds: bool,
-    ) {
-        let Some(traveller) = self.take_player(id, route, target) else {
-            return;
-        };
-        if target == self.id {
-            self.arrive(ctx.global, traveller);
-            return;
-        }
-        ctx.global
-            .roster
-            .players
-            .set_world(Uuid(traveller.uuid), target);
-        let Some(global) = ctx.global.arc() else {
-            return;
-        };
-        let arrive = move |world: &mut ServerWorld| world.arrive(&global, traveller);
-        if after_worlds {
-            ctx.after_world_phase(target, arrive);
+    /// Runs the step of `departure` within this world now, or keeps it for the server's
+    /// travel step (another world, or chunks still loading).
+    pub(super) fn depart(&mut self, global: &Global, departure: Departure) {
+        let waiting = if departure.target() == self.id {
+            super::step::step(global, super::step::Pair::One(self), departure)
         } else {
-            ctx.in_world(target, arrive);
+            Some(departure)
+        };
+        if let Some(departure) = waiting {
+            self.add_departure(departure);
+        }
+    }
+
+    /// Paper's untrack events of `ChunkMap.removeEntity` for a player leaving the world, while
+    /// it is still in it (its handlers read the player): what it saw (`seen`) leaves its view,
+    /// then it leaves its viewers', whose removal the tracker then does not announce again.
+    fn untrack_leaving(&mut self, id: EntityId, seen: &[hybrid_world::entity::NetworkId]) {
+        crate::world::untrack_seen(&self.level, id, seen);
+        let viewers = self.level.entities.seen_by().get(id);
+        if !viewers.is_empty() && crate::world::untrack_viewers(&self.level, viewers, id) {
+            self.survival.untracked_dead.push(id);
         }
     }
 
     /// `removePlayerImmediately`: the player entity leaves; its data travels.
-    pub(super) fn take_player(
-        &mut self,
-        id: EntityId,
-        route: Route,
-        target: WorldId,
-    ) -> Option<Traveller> {
+    pub(super) fn take_player(&mut self, id: EntityId, route: Route) -> Option<Traveller> {
         // `Player.remove`: the open menu closes (`doCloseContainer`) before the player leaves,
         // so it is never checked against the other world.
-        hybrid_game::menu::close_for(&mut self.level, id);
+        let why = hybrid_game::hooks::codes::menu_flag::WORLD_LEFT;
+        hybrid_game::menu::close_for_as(&mut self.level, id, why);
+        // `removeVehicle` before the teleport or in `setRemoved` of the old player.
+        self.level.leave_removed(id);
         // Out of bed before leaving the world.
         hybrid_game::survival::stop_sleep_in_bed(
             &mut self.level,
@@ -828,6 +916,7 @@ impl ServerWorld {
         } else {
             let mut seen = Vec::new();
             self.survival.tracker.seen_of(id, &mut seen);
+            self.untrack_leaving(id, &seen);
             seen.into_iter().map(|n| n.0).collect()
         };
         let attributes = self.players.take_dirty_attributes(id);
@@ -845,30 +934,28 @@ impl ServerWorld {
         let entity = self.level.entities.store.get(id)?;
         let (uuid, pos, velocity, rot) =
             (entity.uuid(), entity.pos(), entity.velocity(), entity.rot());
-        let (width, height) = size(&entity.aabb());
         let sprinting = !matches!(route, Route::Respawn { .. })
             && entity
                 .flags()
                 .contains(hybrid_world::entity::EntityFlags::SPRINTING);
+        let pose = Some((entity.pose(), entity.dims())).filter(|(pose, _)| {
+            !matches!(route, Route::Respawn { .. }) && !matches!(pose, Pose::Sleeping | Pose::Dying)
+        });
         let tags = self.level.entities.tags_of(id).to_vec();
         let persistent = self.level.entities.persistent_data(id).cloned();
         let (removed, mut data) = self.level.entities.despawn_player(id)?;
         // `PlayerList.respawn` makes a new player with its own `ServerPlayerGameMode`: no dig
-        // carries over. With the fast-break check no dig carries into another world either.
-        if matches!(route, Route::Respawn { .. }) || data.connection.play.fast_break_check {
-            data.connection.play.reset_game_mode();
+        // carries over. With one of the digging checks no dig carries into another world either.
+        let play = &mut data.connection.play;
+        if matches!(route, Route::Respawn { .. })
+            || play.fast_break_check
+            || play.delayed_break_check
+        {
+            play.reset_game_mode();
         }
         // The camera entity stays behind (`setCamera(this)` of the transition).
         data.connection.camera = None;
         Some(Traveller {
-            _transit: self
-                .frame
-                .global
-                .world
-                .level
-                .writer()
-                .journal()
-                .map(|j| j.travelling(self.id.0, target.0)),
             uuid,
             network_id: removed.network_id,
             data,
@@ -882,9 +969,9 @@ impl ServerWorld {
             y_rot: rot.y_rot,
             x_rot: rot.x_rot,
             sprinting,
-            width,
-            height,
+            pose,
             route,
+            asked: false,
             tags,
             persistent,
             mount: None,
@@ -894,32 +981,12 @@ impl ServerWorld {
         })
     }
 
-    /// A traveller reached this world: it waits here until the chunks its destination needs
-    /// are loaded.
-    pub(crate) fn arrive(&mut self, global: &Global, mut traveller: Traveller) {
-        if let Route::NetherPortal { scaled, approx, .. } = &mut traveller.route {
-            // `newWorldBorder.clampToBounds`.
-            *approx = self
-                .level
-                .border
-                .clamp_to_bounds(scaled.x, scaled.y, scaled.z);
-        }
-        let area = arrival_area(&traveller.route).map(|(center, radius)| {
-            let level = FULL_LEVEL.saturating_sub(u8::try_from(radius).unwrap_or(u8::MAX));
-            (center, radius, self.level.chunks.add_ticket(center, level))
-        });
-        let urgent = area.is_some();
-        self.arrivals.push(Waiting { traveller, area });
-        if urgent {
-            self.update_urgent_spawns();
-        }
-        self.place_arrivals(global, &std::sync::Arc::clone(&self.frame));
-    }
-
-    /// Places the travellers whose destination is loaded, moves players through gateways
-    /// whose exit is loaded and lets portal tickets expire.
+    /// Places the entities whose destination is loaded, moves players through gateways whose
+    /// exit is loaded and lets portal tickets and unasked travel areas expire.
     pub(crate) fn tick_travel(&mut self, global: &Global) {
         self.place_arrivals(global, &std::sync::Arc::clone(&self.frame));
+        self.expire_travel_areas();
+        self.send_deferred_trees(global);
         let mut waits = std::mem::take(&mut self.gateway_waits);
         waits.retain_mut(|wait| {
             let done =
@@ -969,35 +1036,52 @@ impl ServerWorld {
                     entry,
                     removed_here,
                 } => {
-                    if !self.send_entity(ctx, entity, kind, entry) && removed_here {
-                        self.level.entities.despawn(entity);
+                    self.send_entity(ctx, entity, kind, entry, removed_here);
+                    // Still here when it did not go, or waits to: it is gone all the same.
+                    if removed_here && self.level.entities.store.contains(entity) {
+                        self.level.despawn(entity);
                     }
                 }
                 TravelRequest::PearlOwner { owner, arrival } => {
                     let Some(world) = ctx.global.roster.players.world_of(Uuid(owner)) else {
                         continue;
                     };
-                    let Some(global) = ctx.global.arc() else {
-                        continue;
-                    };
                     let target = self.id;
                     if world == target {
                         // The owner came here meanwhile; it travels like from another world.
-                        self.follow_pearl(&global, owner, target, arrival, None);
+                        if let Some(departure) = self.follow_pearl(owner, target, arrival) {
+                            self.depart(ctx.global, departure);
+                        }
                         continue;
                     }
-                    // With the other worlds at hand (sequential), the owner's world hands the
-                    // player back at once and it lands in this tick, like Vanilla's; else its
-                    // world sends it over.
-                    let handed = Arc::new(HandOver::waiting());
-                    let back = Arc::clone(&handed);
-                    let global_owner = Arc::clone(&global);
-                    ctx.in_world(world, move |w: &mut ServerWorld| {
-                        w.follow_pearl(&global_owner, owner, target, arrival, Some(&back));
-                    });
-                    if let Some(traveller) = handed.close() {
-                        self.arrive(&global, traveller);
+                    // With the other worlds at hand (sequential), the owner leaves its world at
+                    // once and lands in this tick, like Vanilla's; else its world keeps the
+                    // departure for the server's travel step.
+                    let global = ctx.global;
+                    if let Some(others) = ctx.others
+                        && others.has(world.index())
+                    {
+                        let time = global.world.level.game_time();
+                        others.with(world.index(), |w| {
+                            w.level.set_game_time(time);
+                            let Some(departure) = w.follow_pearl(owner, target, arrival) else {
+                                return;
+                            };
+                            let pair = super::step::Pair::Two {
+                                source: w,
+                                target: self,
+                            };
+                            if let Some(departure) = super::step::step(global, pair, departure) {
+                                w.add_departure(departure);
+                            }
+                        });
+                        continue;
                     }
+                    ctx.in_world(world, move |w: &mut ServerWorld| {
+                        if let Some(departure) = w.follow_pearl(owner, target, arrival) {
+                            w.add_departure(departure);
+                        }
+                    });
                 }
             }
         }

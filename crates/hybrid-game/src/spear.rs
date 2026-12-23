@@ -567,15 +567,19 @@ fn weapon_source(
     weapon: &ItemStack,
 ) -> DamageSource {
     let player = ents.player(attacker).is_some();
-    // `getItemDamageSource`: the stack's `damage_type`.
+    // The stack's `damage_type`, else `getItemDamageSource` (a mace's smash attack).
     let kind = item::damage_type(weapon)
         .as_deref()
         .and_then(|t| env.types.kind(t))
-        .unwrap_or(if player {
-            env.types.player_attack
-        } else {
-            env.types.mob_attack
-        });
+        .unwrap_or(
+            if crate::mob::attack::can_smash_attack(ents, attacker, weapon) {
+                env.types.mace_smash
+            } else if player {
+                env.types.player_attack
+            } else {
+                env.types.mob_attack
+            },
+        );
     let mut source = combat::entity_source(ents, kind, attacker, attacker);
     if player {
         source.cause_is_mob = false;
@@ -611,7 +615,8 @@ fn knockback_amount(
         &hybrid_gamedata::enchant::Enchantments,
         &dyn hybrid_gamedata::predicate::EntityTags,
     ) = (&combat.enchants, combat);
-    let ecx = damage_context(env.data, ents, env.types, tags, target, source);
+    let world = crate::loot::EnchantWorld::new(env.level, ents);
+    let ecx = damage_context(&world, env.data, env.types, tags, target, source);
     enchants.modify_knockback(env.data, weapon, &ecx, env.random, base) / 2.0
 }
 
@@ -696,7 +701,8 @@ pub fn stab_attack(
         &dyn hybrid_gamedata::predicate::EntityTags,
     ) = (&combat.enchants, combat);
     let damage = {
-        let ecx = damage_context(env.data, ents, env.types, tags, target, &source);
+        let world = crate::loot::EnchantWorld::new(env.level, ents);
+        let ecx = damage_context(&world, env.data, env.types, tags, target, &source);
         enchants.modify_damage(env.data, weapon, &ecx, env.random, base_damage)
     };
     let old_movement = ents.store.get(target).map(|e| e.velocity());
@@ -777,7 +783,8 @@ fn player_stab_attack(
         &dyn hybrid_gamedata::predicate::EntityTags,
     ) = (&combat.enchants, combat);
     let mut magic_boost = {
-        let ecx = damage_context(env.data, ents, env.types, tags, target, &source);
+        let world = crate::loot::EnchantWorld::new(env.level, ents);
+        let ecx = damage_context(&world, env.data, env.types, tags, target, &source);
         enchants.modify_damage(env.data, &main, &ecx, env.random, base_damage) - base_damage
     };
     let mut base_damage = base_damage;

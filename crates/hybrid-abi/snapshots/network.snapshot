@@ -1,9 +1,10 @@
-abi 1.4
+abi 1.6
 type PacketFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,event:*mutPacketEvent)->Status
 type PacketSetFn = unsafeextern"C"fn(state:*mutc_void,body:Bytes)->Status
 type PacketInsertFn = unsafeextern"C"fn(state:*mutc_void,place:u32,body:Bytes)->Status
 type PacketTransactionFn = unsafeextern"C"fn(state:*mutc_void,place:u32,id:*muti32)->Status
 type TransactionFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,event:*constTransactionEvent,)->Status
+type HttpFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,event:*constHttpEvent)->Status
 const packet_state::HANDSHAKE: u32 = 0
 const packet_state::STATUS: u32 = 1
 const packet_state::LOGIN: u32 = 2
@@ -26,7 +27,15 @@ const network_limits::MAX_BODY: u32 = 8388608
 const network_limits::MAX_PLUGIN_MESSAGE: u32 = 32767
 const network_limits::MAX_CHANNELS: u32 = 128
 const network_limits::MAX_PENDING_TRANSACTIONS: u32 = 65536
-struct PacketSpec size=48 align=8
+const network_limits::MAX_FILTER: u32 = 256
+const http_event::REQUEST: u32 = 0
+const http_event::DATA: u32 = 1
+const http_event::WRITABLE: u32 = 2
+const http_event::CLOSED: u32 = 3
+const http_limits::MAX_HEAD: u32 = 8192
+const http_limits::MAX_BUFFERED: u32 = 4194304
+const http_limits::IDLE_SECONDS: u32 = 30
+struct PacketSpec size=64 align=8
   size: u32 @0
   direction: u32 @4
   state: u32 @8
@@ -36,6 +45,7 @@ struct PacketSpec size=48 align=8
   run: PacketFn @24
   drop: Option<DropFn> @32
   user: *mutc_void @40
+  filter: Bytes @48
 struct PacketOut size=40 align=8
   size: u32 @0
   state: *mutc_void @8
@@ -66,7 +76,18 @@ struct TransactionEvent size=40 align=8
   connection: u64 @8
   player: Uuid @16
   round_trip: u64 @32
-struct Network size=168 align=8
+struct HttpSpec size=32 align=8
+  size: u32 @0
+  run: HttpFn @8
+  drop: Option<DropFn> @16
+  user: *mutc_void @24
+struct HttpEvent size=48 align=8
+  size: u32 @0
+  kind: u32 @4
+  connection: u64 @8
+  address: Str @16
+  data: Bytes @32
+struct Network size=200 align=8
   subscribe(plugin:PluginId,spec:In<PacketSpec>)->u64 [host] @8
   unsubscribe(plugin:PluginId,listener:u64) [host] @16
   packet_id(plugin:PluginId,state:u32,direction:u32,name:Str)->i32 [host] @24
@@ -87,3 +108,7 @@ struct Network size=168 align=8
   set_login_profile(plugin:PluginId,connection:u64,uuid:Uuid,name:Str,properties:Str) [global] @144
   decode(plugin:PluginId,state:u32,direction:u32,body:Bytes,flags:u32)->Bytes [host] @152
   encode(plugin:PluginId,state:u32,direction:u32,id:i32,value:Bytes,flags:u32)->Bytes [host] @160
+  subscribe_http(plugin:PluginId,spec:In<HttpSpec>)->u64 [host] @168
+  unsubscribe_http(plugin:PluginId,handler:u64) [host] @176
+  http_write(plugin:PluginId,connection:u64,data:Bytes) [host] @184
+  http_close(plugin:PluginId,connection:u64) [host] @192

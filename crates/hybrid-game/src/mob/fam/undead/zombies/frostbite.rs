@@ -76,8 +76,8 @@ fn intervals(t: &Tick<'_, '_>) -> (i32, i32) {
 }
 
 /// `populateDefaultEquipmentSlots`: an ice ball in a quarter of the spawns, no armor.
-pub(super) fn populate_equipment(m: &mut MobData) {
-    if m.random.next_float() > 0.75 {
+pub(super) fn populate_equipment(m: &mut MobData, random: &mut crate::mob::fam::SpawnRandom) {
+    if random.next_float() > 0.75 {
         m.equipment.set(
             EquipmentSlot::MainHand,
             ItemStack::new(items::ICE_BALL.0, 1),

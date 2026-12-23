@@ -44,6 +44,8 @@ decl! {
             ANVIL = 0,
             /// Hybrid's own format.
             HYBRID = 1,
+            /// Since 1.1. Original public name, retained for source and native-layer compatibility.
+            SOULSHALE = 1,
         }
     }
     structs {
@@ -156,7 +158,7 @@ interface! {
     /// the plugin's `run.json` (written through [`Trim::run_write`]) and the records the
     /// server wrote. Worlds whose chunks a plugin generator makes are refused with
     /// [`status::UNSUPPORTED`].
-    pub interface Trim = "hybrid.trim" (1, 0), export hybrid_trim {
+    pub interface Trim = "hybrid.trim" (1, 1), export hybrid_trim {
         /// Facts about a world for a trim.
         fn world(plugin: PluginId, world: WorldHandle) -> TrimWorld [global];
         /// The id of the plugin generator that makes the world's chunks; empty for the

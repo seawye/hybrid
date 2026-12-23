@@ -96,6 +96,26 @@ pub(crate) fn valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
 }
 
+/// The folders the server reads in a package folder: libraries, translations, and the content
+/// of a package that is also a data or resource pack.
+const PACKAGE_FOLDERS: [&str; 4] = [NATIVE, LANG, "data", "assets"];
+
+/// The package folder with the libraries per target.
+const NATIVE: &str = "native";
+/// The package folder with the plugin's translations.
+pub(crate) const LANG: &str = "lang";
+
+/// Whether a child plugin may not have the id `id`: its folder lies in the package folder of
+/// its hosting plugin, so it would be one the server reads the package from, or a name Windows
+/// keeps for devices.
+pub(crate) fn reserved_child_id(id: &str) -> bool {
+    let device = id
+        .strip_prefix("com")
+        .or_else(|| id.strip_prefix("lpt"))
+        .is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit());
+    device || PACKAGE_FOLDERS.contains(&id) || ["con", "prn", "aux", "nul"].contains(&id)
+}
+
 impl Manifest {
     /// Parses `plugin.toml`.
     pub fn parse(text: &str) -> Result<Manifest, String> {
@@ -280,6 +300,24 @@ pub fn bukkit_jars(dir: &Path) -> Vec<PathBuf> {
     jars
 }
 
+/// The WebAssembly plugins in `dir`: `wasm/*.wasm` files, sorted. The WebAssembly plugin layer (a
+/// package in `wasm/`) loads them.
+pub fn wasm_plugins(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(dir.join("wasm")) else {
+        return Vec::new();
+    };
+    let mut plugins: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|path| {
+            // As the layer finds them.
+            path.extension().is_some_and(|e| e == "wasm") && path.is_file()
+        })
+        .collect();
+    plugins.sort();
+    plugins
+}
+
 fn read_limited(path: &Path, max: u64) -> Result<Vec<u8>, String> {
     let file = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut bytes = Vec::new();
@@ -297,15 +335,23 @@ fn open_dir(dir: &Path, path: &Path) -> Result<Package, String> {
         .map_err(|_| "plugin.toml is not UTF-8".to_owned())?;
     let manifest = Manifest::parse(&text).map_err(|e| format!("plugin.toml: {e}"))?;
     let file = library_file(&manifest.library);
-    let candidates = [
-        path.join("native").join(TARGET).join(&file),
-        path.join(&file),
-    ];
-    let library = candidates
-        .into_iter()
-        .find(|p| p.is_file())
-        .ok_or_else(|| format!("no library native/{TARGET}/{file}"))?;
-    let bytes = read_limited(&library, MAX_LIBRARY)?;
+    let read = |library: PathBuf| {
+        library
+            .is_file()
+            .then(|| read_limited(&library, MAX_LIBRARY))
+            .transpose()
+    };
+    let native = read(path.join(NATIVE).join(TARGET).join(&file))?;
+    let bytes = match (native, read(path.join(&file))?) {
+        (Some(native), Some(beside)) if native != beside => {
+            return Err(format!(
+                "it holds two different libraries, {file} and {NATIVE}/{TARGET}/{file}; delete \
+                 the one that does not belong to it"
+            ));
+        }
+        (Some(bytes), _) | (None, Some(bytes)) => bytes,
+        (None, None) => return Err(format!("no library {NATIVE}/{TARGET}/{file}")),
+    };
     let sha256 = hex(&Sha256::digest(&bytes));
     let library = stage(dir, &manifest.id, &file, &bytes, &sha256)?;
     Ok(Package {
@@ -337,7 +383,7 @@ fn open_soul(dir: &Path, path: &Path) -> Result<Package, String> {
         .map_err(|_| "plugin.toml is not UTF-8".to_owned())?;
     let manifest = Manifest::parse(&text).map_err(|e| format!("plugin.toml: {e}"))?;
     let file = library_file(&manifest.library);
-    let bytes = read(&format!("native/{TARGET}/{file}"), MAX_LIBRARY)?;
+    let bytes = read(&format!("{NATIVE}/{TARGET}/{file}"), MAX_LIBRARY)?;
     let sha256 = hex(&Sha256::digest(&bytes));
     let library = stage(dir, &manifest.id, &file, &bytes, &sha256)?;
     Ok(Package {
@@ -549,6 +595,28 @@ mod tests {
         for bad in ["../../../x", "a/b", "a\\b", "a.b", "", "C:x"] {
             assert!(parse(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_folder_with_two_different_libraries_is_refused() {
+        let dir = temp_dir("two-libraries");
+        let package = dir.join("hello");
+        let file = library_file("hello");
+        let native = package.join("native").join(TARGET);
+        assert!(fs::create_dir_all(&native).is_ok());
+        let manifest = "id = \"hello\"\napi = \"1.0\"\n";
+        assert!(fs::write(package.join("plugin.toml"), manifest).is_ok());
+        assert!(fs::write(native.join(&file), b"build 1").is_ok());
+        assert_eq!(discover(&dir).len(), 1, "only in native/");
+        assert!(fs::write(package.join(&file), b"build 1").is_ok());
+        assert_eq!(discover(&dir).len(), 1, "the same library twice");
+        assert!(fs::write(package.join(&file), b"build 2").is_ok());
+        let refused = open_dir(&dir, &package).err().unwrap_or_default();
+        assert!(refused.contains("two different libraries"), "{refused:?}");
+        assert!(discover(&dir).is_empty());
+        assert!(fs::remove_dir_all(package.join("native")).is_ok());
+        assert_eq!(discover(&dir).len(), 1, "only beside plugin.toml");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

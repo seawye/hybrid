@@ -5,8 +5,9 @@
 //! group key must be unique across both sets. Performance knobs live under `performance.*`.
 
 use crate::rule::{
-    AutoOr, BackupFormat, DisabledOr, ExtraData, HardwareClass, HugePages, JournalCut,
-    PluginRuntime, RedstoneImplementation, StorageLayout, VanillaOr, WorldFormat,
+    AttackIndicator, AutoOr, BackupFormat, DisabledOr, ExtraData, HardwareClass, HugePages,
+    JournalCut, PluginRuntime, RedstoneImplementation, StorageLayout, UpdateChannel, VanillaOr,
+    WorldFormat,
 };
 use crate::rules;
 
@@ -149,6 +150,25 @@ rules! {
             /// start (they are disabled and enabled again, as in a restart). Plugins that must
             /// run while nobody is online (web maps, chat bridges, timed tasks) stop meanwhile.
             with_plugins: bool = "with-plugins", Setting, restart = true, vanilla = false;
+        }
+        /// What the worlds share.
+        worlds: WorldsRules = "worlds" {
+            /// Whether each world has its own game rules, weather, time and difficulty, like on
+            /// Paper, or all worlds share those of the main world, like in Vanilla. `"auto"`:
+            /// shared, but separate once the server runs Java plugins (Paper or Spigot plugins
+            /// in `plugins/`); it stays separate when they are removed later. When the worlds
+            /// become separate, each starts with the values used until then. With separate
+            /// values, commands such as `/gamerule`, `/weather`, `/time`, `/difficulty` and
+            /// `/setworldspawn` change the world they run in: the console changes the main
+            /// world, `/execute in minecraft:the_nether run gamerule keep_inventory true` the
+            /// Nether.
+            separate_values: AutoOr<bool> = "separate-values", Setting, restart = true,
+                vanilla = AutoOr::Auto;
+            /// With separate values: whether each world also has its own time. `false`: all
+            /// worlds share the time of the main world (Paper's `time.affects-all-worlds`).
+            /// `"auto"` is `true`.
+            separate_time: AutoOr<bool> = "separate-time", Setting, restart = true,
+                vanilla = AutoOr::Auto;
         }
         /// Saving.
         autosave: AutosaveRules = "performance.autosave" {
@@ -316,12 +336,23 @@ rules! {
         /// (`https://api.github.com/repos/seawye/hybrid/releases`, a plain request with
         /// `Hybrid/<version>` as its User-Agent; nothing else is sent).
         updates: UpdateRules = "updates" {
-            /// Say in the console when a newer release is out (once per release). Asks
+            /// Say in the console when a newer build of `channel` is out (once per build). Asks
             /// `https://api.github.com/repos/seawye/hybrid/releases` shortly after the start
             /// and then once a day; nothing is sent but the request, with `Hybrid/<version>`
-            /// as its User-Agent. Off: no request at all.
+            /// as its User-Agent. Off: no automatic request at all (`/hybrid update` still
+            /// asks when it is run).
             check: bool = "check", Setting, vanilla = true;
-            /// Also download a newer release for the same Minecraft version in the
+            /// Which builds the check, `auto-update` and `/hybrid update` offer; each
+            /// channel also gets those of the more stable ones. "release": stable releases
+            /// only. "beta": also pre-releases (`-beta.N`, `-rc.N`); the default while every
+            /// release is a pre-release (it may become "release" once stable releases exist).
+            /// "dev": also the development builds of the `dev` branch (unstable, for testing;
+            /// every 12 hours), the newest for the same Minecraft version; a release published
+            /// after it wins. Going to a more stable channel updates only once one of its
+            /// builds is newer than the running one. An unknown channel is "beta", with a
+            /// warning.
+            channel: UpdateChannel = "channel", Setting, vanilla = UpdateChannel::Beta;
+            /// Also download a newer build of `channel` for the same Minecraft version in the
             /// background, verified against the checksums the release publishes, as
             /// `<program>.new` next to the server program: it replaces the program on the next
             /// start or restart (or at once with `/hybrid restart update`); the previous one
@@ -358,6 +389,11 @@ rules! {
             /// Vanilla; at the start the previous file is compressed to
             /// `logs/<yyyy-MM-dd>-<n>.log.gz`. Plugins that read or share the server log need it.
             file: bool = "file", Setting, restart = true, vanilla = true;
+            /// Days the compressed logs `logs/<yyyy-MM-dd>-<n>.log.gz` are kept, counted from the
+            /// date in their name; older ones are deleted at the start and whenever a new one is
+            /// written. Other files in `logs/` are never touched. `0` keeps all of them.
+            keep_days: u32 = "keep-days", Setting, range = [0, 36_500], restart = true,
+                vanilla = 0;
         }
         /// Limits against abuse.
         security: SecurityRules = "security" {
@@ -420,6 +456,14 @@ rules! {
             /// accepts every printable ASCII character, which in offline mode or behind
             /// unsigned forwarding lets names look like selectors.
             reasonable_player_names: bool = "reasonable-player-names", Security,
+                restart = true, vanilla = false, balanced = true;
+            /// While names do not belong to Minecraft accounts (`online-mode=false`, or behind a
+            /// proxy with `proxy.online-mode = false`), a player cannot join under the name of
+            /// another player who is online, whatever the case: `steve` is refused while `Steve`
+            /// plays (`multiplayer.disconnect.name_taken`). Vanilla and Paper let both play, and
+            /// commands may then find the wrong one. The same player joining again still replaces
+            /// their old connection.
+            unique_offline_names: bool = "unique-offline-names", Security,
                 restart = true, vanilla = false, balanced = true;
         }
         /// Remote administration: RCON (`enable-rcon`, `rcon.port`, `rcon.password`) and Query
@@ -634,6 +678,12 @@ rules! {
             /// only taken from them (with `velocity-secret` also set: from them or with a token).
             trusted_proxies: Vec<String> = "trusted-proxies", Setting, restart = true,
                 vanilla = Vec::new();
+            /// Whether the proxy checks its players' accounts (its own `online-mode`), like
+            /// Paper's `proxies.velocity.online-mode`. With forwarding on, names in commands
+            /// such as `/ban` and `/whitelist add` then stand for Minecraft accounts, also with
+            /// `online-mode=false` on this server. Off, for a proxy in offline mode: for the
+            /// offline-mode UUID of the name.
+            online_mode: bool = "online-mode", Setting, restart = true, vanilla = true;
             /// With forwarding on, also accept players who connect directly instead of through
             /// the proxy. They are authenticated with the session server only in `online-mode`;
             /// with `online-mode=false` a direct player can join under any name (a warning is
@@ -642,7 +692,10 @@ rules! {
                 vanilla = false;
         }
         /// Clients of older Minecraft versions (`hybrid-multiversion`): their packets are
-        /// translated to the server's version and back, like with ViaVersion.
+        /// translated to the server's version and back, like with ViaVersion. The blocks
+        /// their version lacks show as similar ones; `multiversion-blocks.toml` next to this
+        /// file changes that choice for single blocks, and `multiversion-resource-packs.toml`
+        /// sends single versions their own resource pack.
         multiversion: MultiversionRules = "multiversion" {
             /// Older versions whose clients may join: `"all"` (every version this build
             /// translates, currently 1.20 to 26.4), `"none"`, or a comma-separated list of
@@ -672,14 +725,22 @@ rules! {
             /// package loads. Set: only listed plugins load, each only with its pinned hash
             /// (also at a development reload); others are refused and named in the log.
             pins: String = "pins", Security, restart = true, vanilla = String::new();
+            /// Plugins the server must not run without, for example your land protection:
+            /// `required = ["WorldGuard", "my-wasm-plugin"]`. Native, WebAssembly and Java
+            /// plugins alike, by the name `/plugins` shows (or the id), whatever the case. While
+            /// one of them is not running (it did not load, crashed or was disabled, or no
+            /// plugin has the name), only operators can join, and the console says which one and
+            /// why. Players who are online stay. Empty: the server runs without a plugin that
+            /// failed, and everyone can join.
+            required: Vec<String> = "required", Security, restart = true, vanilla = Vec::new();
             /// Which build loads the plugins. The Linux release downloads and the Docker image
             /// run a static build, which cannot load libraries; it starts `hybrid-gnu` (built
             /// from the same commit against glibc) next to it in its place: `"auto"` when
-            /// `plugins/` holds plugins (packages or Paper/Spigot jars), `"gnu"` always,
-            /// `"static"` never (plugins are then not loaded). The archives and the image ship
-            /// `hybrid-gnu`; the single Linux program downloads it from its own release. If
-            /// it cannot be had, the server does not start. Other builds load plugins
-            /// themselves and ignore this.
+            /// `plugins/` holds plugins (packages, Paper/Spigot jars or WebAssembly plugins),
+            /// `"gnu"` always, `"static"` never (plugins are then not loaded). The archives and
+            /// the image ship `hybrid-gnu`; the single Linux program downloads it from its own
+            /// release. If it cannot be had, the server does not start. Other builds load
+            /// plugins themselves and ignore this.
             runtime: PluginRuntime = "runtime", Setting, restart = true,
                 vanilla = PluginRuntime::Auto;
         }
@@ -707,6 +768,21 @@ rules! {
             /// layer only starts when every Bukkit jar in `plugins/` has a listed hash;
             /// otherwise the log names each jar with its hash and no Java runtime starts.
             pins: String = "pins", Security, restart = true, vanilla = String::new();
+        }
+        /// WebAssembly plugins (`plugins/wasm/*.wasm`). They run on the WebAssembly plugin
+        /// layer, a native plugin in `plugins/wasm/`; without such files nothing of it exists.
+        wasm: WasmRules = "plugins.wasm" {
+            /// When `plugins/wasm/` holds WebAssembly plugins and the layer is not installed,
+            /// download the layer release made for this Hybrid version into `plugins/wasm/`
+            /// (checked by SHA-256). Off (offline servers): the log says what to download and
+            /// where to put it.
+            auto_setup: bool = "auto-setup", Setting, restart = true, vanilla = true;
+            /// When the installed layer (`plugins/wasm/`) is older than the release made for this
+            /// Hybrid version, replace it at startup with that release (checked by SHA-256;
+            /// the plugins, `permissions.toml` and the plugins' folders stay). Off for a layer you
+            /// installed or built yourself: it is then never replaced. Downloads also need
+            /// `auto-setup`.
+            auto_update: bool = "auto-update", Setting, restart = true, vanilla = true;
         }
         /// Bedrock Edition players (`hybrid-bedrock`): a RakNet listener on UDP that
         /// translates Bedrock clients into virtual connections. The address is `server-ip`.
@@ -745,6 +821,29 @@ rules! {
                 range = [0, 1_048_576], restart = true, vanilla = 16_384;
             /// Threads of the Bedrock frontend.
             threads: u16 = "threads", Performance, range = [1, 64], restart = true, vanilla = 2;
+            /// Where Bedrock players see the attack cooldown that Java shows at the crosshair:
+            /// `"actionbar"` above the hotbar (action bar texts of the server take precedence),
+            /// `"title"` as a title above the crosshair (it replaces the server's titles while
+            /// it shows), `"off"` not at all.
+            attack_indicator: AttackIndicator = "attack-indicator", Setting, restart = true,
+                vanilla = AttackIndicator::ActionBar;
+            /// Show the server to consoles (Xbox, `PlayStation`, Switch) and other Bedrock clients
+            /// on the same network under "Friends → LAN Games": answer NetherNet LAN discovery
+            /// on `lan-discovery-bind` and accept joins from that list. An Xbox Live login is
+            /// verified as usual; joins through the list from private addresses (RFC 1918, IPv6
+            /// unique local and link-local) may come without one even with `online-mode`:
+            /// such players, and those whose connection offer names no identity, get the offline
+            /// UUID of their name instead of their XUID's (whitelist and bans still apply). Anyone on the network can claim any name that way: never
+            /// forward the discovery port from the internet. Broadcasts do not cross Docker's
+            /// default bridge network: give the container its own address (macvlan) or the host
+            /// network. Off: the port is not bound.
+            lan_discovery: bool = "lan-discovery", Security, restart = true, vanilla = false;
+            /// Address and port of LAN discovery (`address:port`, or an address for port 7551).
+            /// Clients ask on port 7551 by broadcast, which a socket bound to one address does
+            /// not receive on Linux: several servers on one host need their own network
+            /// namespace each (Docker macvlan).
+            lan_discovery_bind: String = "lan-discovery-bind", Setting, restart = true,
+                vanilla = String::from("0.0.0.0:7551");
         }
         /// Play with friends without port forwarding (`/hybrid tunnel`): the server connects
         /// outward to a relay, and players join the address the relay gives it. Off costs

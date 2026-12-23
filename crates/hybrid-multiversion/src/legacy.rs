@@ -332,11 +332,24 @@ pub(crate) fn component(r: &mut Reader<'_>, out: &mut Vec<u8>, json: bool) -> Re
         return io::nbt(r, out);
     }
     let text = match read_tag(r)? {
-        Some(tag) => json_text(&tag),
+        Some(tag) => short_json_text(tag),
         None => "\"\"".to_owned(),
     };
     write_str(out, &text);
     Ok(())
+}
+
+/// [`json_text`] no longer than the client reads: a longer one without its hover events, else
+/// an empty one.
+fn short_json_text(mut tag: Tag) -> String {
+    let fits = |text: &str| text.encode_utf16().count() <= crate::step::JSON_TEXT_MAX;
+    let text = json_text(&tag);
+    if fits(&text) {
+        return text;
+    }
+    crate::hover::strip(&mut tag);
+    let text = json_text(&tag);
+    if fits(&text) { text } else { "\"\"".to_owned() }
 }
 
 /// An optional text component (presence flag, component).
@@ -359,6 +372,7 @@ fn text_from_json(json: &str) -> Tag {
 
 /// `HideFlags` bits of item tags before 1.20.5.
 const HIDE_ENCHANTMENTS: i32 = 1;
+const HIDE_MODIFIERS: i32 = 2;
 const HIDE_UNBREAKABLE: i32 = 4;
 const HIDE_ADDITIONAL: i32 = 32;
 const HIDE_DYE: i32 = 64;
@@ -618,7 +632,7 @@ fn component_to_nbt(
             if r.u8()? != 0 {
                 tag.insert("CustomPotionColor", r.i32()?);
             }
-            let n = io::len(r, 256, 2)?;
+            let n = io::len(r, hybrid_protocol::components::MAX_LIST, 2)?;
             let mut effects = Vec::new();
             for _ in 0..n {
                 let effect = r.varint()?;
@@ -710,14 +724,25 @@ fn component_to_nbt(
             tag.insert("pages", List(pages));
             tag.insert("resolved", i8::try_from(r.u8()?).unwrap_or(1));
         }
-        _ => return Err(Error::Invalid("data component")),
+        // An empty list that hides the item's own modifiers ([`crate::looks::tooltip`]).
+        "attribute_modifiers" => {
+            if r.varint()? != 0 {
+                return Err(Error::Invalid("attribute modifiers"));
+            }
+            show(r, nbt, HIDE_MODIFIERS)?;
+        }
+        "hide_additional_tooltip" => nbt.hide |= HIDE_ADDITIONAL,
+        // The other looks have no counterpart here: read and left out.
+        _ => {
+            items.component(name, r, &mut Vec::new())?;
+        }
     }
     Ok(())
 }
 
 /// `MobEffectInstance.Details` (1.20.5) as the fields of an older effect tag.
 fn effect_details(r: &mut Reader<'_>, e: &mut Compound, depth: u8) -> Result<()> {
-    if depth > 16 {
+    if depth > crate::portable::MAX_EFFECT_DEPTH {
         return Err(Error::Invalid("effect details too deep"));
     }
     e.insert(
@@ -797,6 +822,13 @@ fn nbt_to_patch(items: &Items<'_>, tag: &Compound, out: &mut Vec<u8>) -> Result<
             write_varint(&mut b, v);
             add(component, b);
         }
+    }
+    if shown(HIDE_MODIFIERS) == 0 {
+        add("minecraft:attribute_modifiers", vec![0, 0]);
+    }
+    // The flag also hides stored enchantments, which have their own below.
+    if shown(HIDE_ADDITIONAL) == 0 && tag.get("StoredEnchantments").is_none() {
+        add("minecraft:hide_additional_tooltip", Vec::new());
     }
     if int("Unbreakable").is_some_and(|v| v != 0) {
         add("minecraft:unbreakable", vec![shown(HIDE_UNBREAKABLE)]);
@@ -939,10 +971,17 @@ pub(crate) fn configuration_1_20_1(
             ctx.reply(b);
         }
         Cb::ResourcePack => {
-            // The client cannot answer in this phase: as loaded.
+            // The client gets the pack after its login and answers then; the server waits for
+            // an answer now: as loaded.
             let mut b = sb_body(t, State::Configuration, Sb::ResourcePack)?;
             write_varint(&mut b, 0);
             ctx.reply(b);
+            if let Some(id) = play(kind) {
+                let mut b = Vec::new();
+                write_varint(&mut b, id);
+                b.extend_from_slice(r.take_rest());
+                st.after_login.push(b);
+            }
         }
         Cb::RegistryData => {
             let mut codec = Vec::new();

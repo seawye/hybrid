@@ -43,9 +43,18 @@ fn entity_inside(level: &mut Level, state: BlockState, pos: BlockPos, entity: En
     let on_ground = e
         .flags()
         .contains(hybrid_world::entity::EntityFlags::ON_GROUND);
-    if on_ground && e.pos().y > f64::from(pos.y) + f64::from(0.6875_f32) {
+    if on_ground
+        && e.pos().y > f64::from(pos.y) + f64::from(0.6875_f32)
+        && !super::contact::physical_cancelled(level, pos, entity)
+        && may_tilt(level, state, pos, entity, Tilt::Unstable)
+    {
         set_tilt_and_schedule(level, state, pos, Tilt::Unstable, None);
     }
+}
+
+/// Whether plugins let `entity` tilt the leaf.
+fn may_tilt(level: &Level, state: BlockState, pos: BlockPos, entity: EntityId, tilt: Tilt) -> bool {
+    crate::hook_events::change_block_in(level, entity, pos, state.set(TILT, tilt))
 }
 
 /// `BigDripleafBlock.tick`.
@@ -92,8 +101,11 @@ pub(super) fn projectile_hit(
     level: &mut Level,
     state: BlockState,
     pos: BlockPos,
-    _: &super::projectile_hit::ProjectileHit,
+    hit: &super::projectile_hit::ProjectileHit,
 ) {
+    if !may_tilt(level, state, pos, hit.projectile, Tilt::Full) {
+        return;
+    }
     set_tilt_and_schedule(
         level,
         state,

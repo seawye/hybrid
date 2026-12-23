@@ -53,6 +53,9 @@ fn client_moved(java: &str) -> bool {
         )
 }
 
+/// The mob whose client model shows its health.
+const CRACKED: &str = "minecraft:iron_golem";
+
 /// Mounts that jump or dash with a held jump key (`PlayerRideableJumping`: horses, camels,
 /// nautiluses).
 fn jumping_mount(java: &str) -> bool {
@@ -269,7 +272,8 @@ impl Session {
         let Some(e) = self.world.as_mut().and_then(|w| w.entities.get_mut(&java)) else {
             return;
         };
-        if !client_moved(super::play::java_type_name(e.java_type)) {
+        let mob = super::play::java_type_name(e.java_type);
+        if !client_moved(mob) && (mob != CRACKED || name != "minecraft:max_health") {
             return;
         }
         let (name, max) = match name {
@@ -293,12 +297,14 @@ impl Session {
         );
     }
 
-    /// The health of another entity (entity data): shown for mounts as their health bar.
+    /// The health of another entity (entity data): shown for mounts as their health bar and for
+    /// iron golems as their cracks.
     pub(super) fn mount_health(&mut self, java: i32, health: f32) {
         let Some(e) = self.world.as_ref().and_then(|w| w.entities.get(&java)) else {
             return;
         };
-        if !client_moved(super::play::java_type_name(e.java_type)) {
+        let name = super::play::java_type_name(e.java_type);
+        if !client_moved(name) && name != CRACKED {
             return;
         }
         let max = if e.max_health > 0.0 {

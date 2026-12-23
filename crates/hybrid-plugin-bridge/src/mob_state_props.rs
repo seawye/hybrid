@@ -217,25 +217,43 @@ fn entity_of(ents: &Entities, v: &Value) -> Result<Option<EntityId>> {
         .ok_or(status::NOT_FOUND)
 }
 
-/// Sets one of this module's properties, `None` for the others.
+/// Sets one of this module's properties that need the mob's tick (a sniffer's state), `None`
+/// for the others.
 pub(super) fn set(w: &mut PluginWorld<'_>, entity: u128, p: u32, v: &Value) -> Option<Result<()>> {
-    ours(p).then(|| write(w, entity, p, v))
+    (p == prop::SNIFFER_STATE).then(|| sniff(w, entity, p, v))
 }
 
-fn write(w: &mut PluginWorld<'_>, entity: u128, p: u32, v: &Value) -> Result<()> {
-    let id = mob_of(w.0.entities(), entity, p)?;
-    if p == prop::SNIFFER_STATE {
-        let s = whole(v)?;
-        let s = u8::try_from(s)
-            .ok()
-            .filter(|s| i32::from(*s) <= SNIFFER_LAST_STATE)
-            .ok_or(status::INVALID_ARGUMENT)?;
-        return super::goals::with_mob(w, entity, |t| {
-            mob::transition_to(t, s);
-            Ok(())
-        });
-    }
-    let ents = w.0.entities_mut();
+/// Whether `p` is one of this module's properties that need the mob's tick.
+pub(super) fn needs_tick(p: u32) -> bool {
+    p == prop::SNIFFER_STATE
+}
+
+fn sniff(w: &mut PluginWorld<'_>, entity: u128, p: u32, v: &Value) -> Result<()> {
+    mob_of(w.0.entities(), entity, p)?;
+    let s = whole(v)?;
+    let s = u8::try_from(s)
+        .ok()
+        .filter(|s| i32::from(*s) <= SNIFFER_LAST_STATE)
+        .ok_or(status::INVALID_ARGUMENT)?;
+    super::goals::with_mob(w, entity, |t| {
+        mob::transition_to(t, s);
+        Ok(())
+    })
+}
+
+/// Sets one of this module's properties that only the entity store holds, `None` for the
+/// others.
+pub(super) fn set_stored(
+    ents: &mut Entities,
+    entity: u128,
+    p: u32,
+    v: &Value,
+) -> Option<Result<()>> {
+    (ours(p) && !needs_tick(p)).then(|| write(ents, entity, p, v))
+}
+
+fn write(ents: &mut Entities, entity: u128, p: u32, v: &Value) -> Result<()> {
+    let id = mob_of(ents, entity, p)?;
     match p {
         prop::CREEPER_IGNITER => {
             let source = match v.tag {

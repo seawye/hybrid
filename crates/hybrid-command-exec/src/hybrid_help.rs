@@ -46,7 +46,7 @@ const fn sub(
 }
 
 /// Every subcommand of [`HybridOp::SUBCOMMANDS`]; a list line stays within the chat width.
-const SUBS: [Sub; 21] = [
+const SUBS: [Sub; 23] = [
     sub("version", "", &[""], "Server version"),
     sub("status", "", &[""], "TPS, tick times, memory"),
     sub("memory", "", &[""], "Memory use"),
@@ -119,6 +119,12 @@ const SUBS: [Sub; 21] = [
         "Restart the server",
     ),
     sub(
+        "update",
+        "[<seconds>]",
+        &["[<seconds> [<reason>]]", "download", "cancel"],
+        "Update the server",
+    ),
+    sub(
         "backup",
         "[<name>]",
         &[
@@ -167,6 +173,12 @@ const SUBS: [Sub; 21] = [
         "[<action>]",
         &["[status]", "on", "off", "name [<name>]"],
         "No port forwarding",
+    ),
+    sub(
+        "multiversion",
+        "[<action>]",
+        &["blocks", "blocks <version> [<page>]"],
+        "Older clients",
     ),
 ];
 

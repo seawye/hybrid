@@ -1,4 +1,4 @@
-abi 1.9
+abi 1.12
 const tick_flag::FROZEN: u32 = 1
 const tick_flag::SPRINTING: u32 = 2
 const tick_flag::STEPPING: u32 = 4
@@ -17,13 +17,35 @@ struct ServerStats size=48 align=8
   tick_rate: f64 @32
   online: u32 @40
   max_players: u32 @44
+struct TickWindowStats size=64 align=8
+  size: u32 @0
+  ticks: u32 @4
+  tps: f64 @8
+  mean: f64 @16
+  median: f64 @24
+  p95: f64 @32
+  min: f64 @40
+  max: f64 @48
+  percentile: f64 @56
+struct ServerVersion size=56 align=8
+  size: u32 @0
+  protocol: i32 @4
+  game: Str @8
+  software: Str @24
+  software_version: Str @40
+struct ServerResources size=40 align=8
+  size: u32 @0
+  memory_used: i64 @8
+  memory_limit: i64 @16
+  cpu_used: f64 @24
+  cpu_cores: f64 @32
 struct AccessEntry size=56 align=8
   size: u32 @0
   list: u32 @4
   player: Uuid @8
   name: Str @24
   reason: Str @40
-struct Server size=272 align=8
+struct Server size=304 align=8
   stats(plugin:PluginId)->ServerStats [global] @8
   set_motd(plugin:PluginId,motd:Text) [global] @16
   broadcast(plugin:PluginId,message:Text) [global] @24
@@ -57,3 +79,7 @@ struct Server size=272 align=8
   default_game_mode(plugin:PluginId)->i32 [global] @248
   request_sprint(plugin:PluginId,ticks:i32)->Bool [global] @256
   save_players_now(ctx:Ctx) [host] @264
+  tick_window(plugin:PluginId,ticks:u32,percentile:f64)->TickWindowStats [global] @272
+  version(plugin:PluginId)->Each<ServerVersion> [global] @280
+  motd(plugin:PluginId)->Str [global] @288
+  resources(plugin:PluginId)->ServerResources [global] @296

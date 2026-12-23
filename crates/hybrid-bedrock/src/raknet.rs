@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use crate::budget::Budget;
 use crate::io::{Error, Reader, Result};
 
 /// RakNet protocol version of current Bedrock clients.
@@ -65,11 +66,22 @@ const WINDOW: usize = 1024;
 const MAX_QUEUED_UNRELIABLE: usize = 256;
 /// Connected pings answered per second.
 const MAX_PONGS_PER_SECOND: u32 = 10;
+/// Bytes the server sends again at once and per second before the login (it sends a few small
+/// packets then). Every confirmed byte allows another one, so any loss a connection can live with
+/// is covered, while a peer that only reports losses gets this fixed rate.
+const RESENDS_BEFORE_LOGIN: (usize, usize) = (64 << 10, 16 << 10);
+/// After it: more than a full window at once, so a link that was away recovers at once.
+const RESENDS_PLAYING: (usize, usize) = (2 << 20, 256 << 10);
 /// Doublings of the resend timeout at most.
 const MAX_BACKOFF: u32 = 3;
 /// Time without any acknowledgement while datagrams wait for one after which the peer is
 /// dropped.
 const STALL_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Times a frame is sent again at most. A link that loses every second datagram needs that many
+/// once in four billion frames, and the resend timeouts alone never get there before
+/// [`STALL_TIMEOUT`].
+const MAX_RESENDS: u8 = 32;
 
 /// Bytes a queued frame counts: its body and its largest header.
 fn frame_cost(body: usize) -> usize {
@@ -108,6 +120,21 @@ impl Default for Limits {
             max_datagrams_per_second: 2000,
             reliable_window: 8192,
             max_send_queue: 32 << 20,
+        }
+    }
+}
+
+impl Limits {
+    /// The limits until the peer logged in: a login (its skin is the largest part, a megabyte or
+    /// two) fits, little else.
+    fn before_login(self) -> Self {
+        const LOGIN: usize = 3 << 20;
+        Self {
+            max_message: self.max_message.min(LOGIN),
+            max_concurrent_splits: self.max_concurrent_splits.min(4),
+            max_out_of_order: self.max_out_of_order.min(128),
+            max_buffered: self.max_buffered.min(LOGIN),
+            ..self
         }
     }
 }
@@ -181,6 +208,8 @@ struct Frame {
     order_index: u32,
     split: Option<(u32, u16, u32)>,
     body: Body,
+    /// Times it was sent again.
+    resends: u8,
 }
 
 impl Frame {
@@ -232,6 +261,13 @@ struct InFlight {
     sent: Instant,
 }
 
+impl InFlight {
+    /// The bytes its frames count.
+    fn cost(&self) -> usize {
+        self.frames.iter().map(Frame::wire_len).sum()
+    }
+}
+
 /// Why a peer is dropped.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RakError {
@@ -261,10 +297,20 @@ impl From<Error> for RakError {
 pub struct Received {
     /// Game batches (payloads after the `0xfe` id).
     pub game: Vec<Vec<u8>>,
-    /// The peer completed the connection handshake.
+    /// The peer completed the connection handshake (`NetherNet`: the first datagram for an
+    /// offer whose address was not proven).
     pub connected: bool,
     /// The peer disconnected.
     pub disconnected: bool,
+}
+
+/// What a reliable index says about its frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Accepted {
+    New,
+    Duplicate,
+    /// Outside the window: the peer has to send it again later.
+    TooFar,
 }
 
 /// The reliability layer of one peer.
@@ -272,7 +318,9 @@ pub struct Received {
 pub struct RakConn {
     peer: SocketAddr,
     mtu: usize,
+    /// The limits now, and the configured ones that hold after the login.
     limits: Limits,
+    playing_limits: Limits,
     // Receiving.
     acks: Vec<u32>,
     naks: Vec<u32>,
@@ -301,6 +349,8 @@ pub struct RakConn {
     backoff: u32,
     /// Last acknowledgement, or when the first datagram after an idle time went out.
     last_ack: Instant,
+    resends: Budget,
+    given_up: bool,
     /// The `connection_request` was answered (once per connection).
     accepted: bool,
     /// Start of the current one-second window and the pongs sent in it.
@@ -315,7 +365,8 @@ impl RakConn {
         Self {
             peer,
             mtu: usize::from(mtu.clamp(MIN_MTU, MAX_MTU)),
-            limits,
+            limits: limits.before_login(),
+            playing_limits: limits,
             acks: Vec::new(),
             naks: Vec::new(),
             highest_datagram: None,
@@ -338,6 +389,8 @@ impl RakConn {
             srtt: Duration::from_millis(100),
             backoff: 0,
             last_ack: now,
+            resends: Budget::new(RESENDS_BEFORE_LOGIN, now),
+            given_up: false,
             accepted: false,
             pongs: (now, 0),
             last_receive: now,
@@ -359,91 +412,117 @@ impl RakConn {
         self.queued_bytes > self.limits.max_send_queue
     }
 
+    /// The peer logged in: from now on the configured limits hold.
+    pub fn logged_in(&mut self) {
+        self.limits = self.playing_limits;
+        self.resends.set(RESENDS_PLAYING);
+    }
+
+    /// Whether data was sent [`MAX_RESENDS`] times and never confirmed.
+    pub fn given_up(&self) -> bool {
+        self.given_up
+    }
+
     /// Whether datagrams wait for acknowledgement and none came for [`STALL_TIMEOUT`]: the
     /// peer is gone or only pretends to be there.
     pub fn stalled(&self, now: Instant) -> bool {
         !self.in_flight.is_empty() && now.saturating_duration_since(self.last_ack) > STALL_TIMEOUT
     }
 
-    /// Handles one datagram from the peer.
+    /// Handles one datagram from the peer. A malformed one is dropped and not acknowledged;
+    /// its sender is not verified.
     pub fn receive(
         &mut self,
         data: &[u8],
         now: Instant,
     ) -> std::result::Result<Received, RakError> {
         let mut out = Received::default();
+        match self.read_datagram(data, &mut out, now) {
+            Err(RakError::Malformed(e)) => {
+                log::debug!("Malformed RakNet datagram dropped: {e}");
+                Ok(out)
+            }
+            read => read.map(|()| out),
+        }
+    }
+
+    fn read_datagram(
+        &mut self,
+        data: &[u8],
+        out: &mut Received,
+        now: Instant,
+    ) -> std::result::Result<(), RakError> {
         let Some(&flags) = data.first() else {
-            return Ok(out);
+            return Ok(());
         };
         if flags & FLAG_VALID == 0 {
-            return Ok(out);
+            return Ok(());
         }
         if now.saturating_duration_since(self.datagrams.0) >= Duration::from_secs(1) {
             self.datagrams = (now, 0);
         }
         self.datagrams.1 = self.datagrams.1.saturating_add(1);
         if self.datagrams.1 > self.limits.max_datagrams_per_second {
-            return Ok(out);
+            return Ok(());
         }
         self.last_receive = now;
         let mut r = Reader::new(data.get(1..).unwrap_or_default());
         if flags & FLAG_ACK != 0 {
             let ranges = read_ranges(&mut r, self.next_datagram)?;
-            let acked = self.take_in_flight(&ranges);
+            let acked: Vec<InFlight> = self
+                .named_in_flight(&ranges)
+                .iter()
+                .filter_map(|seq| self.in_flight.remove(seq))
+                .collect();
             if !acked.is_empty() {
                 self.last_ack = now;
                 self.backoff = 0;
             }
-            for (_, f) in acked {
+            for f in acked {
+                self.resends.add(f.cost());
                 self.release(&f.frames);
                 let sample = now.saturating_duration_since(f.sent);
                 self.srtt = (self.srtt.saturating_mul(7).saturating_add(sample))
                     .checked_div(8)
                     .unwrap_or(self.srtt);
             }
-            return Ok(out);
+            return Ok(());
         }
         if flags & FLAG_NAK != 0 {
             let ranges = read_ranges(&mut r, self.next_datagram)?;
-            let mut lost = self.take_in_flight(&ranges);
-            // Oldest first in the queue.
-            let next = self.next_datagram;
-            lost.sort_unstable_by_key(|&(s, _)| std::cmp::Reverse(diff24(s, next)));
-            for (_, f) in lost {
-                for frame in f.frames.into_iter().rev() {
-                    self.queue.push_front(frame);
-                }
-            }
-            return Ok(out);
+            let lost = self.named_in_flight(&ranges);
+            self.send_again(lost, now);
+            return Ok(());
         }
         let seq = read_u24(&mut r)?;
         self.track_datagram(seq);
+        let mut kept = true;
         while r.remaining() > 0 {
-            self.read_frame(&mut r, &mut out, now)?;
+            kept &= self.read_frame(&mut r, out, now)?;
         }
-        Ok(out)
+        // An acknowledged datagram never comes again: one with a frame there is no room for yet
+        // stays unconfirmed. The frames of it that were taken are duplicates the next time.
+        if kept && self.acks.len() < 8192 {
+            self.acks.push(seq);
+        }
+        Ok(())
     }
 
-    /// Removes the datagrams in flight that `ranges` (from [`read_ranges`]) name. The work is
-    /// the smaller of the ranges' size and the datagrams in flight: wide ranges are never
-    /// expanded.
-    fn take_in_flight(&mut self, ranges: &[(u32, u32)]) -> Vec<(u32, InFlight)> {
+    /// The datagrams in flight that `ranges` (from [`read_ranges`]) name. The work is the
+    /// smaller of the ranges' size and the datagrams in flight: wide ranges are never expanded.
+    fn named_in_flight(&self, ranges: &[(u32, u32)]) -> Vec<u32> {
         let next = self.next_datagram;
         let covered = ranges.iter().fold(0usize, |n, &(lo, hi)| {
             n.saturating_add(usize::try_from(hi.saturating_sub(lo)).unwrap_or(usize::MAX))
                 .saturating_add(1)
         });
-        let mut taken = Vec::new();
         if covered <= self.in_flight.len() {
-            for &(lo, hi) in ranges {
-                for back in lo..=hi {
-                    let seq = next.wrapping_sub(back) & U24_MASK;
-                    if let Some(f) = self.in_flight.remove(&seq) {
-                        taken.push((seq, f));
-                    }
-                }
-            }
-            return taken;
+            return ranges
+                .iter()
+                .flat_map(|&(lo, hi)| lo..=hi)
+                .map(|back| next.wrapping_sub(back) & U24_MASK)
+                .filter(|seq| self.in_flight.contains_key(seq))
+                .collect();
         }
         let named = |seq: &u32| {
             let back = diff24(next, *seq);
@@ -452,19 +531,36 @@ impl RakConn {
                 .and_then(|i| ranges.get(i))
                 .is_some_and(|&(_, hi)| back <= hi)
         };
-        let seqs: Vec<u32> = self.in_flight.keys().copied().filter(named).collect();
-        for seq in seqs {
+        self.in_flight.keys().copied().filter(named).collect()
+    }
+
+    /// Queues the frames of the datagrams `lost` (all in flight) to be sent first, the oldest
+    /// before the others. What the resend budget does not cover stays in flight and times out
+    /// again. Returns whether anything was queued.
+    fn send_again(&mut self, mut lost: Vec<u32>, now: Instant) -> bool {
+        self.resends.refill(now);
+        let next = self.next_datagram;
+        lost.sort_unstable_by_key(|&s| diff24(s, next));
+        let mut again = Vec::new();
+        for seq in lost {
+            let cost = self.in_flight.get(&seq).map_or(0, InFlight::cost);
+            if !self.resends.take(cost) {
+                break;
+            }
             if let Some(f) = self.in_flight.remove(&seq) {
-                taken.push((seq, f));
+                again.extend(f.frames);
             }
         }
-        taken
+        let any = !again.is_empty();
+        for mut frame in again.into_iter().rev() {
+            frame.resends = frame.resends.saturating_add(1);
+            self.given_up |= frame.resends > MAX_RESENDS;
+            self.queue.push_front(frame);
+        }
+        any
     }
 
     fn track_datagram(&mut self, seq: u32) {
-        if self.acks.len() < 8192 {
-            self.acks.push(seq);
-        }
         match self.highest_datagram {
             None => self.highest_datagram = Some(seq),
             Some(high) => {
@@ -485,20 +581,22 @@ impl RakConn {
         }
     }
 
+    /// Handles one frame; `false` if the peer has to send it again later.
     fn read_frame(
         &mut self,
         r: &mut Reader<'_>,
         out: &mut Received,
         now: Instant,
-    ) -> std::result::Result<(), RakError> {
+    ) -> std::result::Result<bool, RakError> {
         let flags = r.u8()?;
         let reliability = flags.wrapping_shr(5);
         let bits = u16::from_be_bytes(r.array()?);
         let len = usize::from(bits).div_ceil(8);
-        let mut fresh = true;
-        if is_reliable(reliability) {
-            fresh = self.accept_reliable(read_u24(r)?);
-        }
+        let reliable_index = if is_reliable(reliability) {
+            Some(read_u24(r)?)
+        } else {
+            None
+        };
         let sequence_index = if is_sequenced(reliability) {
             read_u24(r)?
         } else {
@@ -515,17 +613,30 @@ impl RakConn {
             (0, 0)
         };
         let split = if flags & FRAME_SPLIT != 0 {
-            Some((
-                u32::from_be_bytes(r.array()?),
-                u16::from_be_bytes(r.array()?),
-                u32::from_be_bytes(r.array()?),
-            ))
+            // Parts are always sent reliable: others would take the place of real messages.
+            if reliable_index.is_none() {
+                return Err(RakError::Malformed(Error::Invalid("unreliable split")));
+            }
+            let count = u32::from_be_bytes(r.array()?);
+            let id = u16::from_be_bytes(r.array()?);
+            let index = u32::from_be_bytes(r.array()?);
+            if index >= count {
+                return Err(RakError::Malformed(Error::Invalid("split index")));
+            }
+            Some((count, id, index))
         } else {
             None
         };
         let body = r.take(len)?;
-        if !fresh {
-            return Ok(());
+        if let Some(index) = reliable_index {
+            if is_ordered(reliability) && !self.has_room(channel, order_index) {
+                return Ok(false);
+            }
+            match self.accept_reliable(index) {
+                Accepted::New => {}
+                Accepted::Duplicate => return Ok(true),
+                Accepted::TooFar => return Ok(false),
+            }
         }
         let (body, reliability, sequence_index, order_index, channel) = match split {
             None => (
@@ -544,7 +655,7 @@ impl RakConn {
                     (reliability, sequence_index, order_index, channel),
                 )?
                 else {
-                    return Ok(());
+                    return Ok(true);
                 };
                 done
             }
@@ -557,25 +668,43 @@ impl RakConn {
             channel,
             out,
             now,
-        )
+        )?;
+        Ok(true)
     }
 
-    /// Records a reliable index; `false` for a duplicate.
-    fn accept_reliable(&mut self, index: u32) -> bool {
+    /// Whether an ordered message can be taken now: it is the next one or an old one, or it can
+    /// wait for those before it.
+    fn has_room(&self, channel: u8, order_index: u32) -> bool {
+        let expected = self.order_expected.get(usize::from(channel));
+        let ahead = diff24(order_index, expected.copied().unwrap_or(0));
+        let max = self.limits.max_out_of_order;
+        ahead == 0
+            || ahead >= U24 / 2
+            || (usize::try_from(ahead).is_ok_and(|a| a <= max) && self.out_of_order.len() < max)
+    }
+
+    /// Records a reliable index.
+    fn accept_reliable(&mut self, index: u32) -> Accepted {
         let ahead = diff24(index, self.reliable_base);
-        // Old, or outside the window (a peer never sends that far ahead): dropped, so a
-        // spoofed frame cannot close the connection.
-        if ahead >= U24 / 2 || ahead >= self.limits.reliable_window {
-            return false;
+        if ahead >= U24 / 2 {
+            return Accepted::Duplicate;
+        }
+        // Dropped, so a spoofed frame cannot close the connection.
+        if ahead >= self.limits.reliable_window {
+            return Accepted::TooFar;
         }
         if ahead == 0 {
             self.reliable_base = next24(self.reliable_base);
             while self.reliable_seen.remove(&self.reliable_base) {
                 self.reliable_base = next24(self.reliable_base);
             }
-            return true;
+            return Accepted::New;
         }
-        self.reliable_seen.insert(index)
+        if self.reliable_seen.insert(index) {
+            Accepted::New
+        } else {
+            Accepted::Duplicate
+        }
     }
 
     #[allow(
@@ -608,7 +737,7 @@ impl RakConn {
             channel: delivery.3,
         });
         if split.parts.len() != slots {
-            return Err(RakError::Malformed(Error::Invalid("split count")));
+            return Err(RakError::Limit("parts of another split count"));
         }
         let slot = split
             .parts
@@ -681,11 +810,10 @@ impl RakConn {
             return Ok(());
         }
         if ahead > 0 {
-            let too_far =
-                usize::try_from(ahead).unwrap_or(usize::MAX) > self.limits.max_out_of_order;
-            if too_far || self.out_of_order.len() >= self.limits.max_out_of_order {
-                // Dropped: a peer resends what was not acknowledged.
-                return Ok(());
+            if !self.has_room(channel, order_index) {
+                // The parts of a split message were confirmed already: without it the channel
+                // would wait forever.
+                return Err(RakError::Limit("messages out of order"));
             }
             self.buffered = self.buffered.saturating_add(body.len());
             if self.buffered > self.limits.max_buffered {
@@ -710,8 +838,8 @@ impl RakConn {
     }
 
     /// Handles a complete message: connection control here, game batches for the session.
-    /// `ordered`: it came reliable and in order (only such a message may end the connection: a
-    /// spoofed unreliable datagram cannot).
+    /// `ordered`: it came reliable and in order (only such a message may end the connection or
+    /// reach the game: a spoofed unreliable datagram does neither).
     fn handle_message(
         &mut self,
         body: Vec<u8>,
@@ -724,7 +852,8 @@ impl RakConn {
         };
         let mut r = Reader::new(body.get(1..).unwrap_or_default());
         match kind {
-            id::GAME => {
+            // The game sends its batches ordered.
+            id::GAME if ordered => {
                 if body.len() > self.limits.max_message {
                     return Err(RakError::Limit("message size"));
                 }
@@ -733,9 +862,9 @@ impl RakConn {
                 out.game.push(body);
             }
             id::CONNECTION_REQUEST if !self.accepted => {
-                self.accepted = true;
                 let _client_guid = r.i64()?;
                 let time = i64::from_be_bytes(r.array()?);
+                self.accepted = true;
                 let mut reply = vec![id::CONNECTION_REQUEST_ACCEPTED];
                 write_address(&mut reply, self.peer);
                 reply.extend_from_slice(&0u16.to_be_bytes());
@@ -846,6 +975,7 @@ impl RakConn {
                     start,
                     end,
                 },
+                resends: 0,
             });
         }
     }
@@ -879,22 +1009,14 @@ impl RakConn {
             .saturating_add(Duration::from_millis(50))
             .clamp(Duration::from_millis(100), Duration::from_secs(2))
             .saturating_mul(1 << self.backoff.min(MAX_BACKOFF));
-        let mut expired: Vec<u32> = self
+        let expired: Vec<u32> = self
             .in_flight
             .iter()
             .filter(|(_, f)| now.saturating_duration_since(f.sent) >= rto)
             .map(|(&seq, _)| seq)
             .collect();
-        expired.sort_unstable_by_key(|&s| std::cmp::Reverse(diff24(s, self.next_datagram)));
-        if !expired.is_empty() {
+        if !expired.is_empty() && self.send_again(expired, now) {
             self.backoff = self.backoff.saturating_add(1);
-        }
-        for seq in expired {
-            if let Some(f) = self.in_flight.remove(&seq) {
-                for frame in f.frames.into_iter().rev() {
-                    self.queue.push_front(frame);
-                }
-            }
         }
         // At most this many datagrams wait for acknowledgement (a fixed congestion window).
         while !self.queue.is_empty() && self.in_flight.len() < WINDOW {
@@ -919,7 +1041,8 @@ impl RakConn {
             }
             self.next_datagram = next24(seq);
             if !reliable.is_empty() {
-                if self.in_flight.is_empty() {
+                // Data sent again was waiting for its acknowledgement all the time.
+                if self.in_flight.is_empty() && reliable.iter().all(|f| f.resends == 0) {
                     self.last_ack = now;
                 }
                 self.in_flight.insert(
@@ -952,7 +1075,7 @@ fn read_ranges(r: &mut Reader<'_>, next: u32) -> std::result::Result<Vec<(u32, u
         let end = if single { start } else { read_u24(r)? };
         let span = diff24(end, start);
         if span >= 8192 {
-            return Err(RakError::Limit("acknowledgement ranges"));
+            return Err(RakError::Malformed(Error::Invalid("acknowledgement range")));
         }
         let oldest = diff24(next, start);
         if oldest == 0 || oldest >= U24 / 2 {
@@ -1352,3 +1475,11 @@ mod tests {
         assert!(!c.check(addr, v) || c.issue(addr) == v);
     }
 }
+
+#[cfg(test)]
+#[allow(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "tests build input by hand"
+)]
+mod limit_tests;

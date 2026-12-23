@@ -1,13 +1,12 @@
 name: Nightly
 
 # Bulk parity tests (ignored tests: chunk goldens by seed, large scenario runs), release build,
-# repeated smoke runs of the web shell,
-# fuzzing, random parity scenarios against Vanilla, the Minecraft version check and cargo-deny
-# (new RustSec advisories also between pushes). Runs on dev
-# once a night and on demand; started on a release branch, it checks that branch's head.
+# repeated smoke runs of the web shell, fuzzing, the plugin ABI's unsafe code under Miri and the
+# address sanitizer, random parity scenarios against Vanilla, the Minecraft version check and
+# cargo-deny (new RustSec advisories also between pushes). Runs on dev
+# once a night (started by night.yml, so the run is listed under dev, not main) and on demand;
+# started on a release branch, it checks that branch's head.
 on:
-  schedule:
-    - cron: "0 2 * * *"
   workflow_dispatch:
     inputs:
       fuzz_seconds:
@@ -89,7 +88,7 @@ jobs:
         with:
           ref: ${{ needs.revision.outputs.sha }}
       - run: rustup toolchain install --profile minimal
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-deny
       # Advisories also reach the project inbox; the full check below still fails on them.
@@ -141,7 +140,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-nextest
       # Bulk goldens and the Mojang jars are regenerated from the pinned jar when missing,
@@ -227,7 +226,7 @@ jobs:
           echo "WASI_SDK_PATH=$HOME/.cache/wasi-sdk/$WASI_SDK" >> "$GITHUB_ENV"
       # The night's web bundle of dev (as in a release, `cargo xtask web-bundle`), kept for a week
       # as the artifact web-bundle-dev for testing a page against it; the smoke runs reuse its build.
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-about
       - run: cargo xtask web-bundle "$RUNNER_TEMP/web-bundle"
@@ -290,7 +289,7 @@ jobs:
           path: ~/.cache/hybrid/vanilla-data
           key: vanilla-data-${{ hashFiles('data/**/version.toml', 'tools/extractor/src/**/*.java', 'crates/hybrid-datagen/src/**') }}
           restore-keys: vanilla-data-
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-fuzz
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -314,6 +313,34 @@ jobs:
           path: |
             fuzz/artifacts
             fuzz/*.log
+
+  # The plugin ABI's unsafe code (plugin host, SDK, ABI) under Miri and the address sanitizer.
+  memory:
+    needs: revision
+    name: Memory check (${{ matrix.check }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [miri, address]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.revision.outputs.sha }}
+      - run: rustup toolchain install nightly --profile minimal --component miri --component rust-src
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-nextest
+      - name: Tools present
+        env:
+          RUSTUP_TOOLCHAIN: nightly
+        run: scripts/ci-tools.sh cargo-miri cargo-nextest
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.check }}
+          workspaces: ". -> target/memory-check/${{ matrix.check }}"
+      - run: scripts/memory-check.sh ${{ matrix.check }}
 
   parity-fuzz:
     needs: revision

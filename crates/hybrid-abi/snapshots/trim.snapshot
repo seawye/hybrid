@@ -1,4 +1,4 @@
-abi 1.0
+abi 1.1
 const trim_keep::NONE: u32 = 0
 const trim_keep::INHABITED: u32 = 1
 const trim_keep::BLOCK_ENTITY: u32 = 2
@@ -12,6 +12,7 @@ const trim_folder::REGION: u32 = 0
 const trim_folder::POI: u32 = 1
 const trim_format::ANVIL: u32 = 0
 const trim_format::HYBRID: u32 = 1
+const trim_format::SOULSHALE: u32 = 1
 struct TrimWorld size=32 align=8
   size: u32 @0
   format: u32 @4

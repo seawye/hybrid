@@ -44,6 +44,7 @@ pub struct MinecartData {
     pub in_lava: bool,
     pub fluid_tracked: bool,
     pub fall_distance: f64,
+    pub steps: crate::state::motion::StepDistance,
     /// `remainingFireTicks`: lava and fire set it, water and rain clear it; a minecart never
     /// ticks it down (`AbstractMinecart.tick` skips `Entity.baseTick`).
     pub fire_ticks: i32,

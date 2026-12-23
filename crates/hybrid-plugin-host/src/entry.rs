@@ -85,13 +85,13 @@ pub(crate) fn open(
     // SAFETY: the symbol has an entry type of the ABI by contract; checked by its results below.
     let entry: abi::EntryFn = unsafe { lib.symbol(abi::ENTRY_SYMBOL.as_bytes()) }
         .ok_or_else(|| format!("{} exports no {}", library.display(), abi::ENTRY_SYMBOL))?;
-    let entry = open_static(entry, manifest, data_version)?;
+    let entry = check(entry, manifest, data_version)?;
     lib.keep();
     Ok(entry)
 }
 
-/// Reads and validates plugin info from a statically linked entry point (built-in plugins).
-pub(crate) fn open_static(
+/// Reads and validates the plugin info `entry` gives.
+pub(crate) fn check(
     entry: abi::EntryFn,
     manifest: &Manifest,
     data_version: i32,

@@ -415,11 +415,12 @@ pub fn can_use(t: &mut Tick<'_, '_>, g: &mut MoveGoal) -> bool {
         }
         MoveGoal::TryFindLiquid { lava } => {
             let state = t.level.block(t.block_pos());
-            let in_liquid = if *lava {
-                super::is_lava(state)
-            } else {
-                super::is_water(state)
-            };
+            let in_liquid = state.fluid_state().info().source
+                && if *lava {
+                    super::is_lava(state)
+                } else {
+                    super::is_water(state)
+                };
             t.on_ground() && !in_liquid
         }
         MoveGoal::BreathAir => t.mob_ref().air < 140,
@@ -517,11 +518,12 @@ pub fn start(t: &mut Tick<'_, '_>, g: &mut MoveGoal) {
                 for y in y0..=y1 {
                     for x in x0..=x1 {
                         let state = t.level.block(BlockPos::new(x, y, z));
-                        let liquid = if *lava {
-                            super::is_lava(state)
-                        } else {
-                            super::is_water(state)
-                        };
+                        let liquid = state.fluid_state().info().source
+                            && if *lava {
+                                super::is_lava(state)
+                            } else {
+                                super::is_water(state)
+                            };
                         if liquid {
                             found = Some(BlockPos::new(x, y, z));
                             break 'search;

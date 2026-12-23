@@ -5,8 +5,9 @@
 //! (`ender_pearls_vanish_on_death`) and leaves the world with its owner (stored in the
 //! player's data).
 //!
-//! Kind specific data: `ints[0]` is `ticketTimer`, `ints[1]` is 1 while the owner is a player
-//! of the server (in any world).
+//! Kind specific data: `ints[0]` is `ticketTimer`, `ints[1]` is 1 once the owner was found as
+//! a player of the server (in any world). It is not saved: a pearl loaded with its chunk finds
+//! its owner again (`findOwnerIncludingDeadPlayer`).
 
 #![allow(
     clippy::cast_possible_truncation,
@@ -165,10 +166,17 @@ fn owner(t: &mut MissileTick<'_, '_>) -> Owner {
         return Owner::Entity(id);
     }
     if player {
-        Owner::Away(uuid)
-    } else {
-        Owner::None
+        return Owner::Away(uuid);
     }
+    // `getEntityInAnyDimension`: a player of another world, also for a pearl that does not
+    // know it yet (loaded with its chunk, where the flag is not saved); the reference keeps it.
+    if t.ents.elsewhere.find(uuid).is_some() {
+        if let Some(d) = t.data() {
+            d.ints[1] = 1;
+        }
+        return Owner::Away(uuid);
+    }
+    Owner::None
 }
 
 /// `Projectile.onHit` of a pearl: `onHitEntity` (a damage-free hit), the block's reaction,
@@ -335,8 +343,10 @@ fn on_hit(t: &mut MissileTick<'_, '_>, owner: Owner) {
             .and_then(|p| p.portals.get(&t.id))
             .is_some_and(|p| p.cooldown > 0),
     );
-    let spawn_monsters =
-        t.env.rules.bool(Rule::SPAWN_MONSTERS) && t.env.difficulty != Difficulty::Peaceful;
+    // `ServerLevel.isSpawningMonsters` (`spawn_mobs` and `spawn_monsters`), not peaceful.
+    let spawn_monsters = t.env.rules.bool(Rule::SPAWN_MOBS)
+        && t.env.rules.bool(Rule::SPAWN_MONSTERS)
+        && t.env.difficulty != Difficulty::Peaceful;
     match owner {
         Owner::Player(id) => {
             let allowed = t.ents.player(id).is_some_and(|p| {
@@ -451,7 +461,7 @@ fn arrive(ents: &mut Entities, env: &mut Env<'_>, player: EntityId, pos: Vec3, t
 /// After the owner's teleport to a pearl (in the pearl's world or brought over from another
 /// one): `resetFallDistance`, `resetCurrentImpulseContext`, then 5 ender pearl damage.
 pub fn land(ents: &mut Entities, env: &mut Env<'_>, player: EntityId) {
-    let source = DamageSource::of(env.types.named(names::damage_type::ENDER_PEARL));
+    let source = DamageSource::of(env.types.ender_pearl);
     // The plugins' events of the hurt see the player in the world.
     crate::survival::player::lend_player(None, ents, env, &mut None, player, |e, data, env| {
         // `ServerPlayer.resetFallDistance`: `FALL_FROM_HEIGHT` and the start of the fall.
@@ -551,4 +561,130 @@ pub fn spawn_saved(
         hybrid_base::math::floor(pos.x) >> 4,
         hybrid_base::math::floor(pos.z) >> 4,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::presence::{PlayersElsewhere, RemotePlayer};
+
+    const OWNER: u128 = 0x0123;
+
+    struct Away;
+
+    impl PlayersElsewhere for Away {
+        fn find(&self, uuid: u128) -> Option<RemotePlayer> {
+            (uuid == OWNER).then_some(RemotePlayer {
+                eye: Vec3::new(100.0, 71.62, 100.0),
+                pos: Vec3::new(100.0, 70.0, 100.0),
+                rot: (0.0, 0.0),
+                alive: true,
+                spectator: false,
+                world: 1,
+                velocity: Vec3::ZERO,
+                fall_flying: false,
+                rocket_hand: Vec3::ZERO,
+                network_id: 1,
+                lives: 0,
+            })
+        }
+    }
+
+    /// One pearl tick; whether it renewed its ender pearl ticket and its player flag after.
+    fn tick_pearl(level: &mut crate::state::Level, pearl: EntityId) -> (bool, i32) {
+        let ticket = crate::level::mob_env::with_mob_env(level, |level, ents, env, cx| {
+            missile::tick(level, ents, env, cx, pearl);
+            cx.travel
+                .iter()
+                .any(|r| matches!(r, TravelRequest::PearlTicket(_)))
+        });
+        (
+            ticket,
+            level.entities.missile(pearl).map_or(-1, |d| d.ints[1]),
+        )
+    }
+
+    /// A pearl loaded with its chunk has no player flag (`ints[1]` is not saved). Its owner
+    /// online in another world is still its owner (`findOwnerIncludingDeadPlayer` looks in
+    /// every dimension): the pearl keeps its chunks loaded for it.
+    #[test]
+    fn loaded_pearl_finds_its_owner_in_another_world() {
+        let spawn = |level: &mut crate::state::Level| {
+            let mut d = MissileData::new(MissileKind::EnderPearl);
+            d.owner_uuid = Some(OWNER);
+            let network_ids = std::sync::Arc::clone(level.network_ids_arc());
+            missile::spawn(
+                &mut level.entities,
+                &network_ids,
+                7,
+                Vec3::new(0.5, -50.0, 0.5),
+                Vec3::ZERO,
+                Rotation::default(),
+                d,
+            )
+        };
+        let mut level = crate::level::tests::flat_level();
+        let pearl = spawn(&mut level);
+        assert_eq!(
+            tick_pearl(&mut level, pearl),
+            (false, 0),
+            "an owner nowhere"
+        );
+
+        let mut level = crate::level::tests::flat_level();
+        level.entities.elsewhere = crate::presence::Elsewhere(Some(std::sync::Arc::new(Away)));
+        let pearl = spawn(&mut level);
+        assert_eq!(
+            tick_pearl(&mut level, pearl),
+            (true, 1),
+            "an owner elsewhere"
+        );
+    }
+
+    /// How many of 200 pearls landing for an owner elsewhere leave an endermite with
+    /// `spawn_mobs` at `spawn_mobs`.
+    fn endermites(spawn_mobs: bool) -> usize {
+        let rules = crate::survival::GameRules::default();
+        rules.set(Rule::SPAWN_MOBS, i32::from(spawn_mobs));
+        // The environment borrows its rules for any lifetime.
+        let rules: &'static crate::survival::GameRules = Box::leak(Box::new(rules));
+        let mut count = 0;
+        let mut level = crate::level::tests::flat_level();
+        level.entities.elsewhere = crate::presence::Elsewhere(Some(std::sync::Arc::new(Away)));
+        for seed in 0..200_u16 {
+            let mut d = MissileData::new(MissileKind::EnderPearl);
+            d.owner_uuid = Some(OWNER);
+            d.random_state = LegacyRandom::new(i64::from(seed)).state();
+            let network_ids = std::sync::Arc::clone(level.network_ids_arc());
+            let pearl = missile::spawn(
+                &mut level.entities,
+                &network_ids,
+                0x1000 + u128::from(seed),
+                Vec3::new(0.5, -59.5, 0.5),
+                Vec3::new(0.0, -1.0, 0.0),
+                Rotation::default(),
+                d,
+            );
+            crate::level::mob_env::with_mob_env(&mut level, |level, ents, env, cx| {
+                env.rules = rules;
+                missile::tick(level, ents, env, cx, pearl);
+                count += cx
+                    .travel
+                    .iter()
+                    .filter(|r| {
+                        matches!(r, TravelRequest::PearlOwner { arrival, .. } if arrival.endermite)
+                    })
+                    .count();
+            });
+        }
+        count
+    }
+
+    /// `ThrownEnderpearl.onHit` leaves an endermite only while `isSpawningMonsters`: with
+    /// `spawn_mobs` off none appears (a session replay saw one Vanilla never spawned).
+    #[test]
+    fn landing_leaves_no_endermite_without_spawn_mobs() {
+        assert!(endermites(true) > 0, "the 5 % chance with every rule on");
+        assert_eq!(endermites(false), 0, "spawn_mobs off");
+    }
 }

@@ -8,7 +8,6 @@ use super::super::{Tick, kinds};
 use super::{move_relative, move_self, post_game_event};
 use crate::survival::blocks::fluid_contact_in;
 use hybrid_base::math::floor;
-use hybrid_base::random::RandomSource;
 use hybrid_base::{Aabb, BlockPos, Vec3};
 use hybrid_data::block::BlockState;
 use hybrid_world::entity::EntityFlags;
@@ -58,39 +57,42 @@ pub(super) fn update_fluids(t: &mut Tick<'_, '_>) {
     }
 }
 
-/// The draws of `Entity.doWaterSplashEffect` for an entity of `width` moving with `v`: the
-/// volume and the pitch of the splash sound, then the bubble and splash particles (the
-/// server adds none, but they draw from the entity's random). `modifier` is 0.2, or 0.9
-/// when a passenger controls the entity.
-pub fn water_splash_draws(
-    random: &mut impl RandomSource,
-    v: Vec3,
-    width: f32,
-    modifier: f32,
-) -> (f32, f32) {
-    let point_two = f64::from(0.2_f32);
-    let volume = ((v.x * v.x * point_two + v.y * v.y + v.z * v.z * point_two).sqrt() as f32
-        * modifier)
-        .min(1.0);
-    let pitch = 1.0 + (random.next_float() - random.next_float()) * 0.4;
-    // The bubbles' x, z and y speed, then the splashes' x and z.
-    for draws in [3, 2] {
-        let mut i = 0_u16;
-        while f32::from(i) < 1.0 + width * 20.0 {
-            for _ in 0..draws {
-                random.next_double();
-            }
-            i += 1;
-        }
-    }
-    (volume, pitch)
+pub use crate::contact_blocks::water_splash_draws;
+
+/// What [`water_splash_draws`] drew, heard: the sound of `Entity.doWaterSplashEffect` and its
+/// `SPLASH` game event, of an entity without a splash sound of its own.
+pub fn splash_effects(
+    out: &mut Vec<crate::output::Effect>,
+    seeds: &crate::seeds::Seeds,
+    id: hybrid_world::entity::EntityId,
+    pos: Vec3,
+    source: hybrid_protocol::packets::play::clientbound::SoundSource,
+    (volume, pitch): (f32, f32),
+) {
+    crate::output::play_sound(
+        out,
+        None,
+        pos,
+        names::sound_event::ENTITY_GENERIC_SPLASH,
+        source,
+        volume,
+        pitch,
+        crate::output::sound_seed(seeds),
+    );
+    crate::output::game_event(out, crate::game_events::events().splash, pos, Some(id));
 }
 
 /// `Entity.doWaterSplashEffect`: the splash sound and particles of a mob falling into water.
 fn water_splash_effect(t: &mut Tick<'_, '_>) {
-    let v = t.velocity();
+    // With a `getControllingPassenger()` it is that one's speed, and louder.
+    let data = t.level.game_data();
+    let rider = super::super::has_controlling_passenger(data, t.ents, t.id)
+        .then(|| t.ents.passengers_of(t.id).first().copied())
+        .flatten()
+        .and_then(|p| t.ents.store.get(p));
+    let (v, modifier) = rider.map_or((t.velocity(), 0.2), |p| (p.velocity(), 0.9));
     let width = t.core().dims().width;
-    let (speed, pitch) = water_splash_draws(&mut t.mob().random, v, width, 0.2);
+    let (speed, pitch) = water_splash_draws(&mut t.mob().random, v, width, modifier);
     let kind = t.mob_ref().kind;
     let sound = match kind {
         super::super::Kind::Axolotl if speed < 0.25 => names::sound_event::ENTITY_AXOLOTL_SPLASH,
@@ -112,7 +114,7 @@ pub(super) fn hostile_swimmer(kind: super::super::Kind) -> bool {
     ) && kind.is_monster()
 }
 
-pub use crate::state::motion::Currents;
+pub use crate::state::motion::{Currents, FluidTracking};
 
 pub use crate::state::motion::Current;
 

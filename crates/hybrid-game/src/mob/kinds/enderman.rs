@@ -189,7 +189,7 @@ fn teleport_to(
         return false;
     }
     // Bukkit's `EntityTeleportEvent`: cancelled, the enderman stays.
-    let Some(dest) = crate::gameplay_actions::teleport(ents, id, dest) else {
+    let Some(dest) = crate::gameplay_actions::teleport(level, ents, id, dest) else {
         return false;
     };
     if let Some(mut e) = ents.store.get_mut(id) {

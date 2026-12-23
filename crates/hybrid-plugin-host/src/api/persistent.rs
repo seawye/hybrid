@@ -33,13 +33,12 @@ pub fn key(key: &str) -> Result<String> {
         .ok_or_else(|| Error::invalid(format!("{key:?} is no valid persistent data key")))
 }
 
-/// The tag of a value; refuses values over [`data_limits::MAX_VALUE`] and bytes that do not fit
-/// the type.
+/// The tag of a value; refuses bytes that do not fit the type.
 pub fn to_tag(value: &DataValue) -> Result<Tag> {
     let bytes = if value.bytes.len == 0 {
         &[][..]
-    } else if value.bytes.ptr.is_null() || value.bytes.len > data_limits::MAX_VALUE as usize {
-        return Err(Error::invalid("the value is too long or null"));
+    } else if value.bytes.ptr.is_null() {
+        return Err(Error::invalid("the value is null"));
     } else {
         // SAFETY: the plugin passes `len` readable bytes, valid for the call.
         unsafe { value.bytes.as_slice() }

@@ -904,6 +904,16 @@
       "field_type": "text"
     },
     {
+      "name": "Performance: Structure Searches › In Background",
+      "description": "The searches run beside the world tick, which they can otherwise stop for a moment. Deviation: a container whose loot has a map opens, or gives items to a hopper, once the search is done, and a fed dolphin sets off then. The structures found are Vanilla's. `false` searches in the tick like Vanilla. Applies to every world. default: hybrid.toml decides, else the profile (balanced profile: true). hybrid.toml: performance.structure-searches.in-background.",
+      "env_variable": "HYBRID_PERFORMANCE__STRUCTURE_SEARCHES__IN_BACKGROUND",
+      "default_value": "default",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:default,true,false",
+      "field_type": "text"
+    },
+    {
       "name": "Performance: Distances › View Distance",
       "description": "View distance in chunks; \"vanilla\" uses `view-distance` of server.properties. Applies to every world. Range: 2 to 32. Also accepts vanilla. Empty: hybrid.toml decides, else the profile (balanced profile: vanilla). hybrid.toml: performance.distances.view-distance.",
       "env_variable": "HYBRID_PERFORMANCE__DISTANCES__VIEW_DISTANCE",
@@ -2324,6 +2334,16 @@
       "field_type": "text"
     },
     {
+      "name": "Security: Unique Offline Names",
+      "description": "While names do not belong to Minecraft accounts (`online-mode=false`, or behind a proxy with `proxy.online-mode = false`), a player cannot join under the name of another player who is online, whatever the case: `steve` is refused while `Steve` plays (`multiplayer.disconnect.name_taken`). Vanilla and Paper let both play, and commands may then find the wrong one. The same player joining again still replaces their old connection. default: hybrid.toml decides, else the profile (balanced profile: true). hybrid.toml: security.unique-offline-names.",
+      "env_variable": "HYBRID_SECURITY__UNIQUE_OFFLINE_NAMES",
+      "default_value": "default",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:default,true,false",
+      "field_type": "text"
+    },
+    {
       "name": "Admin: RCON Bind",
       "description": "Address RCON listens on. Vanilla listens on `server-ip` (all interfaces when empty); Hybrid listens on the loopback interface unless this is changed. Empty = `server-ip` like Vanilla. Empty: hybrid.toml decides, else the profile (balanced profile: 127.0.0.1). hybrid.toml: admin.rcon-bind.",
       "env_variable": "HYBRID_ADMIN__RCON_BIND",
@@ -2595,7 +2615,7 @@
     },
     {
       "name": "Movement: Unsent Chunk Check",
-      "description": "Players that try to move into a chunk the server has not sent them yet (still loading or generating) are held where they are (teleported back) until it is there, so a fast flight (elytra, riptide) or a client that stopped waiting for its terrain never falls through the missing ground into the void or ends up inside the terrain once it arrives. Spectators are not held. Off in the `vanilla` profile: Vanilla accepts such moves, and its client glides on through chunks it does not have. Applies to every world. default: hybrid.toml decides, else the profile (balanced profile: false). hybrid.toml: movement.unsent-chunk-check.",
+      "description": "Players that try to move into a chunk the server has not sent them yet (still loading or generating) are held where they are (teleported back) until it is there, so a fast flight (elytra, riptide) or a client that stopped waiting for its terrain never falls through the missing ground into the void or ends up inside the terrain once it arrives. A vehicle the player steers is held in the same way. Spectators are not held. Off in the `vanilla` profile: Vanilla accepts such moves, and its client glides on through chunks it does not have. Applies to every world. default: hybrid.toml decides, else the profile (balanced profile: false). hybrid.toml: movement.unsent-chunk-check.",
       "env_variable": "HYBRID_MOVEMENT__UNSENT_CHUNK_CHECK",
       "default_value": "default",
       "user_viewable": true,
@@ -2704,8 +2724,18 @@
       "field_type": "text"
     },
     {
+      "name": "Anticheat: Digging › Delayed Break Check",
+      "description": "A block whose digging stopped too early breaks later, once the dig time is over. On, it breaks only if the player could still dig it then: in reach, inside the world border and outside the spawn protection. Otherwise the block stays (it is sent again, nothing drops), and a dig ends when the player changes the world. Vanilla checks this only when the digging starts. Applies to every world. default: hybrid.toml decides, else the profile (balanced profile: true). hybrid.toml: anticheat.digging.delayed-break-check.",
+      "env_variable": "HYBRID_ANTICHEAT__DIGGING__DELAYED_BREAK_CHECK",
+      "default_value": "default",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:default,true,false",
+      "field_type": "text"
+    },
+    {
       "name": "Anticheat: Interaction › Immobile Check",
-      "description": "Ignores digging, placing, using items, interacting with entities, dropping and menu clicks of a dead player on the death screen or a sleeping player, like Paper. Vanilla handles them, so a client that does not respawn can still act. Applies to every world. default: hybrid.toml decides, else the profile (balanced profile: true). hybrid.toml: anticheat.interaction.immobile-check.",
+      "description": "Ignores digging, placing, using items, interacting with entities, dropping and menu clicks of a dead player on the death screen or a sleeping player, like Paper. The same goes for arm swings, steering a vehicle, changing the hotbar slot, creative slots, bundle and crafter slots, beacons, signs and books. Vanilla handles them, so a client that does not respawn can still act. Applies to every world. default: hybrid.toml decides, else the profile (balanced profile: true). hybrid.toml: anticheat.interaction.immobile-check.",
       "env_variable": "HYBRID_ANTICHEAT__INTERACTION__IMMOBILE_CHECK",
       "default_value": "default",
       "user_viewable": true,
@@ -2834,6 +2864,16 @@
       "field_type": "text"
     },
     {
+      "name": "Proxy: Online Mode",
+      "description": "Whether the proxy checks its players' accounts (its own `online-mode`), like Paper's `proxies.velocity.online-mode`. With forwarding on, names in commands such as `/ban` and `/whitelist add` then stand for Minecraft accounts, also with `online-mode=false` on this server. Off, for a proxy in offline mode: for the offline-mode UUID of the name. default: hybrid.toml decides, else the profile (balanced profile: true). hybrid.toml: proxy.online-mode.",
+      "env_variable": "HYBRID_PROXY__ONLINE_MODE",
+      "default_value": "default",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:default,true,false",
+      "field_type": "text"
+    },
+    {
       "name": "Proxy: Allow Direct Connections",
       "description": "With forwarding on, also accept players who connect directly instead of through the proxy. They are authenticated with the session server only in `online-mode`; with `online-mode=false` a direct player can join under any name (a warning is logged at startup). Off: they are refused. default: hybrid.toml decides, else the profile (balanced profile: false). hybrid.toml: proxy.allow-direct-connections.",
       "env_variable": "HYBRID_PROXY__ALLOW_DIRECT_CONNECTIONS",
@@ -2944,6 +2984,36 @@
       "field_type": "text"
     },
     {
+      "name": "Bedrock: Attack Indicator",
+      "description": "Where Bedrock players see the attack cooldown that Java shows at the crosshair: `\"actionbar\"` above the hotbar (action bar texts of the server take precedence), `\"title\"` as a title above the crosshair (it replaces the server's titles while it shows), `\"off\"` not at all. default: hybrid.toml decides, else the profile (balanced profile: actionbar). hybrid.toml: bedrock.attack-indicator.",
+      "env_variable": "HYBRID_BEDROCK__ATTACK_INDICATOR",
+      "default_value": "default",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:default,actionbar,title,off",
+      "field_type": "text"
+    },
+    {
+      "name": "Bedrock: Lan Discovery",
+      "description": "Show the server to consoles (Xbox, `PlayStation`, Switch) and other Bedrock clients on the same network under \"Friends → LAN Games\": answer NetherNet LAN discovery on `lan-discovery-bind` and accept joins from that list. An Xbox Live login is verified as usual; joins through the list from private addresses (RFC 1918, IPv6 unique local and link-local) may come without one even with `online-mode`: such players, and those whose connection offer names no identity, get the offline UUID of their name instead of their XUID's (whitelist and bans still apply). Anyone on the network can claim any name that way: never forward the discovery port from the internet. Broadcasts do not cross Docker's default bridge network: give the container its own address (macvlan) or the host network. Off: the port is not bound. default: hybrid.toml decides, else the profile (balanced profile: false). hybrid.toml: bedrock.lan-discovery.",
+      "env_variable": "HYBRID_BEDROCK__LAN_DISCOVERY",
+      "default_value": "default",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:default,true,false",
+      "field_type": "text"
+    },
+    {
+      "name": "Bedrock: Lan Discovery Bind",
+      "description": "Address and port of LAN discovery (`address:port`, or an address for port 7551). Clients ask on port 7551 by broadcast, which a socket bound to one address does not receive on Linux: several servers on one host need their own network namespace each (Docker macvlan). Empty: hybrid.toml decides, else the profile (balanced profile: 0.0.0.0:7551). hybrid.toml: bedrock.lan-discovery-bind.",
+      "env_variable": "HYBRID_BEDROCK__LAN_DISCOVERY_BIND",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
       "name": "Plugins: Enabled",
       "description": "Load the plugins in `plugins/`. default: hybrid.toml decides, else the profile (balanced profile: true). hybrid.toml: plugins.enabled.",
       "env_variable": "HYBRID_PLUGINS__ENABLED",
@@ -2984,8 +3054,18 @@
       "field_type": "text"
     },
     {
+      "name": "Plugins: Required",
+      "description": "Plugins the server must not run without, for example your land protection: `required = [\"WorldGuard\", \"my-wasm-plugin\"]`. Native, WebAssembly and Java plugins alike, by the name `/plugins` shows (or the id), whatever the case. While one of them is not running (it did not load, crashed or was disabled, or no plugin has the name), only operators can join, and the console says which one and why. Players who are online stay. Empty: the server runs without a plugin that failed, and everyone can join. Empty: hybrid.toml decides, else the profile (balanced profile: []). hybrid.toml: plugins.required.",
+      "env_variable": "HYBRID_PLUGINS__REQUIRED",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
       "name": "Plugins: Runtime",
-      "description": "Which build loads the plugins. The Linux release downloads and the Docker image run a static build, which cannot load libraries; it starts `hybrid-gnu` (built from the same commit against glibc) next to it in its place: `\"auto\"` when `plugins/` holds plugins (packages or Paper/Spigot jars), `\"gnu\"` always, `\"static\"` never (plugins are then not loaded). The archives and the image ship `hybrid-gnu`; the single Linux program downloads it from its own release. If it cannot be had, the server does not start. Other builds load plugins themselves and ignore this. default: hybrid.toml decides, else the profile (balanced profile: auto). hybrid.toml: plugins.runtime.",
+      "description": "Which build loads the plugins. The Linux release downloads and the Docker image run a static build, which cannot load libraries; it starts `hybrid-gnu` (built from the same commit against glibc) next to it in its place: `\"auto\"` when `plugins/` holds plugins (packages, Paper/Spigot jars or WebAssembly plugins), `\"gnu\"` always, `\"static\"` never (plugins are then not loaded). The archives and the image ship `hybrid-gnu`; the single Linux program downloads it from its own release. If it cannot be had, the server does not start. Other builds load plugins themselves and ignore this. default: hybrid.toml decides, else the profile (balanced profile: auto). hybrid.toml: plugins.runtime.",
       "env_variable": "HYBRID_PLUGINS__RUNTIME",
       "default_value": "default",
       "user_viewable": true,
@@ -3021,6 +3101,46 @@
       "user_viewable": true,
       "user_editable": true,
       "rules": "nullable|string",
+      "field_type": "text"
+    },
+    {
+      "name": "Plugins: Wasm › Auto Setup",
+      "description": "When `plugins/wasm/` holds WebAssembly plugins and the layer is not installed, download the layer release made for this Hybrid version into `plugins/wasm/` (checked by SHA-256). Off (offline servers): the log says what to download and where to put it. default: hybrid.toml decides, else the profile (balanced profile: true). hybrid.toml: plugins.wasm.auto-setup.",
+      "env_variable": "HYBRID_PLUGINS__WASM__AUTO_SETUP",
+      "default_value": "default",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:default,true,false",
+      "field_type": "text"
+    },
+    {
+      "name": "Plugins: Wasm › Auto Update",
+      "description": "When the installed layer (`plugins/wasm/`) is older than the release made for this Hybrid version, replace it at startup with that release (checked by SHA-256; the plugins, `permissions.toml` and the plugins' folders stay). Off for a layer you installed or built yourself: it is then never replaced. Downloads also need `auto-setup`. default: hybrid.toml decides, else the profile (balanced profile: true). hybrid.toml: plugins.wasm.auto-update.",
+      "env_variable": "HYBRID_PLUGINS__WASM__AUTO_UPDATE",
+      "default_value": "default",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:default,true,false",
+      "field_type": "text"
+    },
+    {
+      "name": "Worlds: Separate Values",
+      "description": "Whether each world has its own game rules, weather, time and difficulty, like on Paper, or all worlds share those of the main world, like in Vanilla. `\"auto\"`: shared, but separate once the server runs Java plugins (Paper or Spigot plugins in `plugins/`); it stays separate when they are removed later. When the worlds become separate, each starts with the values used until then. With separate values, commands such as `/gamerule`, `/weather`, `/time`, `/difficulty` and `/setworldspawn` change the world they run in: the console changes the main world, `/execute in minecraft:the_nether run gamerule keep_inventory true` the Nether. Also accepts auto. default: hybrid.toml decides, else the profile (balanced profile: auto). hybrid.toml: worlds.separate-values.",
+      "env_variable": "HYBRID_WORLDS__SEPARATE_VALUES",
+      "default_value": "default",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:default,true,false",
+      "field_type": "text"
+    },
+    {
+      "name": "Worlds: Separate Time",
+      "description": "With separate values: whether each world also has its own time. `false`: all worlds share the time of the main world (Paper's `time.affects-all-worlds`). `\"auto\"` is `true`. Also accepts auto. default: hybrid.toml decides, else the profile (balanced profile: auto). hybrid.toml: worlds.separate-time.",
+      "env_variable": "HYBRID_WORLDS__SEPARATE_TIME",
+      "default_value": "default",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:default,true,false",
       "field_type": "text"
     },
     {
@@ -3065,7 +3185,7 @@
     },
     {
       "name": "Updates: Check",
-      "description": "Say in the console when a newer release is out (once per release). Asks `https://api.github.com/repos/seawye/hybrid/releases` shortly after the start and then once a day; nothing is sent but the request, with `Hybrid/<version>` as its User-Agent. Off: no request at all. default: hybrid.toml decides, else the profile (balanced profile: true). hybrid.toml: updates.check.",
+      "description": "Say in the console when a newer build of `channel` is out (once per build). Asks `https://api.github.com/repos/seawye/hybrid/releases` shortly after the start and then once a day; nothing is sent but the request, with `Hybrid/<version>` as its User-Agent. Off: no automatic request at all (`/hybrid update` still asks when it is run). default: hybrid.toml decides, else the profile (balanced profile: true). hybrid.toml: updates.check.",
       "env_variable": "HYBRID_UPDATES__CHECK",
       "default_value": "default",
       "user_viewable": true,
@@ -3074,8 +3194,18 @@
       "field_type": "text"
     },
     {
+      "name": "Updates: Channel",
+      "description": "Which builds the check, `auto-update` and `/hybrid update` offer; each channel also gets those of the more stable ones. \"release\": stable releases only. \"beta\": also pre-releases (`-beta.N`, `-rc.N`); the default while every release is a pre-release (it may become \"release\" once stable releases exist). \"dev\": also the development builds of the `dev` branch (unstable, for testing; every 12 hours), the newest for the same Minecraft version; a release published after it wins. Going to a more stable channel updates only once one of its builds is newer than the running one. An unknown channel is \"beta\", with a warning. default: hybrid.toml decides, else the profile (balanced profile: beta). hybrid.toml: updates.channel.",
+      "env_variable": "HYBRID_UPDATES__CHANNEL",
+      "default_value": "default",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:default,release,beta,dev",
+      "field_type": "text"
+    },
+    {
       "name": "Updates: Auto Update",
-      "description": "Also download a newer release for the same Minecraft version in the background, verified against the checksums the release publishes, as `<program>.new` next to the server program: it replaces the program on the next start or restart (or at once with `/hybrid restart update`); the previous one is kept as `<program>.old`. Never restarts the server by itself. Needs `check`. default: hybrid.toml decides, else the profile (balanced profile: false). hybrid.toml: updates.auto-update.",
+      "description": "Also download a newer build of `channel` for the same Minecraft version in the background, verified against the checksums the release publishes, as `<program>.new` next to the server program: it replaces the program on the next start or restart (or at once with `/hybrid restart update`); the previous one is kept as `<program>.old`. Never restarts the server by itself. Needs `check`. default: hybrid.toml decides, else the profile (balanced profile: false). hybrid.toml: updates.auto-update.",
       "env_variable": "HYBRID_UPDATES__AUTO_UPDATE",
       "default_value": "default",
       "user_viewable": true,
@@ -3121,6 +3251,16 @@
       "user_viewable": true,
       "user_editable": true,
       "rules": "nullable|string|in:default,true,false",
+      "field_type": "text"
+    },
+    {
+      "name": "Logging: Keep Days",
+      "description": "Days the compressed logs `logs/<yyyy-MM-dd>-<n>.log.gz` are kept, counted from the date in their name; older ones are deleted at the start and whenever a new one is written. Other files in `logs/` are never touched. `0` keeps all of them. Range: 0 to 36500. Empty: hybrid.toml decides, else the profile (balanced profile: 0). hybrid.toml: logging.keep-days.",
+      "env_variable": "HYBRID_LOGGING__KEEP_DAYS",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|integer|between:0,36500",
       "field_type": "text"
     },
     {

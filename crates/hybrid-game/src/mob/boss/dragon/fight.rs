@@ -520,7 +520,7 @@ impl DragonFight {
             self.dragon_uuid = level.entities.store.get(dragon).map(|e| e.uuid());
             self.dragon_killed = false;
             if !active {
-                level.entities.despawn(dragon);
+                level.despawn(dragon);
                 self.dragon_uuid = None;
             }
         } else {
@@ -892,7 +892,7 @@ impl DragonFight {
                             continue;
                         };
                         level.explode(Some(c), None, pos, 6.0, BlockInteraction::Keep);
-                        level.entities.despawn(c);
+                        level.despawn(c);
                     }
                 } else if time >= 80 {
                     level.level_event(None, 3001, SPAWN, 0);

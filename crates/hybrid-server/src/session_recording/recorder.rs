@@ -237,7 +237,7 @@ impl Recorder {
         session.tick = tick - session.start;
         session.between = false;
         session.interventions(global);
-        session.plan_checkpoint(checkpoint_ticks, overworld);
+        session.plan_checkpoint(checkpoint_ticks, overworld, global.departures.pending());
     }
 
     /// After every world ticked: players that left while travelling, the end of a session
@@ -623,9 +623,10 @@ impl Session {
 
     /// Plans a checkpoint before this tick's packets when one is due: regularly every
     /// `every` ticks, and as soon as possible after a respawn or untracked change (at most one per
-    /// [`RESUME_GAP`] ticks). Not while a player travels between worlds (no world has it), nor
-    /// while the last one is being written. The `overworld` captures the session's state.
-    fn plan_checkpoint(&mut self, every: u64, overworld: Option<WorldId>) {
+    /// [`RESUME_GAP`] ticks). Not while a player waits to change worlds (`travelling`) or
+    /// travels between them (no world has it), nor while the last one is being written. The
+    /// `overworld` captures the session's state.
+    fn plan_checkpoint(&mut self, every: u64, overworld: Option<WorldId>, travelling: bool) {
         if let Some((parts, worlds)) = self.capture.take() {
             // A world that did not tick since: the checkpoint is left out.
             log::warn!("Session checkpoint left out: not every world captured its part");
@@ -640,6 +641,7 @@ impl Session {
                 .is_none_or(|last| self.tick >= last + RESUME_GAP);
         if !(regular || resume)
             || self.players.is_empty()
+            || travelling
             || self.players.iter().any(|p| p.world.is_none())
         {
             return;

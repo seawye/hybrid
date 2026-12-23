@@ -13,6 +13,7 @@ use crate::tracking::{EntityUpdate, PathStep, TrackerOutput, ViewerSpan};
 #[inline]
 pub(super) fn position_sync(
     entry: &mut Tracked,
+    seen_by: &[EntityId],
     core: &CoreColumns,
     row: usize,
     flags: EntityFlags,
@@ -22,7 +23,7 @@ pub(super) fn position_sync(
     // tracking players, whether or not the update interval sends this tick.
     let pos = core.pos[row];
     let rot = core.rot[row];
-    let span = TrackerOutput::seen_by_span(&entry.seen_by);
+    let span = TrackerOutput::seen_by_span(seen_by);
     let update = EntityUpdate::Sync {
         pos,
         velocity: core.velocity[row],
@@ -208,8 +209,10 @@ fn push_data(out: &mut TrackerOutput, id: EntityId, network_id: NetworkId, span:
 
 /// `ServerEntity.sendChanges` (passengers' list and maps aside). Movement goes to `movers`
 /// instead of all viewers if given (the near tier of crowd mode).
+#[allow(clippy::too_many_arguments, reason = "hot path: plain inputs")]
 pub(super) fn send_changes(
     entry: &mut Tracked,
+    seen_by: &[EntityId],
     movers: Option<&[EntityId]>,
     core: &CoreColumns,
     row: usize,
@@ -223,11 +226,10 @@ pub(super) fn send_changes(
     let sends = sends(entry, core, row, update_scale);
     let mut spans = Spans::default();
     if flags.contains(EntityFlags::POSITION_SYNC) {
-        position_sync(entry, core, row, flags, out);
+        position_sync(entry, seen_by, core, row, flags, out);
     }
     let id = entry.id;
     let network_id = entry.network_id;
-    let seen_by = entry.seen_by.as_slice();
     let sync = &mut entry.sync;
     let mut broadcast = |out: &mut TrackerOutput, update: EntityUpdate| {
         let span = spans.moves(out, seen_by, movers);

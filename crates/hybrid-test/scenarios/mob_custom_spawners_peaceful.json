@@ -1,0 +1,91 @@
+{
+  "description": "Custom spawners in peaceful: they tick with spawnEnemies = isSpawningMonsters() (the game rules only), so the phantom and patrol spawners draw their delays and the siege rolls at the roll_village_siege marker from the level random like Vanilla, while nothing spawns; four players on river water at night.",
+  "tier": "fast",
+  "dimensions": true,
+  "level_rng": true,
+  "fresh_spawners": true,
+  "difficulty": "peaceful",
+  "time": 17998,
+  "world": {
+    "biome": "minecraft:river",
+    "layers": [
+      [
+        "minecraft:bedrock",
+        1
+      ],
+      [
+        "minecraft:stone",
+        40
+      ],
+      [
+        "minecraft:water",
+        5
+      ]
+    ]
+  },
+  "rules": {
+    "spawn_mobs": "true",
+    "spawn_phantoms": "true",
+    "spawn_patrols": "true",
+    "advance_time": "true"
+  },
+  "region": [
+    [
+      -32,
+      -24,
+      -32
+    ],
+    [
+      127,
+      -17,
+      127
+    ]
+  ],
+  "ticks": 120,
+  "entities": [
+    {
+      "name": "steve",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        8.5,
+        -18.0,
+        8.5
+      ],
+      "join": 2
+    },
+    {
+      "name": "alex",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        88.5,
+        -18.0,
+        8.5
+      ],
+      "join": 2
+    },
+    {
+      "name": "noor",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        8.5,
+        -18.0,
+        88.5
+      ],
+      "join": 2
+    },
+    {
+      "name": "kai",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        88.5,
+        -18.0,
+        88.5
+      ],
+      "join": 2
+    }
+  ]
+}

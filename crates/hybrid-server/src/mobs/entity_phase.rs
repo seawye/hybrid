@@ -6,10 +6,10 @@ use hybrid_base::BlockPos;
 use hybrid_data::entity::ids;
 use hybrid_game::entities::{Entities, is_mob_kind};
 use hybrid_game::level::Level;
+use hybrid_game::level::WorldValues;
 use hybrid_game::minecart::{self, MinecartKind};
 use hybrid_game::mob::{self, Decision, is_special_kind};
 use hybrid_game::portal;
-use hybrid_game::survival::GameRules;
 use hybrid_game::vehicle::{self, BoatKind};
 use hybrid_world::chunks::Visibility;
 use hybrid_world::entity::EntityId;
@@ -27,7 +27,7 @@ pub(super) struct PhaseRun<'a> {
     pub(super) frame: &'a std::sync::Arc<crate::frame::Frame>,
     pub(super) state: &'a crate::level::LevelState,
     pub(super) dimension: &'a str,
-    pub(super) rules: &'a GameRules,
+    pub(super) values: &'a WorldValues,
     pub(super) hooks: &'a crate::plugins::Hooks<'a>,
     pub(super) items: ItemTick,
     /// The players' `ServerPlayer.tick`.
@@ -55,12 +55,12 @@ impl WorldMobs {
         ents: &mut Entities,
         id: EntityId,
     ) {
-        let (global, frame, state, dimension, rules, hooks) = (
+        let (global, frame, state, dimension, values, hooks) = (
             run.global,
             run.frame,
             run.state,
             run.dimension,
-            run.rules,
+            run.values,
             run.hooks,
         );
         let (in_end, activation, items) = (run.in_end, run.activation, &run.items);
@@ -107,7 +107,6 @@ impl WorldMobs {
                 return;
             }
             let burn = {
-                let veto = hybrid_game::gameplay_actions::item_inside_veto(level, ents, id);
                 let chunks = &level.chunks;
                 let (weather, climate) = (&survival.weather, survival.climate());
                 let raining = |pos| raining_at(chunks, climate.map(|c| &**c), weather, pos);
@@ -124,7 +123,8 @@ impl WorldMobs {
                         types: &state.damage_types,
                         raining_at: &raining,
                         reacts: &|s| level.has_entity_inside(s),
-                        veto: veto.as_ref().map(|v| v as _),
+                        // Set by the item's tick where a plugin listens.
+                        veto: None,
                     },
                 )
             };
@@ -133,6 +133,12 @@ impl WorldMobs {
                 std::mem::swap(&mut *level.entities, ents);
                 hybrid_game::item_entity::burn_effects(level, id, &burn);
                 std::mem::swap(&mut *level.entities, ents);
+                crate::blocks::finish_item(
+                    &mut *ents,
+                    level,
+                    items.settings,
+                    &mut self.item_scratch,
+                );
             }
             portal::enter_portals(level, &mut *ents, id, &mut self.cx.gateways);
             return;
@@ -181,7 +187,7 @@ impl WorldMobs {
         if !level.chunks.in_entity_ticking_range(chunk) || !level.is_block_ticking(chunk) {
             // `checkDespawn` runs for the whole tick list, also outside the simulation distance.
             if is_mob && level.chunks.visibility(chunk) == Visibility::Ticking {
-                self.despawn_idle(ents, state.difficulty(), id);
+                self.despawn_idle(level, ents, values.difficulty(), id);
             }
             return;
         }
@@ -203,7 +209,7 @@ impl WorldMobs {
                 Decision::Active => {}
                 Decision::Throttled => self.cx.ai_throttled = true,
                 Decision::Inactive => {
-                    if self.despawn_idle(ents, state.difficulty(), id) {
+                    if self.despawn_idle(level, ents, values.difficulty(), id) {
                         return;
                     }
                     if let Some(m) = ents.mob_mut(id) {
@@ -212,7 +218,7 @@ impl WorldMobs {
                     return;
                 }
                 Decision::Think => {
-                    if self.despawn_idle(ents, state.difficulty(), id) {
+                    if self.despawn_idle(level, ents, values.difficulty(), id) {
                         return;
                     }
                     think = true;
@@ -246,7 +252,7 @@ impl WorldMobs {
                 &level.seeds,
                 &mut random,
                 state,
-                rules,
+                values,
                 &blocks,
                 &raining,
                 dimension,
@@ -255,6 +261,7 @@ impl WorldMobs {
                 &names,
                 &teams,
             );
+            env.level = Some(level);
             let level_ref: &Level = level;
             if think {
                 mob::think(level_ref, &mut *ents, &mut env, &mut self.cx, id);
@@ -287,15 +294,16 @@ impl WorldMobs {
             portal::enter_portals(level, &mut *ents, id, &mut self.cx.gateways);
         }
         if ents.mob(id).is_some_and(|m| m.removed) {
-            ents.despawn_removed_mob(id);
+            ents.despawn_removed_mob(Some(level), id);
         }
-        self.cx.despawn_removed(&mut *ents);
+        self.cx.despawn_removed(Some(level), &mut *ents);
     }
 
     /// `checkDespawn` of a mob that does not tick ([`mob::living::check_despawn_idle`]);
     /// a despawned mob leaves the world. Returns whether it did.
     fn despawn_idle(
         &mut self,
+        level: &hybrid_game::level::Level,
         ents: &mut Entities,
         difficulty: hybrid_game::survival::Difficulty,
         id: EntityId,
@@ -303,7 +311,7 @@ impl WorldMobs {
         if !mob::check_despawn_idle(ents, &self.cx, difficulty, id) {
             return false;
         }
-        ents.despawn_removed_mob(id);
+        ents.despawn_removed_mob(Some(level), id);
         true
     }
 }

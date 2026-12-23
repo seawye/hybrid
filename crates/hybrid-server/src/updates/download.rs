@@ -1,9 +1,10 @@
-//! `updates.auto-update`: downloads a release for this platform, verifies it against the
-//! release's `SHA256SUMS` and puts it next to the server program as `<name>.new`, where the
-//! next start or restart picks it up (`hybrid` swaps it in, keeping `<name>.old`). A
-//! single program gets the release's bare binary (on Linux with the bare `hybrid-gnu`
-//! when one lies next to it); a Linux archive install (`hybrid`, `hybrid-gnu`,
-//! `hybrid-x86-64-v3`) gets every build of the release archive.
+//! `updates.auto-update` and `/hybrid update`: downloads a release (or development build)
+//! for this platform, verifies it against the release's `SHA256SUMS` and puts it next to the
+//! server program as `<name>.new`, where the next start or restart picks it up (`hybrid`
+//! swaps it in, keeping `<name>.old`). A single program gets the release's bare binary (on
+//! Linux with the bare `hybrid-gnu` when one lies next to it; a development build has only
+//! archives, from which the same programs are taken); a Linux archive install (`hybrid`,
+//! `hybrid-gnu`, `hybrid-x86-64-v3`) gets every build of the release archive.
 //!
 //! Also fetches the plugin build of this program's own release for the static Linux build
 //! ([`plugin_build`]).
@@ -16,6 +17,7 @@ use std::time::Duration;
 use hybrid_net::handover;
 use sha2::{Digest, Sha256};
 
+use super::Source;
 use super::version::Release;
 
 /// Largest file downloaded.
@@ -29,9 +31,9 @@ const GNU: &str = "hybrid-gnu";
 /// The builds a Linux release archive holds next to `hybrid`.
 const SIBLINGS: [&str; 2] = [GNU, "hybrid-x86-64-v3"];
 
-/// Downloads `release` unless it already waits as `<program>.new` (the program of `host`, see
-/// [`crate::Host::program`]).
-pub(super) fn update(release: &Release, host: &crate::Host) {
+/// `updates.auto-update`: downloads `release` unless it already waits as `<program>.new` (the
+/// program of `host`, see [`crate::Host::program`]) and logs how it went.
+pub(super) fn update(release: &Release, host: &crate::Host, source: &Source) {
     let Some(program) = host.program.as_deref() else {
         log::warn!(
             "Cannot update automatically: the server program's path is unknown (or the \
@@ -39,12 +41,11 @@ pub(super) fn update(release: &Release, host: &crate::Host) {
         );
         return;
     };
-    let new = handover::new_program(program);
-    if waiting(&new, release) {
+    if waiting(&handover::new_program(program), release).is_some() {
         return;
     }
-    match fetch(release, program, host.launcher.as_deref()) {
-        Ok(()) => {
+    match prepare(release, host, source) {
+        Ok((new, _)) => {
             let when = if host.hands_over() {
                 "on the next restart, or now with /hybrid restart update"
             } else {
@@ -52,12 +53,59 @@ pub(super) fn update(release: &Release, host: &crate::Host) {
             };
             log::info!(
                 "Hybrid {} is downloaded and checked ({}); it is used {when}",
-                release.version_text,
+                release.name(),
                 new.display()
             );
         }
-        Err(e) => log::warn!("Cannot download Hybrid {}: {e}", release.version_text),
+        Err(e) => log::warn!("Cannot download Hybrid {}: {e}", release.name()),
     }
+}
+
+/// Downloads and verifies `release` as `<program>.new` next to the program of `host` (unless it
+/// waits there already) and runs it once; returns its path and what it said. The error says
+/// plainly why it cannot be done.
+pub(crate) fn prepare(
+    release: &Release,
+    host: &crate::Host,
+    source: &Source,
+) -> Result<(PathBuf, handover::Checked), String> {
+    let program = host.program.as_deref().ok_or(
+        "the server program's path is unknown (the server is embedded in another program): \
+         update that program instead",
+    )?;
+    let new = handover::new_program(program);
+    if let Some(checked) = waiting(&new, release) {
+        return Ok((new, checked));
+    }
+    if let Some(dir) = program
+        .parent()
+        .filter(|dir| in_container() && !writable(dir))
+    {
+        return Err(format!(
+            "the server runs in a container whose image holds the program ({} cannot be \
+             written): pull the image of the new version and recreate the container",
+            dir.display()
+        ));
+    }
+    fetch(release, program, host.launcher.as_deref(), source)?;
+    let checked = handover::check(&new).inspect_err(|_| {
+        let _ = fs::remove_file(&new);
+    })?;
+    Ok((new, checked))
+}
+
+/// Whether this process runs in a Docker or Podman container.
+fn in_container() -> bool {
+    cfg!(target_os = "linux")
+        && (Path::new("/.dockerenv").exists() || Path::new("/run/.containerenv").exists())
+}
+
+/// Whether a file can be created in `dir`.
+fn writable(dir: &Path) -> bool {
+    let probe = dir.join(".hybrid-update-probe");
+    let created = fs::File::create(&probe).is_ok();
+    let _ = fs::remove_file(&probe);
+    created
 }
 
 /// The file names of a release's downloads for this platform: `hybrid-<version>-mc<mc>-<os>-<arch>`.
@@ -97,8 +145,9 @@ impl PluginBuild {
     /// the release's `SHA256SUMS`; `to` is removed when that fails.
     pub fn fetch(&self, to: &Path) -> Result<(), String> {
         let (version, minecraft) = (env!("CARGO_PKG_VERSION"), hybrid_data::version::VERSION_ID);
-        let release = super::own_release(version, minecraft)?;
-        let result = download_checked(&release, &self.asset, to);
+        let source = Source::new();
+        let release = super::own_release(version, minecraft, &source)?;
+        let result = download_checked(&release, &self.asset, to, &source);
         if result.is_err() {
             let _ = fs::remove_file(to);
         }
@@ -106,16 +155,39 @@ impl PluginBuild {
     }
 }
 
-/// `new` exists and is `release`.
-fn waiting(new: &Path, release: &Release) -> bool {
-    new.is_file()
-        && handover::check(new).is_ok_and(|checked| {
-            checked.version.split_whitespace().nth(1) == Some(release.version_text.as_str())
-        })
+/// What `new` says when it exists and is `release` (a development build names its tag in its
+/// version line, a release none).
+fn waiting(new: &Path, release: &Release) -> Option<handover::Checked> {
+    if !new.is_file() {
+        return None;
+    }
+    handover::check(new).ok().filter(|checked| {
+        let line = &checked.version;
+        line.split_whitespace().nth(1) == Some(release.version_text.as_str())
+            && match &release.dev {
+                Some(tag) => line.contains(tag.as_str()),
+                None => !line.contains("dev-"),
+            }
+    })
+}
+
+/// The archive of a development build for this platform: `hybrid-<os>-<arch>.<tar.xz|zip>`.
+fn dev_archive() -> String {
+    format!(
+        "hybrid-{}-{}.{}",
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        if cfg!(windows) { "zip" } else { "tar.xz" }
+    )
 }
 
 /// Downloads `release` for `program` (started by `launcher`, see [`crate::Host::launcher`]).
-fn fetch(release: &Release, program: &Path, launcher: Option<&Path>) -> Result<(), String> {
+fn fetch(
+    release: &Release,
+    program: &Path,
+    launcher: Option<&Path>,
+    source: &Source,
+) -> Result<(), String> {
     let dir = program
         .parent()
         .ok_or("the server program's folder is unknown")?;
@@ -131,35 +203,69 @@ fn fetch(release: &Release, program: &Path, launcher: Option<&Path>) -> Result<(
         .file_name()
         .and_then(|n| n.to_str())
         .is_some_and(|n| n == BASE || SIBLINGS.contains(&n));
-    let archive = cfg!(target_os = "linux") && !siblings.is_empty() && !bare;
-    if archive {
-        return fetch_archive(release, &format!("{stem}.tar.xz"), dir, program, &siblings);
+    let archive = match release.dev {
+        Some(_) => dev_archive(),
+        None => format!("{stem}.tar.xz"),
+    };
+    if cfg!(target_os = "linux") && !siblings.is_empty() && !bare {
+        let mut names = siblings.clone();
+        if dir.join(BASE).is_file() {
+            names.push(BASE);
+        }
+        if !program
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| names.contains(&n))
+        {
+            return Err(format!(
+                "{} is not one of the archive's programs; replace it yourself",
+                program.display()
+            ));
+        }
+        let files: Vec<_> = names.iter().map(|n| (*n, dir.join(n))).collect();
+        return fetch_archive(release, &archive, dir, &files, source);
     }
-    let asset = if cfg!(windows) {
+    let exe = if cfg!(windows) {
         format!("{stem}.exe")
     } else {
         stem.clone()
     };
     if !release_build() && launcher.is_none() {
         return Err(format!(
-            "this server program is not the release's {asset}; replace it yourself"
+            "this server program is built from source, not the release's {exe}: it is not \
+             replaced. Build the new version yourself, or download it from {} and replace the \
+             program",
+            release.url
         ));
     }
-    let mut files = vec![(asset, started.to_path_buf())];
-    if cfg!(target_os = "linux") && siblings.contains(&GNU) {
+    let gnu = cfg!(target_os = "linux") && siblings.contains(&GNU);
+    if release.dev.is_some() {
+        let name = if cfg!(windows) { "hybrid.exe" } else { BASE };
+        let mut files = vec![(name, started.to_path_buf())];
+        if gnu {
+            files.push((GNU, dir.join(GNU)));
+        }
+        return fetch_archive(release, &archive, dir, &files, source);
+    }
+    let mut files = vec![(exe, started.to_path_buf())];
+    if gnu {
         files.push((format!("{stem}-gnu"), dir.join(GNU)));
     }
-    fetch_files(release, &files)
+    fetch_files(release, &files, source)
 }
 
 /// Downloads each `(asset, program)` of `files` as `<program>.new`: all or none.
-fn fetch_files(release: &Release, files: &[(String, PathBuf)]) -> Result<(), String> {
+fn fetch_files(
+    release: &Release,
+    files: &[(String, PathBuf)],
+    source: &Source,
+) -> Result<(), String> {
     let mut written = Vec::new();
     let result = files.iter().try_for_each(|(asset, program)| {
-        log::info!("Downloading Hybrid {} ({asset})", release.version_text);
+        log::info!("Downloading Hybrid {} ({asset})", release.name());
         let new = handover::new_program(program);
         let part = PathBuf::from(format!("{}.part", new.display()));
-        download_checked(release, asset, &part)
+        download_checked(release, asset, &part, source)
             .and_then(|()| {
                 handover::keep_access(program, &part);
                 fs::rename(&part, &new).map_err(|e| format!("{}: {e}", new.display()))
@@ -179,15 +285,20 @@ fn fetch_files(release: &Release, files: &[(String, PathBuf)]) -> Result<(), Str
 }
 
 /// Downloads the file `asset` of `release` to `to`, checked against the release's `SHA256SUMS`.
-fn download_checked(release: &Release, asset: &str, to: &Path) -> Result<(), String> {
+fn download_checked(
+    release: &Release,
+    asset: &str,
+    to: &Path,
+    source: &Source,
+) -> Result<(), String> {
     let url = release
         .asset(asset)
         .ok_or_else(|| format!("the release has no {asset}"))?;
     let sums = release
         .asset("SHA256SUMS")
         .ok_or("the release has no SHA256SUMS")?;
-    let expected = checksum(sums, asset)?;
-    let got = download(url, to)?;
+    let expected = checksum(sums, asset, source)?;
+    let got = download(url, to, source)?;
     if got != expected {
         return Err(format!(
             "{asset} does not match its checksum (SHA-256 {got}, SHA256SUMS {expected})"
@@ -196,24 +307,29 @@ fn download_checked(release: &Release, asset: &str, to: &Path) -> Result<(), Str
     Ok(())
 }
 
-/// Downloads the release archive `asset` and unpacks the builds `dir` holds as `<name>.new`.
+/// Downloads the release archive `asset` and unpacks each `(name, program)` of `files` as
+/// `<program>.new` (all or none); `files` holds the server program first.
 fn fetch_archive(
     release: &Release,
     asset: &str,
     dir: &Path,
-    program: &Path,
-    siblings: &[&str],
+    files: &[(&str, PathBuf)],
+    source: &Source,
 ) -> Result<(), String> {
-    log::info!("Downloading Hybrid {} ({asset})", release.version_text);
+    log::info!("Downloading Hybrid {} ({asset})", release.name());
     let part = dir.join(format!("{asset}.part"));
-    let result = download_checked(release, asset, &part)
-        .and_then(|()| unpack(&part, dir, program, siblings));
+    let result =
+        download_checked(release, asset, &part, source).and_then(|()| unpack(&part, files));
     let _ = fs::remove_file(&part);
     result?;
-    let new = handover::new_program(program);
-    if let Err(e) = handover::check(&new) {
-        let _ = fs::remove_file(&new);
-        return Err(e);
+    for (_, program) in files {
+        let new = handover::new_program(program);
+        if let Err(e) = handover::check(&new) {
+            for (_, program) in files {
+                let _ = fs::remove_file(handover::new_program(program));
+            }
+            return Err(e);
+        }
     }
     Ok(())
 }
@@ -229,8 +345,8 @@ fn release_build() -> bool {
 }
 
 /// The checksum (hex) `SHA256SUMS` at `url` gives for `name`.
-fn checksum(url: &str, name: &str) -> Result<String, String> {
-    let sums = super::agent(Duration::from_secs(15))
+fn checksum(url: &str, name: &str, source: &Source) -> Result<String, String> {
+    let sums = super::agent(Duration::from_secs(15), source)
         .get(url)
         .call()
         .and_then(|r| r.read_to_string(MAX_SUMS))
@@ -244,12 +360,12 @@ fn checksum(url: &str, name: &str) -> Result<String, String> {
 }
 
 /// Downloads `url` to `to`; returns its SHA-256 (hex).
-fn download(url: &str, to: &Path) -> Result<String, String> {
+fn download(url: &str, to: &Path, source: &Source) -> Result<String, String> {
     let mut file = std::io::BufWriter::with_capacity(
         256 * 1024,
         fs::File::create(to).map_err(|e| format!("{}: {e}", to.display()))?,
     );
-    let mut body = super::agent(Duration::from_secs(60))
+    let mut body = super::agent(Duration::from_secs(60), source)
         .get(url)
         .call()
         .map_err(|e| e.to_string())?
@@ -276,25 +392,38 @@ fn download(url: &str, to: &Path) -> Result<String, String> {
         }))
 }
 
-/// Unpacks the builds of the release archive `archive` that `dir` holds (`hybrid` and
-/// `siblings`) as `<name>.new`; `program` must be one of them.
-#[cfg(target_os = "linux")]
-fn unpack(archive: &Path, dir: &Path, program: &Path, siblings: &[&str]) -> Result<(), String> {
-    let mut names: Vec<&str> = siblings.to_vec();
-    if dir.join(BASE).is_file() {
-        names.push(BASE);
-    }
-    if !program
-        .file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| names.contains(&n))
-    {
-        return Err(format!(
-            "{} is not one of the archive's programs; replace it yourself",
-            program.display()
-        ));
-    }
+/// Unpacks each `(name, program)` of `files` from the release archive `archive` (`.tar.xz`, or
+/// `.zip` on Windows) as `<program>.new`, with the access of `program`.
+fn unpack(archive: &Path, files: &[(&str, PathBuf)]) -> Result<(), String> {
     let file = fs::File::open(archive).map_err(|e| format!("{}: {e}", archive.display()))?;
+    let written = if archive.extension().is_some_and(|e| e == "zip") {
+        extract_zip(file, files)
+    } else {
+        unxz(file, files)
+    };
+    let result = written.and_then(|written| {
+        if written.len() == files.len() {
+            Ok(())
+        } else {
+            let names: Vec<&str> = files.iter().map(|(name, _)| *name).collect();
+            Err(format!("the archive lacks one of {}", names.join(", ")))
+        }
+    });
+    for (_, program) in files {
+        let new = handover::new_program(program);
+        let part = PathBuf::from(format!("{}.part", new.display()));
+        if result.is_ok() {
+            fs::rename(&part, &new).map_err(|e| format!("{}: {e}", new.display()))?;
+        } else {
+            let _ = fs::remove_file(part);
+        }
+    }
+    result
+}
+
+/// Unpacks the `.tar.xz` `file`: one thread decompresses, this one writes. Returns the names
+/// written.
+fn unxz(file: fs::File, files: &[(&str, PathBuf)]) -> Result<Vec<String>, String> {
     let (reader, mut writer) = std::io::pipe().map_err(|e| e.to_string())?;
     let unxz = hybrid_platform::thread::named("Update unpack".to_owned())
         .spawn(move || {
@@ -302,48 +431,48 @@ fn unpack(archive: &Path, dir: &Path, program: &Path, siblings: &[&str]) -> Resu
             lzma_rs::xz_decompress(&mut input, &mut writer).map_err(|e| e.to_string())
         })
         .map_err(|e| e.to_string())?;
-    let mut reader = reader;
-    let written = extract(&mut reader, dir, &names);
-    // Read to the end so the decoder finishes (and checks the archive's own checksum).
-    let drained = written
-        .as_ref()
-        .ok()
-        .map(|_| std::io::copy(&mut reader, &mut std::io::sink()));
-    drop(reader);
+    // The reader is closed at the end of this block, so a decoder still writing stops.
+    let (written, drained) = {
+        let mut reader = reader;
+        let written = extract(&mut reader, files);
+        // Read to the end so the decoder finishes (and checks the archive's own checksum).
+        let drained = written
+            .as_ref()
+            .ok()
+            .map(|_| std::io::copy(&mut reader, &mut std::io::sink()));
+        (written, drained)
+    };
     let unxz_result = unxz
         .join()
         .unwrap_or_else(|_| Err("the unpacking thread panicked".to_owned()));
-    let result = written.and_then(|written| {
-        if let Some(Err(e)) = drained {
-            return Err(e.to_string());
-        }
-        unxz_result?;
-        if written.len() != names.len() {
-            return Err(format!("the archive lacks one of {}", names.join(", ")));
-        }
-        Ok(written)
-    });
-    for name in &names {
-        let part = dir.join(format!("{name}.new.part"));
-        if result.is_ok() {
-            let new = dir.join(format!("{name}.new"));
-            fs::rename(&part, &new).map_err(|e| format!("{}: {e}", new.display()))?;
-        } else {
-            let _ = fs::remove_file(part);
-        }
+    let written = written?;
+    if let Some(Err(e)) = drained {
+        return Err(e.to_string());
     }
-    result.map(|_| ())
+    unxz_result?;
+    Ok(written)
 }
 
-#[cfg(not(target_os = "linux"))]
-fn unpack(_archive: &Path, _dir: &Path, _program: &Path, _siblings: &[&str]) -> Result<(), String> {
-    Err("release archives are unpacked only on Linux".to_owned())
+/// The `(name, program)` of `files` that the archive entry `path` is.
+fn wanted<'a>(path: &Path, files: &'a [(&str, PathBuf)]) -> Option<&'a (&'a str, PathBuf)> {
+    let name = path.file_name()?.to_str()?;
+    files.iter().find(|(wanted, _)| *wanted == name)
 }
 
-/// Writes the files of the tar stream `tar` named in `names` to `<dir>/<name>.new.part`;
-/// returns the names written.
-#[cfg(target_os = "linux")]
-fn extract(tar: &mut impl Read, dir: &Path, names: &[&str]) -> Result<Vec<String>, String> {
+/// Writes `entry` (the file `name` of the archive) to `<program>.new.part`.
+fn write_part(entry: &mut impl Read, program: &Path) -> Result<(), String> {
+    let new = handover::new_program(program);
+    let part = PathBuf::from(format!("{}.part", new.display()));
+    let mut out = fs::File::create(&part).map_err(|e| format!("{}: {e}", part.display()))?;
+    std::io::copy(entry, &mut out).map_err(|e| format!("{}: {e}", part.display()))?;
+    out.sync_all()
+        .map_err(|e| format!("{}: {e}", part.display()))?;
+    handover::keep_access(program, &part);
+    Ok(())
+}
+
+/// Writes the files of the tar stream `tar` named in `files`; returns the names written.
+fn extract(tar: &mut impl Read, files: &[(&str, PathBuf)]) -> Result<Vec<String>, String> {
     let mut written = Vec::new();
     let mut archive = tar::Archive::new(tar);
     for entry in archive.entries().map_err(|e| e.to_string())? {
@@ -351,25 +480,36 @@ fn extract(tar: &mut impl Read, dir: &Path, names: &[&str]) -> Result<Vec<String
         if !entry.header().entry_type().is_file() {
             continue;
         }
-        let path = entry.path().map_err(|e| e.to_string())?;
-        let Some(name) = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .filter(|n| names.contains(n))
-            .map(str::to_owned)
-        else {
+        let path = entry.path().map_err(|e| e.to_string())?.into_owned();
+        let Some((name, program)) = wanted(&path, files) else {
             continue;
         };
-        if written.contains(&name) {
+        if written.iter().any(|w| w == name) {
             continue;
         }
-        let part = dir.join(format!("{name}.new.part"));
-        let mut out = fs::File::create(&part).map_err(|e| format!("{}: {e}", part.display()))?;
-        std::io::copy(&mut entry, &mut out).map_err(|e| format!("{}: {e}", part.display()))?;
-        out.sync_all()
-            .map_err(|e| format!("{}: {e}", part.display()))?;
-        handover::keep_access(&dir.join(&name), &part);
-        written.push(name);
+        write_part(&mut entry, program)?;
+        written.push((*name).to_owned());
+    }
+    Ok(written)
+}
+
+/// Writes the files of the zip `file` named in `files`; returns the names written.
+fn extract_zip(file: fs::File, files: &[(&str, PathBuf)]) -> Result<Vec<String>, String> {
+    let mut zip = zip::ZipArchive::new(std::io::BufReader::new(file)).map_err(|e| e.to_string())?;
+    let mut written = Vec::new();
+    for i in 0..zip.len() {
+        let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
+        let Some(path) = entry.enclosed_name().filter(|_| entry.is_file()) else {
+            continue;
+        };
+        let Some((name, program)) = wanted(&path, files) else {
+            continue;
+        };
+        if written.iter().any(|w| w == name) {
+            continue;
+        }
+        write_part(&mut entry, program)?;
+        written.push((*name).to_owned());
     }
     Ok(written)
 }

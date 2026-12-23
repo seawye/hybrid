@@ -4,7 +4,7 @@ use crate::actions::{Game, MobActions};
 
 use super::{BlockEntity, Level, UPDATE_LIMIT, game_event, neighbors, update};
 use crate::block;
-use hybrid_base::{BlockPos, ChunkPos, Direction};
+use hybrid_base::{BlockPos, ChunkPos, Direction, SectionPos};
 use hybrid_block::{self as shared, StateExt};
 use hybrid_data::block::property::POTENT_SULFUR_STATE;
 use hybrid_data::block::values::PotentSulfurState;
@@ -172,13 +172,24 @@ impl Level {
                 self.block_entity_removed(old, new, pos, skip, None);
             }
             self.block_entity_placed(new, pos);
-            self.send_block_updated(pos);
             let (old_poi, new_poi) = (
                 crate::poi::PoiType::of_state(old),
                 crate::poi::PoiType::of_state(new),
             );
             if old_poi != new_poi {
                 self.poi_changes.push((pos, old_poi, new_poi));
+            }
+        }
+        if !changes.is_empty() {
+            // `send_block_updated` for each.
+            let section = SectionPos {
+                x: chunk.x,
+                y: section_y,
+                z: chunk.z,
+            };
+            let sent = self.output.changed.entry(section).or_default();
+            for &(pos, ..) in &changes {
+                sent.insert(pos);
             }
         }
         self.flush_poi_changes();

@@ -281,11 +281,7 @@ fn bottle_used(
     used: hybrid_data::item::ItemId,
 ) {
     filled_result(level, ctx, stack, new, true);
-    level.award_stat(
-        ctx.player,
-        Stat::custom_named(names::custom_stat::USE_CAULDRON),
-        1,
-    );
+    level.award_stat(ctx.player, crate::stats::custom::USE_CAULDRON, 1);
     level.award_stat(ctx.player, Stat::of(StatType::Used, used.0), 1);
 }
 
@@ -314,11 +310,7 @@ fn fill_bucket(
     }
     let used = item::item_id(stack);
     filled_result(level, ctx, stack, filled, true);
-    level.award_stat(
-        ctx.player,
-        Stat::custom_named(names::custom_stat::USE_CAULDRON),
-        1,
-    );
+    level.award_stat(ctx.player, crate::stats::custom::USE_CAULDRON, 1);
     level.award_stat(ctx.player, Stat::of(StatType::Used, used.0), 1);
     level.set_block_and_update(pos, ids::CAULDRON.default_state());
     play(level, pos, sound);
@@ -341,11 +333,7 @@ fn empty_bucket(
     }
     let used = item::item_id(stack);
     filled_result(level, ctx, stack, ItemStack::new(items::BUCKET.0, 1), true);
-    level.award_stat(
-        ctx.player,
-        Stat::custom_named(names::custom_stat::FILL_CAULDRON),
-        1,
-    );
+    level.award_stat(ctx.player, crate::stats::custom::FILL_CAULDRON, 1);
     level.award_stat(ctx.player, Stat::of(StatType::Used, used.0), 1);
     level.set_block_and_update(pos, new_state);
     play(level, pos, sound);
@@ -379,11 +367,7 @@ fn dyed_item(
         // The stack itself changes, also in creative.
         level.player_effect(ctx.player, PlayerEffect::SetHand(stack.clone()));
     }
-    level.award_stat(
-        ctx.player,
-        Stat::custom_named(names::custom_stat::CLEAN_ARMOR),
-        1,
-    );
+    level.award_stat(ctx.player, crate::stats::custom::CLEAN_ARMOR, 1);
     lower_fill_level(level, state, pos);
     ItemInteraction::Done(Interaction::Success)
 }
@@ -419,11 +403,7 @@ fn banner(
         Some(bytes) => cleaned.set_component(components::BANNER_PATTERNS, bytes),
     }
     filled_result(level, ctx, stack, cleaned, false);
-    level.award_stat(
-        ctx.player,
-        Stat::custom_named(names::custom_stat::CLEAN_BANNER),
-        1,
-    );
+    level.award_stat(ctx.player, crate::stats::custom::CLEAN_BANNER, 1);
     lower_fill_level(level, state, pos);
     ItemInteraction::Done(Interaction::Success)
 }
@@ -481,11 +461,7 @@ fn shulker_box(
     let mut cleaned = stack.with_count(1);
     cleaned.item = items::SHULKER_BOX.0;
     filled_result(level, ctx, stack, cleaned, false);
-    level.award_stat(
-        ctx.player,
-        Stat::custom_named(names::custom_stat::CLEAN_SHULKER_BOX),
-        1,
-    );
+    level.award_stat(ctx.player, crate::stats::custom::CLEAN_SHULKER_BOX, 1);
     lower_fill_level(level, state, pos);
     ItemInteraction::Done(Interaction::Success)
 }

@@ -1,15 +1,14 @@
 //! Joining players and their incoming packets.
 
 use super::{
-    AHEAD_PART, Arrival, PACKETS_PER_TICK, SpawnProtection, WorldBlocks, WorldPlayers, actor_of,
-    arrival, body_of, chunk_of, game_mode, works_ahead,
+    AHEAD_PART, Arrival, PACKETS_PER_TICK, SpawnProtection, WorldPlayers, actor_of, arrival,
+    body_of, chunk_of, works_ahead,
 };
 use crate::blocks::WorldLevel;
 use crate::compute::Compute;
 use crate::global::Global;
 use crate::player_list::Uuid;
-use arrival::{load_motion, load_post_effects, load_tags};
-use game_mode::game_mode_by_id;
+use arrival::{load_motion, load_post_effects, load_previous_game_mode, load_tags};
 use hybrid_base::hash::FxHashSet;
 use hybrid_base::{BlockPos, ChunkPos, Vec3};
 use hybrid_config::{GameMode, WorldRules};
@@ -164,6 +163,7 @@ impl WorldPlayers {
         // A new `ServerPlayer`'s values (its health) are dirty until the tracker sends them.
         entity.mark_data_dirty();
         let network_id = entity.as_ref().network_id().0;
+        publish_joined(entities, global, world, id);
         let mut body = body_of(entities, id);
         let Some(player) = entities.player_mut(id) else {
             return;
@@ -206,17 +206,19 @@ impl WorldPlayers {
             info.uuid,
             &player.client,
         );
-        let rules = global.world.level.rules().clone();
+        let rules = &global.world.values(info.world).rules;
         player::send_login(
             info.sink.as_ref(),
             &self.level,
             network_id,
             player,
             global.roster.chat.enforce_secure,
-            &rules,
+            rules,
         );
-        info.sink
-            .send(&crate::survival::change_difficulty(&global.world.level));
+        info.sink.send(&crate::survival::change_difficulty(
+            &global.world,
+            info.world,
+        ));
         player::send_abilities(info.sink.as_ref(), &player.survival);
     }
 
@@ -302,23 +304,26 @@ impl WorldPlayers {
                 .map_or_else(|e| Arc::clone(&e.into_inner()), |d| Arc::clone(&d));
             info.sink.send_shared(&data);
         }
-        // The tab list: everyone to the new player (itself included), the new player to everyone else.
-        let entries = global.roster.players.info_entries_for(Uuid(info.uuid));
-        info.sink.send(&player::player_info_add(&entries));
-        if let Some(own) = entries.iter().find(|e| e.uuid == info.uuid) {
-            global
-                .roster
-                .players
-                .broadcast_info(&player::player_info_add([own]), Some(Uuid(info.uuid)));
+        // With join listeners the tab list goes out after them, as on Paper: plugins that watch
+        // a connection's packets from their join listener see every entry (`send_player_list`).
+        let listeners = global
+            .plugin
+            .plugins
+            .wants(hybrid_abi::events::event::PLAYER_JOIN);
+        if !listeners {
+            send_tab_list(global, info.sink.as_ref(), info.uuid);
         }
         player::send_level_info(
             info.sink.as_ref(),
             &self.level,
             info.state,
-            &crate::survival::full_time_sync(&global.world.level),
+            &crate::survival::full_time_sync(&global.world, info.world),
             info.weather,
         );
         crate::client_views::joined(&**frame, info.sink.as_ref(), info.uuid);
+        if !listeners {
+            crate::client_views::listed(&**frame, info.sink.as_ref(), info.uuid);
+        }
         connection
             .chunks
             .update_view(info.center, info.view_distance, info.sink.as_ref());
@@ -339,8 +344,15 @@ impl WorldPlayers {
         info.sink.send(&settings);
         info.sink.send(&book);
         player.inventory.send_all(info.sink.as_ref());
-        for (last, slot) in player.last_equipment.iter_mut().zip(EQUIPMENT_SLOTS) {
-            *last = player.inventory.equipment(slot).clone();
+        // `lastEquipmentItems` starts empty: the first tick finds what the player wears
+        // changed, which plugins hear of. Without them its packets would only repeat this one's.
+        let plugins = &global.plugin.plugins;
+        if !plugins.wants(hybrid_abi::events::event::ARMOR_CHANGE)
+            && !plugins.wants(hybrid_abi::events::event::EQUIPMENT_CHANGE)
+        {
+            for (last, slot) in player.last_equipment.iter_mut().zip(EQUIPMENT_SLOTS) {
+                *last = player.inventory.equipment(slot).clone();
+            }
         }
         // The first `collectEquipmentChanges`: the equipment's attribute modifiers.
         player.survival.equipment_modifiers = hybrid_game::effect::attribute::Modifiers::default();
@@ -372,14 +384,13 @@ impl WorldPlayers {
         global: &Global,
         frame: &std::sync::Arc<crate::frame::Frame>,
         world: crate::world::WorldId,
-        blocks: &mut WorldBlocks<'_>,
         compute: &Compute,
         resume: bool,
     ) {
         self.waiting = false;
         let (movement_check, elytra_movement_check) = {
             use hybrid_game::survival::Rule;
-            let game_rules = global.world.level.rules();
+            let game_rules = &level.values.rules;
             (
                 game_rules.bool(Rule::PLAYER_MOVEMENT_CHECK),
                 game_rules.bool(Rule::ELYTRA_MOVEMENT_CHECK),
@@ -387,25 +398,10 @@ impl WorldPlayers {
         };
         let ctx = MoveContext {
             runs_normally,
-            rules: &rules.movement,
-            no_wrong_move_check: false,
-            no_physics: false,
-            dims: Dimensions::of(hybrid_data::entity::ids::PLAYER),
-            blocks: None,
             movement_check,
-            too_fast_exempt: false,
-            fall_distance: 0.0,
-            fly_speed: 0.05,
-            staying_on_surface: false,
             elytra_movement_check,
-            ahead: None,
             allow_flight: global.world.allow_flight,
-            may_fly: false,
-            chunks: None,
-            sleeping: false,
-            fail_move: None,
-            solids: None,
-            resend_block: None,
+            ..MoveContext::new(&rules.movement)
         };
         let protection = self.spawn_protection(global, level);
         let dimension_name = self.level.dimension.clone();
@@ -485,7 +481,7 @@ impl WorldPlayers {
             }
         }
         let entities = &mut level.entities;
-        send_swings(entities, blocks.tracker, swings);
+        send_swings(entities, swings);
         for id in std::mem::take(&mut self.chatting) {
             self.chat_requests(level, global, frame, id, world);
         }
@@ -578,6 +574,7 @@ impl WorldPlayers {
         player: &mut PlayerData,
     ) {
         player.connection.play.fast_break_check = t.rules.digging.fast_break_check;
+        player.connection.play.delayed_break_check = t.rules.digging.delayed_break_check;
         player.connection.guard.immobile_check = t.rules.interaction.immobile_check;
         player.connection.guard.throttle = t.rules.interaction.throttle;
         let Some(entity) = level.entities.store.get(id) else {
@@ -690,9 +687,21 @@ impl WorldPlayers {
         // `PlayerInventorySlotChangeEvent`) before `detectEquipmentUpdates`.
         let slot_change = hybrid_game::hooks::EventKind::InventorySlotChange;
         if hybrid_game::hooks::GameHooks::wants(&hooks, slot_change) {
-            player
-                .advancements
-                .check_inventory(&player.inventory, Some((&hooks, player_uuid)));
+            let world = hybrid_game::hooks::HookWorld::of(&*level.level);
+            let attributes = hybrid_game::player::lent_attributes(
+                player_uuid,
+                player.game_mode,
+                &player.survival,
+                &player.inventory,
+                &player.connection,
+            );
+            hybrid_game::player::check_inventory_lent(
+                &mut player.advancements,
+                &player.inventory,
+                (player_uuid, attributes),
+                &hooks,
+                world,
+            );
         }
         let ctx = MoveContext {
             no_wrong_move_check: matches!(
@@ -733,6 +742,7 @@ impl WorldPlayers {
                 &player.connection,
                 state.flying,
             )),
+            moved: Vec::new(),
         };
         let handled = if t.resume {
             player
@@ -745,6 +755,9 @@ impl WorldPlayers {
         };
         actor = play.actor;
         handle_drops(&mut play, &player.connection);
+        if actor.game_mode != player.game_mode {
+            player.game_mode_changed(actor.game_mode);
+        }
         (handled, actor, hands)
     }
 
@@ -802,7 +815,7 @@ impl WorldPlayers {
             player.client = client;
         }
         if state.respawn {
-            self.respawns.push(id);
+            self.respawns.push((id, false));
         }
         if !player.connection.chat.requests.is_empty() {
             self.chatting.push(id);
@@ -851,7 +864,7 @@ impl WorldPlayers {
         let store = &level.entities.store;
         let (ids, rows) = players.rows_mut();
         if let Some(moves) = self.moves_ahead.get_mut(..rows.len()) {
-            collide_players(compute, store, level, ctx, ids, rows, moves);
+            collide_players(compute, store, level, ctx.rules, ids, rows, moves);
         }
         true
     }
@@ -859,7 +872,7 @@ impl WorldPlayers {
 
 /// Keep the acting player out of the level, preserving the row order used by collision
 /// jobs. A menu backed by another player's slots needs the exclusive menu loan.
-fn with_packet_player(
+pub(super) fn with_packet_player(
     level: &mut Level,
     players: &mut hybrid_world::entity::Dense<PlayerData>,
     row: u32,
@@ -873,22 +886,12 @@ fn with_packet_player(
         hybrid_game::menu::with_menu_owner(level, players, row, f);
         return;
     }
-    let Some((mut actor, moved)) = players.swap_remove(row) else {
-        return;
-    };
-    let last = u32::try_from(players.len()).unwrap_or(u32::MAX);
-    if let Some(other) = moved {
-        level.entities.store.set_kind_row(other, row);
-        level.entities.store.set_kind_row(id, last);
-    }
     level.entities.restore_players(std::mem::take(players));
-    f(&mut actor, level);
-    *players = level.entities.lend_players();
-    players.restore_row(row, id, actor);
-    if let Some(other) = moved {
-        level.entities.store.set_kind_row(other, last);
-        level.entities.store.set_kind_row(id, row);
+    if let Some(mut taken) = level.entities.take_player(id) {
+        f(&mut taken.data, level);
+        level.entities.return_player(taken);
     }
+    *players = level.entities.lend_players();
 }
 
 /// The stacks the handled packets of one player dropped ([`WorldPlayers::play_packets`]),
@@ -907,37 +910,24 @@ fn handle_drops(play: &mut PlayContext<'_>, connection: &Connection) {
                 Swing::Drop,
             ));
         }
-        // Bukkit's `PlayerDropItemEvent` with the item entity before it joins the
-        // world: cancelled, the stack goes back into the inventory (what no longer
-        // fits still falls).
-        if drop.thrown
-            && !drop.stack.is_empty()
+        // Bukkit's `PlayerDropItemEvent` with the item entity before it joins the world, for
+        // thrown stacks and for what the inventory had no room for.
+        if !drop.stack.is_empty()
             && hybrid_game::hooks::GameHooks::wants(
                 hooks,
                 hybrid_game::hooks::EventKind::PlayerDropItem,
             )
         {
-            let (item, count) = (drop.stack.item, drop.stack.count);
-            match hybrid_game::player::throw_item_event(
-                play,
-                &actor,
-                std::mem::take(&mut drop.stack),
-            ) {
-                Ok(false) => continue,
-                Ok(true) => {
-                    play.award_stat(Stat::of(StatType::Dropped, item), count);
-                    play.award_stat(custom::DROP, 1);
+            let thrown = drop.thrown;
+            match hybrid_game::player::throw_item_event(play, &actor, drop) {
+                Ok(fell) => {
+                    if thrown && !fell.is_empty() {
+                        play.award_stat(Stat::of(StatType::Dropped, fell.item), fell.count);
+                        play.award_stat(custom::DROP, 1);
+                    }
                     continue;
                 }
-                Err(mut back) => {
-                    let selected = play.inventory.selected;
-                    play.inventory.add(Some(selected), &mut back, false);
-                    play.inventory.add(None, &mut back, false);
-                    if back.is_empty() {
-                        continue;
-                    }
-                    drop.stack = back;
-                }
+                Err(back) => drop = back,
             }
         }
         // `ServerPlayer.drop` of a stack thrown from the hand.
@@ -994,11 +984,7 @@ fn idle_timeout(
 }
 
 /// Hand swings go to the players that see the swinging one (`sendToTrackingPlayers`).
-fn send_swings(
-    entities: &mut Entities,
-    tracker: &dyn hybrid_world::tracking::EntityTracker,
-    swings: Vec<(EntityId, (Hand, Swing))>,
-) {
+fn send_swings(entities: &mut Entities, swings: Vec<(EntityId, (Hand, Swing))>) {
     for (id, (hand, swing)) in swings {
         let Some(network_id) = entities.store.get(id).map(|e| e.network_id().0) else {
             continue;
@@ -1012,7 +998,7 @@ fn send_swings(
             kind,
             duration,
         });
-        for viewer in super::trackers_of(tracker, entities, id) {
+        for viewer in super::trackers_of(entities, id) {
             if let Some(p) = entities.player(*viewer) {
                 p.connection.sink.send_shared(&packet);
             }
@@ -1061,7 +1047,7 @@ fn collide_players(
     compute: &Compute,
     store: &hybrid_world::entity::EntityStore,
     level: &Level,
-    ctx: MoveContext<'_>,
+    rules: &hybrid_config::MovementRules,
     ids: &[EntityId],
     rows: &mut [hybrid_game::player::PlayerData],
     moves: &mut [hybrid_game::player::MovesAhead],
@@ -1099,7 +1085,7 @@ fn collide_players(
                 },
                 staying_on_surface: flags.contains(EntityFlags::CROUCHING)
                     && !player.survival.flying,
-                ..ctx
+                ..MoveContext::new(rules)
             };
             player
                 .connection
@@ -1176,11 +1162,7 @@ fn load_saved_extras(
     Option<hybrid_nbt::Compound>,
     Vec3,
 ) {
-    let previous_game_mode = saved
-        .and_then(|d| d.get("previousPlayerGameType"))
-        .and_then(Tag::as_i64)
-        .and_then(|v| i32::try_from(v).ok())
-        .and_then(game_mode_by_id);
+    let previous_game_mode = saved.and_then(load_previous_game_mode);
     let tags = saved.map(load_tags).unwrap_or_default();
     let persistent = saved.and_then(|d| match d.get(PERSISTENT_DATA) {
         Some(Tag::Compound(c)) => Some(c.clone()),
@@ -1195,4 +1177,49 @@ fn load_saved_extras(
         global.systems.game.waypoints().insert(uuid, icon);
     }
     (previous_game_mode, tags, persistent, motion)
+}
+
+/// The tab list of a joining player: everyone to it (itself included), it to everyone else.
+fn send_tab_list(global: &Global, sink: &dyn PacketSink, uuid: u128) {
+    let entries = global.roster.players.list(Uuid(uuid));
+    sink.send(&player::player_info_add(&entries));
+    if let Some(own) = entries.iter().find(|e| e.uuid == uuid) {
+        global
+            .roster
+            .players
+            .broadcast_info(&player::player_info_add([own]), Some(Uuid(uuid)));
+    }
+}
+
+/// [`send_tab_list`] after the join listeners and the join message, with what plugins unlisted;
+/// nothing for a player a listener disconnected.
+pub(crate) fn send_player_list(global: &Global, frame: &crate::frame::Frame, uuid: u128) {
+    let Some((sink, _)) = global.roster.players.connection(Uuid(uuid)) else {
+        return;
+    };
+    send_tab_list(global, sink.as_ref(), uuid);
+    crate::client_views::listed(frame, sink.as_ref(), uuid);
+}
+
+/// Publishes a joining player's values for the plugin callbacks of its join (the permission
+/// checks of its command tree) before its world ends a tick with it (only while plugins listen
+/// to events).
+fn publish_joined(
+    entities: &Entities,
+    global: &Global,
+    world: crate::world::WorldId,
+    id: EntityId,
+) {
+    if !global.plugin.plugins.listens() {
+        return;
+    }
+    let Some(generation) = global.world.dimensions.generation(world) else {
+        return;
+    };
+    if let (Some(values), Some(player)) = (
+        hybrid_plugin_bridge::player_values(entities, id, world.0, generation),
+        entities.player(id),
+    ) {
+        player.connection.presence.publish_joined_values(values);
+    }
 }

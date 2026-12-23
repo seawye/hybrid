@@ -10,7 +10,7 @@
 //! and the password is compared in constant time and never logged. Addresses count by
 //! [`crate::ip_key`] (IPv6 by /64).
 
-use crate::limits::{AddressMap, ConnectionLimiter};
+use crate::limits::{AddressMap, ConnectionGuard, ConnectionLimiter, ConnectionLimits};
 use hybrid_platform::net::{TcpListener, TcpStream};
 use hybrid_platform::time::{Duration, Instant};
 use std::net::{IpAddr, SocketAddr};
@@ -47,8 +47,8 @@ pub struct RconConfig {
     pub bind: SocketAddr,
     /// `rcon.password` (not empty).
     pub password: String,
-    /// Connections open at the same time; one address may hold a quarter of them (at least
-    /// one).
+    /// Connections open at the same time that have not logged in yet; one address may hold a
+    /// quarter of them (at least one). Those that have logged in count apart, as many again.
     pub max_connections: usize,
     /// Failed logins per address and minute.
     pub max_failed_logins: u32,
@@ -67,14 +67,23 @@ impl std::fmt::Debug for RconConfig {
     }
 }
 
-/// Runs a command line of the RCON client at the address as the RCON source and passes its
-/// output to the reply, on the server's thread (`DedicatedServer.runCommand`).
-pub type RconRunner = Arc<dyn Fn(String, SocketAddr, Box<dyn FnOnce(String) + Send>) + Send + Sync>;
+/// Runs a command line of one connection as the RCON source and passes its output to the
+/// reply, on the server's thread (`DedicatedServer.runCommand`).
+pub type RconRunner = Box<dyn Fn(String, Box<dyn FnOnce(String) + Send>) + Send + Sync>;
+
+/// Makes the runner of a connection from the address.
+pub type RconConnect = Arc<dyn Fn(SocketAddr) -> RconRunner + Send + Sync>;
+
+/// Addresses that logged in and are remembered at most ([`Failures::proven`]).
+const MAX_PROVEN: usize = 64;
 
 /// Failed logins per address, and of all addresses together, in the current window.
 struct Failures {
     per_address: Mutex<AddressMap<(Instant, u32)>>,
     total: Mutex<(Instant, u32)>,
+    /// Address groups that logged in, the latest last: like loopback, they can still log in
+    /// while the failures of all others used up the common limit.
+    proven: Mutex<Vec<IpAddr>>,
 }
 
 impl Default for Failures {
@@ -82,6 +91,7 @@ impl Default for Failures {
         Self {
             per_address: Mutex::new(AddressMap::new(FAILURE_WINDOW, MAX_TRACKED)),
             total: Mutex::new((hybrid_platform::time::now(), 0)),
+            proven: Mutex::default(),
         }
     }
 }
@@ -91,8 +101,29 @@ impl Failures {
         max.saturating_mul(GLOBAL_FAILURES_FACTOR).max(64)
     }
 
+    /// `ip` logged in with the password.
+    fn succeeded(&self, ip: IpAddr) {
+        let key = crate::ip_key(ip);
+        let mut proven = self.proven.lock().unwrap_or_else(PoisonError::into_inner);
+        proven.retain(|k| *k != key);
+        if proven.len() >= MAX_PROVEN {
+            proven.remove(0);
+        }
+        proven.push(key);
+    }
+
+    /// Whether the common limit does not apply to `ip`.
+    fn exempt(&self, ip: IpAddr) -> bool {
+        ip.to_canonical().is_loopback()
+            || self
+                .proven
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains(&crate::ip_key(ip))
+    }
+
     fn blocked(&self, ip: IpAddr, max: u32) -> bool {
-        {
+        if !self.exempt(ip) {
             let total = self.total.lock().unwrap_or_else(PoisonError::into_inner);
             if total.0.elapsed() < FAILURE_WINDOW && total.1 >= Self::global_max(max) {
                 return true;
@@ -117,7 +148,8 @@ impl Failures {
             total.1 = total.1.saturating_add(1);
             if total.1 == Self::global_max(max) {
                 log::warn!(
-                    "RCON: {} failed logins within a minute; refusing logins until it ends",
+                    "RCON: {} failed logins within a minute; until it ends only addresses that \
+                     logged in before and this machine can log in",
                     total.1
                 );
             }
@@ -132,32 +164,39 @@ impl Failures {
             *entry = (now, 0);
         }
         entry.1 = entry.1.saturating_add(1);
-        entry.1 >= max || all
+        entry.1 >= max || (all && !self.exempt(ip))
     }
 }
 
 /// Binds the listener and starts accepting on the current tokio runtime.
-pub(crate) async fn bind(config: RconConfig, runner: RconRunner) -> std::io::Result<SocketAddr> {
+pub(crate) async fn bind(config: RconConfig, connect: RconConnect) -> std::io::Result<SocketAddr> {
     let listener = hybrid_platform::net::listen(config.bind).await?;
     let local = listener.local_addr()?;
     log::info!("RCON running on {local}");
     let shared = Arc::new(Listener {
-        connections: ConnectionLimiter::new(
-            config.max_connections.max(1),
-            u32::try_from(config.max_connections.checked_div(4).unwrap_or(1).max(1))
-                .unwrap_or(u32::MAX),
-        ),
+        connections: connections(config.max_connections),
         failures: Failures::default(),
         config,
-        runner,
+        connect,
     });
     tokio::spawn(accept_loop(listener, shared));
     Ok(local)
 }
 
+/// The connection limits: the places of connections that have not logged in are their own, and
+/// an address that holds many of them loses them to one that holds few.
+fn connections(max: usize) -> Arc<ConnectionLimiter> {
+    let max = max.max(1);
+    let per_address = u32::try_from(max.checked_div(4).unwrap_or(1).max(1)).unwrap_or(u32::MAX);
+    ConnectionLimiter::with_limits(ConnectionLimits {
+        max_pending: max,
+        ..ConnectionLimits::new(max.saturating_mul(2), per_address)
+    })
+}
+
 struct Listener {
     config: RconConfig,
-    runner: RconRunner,
+    connect: RconConnect,
     connections: Arc<ConnectionLimiter>,
     failures: Failures,
 }
@@ -185,13 +224,13 @@ async fn accept_loop(listener: TcpListener, shared: Arc<Listener>) {
         {
             continue;
         }
-        let Some(permit) = shared.connections.admit(addr.ip()) else {
+        let Some(mut permit) = shared.connections.admit(addr.ip()) else {
             continue;
         };
         let shared = Arc::clone(&shared);
         tokio::spawn(async move {
             let _ = socket.set_nodelay(true);
-            let _ = client(socket, addr, &shared).await;
+            let _ = client(socket, addr, &shared, &mut permit).await;
             log::info!("Thread RCON Client {} shutting down", shared.show(addr));
             drop(permit);
         });
@@ -263,7 +302,13 @@ fn same_secret(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-async fn client(mut socket: TcpStream, addr: SocketAddr, shared: &Listener) -> std::io::Result<()> {
+async fn client(
+    mut socket: TcpStream,
+    addr: SocketAddr,
+    shared: &Listener,
+    permit: &mut ConnectionGuard,
+) -> std::io::Result<()> {
+    let runner = (shared.connect)(addr);
     let mut authed = false;
     let mut buf = [0u8; MAX_PACKET];
     let started = hybrid_platform::time::now();
@@ -283,7 +328,10 @@ async fn client(mut socket: TcpStream, addr: SocketAddr, shared: &Listener) -> s
         let len = if authed {
             read.await?
         } else {
-            before_login(started, read).await?
+            tokio::select! {
+                len = before_login(started, read) => len?,
+                () = permit.evicted() => return Ok(()),
+            }
         };
         let request = buf
             .get(..len)
@@ -294,9 +342,8 @@ async fn client(mut socket: TcpStream, addr: SocketAddr, shared: &Listener) -> s
             EXEC_COMMAND if authed => {
                 let command = request.body;
                 let (tx, rx) = tokio::sync::oneshot::channel();
-                (shared.runner)(
+                runner(
                     command.clone(),
-                    addr,
                     Box::new(move |output| {
                         let _ = tx.send(output);
                     }),
@@ -311,6 +358,8 @@ async fn client(mut socket: TcpStream, addr: SocketAddr, shared: &Listener) -> s
                 let password = shared.config.password.as_bytes();
                 if !request.body.is_empty() && same_secret(request.body.as_bytes(), password) {
                     authed = true;
+                    permit.joined();
+                    shared.failures.succeeded(addr.ip());
                     encode(&mut out, request.id, AUTH_RESPONSE, "");
                 } else {
                     authed = false;
@@ -392,6 +441,41 @@ mod tests {
         assert!(!failures.fail(ip, 2));
         assert!(failures.fail(other, 2), "same /64");
         assert!(failures.blocked(ip, 2));
+    }
+
+    /// Failed logins from many addresses use up the common limit for unknown addresses only:
+    /// this machine and addresses that logged in before keep their own limit.
+    #[test]
+    fn the_common_limit_spares_proven_addresses() {
+        let failures = Failures::default();
+        let ip = |n: u8| IpAddr::from([192, 0, 2, n]);
+        let (proven, unknown) = (ip(200), ip(201));
+        let loopback = IpAddr::from([127, 0, 0, 1]);
+        failures.succeeded(proven);
+        for n in 0..16 {
+            for _ in 0..5 {
+                failures.fail(ip(n), 5);
+            }
+        }
+        assert!(failures.blocked(unknown, 5));
+        assert!(!failures.blocked(proven, 5) && !failures.blocked(loopback, 5));
+        assert!(!failures.fail(proven, 2));
+        assert!(failures.fail(proven, 2), "its own limit stays");
+        assert!(failures.blocked(proven, 2));
+    }
+
+    /// Silent connections of many addresses do not keep a newcomer out, and those that logged
+    /// in do not take the places of others.
+    #[test]
+    fn silent_connections_give_way() {
+        let limiter = connections(16);
+        let ip = |n: u8| IpAddr::from([192, 0, 2, n]);
+        let held: Vec<_> = (0..32).filter_map(|n| limiter.admit(ip(n / 4))).collect();
+        assert_eq!(held.len(), 16);
+        std::thread::sleep(Duration::from_millis(2100));
+        let mut admin = limiter.admit(ip(200)).expect("a silent one gives way");
+        admin.joined();
+        assert!(limiter.admit(ip(201)).is_some());
     }
 
     #[test]

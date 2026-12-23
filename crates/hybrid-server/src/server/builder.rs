@@ -4,6 +4,7 @@
 use super::*;
 use hybrid_datapack::LoadedPacks;
 
+mod level_setup;
 mod setup;
 use setup::{MemoryHooks, load_config, log_slot, start_compute};
 
@@ -289,7 +290,7 @@ impl ServerBuilder {
         // Plugins load first: they register commands, events and slot providers. The Vanilla
         // data pack (downloaded and unpacked on the first start) is prepared meanwhile, once
         // the Open Bukkit Layer and its Java runtime are installed.
-        let (plugins, packet_tap, vanilla) =
+        let (plugins, net_hooks, vanilla) =
             crate::plugins::load(&dir, &config, self.vanilla_pack.server_jar(), || {
                 crate::net::VanillaRoot::start(&self.vanilla_pack, &dir)
             });
@@ -302,7 +303,6 @@ impl ServerBuilder {
         let level_name = config.properties.level_name.clone();
         let level_dir = dir.join(&level_name);
         let session_lock = backup::lock_and_restore(&dir, &level_dir, &config)?;
-        crate::worlds::upgrade_old_world(&dir, &level_name, &config)?;
         let layout = crate::world_format::layout(&config);
         let data = (self.player_data, &plugins, self.chunk_storage.empty());
         let (writer, player_store) = setup::player_data(data, &config, &dir, &events)?;
@@ -326,7 +326,7 @@ impl ServerBuilder {
         let format_plan = adopt_layout(env, &dimensions)?;
         let chat = chat_settings(&config, services_keys);
         phases.lap("layout");
-        let level_setup = level_setup(env, &prepared.worlds);
+        let level_setup = level_setup::level_setup(env, &prepared.worlds, &dimensions, &plugins);
         let world_players = prepared.worlds.into_iter();
         let packs = prepared.packs.map(Arc::new);
         let pack_set = packs.as_deref();
@@ -368,7 +368,7 @@ impl ServerBuilder {
             opened_packs: &selected.opened,
             templates,
             plugins,
-            packet_tap,
+            net_hooks,
             harness: self.harness,
             version: &self.version,
             host: &self.host,
@@ -505,7 +505,8 @@ fn prepare(
     Ok((prepared, services_keys))
 }
 
-/// Moves the world's dimension folders to the configured layout and plans its format.
+/// Moves the world's dimension folders to the configured layout, settles their UUIDs and plans
+/// the world's format.
 fn adopt_layout(
     env: StartEnv<'_>,
     dimensions: &crate::dimensions::Dimensions,
@@ -517,23 +518,8 @@ fn adopt_layout(
     for line in moved {
         log::warn!("storage.layout = {layout:?}: {line}");
     }
+    crate::worlds::world_uid::settle_default_world(layout, env.dir, level_name, dimensions)?;
     crate::world_format::plan(env.config, env.dir, level_name, dimensions)
-}
-
-/// What `level.dat` gets from the server's settings.
-fn level_setup(
-    env: StartEnv<'_>,
-    worlds: &[crate::players::WorldPlayers],
-) -> crate::level::LevelSetup {
-    let config = env.config;
-    crate::level::LevelSetup {
-        level_name: env.level_name.to_owned(),
-        game_type: crate::players::game_mode_id(config.properties.gamemode),
-        hardcore: config.properties.hardcore,
-        spawn: worlds
-            .first()
-            .map_or((hybrid_base::Vec3::ZERO, 0.0), |w| w.level.spawn),
-    }
 }
 
 /// Gives block behaviour its tags.
@@ -888,7 +874,7 @@ struct GlobalParts<'a> {
     opened_packs: &'a [hybrid_datapack::OpenedPack],
     templates: Arc<hybrid_worldgen::template::StructureTemplateManager>,
     plugins: hybrid_plugin_host::PluginHost,
-    packet_tap: Arc<hybrid_protocol::tap::PacketTap>,
+    net_hooks: crate::plugins::NetHooks,
     harness: bool,
     version: &'a str,
     host: &'a crate::Host,
@@ -938,6 +924,9 @@ fn new_global(
         parts.level_setup,
         env.writer.clone(),
     );
+    if let Some(difficulty) = level.moved_difficulty {
+        level_setup::keep_moved_difficulty(dir, difficulty);
+    }
     level.set_data_configuration(&parts.pack_config, Some(&parts.data_packs.features));
     phases.lap("level state");
     // `MinecraftServer.randomSequences`: shared by all worlds and `/random`, restored from
@@ -946,13 +935,15 @@ fn new_global(
         hybrid_game::random_sequences::RandomSequences::new(parts.seed),
     ));
     let server_icon = crate::admin::server_icon_png(dir, &config.properties.level_name);
-    let extra_worlds: Vec<&str> = config
-        .extra_worlds
-        .iter()
-        .map(|w| w.name.as_str())
-        .collect();
+    let extra_worlds: Vec<_> = config.extra_worlds.iter().map(|w| &*w.name).collect();
     let operator = crate::operator::OperatorState::load(dir, &extra_worlds);
     let journal = level.writer().journal().cloned();
+    let game_systems = crate::systems::GameSystems::new(
+        level_dir.to_path_buf(),
+        u8::try_from(config.properties.function_permission_level).unwrap_or(2),
+        Arc::clone(&random_sequences),
+    );
+    let tags = game_systems.shared_tags();
     let global = Arc::new_cyclic(|this| Global {
         roster: crate::global::Roster {
             players: PlayerList::new(max_players),
@@ -965,7 +956,8 @@ fn new_global(
             network_ids: Arc::new(NetworkIds::new()),
             chat: parts.chat,
             chat_types: parts.chat_types,
-            online_mode: config.properties.online_mode,
+            online_mode: config.players_have_accounts(),
+            lookups: hybrid_net::profiles::PlayerLookup::default(),
             force_game_mode: config.properties.force_gamemode,
         },
         world: crate::global::WorldState {
@@ -981,15 +973,12 @@ fn new_global(
             allow_flight: config.properties.allow_flight,
         },
         systems: crate::global::Systems {
-            game: crate::systems::GameSystems::new(
-                level_dir.to_path_buf(),
-                u8::try_from(config.properties.function_permission_level).unwrap_or(2),
-                Arc::clone(&random_sequences),
-            ),
+            game: game_systems,
             packs: parts
                 .data_packs
                 .with_loaded(parts.packs.cloned(), parts.harness),
             commands: std::sync::RwLock::new(Arc::new(commands)),
+            answers: Arc::default(),
         },
         ticking: crate::global::Ticking {
             clock,
@@ -1013,14 +1002,15 @@ fn new_global(
         plugin: crate::global::PluginParts::new(
             config.server.proxy.bungeecord || !config.server.proxy.velocity_secret.is_empty(),
             parts.plugins,
-            parts.packet_tap,
+            parts.net_hooks,
             journal,
+            tags,
         ),
         edge: crate::global::Edge {
             bedrock: std::sync::OnceLock::new(),
             connections: std::sync::OnceLock::new(),
             version: parts.version.to_owned(),
-            motd: std::sync::Mutex::new(None),
+            motd: crate::global::Motd::new(&config.properties.motd),
             server_data: std::sync::RwLock::new(crate::admin::server_data(
                 hybrid_protocol::text::Component::text(config.properties.motd.clone()),
                 server_icon.clone(),
@@ -1035,6 +1025,9 @@ fn new_global(
             broadcast_rcon_to_ops: config.properties.broadcast_rcon_to_ops,
         },
         host: parts.host.clone(),
+        departures: crate::world::travel::Departures::default(),
+        returning: crate::world::travel::Returning::default(),
+        server_tick: std::sync::atomic::AtomicU64::new(0),
         this: this.clone(),
     });
     phases.lap("global");
@@ -1099,7 +1092,10 @@ fn start_net(
         (network, inherited),
         global.roster.chat.enforce_secure,
         Arc::clone(&global.edge.language),
-        Arc::clone(&global.plugin.packet_tap),
+        (
+            Arc::clone(&global.plugin.packet_tap),
+            Arc::clone(&global.plugin.http),
+        ),
         (
             match config.server.threads.network {
                 0 => budget.limits().default_network_threads(),
@@ -1119,7 +1115,10 @@ fn start_net(
                     }
                 }))
             }),
-            Some(crate::plugins::server_ping::hook(&plugin_frame)),
+            hybrid_net::Hooks {
+                status: Some(crate::plugins::server_ping::hook(&plugin_frame)),
+                configure: Some(crate::plugins::player_configure::hook(&plugin_frame)),
+            },
         ),
         // One core: the writers frame and compress after the tick, not in the middle of it.
         budget.scarce().then(Arc::default),
@@ -1334,7 +1333,7 @@ struct ServerParts {
     factory: crate::worlds::WorldFactory,
     world_gen: crate::world_setup::WorldGen,
     io: IoPool,
-    session_lock: hybrid_platform::fs::File,
+    session_lock: WorldLock,
     events: crate::events::Events,
     configure: Option<fn(&mut Config)>,
 }
@@ -1399,11 +1398,12 @@ impl Server {
             warmed_up: false,
             ticks_until_autosave: 0,
             pending_world_saves: hybrid_base::hash::FxHashMap::default(),
+            waiting_saves: super::save::WaitingSaves::default(),
             average_tick_nanos: 0.0,
             last_tick_nanos: 0,
             tick_log: open_tick_log(),
             running: true,
-            crashed: None,
+            crashed: Vec::new(),
             heartbeat: parts.heartbeat,
             watch,
             watchdog: Some(watchdog),
@@ -1443,7 +1443,8 @@ impl Server {
         self.ticks_until_autosave = self.autosave_interval();
         let _ = self.frame.handle.set(self.handle());
         if let Some(net) = &self.net {
-            crate::admin::start_rcon(&self.config, &net.network, self.handle());
+            let answers = Arc::clone(&self.global.systems.answers);
+            crate::admin::start_rcon(&self.config, &net.network, self.handle(), answers);
             crate::admin::start_query(&self.config, &net.network, Arc::clone(&net.query));
         }
         let dims = &self.global.world.dimensions;
@@ -1463,6 +1464,7 @@ impl Server {
             .plugin
             .plugins
             .enable_all(&mut lent::LentWorlds::new(self));
+        self.review_required_at_start();
         phases.lap("extra worlds, plugins");
         let bots = self.config.server.debug.test_bots;
         if bots > 0

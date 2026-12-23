@@ -443,7 +443,8 @@ pub fn clear(args: &Args, source: &CommandSource, env: &mut Env<'_>) -> Result<i
     let counting = max == 0;
     let mut tracker = Tracker::<Component>::default();
     for player in &players {
-        let count = if let Some((level, id)) = env.target_level(player) {
+        let count = if let Some((mut level, id)) = env.target_level(player) {
+            let level = &mut *level;
             let data = level.game_data_arc().cloned();
             clear_player(
                 data.as_deref(),

@@ -17,6 +17,11 @@ fn pair() -> (TcpListener, TcpStream, TcpStream) {
     (listener, server, client)
 }
 
+/// The longest host a client may send, with the query clients since 26.4 append.
+fn long_host() -> String {
+    format!("{:a<1024}:25565", "mc.example.org.?_o=")
+}
+
 fn handed(stream: TcpStream, write_cipher: Option<[u8; 32]>, threshold: i32) -> Handed {
     Handed {
         stream,
@@ -30,11 +35,12 @@ fn handed(stream: TcpStream, write_cipher: Option<[u8; 32]>, threshold: i32) -> 
         info: ClientInfo::default(),
         brand: Some("vanilla".to_owned()),
         standing: Some(Standing::from_bits(1)),
+        client_version: Some(776),
         threshold,
         read_cipher: Some([7; 32]),
         write_cipher,
         pending: vec![1, 2, 3],
-        virtual_host: Some("play.example.org:25565".to_owned()),
+        virtual_host: Some(long_host()),
     }
 }
 
@@ -71,6 +77,7 @@ fn package_survives_encoding() {
             signaling: None,
         }),
         started: 1_700_000_000_123,
+        lost: Vec::new(),
     };
     let data = package.encode();
     // The decoded package owns the descriptors now: it takes them from `owned` by number.
@@ -109,11 +116,94 @@ fn package_survives_encoding() {
     assert_eq!(c.info, ClientInfo::default());
     assert_eq!(c.brand.as_deref(), Some("vanilla"));
     assert_eq!(c.standing, Some(Standing::from_bits(1)));
+    assert_eq!(c.client_version, Some(776));
     assert_eq!(c.threshold, 256);
     assert_eq!(c.read_cipher, Some([7; 32]));
     assert_eq!(c.write_cipher, Some([9; 32]));
     assert_eq!(c.pending, vec![1, 2, 3]);
-    assert_eq!(c.virtual_host.as_deref(), Some("play.example.org:25565"));
+    assert_eq!(c.virtual_host, Some(long_host()));
+}
+
+/// The package of three players, the second one's part changed by `damage`, read again: the
+/// names of the players it keeps and what it says about the others.
+fn read_with_damage(damage: impl FnOnce(&mut Vec<u8>, usize)) -> (Vec<String>, Vec<String>) {
+    let mut package = Package::default();
+    let mut clients = Vec::new();
+    for (i, name) in ["Alex", "Steve", "Efe"].into_iter().enumerate() {
+        let (_, server, client) = pair();
+        let mut c = handed(server, None, 256);
+        name.clone_into(&mut c.profile.name);
+        c.client_version = i32::try_from(i).ok();
+        package.connections.push(c);
+        clients.push(client);
+    }
+    let mut data = package.encode();
+    let steve = data
+        .windows(5)
+        .position(|w| w == b"Steve")
+        .expect("the second player");
+    damage(&mut data, steve);
+    let mut owned: Vec<OwnedFd> = std::mem::take(&mut package.connections)
+        .into_iter()
+        .map(|c| OwnedFd::from(c.stream))
+        .collect();
+    let mut decoded = Package::decode(&data, |fd| {
+        let at = owned.iter().position(|o| o.as_raw_fd() == fd)?;
+        Some(owned.swap_remove(at))
+    })
+    .expect("the package itself is fine");
+    for c in &decoded.connections {
+        let order = ["Alex", "Steve", "Efe"];
+        let at = order.iter().position(|n| *n == c.profile.name);
+        let version = at.and_then(|i| i32::try_from(i).ok());
+        // Where the versions are is unknown once players after a broken one are lost.
+        let known = decoded.lost.len() < 2;
+        assert_eq!(c.client_version, version.filter(|_| known));
+    }
+    let kept = std::mem::take(&mut decoded.connections);
+    (
+        kept.into_iter().map(|c| c.profile.name).collect(),
+        std::mem::take(&mut decoded.lost),
+    )
+}
+
+#[test]
+fn one_unreadable_connection_does_not_cost_the_others() {
+    // The length of the name: everything after it is read from the wrong place.
+    let (kept, lost) = read_with_damage(|data, name| {
+        if let Some(len) = name.checked_sub(1).and_then(|at| data.get_mut(at)) {
+            *len = 200;
+        }
+    });
+    assert_eq!(kept, ["Alex", "Efe"]);
+    assert!(lost.len() == 1 && lost.iter().all(|l| l.starts_with("Steve: ")));
+
+    // A descriptor that is not there (before the UUID and the name's length).
+    let no_socket = |data: &mut Vec<u8>, name: usize| {
+        let at = name.saturating_sub(21);
+        if let Some(fd) = data.get_mut(at..at.saturating_add(4)) {
+            fd.copy_from_slice(&(-1i32).to_be_bytes());
+        }
+    };
+    let (kept, lost) = read_with_damage(no_socket);
+    assert_eq!(kept, ["Alex", "Efe"]);
+    assert!(lost.len() == 1 && lost.iter().all(|l| l.starts_with("Steve: ")));
+}
+
+#[test]
+fn package_without_an_index_keeps_who_it_can() {
+    let cut = |data: &mut Vec<u8>| data.truncate(data.len().saturating_sub(INDEX.len()));
+    let (kept, lost) = read_with_damage(|data, _| cut(data));
+    assert_eq!(kept, ["Alex", "Steve", "Efe"]);
+    assert_eq!(lost, Vec::<String>::new());
+    let (kept, lost) = read_with_damage(|data, name| {
+        cut(data);
+        if let Some(len) = name.checked_sub(1).and_then(|at| data.get_mut(at)) {
+            *len = 200;
+        }
+    });
+    assert_eq!(kept, ["Alex"]);
+    assert_eq!(lost.len(), 2);
 }
 
 #[test]

@@ -218,11 +218,7 @@ fn other_can_survive(
         }
         Class::SoulFire => t.soul_fire_base_blocks.contains(level.block(pos.below())),
         Class::Frogspawn => {
-            let below = pos.below();
-            let fluid = level.fluid(below);
-            (tags().fluids.supports_frogspawn.contains(fluid)
-                || t.supports_frogspawn.contains(level.block(below)))
-                && level.fluid(below.above()).is_empty()
+            supports_frogspawn(level.block(pos.below())) && level.fluid(pos).is_empty()
         }
         Class::Kelp
         | Class::KelpPlant
@@ -334,10 +330,8 @@ pub(crate) fn may_place_on(
         Class::Crop | Class::PitcherCrop => t.supports_crops.contains(below),
         Class::DryVegetation => t.supports_dry_vegetation.contains(below),
         Class::LilyPad => {
-            (tags()
-                .fluids
-                .supports_lily_pad
-                .contains(level.fluid(below_pos))
+            let fluid = level.fluid(below_pos);
+            (fluid.info().source && tags().fluids.supports_lily_pad.contains(fluid)
                 || t.supports_lily_pad.contains(below))
                 && level.fluid(below_pos.above()).is_empty()
         }
@@ -374,6 +368,14 @@ pub(crate) fn may_place_on(
         Class::WitherRose => t.supports_wither_rose.contains(below),
         _ => t.supports_vegetation.contains(below),
     }
+}
+
+/// `FrogspawnBlock.supportsFrogSpawn` of the block below the spawn: a source of a supporting
+/// fluid or a supporting block.
+pub fn supports_frogspawn(below: BlockState) -> bool {
+    let fluid = below.fluid_state();
+    fluid.info().source && tags().fluids.supports_frogspawn.contains(fluid)
+        || tags().blocks.supports_frogspawn.contains(below)
 }
 
 /// `fluidState.isSourceOfType(Fluids.WATER)`.

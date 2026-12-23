@@ -12,7 +12,8 @@ use hybrid_protocol::components::{Ref, registry_refs_in};
 /// The id tables entity data and particles need.
 pub(crate) struct Tables<'a> {
     pub maps: &'a dyn Maps,
-    pub block_state: &'static Remap,
+    /// Block states, newer → older ([`Remap::to_old`]).
+    pub block_state: &'a [u16],
     pub particle_type: &'static Remap,
     /// Particle type names of the newer version, by id (to find the option codec).
     pub particle_names: &'static [&'static str],
@@ -163,7 +164,7 @@ fn value_to_old(
         s::BLOCK_STATE | s::OPTIONAL_BLOCK_STATE => {
             // The optional form writes 0 (air) for none.
             let state = r.varint()?;
-            write_varint(out, t.block_state.older(state).unwrap_or(0));
+            write_varint(out, crate::table::lookup(t.block_state, state).unwrap_or(0));
         }
         s::PARTICLE => return particle(r, out, t, refs),
         s::PARTICLES => {
@@ -288,7 +289,7 @@ fn particle_options(
     match name.trim_start_matches("minecraft:") {
         "block" | "block_marker" | "falling_dust" | "dust_pillar" | "block_crumble" => {
             let state = r.varint()?;
-            write_varint(out, t.block_state.older(state).unwrap_or(0));
+            write_varint(out, crate::table::lookup(t.block_state, state).unwrap_or(0));
         }
         // GeyserParticleOptions: water blocks.
         "geyser" | "geyser_plume" => io::bytes(r, out, 4)?,

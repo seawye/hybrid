@@ -71,7 +71,11 @@ fn use_item_on(
         return ItemInteraction::TryWithEmptyHand;
     };
     if fill_level < 7 {
-        let new_state = add_layer(level, Some(ctx.player), state, pos, &provider);
+        let Some(new_state) = add_layer(level, Some(ctx.player), state, pos, &provider, stack)
+        else {
+            level.player_effect(ctx.player, super::PlayerEffect::Denied);
+            return ItemInteraction::Pass;
+        };
         level.level_event(None, 1500, pos, i32::from(new_state != state));
         level.award_stat(ctx.player, Stat::of(StatType::Used, stack.item), 1);
         stack.shrink(1);
@@ -146,22 +150,31 @@ pub fn empty(
     new_state
 }
 
-/// `ComposterBlock.addLayer`.
+/// `ComposterBlock.addLayer` of `stack`; `None` when a plugin cancels it.
 pub(super) fn add_layer(
     level: &mut Level,
     source: Option<EntityId>,
     state: BlockState,
     pos: BlockPos,
     provider: &IntProvider,
-) -> BlockState {
+    stack: &ItemStack,
+) -> Option<BlockState> {
     let mut random = level.lend_random();
     let layers = provider_at(provider, level, pos, source, state, &mut random);
     level.restore_random(random);
+    let layers = crate::hook_events::compost(level, &level.entities, source, pos, stack, layers)?;
     if layers <= 0 {
-        return state;
+        return Some(state);
     }
-    let new_level = (state.get(LEVEL).unwrap_or(0) + layers).clamp(0, 7);
+    let new_level = state
+        .get(LEVEL)
+        .unwrap_or(0)
+        .saturating_add(layers)
+        .clamp(0, 7);
     let new_state = state.set(LEVEL, new_level);
+    if source.is_some_and(|s| !crate::hook_events::change_block_in(level, s, pos, new_state)) {
+        return None;
+    }
     level.set_block_and_update(pos, new_state);
     level.game_event_block(
         events().block_change,
@@ -175,12 +188,12 @@ pub(super) fn add_layer(
     if new_level == 7 {
         level.schedule_block_tick(pos, state.block(), 20);
     }
-    new_state
+    Some(new_state)
 }
 
 /// A hopper puts `stack` into a composter below level 7 (`InputContainer.setItem` →
-/// `setChanged`): the item becomes a layer at once, after `COMPOST_ITEM` (Paper's
-/// `CompostItemEvent`; cancelled, the item stays out; a plugin may keep the level from rising).
+/// `setChanged`): the item becomes a layer at once, unless a plugin cancels it: then it stays
+/// out.
 pub(super) fn hopper_insert(
     level: &mut Level,
     pos: BlockPos,
@@ -190,17 +203,8 @@ pub(super) fn hopper_insert(
     let Some(provider) = compostable(level.game_data(), stack) else {
         return;
     };
-    let kind = crate::hooks::EventKind::CompostItem;
-    let ev = super::hook_events::fire(level, kind, |base| crate::hooks::Event {
-        pos,
-        item: crate::hooks::item_snbt(stack),
-        flags: 1,
-        ..base
-    });
-    let new_state = match ev {
-        Some(ev) if ev.cancelled => return,
-        Some(ev) if ev.flags & 1 == 0 => state,
-        _ => add_layer(level, None, state, pos, &provider),
+    let Some(new_state) = add_layer(level, None, state, pos, &provider, stack) else {
+        return;
     };
     level.level_event(None, 1500, pos, i32::from(new_state != state));
 }

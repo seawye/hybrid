@@ -137,6 +137,7 @@ pub struct Listen {
     id: i32,
     priority: i32,
     flags: u32,
+    filter: Vec<u8>,
 }
 
 /// Listens to packets of one id (or every id with [`abi::network::packet_id::ANY`]) in one
@@ -152,6 +153,7 @@ pub fn listen(clientbound: bool, state: u32, id: i32) -> Listen {
         id,
         priority: abi::priority::NORMAL,
         flags: 0,
+        filter: Vec::new(),
     }
 }
 
@@ -224,6 +226,15 @@ impl Listen {
         self
     }
 
+    /// Only sees packets whose body contains `bytes` (as the listener would see it: after the
+    /// replacements of earlier listeners), e.g. a string tag named `translate`; the server tests
+    /// that before it calls the plugin, so other packets cost the plugin nothing. At most
+    /// [`abi::network::network_limits::MAX_FILTER`] bytes (`hybrid.network` 1.6).
+    pub fn filter(mut self, bytes: &[u8]) -> Self {
+        self.filter = bytes.to_vec();
+        self
+    }
+
     /// Registers the listener. It runs on the connection's network thread, without the
     /// plugin's state and without a world; keep it short.
     pub fn handle(
@@ -241,6 +252,7 @@ impl Listen {
             run: run_listener,
             drop: Some(drop_box::<Box<Listener>>),
             user: user.user(),
+            filter: abi::Bytes::new(&self.filter),
         };
         user.settle(raw::network::subscribe(&spec))
     }

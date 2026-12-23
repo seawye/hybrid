@@ -348,6 +348,19 @@ pub(super) fn travel_motion(
         super::travel::fall_flying_collisions(entity, player, env, motion.last_speed);
         return;
     }
+    // The end of `Entity.move`: the block speed factor where the step took the player (honey
+    // or soul sand below slows its knockback and pushes; `noPhysics`: none).
+    let factor = if player.game_mode == GameMode::Spectator {
+        1.0
+    } else {
+        f64::from(super::travel::block_speed_factor(
+            env,
+            player,
+            flags,
+            entity.as_ref().pos() + vertical.movement,
+        ))
+    };
+    let v = Vec3::new(v.x * factor, v.y, v.z * factor);
     let m = if fluids.in_water() {
         let slow_down = super::travel::player_water_slow_down(player, flags);
         super::travel::water_motion(

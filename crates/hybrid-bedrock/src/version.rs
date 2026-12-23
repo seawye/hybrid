@@ -20,7 +20,7 @@ const P26_50: i32 = 2193;
 const P26_60: i32 = 2225;
 /// Bedrock 1.26.70: the SCTP recovery profile in network settings, start delay and entity
 /// attachment of `play_sound`, transfer UI options.
-const P26_70: i32 = 2259;
+pub const P26_70: i32 = 2259;
 
 /// One supported Bedrock network protocol.
 #[derive(Debug)]

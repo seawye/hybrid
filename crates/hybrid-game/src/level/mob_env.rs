@@ -8,6 +8,7 @@ use hybrid_base::BlockPos;
 use hybrid_data::block::BlockState;
 
 use super::Level;
+use crate::actions::{Game, RidingActions};
 use crate::contact_blocks::BlockAccess;
 use crate::contact_blocks::BlockFacts;
 use crate::output::Effect;
@@ -56,6 +57,7 @@ pub fn with_mob_env<R>(
         let mut env = Env {
             types,
             data: level_ref.game_data(),
+            level: Some(level_ref),
             seeds: &level_ref.seeds,
             facts,
             blocks: &blocks,
@@ -79,6 +81,7 @@ pub fn with_mob_env<R>(
                 entities: None,
                 player: None,
                 attributes: None,
+                held: None,
             },
             display_name: &names,
             entity_team: &|_| None,
@@ -99,6 +102,12 @@ fn apply(level: &mut Level, out: Vec<Effect>, mut cx: MobContext) {
         match effect {
             Effect::Tracking { entity, packet, .. } => {
                 if let Some(pos) = level.entities.store.get(entity).map(|e| e.pos()) {
+                    level.output().push_nearby((pos, 160.0, packet));
+                }
+            }
+            Effect::Damage { entity, packet, .. } => {
+                if let Some(pos) = level.entities.store.get(entity).map(|e| e.pos()) {
+                    let packet = hybrid_protocol::SharedPacket::of(&packet);
                     level.output().push_nearby((pos, 160.0, packet));
                 }
             }
@@ -161,5 +170,77 @@ fn apply(level: &mut Level, out: Vec<Effect>, mut cx: MobContext) {
             action.apply_to_level(level);
         }
     }
-    cx.despawn_removed(&mut level.entities);
+    level.despawn_removed(&mut cx);
+}
+
+impl Level {
+    /// [`MobContext::despawn_removed`](crate::mob::MobContext::despawn_removed) of this level,
+    /// and what plugins' removals left for the level since.
+    pub fn despawn_removed(&mut self, cx: &mut crate::state::context::MobContext) {
+        if cx.discarded.is_empty() {
+            self.post_dismounts();
+        } else {
+            self.with_lent_entities(|level, ents| cx.despawn_removed(Some(level), ents));
+        }
+    }
+
+    /// [`Entities::remove_by_plugin`](crate::state::Entities::remove_by_plugin) of this level.
+    /// A container's contents drop first, as `remove(DISCARDED)` does.
+    pub fn remove_by_plugin(&mut self, id: hybrid_world::entity::EntityId) -> bool {
+        self.entities.spill_contents(id);
+        self.post_dismounts();
+        self.with_lent_entities(|level, ents| ents.remove_by_plugin_in(Some(level), id))
+    }
+
+    /// [`Entities::despawn`](crate::state::Entities::despawn) of this level.
+    pub fn despawn(&mut self, id: hybrid_world::entity::EntityId) {
+        self.despawn_for(id, crate::gameplay_actions::remove_cause::DISCARD);
+    }
+
+    /// [`Entities::despawn_for`](crate::state::Entities::despawn_for) of this level.
+    pub fn despawn_for(&mut self, id: hybrid_world::entity::EntityId, cause: u32) {
+        if self.entities.riding_is_empty() {
+            self.entities.despawn_for(id, cause);
+        } else {
+            self.with_lent_entities(|level, ents| ents.despawn_in(Some(level), id, cause));
+        }
+    }
+
+    /// [`crate::riding::leave_removed`] of an entity of this level that leaves it.
+    pub fn leave_removed(&mut self, id: hybrid_world::entity::EntityId) {
+        if !self.entities.riding_is_empty() {
+            self.with_lent_entities(|level, ents| {
+                Game::leave_removed(ents, Some(level), id);
+            });
+        }
+    }
+
+    /// Runs `f` on the entities lent out next to the level, then posts the dismounts it left.
+    pub(crate) fn with_lent_entities<R>(
+        &mut self,
+        f: impl FnOnce(&Level, &mut crate::state::Entities) -> R,
+    ) -> R {
+        let mut ents = self.lend_entities();
+        let r = f(self, &mut ents);
+        self.return_entities(ents);
+        self.post_dismounts();
+        r
+    }
+
+    /// [`crate::state::Entities::launch_event`] of `id` when it is a projectile, with the
+    /// entities lent out next to the level for the plugins' reads. Whether it stays.
+    pub(super) fn launch_event(&mut self, id: hybrid_world::entity::EntityId) -> bool {
+        if !self.entities.is_projectile(id)
+            || self
+                .entities
+                .hooks_for(crate::hooks::EventKind::ProjectileLaunch)
+                .is_none()
+        {
+            return true;
+        }
+        let mut ents = self.lend_entities();
+        let stays = ents.launch_event(Some(self), id, 0);
+        self.return_entities(ents);
+        stays
+    }
 }

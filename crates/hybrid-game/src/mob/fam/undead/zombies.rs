@@ -540,8 +540,7 @@ pub fn move_control(t: &mut Tick<'_, '_>) -> bool {
         return false;
     }
     let target_higher = t
-        .mob_ref()
-        .target
+        .target()
         .and_then(|id| t.other(id))
         .is_some_and(|o| o.pos.y > t.pos().y);
     if wants_to_swim(t) && t.mob_ref().fluids.in_water() {
@@ -738,11 +737,14 @@ fn alert_others(t: &mut Tick<'_, '_>, target: EntityId) {
         if id == t.id {
             continue;
         }
-        if let Some(m) = t.ents.mob_mut(id)
-            && m.kind == Kind::ZombifiedPiglin
-            && m.target.is_none()
-        {
-            crate::mob::goals::assign_target(m, Some(target));
+        let alerted = t
+            .ents
+            .mob(id)
+            .is_some_and(|m| m.kind == Kind::ZombifiedPiglin)
+            && !goals::has_target(t.ents, t.env.difficulty, id)
+            && !crate::mob::attack::is_allied(t.ents, t.env, id, target);
+        if alerted {
+            goals::alert_other(t, id, target);
         }
     }
     t.cx.ids = ids;
@@ -816,7 +818,7 @@ pub fn reinforcements(h: &mut Hurt<'_, '_>) {
     let kind = m.kind;
     let Some(target) = m
         .target
-        .filter(|&id| crate::mob::goals::valid_for_others(h.ents, id))
+        .filter(|_| goals::has_target(h.ents, h.env.difficulty, h.target))
         .or_else(|| super::living_cause(h, &source))
     else {
         return;
@@ -879,7 +881,7 @@ pub fn reinforcements(h: &mut Hurt<'_, '_>) {
         }
         // `setTarget`: `asValidTarget` drops a creative or spectator attacker.
         if crate::mob::goals::valid_for_others(h.ents, target) {
-            crate::mob::goals::assign_target(&mut new, Some(target));
+            crate::mob::goals::assign_target(&mut new, false, Some(target));
         }
         let mut ctx = SpawnContext::at(h.level, spawn, SpawnReason::Reinforcement);
         kinds::finalize_spawn(h.level.game_data(), &mut new, &mut ctx, h.env.random);
@@ -897,7 +899,7 @@ pub fn reinforcements(h: &mut Hurt<'_, '_>) {
         let id = crate::mob::spawn(h.ents, h.level.network_ids(), uuid, at, rot, new);
         let parent = h.ents.store.get(h.target).map_or(0, |e| e.uuid());
         if !h.spawned(id, crate::hooks::codes::spawn_reason::REINFORCEMENT, parent) {
-            break;
+            return;
         }
         super::spawn_extras(
             h.ents,
@@ -912,8 +914,10 @@ pub fn reinforcements(h: &mut Hurt<'_, '_>) {
             z.caller_charge = true;
             z.refresh_reinforcement();
         }
-        break;
+        return;
     }
+    // No place was free: the created zombie took its entity id all the same.
+    let _ = h.level.network_ids().next();
 }
 
 /// `SpawnPlacements.isSpawnPositionOk` of a zombie kind (in water for drowned).

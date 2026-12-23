@@ -1,0 +1,263 @@
+{
+  "description": "Frogs of the three variants eat small magma cubes: the froglight comes from the loot table (damage_source_properties with components of the source entity). A frog's kill of a big one drops it too, a player's kill does not.",
+  "tier": "fast",
+  "time": 6000,
+  "difficulty": "normal",
+  "region": [
+    [
+      0,
+      -61,
+      0
+    ],
+    [
+      15,
+      -56,
+      15
+    ]
+  ],
+  "ticks": 226,
+  "setup": [
+    {
+      "op": "fill",
+      "from": [
+        0,
+        -60,
+        0
+      ],
+      "to": [
+        15,
+        -57,
+        0
+      ],
+      "block": "minecraft:stone"
+    },
+    {
+      "op": "fill",
+      "from": [
+        0,
+        -60,
+        7
+      ],
+      "to": [
+        15,
+        -57,
+        7
+      ],
+      "block": "minecraft:stone"
+    },
+    {
+      "op": "fill",
+      "from": [
+        0,
+        -60,
+        15
+      ],
+      "to": [
+        15,
+        -57,
+        15
+      ],
+      "block": "minecraft:stone"
+    },
+    {
+      "op": "fill",
+      "from": [
+        0,
+        -60,
+        0
+      ],
+      "to": [
+        0,
+        -57,
+        15
+      ],
+      "block": "minecraft:stone"
+    },
+    {
+      "op": "fill",
+      "from": [
+        15,
+        -60,
+        0
+      ],
+      "to": [
+        15,
+        -57,
+        15
+      ],
+      "block": "minecraft:stone"
+    },
+    {
+      "op": "fill",
+      "from": [
+        5,
+        -60,
+        0
+      ],
+      "to": [
+        5,
+        -57,
+        7
+      ],
+      "block": "minecraft:stone"
+    },
+    {
+      "op": "fill",
+      "from": [
+        10,
+        -60,
+        0
+      ],
+      "to": [
+        10,
+        -57,
+        7
+      ],
+      "block": "minecraft:stone"
+    }
+  ],
+  "entities": [
+    {
+      "name": "steve",
+      "type": "minecraft:player",
+      "pos": [
+        2.5,
+        -60.0,
+        13.5
+      ]
+    },
+    {
+      "name": "cold",
+      "type": "minecraft:frog",
+      "pos": [
+        2.5,
+        -60.0,
+        2.5
+      ],
+      "seed": 3,
+      "finalize": false
+    },
+    {
+      "name": "temperate",
+      "type": "minecraft:frog",
+      "pos": [
+        7.5,
+        -60.0,
+        2.5
+      ],
+      "seed": 5,
+      "finalize": false
+    },
+    {
+      "name": "warm",
+      "type": "minecraft:frog",
+      "pos": [
+        12.5,
+        -60.0,
+        2.5
+      ],
+      "seed": 7,
+      "finalize": false
+    }
+  ],
+  "actions": [
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "data merge entity @e[type=minecraft:frog,x=2.5,y=-60,z=2.5,distance=..2,limit=1] {variant:\"minecraft:cold\"}"
+    },
+    {
+      "tick": 2,
+      "op": "command",
+      "command": "summon minecraft:magma_cube 2.5 -60.0 5.0 {Size:0,NoAI:1b,PersistenceRequired:1b}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "data merge entity @e[type=minecraft:frog,x=7.5,y=-60,z=2.5,distance=..2,limit=1] {variant:\"minecraft:temperate\"}"
+    },
+    {
+      "tick": 2,
+      "op": "command",
+      "command": "summon minecraft:magma_cube 7.5 -60.0 5.0 {Size:0,NoAI:1b,PersistenceRequired:1b}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "data merge entity @e[type=minecraft:frog,x=12.5,y=-60,z=2.5,distance=..2,limit=1] {variant:\"minecraft:warm\"}"
+    },
+    {
+      "tick": 2,
+      "op": "command",
+      "command": "summon minecraft:magma_cube 12.5 -60.0 5.0 {Size:0,NoAI:1b,PersistenceRequired:1b}"
+    },
+    {
+      "tick": 2,
+      "op": "command",
+      "command": "summon minecraft:frog 13.5 -60.0 13.5 {variant:\"minecraft:warm\",NoAI:1b}"
+    },
+    {
+      "tick": 120,
+      "op": "command",
+      "command": "summon minecraft:magma_cube 8.0 -60.0 11.0 {Size:0,NoAI:1b,Tags:[\"cube1\"]}"
+    },
+    {
+      "tick": 122,
+      "op": "command",
+      "command": "damage @e[tag=cube1,limit=1] 100 minecraft:mob_attack by @e[type=minecraft:frog,x=13.5,y=-60,z=13.5,distance=..1,limit=1]"
+    },
+    {
+      "tick": 144,
+      "op": "command",
+      "command": "kill @e[type=minecraft:magma_cube,x=8,y=-60,z=11,distance=..5]"
+    },
+    {
+      "tick": 146,
+      "op": "command",
+      "command": "summon minecraft:magma_cube 8.0 -60.0 11.0 {Size:1,NoAI:1b,Tags:[\"cube2\"]}"
+    },
+    {
+      "tick": 148,
+      "op": "command",
+      "command": "damage @e[tag=cube2,limit=1] 100 minecraft:mob_attack by @e[type=minecraft:frog,x=13.5,y=-60,z=13.5,distance=..1,limit=1]"
+    },
+    {
+      "tick": 170,
+      "op": "command",
+      "command": "kill @e[type=minecraft:magma_cube,x=8,y=-60,z=11,distance=..5]"
+    },
+    {
+      "tick": 172,
+      "op": "command",
+      "command": "summon minecraft:magma_cube 8.0 -60.0 11.0 {Size:0,NoAI:1b,Tags:[\"cube3\"]}"
+    },
+    {
+      "tick": 174,
+      "op": "command",
+      "command": "damage @e[tag=cube3,limit=1] 100 minecraft:player_attack by @a[limit=1]"
+    },
+    {
+      "tick": 196,
+      "op": "command",
+      "command": "kill @e[type=minecraft:magma_cube,x=8,y=-60,z=11,distance=..5]"
+    },
+    {
+      "tick": 198,
+      "op": "command",
+      "command": "summon minecraft:magma_cube 8.0 -60.0 11.0 {Size:1,NoAI:1b,Tags:[\"cube4\"]}"
+    },
+    {
+      "tick": 200,
+      "op": "command",
+      "command": "damage @e[tag=cube4,limit=1] 100 minecraft:player_attack by @a[limit=1]"
+    },
+    {
+      "tick": 222,
+      "op": "command",
+      "command": "kill @e[type=minecraft:magma_cube,x=8,y=-60,z=11,distance=..5]"
+    }
+  ],
+  "rules": {
+    "spawn_monsters": "false"
+  }
+}

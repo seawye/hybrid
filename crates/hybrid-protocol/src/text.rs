@@ -11,6 +11,7 @@ use hybrid_data::names;
 use std::fmt;
 
 use crate::codec::Encode;
+use crate::work::{At, Work};
 use hybrid_nbt::{Compound, List, Tag};
 use serde_json::Value;
 
@@ -310,9 +311,14 @@ impl Style {
         if !v.is_map() {
             return Err(TextError::new("not a map"));
         }
-        let mut style = decode_style(&v)?;
+        let work = Work::stored();
+        let at = At {
+            text: 1,
+            ..At::start(&work)
+        };
+        let mut style = decode_style(&v, at)?;
         if let Some(e) = v.field("hover_event") {
-            style.hover_event = Some(decode_hover(&e, 1)?);
+            style.hover_event = Some(decode_hover(&e, at)?);
         }
         Ok(style)
     }
@@ -706,12 +712,17 @@ impl Component {
 
     /// Decodes a component from NBT (`ComponentSerialization.CODEC`).
     pub fn try_from_nbt(tag: &Tag) -> Result<Self> {
-        decode(&NbtIn(tag), 0)
+        Self::from_nbt_at(tag, At::start(&Work::stored()))
     }
 
     /// Decodes a component from JSON.
     pub fn try_from_json(v: &Value) -> Result<Self> {
-        decode(&JsonIn(v), 0)
+        decode(&JsonIn(v), At::start(&Work::stored()))
+    }
+
+    /// [`Self::try_from_nbt`] of a text inside a value being decoded.
+    pub(crate) fn from_nbt_at(tag: &Tag, at: At<'_>) -> Result<Self> {
+        decode(&NbtIn(tag), at)
     }
 
     /// Best-effort reading of a component from NBT: invalid input becomes its SNBT as text.

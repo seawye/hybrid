@@ -3,7 +3,7 @@
 //! event is only built when an unfinished criterion of the player listens for its type.
 
 use crate::actions::{
-    Game, LightningActions, MobActions, MobIllager, MobNbt, MobUndead, RaidActions, SpearActions,
+    Game, LightningActions, MobActions, MobIllager, MobUndead, RaidActions, SpearActions,
 };
 use hybrid_data::names;
 
@@ -117,21 +117,6 @@ const VIEW_SLOTS: [EquipmentSlot; 7] = [
     EquipmentSlot::OffHand,
 ];
 
-/// Mobs whose `variant` save field is an exact entity component (`<type>/variant`).
-fn has_variant_component(kind: Kind) -> bool {
-    matches!(
-        kind,
-        Kind::Cat
-            | Kind::Wolf
-            | Kind::Frog
-            | Kind::Pig
-            | Kind::Cow
-            | Kind::Chicken
-            | Kind::Nautilus
-            | Kind::ZombieNautilus
-    )
-}
-
 /// The view of a mob's target (without its own target, vehicle or passengers).
 fn target_view(
     data: Option<&hybrid_gamedata::GameData>,
@@ -154,7 +139,9 @@ fn base_inner(
     let e = ents.store.get(id)?;
     let flags = e.flags();
     let mut v = EntityView::new(e.kind().name(), e.pos());
+    v.uuid = e.uuid();
     v.on_ground = flags.contains(EntityFlags::ON_GROUND);
+    v.supporting = ents.supporting(id);
     v.on_fire = flags.contains(EntityFlags::ON_FIRE);
     v.crouching = e.pose() == Pose::Crouching;
     v.sprinting = flags.contains(EntityFlags::SPRINTING);
@@ -175,19 +162,6 @@ fn base_inner(
     let nbt = saved
         .then(|| crate::entity_nbt::save_full(data, ents, id))
         .flatten();
-    if let Some(villager) = nbt
-        .as_ref()
-        .and_then(|n| n.get("VillagerData"))
-        .and_then(|d| match d {
-            hybrid_nbt::Tag::Compound(c) => c.get("type").and_then(hybrid_nbt::Tag::as_str),
-            _ => None,
-        })
-    {
-        v.components.push((
-            names::data_component_type::VILLAGER_VARIANT,
-            villager.to_owned(),
-        ));
-    }
     v.nbt = nbt.map(Box::new);
     let m = Game::known_movement(ents, id);
     v.movement = hybrid_base::Vec3::new(m.x * 20.0, m.y * 20.0, m.z * 20.0);
@@ -231,20 +205,8 @@ fn base_inner(
             *slot = Cow::Owned(m.equipment.get(s).clone());
         }
         v.effects = effects_of(ents, id);
-        if saved && has_variant_component(m.kind) {
-            let tag = Game::save_mob(data, &e, m);
-            if let Some(variant) = tag.get("variant").and_then(hybrid_nbt::Tag::as_str) {
-                let name: &'static str = match m.kind {
-                    Kind::Cat => names::data_component_type::CAT_VARIANT,
-                    Kind::Wolf => names::data_component_type::WOLF_VARIANT,
-                    Kind::Frog => names::data_component_type::FROG_VARIANT,
-                    Kind::Pig => names::data_component_type::PIG_VARIANT,
-                    Kind::Cow => names::data_component_type::COW_VARIANT,
-                    Kind::Chicken => names::data_component_type::CHICKEN_VARIANT,
-                    _ => names::data_component_type::ZOMBIE_NAUTILUS_VARIANT,
-                };
-                v.components.push((name, variant.to_owned()));
-            }
+        if saved {
+            v.components = Game::class_components(ents, id);
         }
     } else if let Some(p) = ents.player(id) {
         let inv = &p.inventory;
@@ -259,6 +221,7 @@ fn base_inner(
             Cow::Owned(inv.offhand.clone()),
         ];
         v.living = true;
+        v.profile_name = Some(Cow::Owned(p.profile.name.clone()));
         v.flying = p.survival.flying;
         v.on_fire = p.survival.fire_ticks > 0;
         v.in_water = p.survival.fluids.in_water();
@@ -291,7 +254,7 @@ pub fn damage_view(
         tags: t.tags,
         direct: source.direct.and_then(|d| snapshot(data, ents, d)),
         cause: source.cause.and_then(|c| snapshot(data, ents, c)),
-        is_direct: source.cause == source.direct,
+        is_direct: source.is_direct(),
         position: source.position,
     }
 }
@@ -559,16 +522,18 @@ fn eye_height(
 /// enters within 100 blocks (`ProjectileUtil.getEntityHitResult` from its eyes without a
 /// margin, spectators left out), if the player has a line of sight to it
 /// (`LivingEntity.hasLineOfSight`: no block collision between the eyes within 128 blocks).
+/// `entities` are the level's (they may be taken out of it).
 pub fn looked_at(
     level: &crate::state::Level,
+    entities: &Entities,
     player: EntityId,
     spectator: &dyn Fn(EntityId) -> bool,
 ) -> Option<EntityId> {
     use hybrid_base::Vec3;
-    let store = &level.entities.store;
+    let store = &entities.store;
     let e = store.get(player)?;
     let p = e.pos();
-    let eye = Vec3::new(p.x, p.y + eye_height(&level.entities, player, &e), p.z);
+    let eye = Vec3::new(p.x, p.y + eye_height(entities, player, &e), p.z);
     let rot = e.rot();
     let view = Game::mob_view_vector(rot.x_rot, rot.y_rot);
     let to = Vec3::new(
@@ -595,7 +560,7 @@ pub fn looked_at(
     let (target, _) = nearest?;
     let t = store.get(target)?;
     let tp = t.pos();
-    let target_eye = Vec3::new(tp.x, tp.y + eye_height(&level.entities, target, &t), tp.z);
+    let target_eye = Vec3::new(tp.x, tp.y + eye_height(entities, target, &t), tp.z);
     let sees = target_eye.distance_to_sqr(eye).sqrt() <= 128.0
         && crate::physics::clip(level, eye, target_eye).is_none();
     sees.then_some(target)

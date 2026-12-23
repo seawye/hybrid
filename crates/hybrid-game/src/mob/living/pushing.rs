@@ -393,19 +393,20 @@ pub(super) fn push_entities(t: &mut Tick<'_, '_>) {
                 .player(other)
                 .is_none_or(|p| p.survival.simulate_movement);
         // `Entity.push(entity)`: each side moves only if it is pushable and carries nobody (a
-        // dying mob pushes but stays where it is).
+        // dying mob pushes but stays where it is). `push(xa, 0.0, za)` adds 0.0 to y, which
+        // turns a -0.0 into +0.0.
         if t.ents.passengers_of(other).is_empty()
             && let Some(mut e) = t.ents.store.get_mut(other)
         {
             let v = e.as_ref().velocity();
-            e.set_velocity(Vec3::new(v.x - xa, v.y, v.z - za));
+            e.set_velocity(Vec3::new(v.x - xa, v.y + 0.0, v.z - za));
             if synced {
                 e.set_flags(EntityFlags::HAS_IMPULSE, true);
             }
         }
         if pushable_self {
             let v = own.get_or_insert_with(|| t.velocity());
-            *v = Vec3::new(v.x + xa, v.y, v.z + za);
+            *v = Vec3::new(v.x + xa, v.y + 0.0, v.z + za);
             if may_vanish {
                 write_own(t, &mut own);
             }
@@ -446,11 +447,11 @@ fn plain_pushes(t: &mut Tick<'_, '_>, ids: &[EntityId], pushable_self: bool) {
         xa = xa * pow * f64::from(0.05_f32);
         za = za * pow * f64::from(0.05_f32);
         let v = e.as_ref().velocity();
-        e.set_velocity(Vec3::new(v.x - xa, v.y, v.z - za));
+        e.set_velocity(Vec3::new(v.x - xa, v.y + 0.0, v.z - za));
         e.set_flags(EntityFlags::HAS_IMPULSE, true);
         if pushable_self {
             let v = own.get_or_insert_with(|| t.velocity());
-            *v = Vec3::new(v.x + xa, v.y, v.z + za);
+            *v = Vec3::new(v.x + xa, v.y + 0.0, v.z + za);
         }
     }
     write_own(t, &mut own);
@@ -676,7 +677,7 @@ pub fn player_push_entities(
                 && let Some(mut e) = ents.store.get_mut(id)
             {
                 let v = e.as_ref().velocity();
-                e.set_velocity(Vec3::new(v.x + x, v.y, v.z + z));
+                e.set_velocity(Vec3::new(v.x + x, v.y + 0.0, v.z + z));
                 if sync {
                     e.set_flags(EntityFlags::HAS_IMPULSE, true);
                 }

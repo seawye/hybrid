@@ -1,13 +1,14 @@
 //! Players changing places through portals and respawns (`Entity.teleport` with a
 //! `TeleportTransition`, `PlayerList.respawn`).
 //!
-//! A change of world is an asynchronous move between two owners: the old world removes the
-//! player entity and hands its data to the new world ([`TickContext::in_world`]). The new
-//! world loads the chunks its destination needs (the exit portal search, the End platform),
-//! then finds or builds the exit and places the player with the packets of a dimension
-//! change. A player that cannot arrive (a spectator without an exit portal) goes back.
-//! End gateways move players and other entities within their world. Ender pearls bring their
-//! owners over from other worlds.
+//! A change of world is a [`Departure`] the world the player is in keeps until the new world
+//! has loaded the chunks its destination needs (the exit portal search, the End platform);
+//! then one step with both worlds at hand ([`step`]) finds or builds the exit, takes the
+//! player out of its world and places it in the new one with the packets of a dimension
+//! change. Until that step the player stays a player of its world like any other; a player
+//! that cannot arrive (a spectator without an exit portal, a cancelled event) stays where it
+//! is. End gateways move players and other entities within their world. Ender pearls bring
+//! their owners over from other worlds. See `docs/architecture/travel.md`.
 
 #![allow(
     clippy::cast_possible_truncation,
@@ -15,9 +16,7 @@
 )]
 
 use hybrid_data::names;
-use std::sync::Arc;
 
-use crate::player_list::Uuid;
 use hybrid_base::{BlockPos, ChunkPos, Vec3};
 use hybrid_game::block;
 use hybrid_game::mob;
@@ -26,7 +25,7 @@ use hybrid_game::portal::{self, EntryPortal, PearlArrival};
 
 use hybrid_protocol::packets::play::clientbound::relative;
 use hybrid_world::chunks::{FULL_LEVEL, TicketId};
-use hybrid_world::entity::{EntityId, NetworkId};
+use hybrid_world::entity::{Dimensions, EntityId, NetworkId, Pose};
 
 use super::{ServerWorld, WorldId};
 use crate::dimensions::Environment;
@@ -36,10 +35,15 @@ mod landing;
 mod placement;
 mod stop;
 use landing::respawn_dimension;
-use placement::{containing, valid_destination};
+use placement::containing;
+pub(crate) use placement::valid_destination;
 
 mod arrival;
 mod departure;
+mod refused;
+pub(crate) mod step;
+pub(crate) use refused::Returning;
+pub(crate) use step::{Departure, Departures, TravelArea};
 
 /// The overworld: where players respawn and where the End's exit portal leads.
 const OVERWORLD: WorldId = WorldId(0);
@@ -47,8 +51,6 @@ const OVERWORLD: WorldId = WorldId(0);
 const NETHER: WorldId = WorldId(1);
 /// The End.
 const END: WorldId = WorldId(2);
-/// The End's dimension key (`Level.END`).
-const END_DIMENSION: &str = names::dimension::THE_END;
 
 /// Whether nether portals of `world` lead to the overworld: the Nether, or an extra world of
 /// the nether environment (Bukkit's `getTypeKey() == LevelStem.NETHER`).
@@ -58,6 +60,18 @@ fn is_nether(global: &Global, world: WorldId) -> bool {
         .dimensions
         .extra_environment(world)
         .map_or(world == NETHER, |e| e == Environment::Nether)
+}
+
+/// `CraftDimensionUtil.getMainDimensionKey`: an extra world counts as the default world's
+/// dimension of its environment (Bukkit's `getTypeKey`), other worlds as their own dimension.
+fn main_dimension(global: &Global, world: WorldId) -> Option<&str> {
+    let dimensions = &global.world.dimensions;
+    match dimensions.extra_environment(world) {
+        Some(Environment::Normal) => Some(names::dimension::OVERWORLD),
+        Some(Environment::Nether) => Some(names::dimension::THE_NETHER),
+        Some(Environment::TheEnd) => Some(names::dimension::THE_END),
+        None => dimensions.name(world),
+    }
 }
 
 /// `TicketType.PORTAL`: ticks a portal ticket keeps the chunks around an arrival loaded.
@@ -79,9 +93,9 @@ const KEEP_ALL_DATA: u8 = 3;
 /// `LevelEvent.SOUND_PORTAL_TRAVEL`.
 const PORTAL_TRAVEL_SOUND: i32 = 1032;
 
-/// A player on its way into a world.
+/// A player taken out of its world inside the hand-over step ([`step`]), placed in the new
+/// world in the same step.
 pub(crate) struct Traveller {
-    _transit: Option<hybrid_storage::journal::Transit>,
     uuid: u128,
     network_id: NetworkId,
     data: PlayerData,
@@ -95,10 +109,13 @@ pub(crate) struct Traveller {
     y_rot: f32,
     x_rot: f32,
     sprinting: bool,
-    /// Its box size when it left (`getDimensions(getPose())`).
-    width: f32,
-    height: f32,
+    /// Its pose and size, which stay until its next tick (`ServerPlayer.teleport` keeps the
+    /// player); none after a respawn, whose player is new, and for a sleeper, who woke.
+    pose: Option<(Pose, Dimensions)>,
     route: Route,
+    /// The plugins chose where it respawns ([`landing`]): what it does not keep of its
+    /// inventory is gone already, what it holds now stays.
+    asked: bool,
     /// Its entity tags (`entityTags`), kept like `PlayerList.respawn` and `teleport` do.
     tags: Vec<String>,
     /// The plugins' persistent data.
@@ -133,20 +150,19 @@ enum Route {
     EndPlatform,
     /// Through the End's exit portal (`findRespawnPositionAndUseSpawnBlock`): the world spawn.
     Spawn,
-    /// `PlayerList.respawn` after death, or after the end credits (`keep_all`).
-    Respawn { keep_all: bool },
-    /// Back to where it came from: its destination had no place for it.
-    Back,
+    /// `PlayerList.respawn` after death, or after the end credits (`keep_all`); `by_plugin`: a
+    /// plugin asked for it.
+    Respawn { keep_all: bool, by_plugin: bool },
     /// To where its ender pearl landed (`ThrownEnderpearl.onHit` across worlds).
     Pearl(PearlArrival),
     /// `/tp` and `/teleport` into this world (`TeleportCommand.performTeleport`): to an exact
-    /// place, without motion. `keep_rotation`: no rotation was given, the client gets it as
-    /// relative (`Relative.Y_ROT`, `X_ROT` with 0).
+    /// place, without motion. `relatives`: what the client keeps ([`relative`] bits): the
+    /// rotation when none was given, the motion a plugin's teleport keeps.
     Command {
         pos: Vec3,
         y_rot: f32,
         x_rot: f32,
-        keep_rotation: bool,
+        relatives: i32,
     },
     /// As a passenger of a vehicle that went through a portal (`calculatePassengerTransition`):
     /// its own landing next to the vehicle's.
@@ -157,6 +173,9 @@ enum Route {
 /// (`teleportCrossDimension` without passengers).
 pub(crate) struct EntityTraveller {
     _transit: Option<hybrid_storage::journal::Transit>,
+    /// The world it goes back to when it finds no landing; none when its landing is known, or
+    /// when it is gone in its world all the same ([`portal::TravelRequest::Portal`]).
+    home: Option<WorldId>,
     /// Its stored data (`restoreFrom`), without passengers.
     nbt: hybrid_nbt::Compound,
     /// Its box size when it left.
@@ -165,22 +184,16 @@ pub(crate) struct EntityTraveller {
     /// `portalCooldown`, which `restoreFrom` takes over.
     cooldown: i32,
     route: Route,
-    /// The stored data of the other entities riding it: they come along and ride it again.
-    passengers: Vec<hybrid_nbt::Compound>,
-    /// The players riding it: they come along and ride it again.
+    /// The stored data of the other entities riding it or its passengers, the innermost first,
+    /// each with the vehicle (by UUID) it rides again: they come along.
+    passengers: Vec<(hybrid_nbt::Compound, Option<u128>)>,
+    /// The players riding it (or riding its passengers): they come along and ride again.
     riders: Vec<Traveller>,
 }
 
 /// An entity waiting for the chunks around its destination.
 pub(crate) struct EntityWaiting {
     traveller: EntityTraveller,
-    area: Option<(ChunkPos, i32, TicketId)>,
-}
-
-/// A traveller waiting for the chunks around its destination.
-pub(crate) struct Waiting {
-    traveller: Traveller,
-    /// The chunk radius that must be full, with the ticket that loads it.
     area: Option<(ChunkPos, i32, TicketId)>,
 }
 
@@ -237,7 +250,7 @@ impl ServerWorld {
         };
         let exit = gateway.exit;
         let needed = match (exit, gateway.exact) {
-            (None, _) if self.dimension == END_DIMENSION => {
+            (None, _) if self.level.settings.end_stem => {
                 block::gateway_exit_chunks(&self.level, wait.entry)
             }
             (None, _) => return true,
@@ -381,26 +394,22 @@ impl ServerWorld {
     }
 
     /// The player `uuid` of this world goes to `target`, where its ender pearl landed
-    /// (`isAllowedToTeleportOwner`: alive; `isAcceptingMessages`).
+    /// (`isAllowedToTeleportOwner`: alive; `isAcceptingMessages`): its departure, `None` when
+    /// it may not or a plugin cancelled its teleport.
     fn follow_pearl(
         &mut self,
-        global: &Arc<Global>,
         uuid: u128,
         target: WorldId,
         arrival: PearlArrival,
-        handed: Option<&HandOver>,
-    ) {
-        let frame = Arc::clone(&self.frame);
-        let Some(id) = self.level.entities.player_by_uuid(uuid) else {
-            return;
-        };
+    ) -> Option<Departure> {
+        let id = self.level.entities.player_by_uuid(uuid)?;
         let allowed = self.level.entities.player(id).is_some_and(|p| {
             !p.survival.is_dead_or_dying()
                 && !p.survival.portal.won_game
                 && !p.connection.sink.is_closed()
         });
         if !allowed {
-            return;
+            return None;
         }
         // Bukkit's `PlayerTeleportEvent` (`ENDER_PEARL`): cancelled, the owner stays; a
         // handler may move the landing within the pearl's world.
@@ -415,41 +424,18 @@ impl ServerWorld {
                 ..hybrid_game::hooks::Place::looking(arrival.pos, rot.y_rot, rot.x_rot)
             };
             let hooks: &dyn hybrid_game::hooks::GameHooks = &*hooks;
-            let Some(place) = hybrid_game::player::teleport_event(
+            let place = hybrid_game::player::teleport_event(
                 Some(hooks),
                 hybrid_game::hooks::HookWorld::of(&self.level),
                 id,
                 hybrid_abi::events::teleport_cause::ENDER_PEARL,
                 to,
-            ) else {
-                return;
-            };
+            )?;
             if place.world == to.world {
                 arrival.pos = place.vec();
             }
         }
-        let Some(traveller) = self.take_player(id, Route::Pearl(arrival), target) else {
-            return;
-        };
-        if target == self.id {
-            self.arrive(global, traveller);
-            return;
-        }
-        global
-            .roster
-            .players
-            .set_world(Uuid(traveller.uuid), target);
-        let traveller = match handed {
-            Some(h) => h.give(traveller),
-            None => Some(traveller),
-        };
-        let Some(traveller) = traveller else {
-            return;
-        };
-        let global_arc = Arc::clone(global);
-        frame.run_in_world(target, move |world: &mut ServerWorld| {
-            world.arrive(&global_arc, traveller);
-        });
+        Some(self.departure(id, target, Route::Pearl(arrival)))
     }
 
     /// The end of a player's trip to its ender pearl: the endermite where it was (in this
@@ -464,7 +450,7 @@ impl ServerWorld {
         from: (Vec3, f32),
     ) {
         let state = &global.world.level;
-        let rules = state.rules().clone();
+        let values = std::sync::Arc::clone(&self.level.values);
         let hooks = crate::plugins::hooks(global, &self.dimension);
         let mut random = self.level.lend_random();
         let chunks = &self.level.chunks;
@@ -482,7 +468,7 @@ impl ServerWorld {
             &self.level.seeds,
             &mut random,
             state,
-            &rules,
+            &values,
             &blocks,
             &raining,
             &dimension,
@@ -491,7 +477,9 @@ impl ServerWorld {
             &names,
             &teams,
         );
-        let entities = &mut self.level.entities;
+        let mut taken = std::mem::take(&mut self.level.entities);
+        let entities = &mut taken;
+        env.level = Some(&self.level);
         if arrival.endermite {
             env.out.push(hybrid_game::survival::Effect::SpawnMob {
                 kind: hybrid_data::entity::ids::ENDERMITE,
@@ -506,71 +494,9 @@ impl ServerWorld {
             p.survival.portal.cooldown = portal::PLAYER_PORTAL_COOLDOWN;
         }
         mob::ender_pearl_land(entities, &mut env, id);
+        self.level.entities = taken;
         self.level.restore_random(random);
         self.survival.deliver(&mut self.level, global, frame);
-    }
-}
-
-/// A player handed from one world to the world that asked for it while that world waits
-/// (sequential dimensions): [`TickContext::in_world`] ran the request at once.
-#[allow(
-    clippy::option_option,
-    reason = "None: the asking world stopped waiting; Some(None): no traveller yet"
-)]
-struct HandOver {
-    /// `None` once the asking world stopped waiting.
-    slot: std::sync::Mutex<Option<Option<Traveller>>>,
-}
-
-impl HandOver {
-    fn waiting() -> Self {
-        HandOver {
-            slot: std::sync::Mutex::new(Some(None)),
-        }
-    }
-
-    #[allow(
-        clippy::option_option,
-        reason = "the guarded hand-over slot, see HandOver"
-    )]
-    fn lock(&self) -> std::sync::MutexGuard<'_, Option<Option<Traveller>>> {
-        self.slot
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    /// Gives the traveller to the waiting world; returns it if nobody waits any more.
-    fn give(&self, traveller: Traveller) -> Option<Traveller> {
-        let mut slot = self.lock();
-        match &mut *slot {
-            Some(waiting) => {
-                *waiting = Some(traveller);
-                None
-            }
-            None => Some(traveller),
-        }
-    }
-
-    /// Stops waiting: the traveller handed over meanwhile, if any.
-    fn close(&self) -> Option<Traveller> {
-        self.lock().take().flatten()
-    }
-}
-
-impl ServerWorld {
-    /// The areas the waiting travellers need full before they are placed (centre, radius):
-    /// they go before the other chunk work like a join's ([`ServerWorld::update_urgent_spawns`]).
-    pub(super) fn arrival_areas(&self) -> impl Iterator<Item = (ChunkPos, u8)> + '_ {
-        self.arrivals.iter().filter_map(|wait| {
-            wait.area
-                .map(|(center, radius, _)| (center, u8::try_from(radius).unwrap_or(u8::MAX)))
-        })
-    }
-}
-
-impl Traveller {
-    fn route_is_back(&self) -> bool {
-        matches!(self.route, Route::Back)
     }
 }
 
@@ -592,6 +518,6 @@ fn arrival_area(route: &Route) -> Option<(ChunkPos, i32)> {
             ),
             1,
         )),
-        Route::Spawn | Route::Respawn { .. } | Route::Back | Route::Pearl(_) => None,
+        Route::Spawn | Route::Respawn { .. } | Route::Pearl(_) => None,
     }
 }

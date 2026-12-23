@@ -106,6 +106,7 @@ impl Default for State {
             graph: None,
             hit_part: None,
             health_before: 0.0,
+            death_experience: None,
         }
     }
 }
@@ -225,6 +226,9 @@ fn cos_deg(deg: f32) -> f32 {
 fn move_relative(t: &mut Tick<'_, '_>, speed: f32, input: Vec3) {
     let length = input.length_sqr();
     if length < 1.0e-7 {
+        // `addDeltaMovement(Vec3.ZERO)`: adding +0.0 turns a -0.0 component into +0.0.
+        let v = t.velocity();
+        t.set_velocity(v + Vec3::ZERO);
         return;
     }
     let movement = if length > 1.0 {
@@ -732,12 +736,10 @@ pub fn tick_death(t: &mut Tick<'_, '_>) -> bool {
         r.next_float();
         r.next_float();
     }
-    let xp = if fight(t).is_some_and(|f| !f.previously_killed) {
-        12_000
-    } else {
-        500
-    };
-    let drops = t.env.rules.bool(Rule::MOB_DROPS);
+    // Plugins were asked with the rule already applied.
+    let set = st_ref(t).death_experience;
+    let xp = set.unwrap_or_else(|| full_experience(t.ents, t.cx, t.id));
+    let drops = set.is_some() || t.env.rules.bool(Rule::MOB_DROPS);
     #[allow(clippy::cast_possible_truncation, reason = "Java's primitive cast")]
     if death_time > 150 && death_time % 5 == 0 && drops {
         let pos = t.pos();
@@ -771,10 +773,50 @@ pub fn tick_death(t: &mut Tick<'_, '_>) -> bool {
     true
 }
 
+/// Where a dying dragon's experience is saved, as Paper names it.
+const EXPERIENCE_TAG: &str = "Bukkit.expToDrop";
+
+/// The experience of the dragon `id`: the first one of a fight gives far more.
+fn full_experience(ents: &Entities, cx: &MobContext, id: EntityId) -> i32 {
+    let in_fight = ents
+        .mob(id)
+        .and_then(|m| m.boss.dragon())
+        .is_some_and(|s| s.in_fight);
+    match cx.dragon_fight.filter(|_| in_fight) {
+        Some(fight) if !fight.previously_killed => 12_000,
+        _ => 500,
+    }
+}
+
+/// The experience the plugins' death event starts with.
+pub fn death_experience(ents: &Entities, env: &Env<'_>, cx: &MobContext, id: EntityId) -> i32 {
+    if env.rules.bool(Rule::MOB_DROPS) {
+        full_experience(ents, cx, id)
+    } else {
+        0
+    }
+}
+
+/// The experience the dragon drops while it dies.
+pub fn set_death_experience(ents: &mut Entities, id: EntityId, experience: i32) {
+    if let Some(s) = ents.mob_mut(id).and_then(|m| m.boss.dragon_mut()) {
+        s.death_experience = Some(experience);
+    }
+}
+
 /// `EnderDragon.kill`: no killing blow and no dying phase; the dragon is removed at once
 /// (`KILLED`, `ENTITY_DIE`) and its fight learns of the kill (`updateDragon`,
-/// `setDragonKilled`). `false` when `id` is no dragon.
-pub fn kill(ents: &mut Entities, cx: &mut MobContext, id: EntityId) -> bool {
+/// `setDragonKilled`). `false` when `id` is no dragon or plugins let it live on.
+pub fn kill(
+    level: &Level,
+    ents: &mut Entities,
+    env: &mut Env<'_>,
+    cx: &mut MobContext,
+    id: EntityId,
+) -> bool {
+    if !kill_event(level, ents, env, cx, id) {
+        return false;
+    }
     let Some(e) = ents.store.get(id) else {
         return false;
     };
@@ -807,6 +849,44 @@ pub fn kill(ents: &mut Entities, cx: &mut MobContext, id: EntityId) -> bool {
         cx.dragon_events.push(DragonEvent::Killed { uuid });
     }
     true
+}
+
+/// The plugins' event of [`kill`]: silent, with no drops. Whether the dragon still dies.
+fn kill_event(
+    level: &Level,
+    ents: &mut Entities,
+    env: &mut Env<'_>,
+    cx: &MobContext,
+    id: EntityId,
+) -> bool {
+    use crate::mob::combat::dying;
+    let wanted = ents.hooks_for(crate::hooks::EventKind::EntityDying);
+    if wanted.is_none() || ents.mob(id).is_none_or(|m| m.boss.dragon().is_none()) {
+        return true;
+    }
+    let Some(sound) = dying::sound(level.game_data(), ents, id, false) else {
+        return true;
+    };
+    let source = DamageSource::of(env.types.generic_kill);
+    let experience = death_experience(ents, env, cx, id);
+    let drops = Vec::new();
+    let asked = dying::ask(
+        Some(level),
+        ents,
+        env,
+        id,
+        &source,
+        drops,
+        experience,
+        sound,
+    );
+    let Some(dying) = asked else {
+        return true;
+    };
+    if !dying.cancelled {
+        dying::drop_all(ents, env, id, &dying);
+    }
+    !dying.cancelled
 }
 
 /// `EnderDragon.hurt(part, source, damage)` up to `reallyHurt`: the damage the living entity
@@ -852,8 +932,7 @@ pub fn filter_hurt(
     if damage < 0.01 {
         return Err(false);
     }
-    // `ALWAYS_HURTS_ENDER_DRAGONS` is `#is_explosion`.
-    if !(cause_is_player || env.types.is(source.kind, tag::IS_EXPLOSION)) {
+    if !(cause_is_player || env.types.is(source.kind, tag::ALWAYS_HURTS_ENDER_DRAGONS)) {
         return Err(true);
     }
     s.health_before = health;
@@ -1043,6 +1122,9 @@ pub fn save(s: &State, out: &mut Compound) {
         "sitting_damage_received",
         Tag::Float(s.sitting_damage_received),
     );
+    if let Some(experience) = s.death_experience {
+        out.insert(EXPERIENCE_TAG, Tag::Int(experience));
+    }
 }
 
 pub fn load(s: &mut State, tag: &Compound) {
@@ -1055,6 +1137,11 @@ pub fn load(s: &mut State, tag: &Compound) {
         .and_then(Tag::as_i64)
         .and_then(|v| i32::try_from(v).ok())
         .unwrap_or(0);
+    s.death_experience = tag
+        .get(EXPERIENCE_TAG)
+        .and_then(Tag::as_i64)
+        .and_then(|v| i32::try_from(v).ok())
+        .filter(|_| s.phase == Phase::Dying);
     s.sitting_damage_received = match tag.get("sitting_damage_received") {
         Some(Tag::Float(f)) if f.is_finite() => *f,
         _ => 0.0,

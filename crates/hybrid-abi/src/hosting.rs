@@ -25,6 +25,11 @@ decl! {
             /// Disabled: its handlers, tasks and commands are skipped, its calls refused with
             /// [`status::DISABLED`]; `/plugins` lists it as disabled.
             DISABLED = 2,
+            /// Since 1.3. Crashed, but its event handlers are still called, because its hosting
+            /// plugin answers them in its place (it cancels the events the child guards). It
+            /// counts as not running: `/plugins` lists it as disabled, and `plugins.required`
+            /// lets only operators join.
+            CRASHED = 3,
         }
     }
     structs {
@@ -96,7 +101,7 @@ interface! {
     /// its id) and drops what it registered when it is removed. The hosting plugin calls into
     /// the host with the child's id and passes the contexts the host hands to the child's
     /// callbacks; it runs the child's lifecycle itself.
-    pub interface Hosting = "hybrid.hosting" (1, 2), export hybrid_hosting {
+    pub interface Hosting = "hybrid.hosting" (1, 3), export hybrid_hosting {
         /// Replaces the plugins this plugin hosts (at most
         /// [`hosting_limits::MAX_HOSTED_PLUGINS`]; none clears them), from any thread. On
         /// [`status::INVALID_ARGUMENT`] (bad UTF-8, too long, too many) the previous list stays.

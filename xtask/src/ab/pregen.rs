@@ -8,6 +8,8 @@
 //! `--chunky-working <n,...>` also with that many chunks in flight (Chunky's
 //! `chunky.maxWorkingCount`). `--b-layer <dir>` gives side B's Chunky runs a layer build of its
 //! own (the files of `plugins/openbukkit/`) instead of the released one, for layer changes.
+//! `--generator <name>=<file.soul>` generates the overworld with the generator `plugin:<name>` of
+//! that native plugin on both sides (not with Chunky).
 //! `--trace` adds each run's memory over time to its line (one sample a second; the samples'
 //! commands cost the server a little, so compare traced runs only with traced runs).
 
@@ -40,12 +42,15 @@ pub(super) struct Args {
     pub(super) b_layer: Option<std::path::PathBuf>,
     /// The `--b-layer` files as a tar archive, staged in the run directory by the caller.
     pub(super) layer_tar: Option<std::path::PathBuf>,
+    /// `--generator`: the generator's name and its plugin, staged in the run directory by the
+    /// caller.
+    pub(super) generator: Option<(String, std::path::PathBuf)>,
     /// `--trace`: memory samples over time in each run's line.
     trace: bool,
 }
 
 /// Reads `pregen [--workers <n,...>] [--radius <blocks,...>] [--cpus <list>|auto] [--chunky]
-/// [--chunky-working <n,...>] [--b-layer <dir>] [--trace]`.
+/// [--chunky-working <n,...>] [--b-layer <dir>] [--generator <name>=<file.soul>] [--trace]`.
 pub(super) fn parse(inner: &[&str]) -> Result<Args> {
     let mut a = Args {
         workers: "1,4".into(),
@@ -56,6 +61,7 @@ pub(super) fn parse(inner: &[&str]) -> Result<Args> {
         working: Vec::new(),
         b_layer: None,
         layer_tar: None,
+        generator: None,
         trace: false,
     };
     let numbers = |arg: &str, v: &str| -> Result<String> {
@@ -99,6 +105,16 @@ pub(super) fn parse(inner: &[&str]) -> Result<Args> {
                 a.b_layer = Some(dir);
                 a.wants_chunky = true;
             }
+            "--generator" => {
+                let named = value.split_once('=').filter(|(name, file)| {
+                    let plain = |c: char| c.is_ascii_alphanumeric() || "_-.:".contains(c);
+                    name.chars().all(plain) && Path::new(file).is_file()
+                });
+                let (name, file) = named.ok_or(format!(
+                    "pregen --generator needs <name>=<file.soul>, got {value:?}"
+                ))?;
+                a.generator = Some((name.to_owned(), file.into()));
+            }
             "--cpus" => {
                 let list = !value.is_empty()
                     && value
@@ -114,10 +130,13 @@ pub(super) fn parse(inner: &[&str]) -> Result<Args> {
             other => {
                 return Err(format!(
                     "pregen: unknown argument {other} (--workers, --radius, --cpus, --chunky, \
-                     --chunky-working, --b-layer, --trace)"
+                     --chunky-working, --b-layer, --generator, --trace)"
                 ));
             }
         }
+    }
+    if a.generator.is_some() && a.wants_chunky {
+        return Err("pregen: --generator does not go with Chunky runs".into());
     }
     Ok(a)
 }
@@ -162,6 +181,13 @@ pub(super) fn prepare(host: &str, binaries: [&Path; 2], driver: &Path, args: &Ar
     if let Some(jar) = &args.chunky {
         ssh(host, &format!("cat > {REMOTE}/run/Chunky.jar"), Some(jar))?;
     }
+    if let Some((_, plugin)) = &args.generator {
+        ssh(
+            host,
+            &format!("cat > {REMOTE}/run/Generator.soul"),
+            Some(plugin),
+        )?;
+    }
     if let Some(tar) = &args.layer_tar {
         ssh(
             host,
@@ -200,8 +226,11 @@ pub(super) fn measure(host: &str, a: &Args, label: &str) -> Result<Value> {
         String::new()
     };
     let trace = if a.trace { "PREGEN_AB_TRACE=1 " } else { "" };
+    let generator = a.generator.as_ref().map_or(String::new(), |(name, _)| {
+        format!("PREGEN_AB_GENERATOR='{name}' ")
+    });
     let cmd = format!(
-        "cd {REMOTE}/run && {trace}python3 pregen-ab.py {REMOTE}/run/{label} '{}' '{}' '{}' \
+        "cd {REMOTE}/run && {trace}{generator}python3 pregen-ab.py {REMOTE}/run/{label} '{}' '{}' '{}' \
          '{modes}'{layer}",
         a.cpus, a.workers, a.radius
     );

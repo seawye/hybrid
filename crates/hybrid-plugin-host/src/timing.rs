@@ -110,6 +110,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg_attr(miri, ignore = "measures time")]
     fn nested_calls_count_for_the_inner_plugin_only() {
         let (outer, inner) = (Timing::default(), Timing::default());
         outer.start();

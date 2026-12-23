@@ -31,6 +31,7 @@ use crate::loadtest::{self, Session, Target, bench_cmd, bench_json, round};
 use servers::{WORLD_SERVERS, target_of};
 
 mod chunks;
+mod first_join;
 mod gate;
 mod pins;
 pub use pins::pin_paper;
@@ -84,6 +85,8 @@ type Cycle = fn(i32, i32, i32, usize) -> Vec<String>;
 enum Kind {
     /// Cold start (new world), warm start, idle RSS and CPU.
     Startup,
+    /// Starts with one player trying to join from the first moment ([`first_join`]).
+    FirstJoin,
     /// Load bots in steps of (players, movement, join rate and concurrent logins).
     Players {
         steps: &'static [Step],
@@ -132,6 +135,17 @@ const SCENARIOS: &[Scenario] = &[
         servers: WORLD_SERVERS,
         headline: ("idle RSS", "MiB", Better::Lower),
         kind: Kind::Startup,
+    },
+    Scenario {
+        name: "first-join",
+        title: "Start until the first player is in the world",
+        what: "One player tries to join from the moment the server's process starts, 5 times with \
+               a new world and 5 times after a restart of that world: seconds until the server \
+               list entry answers, until the server's own \"Done\" and until the player is in the \
+               world with the chunks around it.",
+        servers: WORLD_SERVERS,
+        headline: ("first player in a new world", "s", Better::Lower),
+        kind: Kind::FirstJoin,
     },
     Scenario {
         name: "redstone",
@@ -1143,6 +1157,7 @@ fn headline(scenario: &Scenario, r: &Value) -> Value {
     };
     match scenario.name {
         "startup" => r["idle_rss_mib"].clone(),
+        "first-join" => r["new_world"]["in_world_s"]["median"].clone(),
         "save" => r["save_s"].clone(),
         "weak" => r["max_mspt"].clone(),
         "pregen" => r["chunks_per_s"].clone(),

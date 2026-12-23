@@ -3,7 +3,7 @@
 
 pub use hybrid_gamedata::variants::*;
 
-use hybrid_base::random::LegacyRandom;
+use hybrid_base::random::RandomSource;
 
 use crate::mob::fam::SpawnContext;
 
@@ -14,6 +14,9 @@ pub fn holds(c: &Condition, ctx: &SpawnContext<'_>) -> bool {
             .biome
             .is_some_and(|b| ids.contains(&b.name) || tags.iter().any(|t| b.is_named(t))),
         Condition::Structure(ids) => {
+            if let Some(site) = ctx.site {
+                return site.in_structure(|name| ids.iter().any(|i| **i == *name));
+            }
             let Some(level) = ctx.level else {
                 return false;
             };
@@ -28,10 +31,15 @@ pub fn holds(c: &Condition, ctx: &SpawnContext<'_>) -> bool {
             );
             found
         }
-        Condition::MoonBrightness { min, max } => ctx.level.is_some_and(|l| {
-            let b = f64::from(l.settings.moon_brightness);
-            *min <= b && b <= *max
-        }),
+        Condition::MoonBrightness { min, max } => {
+            // A region's `environmentAttributes()` have no timelines: always a full moon.
+            let brightness = match (ctx.site, ctx.level) {
+                (Some(_), _) => 1.0,
+                (None, Some(level)) => f64::from(level.settings.moon_brightness),
+                (None, None) => return false,
+            };
+            *min <= brightness && brightness <= *max
+        }
     }
 }
 
@@ -40,7 +48,7 @@ pub fn pick(
     data: Option<&hybrid_gamedata::GameData>,
     v: Variant,
     ctx: &SpawnContext<'_>,
-    random: &mut LegacyRandom,
+    random: &mut impl RandomSource,
 ) -> Option<i32> {
     data?.variants.pick(v, |c| holds(c, ctx), random)
 }
@@ -53,6 +61,7 @@ mod tests {
     use crate::mob::fam::SpawnReason;
     use crate::mob::spawn::BiomeSpawns;
     use crate::rules::Difficulty;
+    use hybrid_base::random::LegacyRandom;
     use serde_json::Value;
 
     fn vanilla_pack() -> PathBuf {

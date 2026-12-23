@@ -57,9 +57,17 @@ pub struct Presence {
     /// Published at the end of the world's tick while plugins are loaded.
     pub(crate) values: Mutex<Slots<PlayerValues>>,
     pub(crate) hidden: std::sync::atomic::AtomicBool,
+    /// The entities and players (by UUID) plugins told this player to see (true) or not to see
+    /// (false) otherwise than by their default. The only place that keeps it: every world and
+    /// the player list read it here.
+    pub(crate) told: std::sync::RwLock<hybrid_base::hash::FxHashMap<u128, bool>>,
+    /// Whether `told` holds anything: what everybody asks first.
+    pub(crate) has_told: std::sync::atomic::AtomicBool,
     pub(crate) item_use: std::sync::atomic::AtomicU8,
     /// The respawns of this login (`PlayerList.respawn` makes a new `ServerPlayer`).
     pub(crate) lives: std::sync::atomic::AtomicU32,
+    /// The player travels between worlds: no world has it until it lands.
+    pub(crate) transit: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Debug)]
@@ -91,6 +99,12 @@ impl<T: Copy> Slots<T> {
         self.now = Some(value);
     }
 
+    /// `value` as it is now, before the end of the current tick publishes it: what readers see
+    /// until then, also within this tick.
+    pub(crate) fn set_now(&mut self, value: T) {
+        self.now = Some(value);
+    }
+
     /// The value as published before server tick `tick`.
     pub(crate) fn read(&self, tick: u64) -> Option<T> {
         if self.tick >= tick {
@@ -111,9 +125,10 @@ pub trait PlayersElsewhere: Send + Sync {
     }
     /// The server tick the world runs now (what [`Self::find`] reads is from before it).
     fn set_tick(&self, _tick: u64) {}
-    /// What the player `uuid` in another world was at the end of its world's last tick
-    /// before the current one ([`Presence::publish_values`]).
-    fn values(&self, _uuid: u128) -> Option<PlayerValues> {
+    /// What the player `uuid` in another world, or travelling between worlds, was at the end
+    /// of its world's last tick before the current one ([`Presence::publish_values`]), and
+    /// whether it travels (in no world: no write into a world reaches it).
+    fn values(&self, _uuid: u128) -> Option<(PlayerValues, bool)> {
         None
     }
 }

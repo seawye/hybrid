@@ -16,6 +16,7 @@ pub(crate) trait FireworkActions {
     fn crossbow_rocket(
         seeds: &Seeds,
         ents: &mut Entities,
+        level: Option<&crate::state::Level>,
         network_ids: &NetworkIds,
         owner: EntityId,
         pos: Vec3,
@@ -24,7 +25,7 @@ pub(crate) trait FireworkActions {
         dir: Vec3,
         power: f32,
         uncertainty: f32,
-    ) -> Option<EntityId>;
+    ) -> crate::hook_events::Shot;
     fn firework_encode(w: &mut DataWriter<'_>, d: &MissileData);
     fn firework_forced_hit(t: &mut MissileTick<'_, '_>, target: EntityId, at: Vec3) -> bool;
     fn firework_load(d: &mut MissileData, tag: &Compound);

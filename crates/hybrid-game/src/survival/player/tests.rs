@@ -90,23 +90,23 @@ fn keep_inventory_override_is_saved() {
     }
 }
 
-/// The `Invulnerable` and `Silent` tags a plugin sets on a player survive a save and are gone
-/// after a death respawn (a new player entity).
+/// What only plugins set on a player survives a save and, as on Paper, a death.
 #[test]
 fn invulnerable_and_silent_tags_are_saved() {
     let s = Survival {
         invulnerable: true,
         silent: true,
+        max_air: Some(200),
+        max_damage_cooldown: 4,
         ..Survival::default()
     };
     let mut nbt = Compound::new();
     s.save(&mut nbt);
     let back = Survival::load(&nbt);
     assert!(back.invulnerable && back.silent);
-    let mut nbt = Compound::new();
-    s.respawned(false).save(&mut nbt);
-    assert!(!nbt.get_bool_or("Invulnerable", true));
-    assert!(!Survival::load(&nbt).silent);
+    let back = s.respawned(false);
+    assert!(back.invulnerable && back.silent);
+    assert_eq!((back.max_air, back.max_damage_cooldown), (Some(200), 4));
 }
 
 /// A client that counts the packets it gets.

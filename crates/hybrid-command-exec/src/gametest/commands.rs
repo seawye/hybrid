@@ -758,6 +758,13 @@ pub fn create(
             vec![ErrArg::Int(48)],
         ));
     }
+    // Vanilla takes any smaller number and clears the box it spans the other way.
+    if let Some(&low) = size.iter().find(|s| **s < 1) {
+        return Err(CommandError::new(
+            "argument.integer.low",
+            vec![ErrArg::Int(1), ErrArg::Int(low)],
+        ));
+    }
     let pos = test_position_around(env, source);
     let level = &mut *env.level;
     // `StructureUtils.createNewEmptyTest`.

@@ -784,9 +784,7 @@ fn banner_color(stack: &ItemStack) -> Option<i32> {
         .strip_prefix("minecraft:")?
         .strip_suffix("_banner")?;
     let color = ItemStack::new(
-        hybrid_data::registry::ITEM
-            .id(&format!("minecraft:{name}_dye"))
-            .unwrap_or(0),
+        hybrid_data::registry::ITEM.id(&format!("minecraft:{name}_dye"))?,
         1,
     );
     hybrid_item::components::dye_color(&color)

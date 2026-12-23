@@ -1,5 +1,5 @@
 {
-  "description": "Players with enchanted armour (#230): Frost Walker II boots freeze the water around players landing on the shore (replace_disk on onChangedBlock: frosted ice with its melting tick), Frost Walker boots make a player on a magma block immune to its damage, and a diver with a Respiration III helmet loses air more slowly (decreaseAirSupply, the player's random) than one without and drowns later.",
+  "description": "Players with enchanted armour (#230): client players with Frost Walker II and I boots walk over still water (replace_disk on onChangedBlock: frosted ice with its melting tick, ahead of them at every new block position; nothing while the second one jumps), Frost Walker boots make a player on a magma block immune to its damage, which burns the one next to it, and a diver with a Respiration III helmet loses air more slowly (decreaseAirSupply, the player's random) than one without and drowns later.",
   "tier": "fast",
   "player_state": true,
   "level_rng": true,
@@ -25,13 +25,14 @@
       "type": "minecraft:player",
       "pos": [
         3.5,
-        -57.0,
+        -60.0,
         8.5
       ],
       "rot": [
         0,
         0
-      ]
+      ],
+      "client": true
     },
     {
       "name": "stepper",
@@ -44,7 +45,8 @@
       "rot": [
         0,
         0
-      ]
+      ],
+      "client": true
     },
     {
       "name": "diver",
@@ -77,8 +79,23 @@
       "type": "minecraft:player",
       "pos": [
         3.5,
-        -57.0,
+        -60.0,
         12.5
+      ],
+      "rot": [
+        0,
+        0
+      ],
+      "client": true
+    },
+    {
+      "name": "burner",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        28.5,
+        -60.0,
+        8.5
       ],
       "rot": [
         0,
@@ -123,6 +140,15 @@
         4
       ],
       "block": "minecraft:magma_block"
+    },
+    {
+      "op": "set",
+      "pos": [
+        28,
+        -61,
+        8
+      ],
+      "block": "minecraft:magma_block"
     }
   ],
   "actions": [
@@ -153,6 +179,1142 @@
       "entity": "skater",
       "item": "minecraft:iron_boots",
       "components": "{\"minecraft:enchantments\":{\"minecraft:frost_walker\":1}}"
+    },
+    {
+      "tick": 5,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "400c000000000000c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 3.5, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 5,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "400c000000000000c04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 3.5, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 5,
+      "op": "packet",
+      "entity": "stepper",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000401200000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 4.5, on_ground: true }"
+    },
+    {
+      "tick": 5,
+      "op": "packet",
+      "entity": "burner",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 6,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "400d99999999999ac04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 3.7, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 6,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "400d99999999999ac04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 3.7, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 7,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "400f333333333333c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 3.9, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 7,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "400f333333333333c04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 3.9, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 8,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "4010666666666666c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 4.1, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 8,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "4010666666666666c04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 4.1, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 9,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "4011333333333333c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 4.3, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 9,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "4011333333333333c04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 4.3, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 10,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "4012000000000000c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 4.5, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 10,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "4012000000000000c04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 4.5, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 10,
+      "op": "packet",
+      "entity": "stepper",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000401200000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 4.5, on_ground: true }"
+    },
+    {
+      "tick": 10,
+      "op": "packet",
+      "entity": "burner",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 11,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "4012cccccccccccdc04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 4.7, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 11,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "4012cccccccccccdc04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 4.7, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 12,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "401399999999999ac04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 4.9, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 12,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "401399999999999ac04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 4.9, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 13,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "4014666666666666c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 5.1, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 13,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "4014666666666666c04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 5.1, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 14,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "4015333333333333c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 5.3, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 14,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "4015333333333333c04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 5.3, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 15,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "4016000000000000c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 5.5, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 15,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "4016000000000000c04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 5.5, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 15,
+      "op": "packet",
+      "entity": "stepper",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000401200000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 4.5, on_ground: true }"
+    },
+    {
+      "tick": 15,
+      "op": "packet",
+      "entity": "burner",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 16,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "4016cccccccccccdc04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 5.7, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 16,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "4016cccccccccccdc04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 5.7, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 17,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "401799999999999ac04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 5.9, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 17,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "401799999999999ac04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 5.9, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 18,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "4018666666666666c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 6.1, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 18,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "4018666666666666c04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 6.1, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 19,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "4019333333333333c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 6.3, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 19,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "4019333333333333c04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 6.3, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 20,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "401a000000000000c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 6.5, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 20,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "401a000000000000c04dca3d70a3d70a402900000000000000",
+      "what": "MovePlayerPos { x: 6.5, y: -59.58, z: 12.5, on_ground: false }"
+    },
+    {
+      "tick": 20,
+      "op": "packet",
+      "entity": "stepper",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000401200000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 4.5, on_ground: true }"
+    },
+    {
+      "tick": 20,
+      "op": "packet",
+      "entity": "burner",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 21,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "401acccccccccccdc04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 6.7, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 21,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "401acccccccccccdc04d9f972474538f402900000000000000",
+      "what": "MovePlayerPos { x: 6.7, y: -59.2468, z: 12.5, on_ground: false }"
+    },
+    {
+      "tick": 22,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "401b99999999999ac04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 6.9, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 22,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "401b99999999999ac04d7fd566cf41f2402900000000000000",
+      "what": "MovePlayerPos { x: 6.9, y: -58.9987, z: 12.5, on_ground: false }"
+    },
+    {
+      "tick": 23,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "401c666666666666c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 7.1, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 23,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "401c666666666666c04d6abd3c361134402900000000000000",
+      "what": "MovePlayerPos { x: 7.1, y: -58.8339, z: 12.5, on_ground: false }"
+    },
+    {
+      "tick": 24,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "401d333333333333c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 7.3, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 24,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "401d333333333333c04d601a36e2eb1c402900000000000000",
+      "what": "MovePlayerPos { x: 7.3, y: -58.7508, z: 12.5, on_ground: false }"
+    },
+    {
+      "tick": 25,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "401e000000000000c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 7.5, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 25,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "401e000000000000c04d5fb7e90ff972402900000000000000",
+      "what": "MovePlayerPos { x: 7.5, y: -58.7478, z: 12.5, on_ground: false }"
+    },
+    {
+      "tick": 25,
+      "op": "packet",
+      "entity": "stepper",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000401200000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 4.5, on_ground: true }"
+    },
+    {
+      "tick": 25,
+      "op": "packet",
+      "entity": "burner",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 26,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "401ecccccccccccdc04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 7.7, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 26,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "401ecccccccccccdc04d695e9e1b089a402900000000000000",
+      "what": "MovePlayerPos { x: 7.7, y: -58.8232, z: 12.5, on_ground: false }"
+    },
+    {
+      "tick": 27,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "401f99999999999ac04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 7.9, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 27,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "401f99999999999ac04d7ce075f6fd22402900000000000000",
+      "what": "MovePlayerPos { x: 7.9, y: -58.9756, z: 12.5, on_ground: false }"
+    },
+    {
+      "tick": 28,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "4020333333333333c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 8.1, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 28,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "4020333333333333c04d9a05bc01a36e402900000000000000",
+      "what": "MovePlayerPos { x: 8.1, y: -59.2033, z: 12.5, on_ground: false }"
+    },
+    {
+      "tick": 29,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "402099999999999ac04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 8.3, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 29,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "402099999999999ac04dc09d495182aa402900000000000000",
+      "what": "MovePlayerPos { x: 8.3, y: -59.5048, z: 12.5, on_ground: false }"
+    },
+    {
+      "tick": 30,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "4021000000000000c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 8.5, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 30,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "4021000000000000c04df07c84b5dcc6402900000000000000",
+      "what": "MovePlayerPos { x: 8.5, y: -59.8788, z: 12.5, on_ground: false }"
+    },
+    {
+      "tick": 30,
+      "op": "packet",
+      "entity": "stepper",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000401200000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 4.5, on_ground: true }"
+    },
+    {
+      "tick": 30,
+      "op": "packet",
+      "entity": "burner",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 31,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "4021666666666666c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 8.7, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 31,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "4021666666666666c04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 8.7, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 32,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "4021cccccccccccdc04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 8.9, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 32,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "4021cccccccccccdc04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 8.9, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 33,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "4022333333333333c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 9.1, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 33,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "4022333333333333c04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 9.1, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 34,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "402299999999999ac04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 9.3, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 34,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "402299999999999ac04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 9.3, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 35,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "4023000000000000c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 9.5, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 35,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "4023000000000000c04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 9.5, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 35,
+      "op": "packet",
+      "entity": "stepper",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000401200000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 4.5, on_ground: true }"
+    },
+    {
+      "tick": 35,
+      "op": "packet",
+      "entity": "burner",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 36,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "4023666666666666c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 9.7, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 36,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "4023666666666666c04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 9.7, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 37,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "4023cccccccccccdc04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 9.9, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 37,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "4023cccccccccccdc04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 9.9, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 38,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "4024333333333333c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 10.1, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 38,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "4024333333333333c04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 10.1, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 39,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "402499999999999ac04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 10.3, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 39,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "402499999999999ac04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 10.3, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 40,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "4025000000000000c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 10.5, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 40,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "4025000000000000c04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 10.5, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 40,
+      "op": "packet",
+      "entity": "stepper",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000401200000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 4.5, on_ground: true }"
+    },
+    {
+      "tick": 40,
+      "op": "packet",
+      "entity": "burner",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 41,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "4025666666666666c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 10.7, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 41,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "4025666666666666c04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 10.7, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 42,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "4025cccccccccccdc04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 10.9, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 42,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "4025cccccccccccdc04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 10.9, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 43,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "4026333333333333c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 11.1, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 43,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "4026333333333333c04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 11.1, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 44,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "402699999999999ac04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 11.3, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 44,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "402699999999999ac04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 11.3, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 45,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "4027000000000000c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 11.5, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 45,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "4027000000000000c04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 11.5, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 45,
+      "op": "packet",
+      "entity": "stepper",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000401200000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 4.5, on_ground: true }"
+    },
+    {
+      "tick": 45,
+      "op": "packet",
+      "entity": "burner",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 46,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "4027666666666666c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 11.7, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 46,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "4027666666666666c04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 11.7, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 47,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "4027cccccccccccdc04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 11.9, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 47,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "4027cccccccccccdc04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 11.9, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 48,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "4028333333333333c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 12.1, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 48,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "4028333333333333c04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 12.1, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 49,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "402899999999999ac04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 12.3, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 49,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "402899999999999ac04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 12.3, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 50,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "4029000000000000c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 12.5, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 50,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "4029000000000000c04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 12.5, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 50,
+      "op": "packet",
+      "entity": "stepper",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000401200000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 4.5, on_ground: true }"
+    },
+    {
+      "tick": 50,
+      "op": "packet",
+      "entity": "burner",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 51,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "4029666666666666c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 12.7, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 51,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "4029666666666666c04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 12.7, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 52,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "4029cccccccccccdc04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 12.9, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 52,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "4029cccccccccccdc04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 12.9, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 53,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "402a333333333333c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 13.1, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 53,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "402a333333333333c04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 13.1, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 54,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "402a99999999999ac04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 13.3, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 54,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "402a99999999999ac04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 13.3, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 55,
+      "op": "packet",
+      "entity": "walker",
+      "packet": "move_player_pos",
+      "data": "402b000000000000c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 13.5, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 55,
+      "op": "packet",
+      "entity": "skater",
+      "packet": "move_player_pos",
+      "data": "402b000000000000c04e000000000000402900000000000001",
+      "what": "MovePlayerPos { x: 13.5, y: -60.0, z: 12.5, on_ground: true }"
+    },
+    {
+      "tick": 55,
+      "op": "packet",
+      "entity": "stepper",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000401200000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 4.5, on_ground: true }"
+    },
+    {
+      "tick": 55,
+      "op": "packet",
+      "entity": "burner",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 60,
+      "op": "packet",
+      "entity": "stepper",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000401200000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 4.5, on_ground: true }"
+    },
+    {
+      "tick": 60,
+      "op": "packet",
+      "entity": "burner",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 65,
+      "op": "packet",
+      "entity": "stepper",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000401200000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 4.5, on_ground: true }"
+    },
+    {
+      "tick": 65,
+      "op": "packet",
+      "entity": "burner",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 70,
+      "op": "packet",
+      "entity": "stepper",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000401200000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 4.5, on_ground: true }"
+    },
+    {
+      "tick": 70,
+      "op": "packet",
+      "entity": "burner",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 75,
+      "op": "packet",
+      "entity": "stepper",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000401200000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 4.5, on_ground: true }"
+    },
+    {
+      "tick": 75,
+      "op": "packet",
+      "entity": "burner",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 80,
+      "op": "packet",
+      "entity": "stepper",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000401200000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 4.5, on_ground: true }"
+    },
+    {
+      "tick": 80,
+      "op": "packet",
+      "entity": "burner",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 85,
+      "op": "packet",
+      "entity": "stepper",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000401200000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 4.5, on_ground: true }"
+    },
+    {
+      "tick": 85,
+      "op": "packet",
+      "entity": "burner",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 90,
+      "op": "packet",
+      "entity": "stepper",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000401200000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 4.5, on_ground: true }"
+    },
+    {
+      "tick": 90,
+      "op": "packet",
+      "entity": "burner",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 95,
+      "op": "packet",
+      "entity": "stepper",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000401200000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 4.5, on_ground: true }"
+    },
+    {
+      "tick": 95,
+      "op": "packet",
+      "entity": "burner",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 8.5, on_ground: true }"
+    },
+    {
+      "tick": 100,
+      "op": "packet",
+      "entity": "stepper",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000401200000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 4.5, on_ground: true }"
+    },
+    {
+      "tick": 100,
+      "op": "packet",
+      "entity": "burner",
+      "packet": "move_player_pos",
+      "data": "403c800000000000c04e000000000000402100000000000001",
+      "what": "MovePlayerPos { x: 28.5, y: -60.0, z: 8.5, on_ground: true }"
     }
   ]
 }

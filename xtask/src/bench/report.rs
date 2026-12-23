@@ -2,7 +2,7 @@
 
 use super::{
     BASE_RUNS, Change, NOISE, RESULTS, SCENARIOS, baseline, changes, comparison_base,
-    current_baseline, servers, unreliable, unreliable_result,
+    current_baseline, first_join, servers, unreliable, unreliable_result,
 };
 use crate::Result;
 use serde_json::{Value, json};
@@ -353,6 +353,7 @@ fn details(name: &str, sc: &Value) -> String {
             ],
             startup_rows(sc, &servers),
         ),
+        "first-join" => table(FIRST_JOIN_HEAD, first_join_rows(sc, &servers)),
         "pregen" => table(
             &[
                 "Server",
@@ -501,6 +502,44 @@ fn startup_rows(sc: &Value, servers: &[&str]) -> Vec<Vec<String>> {
                 num(&r["idle_rss_mib"]),
                 num(&r["idle_cpu_percent"]),
             ]
+        })
+        .collect()
+}
+
+const FIRST_JOIN_HEAD: &[&str] = &[
+    "Server",
+    "Version",
+    "Start",
+    "Server list answers s",
+    "Own \"Done\" s",
+    "First player in the world s",
+    "Whole view s",
+];
+
+/// The rows of the first join table: a new world and a restart per server, each time as median
+/// (lowest to highest).
+fn first_join_rows(sc: &Value, servers: &[&str]) -> Vec<Vec<String>> {
+    servers
+        .iter()
+        .flat_map(|id| {
+            let r = &sc["results"][*id];
+            first_join::STARTS.map(|start| {
+                let mut row = vec![
+                    format!("{}{}", display(id), status(r)),
+                    r["version"].as_str().unwrap_or("–").to_owned(),
+                    start.replace('_', " "),
+                ];
+                row.extend(first_join::TIMES.map(|time| {
+                    let t = &r[start][time];
+                    format!(
+                        "{} ({} to {})",
+                        num(&t["median"]),
+                        num(&t["min"]),
+                        num(&t["max"])
+                    )
+                }));
+                row
+            })
         })
         .collect()
 }

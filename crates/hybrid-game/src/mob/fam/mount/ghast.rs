@@ -311,22 +311,31 @@ pub fn passenger_removed(
     env: &mut crate::state::context::Env<'_>,
     id: EntityId,
 ) {
-    set_still_timeout(ents, id, |_| 10);
-    if ents.passengers_of(id).is_empty() {
-        if let Some(m) = ents.mob_mut(id) {
-            // `clearHome`: `restrictTo(BlockPos.ZERO, -1)`.
-            m.restrict_center = BlockPos::new(0, 0, 0);
-            m.restrict_radius = -1;
-        }
-        animal::sound_at(
-            ents,
-            env,
-            id,
-            names::sound_event::ENTITY_HAPPY_GHAST_HARNESS_GOGGLES_UP,
-            SoundSource::Neutral,
-            1.0,
-        );
+    if let Some(sound) = passenger_left(ents, id) {
+        animal::sound_at(ents, env, id, sound, SoundSource::Neutral, 1.0);
     }
+}
+
+/// [`passenger_removed`] of any vehicle `id` up to the sound, which it returns.
+pub(crate) fn passenger_left(
+    ents: &mut crate::state::Entities,
+    id: EntityId,
+) -> Option<&'static str> {
+    if ents
+        .mob(id)
+        .is_none_or(|m| m.kind != crate::mob::Kind::HappyGhast)
+    {
+        return None;
+    }
+    set_still_timeout(ents, id, |_| 10);
+    if !ents.passengers_of(id).is_empty() {
+        return None;
+    }
+    let m = ents.mob_mut(id)?;
+    // `clearHome`: `restrictTo(BlockPos.ZERO, -1)`.
+    m.restrict_center = BlockPos::new(0, 0, 0);
+    m.restrict_radius = -1;
+    (!m.silent).then_some(names::sound_event::ENTITY_HAPPY_GHAST_HARNESS_GOGGLES_UP)
 }
 
 fn set_still_timeout(ents: &mut crate::state::Entities, id: EntityId, f: impl FnOnce(i32) -> i32) {

@@ -159,7 +159,7 @@ impl PluginGoal {
     /// Calls one of its functions; `world` is the context's world for a goal with a context.
     fn call(&self, world: Option<&mut dyn api::World>, f: impl FnOnce(hybrid_abi::Ctx)) -> bool {
         let mut ctx = crate::context::CallCtx::new(world, &self.plugin);
-        let s = self.plugin.call("a goal", || {
+        let s = self.plugin.call_in(&mut ctx, "a goal", |ctx| {
             f(ctx.as_raw());
             status::OK
         });

@@ -220,59 +220,38 @@ fn update_drinking(t: &mut Tick<'_, '_>) {
     if remaining <= 0 {
         return;
     }
-    let held = t.mob_ref().equipment.get(EquipmentSlot::MainHand).clone();
-    if held.is_empty() {
+    let held = t.mob_ref().equipment.get(EquipmentSlot::MainHand);
+    let sound = drink_sound(held);
+    let consumable =
+        sound.and_then(|_| hybrid_item::consumable::consumable(t.level.game_data(), held));
+    // No drink any more (`isSameItem(getItemInHand, useItem)`): `stopUsingItem`.
+    let (Some(sound), Some(c)) = (sound, consumable) else {
         state_mut(t.mob()).trader.use_remaining = 0;
         crate::mob::projectile::stop_using_item(t);
         return;
-    }
-    // `Consumable.shouldEmitParticlesAndSounds`: 32 ticks, the first 7 quiet.
-    if 32 - remaining > 7 && remaining % 4 == 0 {
-        drink_sound(t, &held);
+    };
+    if c.should_emit(remaining) {
+        crate::mob::consume::emit_particles_and_sounds(t, &c, sound, 5);
     }
     let remaining = remaining - 1;
     state_mut(t.mob()).trader.use_remaining = remaining;
     if remaining == 0 {
-        drink_sound(t, &held);
-        let milk = held.item == hybrid_data::item::ids::MILK_BUCKET.0;
-        if milk {
-            t.mob().effects.clear();
-        } else {
-            crate::effect::living::add_to_mob(
-                t.level.game_data(),
-                t.mob(),
-                hybrid_item::effect::EffectInstance::new(
-                    hybrid_item::effect::MobEffect::INVISIBILITY,
-                    3600,
-                    0,
-                ),
-            );
-        }
-        // `Consumable.onConsume`: `gameEvent(DRINK)`.
-        let at = t.pos();
-        let drink = crate::game_events::events().drink;
-        crate::mob::living::post_game_event(t, drink, at, None);
-        let rest = if milk {
-            ItemStack::new(hybrid_data::item::ids::BUCKET.0, 1)
-        } else {
-            ItemStack::new(hybrid_data::item::ids::GLASS_BOTTLE.0, 1)
-        };
-        t.mob().equipment.set(EquipmentSlot::MainHand, rest);
-        crate::mob::equipment::broadcast(t);
+        crate::mob::consume::finish_using_item(t, Some(sound));
         crate::mob::projectile::stop_using_item(t);
     }
 }
 
-/// `Consumable.emitParticlesAndSounds` of a drink: half volume, pitch 0.9 to 1.
-fn drink_sound(t: &mut Tick<'_, '_>, held: &ItemStack) {
-    // `Consumable.emitParticlesAndSounds` of a drink: `Mth.randomBetween(random, 0.9F, 1.0F)`.
-    let pitch = t.mob().random.next_float() * (1.0_f32 - 0.9) + 0.9;
-    let sound = if held.item == hybrid_data::item::ids::MILK_BUCKET.0 {
-        names::sound_event::ENTITY_WANDERING_TRADER_DRINK_MILK
+/// `getConsumeSoundOverride` of a drink the trader's goals put in its hand.
+fn drink_sound(held: &ItemStack) -> Option<&'static str> {
+    if held.is_empty() {
+        None
+    } else if held.item == hybrid_data::item::ids::MILK_BUCKET.0 {
+        Some(names::sound_event::ENTITY_WANDERING_TRADER_DRINK_MILK)
+    } else if held.item == hybrid_data::item::ids::POTION.0 {
+        Some(names::sound_event::ENTITY_WANDERING_TRADER_DRINK_POTION)
     } else {
-        names::sound_event::ENTITY_WANDERING_TRADER_DRINK_POTION
-    };
-    crate::mob::fam::brainy::sound_at(t, sound, SoundSource::Neutral, 0.5, pitch);
+        None
+    }
 }
 
 fn uuid_tag(tag: &Compound, key: &str) -> Option<BlockPos> {
@@ -327,6 +306,7 @@ impl FamilyHooks for Hooks {
         _data: Option<&hybrid_gamedata::GameData>,
         _m: &mut MobData,
         _ctx: &mut SpawnContext<'_>,
+        _random: &mut crate::mob::fam::SpawnRandom,
     ) {
     }
     fn after_base_tick(t: &mut Tick<'_, '_>) {
@@ -477,9 +457,8 @@ impl FamilyHooks for Hooks {
     fn goal_start(t: &mut Tick<'_, '_>, g: &mut Goal) {
         match g {
             Goal::UseItem(drink) => {
-                t.mob()
-                    .equipment
-                    .set(EquipmentSlot::MainHand, drink_stack(*drink));
+                let drink = drink_stack(*drink);
+                crate::equip::tick_set_item_slot(t, EquipmentSlot::MainHand, drink);
                 crate::mob::equipment::broadcast(t);
                 state_mut(t.mob()).trader.use_remaining = 32;
                 crate::mob::projectile::start_using_item(t);
@@ -496,9 +475,7 @@ impl FamilyHooks for Hooks {
     fn goal_stop(t: &mut Tick<'_, '_>, g: &mut Goal) {
         match g {
             Goal::UseItem(drink) => {
-                t.mob()
-                    .equipment
-                    .set(EquipmentSlot::MainHand, ItemStack::EMPTY);
+                crate::equip::tick_set_item_slot(t, EquipmentSlot::MainHand, ItemStack::EMPTY);
                 crate::mob::equipment::broadcast(t);
                 state_mut(t.mob()).trader.use_remaining = 0;
                 let sound = match drink {

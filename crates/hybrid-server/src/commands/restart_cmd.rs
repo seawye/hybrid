@@ -44,7 +44,7 @@ pub(super) fn run(
 
 /// Schedules the restart and answers; `update`: the version of the checked new program and
 /// whether it takes the players over.
-fn schedule(
+pub(super) fn schedule(
     server: &Server,
     source: &CommandSource,
     seconds: Option<i32>,

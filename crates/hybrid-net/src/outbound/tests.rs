@@ -80,6 +80,13 @@ impl Interceptor for Listeners {
         body: &[u8],
         around: &mut Around,
     ) -> Verdict<Vec<u8>> {
+        if id == 11 {
+            around.before.push(vec![10, 1]);
+            around
+                .before
+                .push(vec![10; hybrid_protocol::compress::MAX_UNCOMPRESSED + 1]);
+            around.after.push(vec![10, 2]);
+        }
         if id == 4 {
             around.before.push(vec![1, 0xaa]);
             around.after.push(vec![2, 0xbb]);
@@ -96,6 +103,7 @@ fn tap(listen: bool) -> OutTap {
     tap.install(Arc::new(Listeners));
     if listen {
         let mut mask = Mask::default();
+        mask.set(Stage::Receiver, State::Play, 11);
         mask.set(Stage::Receiver, State::Play, 4);
         mask.set(Stage::Receiver, State::Play, 7);
         mask.set(Stage::Receiver, State::Play, 8);
@@ -264,5 +272,142 @@ fn batches_are_framed_anew_only_around_listened_packets() {
             )
             .is_none()
         );
+    }
+}
+
+/// A virtual client that takes nothing reaches the outbound limit like a TCP client.
+#[test]
+fn an_idle_virtual_client_reaches_the_outbound_limit() {
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+    else {
+        panic!("runtime");
+    };
+    rt.block_on(async {
+        let (out, rx, queued) = Outbound::new(8 << 20, 1, None, false);
+        let (to_client, mut from_server) = crate::body_channel(4096, 8 << 20);
+        let writer = tokio::spawn(virtual_writer(
+            to_client,
+            rx,
+            queued,
+            out.sent_log(),
+            Arc::new(PacketTap::new()),
+            Peer::default(),
+        ));
+        let mut taken = 0;
+        while taken < 100 && out.send_body(vec![0; 1 << 20]) {
+            taken += 1;
+            tokio::task::yield_now().await;
+        }
+        assert!(
+            taken <= 17,
+            "{taken} MiB held for a client that takes nothing"
+        );
+        assert!(out.close_cause().is_some());
+        let mut got = 0;
+        while from_server.recv().await.is_some() {
+            got += 1;
+        }
+        assert_eq!(got, taken, "what was queued before still arrives");
+        assert!(writer.await.is_ok());
+    });
+}
+
+/// Many entities with large items shown in one tick do not close the connection, and small
+/// packets still fit; without degrading they close it.
+#[test]
+fn large_items_shown_at_once_keep_the_connection() {
+    let frame = |entity: i32| {
+        encode_body(
+            &hybrid_protocol::packets::play::clientbound::SetEntityData {
+                entity_id: entity,
+                items: hybrid_protocol::types::RawBytes(vec![7; 1_700_000]),
+            },
+        )
+    };
+    let (out, _rx, queued) = Outbound::new(8 << 20, 1, None, true);
+    for entity in 0..20 {
+        assert!(out.send_body(frame(entity)));
+        assert!(out.send_body(vec![1, 2, 3]));
+    }
+    assert!(!out.is_closed());
+    assert!(queued.load(Ordering::Relaxed) <= 4 << 20);
+    let mut batch = Vec::new();
+    for entity in 0..6 {
+        let mut codec = hybrid_protocol::compress::Codec::default();
+        assert!(
+            hybrid_protocol::frame::encode_frame(&frame(entity), None, &mut codec, &mut batch)
+                .is_ok()
+        );
+    }
+    assert!(out.send_batch(batch, None, BatchMark::UNKNOWN));
+    assert!(!out.is_closed());
+    let (out, _rx, _queued) = Outbound::new(8 << 20, 1, None, false);
+    assert!((0..20).any(|entity| !out.send_body(frame(entity))));
+}
+
+#[test]
+fn receiver_batch_keeps_decisions_when_an_insertion_does_not_fit() {
+    for threshold in [None, Some(0), Some(256)] {
+        let packets = [vec![7, 1], vec![8, 2], vec![11], vec![6, 3]];
+        let input = Out::Batch(batch(&packets, threshold), threshold, BatchMark::UNKNOWN);
+        let output = tap(true).filter(input, &mut Codec::default());
+        assert_eq!(
+            bodies(output),
+            [
+                vec![7, 1, 3],
+                vec![10, 1],
+                vec![11],
+                vec![10, 2],
+                vec![6, 3]
+            ]
+        );
+    }
+}
+
+#[test]
+fn receiver_batch_reuses_unchanged_compressed_data() {
+    let threshold = Some(256);
+    let big = vec![5; 128 * 1024];
+    let frames = batch(&[big], threshold);
+    let start = frames.as_ptr();
+    let input = Out::Batch(frames, threshold, BatchMark::UNKNOWN);
+    let Some(Out::Batch(same, ..)) = tap(true).filter(input, &mut Codec::default()) else {
+        panic!("pass-through batch missing");
+    };
+    assert_eq!(same.as_ptr(), start, "unchanged batch was rebuilt");
+}
+
+#[test]
+fn receiver_batch_reframing_honors_single_packet_fallback() {
+    use hybrid_protocol::packets::play::clientbound::{SetEntityData, SystemChat};
+    for (id, degrade, stays_open) in [
+        (SystemChat::ID, false, true),
+        (SetEntityData::ID, true, true),
+        (SetEntityData::ID, false, false),
+    ] {
+        let mut large = Vec::new();
+        hybrid_protocol::codec::write_varint(&mut large, id);
+        large.resize(hybrid_protocol::frame::MAX_FRAME + 1, 1);
+        let frames = batch(&[vec![1], large, vec![2]], Some(256));
+        let mut wire = Wire {
+            encoder: FrameEncoder::new(),
+            codec: Codec::default(),
+            auto: None,
+            buf: Vec::new(),
+            adapter: None,
+            play: true,
+            degrade,
+            warnings: LogLimit::default(),
+        };
+        let open = wire.write(Out::Batch(frames, Some(256), BatchMark::UNKNOWN));
+        assert_eq!(open, stays_open, "packet {id}, degrade {degrade}");
+        let sent = bodies(Some(Out::Batch(wire.buf, None, BatchMark::UNKNOWN)));
+        if stays_open {
+            assert_eq!(sent, [vec![1], vec![2]]);
+        } else {
+            assert_eq!(sent, [vec![1]]);
+        }
     }
 }

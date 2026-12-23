@@ -55,23 +55,40 @@ pub struct RconOutput {
     control: Option<u8>,
     /// Its answer keeps the colours as `§` codes.
     colors: bool,
+    /// Its connection's id in [`crate::answers::Answers`]; 0 for none.
+    id: u64,
+}
+
+/// Longest answer plugins can write, in bytes.
+const MAX_ANSWER: usize = 1 << 20;
+
+/// Why a plugin's text did not get into an answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnswerError {
+    /// No command runs there, or its answer went out.
+    Gone,
+    /// The answer is full, or the plugin holds it too often.
+    Limit,
 }
 
 impl RconOutput {
-    pub fn new(address: String) -> Self {
+    /// The output of a command of the RCON connection `id` from `address`.
+    pub fn new(address: String, id: u64) -> Self {
         Self {
             address,
+            id,
             ..Self::default()
         }
     }
 
     /// The output of a command of the control socket ([`crate::control`]), run at `level`;
     /// `colors` keeps the colours of its answer as `§` codes.
-    pub fn control(level: u8, colors: bool) -> Self {
+    pub fn control(level: u8, colors: bool, id: u64) -> Self {
         Self {
             address: "control".to_owned(),
             control: Some(level),
             colors,
+            id,
             ..Self::default()
         }
     }
@@ -83,6 +100,47 @@ impl RconOutput {
 
     pub fn address(&self) -> &str {
         &self.address
+    }
+
+    /// Its connection's id in [`crate::answers::Answers`]; 0 for none.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// Appends a plugin's text (each message ends with a line break, colours are `§` codes).
+    pub(crate) fn append(&self, line: &str) -> Result<(), AnswerError> {
+        let mut text = self
+            .text
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.answered.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(AnswerError::Gone);
+        }
+        if text.len().saturating_add(line.len()) > MAX_ANSWER {
+            return Err(AnswerError::Limit);
+        }
+        if self.control.is_none() {
+            // Paper's RCON sender: the message as it is, with its codes.
+            text.push_str(line);
+            return Ok(());
+        }
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        let line = line.strip_suffix('\n').unwrap_or(line);
+        if self.colors {
+            text.push_str(line);
+        } else {
+            let mut chars = line.chars();
+            while let Some(c) = chars.next() {
+                if c == '§' {
+                    chars.next();
+                } else {
+                    text.push(c);
+                }
+            }
+        }
+        Ok(())
     }
 
     fn push(&self, frame: &dyn crate::CommandFrame, message: &Component) {
@@ -278,14 +336,17 @@ impl hybrid_command::Source for CommandSource {
         super::items::encode_component(component, value, &self.global()).map(|_| ())
     }
 
+    /// A player gets the names it may see, all with Paper's
+    /// `paper.bypass-visibility.tab-completion`.
     fn online_player_names(&self) -> Vec<String> {
-        self.global()
-            .roster
-            .players
-            .snapshot()
-            .into_iter()
-            .map(|p| p.name)
-            .collect()
+        let global = self.global();
+        let players = &global.roster.players;
+        let bypasses = || self.has_permission_node("paper.bypass-visibility.tab-completion");
+        let shown = match self.uuid() {
+            Some(viewer) if players.hides_any() && !bypasses() => players.visible_to(Uuid(viewer)),
+            _ => players.snapshot(),
+        };
+        shown.into_iter().map(|p| p.name).collect()
     }
 
     fn has_permission_node(&self, node: &str) -> bool {
@@ -636,6 +697,10 @@ impl CommandSource {
             player,
             world: Some(u32::from(self.world.0)),
             pos: [self.pos.x, self.pos.y, self.pos.z],
+            answer: match &self.kind {
+                SourceKind::Rcon(out) => out.id(),
+                _ => 0,
+            },
         }
     }
 
@@ -825,10 +890,15 @@ impl CommandSource {
         }
     }
 
+    /// The game rules of the world the command runs in.
+    fn rules<'g>(&self, global: &Parts<'g>) -> &'g hybrid_game::survival::GameRules {
+        &global.world.values(self.world).rules
+    }
+
     /// `CommandSource.acceptsSuccess`: players by `send_command_feedback`, command blocks
     /// that track their output by it too.
     fn accepts_success(&self, global: &Parts<'_>) -> bool {
-        let feedback = || global.world.level.rules().bool(Rule::SEND_COMMAND_FEEDBACK);
+        let feedback = || self.rules(global).bool(Rule::SEND_COMMAND_FEEDBACK);
         match &self.kind {
             SourceKind::Player { .. } => feedback(),
             SourceKind::Console | SourceKind::Rcon(_) => true,
@@ -844,7 +914,7 @@ impl CommandSource {
             SourceKind::Player { .. } => true,
             SourceKind::Server => false,
             SourceKind::CommandBlock(out) => {
-                out.track && global.world.level.rules().bool(Rule::COMMAND_BLOCK_OUTPUT)
+                out.track && self.rules(global).bool(Rule::COMMAND_BLOCK_OUTPUT)
             }
         }
     }
@@ -869,7 +939,7 @@ impl CommandSource {
                 .color(Color::Named(NamedColor::Gray))
                 .italic(true);
         let (feedback, log_admin) = {
-            let rules = global.world.level.rules();
+            let rules = self.rules(global);
             (
                 rules.bool(Rule::SEND_COMMAND_FEEDBACK),
                 rules.bool(Rule::LOG_ADMIN_COMMANDS),

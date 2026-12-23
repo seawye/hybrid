@@ -1,8 +1,9 @@
 //! The unsafe-code ratchet, part of `cargo xtask lints`: the `unsafe` keywords in the code of
 //! each crate (blocks, functions, impls, function pointer types, `#[unsafe(...)]` attributes;
-//! not in comments or strings), held against `unsafe-baseline.toml`. A crate may not gain any;
-//! one that lost some records its lower count in the same change. A crate the file does not
-//! name has none.
+//! not in comments or strings), held against `unsafe-baseline.toml`. A crate may not gain any
+//! unless the file gives the reason: the last `# <count>: <reason>` line above a crate's entry
+//! must be for the count it records. One that lost some records its lower count the same way. A
+//! crate the file does not name has none.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -12,6 +13,8 @@ use crate::Result;
 
 /// The baseline file, relative to the repository root.
 const BASELINE: &str = "unsafe-baseline.toml";
+/// The least words of a reason.
+const REASON_WORDS: usize = 5;
 
 /// Compares the count of every crate with the baseline.
 pub fn check(root: &Path) -> Result<()> {
@@ -19,13 +22,14 @@ pub fn check(root: &Path) -> Result<()> {
     let text =
         std::fs::read_to_string(root.join(BASELINE)).map_err(|e| format!("{BASELINE}: {e}"))?;
     let baseline = parse(&text)?;
-    let mut problems = Vec::new();
+    let mut problems = unexplained(&text);
     for (krate, &n) in &found {
         let allowed = baseline.get(krate).copied().unwrap_or(0);
         if n > allowed {
             problems.push(format!(
                 "{krate}: {n} × unsafe, at most {allowed}: use a safe way or one of the crate's \
-                 existing safe wrappers"
+                 existing safe wrappers; when neither does, record {n} in {BASELINE} with the \
+                 reason (`# {n}: + <what and why>`)"
             ));
         }
     }
@@ -224,9 +228,64 @@ fn parse(text: &str) -> Result<BTreeMap<String, usize>> {
         .collect()
 }
 
+/// The entries of the baseline whose count has no reason: the last line `# <count>: <reason>`
+/// of the comment above an entry must name its count.
+fn unexplained(text: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    // The last numbered line since the entry before, and the words of its reason.
+    let mut last: Option<(usize, usize)> = None;
+    for line in text.lines() {
+        if let Some(comment) = line.strip_prefix('#') {
+            let numbered = comment
+                .split_once(':')
+                .and_then(|(n, reason)| Some((n.trim().parse().ok()?, reason)));
+            if let Some((n, reason)) = numbered {
+                last = Some((n, words(reason)));
+            } else if let Some((_, count)) = &mut last {
+                *count += words(comment);
+            }
+        } else if let Some((krate, n)) = line.split_once('=') {
+            let n = n.trim().parse::<usize>().ok();
+            let reason = last.take();
+            if n.is_none() || reason.is_none_or(|(of, w)| Some(of) != n || w < REASON_WORDS) {
+                problems.push(format!(
+                    "{}: {BASELINE} gives no reason for its count: end the comment above it with \
+                     `# <count>: + <what needs unsafe and why no safe way does>` (at least \
+                     {REASON_WORDS} words)",
+                    krate.trim().trim_matches('"')
+                ));
+            }
+        }
+    }
+    problems
+}
+
+/// The words of a comment, without signs such as `+`.
+fn words(text: &str) -> usize {
+    text.split_whitespace()
+        .filter(|w| w.chars().any(char::is_alphabetic))
+        .count()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::keywords;
+    use super::{keywords, unexplained};
+
+    #[test]
+    fn a_changed_count_needs_its_reason() {
+        let entry = |comment: &str| unexplained(&format!("{comment}\n\"crates/a\" = 3\n")).len();
+        assert_eq!(entry("# 3: + the callback the\n# host calls"), 0);
+        assert_eq!(
+            entry("# 2: the callback the host calls\n# 3: + a second one, for its answer"),
+            0
+        );
+        assert_eq!(entry("# 2: + the callback the host calls"), 1);
+        assert_eq!(entry("# 3: + more"), 1);
+        assert_eq!(entry("# the callback the host calls"), 1);
+        // The reason of one entry is not the next one's.
+        let two = "# 3: the callback the host calls\n\"a\" = 3\n\"b\" = 3\n";
+        assert_eq!(unexplained(two).len(), 1);
+    }
 
     #[test]
     fn counts_code_only() {

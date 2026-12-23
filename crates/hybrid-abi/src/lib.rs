@@ -95,6 +95,7 @@ pub mod layout;
 
 pub mod advancements;
 pub mod ai;
+pub mod audio;
 pub mod bedrock;
 pub mod blocks;
 pub mod bossbars;
@@ -105,6 +106,7 @@ pub mod data;
 pub mod embed;
 pub mod entities;
 pub mod events;
+pub mod fakeplayers;
 pub mod hosting;
 pub mod inventories;
 pub mod items;
@@ -126,6 +128,7 @@ pub mod slots;
 pub mod structures;
 mod target;
 pub mod tiers;
+pub mod translations;
 pub mod trim;
 pub mod worldgen;
 pub mod worlds;
@@ -518,7 +521,7 @@ decl! {
         }
         /// Limits of persistent data.
         pub mod data_limits: u32 {
-            /// The longest value in bytes.
+            /// The longest value in bytes that every 1.x host takes. Newer hosts have no limit.
             MAX_VALUE = 1 << 16,
             /// The most keys of one holder.
             MAX_KEYS = 256,
@@ -529,7 +532,8 @@ decl! {
         pub mod limits: u32 {
             /// How many plugin calls may be nested on one thread; a deeper call is dropped.
             MAX_CALL_DEPTH = 8,
-            /// The longest SNBT text the host parses.
+            /// The longest SNBT text that every 1.x host takes. Newer hosts have no limit: what
+            /// they hand out they take back.
             MAX_SNBT = 1 << 21,
         }
     }
@@ -757,7 +761,7 @@ decl! {
     }
 }
 
-output_by_pointer!(WorldHandle, Location, Value, Owner);
+output_by_pointer!(WorldHandle, Location, Value, Owner, Ctx);
 
 impl WorldHandle {
     /// No world.
@@ -884,6 +888,9 @@ pub const UNITS: &[(&str, &crate::layout::Abi)] = &[
     ("structures", &structures::LAYOUT),
     ("trim", &trim::LAYOUT),
     ("services", &services::LAYOUT),
+    ("audio", &audio::LAYOUT),
+    ("fakeplayers", &fakeplayers::LAYOUT),
+    ("translations", &translations::LAYOUT),
 ];
 
 /// A unit of one interface: its records and constants (the `declared` module of its file) and
@@ -923,4 +930,23 @@ mod prelude {
         output_by_pointer, owner, priority, status, text_format, unit, value_tag, worlds,
     };
     pub(crate) use crate::macros::{decl, interface};
+}
+
+#[cfg(test)]
+mod hybrid_extension_tests {
+    /// Existing Bukkit-layer extensions keep their wire numbers when upstream adds events.
+    #[test]
+    fn extension_ids_are_stable_and_do_not_alias_upstream() {
+        assert_eq!(super::events::gameplay_action::FLOWER_POT_MANIPULATE, 58);
+        assert_eq!(super::events::gameplay_action::ARROW_BODY_COUNT, 59);
+        assert_ne!(
+            super::events::gameplay_action::FLOWER_POT_MANIPULATE,
+            super::events::gameplay_action::ARROW_BODY_COUNT
+        );
+        assert_eq!(super::entities::prop::PLAYER_SPECTATOR_TARGET, 290);
+        assert_eq!(
+            super::trim::trim_format::SOULSHALE,
+            super::trim::trim_format::HYBRID
+        );
+    }
 }

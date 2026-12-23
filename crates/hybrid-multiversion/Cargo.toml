@@ -18,8 +18,11 @@ hybrid-base.workspace = true
 hybrid-data.workspace = true
 hybrid-nbt.workspace = true
 hybrid-protocol.workspace = true
+flate2.workspace = true
 log.workspace = true
+memchr.workspace = true
 serde_json.workspace = true
+toml.workspace = true
 
 [dev-dependencies]
 hybrid-game.workspace = true

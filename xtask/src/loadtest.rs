@@ -807,8 +807,8 @@ pub(crate) fn ramp(o: &Options, session: &mut Session) -> Result<Vec<Value>> {
     for ((&n, spec), rate) in o.steps.iter().zip(&o.movements).zip(&o.rates) {
         if spec != movement {
             movement = spec;
-            // Hops are `/tp` commands of the bots: they must be op.
-            if spec.starts_with("hop:")
+            // Hops and changes of world are `/tp` commands of the bots: they must be op.
+            if (spec.starts_with("hop:") || spec.starts_with("worlds:"))
                 && !matches!(session.target, Target::Velocity | Target::HybridProxy)
             {
                 crate::bench::commands(&session.host, session.target, &["op @a".to_owned()])?;

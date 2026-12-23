@@ -986,6 +986,8 @@ fn spawn_emerging(level: &mut Level, pos: BlockPos) -> bool {
         || crate::mob::physics::contains_any_liquid(level, &aabb)
         || !crate::mob::physics::no_collision(&level.view(), &aabb, &mut scratch)
     {
+        // The rejected warden was created all the same: its entity id is taken.
+        let _ = level.network_ids().next();
         return false;
     }
     let uuid = crate::seeds::new_uuid(&level.seeds);

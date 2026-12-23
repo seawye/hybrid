@@ -14,14 +14,33 @@ use crate::{Inner, PluginHost};
 
 pub(crate) mod bus;
 mod chat;
+pub(crate) mod failure;
 mod game;
+mod packs;
+pub(crate) mod removal_watch;
 mod server_events;
 
 use bus::record;
 pub(crate) use bus::{Events, Slot};
 pub use chat::{ChatLine, ChatRenderer};
 pub use game::GameEvent;
+pub use packs::{ConfiguringPlayer, OfferedPack, check_resource_pack};
 pub use server_events::PingStatus;
+
+/// Where a player is about to respawn ([`PluginHost::respawn_location`]).
+#[derive(Clone, Copy, Debug)]
+pub struct RespawnPlace {
+    /// Why, one of `respawn_reason`.
+    pub reason: u32,
+    /// Its bed gives the place.
+    pub bed: bool,
+    /// Its respawn anchor gives the place.
+    pub anchor: bool,
+    /// Its bed or anchor is gone or blocked: the world spawn stands in.
+    pub missing: bool,
+    /// The place.
+    pub location: crate::Location,
+}
 
 fn uuid(v: Option<u128>) -> abi::Uuid {
     v.map_or(abi::Uuid::NIL, abi::Uuid::from_u128)
@@ -224,9 +243,11 @@ impl PluginHost {
     }
 
     /// A player completed an advancement; `message` is its chat announcement as a JSON text
-    /// component (empty for none). The announcement a plugin set instead.
+    /// component (empty for none); `world`: the world the handlers read. The announcement a
+    /// plugin set instead.
     pub fn advancement_done(
         &self,
+        world: Option<&mut dyn crate::api::World>,
         player: u128,
         advancement: &str,
         message: &str,
@@ -239,7 +260,7 @@ impl PluginHost {
         let slot = TextSlot::display();
         self.inner.fire_kind(
             kind,
-            None,
+            world,
             false,
             &mut |c: &mut bool, _: &mut Conv, h: bus::Handlers<'_>| {
                 record!(
@@ -424,8 +445,8 @@ impl PluginHost {
         );
     }
 
-    /// An entity is about to take `amount` damage (`protection`: its enchantments' damage
-    /// protection against it). Returns the damage to apply, `None` when a plugin cancelled it.
+    /// An entity is about to take `amount` damage, which `reductions` reduce afterwards.
+    /// Returns the damage to apply, `None` when a plugin cancelled it.
     #[allow(clippy::too_many_arguments, reason = "one parameter per field")]
     pub fn entity_damage(
         &self,
@@ -435,7 +456,7 @@ impl PluginHost {
         entity_type: &str,
         damage_type: &str,
         amount: f32,
-        protection: f32,
+        reductions: &DamageReductions,
         attacker: Option<u128>,
         direct: Option<u128>,
     ) -> Option<f32> {
@@ -461,7 +482,12 @@ impl PluginHost {
                         amount: amount.get(),
                         attacker: uuid(attacker),
                         direct: uuid(direct),
-                        protection,
+                        protection: reductions.protection,
+                        armor: reductions.armor,
+                        toughness: reductions.toughness,
+                        resistance: reductions.resistance,
+                        absorption: reductions.absorption,
+                        helmet: u32::from(reductions.helmet),
                     }
                 );
                 amount.set(r.amount);
@@ -544,6 +570,24 @@ impl PluginHost {
 }
 
 use crate::api::events::convert::Conv;
+
+/// What reduces an entity's damage after `ENTITY_DAMAGE`, as it is when the event fires (the
+/// record's modifier inputs).
+#[derive(Clone, Copy, Debug)]
+pub struct DamageReductions {
+    /// Its enchantments' damage protection against the hit.
+    pub protection: f32,
+    /// Its armour.
+    pub armor: f32,
+    /// Its armour toughness.
+    pub toughness: f32,
+    /// The amplifier of its Resistance effect, -1 for none.
+    pub resistance: i32,
+    /// Its absorption.
+    pub absorption: f32,
+    /// It wears something on its head.
+    pub helmet: bool,
+}
 
 /// How a player places a block (`BLOCK_PLACE`).
 #[derive(Clone, Copy, Debug)]
@@ -683,15 +727,6 @@ pub struct LoginOutcome {
     pub profile: Option<String>,
 }
 
-/// What the plugins changed of a player's death.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PlayerDeath {
-    /// The death message a plugin set (an empty one shows none); `None` keeps the server's.
-    pub message: Option<NewText>,
-    /// Whether the player keeps its inventory and experience.
-    pub keep_inventory: bool,
-}
-
 /// The block of an interaction on a block.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct InteractTarget<'a> {
@@ -705,7 +740,10 @@ pub struct InteractTarget<'a> {
     pub cursor: Option<[f64; 3]>,
 }
 
+mod death;
 mod player;
+
+pub use death::{DeathSound, EntityDying, PlayerDeath, Victim};
 
 impl Inner {
     /// Fires a plugin event (`index` of its name) to every plugin except the firing plugin

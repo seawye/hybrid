@@ -248,7 +248,7 @@ pub(crate) struct Offline {
     pub(crate) config: Config,
     pub(crate) level_name: String,
     pub(crate) infos: Vec<WorldInfo>,
-    _lock: hybrid_platform::fs::File,
+    _lock: crate::server::WorldLock,
 }
 
 pub(crate) fn open_offline(dir: &Path) -> Result<Offline, StartError> {

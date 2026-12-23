@@ -59,7 +59,7 @@ const MANNEQUIN_POSES: [Pose; 5] = [
 ];
 
 /// Profile properties from their JSON (`[{"name", "value", "signature"}]`).
-pub(super) fn parse_properties(json: &str) -> Result<Vec<ProfileProperty>> {
+pub fn parse_properties(json: &str) -> Result<Vec<ProfileProperty>> {
     if json.trim().is_empty() {
         return Ok(Vec::new());
     }
@@ -383,8 +383,13 @@ pub(super) fn set(
     Some(set_known(w, id, prop, value))
 }
 
-fn set_known(w: &mut PluginWorld<'_>, id: EntityId, prop: u32, value: f64) -> Result<()> {
-    let entities = w.0.entities_mut();
+/// Rotation is stored entirely in the entities, including during a callback.
+pub(super) fn set_rotation(
+    entities: &mut Entities,
+    id: EntityId,
+    prop: u32,
+    value: f64,
+) -> Result<()> {
     let is_player = entities.player(id).is_some();
     match prop {
         // A player's yaw and pitch only on the server (`Entity.lookAt`, whose client is told
@@ -417,6 +422,14 @@ fn set_known(w: &mut PluginWorld<'_>, id: EntityId, prop: u32, value: f64) -> Re
             m.y_body_rot = v;
             Ok(())
         }
+        _ => Err(status::INVALID_ARGUMENT),
+    }
+}
+
+fn set_known(w: &mut PluginWorld<'_>, id: EntityId, prop: u32, value: f64) -> Result<()> {
+    let entities = w.0.entities_mut();
+    match prop {
+        p::YAW | p::PITCH | p::HEAD_YAW | p::BODY_YAW => set_rotation(entities, id, prop, value),
         p::POSE => {
             let pose = usize::try_from(whole(value, 0..=17)?)
                 .ok()

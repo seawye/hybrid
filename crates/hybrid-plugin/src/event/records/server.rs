@@ -288,7 +288,7 @@ impl<'a> ServerListPingEvent<'a> {
         self.lent.str(self.raw.address)
     }
 
-    ///  The host name and port the client connected to.
+    ///  The host name and port the client connected to (e.g. `mc.example.org:25565`).
     pub fn hostname(&self) -> &'a str {
         self.lent.str(self.raw.hostname)
     }
@@ -376,6 +376,12 @@ impl<'a> ServerListPingEvent<'a> {
     /// Changes `protocol`.
     pub fn set_protocol(&mut self, value: i32) {
         self.raw.protocol = value;
+    }
+
+    ///  Since 1.46. `hostname` with the host exactly as the client sent it, up to a NUL
+    ///  (`LoginEvent::handshake_host`).
+    pub fn handshake_host(&self) -> &'a str {
+        self.lent.str(self.raw.handshake_host)
     }
 }
 

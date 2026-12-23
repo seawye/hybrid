@@ -22,6 +22,7 @@ const CRATE_LAYERS: [(&str, &[&str]); 7] = [
             "hybrid-abi",
             "hybrid-base",
             "hybrid-datagen",
+            "hybrid-handover",
             "hybrid-keys",
             "hybrid-macros",
             "hybrid-nbt",

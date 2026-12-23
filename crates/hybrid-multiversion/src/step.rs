@@ -50,38 +50,77 @@ pub(crate) const V1_21_9: i32 = 773;
 pub(crate) const V26_1: i32 = 775;
 /// 26.2 (online mode, session id, team colours).
 pub(crate) const V26_2: i32 = 776;
+/// 26.3 (pot decorations as stack templates).
+pub(crate) const V26_3: i32 = 777;
+/// 26.4 (optional equip and consume sounds, lines of a tooltip).
+pub(crate) const V26_4: i32 = 778;
 
 /// Longest JSON text component a client before 1.20.3 reads (`Component.Serializer`).
-const JSON_TEXT_MAX: usize = 262_144;
+pub(crate) const JSON_TEXT_MAX: usize = 262_144;
 
 /// Teleport id of the teleports a step makes up for rotations (`player_rotation` before 1.21.2,
 /// relative ones before 1.21.9). Vanilla counts its ids up from 0, so this one is never the
 /// server's; the client's acceptance of it is not passed on.
 const SYNTHETIC_TELEPORT: i32 = -0x564c;
 
+/// The steps between the version of protocol `protocol` and the newest one, oldest first.
+fn steps_above(protocol: i32) -> impl DoubleEndedIterator<Item = &'static Tables> {
+    use crate::generated::{v26_2, v26_3, v26_4};
+    crate::LEGACY_STEPS
+        .iter()
+        .chain(crate::STEPS)
+        .copied()
+        .chain([&v26_2::TABLES, &v26_3::TABLES, &v26_4::TABLES])
+        .filter(move |t| t.protocol >= protocol)
+}
+
 /// The id of the newest version's item `name` in the version of protocol `protocol`, through
 /// every step's item table.
-fn newest_item_to(protocol: i32, name: &str) -> Option<i32> {
-    let id = hybrid_data::registry::ITEM.id(name)?;
-    let id = crate::generated::v26_4::TABLES.older("minecraft:item", i32::from(id))?;
-    let id = crate::generated::v26_3::ITEM.older(id)?;
-    let mut id = crate::generated::v26_2::ITEM.older(id)?;
-    for t in crate::STEPS.iter().rev().filter(|t| t.protocol >= protocol) {
+pub(crate) fn newest_item_to(protocol: i32, name: &str) -> Option<i32> {
+    let mut id = i32::from(hybrid_data::registry::ITEM.id(name)?);
+    for t in steps_above(protocol).rev() {
         id = t.older("minecraft:item", id)?;
     }
     Some(id)
+}
+
+/// The name entry `name` of static registry `registry` (or what stands in for it) has in the
+/// version of protocol `protocol`.
+pub(crate) fn name_in(registry: &str, protocol: i32, name: &str) -> Option<&'static str> {
+    let newest = hybrid_data::registry::Registry::by_name(registry)?;
+    let mut id = i32::from(newest.id(name)?);
+    for t in steps_above(protocol).rev() {
+        id = t.older(registry, id)?;
+    }
+    // Up again until a step whose newer version lacks the name: it is the name since.
+    for t in steps_above(protocol) {
+        if let Some(name) = t.old_only_name(registry, id) {
+            return Some(name);
+        }
+        id = t.newer(registry, id)?;
+    }
+    newest.name(u16::try_from(id).ok()?)
+}
+
+/// The enchantments the version of protocol `protocol` has built in.
+pub(crate) fn old_enchantments(protocol: i32) -> &'static [&'static str] {
+    steps_above(protocol)
+        .next()
+        .and_then(|t| {
+            let mut lists = t.synchronized.iter();
+            lists.find(|(registry, _)| *registry == "minecraft:enchantment")
+        })
+        .map_or(&[], |(_, names)| names)
 }
 
 /// The newest version's id of entry `id` of static registry `registry` in the numbering of the
 /// version of protocol `protocol`.
 pub(crate) fn to_newest(registry: &str, protocol: i32, id: i32) -> Option<u16> {
     let mut id = id;
-    for t in crate::STEPS.iter().filter(|t| t.protocol >= protocol) {
+    for t in steps_above(protocol) {
         id = t.newer(registry, id)?;
     }
-    let id = crate::generated::v26_2::TABLES.newer(registry, id)?;
-    let id = crate::generated::v26_3::TABLES.newer(registry, id)?;
-    u16::try_from(crate::generated::v26_4::TABLES.newer(registry, id)?).ok()
+    u16::try_from(id).ok()
 }
 
 /// Opens both halves of a step for one connection.

@@ -1,0 +1,81 @@
+{
+  "description": "An ender pearl thrown straight down falls more than 2.5 blocks onto powder snow: its fall distance makes the snow's falling shape stop it on top (no snowflake from the level random).",
+  "tier": "fast",
+  "time": 18000,
+  "difficulty": "easy",
+  "region": [
+    [
+      0,
+      -62,
+      0
+    ],
+    [
+      15,
+      -36,
+      15
+    ]
+  ],
+  "ticks": 72,
+  "setup": [
+    {
+      "op": "set",
+      "pos": [
+        8,
+        -60,
+        7
+      ],
+      "block": "minecraft:powder_snow"
+    }
+  ],
+  "entities": [
+    {
+      "name": "p",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        9.5,
+        -48.0,
+        7.5
+      ],
+      "rot": [
+        225.0,
+        0.0
+      ],
+      "inventory": [
+        [
+          0,
+          "minecraft:ender_pearl",
+          4
+        ],
+        [
+          1,
+          "minecraft:iron_pickaxe",
+          1
+        ],
+        [
+          26,
+          "minecraft:water_bucket",
+          1
+        ]
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "tick": 51,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "402170a3d70a3d74c048000000000000401e00000000000001",
+      "what": "MovePlayerPos { x: 8.720000000000006, y: -48.0, z: 7.5, flags: MoveFlags { on_ground: true, horizontal_collision: false } }"
+    },
+    {
+      "tick": 64,
+      "op": "packet",
+      "entity": "p",
+      "packet": "use_item",
+      "data": "000342b4000042b40000",
+      "what": "UseItem { hand: MainHand, sequence: 3, y_rot: 90.0, x_rot: 90.0 }"
+    }
+  ]
+}

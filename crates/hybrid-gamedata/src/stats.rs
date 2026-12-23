@@ -61,7 +61,7 @@ impl StatType {
     pub fn name(self) -> &'static str {
         registry::STAT_TYPE
             .name(self.id())
-            .unwrap_or(names::dialog_action_type::CUSTOM)
+            .unwrap_or(names::stat_type::CUSTOM)
     }
 
     /// The registry of the values (`StatType.getRegistry`).
@@ -107,12 +107,6 @@ impl Stat {
     #[inline]
     pub const fn custom(value: u16) -> Stat {
         Stat::of(StatType::Custom, value)
-    }
-
-    /// A `minecraft:custom` statistic by its name, e.g. `minecraft:eat_cake_slice`.
-    #[inline]
-    pub fn custom_named(name: &str) -> Stat {
-        Stat::custom(StatType::Custom.registry().id(name).unwrap_or(0))
     }
 
     /// `Stat.buildName`: `minecraft.custom:minecraft.jump`.

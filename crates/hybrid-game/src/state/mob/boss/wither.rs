@@ -60,5 +60,9 @@ pub(crate) mod skull {
         pub has_been_shot: bool,
         /// `tickCount`.
         pub tick_count: i32,
+        /// The fluid contact of the last `baseTick`.
+        pub fluids: crate::state::motion::FluidTracking,
+        /// The state of its own random (`Entity.random`).
+        pub random_state: i64,
     }
 }

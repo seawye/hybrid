@@ -22,10 +22,15 @@ pub struct Digging {
     /// The world rule `anticheat.digging.fast-break-check`: stops are checked against the real
     /// time spent digging instead of Vanilla's start tick, too-fast breaks are rejected.
     pub fast_break_check: bool,
+    /// The world rule `anticheat.digging.delayed-break-check`: a delayed destroy breaks the
+    /// block only where the player could still start to dig it.
+    pub delayed_break_check: bool,
     /// Highest block change sequence to acknowledge this tick (`ackBlockChangesUpTo`).
     pub ack_up_to: i32,
     /// `dropSpamThrottler` for creative drops.
     pub(crate) drop_spam: i32,
+    /// The warnings the player's packets cause here (Vanilla logs every one).
+    pub(crate) warnings: hybrid_base::log_limit::LogLimit,
     /// Whether the last `use_item_on` reached the item's own use on entities (spawn eggs,
     /// leads, minecarts): no block reacted and the item has no block use of its own.
     pub entity_item_use: bool,
@@ -47,4 +52,6 @@ pub struct Digging {
     /// A plugin cancelled the use or the placement the client already predicted: the
     /// inventory is sent again so the client shows the stack the use left untouched.
     pub(crate) plugin_denied: bool,
+    /// The container that opens once its loot is searched.
+    pub(crate) waiting_menu: Option<Box<crate::state::menu::container::WaitingMenu>>,
 }

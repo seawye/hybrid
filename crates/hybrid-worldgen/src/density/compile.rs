@@ -207,10 +207,14 @@ impl<'a> DensityCompiler<'a> {
                 let noise = self.noise_index(Arc::new(noise));
                 self.push(Op::EndIslands { noise })
             }
-            Kind::External(external) => {
+            Kind::External { external, input } => {
+                let input = input.as_ref().map(|input| self.compile_node(input));
                 let index = table_index(&self.program.externals);
                 self.program.externals.push(Arc::clone(&external.sampler));
-                self.push(Op::External { external: index })
+                self.push(Op::External {
+                    external: index,
+                    input,
+                })
             }
             Kind::DistanceToPoint { point, metric } => self.push(Op::DistanceToPoint {
                 x: point[0],

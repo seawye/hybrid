@@ -71,7 +71,7 @@ pub(crate) mod declared {
 
 interface! {
     /// Subscribing to events, and plugin events.
-    pub interface Events = "hybrid.events" (1, 37), export hybrid_events {
+    pub interface Events = "hybrid.events" (1, 54), export hybrid_events {
         /// Adds a handler; writes its handle. In `load`, and since 1.14 also while the plugin
         /// is enabled, from any thread: a dispatch that is running keeps its handlers, the
         /// next one of the kind calls the new handler too. Since 1.25
@@ -105,6 +105,14 @@ interface! {
         /// cancelled it (only `VOICE_SPEAK` may be). Costs one mask check while no plugin
         /// listens. [`crate::status::INVALID_ARGUMENT`] for another kind.
         fn fire_voice(plugin: PluginId, kind: u32, player: Uuid, whispering: Bool) -> Bool [host];
+        /// Since 1.40. Arms or rests a handler of the plugin by its handle, at any time: a
+        /// handler that rests does not make its kind wanted, so while every handler of a
+        /// built-in kind rests the server builds no such event (a dispatch for other
+        /// handlers still calls it). A handler is armed when it is added; one that is never
+        /// rested behaves as before. For a layer that subscribes for listeners of its own
+        /// and has none at the moment: it arms the handler before such a listener may hear
+        /// the next event. [`crate::status::NOT_FOUND`] for no handler of the plugin.
+        fn set_armed(plugin: PluginId, handler: u64, armed: Bool) [host];
     }
 }
 

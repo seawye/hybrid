@@ -376,11 +376,15 @@ fn tick_air(t: &mut Tick<'_, '_>) {
 fn tick_stuck_arrows(t: &mut Tick<'_, '_>) {
     if !t.ents.kinds.stuck_arrows.is_empty() {
         let id = t.id;
-        let changed = t
-            .ents
-            .kinds_of_mut(id)
-            .and_then(|p| p.stuck_arrows.get_mut(&id))
-            .is_some_and(super::projectile::StuckArrows::tick);
+        let mut changed = false;
+        if let Some(new) = arrows(t.ents, id).and_then(super::projectile::StuckArrows::tick_arrows)
+        {
+            let old = arrows(t.ents, id).map_or(0, |a| a.count);
+            // `setArrowCount(arrowCount - 1)` with its event.
+            let new = crate::gameplay_actions::arrow_body_count_of(t.level, t.ents, id, old, new);
+            changed |= arrows(t.ents, id).is_some_and(|a| a.set_arrows(new));
+        }
+        changed |= arrows(t.ents, id).is_some_and(super::projectile::StuckArrows::tick_stingers);
         if t.ents
             .kinds_of(id)
             .and_then(|p| p.stuck_arrows.get(&id))
@@ -394,6 +398,15 @@ fn tick_stuck_arrows(t: &mut Tick<'_, '_>) {
             t.core_mut().mark_data_dirty();
         }
     }
+}
+
+/// The stuck arrows and stingers of the mob `id`.
+fn arrows(
+    ents: &mut crate::state::Entities,
+    id: EntityId,
+) -> Option<&mut super::projectile::StuckArrows> {
+    ents.kinds_of_mut(id)
+        .and_then(|p| p.stuck_arrows.get_mut(&id))
 }
 
 /// `LivingEntity.tickDeath`.
@@ -582,7 +595,11 @@ fn ai_step(t: &mut Tick<'_, '_>) {
         m.zza = 0.0;
     } else if effective_ai && (!decor || npc) {
         server_ai_step(t);
-        if !t.exists() || t.mob_ref().removed {
+        if !t.exists() {
+            return;
+        }
+        if t.mob_ref().removed {
+            removed_in_ai(t);
             return;
         }
     }
@@ -656,6 +673,21 @@ fn ai_step(t: &mut Tick<'_, '_>) {
         return;
     }
     kinds::ai_step(t);
+}
+
+/// The rest of `aiStep` of a mob its AI removed (a silverfish went into stone, a bee into its
+/// hive): Vanilla goes on, so it still moves and pushes what is around it there. It takes no
+/// damage and picks up nothing any more.
+fn removed_in_ai(t: &mut Tick<'_, '_>) {
+    tick_jumping(t);
+    let m = t.mob_ref();
+    let input = Vec3::new(f64::from(m.xxa), f64::from(m.yya), f64::from(m.zza));
+    t.cx.movements.clear();
+    travel(t, input);
+    t.cx.movements.clear();
+    if t.exists() {
+        push_entities(t);
+    }
 }
 
 /// `tickRidden` of a mob its player `rider` steers: it turns to the rider's view
@@ -1128,6 +1160,7 @@ fn trample_turtle_egg(t: &mut Tick<'_, '_>, randomness: i32) {
         && t.env.rules.bool(Rule::MOB_GRIEFING);
     t.cx.actions.push(super::WorldAction::TrampleTurtleEgg {
         pos,
+        by: t.id,
         can_destroy,
         randomness,
     });
@@ -1159,14 +1192,14 @@ fn server_ai_step(t: &mut Tick<'_, '_>) {
         goals::tick_running(t, goals::Which::Targets, false);
         goals::tick_running(t, goals::Which::Goals, false);
     }
-    if !t.exists() || t.mob_ref().removed {
+    if !t.exists() {
         return;
     }
     nav::tick(t);
-    if !without_ai {
+    if !without_ai && !t.mob_ref().removed {
         kinds::custom_server_ai_step(t);
     }
-    if !t.exists() || t.mob_ref().removed {
+    if !t.exists() {
         return;
     }
     if !super::boss::move_control(t) {

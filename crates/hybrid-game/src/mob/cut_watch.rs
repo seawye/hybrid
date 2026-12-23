@@ -21,6 +21,7 @@ pub(crate) fn effect_changes_items(effect: &crate::output::Effect) -> bool {
         | Effect::RespawnShoulder { .. }
         | Effect::RocketElsewhere(_) => true,
         Effect::Tracking { .. }
+        | Effect::Damage { .. }
         | Effect::TrackingAt { .. }
         | Effect::Nearby { .. }
         | Effect::Broadcast(_)
@@ -51,6 +52,8 @@ pub(crate) fn action_changes_items(action: &crate::state::mob::world_action::Wor
         | WorldAction::SpawnerMinecart(_)
         | WorldAction::MinecartCommand(_)
         | WorldAction::BoneMeal(_)
+        | WorldAction::PopResource(..)
+        | WorldAction::PickGlowBerries(..)
         | WorldAction::EnterHive { .. }
         | WorldAction::BreakDecoration(_)
         | WorldAction::ContainerSlots(..)

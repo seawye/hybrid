@@ -146,7 +146,8 @@ impl<'a> ClickEvent<'a> {
     }
 }
 
-///  `INVENTORY_DRAG`.
+///  `INVENTORY_DRAG`: the end of a drag over two slots or more. Since 1.53 a drag over one
+///  slot is the click it is run as (`INVENTORY_CLICK`).
 ///
 /// The record of [`InventoryDrag`](super::super::InventoryDrag).
 #[derive(Debug)]
@@ -187,7 +188,7 @@ impl<'a> DragEvent<'a> {
         self.lent.str(self.raw.menu_type)
     }
 
-    ///  The slots.
+    ///  The slots; since 1.53 only those that take some of the cursor's stack.
     pub fn slots(&self) -> &'a [i32] {
         self.lent.items(self.raw.slots)
     }
@@ -197,7 +198,7 @@ impl<'a> DragEvent<'a> {
         self.raw.drag
     }
 
-    ///  The cursor's stack.
+    ///  The cursor's stack before the drag.
     pub fn cursor(&self) -> crate::event::ItemRef<'a> {
         crate::event::ItemRef::new(self.raw.cursor)
     }
@@ -205,6 +206,17 @@ impl<'a> DragEvent<'a> {
     ///  Bits of `menu_flag`.
     pub fn flags(&self) -> u32 {
         self.raw.flags
+    }
+
+    ///  Since 1.53. The stack of each of `slots` after the drag.
+    pub fn results(&self) -> Vec<crate::event::ItemRef<'a>> {
+        self.lent.items(self.raw.results).iter().map(|&h| crate::event::ItemRef::new(h)).collect()
+    }
+
+    ///  Since 1.53. What is left on the cursor after the drag; changeable (write another
+    ///  stack, which the host copies, or change this one).
+    pub fn rest(&self) -> crate::event::ItemRef<'a> {
+        crate::event::ItemRef::new(self.raw.rest)
     }
 }
 
@@ -253,6 +265,11 @@ impl<'a> CraftPrepareEvent<'a> {
     ///  this one).
     pub fn result(&self) -> crate::event::ItemRef<'a> {
         crate::event::ItemRef::new(self.raw.result)
+    }
+
+    ///  Since 1.43. Bits of `craft_prepare`.
+    pub fn flags(&self) -> u32 {
+        self.raw.flags
     }
 }
 
@@ -593,7 +610,9 @@ impl<'a> ItemMoveEvent<'a> {
         self.raw.minecart
     }
 
-    ///  The stack moved.
+    ///  The stack moved. Since 1.53 changeable: write another stack, which the host
+    ///  copies and puts into the target. A hopper gives one item for it; a dropper keeps
+    ///  its item then.
     pub fn item(&self) -> crate::event::ItemRef<'a> {
         crate::event::ItemRef::new(self.raw.item)
     }
@@ -640,19 +659,39 @@ impl<'a> EnchantEvent<'a> {
         self.raw.pos
     }
 
-    ///  The item.
+    ///  The item. Since 1.53 changeable (write another stack, which the host copies, or
+    ///  change this one); a changed item is put into its slot even when the event is
+    ///  cancelled.
     pub fn item(&self) -> crate::event::ItemRef<'a> {
         crate::event::ItemRef::new(self.raw.item)
     }
 
-    ///  The level cost.
+    ///  The level cost: the levels the player must have (the button takes 1 to 3 of them).
+    ///  Since 1.53 changeable; above the player's level nothing is enchanted.
     pub fn cost(&self) -> i32 {
         self.raw.cost
+    }
+
+    /// Changes `cost`.
+    pub fn set_cost(&mut self, value: i32) {
+        self.raw.cost = value;
     }
 
     ///  The enchantments as SNBT.
     pub fn enchantments(&self) -> &'a str {
         self.lent.str(self.raw.enchantments)
+    }
+
+    ///  Since 1.53. The button (0 to 2).
+    pub fn button(&self) -> i32 {
+        self.raw.button
+    }
+
+    ///  Since 1.53. Replaces the enchantments, as SNBT like `enchantments`; with none
+    ///  nothing is enchanted. Since 1.53 the event also fires with no `enchantments`
+    ///  (plugins changed the offers), so that handlers can add some.
+    pub fn set_enchantments(&mut self, text: &crate::Text) {
+        self.lent.set_text(self.raw.enchantments_out, text);
     }
 }
 

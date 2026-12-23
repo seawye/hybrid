@@ -14,6 +14,7 @@ use hybrid_protocol::packets::play::clientbound::{EntityEvent, SoundSource};
 use hybrid_protocol::packets::play::serverbound::Hand;
 use hybrid_world::entity::EntityId;
 
+use crate::hook_events::Shot;
 use crate::item::{self, ItemStack};
 use crate::output::play_sound;
 use crate::state::Entities;
@@ -654,19 +655,7 @@ fn emit(ents: &mut Entities, env: &mut Env<'_>, player: EntityId, c: &Consumable
         return;
     };
     let drawn = random(ents, player, |r| {
-        if c.has_consume_particles {
-            for _ in 0..particles.saturating_mul(4) {
-                r.next_float();
-            }
-        }
-        if c.sound.is_empty() {
-            None
-        } else if c.drink {
-            Some((0.5, r.next_float() * (1.0 - 0.9) + 0.9))
-        } else {
-            let volume = if r.next_boolean() { 0.5 } else { 1.0 };
-            Some((volume, 1.0 + 0.2 * (r.next_float() - r.next_float())))
-        }
+        crate::effect::consume::emit_draws(r, c, &c.sound, particles)
     });
     let Some(Some((volume, pitch))) = drawn else {
         return;
@@ -697,6 +686,7 @@ fn with_host(
             env,
             players: &[],
             names: &[],
+            attackers: None,
         };
         f(&mut host);
     });
@@ -724,8 +714,7 @@ fn consume(
             crate::hooks::HookWorld {
                 level: env.hook_world.level,
                 entities: Some(ents),
-                player: None,
-                attributes: None,
+                ..crate::hooks::HookWorld::default()
             },
             EventKind::PlayerItemConsume,
             uuid,
@@ -1052,10 +1041,24 @@ fn crossbow_use_tick(
     }
 }
 
-/// `CrossbowItem.tryLoadProjectiles`: draws the projectiles into `charged_projectiles`.
+/// `CrossbowItem.tryLoadProjectiles`: draws the projectiles into `charged_projectiles`. Plugins
+/// may cancel it or let it cost nothing, which is not heard either, as on Paper: whether the end
+/// sound plays.
 fn crossbow_load(ents: &mut Entities, env: &mut Env<'_>, player: EntityId, hand: Hand) -> bool {
     let i = hand_index(ents, player, hand);
-    let mut weapon = held(ents, player, hand);
+    let weapon = held(ents, player, hand);
+    let (level, off) = (env.hook_world.level, hand == Hand::OffHand);
+    let Some(consume) = crate::hook_events::load_crossbow(ents, level, player, &weapon, off) else {
+        return false;
+    };
+    // The handlers may have changed the inventory.
+    let mut weapon = match ents.player(player) {
+        Some(p) => p.inventory.get(i).clone(),
+        None => return false,
+    };
+    if !crate::crossbow::is_crossbow(&weapon) {
+        return false;
+    }
     let creative = ents
         .player(player)
         .is_some_and(|p| p.game_mode == GameMode::Creative);
@@ -1069,7 +1072,8 @@ fn crossbow_load(ents: &mut Entities, env: &mut Env<'_>, player: EntityId, hand:
         Some(Ammo::Free(s)) => (s, None),
         None => return false,
     };
-    let drawn = crate::crossbow::draw(env.data, &weapon, &mut projectile, creative, env.random);
+    let free = creative || !consume;
+    let drawn = crate::crossbow::draw(env.data, &weapon, &mut projectile, free, env.random);
     let Some(p) = ents.player_mut(player) else {
         return false;
     };
@@ -1081,7 +1085,7 @@ fn crossbow_load(ents: &mut Entities, env: &mut Env<'_>, player: EntityId, hand:
     }
     crate::crossbow::set_charged(&mut weapon, &drawn);
     p.inventory.set(i, weapon);
-    true
+    consume
 }
 
 /// `CrossbowItem.performShooting` of a player (`use` with a loaded crossbow): critical arrows
@@ -1092,10 +1096,9 @@ fn crossbow_shoot(
     network_ids: &hybrid_world::entity::NetworkIds,
     player: EntityId,
     hand: Hand,
-    loaded: ItemStack,
+    mut weapon: ItemStack,
 ) {
     let i = hand_index(ents, player, hand);
-    let mut weapon = loaded.clone();
     let projectiles = crate::crossbow::charged(&weapon);
     crate::crossbow::set_charged(&mut weapon, &[]);
     if let Some(p) = ents.player_mut(player) {
@@ -1126,11 +1129,11 @@ fn crossbow_shoot(
     let Some(mut own) = ents.player(player).map(|p| p.survival.random.clone()) else {
         return;
     };
-    let owner = crate::gameplay_events::ItemOwner::of(ents, env.hooks, env.hook_world, player);
+    let hooks = (env.hooks, env.hook_world);
     let random = &mut *env.random;
     let mut broke = false;
     let mut expected = weapon.clone();
-    let fired = crate::crossbow::shoot(
+    crate::crossbow::shoot(
         env.seeds,
         env.data,
         ents,
@@ -1151,7 +1154,7 @@ fn crossbow_shoot(
             {
                 return true;
             }
-            let b = !creative && hurt_held(env.data, ents, random, owner, player, i, amount);
+            let b = !creative && hurt_held(env.data, ents, random, hooks, player, i, amount);
             if let Some(p) = ents.player(player) {
                 expected = p.inventory.get(i).clone();
             }
@@ -1166,14 +1169,6 @@ fn crossbow_shoot(
     }
     if let Some(p) = ents.player_mut(player) {
         p.survival.random = own;
-        if !fired {
-            // Multishot pays once for the whole volley. Never restore over a plugin edit.
-            if p.inventory.get(i) == &weapon {
-                p.inventory.set(i, loaded);
-            }
-            p.inventory.broadcast_full_state(p.connection.sink.as_ref());
-            return;
-        }
         p.advancements.trigger_item(
             crate::state::advancements::trigger::TriggerKind::SHOT_CROSSBOW,
             &expected,
@@ -1186,13 +1181,14 @@ fn crossbow_shoot(
 }
 
 /// `hurtAndBreak(amount, player, slot)` of the stack in inventory slot `i`: the
-/// `item_damage` effects (Unbreaking) from the level random; whether it broke (the caller
-/// sends the break event).
+/// `item_damage` effects (Unbreaking) from the level random, with the plugins' item events of
+/// the player read in `ents` (`hooks` and their world); whether it broke (the caller sends the
+/// break entity event).
 fn hurt_held(
     data: Option<&GameData>,
     ents: &mut Entities,
     random: &mut hybrid_base::random::LegacyRandom,
-    owner: Option<crate::gameplay_events::ItemOwner<'_>>,
+    (hooks, world): (&dyn crate::hooks::GameHooks, crate::hooks::HookWorld<'_>),
     player: EntityId,
     i: usize,
     amount: i32,
@@ -1200,6 +1196,7 @@ fn hurt_held(
     let Some(stack) = ents.player(player).map(|p| p.inventory.get(i).clone()) else {
         return false;
     };
+    let owner = crate::gameplay_events::ItemOwner::of(ents, hooks, world, player);
     let points = crate::durability::change_by(data, &stack, amount, false, random, owner);
     if points == 0 {
         return false;
@@ -1211,9 +1208,15 @@ fn hurt_held(
         return false;
     };
     let d = item::damage(s).saturating_add(points);
-    crate::gameplay_events::apply_damage(owner, s, |s| {
-        crate::advancements::view::apply_damage(Some(&mut p.advancements), Some(&mut p.stats), s, d)
-    })
+    let before = crate::gameplay_events::before_break(hooks, s);
+    let broke = crate::advancements::view::apply_damage(
+        Some(&mut p.advancements),
+        Some(&mut p.stats),
+        s,
+        d,
+    );
+    crate::gameplay_events::broke_in(ents, hooks, world, player, before, broke);
+    broke
 }
 
 /// `BowItem.getPowerForTime`.
@@ -1297,6 +1300,7 @@ fn food_event(
         entities: Some(ents),
         player: None,
         attributes: None,
+        held: None,
     };
     let new = old.saturating_add(food.nutrition);
     let level = crate::hook_events::food_level(env.hooks, world, uuid, new, Some(stack))?;
@@ -1382,6 +1386,19 @@ fn shoot_bow(
     // Arrows that cost nothing can only be picked up in creative mode.
     let free = ammo_count == 0;
     let pickup = if free { 2 } else { 1 };
+    // `useAmmo`: the projectile's own stack, marked when it costs nothing.
+    let mut drawn = ammo.with_count(ammo_count.max(1));
+    if free {
+        crate::crossbow::set_intangible(&mut drawn);
+    }
+    // `useAmmo` takes the ammunition before the shot: handlers of its events see what is left.
+    if !free
+        && let Some(i) = arrow_slot
+        && let Some(p) = ents.player_mut(player)
+        && let Some(s) = p.inventory.get_mut(i)
+    {
+        s.shrink(ammo_count);
+    }
     let shot = crate::mob::projectile::shoot_arrow(
         env.seeds,
         env.data,
@@ -1392,26 +1409,19 @@ fn shoot_bow(
         dir,
         (power * 3.0, 1.0, movement),
         Some(player),
-        Some(&stack),
-        &ammo,
+        Some((&stack, power)),
+        &drawn,
         power >= 1.0,
         pickup,
+        None,
     );
-    if shot.is_none() {
-        // Bukkit's `EntityShootBowEvent` cancelled: nothing is used up; the client sees its
-        // inventory again.
-        if let Some(p) = ents.player_mut(player) {
-            let sink = std::sync::Arc::clone(&p.connection.sink);
-            p.inventory.broadcast_full_state(sink.as_ref());
-        }
-        return;
-    }
     // `ProjectileWeaponItem.shoot`: the bow's `hurtAndBreak(1, player, hand)` comes before
-    // the sound.
-    if !creative {
+    // the sound. Cancelled (Bukkit's `EntityShootBowEvent`), as on Paper: the ammunition is
+    // used up and the shot heard and counted, only the bow does not wear.
+    if !creative && !matches!(shot, Shot::Removed | Shot::Cancelled) {
         let i = hand_index(ents, player, u.hand);
-        let owner = crate::gameplay_events::ItemOwner::of(ents, env.hooks, env.hook_world, player);
-        if hurt_held(env.data, ents, env.random, owner, player, i, 1) {
+        let hooks = (env.hooks, env.hook_world);
+        if hurt_held(env.data, ents, env.random, hooks, player, i, 1) {
             crate::durability::broken_in_env(ents, env, player, hand_slot(u.hand));
         }
     }
@@ -1433,13 +1443,6 @@ fn shoot_bow(
             crate::stats::Stat::of(crate::stats::StatType::Used, stack.item),
             1,
         );
-    }
-    if !free
-        && let Some(i) = arrow_slot
-        && let Some(p) = ents.player_mut(player)
-        && let Some(s) = p.inventory.get_mut(i)
-    {
-        s.shrink(ammo_count);
     }
 }
 

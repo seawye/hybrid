@@ -1,0 +1,99 @@
+{
+  "tier": "fast",
+  "time": 6000,
+  "rules": {
+    "spawn_monsters": "false",
+    "spawn_mobs": "false"
+  },
+  "description": "A fox eats the food in its mouth after 600 ticks: Consumable.onConsume posts EAT (frequency 8). It is walled in next to a sculk sensor with a comparator.",
+  "region": [
+    [
+      0,
+      -61,
+      0
+    ],
+    [
+      9,
+      -57,
+      9
+    ]
+  ],
+  "ticks": 640,
+  "setup": [
+    {
+      "op": "set",
+      "pos": [
+        4,
+        -60,
+        2
+      ],
+      "block": "minecraft:sculk_sensor"
+    },
+    {
+      "op": "set",
+      "pos": [
+        5,
+        -60,
+        2
+      ],
+      "block": "minecraft:comparator[facing=west]"
+    },
+    {
+      "op": "set",
+      "pos": [
+        6,
+        -60,
+        2
+      ],
+      "block": "minecraft:redstone_wire"
+    },
+    {
+      "op": "fill",
+      "from": [
+        3,
+        -60,
+        4
+      ],
+      "to": [
+        5,
+        -58,
+        6
+      ],
+      "block": "minecraft:glass"
+    },
+    {
+      "op": "fill",
+      "from": [
+        4,
+        -60,
+        5
+      ],
+      "to": [
+        4,
+        -59,
+        5
+      ],
+      "block": "minecraft:air"
+    }
+  ],
+  "entities": [
+    {
+      "name": "fox",
+      "type": "minecraft:fox",
+      "pos": [
+        4.5,
+        -60.0,
+        5.5
+      ],
+      "seed": 31,
+      "finalize": false
+    }
+  ],
+  "actions": [
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "item replace entity @e[type=minecraft:fox,limit=1] weapon.mainhand with minecraft:honey_bottle 2"
+    }
+  ]
+}

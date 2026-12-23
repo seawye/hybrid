@@ -15,6 +15,10 @@ pub const RECORD_CHARGE_PER_BYTE: u64 = 64;
 /// Vanilla's maximum nesting depth.
 pub const MAX_DEPTH: u32 = 512;
 
+/// Nesting a record adds around values that may already be [`MAX_DEPTH`] deep: a stack of nested
+/// containers in a block entity or entity of a chunk or player.
+const RECORD_DEPTH: u32 = 128;
+
 /// Memory and depth budget of one read.
 #[derive(Debug, Clone)]
 pub struct Budget {
@@ -46,16 +50,25 @@ impl Budget {
     }
 
     /// The budget of a record the server wrote itself (a chunk, entities or player record of
-    /// `len` uncompressed bytes): depth 512 and a quota no record of that length can exceed, at
-    /// least the file quota. Every charged element takes at least one input byte and is
-    /// charged at most [`RECORD_CHARGE_PER_BYTE`] per byte, so whatever the server writes it
-    /// reads back, while allocations stay proportional to the input. Vanilla reads these
-    /// records without a quota.
+    /// `len` uncompressed bytes): room for a value of the maximum depth inside the record's own
+    /// nesting, and a quota no record of that length can exceed, at least the file quota. Every
+    /// charged element takes at least one input byte and is charged at most
+    /// [`RECORD_CHARGE_PER_BYTE`] per byte, so whatever the server writes it reads back, while
+    /// allocations stay proportional to the input. Vanilla reads these records without a quota.
     pub fn record(len: usize) -> Self {
         let scaled = u64::try_from(len)
             .unwrap_or(u64::MAX)
             .saturating_mul(RECORD_CHARGE_PER_BYTE);
-        Self::new(scaled.max(FILE_QUOTA), MAX_DEPTH)
+        Self::new(
+            scaled.max(FILE_QUOTA),
+            MAX_DEPTH.saturating_add(RECORD_DEPTH),
+        )
+    }
+
+    /// The budget of `len` bytes that never came from a client (a plugin's data, a value the
+    /// server holds): Vanilla's depth limit and a quota no input of that length can exceed.
+    pub fn input(len: usize) -> Self {
+        Self::new(Self::record(len).quota, MAX_DEPTH)
     }
 
     /// Estimated bytes charged so far.
@@ -134,7 +147,9 @@ pub fn skip_network(input: &[u8], budget: &mut Budget) -> Result<usize> {
         budget,
     };
     let ty = r.u8()?;
-    if ty != 0 {
+    if ty == 0 {
+        r.budget.charge(8)?;
+    } else {
         r.skip(tag_type(ty)?)?;
     }
     let rest_len = rest.len();
@@ -247,6 +262,7 @@ impl<'a, 'b> Cursor<'a, 'b> {
     )]
     pub fn int(&mut self, ty: TagType) -> Result<Option<i64>> {
         let mut r = self.reader();
+        r.charge_number(ty)?;
         Ok(Some(match ty {
             TagType::Byte => i64::from(r.i8()?),
             TagType::Short => i64::from(r.i16()?),
@@ -451,34 +467,17 @@ impl<'b> Reader<'_, 'b> {
 
     /// Reads a value that holds no other values.
     fn leaf(&mut self, ty: TagType) -> Result<Tag> {
+        self.charge_number(ty)?;
         Ok(match ty {
             TagType::End | TagType::List | TagType::Compound => {
                 return Err(Error::InvalidTagType(ty.id()));
             }
-            TagType::Byte => {
-                self.budget.charge(9)?;
-                Tag::Byte(self.i8()?)
-            }
-            TagType::Short => {
-                self.budget.charge(10)?;
-                Tag::Short(self.i16()?)
-            }
-            TagType::Int => {
-                self.budget.charge(12)?;
-                Tag::Int(self.i32()?)
-            }
-            TagType::Long => {
-                self.budget.charge(16)?;
-                Tag::Long(self.i64()?)
-            }
-            TagType::Float => {
-                self.budget.charge(12)?;
-                Tag::Float(self.f32()?)
-            }
-            TagType::Double => {
-                self.budget.charge(16)?;
-                Tag::Double(self.f64()?)
-            }
+            TagType::Byte => Tag::Byte(self.i8()?),
+            TagType::Short => Tag::Short(self.i16()?),
+            TagType::Int => Tag::Int(self.i32()?),
+            TagType::Long => Tag::Long(self.i64()?),
+            TagType::Float => Tag::Float(self.f32()?),
+            TagType::Double => Tag::Double(self.f64()?),
             TagType::ByteArray => {
                 self.budget.charge(24)?;
                 let n = self.len()?;
@@ -593,7 +592,21 @@ impl<'b> Reader<'_, 'b> {
         }
     }
 
+    /// Numeric tags have the same accounting in full, skipped and streaming reads.
+    /// Non-numeric tags are charged by their own readers.
+    fn charge_number(&mut self, ty: TagType) -> Result<()> {
+        let charge = match ty {
+            TagType::Byte => 9,
+            TagType::Short => 10,
+            TagType::Int | TagType::Float => 12,
+            TagType::Long | TagType::Double => 16,
+            _ => return Ok(()),
+        };
+        self.budget.charge(charge)
+    }
+
     fn skip_leaf(&mut self, ty: TagType) -> Result<()> {
+        self.charge_number(ty)?;
         match ty {
             TagType::End | TagType::List | TagType::Compound => {
                 return Err(Error::InvalidTagType(ty.id()));

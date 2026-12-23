@@ -57,7 +57,7 @@ pub fn type_of(tag: &Compound) -> Option<EntityTypeId> {
 
 /// The position of an entity compound.
 pub fn pos_of(tag: &Compound) -> Option<Vec3> {
-    vec3_of(tag, "Pos")
+    entity_nbt::position(tag)
 }
 
 /// `Entity.saveWithoutId` plus the id: the common entity keys.
@@ -102,7 +102,7 @@ pub fn load_cloud(tag: &Compound) -> Option<(Vec3, u128, crate::effect::cloud::C
     if type_of(tag)? != hybrid_data::entity::ids::AREA_EFFECT_CLOUD {
         return None;
     }
-    let pos = vec3_of(tag, "Pos")?;
+    let pos = entity_nbt::position(tag)?;
     let uuid = uuid_of(tag)?;
     Some((pos, uuid, crate::effect::cloud::CloudData::load(tag)))
 }
@@ -132,11 +132,11 @@ pub fn load_special(
     super::boss::special::SpecialData,
 )> {
     let kind = type_of(tag)?;
-    let data = super::boss::special::load(kind, tag)?;
-    let pos = vec3_of(tag, "Pos")?;
+    let mut data = super::boss::special::load(kind, tag)?;
+    super::boss::special::seed(&mut data, seed);
+    let pos = entity_nbt::position(tag)?;
     let velocity = entity_nbt::motion(tag.get("Motion")).unwrap_or(Vec3::ZERO);
-    let rot = entity_nbt::rotation(tag.get("Rotation"))
-        .map_or_else(Rotation::default, |(y, x)| loaded_rotation(y, x));
+    let rot = entity_nbt::loaded_rotation(tag);
     // Generated entities (the pillars' crystals) have no UUID yet.
     let uuid = uuid_of(tag).unwrap_or_else(|| {
         let mut r = hybrid_base::random::LegacyRandom::new(seed);
@@ -388,9 +388,9 @@ pub use crate::state::mob::entity_nbt::LoadedMob;
 /// `Entity.load` of a mob of a kind with behaviour; `None` for other types or broken data.
 pub fn load_mob(tag: &Compound, seed: i64) -> Option<LoadedMob> {
     let kind = Kind::of(type_of(tag)?)?;
-    let pos = vec3_of(tag, "Pos")?;
+    let pos = entity_nbt::position(tag)?;
     let velocity = entity_nbt::motion(tag.get("Motion")).unwrap_or(Vec3::ZERO);
-    let (y_rot, x_rot) = entity_nbt::rotation(tag.get("Rotation")).unwrap_or_default();
+    let rot = entity_nbt::loaded_rotation(tag);
     let uuid = uuid_of(tag).unwrap_or_else(|| {
         let mut r = hybrid_base::random::LegacyRandom::new(seed);
         crate::seeds::random_uuid(&mut r)
@@ -398,11 +398,11 @@ pub fn load_mob(tag: &Compound, seed: i64) -> Option<LoadedMob> {
     let mut m = MobData::new(kind, seed);
     read_mob(&mut m, tag);
     // `setYBodyRot(getYRot())`: an armor stand's override (`snapToYRot`) turns its body too.
-    m.y_body_rot = y_rot;
+    m.y_body_rot = rot.y_head_rot;
     Some(LoadedMob {
         pos,
         velocity,
-        rot: loaded_rotation(y_rot, x_rot),
+        rot,
         uuid,
         on_ground: tag.get_bool_or("OnGround", false),
         data: m,
@@ -583,7 +583,7 @@ pub fn save_orb(core: &EntityRef<'_>, o: &ExperienceOrbData) -> Compound {
     let mut out = Compound::new();
     save_entity(core, &mut out);
     out.insert("fall_distance", o.fall_distance);
-    out.insert("Fire", 0_i16);
+    out.insert("Fire", o.fire_ticks.clamp(-32768, 32767) as i16);
     out.insert("Air", 300_i16);
     out.insert("Health", o.health.clamp(0, 32767) as i16);
     out.insert("Age", o.age.min(32767) as i16);
@@ -600,7 +600,7 @@ pub fn load_orb(
     if type_of(tag)? != ids::EXPERIENCE_ORB {
         return None;
     }
-    let pos = vec3_of(tag, "Pos")?;
+    let pos = entity_nbt::position(tag)?;
     let velocity = vec3_of(tag, "Motion").unwrap_or(Vec3::ZERO);
     let uuid = uuid_of(tag)?;
     Some((
@@ -608,13 +608,13 @@ pub fn load_orb(
         velocity,
         uuid,
         ExperienceOrbData {
-            value: int(tag, "Value").unwrap_or(1),
+            value: int(tag, "Value").unwrap_or(0),
             count: int(tag, "Count").unwrap_or(1).max(1),
             age: int(tag, "Age").unwrap_or(0),
             health: int(tag, "Health").unwrap_or(5),
             following: None,
             tick_count: 0,
-            fire_ticks: 0,
+            fire_ticks: int(tag, "Fire").unwrap_or(0),
             // A summon replaces it with the seed its constructor took.
             random_state: hybrid_base::random::LegacyRandom::new(crate::seeds::new_unique_seed(
                 seeds,
@@ -632,31 +632,22 @@ pub fn load_orb(
 /// `ExperienceOrb.readAdditionalSaveData` into a live orb (`/data merge`, plugins): what
 /// [`save_orb`] writes; who it follows, its random and its movement state stay.
 pub fn apply_orb(o: &mut ExperienceOrbData, tag: &Compound) {
-    o.value = int(tag, "Value").unwrap_or(1);
+    o.value = int(tag, "Value").unwrap_or(0);
     o.count = int(tag, "Count").unwrap_or(1).max(1);
     o.age = int(tag, "Age").unwrap_or(0);
     o.health = int(tag, "Health").unwrap_or(5);
+    o.fire_ticks = int(tag, "Fire").unwrap_or(0);
     o.fall_distance = double(tag, "fall_distance").unwrap_or(0.0);
 }
 
 pub use crate::state::mob::entity_nbt::LoadedEntity;
 
-/// `Entity.load`: the head takes the stored yaw, then `setRot` keeps yaw and pitch `% 360`.
-fn loaded_rotation(y_rot: f32, x_rot: f32) -> Rotation {
-    Rotation {
-        y_rot: y_rot % 360.0,
-        x_rot: x_rot % 360.0,
-        y_head_rot: y_rot,
-    }
-}
-
 fn load_entity(tag: &Compound) -> Option<LoadedEntity> {
-    let pos = vec3_of(tag, "Pos")?;
-    let (y_rot, x_rot) = entity_nbt::rotation(tag.get("Rotation")).unwrap_or_default();
+    let pos = entity_nbt::position(tag)?;
     Some(LoadedEntity {
         pos,
         velocity: entity_nbt::motion(tag.get("Motion")).unwrap_or(Vec3::ZERO),
-        rot: loaded_rotation(y_rot, x_rot),
+        rot: entity_nbt::loaded_rotation(tag),
         uuid: uuid_of(tag)?,
         on_ground: tag.get_bool_or("OnGround", false),
     })
@@ -746,8 +737,7 @@ pub fn load_arrow(
             random_state: LegacyRandom::new(seed.unwrap_or_else(|| seeds.entity_seed())).state(),
             knockback: 0.0,
             fire: int(tag, "Fire").unwrap_or(0).max(0),
-            touching_water: false,
-            fluid_tracked: false,
+            fluids: crate::state::motion::FluidTracking::default(),
             item: crate::state::cut::Tracked::new(item),
             in_ground_time: 0,
             spectral_duration: int(tag, "Duration").unwrap_or(200),
@@ -888,7 +878,8 @@ pub fn apply_boat(b: &mut crate::state::vehicle::BoatData, tag: &Compound) {
     }
 }
 
-/// `ContainerEntity.addChestVehicleSaveData`: the loot table, or the items.
+/// `ContainerEntity.addChestVehicleSaveData`: the loot table with the stacks next to it (like
+/// Paper, see `chest_loot::load`), or the items.
 fn save_chest_vehicle(
     items: &[crate::item::ItemStack],
     loot_table: Option<&(String, i64)>,
@@ -900,6 +891,7 @@ fn save_chest_vehicle(
             if *seed != 0 {
                 out.insert("LootTableSeed", *seed);
             }
+            crate::block::container::save_items(items, out);
         }
         None => crate::block::container::save_items_always(items, out),
     }
@@ -910,12 +902,13 @@ fn load_chest_vehicle(
     tag: &Compound,
     items: &mut [crate::item::ItemStack],
 ) -> Option<(String, i64)> {
-    if let Some(Tag::String(table)) = tag.get("LootTable") {
-        let seed = tag.get("LootTableSeed").and_then(Tag::as_i64).unwrap_or(0);
-        return Some((table.clone(), seed));
-    }
+    // The stacks also next to a table, like Paper (`chest_loot::load`).
     crate::block::container::load_items(tag, items);
-    None
+    let Some(Tag::String(table)) = tag.get("LootTable") else {
+        return None;
+    };
+    let seed = tag.get("LootTableSeed").and_then(Tag::as_i64).unwrap_or(0);
+    Some((table.clone(), seed))
 }
 
 /// A minecart as entity NBT (`AbstractMinecart.addAdditionalSaveData` and the kinds').
@@ -966,9 +959,7 @@ pub fn save_minecart(core: &EntityRef<'_>, m: &crate::state::minecart::MinecartD
         MinecartKind::CommandBlock => {
             let mut base = Compound::new();
             m.command.save(&mut base);
-            for (key, value) in base.iter() {
-                out.insert(key, value.clone());
-            }
+            out.insert_all(&base);
         }
         MinecartKind::Spawner => {
             if let Some(spawner) = &m.spawner {
@@ -977,11 +968,8 @@ pub fn save_minecart(core: &EntityRef<'_>, m: &crate::state::minecart::MinecartD
         }
         MinecartKind::Plain => {}
     }
-    for (key, value) in m.extra.iter() {
-        if out.get(key).is_none() {
-            out.insert(key, value.clone());
-        }
-    }
+    let extra = m.extra.filtered(|key, _| out.get(key).is_none());
+    out.insert_all(&extra);
     out
 }
 

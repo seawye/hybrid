@@ -527,7 +527,7 @@ pub fn teleport_somewhere(
             f64::from(target.y),
             f64::from(target.z) + 0.5,
         );
-        if crate::gameplay_actions::teleport(ents, id, to).is_none() {
+        if crate::gameplay_actions::teleport(level, ents, id, to).is_none() {
             break;
         }
         if ents.remove_passenger(id).is_some() {

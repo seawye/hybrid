@@ -82,12 +82,12 @@ fn cart_factor(c: &mut CartMods, p: u32) -> Option<&mut f64> {
 }
 
 fn living(entities: &Entities, id: EntityId) -> bool {
-    entities.mob(id).is_some()
-        || entities.player(id).is_some()
-        || entities
-            .store
-            .loc(id)
-            .is_some_and(|loc| loc.kind == ids::PLAYER)
+    // Damage/tick callbacks can lend the mob or player component out while its live
+    // entity and Paper side state remain here. Classify the identity, not that loan.
+    entities
+        .store
+        .loc(id)
+        .is_some_and(|loc| loc.kind.is_living())
 }
 
 /// A `Mob` (no armor stand or mannequin).

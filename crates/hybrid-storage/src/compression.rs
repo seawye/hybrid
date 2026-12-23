@@ -7,8 +7,69 @@
 
 use std::io::{self, Read, Write};
 
-/// Largest decompressed chunk accepted (Vanilla's NBT file quota, SEC-26).
-pub const MAX_DECOMPRESSED: usize = 100 * 1024 * 1024;
+use hybrid_nbt::{Budget, read::Cursor};
+use hybrid_platform::limits;
+
+/// Up to this size (Vanilla's NBT file quota) a record is read without further checks. A larger
+/// one is read only while the machine has the memory for it (SEC-26, [`large_fits`]).
+pub const LARGE_RECORD: usize = 100 * 1024 * 1024;
+
+/// Largest uncompressed record written and read. Vanilla has no limit of its own here; what
+/// players store in one chunk or inventory has to be saved and loaded again.
+pub const MAX_RECORD: usize = 1 << 30;
+
+/// The uncompressed size as the index of the own format states it: a large record states
+/// [`LARGE_RECORD`], so a server that only knows records up to that size refuses this record
+/// instead of the whole region file. The frame itself states the exact size.
+pub(crate) fn index_len(len: usize) -> u32 {
+    len.min(LARGE_RECORD) as u32
+}
+
+/// Checks before `bytes` of a record above [`LARGE_RECORD`] are held in memory that the machine
+/// has them, with as much again for what is built from them: a small file that inflates to a
+/// huge record is an error, not the end of the process.
+pub(crate) fn large_fits(bytes: usize) -> io::Result<()> {
+    if bytes <= LARGE_RECORD {
+        return Ok(());
+    }
+    let machine = limits::available_memory();
+    let process = limits::memory_limit()
+        .zip(limits::limited_memory())
+        .map(|((limit, _), held)| limit.saturating_sub(held.own));
+    let needed = (bytes as u64).saturating_mul(2);
+    match machine.into_iter().chain(process).min() {
+        Some(free) if free < needed => Err(io::Error::new(
+            io::ErrorKind::OutOfMemory,
+            format!(
+                "a record of at least {} MiB needs {} MiB of free memory, only {} MiB are free; \
+                 give the server more memory and start it again",
+                bytes >> 20,
+                needed >> 20,
+                free >> 20
+            ),
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// The reading budget of an uncompressed file NBT record. What a large one would take in memory
+/// is worked out first, without building it.
+pub(crate) fn record_budget(nbt: &[u8]) -> io::Result<Budget> {
+    if nbt.len() > LARGE_RECORD {
+        let mut budget = Budget::record(nbt.len());
+        let mut cursor = Cursor::new(nbt, &mut budget);
+        let walked = cursor.named_root().and_then(|()| {
+            while let Some((ty, _)) = cursor.entry()? {
+                cursor.skip(ty)?;
+            }
+            Ok(())
+        });
+        walked.map_err(|e| invalid(&format!("NBT: {e:?}")))?;
+        // Vanilla's accounting states about twice what a value takes here.
+        large_fits(usize::try_from(budget.usage() / 2).unwrap_or(usize::MAX))?;
+    }
+    Ok(Budget::record(nbt.len()))
+}
 
 /// A compression of chunk data, by its id in region files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,18 +120,19 @@ impl Compression {
     pub fn decompress(self, data: &[u8]) -> io::Result<Vec<u8>> {
         match self {
             Self::None => {
-                if data.len() > MAX_DECOMPRESSED {
+                if data.len() > MAX_RECORD {
                     return Err(too_large());
                 }
+                large_fits(data.len())?;
                 Ok(data.to_vec())
             }
             Self::Deflate => inflate(data),
-            Self::Gzip => read_limited(flate2::read::GzDecoder::new(data)),
+            Self::Gzip => read_limited(flate2::read::GzDecoder::new(data), MAX_RECORD),
             Self::Lz4 => lz4_decompress(data),
         }
     }
 
-    /// Compresses `data`; refuses more than [`MAX_DECOMPRESSED`] bytes, which
+    /// Compresses `data`; refuses more than [`MAX_RECORD`] bytes, which
     /// [`Compression::decompress`] would refuse to read back.
     pub fn compress(self, data: &[u8]) -> io::Result<Vec<u8>> {
         check_size(data)?;
@@ -118,11 +180,11 @@ pub fn release_thread_contexts() {
 /// Refuses to store a record that the reading side would refuse: the server never writes
 /// what it cannot read back, and the stored record stays the last good one.
 fn check_size(data: &[u8]) -> io::Result<()> {
-    if data.len() > MAX_DECOMPRESSED {
+    if data.len() > MAX_RECORD {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!(
-                "{} bytes are more than the {MAX_DECOMPRESSED} bytes a record may hold",
+                "{} bytes are more than the {MAX_RECORD} bytes a record may hold",
                 data.len()
             ),
         ));
@@ -132,7 +194,7 @@ fn check_size(data: &[u8]) -> io::Result<()> {
 
 /// Compresses one record of the own format with zstd at `level` (no dictionary). Every
 /// thread keeps its compression context, so a record costs no context setup. Refuses more
-/// than [`MAX_DECOMPRESSED`] bytes, like [`zstd_decompress`].
+/// than [`MAX_RECORD`] bytes, like [`zstd_decompress`].
 pub fn zstd_compress(data: &[u8], level: i32) -> io::Result<Vec<u8>> {
     check_size(data)?;
     ZSTD_PACK.with_borrow_mut(|context| {
@@ -149,15 +211,16 @@ pub fn zstd_compress(data: &[u8], level: i32) -> io::Result<Vec<u8>> {
 }
 
 /// Decompresses one zstd record; its frame must state its size, at most
-/// [`MAX_DECOMPRESSED`].
+/// [`MAX_RECORD`].
 pub fn zstd_decompress(data: &[u8]) -> io::Result<Vec<u8>> {
     let size = match zstd::zstd_safe::get_frame_content_size(data) {
         Ok(Some(size)) => usize::try_from(size).unwrap_or(usize::MAX),
         _ => return Err(invalid("zstd: no frame size")),
     };
-    if size > MAX_DECOMPRESSED {
+    if size > MAX_RECORD {
         return Err(too_large());
     }
+    large_fits(size)?;
     ZSTD_UNPACK.with_borrow_mut(|context| {
         let decompressor = if let Some(decoder) = context {
             decoder
@@ -213,11 +276,9 @@ fn inflate(data: &[u8]) -> io::Result<Vec<u8>> {
     INFLATE.with_borrow_mut(|state| {
         let (decompressor, scratch) =
             state.get_or_insert_with(|| (libdeflater::Decompressor::new(), Vec::new()));
-        let mut size = scratch.len().max(
-            data.len()
-                .saturating_mul(8)
-                .clamp(64 << 10, MAX_DECOMPRESSED),
-        );
+        let mut size = scratch
+            .len()
+            .max(data.len().saturating_mul(8).clamp(64 << 10, LARGE_RECORD));
         let result = loop {
             // Grown once, then reused: no zeroing per record.
             if scratch.len() < size {
@@ -226,10 +287,13 @@ fn inflate(data: &[u8]) -> io::Result<Vec<u8>> {
             match decompressor.zlib_decompress(data, scratch) {
                 Ok(len) => break Ok(scratch.get(..len).unwrap_or_default().to_vec()),
                 Err(libdeflater::DecompressionError::InsufficientSpace) => {
-                    if size >= MAX_DECOMPRESSED {
+                    if size >= MAX_RECORD {
                         break Err(too_large());
                     }
-                    size = size.saturating_mul(2).min(MAX_DECOMPRESSED);
+                    size = size.saturating_mul(2).min(MAX_RECORD);
+                    if let Err(e) = large_fits(size) {
+                        break Err(e);
+                    }
                 }
                 Err(libdeflater::DecompressionError::BadData) => {
                     break Err(invalid("deflate: bad or truncated chunk"));
@@ -243,15 +307,28 @@ fn inflate(data: &[u8]) -> io::Result<Vec<u8>> {
     })
 }
 
-fn read_limited(reader: impl Read) -> io::Result<Vec<u8>> {
+/// Unpacks a gzip file that may hold more than a record, as far as the memory suffices.
+pub(crate) fn gunzip_any(data: &[u8]) -> io::Result<Vec<u8>> {
+    read_limited(flate2::read::GzDecoder::new(data), usize::MAX / 4)
+}
+
+/// All of `reader`, at most `max` bytes.
+fn read_limited(reader: impl Read, max: usize) -> io::Result<Vec<u8>> {
+    let mut reader = reader;
     let mut out = Vec::new();
-    reader
-        .take(MAX_DECOMPRESSED as u64 + 1)
-        .read_to_end(&mut out)?;
-    if out.len() > MAX_DECOMPRESSED {
-        return Err(too_large());
+    let mut limit = LARGE_RECORD;
+    loop {
+        let room = (limit - out.len()) as u64 + 1;
+        reader.by_ref().take(room).read_to_end(&mut out)?;
+        if out.len() <= limit {
+            return Ok(out);
+        }
+        if limit >= max {
+            return Err(too_large());
+        }
+        limit = (limit * 2).min(max);
+        large_fits(limit)?;
     }
-    Ok(out)
 }
 
 const LZ4_MAGIC: &[u8; 8] = b"LZ4Block";
@@ -300,6 +377,7 @@ fn lz4_compress(data: &[u8]) -> Vec<u8> {
 
 fn lz4_decompress(mut data: &[u8]) -> io::Result<Vec<u8>> {
     let mut out = Vec::new();
+    let mut limit = LARGE_RECORD;
     loop {
         let Some((header, rest)) = data.split_first_chunk::<LZ4_HEADER>() else {
             return Err(invalid("truncated LZ4 block header"));
@@ -319,8 +397,12 @@ fn lz4_decompress(mut data: &[u8]) -> io::Result<Vec<u8>> {
         if raw == 0 && compressed == 0 {
             return Ok(out);
         }
-        if out.len() + raw > MAX_DECOMPRESSED {
-            return Err(too_large());
+        if out.len() + raw > limit {
+            if limit >= MAX_RECORD {
+                return Err(too_large());
+            }
+            limit = (limit * 2).min(MAX_RECORD);
+            large_fits(limit)?;
         }
         let (block, rest) = rest.split_at(compressed);
         let start = out.len();
@@ -412,27 +494,35 @@ mod tests {
         );
     }
 
-    /// What the reading side refuses is never written; the largest record still reads back.
+    /// Records above Vanilla's file quota are written and read back in every format; an index
+    /// states them at the quota.
     #[test]
-    fn records_the_reader_refuses_are_not_written() {
-        let mut data = vec![0u8; MAX_DECOMPRESSED + 1];
+    fn large_records_read_back() {
+        let mut data = vec![0u8; LARGE_RECORD + 5];
+        for (i, byte) in data.iter_mut().enumerate().step_by(4096) {
+            *byte = i as u8 ^ (i >> 12) as u8;
+        }
         for kind in [
             Compression::Gzip,
             Compression::Deflate,
             Compression::None,
             Compression::Lz4,
         ] {
-            assert!(kind.compress(&data).is_err(), "{kind:?}");
+            let packed = kind.compress(&data).unwrap();
+            assert!(kind.decompress(&packed).unwrap() == data, "{kind:?}");
         }
-        assert!(zstd_compress(&data, 3).is_err());
-        data.pop();
-        let packed = Compression::Deflate.compress(&data).unwrap();
-        assert_eq!(
-            Compression::Deflate.decompress(&packed).unwrap().len(),
-            data.len()
-        );
         let packed = zstd_compress(&data, 3).unwrap();
-        assert_eq!(zstd_decompress(&packed).unwrap().len(), data.len());
+        assert!(zstd_decompress(&packed).unwrap() == data, "zstd");
+        assert_eq!(index_len(data.len()) as usize, LARGE_RECORD);
+        assert_eq!(index_len(7), 7);
+    }
+
+    /// What inflates to more than the machine has is an error before it is held.
+    #[test]
+    fn a_record_the_memory_does_not_hold_is_refused() {
+        let error = large_fits(usize::MAX / 4).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::OutOfMemory);
+        assert!(large_fits(LARGE_RECORD).is_ok());
     }
 
     #[test]

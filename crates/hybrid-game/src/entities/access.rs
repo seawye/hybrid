@@ -48,6 +48,16 @@ impl Riding {
     }
 }
 
+/// A player's data out of its level ([`Entities::take_player`]).
+#[derive(Debug)]
+pub struct TakenPlayer {
+    /// The data.
+    pub data: PlayerData,
+    id: EntityId,
+    row: u32,
+    moved: Option<EntityId>,
+}
+
 impl Entities {
     /// The kind data and side state of all entities.
     #[inline]
@@ -109,6 +119,41 @@ impl Entities {
     /// Puts the player store taken by [`Entities::lend_players`] back.
     pub fn restore_players(&mut self, players: Dense<PlayerData>) {
         self.kinds.players = players;
+    }
+
+    /// Takes the data of the player `id` out, to act with it while the other players stay in
+    /// the level; give it back with [`Entities::return_player`]. Players taken one inside the
+    /// other go back in the opposite order. `None` when its data is not here.
+    pub fn take_player(&mut self, id: EntityId) -> Option<TakenPlayer> {
+        let row = self.player_row(id)?;
+        let (data, moved) = self.kinds.players.swap_remove(row)?;
+        let last = u32::try_from(self.kinds.players.len()).unwrap_or(u32::MAX);
+        if let Some(other) = moved {
+            self.store.set_kind_row(other, row);
+            self.store.set_kind_row(id, last);
+        }
+        Some(TakenPlayer {
+            data,
+            id,
+            row,
+            moved,
+        })
+    }
+
+    /// Puts the data taken by [`Entities::take_player`] back, in the row order of before.
+    pub fn return_player(&mut self, taken: TakenPlayer) {
+        let TakenPlayer {
+            data,
+            id,
+            row,
+            moved,
+        } = taken;
+        self.kinds.players.restore_row(row, id, data);
+        if let Some(other) = moved {
+            let last = u32::try_from(self.kinds.players.len()).unwrap_or(u32::MAX);
+            self.store.set_kind_row(other, last.saturating_sub(1));
+            self.store.set_kind_row(id, row);
+        }
     }
 
     /// The leash knot data of an entity.
@@ -196,6 +241,7 @@ impl Entities {
         k.primed_tnts.shrink_to_fit();
         k.stuck_arrows.shrink_to_fit();
         self.by_network_id.shrink_to_fit();
+        self.seen_by.release_memory();
     }
 
     /// The specials (end crystals, eyes of ender, …) with their data.
@@ -259,6 +305,33 @@ impl Entities {
         }
     }
 
+    /// Notes that the brain of `mob` remembers the item entity `item`
+    /// ([`KindData::wanted_items`]).
+    pub(crate) fn note_wanted_item(&mut self, item: EntityId, mob: EntityId) {
+        let mobs = self.kinds.wanted_items.entry(item).or_default();
+        if !mobs.contains(&mob) {
+            mobs.push(mob);
+        }
+    }
+
+    /// The brains that remember the item entity `item` keep its position now that it leaves.
+    pub(super) fn wanted_item_leaves(&mut self, item: EntityId) {
+        if self.kinds.wanted_items.is_empty() {
+            return;
+        }
+        let Some(mobs) = self.kinds.wanted_items.remove(&item) else {
+            return;
+        };
+        let Some(pos) = self.store.get(item).map(|e| e.pos()) else {
+            return;
+        };
+        for mob in mobs {
+            if let Some(brain) = self.mob_mut(mob).and_then(|m| m.brain.as_deref_mut()) {
+                brain.item_left(item, pos);
+            }
+        }
+    }
+
     /// Forgets mobs of [`Self::pathing_mobs`] that are gone or have no path any more.
     pub(crate) fn forget_pathing(&mut self, ids: &[EntityId]) {
         for id in ids {
@@ -294,6 +367,18 @@ impl Entities {
     /// The primed TNT with their data.
     pub fn all_tnts(&self) -> impl Iterator<Item = (EntityId, &PrimedTntData)> {
         self.kinds.primed_tnts.iter()
+    }
+
+    /// `mainSupportingBlockPos` of a mob or player on the ground.
+    pub(crate) fn supporting(&self, id: EntityId) -> Option<hybrid_base::BlockPos> {
+        self.store.get(id).filter(|e| {
+            e.flags()
+                .contains(hybrid_world::entity::EntityFlags::ON_GROUND)
+        })?;
+        self.player(id).map_or_else(
+            || self.mob(id).and_then(|m| m.supporting),
+            |p| p.survival.supporting.pos,
+        )
     }
 
     /// The vehicle `id` rides (`getVehicle`).

@@ -33,7 +33,7 @@
   <a href="https://github.com/seawye/hybrid/releases">Downloads</a>
 </p>
 
-> **Beta.** Hybrid `0.1.0-beta.35` is a beta. Back up your worlds and report problems in the
+> **Beta.** Hybrid `0.1.0-beta.36` is a beta. Back up your worlds and report problems in the
 > [issues](https://github.com/seawye/hybrid/issues) or on [Discord](https://discord.hybrid.local).
 
 > **Built with AI.** Hybrid is developed with AI. How we use it and how we keep the quality up:
@@ -71,6 +71,9 @@ Or get your own free Hybrid test server at [megapanel.cloud](https://megapanel.c
 - **Profiles.** `balanced` (default: faster than Vanilla without changes players notice) or
   `vanilla` for the most exact Vanilla behaviour.
 - **Runs anywhere.** Windows, Linux, macOS, Docker and Pterodactyl. No Java needed.
+
+**Building a plugin with an AI agent?** Start with
+[Building plugins with an AI agent](docs/plugins-agents.md).
 
 **Publish a plugin:** put your native or WASM plugin in a public GitHub repository with the topic
 `hybrid-plugin` and a short description. Nothing else is needed: after review it appears on
@@ -110,6 +113,12 @@ On Linux take the `.tar.xz` archive (`tar -xf <file>`): it also holds `hybrid-gn
 the plugins. The single Linux program loads plugins only together with it; it downloads it from its
 own release on the first start with plugins.
 On the first start, accept the [Minecraft EULA](https://aka.ms/MinecraftEULA).
+
+To test a development version, the [Hybrid Builder](https://github.com/seawye/hybrid-builder), a small window app,
+builds any branch or commit together with the matching Open Bukkit Layer; download it for your
+system from [hybrid.local/downloads](https://hybrid.local/downloads#builder). Ready-made
+[dev builds](https://hybrid.local/dev-builds) appear twice a day (00:00 and 12:00 Berlin time);
+they are unstable and only meant for testing.
 
 ### Linux and Raspberry Pi (64-bit, systemd), with autostart
 

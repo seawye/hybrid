@@ -141,6 +141,17 @@ impl Level {
         }
     }
 
+    /// [`Self::begin_path_target_loan`] for all `players` lent out of this level.
+    pub fn lend_path_targets(
+        &mut self,
+        players: &hybrid_world::entity::Dense<crate::state::PlayerData>,
+    ) {
+        self.begin_path_target_loan();
+        for (id, player) in players.iter() {
+            self.update_lent_path_target(id, player);
+        }
+    }
+
     /// Player data is back in the level.
     pub fn end_path_target_loan(&mut self) {
         self.lent_path_exclusions = None;

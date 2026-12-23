@@ -240,23 +240,20 @@ pub fn finalize_spawn(
     data: Option<&hybrid_gamedata::GameData>,
     m: &mut MobData,
     ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
 ) {
     if m.kind == Kind::Ocelot {
         // `AgeableMobGroupData(1.0F)`: all but the first of a group are kittens.
-        super::ageable_group(m, ctx, true, 1.0);
+        super::ageable_group(m, ctx, true, 1.0, random);
         return;
     }
-    super::ageable_group(m, ctx, true, 0.05);
-    crate::mob::kinds::mob_spawn_part(m);
-    if let Some(v) = variants::pick(data, variants::Variant::Cat, ctx, &mut m.random) {
+    super::ageable_group(m, ctx, true, 0.05, random);
+    crate::mob::kinds::mob_spawn_part(m, random);
+    if let Some(v) = variants::pick(data, variants::Variant::Cat, ctx, random) {
         m.variant = v;
     }
-    st_mut(m).sound_variant = variants::random_sound(
-        data,
-        variants::SoundVariant::Cat,
-        &mut m.random,
-        CAT_SOUNDS.len(),
-    );
+    st_mut(m).sound_variant =
+        variants::random_sound(data, variants::SoundVariant::Cat, random, CAT_SOUNDS.len());
 }
 
 /// A cat sound of its sound variant (`entity.cat.*`, `entity.cat_royal.*`,

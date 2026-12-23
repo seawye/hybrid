@@ -3,8 +3,8 @@
 use super::{Bounds, IdSet, ItemPredicate, Res, World, object, string};
 use hybrid_base::{BlockPos, Vec3};
 use hybrid_data::block::BlockState;
-use hybrid_data::names;
 use hybrid_data::registry::{self, qualify};
+use hybrid_data::{names, tags};
 use hybrid_item::item::ItemStack;
 use serde_json::{Map, Value};
 
@@ -282,6 +282,30 @@ impl FluidPredicate {
     }
 }
 
+/// `Entity.getOnPos(offset)` of an entity at `pos`: with a supporting block its column at
+/// `offset` below the feet (the supporting block itself under fences, walls and fence gates),
+/// else the block at `offset` below the position.
+pub fn on_pos(world: &dyn World, pos: Vec3, supporting: Option<BlockPos>, offset: f32) -> BlockPos {
+    let below = hybrid_base::block_pos_of(Vec3::new(pos.x, pos.y - f64::from(offset), pos.z));
+    let Some(s) = supporting else {
+        return below;
+    };
+    let keeps = || {
+        world.block(s).is_some_and(|state| {
+            let name = state.block().name();
+            let is = |tag: &str| world.in_tag(names::registry::BLOCK, tag, name);
+            (offset <= 0.5 && is(tags::block::FENCES.name()))
+                || is(tags::block::WALLS.name())
+                || is(tags::block::FENCE_GATES.name())
+        })
+    };
+    if offset <= 1.0e-5 || keeps() {
+        s
+    } else {
+        BlockPos::new(s.x, below.y, s.z)
+    }
+}
+
 /// `LocationPredicate`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LocationPredicate {
@@ -350,8 +374,22 @@ impl LocationPredicate {
     }
 
     /// Whether every part is evaluated.
-    pub(super) fn is_supported(&self) -> bool {
+    pub(crate) fn is_supported(&self) -> bool {
         self.block.as_ref().is_none_or(|b| b.supported)
+    }
+
+    /// The fields of the predicate `v` that are not valid or not evaluated, by name; empty when
+    /// it is no object.
+    pub(crate) fn unsupported_fields(v: &Value) -> Vec<String> {
+        v.as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(k, v)| {
+                let field = std::iter::once(((*k).clone(), (*v).clone())).collect();
+                !LocationPredicate::parse(&Value::Object(field)).is_ok_and(|p| p.is_supported())
+            })
+            .map(|(k, v)| format!("`{k}` ({v})"))
+            .collect()
     }
 
     /// `matches(level, x, y, z)`.

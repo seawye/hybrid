@@ -69,8 +69,10 @@ impl<'a> ItemOwner<'a> {
     }
 
     /// The entity `id` of `entities`; `None` while no plugin listens to the item events.
+    /// Plugins read the entities from `entities`, which may be out of `world`'s level (the
+    /// actions and ticks lend them), so the owner and the others are found in its events.
     pub fn of(
-        entities: &crate::state::Entities,
+        entities: &'a crate::state::Entities,
         hooks: &'a dyn GameHooks,
         world: HookWorld<'a>,
         id: hybrid_world::entity::EntityId,
@@ -81,7 +83,10 @@ impl<'a> ItemOwner<'a> {
         let e = entities.store.get(id)?;
         Some(ItemOwner {
             hooks,
-            world,
+            world: HookWorld {
+                entities: Some(entities),
+                ..world
+            },
             uuid: e.uuid(),
             kind: e.kind().name(),
         })
@@ -125,21 +130,29 @@ pub fn item_damage(
     }
 }
 
-/// Applies a durability change with `apply` (whether the stack broke) and fires Bukkit's
-/// `PlayerItemBreakEvent` (players only) with the stack as it was before it broke.
-pub fn apply_damage(
-    owner: Option<ItemOwner<'_>>,
-    stack: &mut ItemStack,
-    apply: impl FnOnce(&mut ItemStack) -> bool,
-) -> bool {
-    let before = owner
-        .filter(|o| o.is_player() && o.hooks.wants(EventKind::ItemBreak))
-        .map(|o| (o, stack.clone()));
-    let broke = apply(stack);
-    if broke && let Some((o, before)) = before {
+/// `stack` as it is before a durability change, kept while a plugin listens to Bukkit's
+/// `PlayerItemBreakEvent` ([`broke_in`]).
+pub fn before_break(hooks: &dyn GameHooks, stack: &ItemStack) -> Option<ItemStack> {
+    hooks.wants(EventKind::ItemBreak).then(|| stack.clone())
+}
+
+/// Bukkit's `PlayerItemBreakEvent` of the player `id` of `entities` when its item `broke`,
+/// with the stack [`before_break`] kept; fired once the item is changed, so plugins read the
+/// player and its inventory in `entities`.
+pub fn broke_in(
+    entities: &crate::state::Entities,
+    hooks: &dyn GameHooks,
+    world: HookWorld<'_>,
+    id: hybrid_world::entity::EntityId,
+    before: Option<ItemStack>,
+    broke: bool,
+) {
+    if broke
+        && let Some(before) = before
+        && let Some(o) = ItemOwner::of(entities, hooks, world, id).filter(ItemOwner::is_player)
+    {
         item_break(o, &before);
     }
-    broke
 }
 
 /// Bukkit's `PlayerItemBreakEvent`: `stack` (as it was) of `owner` broke.
@@ -460,6 +473,26 @@ pub fn uuid_in(
         .or(world.level.map(|l| &*l.entities))
         .and_then(|e| e.store.get(id))
         .map_or(0, |e| e.uuid())
+}
+
+/// The sound of a death as the plugins' death event left it.
+pub fn death_sound(
+    env: &mut crate::state::context::Env<'_>,
+    except: Option<hybrid_world::entity::EntityId>,
+    pos: hybrid_base::Vec3,
+    sound: &crate::hooks::DeathSound,
+) {
+    let seed = crate::output::sound_seed(env.seeds);
+    crate::output::play_sound(
+        env.out,
+        except,
+        pos,
+        &sound.name,
+        sound.source,
+        sound.volume,
+        sound.pitch,
+        seed,
+    );
 }
 
 /// The experience a dead player (`dead`) drops at `pos`, with the killer's UUID as the trigger.

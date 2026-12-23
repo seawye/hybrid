@@ -49,6 +49,8 @@ pub(super) struct Pattern {
     command: Option<String>,
     /// Hop: the server's teleport answering the bot's `/tp` has not come yet.
     awaiting_teleport: bool,
+    /// Worlds: the bot's last change of world took it into the Nether.
+    in_nether: bool,
 }
 
 impl Pattern {
@@ -67,6 +69,7 @@ impl Pattern {
             reported: false,
             command: None,
             awaiting_teleport: false,
+            in_nether: false,
         };
         p.restart(yaw, movement, rng);
         p
@@ -87,7 +90,7 @@ impl Pattern {
         self.awaiting_teleport = false;
         // The first hop of each bot at a random time within the interval: hops spread.
         self.next_hop = match movement {
-            Movement::Hop { every, .. } => {
+            Movement::Hop { every, .. } | Movement::Worlds { every } => {
                 Some(tokio::time::Instant::now() + Duration::from_secs_f64(every * rng.next_f64()))
             }
             _ => None,
@@ -200,6 +203,25 @@ impl Pattern {
                         distance * a.cos(),
                         distance * a.sin()
                     ));
+                    self.awaiting_teleport = true;
+                    self.hop_at = Some(Instant::now());
+                    self.hop_done = [false; 3];
+                }
+                climb(y, 0.0)
+            }
+            Movement::Worlds { every } => {
+                if let Some(at) = self.next_hop
+                    && tokio::time::Instant::now() >= at
+                {
+                    self.next_hop = Some(at + Duration::from_secs_f64(every));
+                    self.in_nether = !self.in_nether;
+                    let dimension = if self.in_nether {
+                        "the_nether"
+                    } else {
+                        "overworld"
+                    };
+                    self.command =
+                        Some(format!("/execute in minecraft:{dimension} run tp @s ~ ~ ~"));
                     self.awaiting_teleport = true;
                     self.hop_at = Some(Instant::now());
                     self.hop_done = [false; 3];

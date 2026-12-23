@@ -278,6 +278,7 @@ impl WorldGen {
             crate::worlds::adopt_old_plugin_world(server_dir, level_dir, &stem.id)
                 .map_err(StartError::Io)?;
             let dir = hybrid_storage::dimension_dir(level_dir, &stem.id);
+            hybrid_storage::new_world::recover(&dir).map_err(|e| StartError::io(&dir, &e))?;
             let data = hybrid_storage::read_saved_data(&dir, WORLD_GEN_SETTINGS)
                 .map_err(|e| StartError::io(&dir, &e))?;
             stem.seed = data.map(|d| Self::from_nbt(&d).seed);
@@ -447,6 +448,15 @@ impl WorldGen {
         self.is_flat_of(names::dimension::OVERWORLD)
     }
 
+    /// Whether a dimension's generator is Vanilla's flat one (Bukkit's `WorldType.FLAT`).
+    pub(crate) fn has_flat_generator(&self, dimension: &str) -> bool {
+        self.generator(dimension)
+            .and_then(|g| g.get("type")?.as_str())
+            .is_some_and(|t| {
+                hybrid_data::registry::qualify(t) == names::worldgen::chunk_generator::FLAT
+            })
+    }
+
     /// Whether a dimension uses no noise generator (`is_flat` of the login packet).
     pub(crate) fn is_flat_of(&self, dimension: &str) -> bool {
         self.generator(dimension).is_none_or(|g| {
@@ -526,7 +536,6 @@ impl ChunkGeneratorProvider for BuiltInGenerators {
         world: &WorldInfo,
         changes: &BuiltInChanges,
     ) -> Result<Arc<dyn ChunkGenerator>, String> {
-        let densities = &changes.densities;
         let extra = self
             .extra
             .lock()
@@ -661,9 +670,10 @@ impl ChunkGeneratorProvider for BuiltInGenerators {
             world_gen.seed_of(&world.dimension),
             min_y,
             height,
+            &changes.densities,
         );
-        // A plugin's density functions have no key: what they shape is searched anew.
-        if densities.is_empty() {
+        // Without a key (a plugin's density function has none) it is searched anew each start.
+        if let Some(key) = key {
             terrain.persist_memo(world.dir.join("data").join("hybrid-memo.bin"), key);
         }
         let generator = VanillaChunkGenerator::new(terrain, world.clone())
@@ -686,7 +696,8 @@ impl ChunkGeneratorProvider for BuiltInGenerators {
 /// `FlatLevelSource` of `settings` (`FlatLevelGeneratorSettings`) without data packs: its layers
 /// from the bottom of the world up and its biome. Without settings, Vanilla's default layers.
 /// Lakes, features and structures need the data packs (the terrain generator's flat mode).
-/// Applies a plugin generator's feature rules and their per-chunk factors to `terrain`.
+/// Applies a plugin generator's feature and carver rules and their per-chunk factors to
+/// `terrain`.
 fn apply_feature_rules(
     terrain: &mut TerrainGenerator,
     packs: &LoadedPacks,
@@ -695,7 +706,8 @@ fn apply_feature_rules(
     let factors = changes.feature_factors.clone();
     terrain
         .features_mut()
-        .apply_rules(packs, &changes.features, factors)
+        .apply_rules(packs, &changes.features, factors.clone())?;
+    terrain.apply_carver_rules(packs, &changes.carvers, factors)
 }
 
 fn flat_generator(world: &WorldInfo, settings: Option<&serde_json::Value>) -> FlatGenerator {
@@ -830,11 +842,12 @@ fn cloud_height(
 
 /// The simulation settings of a world from its rules, `server.properties` and the
 /// `gameplay` attributes of its dimension type. Game rules keep Vanilla's defaults until
-/// game rules are stored.
+/// game rules are stored. `stem` is the dimension whose level stem the world is (Bukkit's
+/// `getTypeKey`): an extra world's environment's, else its own.
 pub(crate) fn level_settings(
     packs: Option<&LoadedPacks>,
     info: &WorldInfo,
-    kind: &str,
+    (kind, stem): (&str, &str),
     rules: &hybrid_config::WorldRules,
     properties: &hybrid_config::ServerProperties,
 ) -> hybrid_game::level::LevelSettings {
@@ -895,11 +908,12 @@ pub(crate) fn level_settings(
             names::environment_attribute::GAMEPLAY_INCREASED_FIRE_BURNOUT,
         ),
         has_sky_light: info.has_sky_light,
-        // `BaseFireBlock.inPortalDimension`.
+        // `BaseFireBlock.inPortalDimension` (Bukkit's `getTypeKey`).
         portal_dimension: matches!(
-            info.dimension.as_str(),
+            stem,
             names::dimension::OVERWORLD | names::dimension::THE_NETHER
         ),
+        end_stem: stem == names::dimension::THE_END,
         ..hybrid_game::level::LevelSettings::default()
     };
     apply_simulation_rules(
@@ -939,6 +953,8 @@ pub fn apply_simulation_rules(
     settings.max_chained_neighbor_updates = max_chained;
     settings.exploits = exploit_settings(rules);
     settings.item_obfuscation = (&rules.item_obfuscation).into();
+    settings.hidden_below = (rules.anti_xray.engine_mode != hybrid_config::AntiXrayMode::Disabled)
+        .then_some(rules.anti_xray.max_block_height);
     let writing = &rules.writing;
     let size = |v: u32| usize::try_from(v).unwrap_or(usize::MAX);
     settings.writing = hybrid_game::level::WritingSettings {

@@ -77,6 +77,15 @@ impl CommandFrame for Frame {
         ServerWorld::load_moved(level, nbt);
     }
 
+    fn lend_left_level(
+        &self,
+        world: WorldId,
+        level: &std::cell::RefCell<&mut Level>,
+        f: &mut dyn FnMut(),
+    ) {
+        crate::world::idle::with_left_level(world.index(), level, f);
+    }
+
     fn english(&self, text: &Component) -> String {
         self.global.edge.english(text)
     }
@@ -110,17 +119,36 @@ impl CommandFrame for Frame {
         self.global.plugin.plugins.wants(kind)
     }
 
-    fn fire_event(&self, world: WorldId, event: &mut hybrid_game::hooks::Event) {
-        crate::plugins::fire_detached(&self.global, world, event);
+    fn fire_event(
+        &self,
+        world: WorldId,
+        level: Option<&Level>,
+        event: &mut hybrid_game::hooks::Event,
+    ) {
+        let Some(level) = level else {
+            return crate::plugins::fire_detached(&self.global, world, event);
+        };
+        let wanted = hybrid_plugin_bridge::game_codes::abi_kind(event.kind);
+        if self.global.plugin.plugins.wants(wanted) {
+            let hooks = crate::plugins::hooks_of_world(&self.global, world);
+            let mut view = hooks.view(hybrid_game::hooks::HookWorld::of(level));
+            hooks.event_in(Some(&mut view), event);
+        }
     }
 
     fn game_mode_change(
         &self,
+        at: Option<(&Level, WorldId)>,
         player: u128,
         from: hybrid_config::GameMode,
         to: hybrid_config::GameMode,
     ) -> bool {
-        crate::plugins::game_mode_change(self, None, player, from, to)
+        let Some((level, world)) = at else {
+            return crate::plugins::game_mode_change(self, None, player, from, to);
+        };
+        let hooks = crate::plugins::hooks_of_world(&self.global, world);
+        let mut view = hooks.view(hybrid_game::hooks::HookWorld::of(level));
+        crate::plugins::game_mode_change(self, Some(&mut view), player, from, to)
     }
 
     fn player_kick(&self, world: WorldId, player: u128, reason: Component) -> Option<Component> {
@@ -130,20 +158,46 @@ impl CommandFrame for Frame {
 
     fn unknown_command(
         &self,
+        at: Option<(&Level, WorldId)>,
         player: Option<u128>,
         command: &str,
         message: &Component,
     ) -> UnknownCommand {
-        crate::plugins::unknown_command(self, player, command, message)
+        let Some((level, world)) = at else {
+            return crate::plugins::unknown_command(self, None, player, command, message);
+        };
+        let hooks = crate::plugins::hooks_of_world(&self.global, world);
+        let mut view = hooks.view(hybrid_game::hooks::HookWorld::of(level));
+        crate::plugins::unknown_command(self, Some(&mut view), player, command, message)
     }
 
     fn server_command<'a>(
         &self,
         sender: u32,
-        address: &str,
+        from: (&str, u64),
         command: &'a str,
     ) -> Option<Cow<'a, str>> {
-        crate::plugins::server_command(self, sender, address, command)
+        crate::plugins::server_command(self, sender, from, command)
+    }
+
+    fn block_command<'a>(
+        &self,
+        (level, world): (&Level, WorldId),
+        (pos, minecart): (hybrid_base::Vec3, u128),
+        command: &'a str,
+    ) -> Option<Cow<'a, str>> {
+        if !self
+            .global
+            .plugin
+            .plugins
+            .wants(hybrid_abi::events::event::BLOCK_COMMAND)
+        {
+            return Some(Cow::Borrowed(command));
+        }
+        let hooks = crate::plugins::hooks_of_world(&self.global, world);
+        let mut view = hooks.view(hybrid_game::hooks::HookWorld::of(level));
+        let at = [pos.x, pos.y, pos.z];
+        crate::plugins::block_command(self, (&mut view, world), (at, minecart), command)
     }
 
     fn player_command(
@@ -382,6 +436,11 @@ impl WorldPorts for ServerWorld {
     fn level_and_frame(&mut self) -> (&mut Level, &dyn CommandFrame) {
         let (level, frame) = ServerWorld::level_and_frame(self);
         (level, &**frame)
+    }
+
+    fn idle(&mut self, f: &mut dyn FnMut(&dyn CommandFrame)) {
+        let frame = Arc::clone(ServerWorld::frame(self));
+        crate::plugins::holding(&frame.global, self, || f(&*frame));
     }
 
     fn set_spawn(&mut self, at: Vec3, yaw: f32) {

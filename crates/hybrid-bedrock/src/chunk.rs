@@ -639,7 +639,7 @@ pub fn translate(
         v,
         &mut heads,
     );
-    flower_pots(&mut actors, x, z, layout.java_min_section, &java_blocks, v);
+    stateful_blocks(&mut actors, x, z, layout.java_min_section, &java_blocks, v);
     let near_pistons = near_pistons(x, z, layout.java_min_section, &java_blocks);
 
     // Sub-chunks up to the highest non-empty one; biomes for the whole dimension.
@@ -855,9 +855,9 @@ fn near_pistons(
     out
 }
 
-/// Block actor data of the potted plants (Java pots have no block entity; Bedrock keeps the
-/// plant in one). Only sections whose palette holds a potted plant are scanned.
-fn flower_pots(
+/// Block actor data of the blocks without a Java block entity whose look Bedrock takes from one
+/// (beds, potted plants, extended pistons). Only sections whose palette holds one are scanned.
+fn stateful_blocks(
     out: &mut Vec<Actor>,
     cx: i32,
     cz: i32,
@@ -865,11 +865,9 @@ fn flower_pots(
     sections: &[Container],
     v: &Version,
 ) {
-    // Pots and extended pistons: block actors without a Java block entity.
-    let pot =
-        |s: u32| v.palette.potted_plant(s).is_some() || crate::blockentity::extended_piston(s);
+    let wanted = crate::blockentity::without_java_entity;
     for (i, c) in sections.iter().enumerate() {
-        if !c.palette.is_empty() && !c.palette.iter().any(|&s| pot(s)) {
+        if !c.palette.is_empty() && !c.palette.iter().any(|&s| wanted(s)) {
             continue;
         }
         let base_y = min_section
@@ -877,7 +875,7 @@ fn flower_pots(
             .saturating_mul(16);
         for index in 0..ENTRIES {
             let state = c.get(index);
-            if !pot(state) {
+            if !wanted(state) {
                 continue;
             }
             let i = i32::try_from(index).unwrap_or(0);

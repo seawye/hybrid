@@ -57,13 +57,3 @@ pub(crate) struct Membership {
     /// Whether a plugin cancelled a block interaction, requiring an inventory resync.
     pub(crate) plugin_denied: bool,
 }
-
-impl Entities {
-    /// The players tracking `id` right now, according to the installed [`EntityCallbacks`].
-    pub fn viewers(&self, id: EntityId) -> Vec<EntityId> {
-        self.membership
-            .callbacks
-            .as_ref()
-            .map_or_else(Vec::new, |cb| cb.viewers(self, id))
-    }
-}

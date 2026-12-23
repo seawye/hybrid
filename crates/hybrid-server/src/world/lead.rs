@@ -49,6 +49,8 @@ pub(super) struct Leads(FxHashMap<EntityId, Lead>);
 struct Lead {
     /// The player's ticket centre at the last samples, oldest first.
     trail: Vec<ChunkPos>,
+    /// Frozen worlds still update tickets but do not advance the sampling clock.
+    sampled_at: Option<u64>,
     /// Where the lead ticket stands relative to the player's ticket centre.
     offset: Option<(i32, i32)>,
     /// The lead ticket and its centre.
@@ -84,13 +86,15 @@ impl Leads {
         for (&id, &center) in centers {
             let lead = self.0.entry(id).or_insert_with(|| Lead {
                 trail: Vec::with_capacity(SAMPLES),
+                sampled_at: None,
                 offset: None,
                 ticket: None,
                 last: center,
                 arrival: None,
             });
             changed |= lead.follow(chunks, center, tick);
-            if sample {
+            if sample && lead.sampled_at != Some(tick) {
+                lead.sampled_at = Some(tick);
                 lead.sample(center);
             }
             let target = lead
@@ -204,5 +208,36 @@ impl Lead {
             (f64::from(dz) * scale).round() as i32,
         );
         self.offset = (offset != (0, 0)).then_some(offset);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ticket_regression_frozen_tick_does_not_age_the_lead() {
+        let mut chunks = crate::anti_xray::tests::flat_chunks();
+        let mut leads = Leads::default();
+        use hybrid_base::slot_map::{RawKey, SlotKey};
+        let id = EntityId::from_raw(RawKey::from_bits(1 << 32 | 1).expect("live key"));
+        let mut centers = FxHashMap::default();
+        for x in 0..=4 {
+            centers.insert(id, ChunkPos::new(x, 0));
+            leads.update(
+                &mut chunks,
+                &centers,
+                u64::from(x.cast_unsigned()) * SAMPLE_TICKS,
+            );
+        }
+        let ticket = leads.0[&id].ticket.expect("steady flight");
+        for _ in 0..SAMPLES {
+            leads.update(&mut chunks, &centers, 4 * SAMPLE_TICKS);
+        }
+        assert_eq!(leads.0[&id].ticket, Some(ticket));
+        for tick in 5..=9 {
+            leads.update(&mut chunks, &centers, tick * SAMPLE_TICKS);
+        }
+        assert!(leads.0[&id].ticket.is_none());
     }
 }

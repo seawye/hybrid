@@ -4,8 +4,9 @@
 //! What to remove from a profile directory (`target/debug`, `target/<triple>/release`, ...) is
 //! worked out without locks; it is then removed while this process holds cargo's own locks on
 //! the directory, so no cargo build runs there meanwhile, and only if it was not written in
-//! between. A profile directory cargo has locked is skipped until the next round. Nothing
-//! written within the last [`RECENT`] is removed. What goes:
+//! between. A profile directory cargo has locked is skipped; `--auto` first waits up to
+//! [`AUTO_WAIT`] for a gap between builds. Nothing written within the last [`RECENT`] is
+//! removed. What goes:
 //! - `incremental/<crate>-<id>/`: whole directories whose newest session is older than
 //!   `--incremental-hours` (another branch, feature set or toolchain); of the others every
 //!   session but the newest finished one; then, while the incremental caches of the profile
@@ -15,6 +16,7 @@
 //!   hash) none of whose files was read or written for `--unit-hours`. Cargo reads a unit's
 //!   fingerprint on every build that includes it; with `relatime` mounts access times move at
 //!   most once a day, so the default of 48 hours removes units unused for at least a day.
+//!   Access times of directories do not count: looking for stale entries moves them itself.
 //!   Cargo notices the missing outputs and rebuilds a unit should it be needed again.
 //! - Split debug info (`split-debuginfo = "unpacked"`): `deps/<unit>.<cgu>.rcgu.dwo` files
 //!   that no artifact of their unit (rlib, library, executable) names any more. Every rebuild of
@@ -28,7 +30,8 @@
 //! `--auto` is what the other xtask commands and `scripts/quick-check.sh` run on the caller's
 //! own target directory: at most once per [`AUTO_EVERY`] (a stamp file in the target
 //! directory, which then holds the result), as a detached low-priority background process, so
-//! the caller never waits for it. `HYBRID_NO_AUTO_CLEAN=1` turns it off.
+//! the caller never waits for it. A sweep that found no gap between builds, or was killed, does
+//! not count: the next command starts another. `HYBRID_NO_AUTO_CLEAN=1` turns it off.
 
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -38,7 +41,7 @@ use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::Result;
 
@@ -58,6 +61,10 @@ const MAX_DEPTH: usize = 7;
 const RECENT: Duration = Duration::from_mins(30);
 /// Minimum time between two `--auto` sweeps of one target directory.
 const AUTO_EVERY: Duration = Duration::from_mins(30);
+/// Longest time an `--auto` sweep waits for cargo's locks.
+const AUTO_WAIT: Duration = Duration::from_mins(20);
+/// Time between two looks at cargo's locks while waiting for them.
+const LOCK_POLL: Duration = Duration::from_millis(250);
 /// The stamp file of `--auto` in the target directory.
 const AUTO_STAMP: &str = ".clean-stale-stamp";
 
@@ -71,6 +78,8 @@ struct Options {
     dry_run: bool,
     quiet: bool,
     every: Option<Duration>,
+    /// Until when to wait for cargo's locks; `None` skips a locked directory at once.
+    wait_until: Option<Instant>,
     roots: Vec<PathBuf>,
 }
 
@@ -86,6 +95,7 @@ impl Options {
             dry_run: false,
             quiet: false,
             every: None,
+            wait_until: None,
             roots: Vec::new(),
         }
     }
@@ -119,7 +129,7 @@ pub fn run(repo: &Path, args: &[&str]) -> Result<()> {
         }
     }
     if auto_now {
-        auto_sweep(repo, opts);
+        auto_sweep(&crate::target_dir(repo), opts, AUTO_WAIT);
         return Ok(());
     }
     if auto {
@@ -145,14 +155,7 @@ pub fn auto(repo: &Path) {
         return;
     }
     let target = crate::target_dir(repo);
-    let stamp = target.join(AUTO_STAMP);
-    match fs::metadata(&stamp).and_then(|m| m.modified()) {
-        Ok(time) if age(SystemTime::now(), time) < AUTO_EVERY => return,
-        Err(_) if !target.is_dir() => return,
-        _ => {}
-    }
-    // Touching the stamp first keeps the next command from starting a second sweep.
-    if File::create(&stamp).is_err() {
+    if !target.is_dir() || !claim_sweep(&target.join(AUTO_STAMP)) {
         return;
     }
     let Ok(exe) = std::env::current_exe() else {
@@ -162,7 +165,7 @@ pub fn auto(repo: &Path) {
         .args(["-n", "19"])
         .arg(exe)
         .args(["clean-stale", "--auto-now"])
-        .current_dir(repo)
+        .current_dir("/")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -170,9 +173,24 @@ pub fn auto(repo: &Path) {
         .spawn();
 }
 
-/// The sweep `auto` starts; writes its result into the stamp file.
-fn auto_sweep(repo: &Path, mut opts: Options) {
-    let target = crate::target_dir(repo);
+/// Whether a sweep is due by `stamp` and none is running; the stamp then counts as fresh, which
+/// keeps the next command from starting a second one.
+fn claim_sweep(stamp: &Path) -> bool {
+    let now = SystemTime::now();
+    if modified(stamp).is_some_and(|time| age(now, time) < AUTO_EVERY) {
+        return false;
+    }
+    // A running sweep holds the lock.
+    File::options()
+        .create(true)
+        .append(true)
+        .open(stamp)
+        .is_ok_and(|file| file.try_lock().is_ok() && file.set_modified(now).is_ok())
+}
+
+/// The sweep `auto` starts, waiting up to `wait` for cargo's locks; writes its result into the
+/// stamp file. The stamp is out of date until a sweep has looked at every profile directory.
+fn auto_sweep(target: &Path, mut opts: Options, wait: Duration) {
     let Ok(mut stamp) = File::options()
         .create(true)
         .append(true)
@@ -184,11 +202,28 @@ fn auto_sweep(repo: &Path, mut opts: Options) {
     if stamp.try_lock().is_err() {
         return;
     }
-    let _ = stamp.set_len(0);
+    let mut report = |text: &str, done: bool| {
+        let _ = stamp.set_len(0);
+        let _ = writeln!(stamp, "clean-stale --auto: {text}");
+        if !done && let Some(due) = SystemTime::now().checked_sub(AUTO_EVERY) {
+            let _ = stamp.set_modified(due);
+        }
+    };
+    report("running, or stopped before its end", false);
     opts.quiet = true;
-    opts.roots = vec![target];
-    let freed = sweep_all(&opts);
-    let _ = writeln!(stamp, "clean-stale --auto: freed {}", size(freed));
+    opts.wait_until = Instant::now().checked_add(wait);
+    opts.roots = vec![target.to_path_buf()];
+    let swept = sweep_all(&opts);
+    let freed = format!("freed {}", size(swept.freed));
+    if swept.busy == 0 {
+        report(&freed, true);
+    } else {
+        let busy = swept.busy;
+        report(
+            &format!("busy (cargo is building), skipped {busy} profile directories; {freed}"),
+            false,
+        );
+    }
 }
 
 fn hours(h: f64) -> Duration {
@@ -199,18 +234,27 @@ fn gib(g: f64) -> u64 {
     (g * (1u64 << 30) as f64) as u64
 }
 
-/// Sweeps every root; returns the bytes freed.
-fn sweep_all(opts: &Options) -> u64 {
+/// What a sweep did.
+#[derive(Default)]
+struct Swept {
+    /// Bytes freed.
+    freed: u64,
+    /// Profile directories skipped because cargo had them locked.
+    busy: usize,
+}
+
+/// Sweeps every root.
+fn sweep_all(opts: &Options) -> Swept {
     let now = SystemTime::now();
     let mut profiles = Vec::new();
-    let mut total = 0;
+    let mut total = Swept::default();
     for root in &opts.roots {
         find_profiles(root, 0, &mut profiles);
         let freed = sweep_tmp(&root.join("tmp"), now, opts) + sweep_outputs(root, now, opts);
         if freed > 0 && !opts.quiet {
             println!("{}: {} of outputs and tmp", root.display(), size(freed));
         }
-        total += freed;
+        total.freed += freed;
     }
     for profile in &profiles {
         match sweep_profile(profile, now, opts) {
@@ -218,20 +262,23 @@ fn sweep_all(opts: &Options) -> u64 {
                 if freed > 0 && !opts.quiet {
                     println!("{}: {}", profile.display(), size(freed));
                 }
-                total += freed;
+                total.freed += freed;
             }
-            Ok(None) if !opts.quiet => {
-                println!("{}: busy (cargo is building), skipped", profile.display());
+            Ok(None) => {
+                total.busy += 1;
+                if !opts.quiet {
+                    println!("{}: busy (cargo is building), skipped", profile.display());
+                }
             }
             Err(e) if !opts.quiet => eprintln!("{}: {e}", profile.display()),
-            Ok(None) | Err(_) => {}
+            Err(_) => {}
         }
     }
     if !opts.quiet {
         let verb = if opts.dry_run { "would free" } else { "freed" };
         println!(
             "clean-stale: {verb} {} in {} profile directories",
-            size(total),
+            size(total.freed),
             profiles.len()
         );
     }
@@ -276,29 +323,61 @@ struct DwoUnit {
     doomed: Vec<Doomed>,
 }
 
+/// The entries of a build unit unused for `--unit-hours`, with its last use.
+struct StaleUnit {
+    used: SystemTime,
+    doomed: Vec<Doomed>,
+}
+
+/// Takes cargo's locks on a profile directory, all or none; `None` if a build still holds one
+/// at `wait_until`.
+fn lock_profile(profile: &Path, wait_until: Option<Instant>) -> Result<Option<Vec<File>>> {
+    'retry: loop {
+        let mut locks = Vec::new();
+        for name in CARGO_LOCKS {
+            let path = profile.join(name);
+            if !path.exists() {
+                continue;
+            }
+            let file = File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            if file.try_lock().is_err() {
+                // Cargo never waits for a lock taken here while this waits for another.
+                drop(locks);
+                if wait_until.is_none_or(|end| Instant::now() >= end) {
+                    return Ok(None);
+                }
+                std::thread::sleep(LOCK_POLL);
+                continue 'retry;
+            }
+            locks.push(file);
+        }
+        return Ok(Some(locks));
+    }
+}
+
 /// Sweeps one profile directory; `None` if a build holds cargo's locks on it.
 fn sweep_profile(profile: &Path, now: SystemTime, opts: &Options) -> Result<Option<u64>> {
-    let mut doomed = plan_incremental(&profile.join("incremental"), now, opts);
-    doomed.extend(plan_units(profile, now, opts));
+    let incremental = plan_incremental(&profile.join("incremental"), now, opts);
+    let units = plan_units(profile, now, opts);
     let dwo = plan_dwo(profile, now, opts);
-    if doomed.is_empty() && dwo.is_empty() {
+    if incremental.is_empty() && units.is_empty() && dwo.is_empty() {
         dwo_looked(profile, now, opts);
         return Ok(Some(0));
     }
-    let mut locks = Vec::new();
-    for name in CARGO_LOCKS {
-        let path = profile.join(name);
-        if !path.exists() {
-            continue;
-        }
-        let file = File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        if file.try_lock().is_err() {
-            return Ok(None);
-        }
-        locks.push(file);
-    }
+    let Some(locks) = lock_profile(profile, opts.wait_until)? else {
+        return Ok(None);
+    };
+    // A unit a build used since it was chosen stays: its test executable may be about to run.
+    let units = units.into_iter().filter(|unit| {
+        unit.doomed
+            .iter()
+            .all(|(path, _, _)| last_use(path, true) <= unit.used)
+    });
     let mut freed = 0;
-    for (path, seen, bytes) in doomed {
+    for (path, seen, bytes) in incremental
+        .into_iter()
+        .chain(units.flat_map(|unit| unit.doomed))
+    {
         // A build that ran since the entry was chosen keeps it.
         if modified(&path) == seen && remove(&path, opts.dry_run) {
             freed += bytes;
@@ -342,6 +421,8 @@ fn plan_incremental(dir: &Path, now: SystemTime, opts: &Options) -> Vec<Doomed> 
                 && File::open(p).is_ok_and(|f| f.try_lock().is_err())
         });
         if in_use {
+            // Counts towards the budget; written now, so it stays.
+            kept.push((now, path.clone(), disk_usage(&path)));
             continue;
         }
         let newest = entries
@@ -396,7 +477,7 @@ fn over_budget(
     doomed
 }
 
-fn plan_units(profile: &Path, now: SystemTime, opts: &Options) -> Vec<Doomed> {
+fn plan_units(profile: &Path, now: SystemTime, opts: &Options) -> Vec<StaleUnit> {
     // Unit hash -> (last use, entries).
     let mut units: HashMap<String, (SystemTime, Vec<PathBuf>)> = HashMap::new();
     for sub in UNIT_DIRS {
@@ -419,8 +500,10 @@ fn plan_units(profile: &Path, now: SystemTime, opts: &Options) -> Vec<Doomed> {
     units
         .into_values()
         .filter(|(used, _)| age(now, *used) > opts.unit)
-        .flat_map(|(_, paths)| paths)
-        .map(|path| doom(&path))
+        .map(|(used, paths)| StaleUnit {
+            used,
+            doomed: paths.iter().map(|path| doom(path)).collect(),
+        })
         .collect()
 }
 
@@ -603,13 +686,14 @@ fn unit_hash(name: &str) -> Option<String> {
     (hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit())).then(|| hash.to_owned())
 }
 
-/// The latest modification (with `reads`, also access) of `path` and everything below it.
+/// The latest modification (with `reads`, also access of files) of `path` and everything below
+/// it. Reading a directory here moves its access time, so that says nothing about builds.
 fn last_use(path: &Path, reads: bool) -> SystemTime {
     let Ok(meta) = fs::symlink_metadata(path) else {
         return SystemTime::UNIX_EPOCH;
     };
     let mut latest = meta.modified().ok();
-    if reads {
+    if reads && !meta.is_dir() {
         latest = latest.max(meta.accessed().ok());
     }
     if meta.is_dir() {
@@ -669,4 +753,86 @@ fn name_of(path: &Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A target directory below the system's temporary one, removed on drop.
+    struct Target(PathBuf);
+
+    impl Target {
+        fn new(name: &str) -> Self {
+            let root = std::env::temp_dir().join(format!("clean-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&root);
+            fs::create_dir_all(root.join("debug/.fingerprint")).unwrap();
+            File::create(root.join("debug/.cargo-lock")).unwrap();
+            Self(root)
+        }
+
+        /// Writes a file, it and its new directories last used four days ago.
+        fn stale(&self, file: &str) -> PathBuf {
+            let path = self.0.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, [1; 5000]).unwrap();
+            let old = SystemTime::now() - hours(96.0);
+            let times = fs::FileTimes::new().set_accessed(old).set_modified(old);
+            for p in path.ancestors().take_while(|p| *p != self.0.join("debug")) {
+                File::open(p).unwrap().set_times(times).unwrap();
+            }
+            path
+        }
+    }
+
+    impl Drop for Target {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn auto_sweep_waits_for_a_build_and_retries_soon_when_it_stays_busy() {
+        let target = Target::new("busy");
+        let cache = target.stale("debug/incremental/foo-1/s-1-1-a/dep-graph.bin");
+        let stamp = target.0.join(AUTO_STAMP);
+        let build = File::open(target.0.join("debug/.cargo-lock")).unwrap();
+        build.lock().unwrap();
+
+        assert!(claim_sweep(&stamp));
+        assert!(!claim_sweep(&stamp), "claimed by the first");
+        auto_sweep(&target.0, Options::new(), Duration::ZERO);
+        assert!(cache.exists());
+        let text = fs::read_to_string(&stamp).unwrap();
+        assert!(text.contains("busy"), "{text}");
+        assert!(claim_sweep(&stamp), "a skipped sweep is due again");
+
+        std::thread::scope(|s| {
+            s.spawn(|| auto_sweep(&target.0, Options::new(), Duration::from_mins(1)));
+            while !fs::read_to_string(&stamp).unwrap().contains("running") {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(!claim_sweep(&stamp), "one sweep at a time");
+            assert!(cache.exists());
+            drop(build);
+        });
+        assert!(!cache.exists());
+        let text = fs::read_to_string(&stamp).unwrap();
+        assert!(text.contains("auto: freed"), "{text}");
+        assert!(!claim_sweep(&stamp));
+    }
+
+    #[test]
+    fn looking_at_a_stale_unit_does_not_keep_it() {
+        let target = Target::new("unit");
+        let unit = target.stale("debug/.fingerprint/a-0123456789abcdef/lib-a");
+        let mut opts = Options::new();
+        opts.quiet = true;
+        opts.dry_run = true;
+        opts.roots = vec![target.0.clone()];
+        assert!(sweep_all(&opts).freed > 0);
+        opts.dry_run = false;
+        assert!(sweep_all(&opts).freed > 0);
+        assert!(!unit.exists());
+    }
 }

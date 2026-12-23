@@ -41,9 +41,9 @@ impl Crafter {
         if let Some(Tag::String(table)) = nbt.get("LootTable") {
             self.loot_table = Some(table.clone());
             self.loot_seed = nbt.get("LootTableSeed").and_then(Tag::as_i64).unwrap_or(0);
-        } else {
-            super::container::load_items(nbt, &mut self.items);
         }
+        // Also next to a table, like Paper (`super::chest_loot::load`).
+        super::container::load_items(nbt, &mut self.items);
         self.disabled = [false; 9];
         if let Some(Tag::IntArray(slots)) = nbt.get("disabled_slots") {
             for &slot in slots {
@@ -68,6 +68,7 @@ impl Crafter {
             if self.loot_seed != 0 {
                 out.insert("LootTableSeed", Tag::Long(self.loot_seed));
             }
+            super::container::save_items(&self.items, out);
         } else {
             super::container::save_items_always(&self.items, out);
         }

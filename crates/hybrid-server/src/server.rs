@@ -1,6 +1,5 @@
 //! Startup, the tick loop (a port of Vanilla's `MinecraftServer.runServer`), world threads,
 //! global phases, autosave, config reload and shutdown.
-use hybrid_base::jcast;
 use hybrid_platform::fs::{self, File};
 use hybrid_platform::thread::mailbox::{Receiver, Sender};
 use hybrid_platform::time::{Duration, Instant};
@@ -17,7 +16,7 @@ use std::{fmt, io};
 use hybrid_chunk::slots::{
     ChunkGeneratorProvider, ChunkStoreProvider, DimensionId, LightEngineProvider,
 };
-use hybrid_config::{Config, HYBRID_FILE, Profile, VanillaOr};
+use hybrid_config::{Config, HYBRID_FILE, Profile};
 use hybrid_light::BfsLightEngineProvider;
 use hybrid_storage::player_data::{
     PlayerDataStore, PlayerDataStoreProvider, PlayerDataWorld, PlayerFilesProvider,
@@ -51,8 +50,6 @@ const MEMORY_RELEASE_TICKS: u64 = 600;
 const MEMORY_RELEASE_PRIORITY: u32 = 0;
 /// Minimum time between two "Can't keep up!" warnings (plus 100 ticks).
 const OVERLOADED_WARNING_INTERVAL: u64 = 10 * NANOS_PER_SECOND;
-/// Vanilla's autosave period in seconds of game time.
-const AUTOSAVE_SECONDS: f32 = 300.0;
 
 /// Work that runs on the server thread in the global pre-phase, with `&mut` to everything.
 pub type GlobalTask = Box<dyn FnOnce(&mut Server) + Send + 'static>;
@@ -113,6 +110,10 @@ fn attach_world(
             watch.register(Arc::clone(&heartbeat));
             let thread =
                 spawn_world_thread(world, compute, budget, global, sender.clone(), heartbeat)?;
+            let tasks = thread.sender.clone();
+            crate::plugins::wake_owner_with(global, id, move |t| {
+                drop(tasks.send(WorldMsg::Task(t)));
+            });
             let route = Route::World(thread.sender.clone());
             put(threads, id, thread);
             route
@@ -134,6 +135,10 @@ fn attach_world(
                     }),
                 ));
             }));
+            let tasks = sender.clone();
+            crate::plugins::wake_owner_with(global, id, move |t| {
+                drop(tasks.send(ServerMsg::WorldTask(id, t)));
+            });
             put(worlds, id, world);
             Route::Server
         }
@@ -240,12 +245,14 @@ pub struct Server {
     generators_released: bool,
     /// `performance.sleep`.
     sleep: idle::Sleep,
-    /// The tick of the last server-list ping that built ahead what a join needs.
+    /// The empty tick (`empty_ticks`) of the last server-list ping that built ahead
+    /// what a join needs while the server was empty.
     last_join_hint: Option<u64>,
     /// [`Server::warm_up`] ran after the start.
     warmed_up: bool,
     ticks_until_autosave: i64,
     pending_world_saves: hybrid_base::hash::FxHashMap<WorldId, u32>,
+    waiting_saves: save::WaitingSaves,
     average_tick_nanos: f64,
     /// `lastTickNanos`: when the last full tick (tick and wait) ended.
     last_tick_nanos: u64,
@@ -253,8 +260,10 @@ pub struct Server {
     /// tick. A stand-in for the metrics endpoint of architecture 3.8.
     tick_log: Option<io::BufWriter<File>>,
     running: bool,
-    /// The world whose thread crashed: the process ends with code 1.
-    crashed: Option<WorldId>,
+    /// The worlds that crashed, all of them after a panic of the tick loop: what memory holds
+    /// of them may be half a tick, so the stop does not save them ([`Server::shutdown_keeping`]),
+    /// and the process ends with code 1.
+    crashed: Vec<WorldId>,
     heartbeat: Arc<Heartbeat>,
     watch: Arc<WatchState>,
     watchdog: Option<Watchdog>,
@@ -277,7 +286,7 @@ pub struct Server {
     /// Builds the worlds that load while the server runs.
     factory: crate::worlds::WorldFactory,
     /// The `session.lock` of each loaded extra world's folder.
-    extra_locks: hybrid_base::hash::FxHashMap<WorldId, File>,
+    extra_locks: hybrid_base::hash::FxHashMap<WorldId, WorldLock>,
     /// The extra worlds being prepared on their own threads, by dimension key
     /// ([`Server::open_world_in_background`]).
     preparing: hybrid_base::hash::FxHashMap<String, WorldId>,
@@ -295,7 +304,7 @@ pub struct Server {
     players_seen: crate::events::PlayersSeen,
     /// The embedder's changes to every configuration it loads ([`ServerBuilder::configure`]).
     configure: Option<fn(&mut Config)>,
-    _session_lock: File,
+    _session_lock: WorldLock,
 }
 
 impl fmt::Debug for Server {
@@ -388,7 +397,8 @@ impl Server {
     }
 
     /// Runs the tick loop until the server is stopped, then shuts down. Returns the process's
-    /// exit code: 0, or `restart.exit-code` after `/hybrid restart`, 1 after a crash.
+    /// exit code: 0, or `restart.exit-code` after `/hybrid restart`, 1 after a crash or if
+    /// not everything could be saved.
     pub fn run(self) -> u8 {
         match self.run_or_sleep() {
             Ended::Exit(code) | Ended::KeepPlayers(code, _) => code,
@@ -406,11 +416,12 @@ impl Server {
         self.last_tick_nanos = self.next_tick;
         self.take_startup_messages();
         crate::operator::resume(&mut self);
-        // A panic of the server thread (sequential worlds included) ends the ticks; the stop
-        // still saves every world, like Vanilla's `runServer` after a crashed tick.
+        // A panic of the server thread (sequential worlds included) ends the ticks. Unlike
+        // Vanilla's, the stop then saves no world: the unwind may have dropped what a phase had
+        // taken out of one, its entities for example.
         let ticked = panic::catch_unwind(AssertUnwindSafe(|| self.tick_loop()));
         let crashed = match ticked {
-            Ok(()) => self.crashed.is_some(),
+            Ok(()) => !self.crashed.is_empty(),
             Err(payload) => {
                 let description = "Exception in server tick loop";
                 crash::report(
@@ -419,6 +430,7 @@ impl Server {
                     description,
                     payload.as_ref(),
                 );
+                self.crashed = self.loaded_worlds();
                 true
             }
         };
@@ -428,7 +440,9 @@ impl Server {
             self.frame.operator.restart.exit_code()
         };
         let handover = self.sleep.handover.take().filter(|_| !crashed);
-        let package = self.shutdown_keeping(!crashed && handover.is_none());
+        let (package, saved) = self.shutdown_keeping(!crashed && handover.is_none());
+        // A restart keeps its own code: the service manager starts the server again on it.
+        let code = if saved { code } else { code.max(1) };
         match (handover, package) {
             (Some(handover), _) => Ended::Sleep(handover),
             (None, Some(package)) => Ended::KeepPlayers(code, package),
@@ -560,7 +574,7 @@ impl Server {
             return self.held_tick(started, false);
         }
 
-        self.tick_count += 1;
+        self.count_tick();
         self.global.diagnostics.session.begin_server_tick(
             self.tick_count,
             &self.loaded_worlds(),
@@ -674,6 +688,7 @@ impl Server {
                 other => self.dispatch(other),
             }
         }
+        self.travel_step();
         lent::LentWorlds::new(self).menu_clicks();
     }
 
@@ -700,7 +715,15 @@ impl Server {
             if joint {
                 worlds.input(&mut outboxes);
             }
-            global.plugin.plugins.run_global_tasks(tick, &mut worlds);
+            if global
+                .plugin
+                .paused
+                .load(std::sync::atomic::Ordering::Relaxed)
+            {
+                global.plugin.plugins.run_paused_tasks(tick, &mut worlds);
+            } else {
+                global.plugin.plugins.run_global_tasks(tick, &mut worlds);
+            }
         }
         crate::plugins::permission_grants::expire(&*self.frame, tick);
         self.plugin_reload_tick();
@@ -724,12 +747,20 @@ impl Server {
 
     /// `tickChildren`'s clocks and the game time sync every second (by default).
     fn tick_clocks(&mut self) {
-        let level = &self.global.world.level;
+        let world = &self.global.world;
+        let level = &world.level;
         if self.global.ticking.tick_rate().runs_normally() {
-            let advance = level
-                .rules()
-                .bool(hybrid_game::survival::Rule::ADVANCE_TIME);
-            level.clocks().tick(advance);
+            let main = level.values();
+            main.clocks().tick(main.advance_time());
+            // The worlds with clocks of their own.
+            for own in world
+                .dimensions
+                .worlds()
+                .filter_map(|w| world.dimensions.own_values(w))
+                .filter(|own| !own.same_clocks(main))
+            {
+                own.clocks().tick(own.advance_time());
+            }
         }
         let interval = u64::from(self.config.server.survival.time_sync_interval.max(1));
         let sync = if self.tick_count.is_multiple_of(interval) {
@@ -757,8 +788,11 @@ impl Server {
             .as_ref()
             .is_some_and(|net| net.network.take_join_hint())
         {
-            self.last_join_hint = Some(self.tick_count);
+            self.last_join_hint = Some(self.empty_ticks);
             self.warm_up();
+        }
+        if self.holds_joins() {
+            return;
         }
         self.take_logins();
         for (joined, since) in std::mem::take(&mut self.dupe_waiting) {
@@ -850,9 +884,15 @@ impl Server {
         crate::commands::sync_rate_exempt(&self.global.parts(), uuid, arrival.details.as_deref());
         // `handleConfigurationFinished` checks `canPlayerLogin` again (a ban or a full server
         // since the login); a plugin's earlier override stands.
-        if !overridden
-            && let (_, Some(reason)) = self.can_player_login(uuid, &ip, arrival.memory_connection)
-        {
+        let memory = arrival.memory_connection;
+        let refusal = if overridden {
+            self.required_refusal(uuid, memory && self.test_bots.contains(&uuid))
+        } else {
+            self.can_player_login(uuid, &ip, memory).1
+        };
+        // Both may have logged in at the same time.
+        let refusal = refusal.or_else(|| self.name_refusal(uuid, &arrival.profile.name));
+        if let Some(reason) = refusal {
             sink.kick(reason);
             return;
         }
@@ -927,6 +967,8 @@ impl Server {
             )
         } else if let Some(reason) = crate::commands::ban_reason(access, uuid, Some(ip)) {
             (login_reason::BANNED, Some(reason))
+        } else if let Some(reason) = self.required_refusal(uuid, test_bot) {
+            (login_reason::MAINTENANCE, Some(reason))
         } else if players.count() >= players.max_players() && !access.bypasses_player_limit(uuid) {
             (
                 login_reason::FULL,
@@ -943,11 +985,12 @@ impl Server {
     /// The end of [`Server::accept`]: the player list entry, then the world part on the
     /// player's world.
     fn place_new_player(&mut self, arrival: crate::players::Arrival, from: std::net::SocketAddr) {
-        let players = &self.global.roster.players;
         let world = (arrival.dimension())
             .and_then(|d| self.global.world.dimensions.world(d))
             .unwrap_or(WorldId(0));
-        players.add(crate::players::player_entry(&arrival, world, from));
+        if !crate::players::list_arrival(&self.global.roster.players, &arrival, world, from) {
+            return;
+        }
         let global = Arc::clone(&self.global);
         self.run_in_world(
             world,
@@ -971,6 +1014,7 @@ impl Server {
         }
         match &mut self.worlds {
             Worlds::Sequential(worlds) => {
+                let _owned = crate::plugins::own_worlds(&self.global, worlds.iter().flatten());
                 for (index, outbox) in outboxes.iter_mut().enumerate() {
                     let (before, rest) = worlds.split_at_mut(index);
                     let Some((world, after)) = rest.split_first_mut() else {
@@ -979,6 +1023,9 @@ impl Server {
                     let Some(world) = world else {
                         continue;
                     };
+                    // The other worlds wait for their turn: the tick and this thread's plugin
+                    // calls reach them, one use at a time.
+                    let others = crate::world::idle::IdleWorlds::new(before, after);
                     let mut ctx = TickContext::new(
                         world.id(),
                         tick,
@@ -990,8 +1037,8 @@ impl Server {
                         &self.frame,
                         outbox,
                     )
-                    .with_others(before, after);
-                    world.tick(&mut ctx);
+                    .with_others(&others);
+                    crate::world::idle::with_registered(&others, || world.tick(&mut ctx));
                 }
             }
             Worlds::Parallel(threads) => {
@@ -1028,9 +1075,9 @@ impl Server {
                 }
             }
         }
-        for (target, op) in outboxes.into_iter().flatten() {
-            self.run_in_world(target, op);
-        }
+        let outboxes = outboxes.into_iter().flatten();
+        outboxes.for_each(|(target, op)| self.run_in_world(target, op));
+        self.travel_step();
     }
 
     /// G2: console commands, player list and autosave.
@@ -1043,14 +1090,7 @@ impl Server {
         if let Some(net) = self.net.as_mut() {
             net.set_online(online);
             net.set_max_players(self.global.roster.players.max_players());
-            let motd = self
-                .global
-                .edge
-                .motd
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take();
-            if let Some(motd) = motd {
+            if let Some(motd) = self.global.edge.motd.take_new() {
                 let data =
                     crate::admin::server_data(motd.clone(), self.global.edge.server_icon.clone());
                 *self
@@ -1223,24 +1263,15 @@ impl Server {
         global.plugin.plugins.run_between_ticks(&mut worlds);
     }
 
-    fn world_crashed(&mut self, id: WorldId) {
-        log::error!(
-            "The thread of world {} crashed; stopping the server",
-            self.global.world.dimensions.name(id).unwrap_or("?")
-        );
-        self.running = false;
-        self.crashed = Some(id);
-    }
-
     /// Runs a task on a world: directly in sequential mode, between its ticks on its thread in
     /// parallel mode.
     fn run_in_world(&mut self, id: WorldId, task: WorldTask) {
         match &mut self.worlds {
-            Worlds::Sequential(worlds) => match worlds.get_mut(id.index()).and_then(Option::as_mut)
-            {
-                Some(world) => task(world),
-                None => log::warn!("Task for unknown world {} dropped", id.0),
-            },
+            Worlds::Sequential(worlds) => {
+                if crate::world::idle::run_on(&self.global, worlds, id.index(), task).is_none() {
+                    log::warn!("Task for unknown world {} dropped", id.0);
+                }
+            }
             Worlds::Parallel(threads) => match threads.get(id.index()).and_then(Option::as_ref) {
                 Some(thread) => {
                     if thread.sender.send(WorldMsg::Task(task)).is_err() {
@@ -1377,28 +1408,6 @@ impl Server {
         });
     }
 
-    /// Ticks until the next autosave (Vanilla's `computeNextAutosaveInterval`).
-    fn autosave_interval(&self) -> i64 {
-        match self.config.server.autosave.interval {
-            VanillaOr::Value(ticks) => i64::from(ticks),
-            VanillaOr::Vanilla => {
-                let tick_rate = self.global.ticking.tick_rate();
-                let rate = if tick_rate.is_sprinting() {
-                    1e9 / (jcast::d2f(self.average_tick_nanos) + 1.0)
-                } else {
-                    tick_rate.tick_rate()
-                };
-                jcast::f2l(rate * AUTOSAVE_SECONDS).max(100)
-            }
-        }
-    }
-
-    fn autosave(&mut self) {
-        self.ticks_until_autosave = self.autosave_interval();
-        log::debug!("Autosave started");
-        self.save_everything(false, false, None);
-    }
-
     /// The ids of the loaded worlds.
     fn loaded_worlds(&self) -> Vec<WorldId> {
         match &self.worlds {
@@ -1450,7 +1459,7 @@ use settings::{changed_rules, chat_settings, command_limits};
 
 #[path = "server/startup.rs"]
 mod startup;
-pub(crate) use startup::lock_world;
+pub(crate) use startup::{WorldLock, lock_world};
 
 pub(crate) fn recover_world(
     dir: &std::path::Path,
@@ -1464,6 +1473,8 @@ use startup::{open_tick_log, prepare_levels};
 mod plugin_reload;
 #[path = "server/pre_login.rs"]
 mod pre_login;
+/// `plugins.required`: who may join while a required plugin is not running.
+mod required;
 
 #[path = "server/crash.rs"]
 mod crash;

@@ -65,6 +65,9 @@
 //!   `dim` in their detail, and a block op works in its `dimension` (default the overworld).
 //!   Scenario entities start in the overworld; the level random of every dimension starts
 //!   from the world seed.
+//! - `fresh_spawners`: with `dimensions`, the recorder starts the custom spawners (phantoms,
+//!   patrols, cats, wandering traders) fresh after the warm-up, like Hybrid's scenario world
+//!   always does; without it the goldens keep the counters the warm-up left.
 //! - `client_attributes`: with `client_view`, the view also holds the players' own attribute
 //!   values (`attr`, from `update_attributes`) and those of other entities, once they differ
 //!   from their type's defaults.
@@ -82,7 +85,7 @@
 //! - `client_packets`: with `client_view`, the view also holds every packet the players got,
 //!   in order and byte for byte (see [`crate::packet_stream`]).
 //! - `client_classes`: with `dimensions`, frames also hold the packets of these classes
-//!   (`["dig"]`) the players got, in order and byte for byte, without the rest of their
+//!   (`["dig"]`, `["death"]`) the players got, in order and byte for byte, without the rest of their
 //!   stream (see [`crate::packet_class`]).
 //! - `client_view`: with `dimensions`, frames also hold what the players' clients received
 //!   (`"events"` instead of `true`: also their level and entity events)

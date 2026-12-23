@@ -1,16 +1,24 @@
 {
-  "description": "Jigsaw feature pool elements with inline placed features (#501): the data pack dimension hybrid_test:inline_pools (flat, structure override hybrid_test:inline_pools in every chunk) places a jigsaw structure whose start pool picks an inline placed feature (gold block at a random position in the chunk) or a list of an inline one (diamond block) and a named one (minecraft:flower_default); the generated chunks around the player must match Vanilla.",
+  "description": "Jigsaw feature pool elements with inline placed features (#501): /place structure puts the jigsaw structure hybrid_test:inline_pools into the flat data pack dimension of the same name; its start pool picks an inline placed feature (gold block at a random position in the chunk) or a list of an inline one (diamond block) and a named one (minecraft:flower_default).",
   "tier": "fast",
   "dimensions": true,
   "datapack": "inline_pool_feature",
   "dimension": "hybrid_test:inline_pools",
   "rules": {"spawn_monsters": "false"},
   "region": [[-16, -61, -16], [31, -58, 31]],
-  "ticks": 10,
+  "ticks": 12,
   "entities": [
     {"name": "steve", "type": "minecraft:player", "pos": [8.5, -60.0, 8.5], "rot": [0, 0]}
   ],
   "actions": [
-    {"tick": 2, "op": "command", "command": "execute in hybrid_test:inline_pools run tp steve 8.5 -60.0 8.5"}
+    {"tick": 2, "op": "command", "command": "execute in hybrid_test:inline_pools run tp steve 8.5 -60.0 8.5"},
+    {"tick": 3, "op": "command", "command": "execute in hybrid_test:inline_pools run place structure hybrid_test:inline_pools 0 -60 0"},
+    {"tick": 4, "op": "command", "command": "execute in hybrid_test:inline_pools run place structure hybrid_test:inline_pools 16 -60 0"},
+    {"tick": 5, "op": "command", "command": "execute in hybrid_test:inline_pools run place structure hybrid_test:inline_pools 0 -60 16"},
+    {"tick": 6, "op": "command", "command": "execute in hybrid_test:inline_pools run place structure hybrid_test:inline_pools 16 -60 16"},
+    {"tick": 7, "op": "command", "command": "execute in hybrid_test:inline_pools run place structure hybrid_test:inline_pools -16 -60 0"},
+    {"tick": 8, "op": "command", "command": "execute in hybrid_test:inline_pools run place structure hybrid_test:inline_pools 0 -60 -16"},
+    {"tick": 9, "op": "command", "command": "execute in hybrid_test:inline_pools run place structure hybrid_test:inline_pools -16 -60 -16"},
+    {"tick": 10, "op": "command", "command": "execute in hybrid_test:inline_pools run place structure hybrid_test:inline_pools 16 -60 -16"}
   ]
 }

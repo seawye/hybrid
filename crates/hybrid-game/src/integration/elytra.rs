@@ -24,7 +24,7 @@ impl ElytraActions for Game {
     }
     #[inline(always)]
     fn hurt_slot(
-        entity: &EntityMut<'_>,
+        entity: &mut EntityMut<'_>,
         player: &mut PlayerData,
         env: &mut Env<'_>,
         slot: EquipmentSlot,

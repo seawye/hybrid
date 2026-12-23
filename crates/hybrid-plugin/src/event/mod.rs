@@ -28,6 +28,7 @@ use std::marker::PhantomData;
 use hybrid_abi::{self as abi, EventHeader};
 
 mod chat;
+mod packs;
 #[rustfmt::skip]
 pub mod action;
 #[rustfmt::skip]
@@ -40,6 +41,7 @@ mod records;
 pub use chat::{ChatRender, ChatRenderFn};
 pub use kinds::*;
 pub use kinds_world::*;
+pub use packs::ResourcePack;
 pub use records::*;
 
 /// An event kind: its number and the view of its record.

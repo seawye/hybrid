@@ -48,6 +48,8 @@ pub struct PlayerInventory {
     pub menu: MenuState,
     /// The open container menu (`containerMenu` when it is not the inventory menu).
     pub container: Option<Box<menu::container::ContainerMenu>>,
+    /// The block's menu a plugin prepared and may open next.
+    pub(crate) prepared: Option<Box<menu::container::PreparedMenu>>,
     /// `containerCounter`: the id of the last opened container menu (1–100).
     pub container_counter: i32,
     /// Result slots of the crafting grid to send (`slotChangedCraftingGrid` sends them right
@@ -76,6 +78,9 @@ pub trait MenuSlots {
     fn state(&mut self) -> &mut MenuState;
     /// The menu's state, read only.
     fn state_ref(&self) -> &MenuState;
+    /// `triggerSlotListeners` of `broadcastChanges`, for the menus that listen to their own
+    /// slots.
+    fn trigger_slot_listeners(&mut self) {}
     /// Number of slots.
     fn slot_count(&self) -> usize;
     /// `Slot.getItem`; the empty stack for invalid indices.
@@ -92,6 +97,19 @@ pub trait MenuSlots {
     );
     /// `Slot.setChanged`.
     fn set_changed(&mut self, _data: Option<&hybrid_gamedata::GameData>, _slot: usize) {}
+    /// `Container.setItem` of the slot's container as a plugin's inventory write runs it
+    /// (Bukkit's `Inventory.setItem`), not `Slot.set`: a container that reacts to its own
+    /// changes (a workstation's `slotsChanged`) reacts once, where a player's click (`set_item`
+    /// and `set_changed`) makes it react twice, as in Vanilla.
+    fn container_set_item(
+        &mut self,
+        data: Option<&hybrid_gamedata::GameData>,
+        slot: usize,
+        stack: ItemStack,
+    ) {
+        self.set_item(data, slot, stack);
+        self.set_changed(data, slot);
+    }
     /// `slotsChanged(player.getInventory())`, what a bundle calls after it changed a stack in
     /// place: crafting grids recompute their result, other menus their own reactions.
     fn inventory_slots_changed(&mut self, _data: Option<&hybrid_gamedata::GameData>) {}

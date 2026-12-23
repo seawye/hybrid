@@ -89,24 +89,39 @@ pub fn set_game_mode(
     if player.game_mode == mode {
         return false;
     }
-    player.previous_game_mode = Some(player.game_mode);
-    player.game_mode = mode;
-    player.connection.movement.dropped_position_ticks = 0;
+    player.game_mode_changed(mode);
+    change_game_mode(
+        &mut player.survival,
+        player.connection.sink.as_ref(),
+        mode,
+        near_ground,
+        broadcast_tab_list,
+    );
+    true
+}
+
+/// The abilities and packets of [`set_game_mode`].
+pub(crate) fn change_game_mode(
+    survival: &mut crate::survival::Survival,
+    sink: &dyn PacketSink,
+    mode: ConfigGameMode,
+    near_ground: bool,
+    broadcast_tab_list: impl FnOnce(),
+) {
     // `updatePlayerAbilities`: creative keeps the flying state, unless the player is close
     // above the ground (`changeGameModeForPlayer`).
-    player.survival.update_abilities(mode);
+    survival.update_abilities(mode);
     if mode != ConfigGameMode::Spectator && near_ground {
-        player.survival.flying = false;
+        survival.flying = false;
     }
     if mode == ConfigGameMode::Creative {
         // `resetCurrentImpulseContext`.
-        player.survival.impulse_impact = None;
-        player.survival.impulse_grace = 0;
+        survival.impulse_impact = None;
+        survival.impulse_grace = 0;
     }
     // `updateEffectVisibility`: spectators turn invisible, others back.
-    player.survival.effects.mark_dirty();
-    let packet = abilities(&player.survival);
-    let sink = player.connection.sink.as_ref();
+    survival.effects.mark_dirty();
+    let packet = abilities(survival);
     sink.send(&packet);
     broadcast_tab_list();
     sink.send(&GameEvent {
@@ -114,7 +129,6 @@ pub fn set_game_mode(
         param: game_mode_id(mode),
     });
     sink.send(&packet);
-    true
 }
 
 /// `ServerPlayerGameMode.isInRangeOfGround`: the player collides with no block and stands less

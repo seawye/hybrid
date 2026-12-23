@@ -157,7 +157,9 @@ final class ScenarioEntities {
   static final Map<String, java.util.Set<String>> CLASS_PACKETS =
       Map.of(
           "dig",
-          java.util.Set.of("block_changed_ack", "block_destruction", "block_update", "level_event"));
+          java.util.Set.of("block_changed_ack", "block_destruction", "block_update", "level_event"),
+          "death",
+          java.util.Set.of("player_combat_kill", "system_chat"));
 
   /** The packets whose bodies the wire holds as length and hash only (chunk data, light). */
   private static final java.util.Set<String> DIGESTED_PACKETS =

@@ -22,7 +22,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Stable identifier of a world in the prototype registry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -180,8 +180,30 @@ fn lock_unpoison<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// Safe cross-world ownership handover & write-behind prototype registry.
 pub struct HandoverRegistry<W: Send + 'static> {
     coord: Mutex<Coordinator>,
-    cv: Condvar,
     worlds: Mutex<HashMap<WorldKey, Arc<WorldSlot<W>>>>,
+}
+
+// Releases prototype ownership and wait edges on success, error, and unwind.
+struct Release<'a, W: Send + 'static> {
+    reg: &'a HandoverRegistry<W>,
+    key: WorldKey,
+    tid: u64,
+}
+
+impl<W: Send + 'static> Drop for Release<'_, W> {
+    fn drop(&mut self) {
+        let mut coord = lock_unpoison(&self.reg.coord);
+        if coord.owners.get(&self.key).copied() == Some(self.tid) {
+            coord.owners.remove(&self.key);
+        }
+        coord.waiting.remove(&self.tid);
+    }
+}
+
+impl<W: Send + 'static> std::fmt::Debug for HandoverRegistry<W> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HandoverRegistry").finish_non_exhaustive()
+    }
 }
 
 impl<W: Send + 'static> Default for HandoverRegistry<W> {
@@ -194,7 +216,6 @@ impl<W: Send + 'static> HandoverRegistry<W> {
     pub fn new() -> Self {
         Self {
             coord: Mutex::new(Coordinator::new()),
-            cv: Condvar::new(),
             worlds: Mutex::new(HashMap::new()),
         }
     }
@@ -224,56 +245,36 @@ impl<W: Send + 'static> HandoverRegistry<W> {
             .cloned()
             .ok_or(HandoverError::Closed)?;
         let tid = current_thread_id();
-        {
+        // Do not hold the coordinator lock while owner_wait serves live world slots.
+        // Receive polls at most every millisecond, including cancellation and shutdown.
+        hybrid_handover::owner_wait(hybrid_handover::Wait::Receive, || {
             let mut coord = lock_unpoison(&self.coord);
-            loop {
-                if coord.shutting_down || coord.closed.contains(&key) {
+            if coord.shutting_down || coord.closed.contains(&key) {
+                coord.waiting.remove(&tid);
+                return Some(Err(HandoverError::Closed));
+            }
+            if token.is_cancelled() {
+                coord.waiting.remove(&tid);
+                return Some(Err(HandoverError::Cancelled));
+            }
+            match coord.owners.get(&key).copied() {
+                None => {
                     coord.waiting.remove(&tid);
-                    return Err(HandoverError::Closed);
+                    coord.owners.insert(key, tid);
+                    Some(Ok(()))
                 }
-                if token.is_cancelled() {
-                    coord.waiting.remove(&tid);
-                    return Err(HandoverError::Cancelled);
-                }
-                match coord.owners.get(&key).copied() {
-                    None => {
+                Some(owner) if owner == tid => Some(Err(HandoverError::Reentrant)),
+                Some(_) => {
+                    if coord.would_cycle(tid, key) {
                         coord.waiting.remove(&tid);
-                        coord.owners.insert(key, tid);
-                        break;
-                    }
-                    Some(owner) if owner == tid => {
-                        return Err(HandoverError::Reentrant);
-                    }
-                    Some(_) => {
-                        if coord.would_cycle(tid, key) {
-                            coord.waiting.remove(&tid);
-                            return Err(HandoverError::Cycle);
-                        }
+                        Some(Err(HandoverError::Cycle))
+                    } else {
                         coord.waiting.insert(tid, key);
-                        coord = self
-                            .cv
-                            .wait(coord)
-                            .unwrap_or_else(PoisonError::into_inner);
+                        None
                     }
                 }
             }
-        }
-        // Ownership guard releases `coord.owners` and notifies waiters even on unwind.
-        struct Release<'a, W: Send + 'static> {
-            reg: &'a HandoverRegistry<W>,
-            key: WorldKey,
-            tid: u64,
-        }
-        impl<W: Send + 'static> Drop for Release<'_, W> {
-            fn drop(&mut self) {
-                let mut coord = lock_unpoison(&self.reg.coord);
-                if coord.owners.get(&self.key).copied() == Some(self.tid) {
-                    coord.owners.remove(&self.key);
-                }
-                coord.waiting.remove(&self.tid);
-                self.reg.cv.notify_all();
-            }
-        }
+        })?;
         let _release = Release {
             reg: self,
             key,
@@ -370,15 +371,12 @@ impl<W: Send + 'static> HandoverRegistry<W> {
                     skipped += 1;
                     continue;
                 }
-                match catch_unwind(AssertUnwindSafe(|| (item.op)(world))) {
-                    Ok(()) => {
-                        item.receipt.set(ReceiptState::Committed);
-                        committed += 1;
-                    }
-                    Err(_) => {
-                        item.receipt.set(ReceiptState::Aborted);
-                        skipped += 1;
-                    }
+                if let Ok(()) = catch_unwind(AssertUnwindSafe(|| (item.op)(world))) {
+                    item.receipt.set(ReceiptState::Committed);
+                    committed += 1;
+                } else {
+                    item.receipt.set(ReceiptState::Aborted);
+                    skipped += 1;
                 }
             }
             (committed, skipped)
@@ -407,7 +405,6 @@ impl<W: Send + 'static> HandoverRegistry<W> {
         {
             let mut coord = lock_unpoison(&self.coord);
             coord.closed.insert(key);
-            self.cv.notify_all();
         }
         if let Some(slot) = lock_unpoison(&self.worlds).remove(&key) {
             for item in lock_unpoison(&slot.pending_writes).drain(..) {
@@ -422,7 +419,6 @@ impl<W: Send + 'static> HandoverRegistry<W> {
         let keys: Vec<WorldKey> = {
             let mut coord = lock_unpoison(&self.coord);
             coord.shutting_down = true;
-            self.cv.notify_all();
             lock_unpoison(&self.worlds).keys().copied().collect()
         };
         for key in keys {
@@ -434,7 +430,6 @@ impl<W: Send + 'static> HandoverRegistry<W> {
 #[cfg(test)]
 mod tests {
     use std::sync::Barrier;
-    use std::thread;
 
     use super::*;
 
@@ -448,8 +443,20 @@ mod tests {
     fn cross_world_read_and_write() {
         let reg = HandoverRegistry::new();
         let (a, b) = (WorldKey(0), WorldKey(1));
-        reg.register_world(a, TestWorld { value: 10, log: vec![] });
-        reg.register_world(b, TestWorld { value: 20, log: vec![] });
+        reg.register_world(
+            a,
+            TestWorld {
+                value: 10,
+                log: vec![],
+            },
+        );
+        reg.register_world(
+            b,
+            TestWorld {
+                value: 20,
+                log: vec![],
+            },
+        );
         let tok = CancellationToken::new();
         let sum = reg
             .with_world(a, &tok, |wa| {
@@ -484,21 +491,25 @@ mod tests {
         let r1 = Arc::clone(&reg);
         let b1 = Arc::clone(&bar);
         let t1 = tok.clone();
-        let j1 = thread::spawn(move || {
-            r1.with_world(a, &t1, |_| {
-                b1.wait();
-                r1.with_world(b, &t1, |_| ())
+        let j1 = hybrid_platform::thread::named("prototype-handover-test".into())
+            .spawn(move || {
+                r1.with_world(a, &t1, |_| {
+                    b1.wait();
+                    r1.with_world(b, &t1, |_| ())
+                })
             })
-        });
+            .expect("spawn");
         let r2 = Arc::clone(&reg);
         let b2 = Arc::clone(&bar);
         let t2 = tok.clone();
-        let j2 = thread::spawn(move || {
-            r2.with_world(b, &t2, |_| {
-                b2.wait();
-                r2.with_world(a, &t2, |_| ())
+        let j2 = hybrid_platform::thread::named("prototype-handover-test".into())
+            .spawn(move || {
+                r2.with_world(b, &t2, |_| {
+                    b2.wait();
+                    r2.with_world(a, &t2, |_| ())
+                })
             })
-        });
+            .expect("spawn");
         let res1 = j1.join().unwrap().unwrap();
         let res2 = j2.join().unwrap().unwrap();
         assert!(
@@ -511,7 +522,13 @@ mod tests {
     fn cancellation_and_panic_recover_cleanly() {
         let reg = HandoverRegistry::new();
         let a = WorldKey(0);
-        reg.register_world(a, TestWorld { value: 7, log: vec![] });
+        reg.register_world(
+            a,
+            TestWorld {
+                value: 7,
+                log: vec![],
+            },
+        );
         let cancelled = CancellationToken::new();
         cancelled.cancel();
         assert_eq!(
@@ -524,6 +541,47 @@ mod tests {
             Err(HandoverError::Panicked)
         );
         assert_eq!(reg.read_world(a, &ok, |w| w.value), Ok(7));
+    }
+
+    #[test]
+    fn cancellation_interrupts_wait_before_owner_releases_world() {
+        use hybrid_handover::{Wait, owner_wait};
+        use std::time::{Duration, Instant};
+
+        let reg = Arc::new(HandoverRegistry::new());
+        let key = WorldKey(0);
+        reg.register_world(key, TestWorld::default());
+        let token = CancellationToken::new();
+        let cancelled = token.clone();
+        let other = Arc::clone(&reg);
+        let (send, receive) = std::sync::mpsc::channel();
+        let waiter = reg
+            .with_world(key, &CancellationToken::new(), |_| {
+                let waiter = hybrid_platform::thread::named("prototype-cancel-test".into())
+                    .spawn(move || {
+                        let result = other.with_world(key, &cancelled, |_| ());
+                        send.send(result).expect("receiver");
+                    })
+                    .expect("spawn");
+                let deadline = Instant::now() + Duration::from_secs(5);
+                owner_wait(Wait::Receive, || {
+                    assert!(
+                        Instant::now() < deadline,
+                        "waiter never entered ownership wait"
+                    );
+                    (!lock_unpoison(&reg.coord).waiting.is_empty()).then_some(())
+                });
+                token.cancel();
+                let result = owner_wait(Wait::Receive, || {
+                    assert!(Instant::now() < deadline, "cancelled waiter did not return");
+                    receive.try_recv().ok()
+                });
+                assert_eq!(result, Err(HandoverError::Cancelled));
+                waiter
+            })
+            .expect("owner");
+        waiter.join().expect("waiter");
+        assert!(lock_unpoison(&reg.coord).waiting.is_empty());
     }
 
     #[test]
@@ -584,17 +642,21 @@ mod tests {
         let mut handles = Vec::new();
         for tid in 0..4_u32 {
             let r = Arc::clone(&reg);
-            handles.push(thread::spawn(move || {
-                let tok = CancellationToken::new();
-                for step in 0..150_u32 {
-                    let w1 = WorldKey((tid + step) % 4);
-                    let w2 = WorldKey((tid + step + 1) % 4);
-                    let _ = r.with_world(w1, &tok, |a| {
-                        a.value += 1;
-                        let _ = r.with_world(w2, &tok, |b| b.value += 1);
-                    });
-                }
-            }));
+            handles.push(
+                hybrid_platform::thread::named("prototype-handover-test".into())
+                    .spawn(move || {
+                        let tok = CancellationToken::new();
+                        for step in 0..150_u32 {
+                            let w1 = WorldKey((tid + step) % 4);
+                            let w2 = WorldKey((tid + step + 1) % 4);
+                            let _ = r.with_world(w1, &tok, |a| {
+                                a.value += 1;
+                                let _ = r.with_world(w2, &tok, |b| b.value += 1);
+                            });
+                        }
+                    })
+                    .expect("spawn"),
+            );
         }
         for h in handles {
             h.join().unwrap();

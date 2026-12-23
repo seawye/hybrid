@@ -874,9 +874,18 @@ fn perform_ranged_attack(t: &mut Tick<'_, '_>, head: usize, at: Vec3, dangerous:
     let direction = (at - from).normalize();
     let rot = t.core().rot();
     let owner = t.id;
-    let uuid = crate::seeds::new_entity_uuid(&t.level.seeds);
+    let random_state = crate::mob::missile::new_projectile_random(&t.level.seeds).state();
+    let uuid = crate::seeds::new_uuid(&t.level.seeds);
     spawn_skull(
-        t.level, t.ents, owner, from, direction, rot, dangerous, uuid,
+        t.level,
+        t.ents,
+        owner,
+        from,
+        direction,
+        rot,
+        dangerous,
+        uuid,
+        random_state,
     );
 }
 
@@ -891,6 +900,7 @@ pub fn spawn_skull(
     rot: Rotation,
     dangerous: bool,
     uuid: u128,
+    random_state: i64,
 ) -> EntityId {
     let owner_uuid = ents.store.get(owner).map(|e| e.uuid());
     let mut new = NewEntity::new(
@@ -915,6 +925,8 @@ pub fn spawn_skull(
             left_owner: false,
             has_been_shot: false,
             tick_count: 0,
+            fluids: crate::state::motion::FluidTracking::default(),
+            random_state,
         })),
     );
     ents.launched(Some(level), id, Some(owner));

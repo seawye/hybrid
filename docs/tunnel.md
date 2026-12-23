@@ -42,7 +42,9 @@ shows them as well.
   unchanged. Minecraft encrypts it itself (online mode), so the relay cannot read it.
 - The server sees each player's real address: bans by IP, the whitelist, rate limits and logs
   work as usual. It trusts that address only on connections it opened itself to the relay of
-  its configuration.
+  its configuration. The relay signs each address with a key that only it and your server know,
+  so nobody between them can make one up; the server refuses a connection without a valid
+  signature. Relays of an older version do not sign yet and work as before.
 - The server proves who it is with a key it creates on the first start of the tunnel:
   `tunnel.key` in the server folder. **Keep it with the server** (it is in backups of the
   folder): with the key, the address stays; a new key gets a new address. Do not share it.

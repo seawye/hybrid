@@ -120,7 +120,19 @@ struct Pending {
     since: Instant,
     /// The pending counts were given back (joined, dropped or evicted); set under the lock.
     released: AtomicBool,
+    via: Via,
     evict: tokio::sync::Notify,
+}
+
+/// How a connection's address is known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Via {
+    /// The address is the socket's peer.
+    #[default]
+    Socket,
+    /// The relay of the tunnel named the address: it counts for the limits, but never as
+    /// loopback or as a trusted proxy.
+    Tunnel,
 }
 
 #[derive(Debug)]
@@ -147,6 +159,7 @@ struct LimiterState {
 #[derive(Debug)]
 struct Waiter {
     ip: IpAddr,
+    via: Via,
     grant: tokio::sync::oneshot::Sender<ConnectionGuard>,
 }
 
@@ -163,8 +176,10 @@ pub enum Admission {
 }
 
 impl LimiterState {
-    fn is_trusted(&self, ip: IpAddr) -> bool {
-        self.trusted.contains(&ip_key(ip)) || self.configured.iter().any(|n| n.contains(ip))
+    fn is_trusted(&self, ip: IpAddr, via: Via) -> bool {
+        via == Via::Socket
+            && (self.trusted.contains(&ip_key(ip))
+                || self.configured.iter().any(|n| n.contains(ip)))
     }
 
     /// Whether the per-address limits leave room for one more pending connection of `ip`
@@ -183,15 +198,16 @@ impl LimiterState {
     }
 
     /// Whether the throttle lets one more new connection of `ip` in; `count` counts it.
+    /// `exempt`: a trusted or a loopback address.
     fn throttle(
         &mut self,
         limits: &ConnectionLimits,
         ip: IpAddr,
-        trusted: bool,
+        exempt: bool,
         now: Instant,
         count: bool,
     ) -> bool {
-        if limits.max_new_per_ip == 0 || trusted || ip.is_loopback() || is_mapped_loopback(ip) {
+        if limits.max_new_per_ip == 0 || exempt {
             return true;
         }
         let window = limits.throttle_window;
@@ -242,7 +258,7 @@ impl LimiterState {
         for p in self.queue.iter().filter_map(Weak::upgrade) {
             if p.released.load(Ordering::Relaxed)
                 || now.saturating_duration_since(p.since) < MIN_EVICT_AGE
-                || self.trusted.contains(&p.key)
+                || (p.via == Via::Socket && self.trusted.contains(&p.key))
             {
                 continue;
             }
@@ -329,7 +345,12 @@ impl ConnectionLimiter {
 
     /// Admits a connection or refuses it.
     pub fn admit(self: &Arc<Self>, ip: IpAddr) -> Option<ConnectionGuard> {
-        match self.decide(ip, false) {
+        self.admit_via(ip, Via::Socket)
+    }
+
+    /// [`ConnectionLimiter::admit`] for an address known in another way than from the socket.
+    pub fn admit_via(self: &Arc<Self>, ip: IpAddr, via: Via) -> Option<ConnectionGuard> {
+        match self.decide(ip, via, false) {
             Admission::Admitted(guard) => Some(guard),
             Admission::Wait(_) | Admission::Refused => None,
         }
@@ -339,11 +360,11 @@ impl ConnectionLimiter {
     /// full for its address group: under a burst of logins the connection then waits for
     /// room instead of being closed. Waiting connections are bounded in total and per
     /// address group and cost nothing but their unread socket.
-    pub fn admit_or_wait(self: &Arc<Self>, ip: IpAddr) -> Admission {
-        self.decide(ip, true)
+    pub fn admit_or_wait(self: &Arc<Self>, ip: IpAddr, via: Via) -> Admission {
+        self.decide(ip, via, true)
     }
 
-    fn decide(self: &Arc<Self>, ip: IpAddr, may_wait: bool) -> Admission {
+    fn decide(self: &Arc<Self>, ip: IpAddr, via: Via, may_wait: bool) -> Admission {
         let limits = &self.limits;
         let key = ip_key(ip);
         let Ok(mut g) = self.state.lock() else {
@@ -354,22 +375,23 @@ impl ConnectionLimiter {
         if s.total >= limits.max_total {
             return Admission::Refused;
         }
-        let trusted = s.is_trusted(ip);
-        if !s.throttle(limits, ip, trusted, now, false) {
+        let trusted = s.is_trusted(ip, via);
+        let exempt = trusted || (via == Via::Socket && canonical(ip).is_loopback());
+        if !s.throttle(limits, ip, exempt, now, false) {
             return Admission::Refused;
         }
         let room = s.has_room(limits, ip, trusted)
             && (s.pending < limits.max_pending || s.evict_for(key, now));
         if room {
-            s.throttle(limits, ip, trusted, now, true);
-            return Admission::Admitted(self.grant(s, ip, trusted, now));
+            s.throttle(limits, ip, exempt, now, true);
+            return Admission::Admitted(self.grant(s, (ip, via), trusted, now));
         }
         if !may_wait || !s.may_wait(limits, key, trusted) {
             return Admission::Refused;
         }
-        s.throttle(limits, ip, trusted, now, true);
+        s.throttle(limits, ip, exempt, now, true);
         let (grant, wait) = tokio::sync::oneshot::channel();
-        s.waiting.push_back(Waiter { ip, grant });
+        s.waiting.push_back(Waiter { ip, via, grant });
         Admission::Wait(wait)
     }
 
@@ -377,7 +399,7 @@ impl ConnectionLimiter {
     fn grant(
         self: &Arc<Self>,
         s: &mut LimiterState,
-        ip: IpAddr,
+        (ip, via): (IpAddr, Via),
         trusted: bool,
         now: Instant,
     ) -> ConnectionGuard {
@@ -397,6 +419,7 @@ impl ConnectionLimiter {
             wide,
             since: now,
             released: AtomicBool::new(false),
+            via,
             evict: tokio::sync::Notify::new(),
         });
         if s.queue.len() >= limits.max_pending.saturating_mul(2).max(64) {
@@ -431,14 +454,14 @@ impl ConnectionLimiter {
                 s.waiting.remove(i);
                 continue;
             }
-            let ip = w.ip;
-            let trusted = s.is_trusted(ip);
+            let (ip, via) = (w.ip, w.via);
+            let trusted = s.is_trusted(ip, via);
             if !s.has_room(limits, ip, trusted) {
                 i = i.saturating_add(1);
                 continue;
             }
             let Some(w) = s.waiting.remove(i) else { break };
-            let guard = self.grant(s, ip, trusted, now);
+            let guard = self.grant(s, (ip, via), trusted, now);
             if let Err(guard) = w.grant.send(guard) {
                 unclaimed.push(guard);
             }
@@ -475,13 +498,6 @@ impl ConnectionLimiter {
             }),
             pending: None,
         }
-    }
-}
-
-fn is_mapped_loopback(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V6(v6) => v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback()),
-        IpAddr::V4(_) => false,
     }
 }
 
@@ -721,8 +737,39 @@ pub(crate) async fn admit_bytes(
 
 /// The buckets an operator is exempt from (chat, commands, tab completion, plugin messages):
 /// Vanilla throttles chat and commands only for players who are no operator.
-pub(crate) const fn operator_exempt(bucket: Bucket) -> bool {
+const fn operator_exempt(bucket: Bucket) -> bool {
     matches!(bucket, Bucket::Chat | Bucket::Command | Bucket::Payload)
+}
+
+/// Counts a play packet against the rate limits before it is decoded, so one beyond them costs
+/// nothing more; the exceeded bucket as the error. Packets of other states count once decoded.
+pub(crate) fn admit(
+    rate: &mut RateLimiter,
+    details: &crate::ClientDetails,
+    play: Option<&hybrid_protocol::InboundSender>,
+    body: &[u8],
+) -> std::result::Result<(), Bucket> {
+    match play {
+        Some(_) => within_rate(
+            rate,
+            details,
+            hybrid_protocol::sets::ServerboundPlay::cost_of(body),
+        ),
+        None => Ok(()),
+    }
+}
+
+/// Takes the cost of a packet; the exceeded bucket as the error.
+pub(crate) fn within_rate(
+    rate: &mut RateLimiter,
+    details: &crate::ClientDetails,
+    (bucket, cost): (Bucket, u16),
+) -> std::result::Result<(), Bucket> {
+    if (operator_exempt(bucket) && details.rate_exempt()) || rate.take(bucket, cost) {
+        Ok(())
+    } else {
+        Err(bucket)
+    }
 }
 
 /// Token buckets of one connection.
@@ -836,7 +883,7 @@ mod tests {
         let mut first = limiter.admit(ip("192.0.2.1"));
         let second = limiter.admit(ip("192.0.2.2"));
         assert!(first.is_some() && second.is_some());
-        let Admission::Wait(mut wait) = limiter.admit_or_wait(ip("192.0.2.3")) else {
+        let Admission::Wait(mut wait) = limiter.admit_or_wait(ip("192.0.2.3"), Via::Socket) else {
             panic!("a full pool lets the newcomer wait");
         };
         assert!(wait.try_recv().is_err(), "no room yet");
@@ -883,6 +930,36 @@ mod tests {
         assert!(second.is_some());
         drop((first, second));
         assert!(limiter.admit(proxy).is_some());
+    }
+
+    /// An address a tunnel relay named counts like any other, also when it is a loopback or a
+    /// trusted one.
+    #[test]
+    fn tunnel_addresses_have_no_exemption() {
+        let limiter = ConnectionLimiter::with_limits(ConnectionLimits {
+            max_new_per_ip: 2,
+            ..ConnectionLimits::new(64, 64)
+        });
+        let proxy = ip("198.51.100.7");
+        limiter.trust(proxy);
+        limiter.set_trusted_networks(IpNet::parse("10.0.0.0/8").into_iter().collect());
+        for address in [
+            proxy,
+            ip("10.0.0.5"),
+            ip("127.0.0.1"),
+            ip("::ffff:127.0.0.1"),
+        ] {
+            let admitted = |via| {
+                (0..4)
+                    .filter(|_| {
+                        matches!(limiter.admit_or_wait(address, via), Admission::Admitted(_))
+                    })
+                    .count()
+            };
+            assert_eq!(admitted(Via::Socket), 4, "{address}");
+            // The two IPv4 loopback forms are one address group.
+            assert!(admitted(Via::Tunnel) <= 2, "{address}");
+        }
     }
 
     /// The total slot stays taken while a share of it (the writer) lives.

@@ -1,15 +1,23 @@
 //! Plugin tasks on owners. There is no main thread: a task only touches what its owner owns.
 //!
 //! - global: the server thread between ticks, without worlds (`GLOBAL`);
-//! - exclusive: the same with every world lent, while no world ticks (`EXCLUSIVE`); logged when it is slow;
+//! - exclusive: the same with every world lent, while no world ticks (`EXCLUSIVE`); logged at
+//!   debug level when it is slow;
 //! - either of those as soon as the server is between ticks (`task_flag::BETWEEN_TICKS`), on
 //!   queues of their own that the server drains in its wait for the next tick;
 //! - a world: worlds, regions (the world of a block today) and entities (the world the entity
-//!   is in, following players to other worlds);
+//!   is in, following it to other worlds);
 //! - background threads.
 //!
 //! Each owner has its own queue ordered by due tick, so a tick takes only its due tasks (no
 //! scan of the waiting ones) and owners never wait for each other's queue.
+//!
+//! No index of all entities exists. An entity's task waits on the queue of the world the entity
+//! is in as far as that is known at no cost: an online player's, else the one of the callback
+//! that schedules it. A task without such a world, or whose entity is not there when it is due,
+//! goes to the queue [`Queue::Entity`]: the server thread asks every loaded world once between
+//! ticks (a look into its UUID map) for all of them together, and hands each to its world for
+//! the tick that follows.
 
 use crate::lockcheck::{CheckedMutex, CheckedRwLock};
 use hybrid_platform::time::{Duration, Instant};
@@ -24,7 +32,8 @@ use crate::api::{Error, Subject};
 use crate::context::CallCtx;
 use crate::{GlobalWorlds, Inner, Plugin, SendPtr, Shared};
 
-/// A stop-the-world task slower than this is logged as a warning.
+/// A stop-the-world task slower than this is logged at debug level (Paper reports overload only as
+/// "Can't keep up!").
 const SLOW_EXCLUSIVE: Duration = Duration::from_millis(50);
 /// Time budget for draining queued stop-the-world exclusive tasks in a single tick.
 /// At least one due task always runs; remaining due tasks yield to the next tick so worlds
@@ -65,6 +74,9 @@ enum Queue {
     ExclusiveBetween,
     /// A world (by index).
     World(u32),
+    /// Entity tasks whose world the server thread finds between ticks once they are due
+    /// ([`Tasks::find_entities`]).
+    Entity,
 }
 
 #[derive(Debug)]
@@ -74,6 +86,10 @@ struct Task {
     period: u64,
     /// The entity an entity task follows.
     entity: Option<u128>,
+    /// The world an entity task was due in without its entity ([`Tasks::find_entities`]).
+    left: Option<abi::WorldHandle>,
+    /// No world has the entity: `retired` runs in the world it left.
+    gone: bool,
     /// Runs on a background thread (waits on the global queue while delayed).
     background: bool,
     run: abi::scheduler::TaskFn,
@@ -167,16 +183,11 @@ impl Request {
             abi::owner::EXCLUSIVE => Queue::Exclusive,
             abi::owner::WORLD | abi::owner::REGION => world_queue(inner, owner.world.index)?,
             abi::owner::ENTITY => {
-                let world = if owner.world.index == abi::WorldHandle::NONE.index {
-                    entity
-                        .and_then(|e| inner.server()?.player_world(e))
-                        .ok_or_else(|| {
-                            Error::not_found("the owner names no world (see scheduler.of_entity)")
-                        })?
+                if owner.world.index == abi::WorldHandle::NONE.index {
+                    entity_queue(inner, owner.entity.to_u128())
                 } else {
-                    owner.world.index
-                };
-                world_queue(inner, world)?
+                    world_queue(inner, owner.world.index)?
+                }
             }
             _ => return Err(Error::invalid("unknown owner kind")),
         };
@@ -213,6 +224,26 @@ fn world_queue(inner: &Inner, world: u32) -> Result<Queue, Status> {
     Ok(Queue::World(world))
 }
 
+/// The queue of an entity's task that names no world: its world as far as it is known without
+/// asking the worlds.
+fn entity_queue(inner: &Inner, entity: u128) -> Queue {
+    let Some(server) = inner.server() else {
+        return Queue::Entity;
+    };
+    server
+        .player_world(entity)
+        .or_else(|| {
+            crate::context::callback_world()
+                .filter(|w| {
+                    server
+                        .current_handle(w.index)
+                        .is_some_and(|h| h.generation == w.generation)
+                })
+                .map(|w| w.index)
+        })
+        .map_or(Queue::Entity, Queue::World)
+}
+
 /// The waiting tasks of one owner, by due tick and id.
 #[derive(Debug, Default)]
 struct Waiting {
@@ -235,6 +266,13 @@ impl Waiting {
         }
         self.at.remove(&id);
         self.due.remove(&(due, id))
+    }
+
+    /// Whether a task is due at `tick`.
+    fn is_due(&self, tick: u64) -> bool {
+        self.due
+            .first_key_value()
+            .is_some_and(|((due, _), _)| *due <= tick)
     }
 
     /// Takes the tasks due at `tick`, in due order.
@@ -270,13 +308,18 @@ impl Waiting {
 #[derive(Debug, Default)]
 pub(crate) struct Tasks {
     next_id: AtomicU64,
+    /// Ticks the server was paused, on top of the game's tick ([`Tasks::now`]).
+    paused_ticks: AtomicU64,
     queues: CheckedRwLock<HashMap<Queue, Arc<CheckedMutex<Waiting>>>>,
     /// Tasks cancelled while they ran (they are not put back), with a count for the fast path.
     cancelled: CheckedMutex<std::collections::HashSet<u64>>,
     cancelled_count: AtomicUsize,
     /// Tasks that run once their chunk request ended, by task id ([`Tasks::request_chunk`]).
     chunk_requests: CheckedMutex<HashMap<u64, Task>>,
-    /// Slow stop-the-world tasks per plugin id since its last warning ([`SLOW_REPORT`]).
+    /// The chunk requests threads wait for, by token ([`Tasks::await_chunk`]): set and woken
+    /// once the request ended.
+    chunk_waits: CheckedMutex<HashMap<u64, (Arc<AtomicBool>, hybrid_handover::Waker)>>,
+    /// Slow stop-the-world tasks per plugin id since its last log line ([`SLOW_REPORT`]).
     slow: CheckedMutex<HashMap<String, SlowTasks>>,
     /// Tasks wait on the queues between ticks and the server was woken for them.
     between_pending: AtomicBool,
@@ -293,7 +336,7 @@ impl std::fmt::Debug for BetweenWaker {
     }
 }
 
-/// A plugin's slow stop-the-world tasks since its last warning.
+/// A plugin's slow stop-the-world tasks since its last log line.
 #[derive(Debug)]
 struct SlowTasks {
     since: Instant,
@@ -403,6 +446,21 @@ impl Tasks {
             .push(due, task);
     }
 
+    /// What the due ticks of a queue count: the game's ticks, for the global and exclusive
+    /// owner also the ticks the server was paused.
+    fn now(&self, inner: &Inner, queue: Queue) -> u64 {
+        let tick = inner.tick.load(Ordering::Acquire);
+        match queue {
+            Queue::World(_) | Queue::Entity => tick,
+            _ => tick.saturating_add(self.paused_ticks.load(Ordering::Acquire)),
+        }
+    }
+
+    /// Counts a tick of a paused server ([`Self::now`]).
+    pub(crate) fn count_paused_tick(&self) {
+        self.paused_ticks.fetch_add(1, Ordering::AcqRel);
+    }
+
     /// Schedules a task; its id. On an error the caller keeps its user data.
     pub(crate) fn schedule(
         &self,
@@ -411,12 +469,14 @@ impl Tasks {
         request: &Request,
     ) -> Result<u64, Status> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
-        let now = inner.tick.load(Ordering::Acquire);
+        let now = self.now(inner, request.queue);
         let task = Task {
             id,
             plugin: plugin.local,
             period: request.period,
             entity: request.entity,
+            left: None,
+            gone: false,
             background: request.background,
             run: request.run,
             retired: request.retired,
@@ -548,10 +608,69 @@ impl Tasks {
         self.push(queue, tick.saturating_add(task.period), task);
     }
 
+    /// Hands a waiting task over to another owner's queue, unless it was cancelled meanwhile.
+    fn forward(&self, inner: &Inner, queue: Queue, due: u64, task: Task) {
+        if self.was_cancelled(task.id) {
+            drop_task(inner, &task);
+        } else {
+            self.push(queue, due, task);
+        }
+    }
+
+    /// Finds the worlds of the due entity tasks that wait for theirs, while no world ticks:
+    /// each goes to the world that holds its entity and runs in the tick that follows. One
+    /// whose entity is on its way into a world is asked for again next tick; one no world
+    /// holds ends (`retired`), in the world its entity left if that is still loaded.
+    fn find_entities(&self, inner: &Inner, tick: u64, worlds: &mut dyn GlobalWorlds) {
+        let waiting = self.existing(Queue::Entity).is_some_and(|q| {
+            q.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_due(tick)
+        });
+        if !waiting {
+            return;
+        }
+        // Lent before the tasks leave their queue: a cancel made meanwhile finds them there.
+        worlds.lend();
+        for mut task in self.take_due(Queue::Entity, tick) {
+            let Some(entity) = task.entity else {
+                drop_task(inner, &task);
+                continue;
+            };
+            if let Some(world) = worlds.entity_world(entity) {
+                self.forward(inner, Queue::World(world), tick, task);
+            } else if worlds.travelling(entity) {
+                self.forward(inner, Queue::Entity, tick.saturating_add(1), task);
+            } else if let Some(left) = task.left.filter(|left| {
+                inner
+                    .server()
+                    .and_then(|s| s.current_handle(left.index))
+                    .is_some_and(|h| h.generation == left.generation)
+            }) {
+                task.gone = true;
+                self.forward(inner, Queue::World(left.index), tick, task);
+            } else {
+                self.retire(inner, &task, None);
+            }
+        }
+    }
+
+    /// Ends an entity task whose entity is gone.
+    fn retire(&self, inner: &Inner, task: &Task, world: Option<&mut dyn crate::api::World>) {
+        if !self.was_cancelled(task.id)
+            && let Some(retired) = task.retired
+        {
+            run_with(inner, task, retired, world);
+        }
+        drop_task(inner, task);
+    }
+
     /// Runs the due global tasks (without worlds), then the due exclusive ones, with every
-    /// world lent before the first of those runs.
+    /// world lent before the first of those runs; then finds the worlds of the entity tasks
+    /// that wait for theirs.
     pub(crate) fn run_global(&self, inner: &Inner, tick: u64, worlds: &mut dyn GlobalWorlds) {
-        for task in self.take_due(Queue::Global, tick) {
+        let turn = self.now(inner, Queue::Global);
+        for task in self.take_due(Queue::Global, turn) {
             if task.background {
                 // A delayed background task: now off to a background thread.
                 if let (Some(server), Some(host)) = (inner.server(), inner.self_arc()) {
@@ -563,11 +682,12 @@ impl Tasks {
                 continue;
             }
             let ran = run_with(inner, &task, task.run, None);
-            self.finish(inner, task, Queue::Global, tick, ran);
+            self.finish(inner, task, Queue::Global, turn, ran);
         }
         self.report_slow(false);
-        let due = self.take_due(Queue::Exclusive, tick);
-        self.run_exclusive(inner, due, Queue::Exclusive, tick, worlds);
+        let due = self.take_due(Queue::Exclusive, turn);
+        self.run_exclusive(inner, due, Queue::Exclusive, turn, worlds);
+        self.find_entities(inner, tick, worlds);
     }
 
     /// Runs exclusive tasks, with every world lent before the first of them runs.
@@ -618,7 +738,7 @@ impl Tasks {
     fn log_exclusive(&self, plugin: &Plugin, took: Duration, lock_wait: Duration, body: Duration) {
         if took < SLOW_EXCLUSIVE {
             log::trace!(
-                "Plugin {} stopped every world for {} µs (an exclusive task: lock wait {} µs, \
+                "Plugin {} stopped every world for {} µs (an exclusive task: entry wait {} µs, \
                  task {} µs)",
                 plugin.id(),
                 took.as_micros(),
@@ -636,8 +756,8 @@ impl Tasks {
             seen.body += body;
             return;
         }
-        log::warn!(
-            "Plugin {} stopped every world for {} ms (an exclusive task: lock wait {} ms, \
+        log::debug!(
+            "Plugin {} stopped every world for {} ms (an exclusive task: entry wait {} ms, \
              task {} ms); further ones within {} s are counted",
             plugin.id(),
             took.as_millis(),
@@ -658,7 +778,7 @@ impl Tasks {
         );
     }
 
-    /// Logs the counted slow stop-the-world tasks of every plugin whose [`SLOW_REPORT`] ended
+    /// Logs (debug) the counted slow stop-the-world tasks of every plugin whose [`SLOW_REPORT`] ended
     /// (`all`: also the running ones, when the server stops).
     pub(crate) fn report_slow(&self, all: bool) {
         let mut slow = self.slow.lock().unwrap_or_else(PoisonError::into_inner);
@@ -668,9 +788,9 @@ impl Tasks {
         slow.retain(|plugin, seen| {
             let ended = all || seen.since.elapsed() >= SLOW_REPORT;
             if ended && seen.count > 0 {
-                log::warn!(
+                log::debug!(
                     "Plugin {plugin} stopped every world {} more times in {} s (exclusive \
-                     tasks): {} ms in total (lock wait {} ms, task {} ms), the longest {} ms",
+                     tasks): {} ms in total (entry wait {} ms, task {} ms), the longest {} ms",
                     seen.count,
                     seen.since.elapsed().as_secs(),
                     seen.total.as_millis(),
@@ -684,28 +804,27 @@ impl Tasks {
     }
 
     pub(crate) fn run_world(&self, inner: &Inner, world: &mut dyn crate::api::World, tick: u64) {
-        let id = world.handle().index;
-        for task in self.take_due(Queue::World(id), tick) {
+        let handle = world.handle();
+        let id = handle.index;
+        for mut task in self.take_due(Queue::World(id), tick) {
             if let Some(entity) = task.entity
                 && !world.owns(&Subject::Entity(abi::Uuid::from_u128(entity)))
             {
-                // The entity left this world: a player continues on its new world, anything
-                // else ends.
-                let moved = inner.server().and_then(|s| s.player_world(entity));
-                match moved {
-                    Some(w) if w != id => {
-                        let due = tick;
-                        self.push(Queue::World(w), due, task);
-                    }
-                    _ => {
-                        if let Some(retired) = task.retired {
-                            run_with(inner, &task, retired, Some(&mut *world));
-                        }
-                        drop_task(inner, &task);
-                    }
+                // The entity is not in this world: a player's task goes on in the player's
+                // world, any other is looked for in the other worlds before it ends.
+                if task.gone {
+                    self.retire(inner, &task, Some(&mut *world));
+                    continue;
                 }
+                let moved = inner.server().and_then(|s| s.player_world(entity));
+                let queue = moved
+                    .filter(|&w| w != id)
+                    .map_or(Queue::Entity, Queue::World);
+                task.left = Some(handle);
+                self.forward(inner, queue, tick, task);
                 continue;
             }
+            task.gone = false;
             let ran = run_with(inner, &task, task.run, Some(&mut *world));
             self.finish(inner, task, Queue::World(id), tick, ran);
         }
@@ -742,6 +861,8 @@ impl Tasks {
             plugin: plugin.local,
             period: 0,
             entity: None,
+            left: None,
+            gone: false,
             background: false,
             run: spec.run,
             retired: None,
@@ -771,6 +892,52 @@ impl Tasks {
         Ok(id)
     }
 
+    /// Loads chunk `x`/`z` of `world` for `plugin` (generating it when it never was) and waits
+    /// until it is full, from a thread that holds no world and runs no callback, as Paper's
+    /// off-main `getChunk` waits for its chunk system while the main thread ticks on. The chunk
+    /// is loaded by the world's parallel chunk pipeline, so the world keeps ticking meanwhile
+    /// instead of being lent to this thread for the whole load. Returns early when the world
+    /// unloads, the plugin is disabled or the request is refused; the caller's own load then
+    /// finds the chunk or makes it.
+    pub(crate) fn await_chunk(
+        &self,
+        inner: &Inner,
+        plugin: &Plugin,
+        world: abi::WorldHandle,
+        (x, z): (i32, i32),
+    ) {
+        let Some(server) = inner.server() else {
+            return;
+        };
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        let done = Arc::new(AtomicBool::new(false));
+        self.chunk_waits
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id, (Arc::clone(&done), hybrid_handover::waker()));
+        let request = ChunkRequest {
+            world: world.index,
+            plugin: plugin.id(),
+            x,
+            z,
+            generate: true,
+            token: id,
+        };
+        if server.request_chunk(request).is_ok() {
+            hybrid_handover::owner_wait(hybrid_handover::Wait::ChunkRequest, || {
+                let gone = server
+                    .current_handle(world.index)
+                    .is_none_or(|h| h.generation != world.generation);
+                (done.load(Ordering::Acquire) || gone || !plugin.enabled.load(Ordering::Relaxed))
+                    .then_some(())
+            });
+        }
+        self.chunk_waits
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&id);
+    }
+
     /// Runs the tasks of the chunk requests that ended in `world`.
     pub(crate) fn chunk_requests_done(
         &self,
@@ -779,6 +946,16 @@ impl Tasks {
         done: &[ChunkRequestDone],
     ) {
         for d in done {
+            let waiting = self
+                .chunk_waits
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&d.token);
+            if let Some((ended, waker)) = waiting {
+                ended.store(true, Ordering::Release);
+                waker.wake();
+                continue;
+            }
             let task = self
                 .chunk_requests
                 .lock()
@@ -855,22 +1032,27 @@ fn call_task(
     call_task_timed(plugin, task, f, ctx).0
 }
 
-/// Calls one of a task's functions with a context, returning `(status, lock_wait, body_exec)`.
+/// Calls a task, retaining Hybrid's separate entry-wait and callback timings.
 fn call_task_timed(
     plugin: &Plugin,
     task: &Task,
     f: abi::scheduler::TaskFn,
     ctx: &mut CallCtx<'_, '_>,
 ) -> (Status, Duration, Duration) {
+    let start = hybrid_platform::time::now();
+    let mut entered = Duration::ZERO;
     let mut body = Duration::ZERO;
-    let (ran, lock_wait) = plugin.call_timed("a scheduled task", || {
-        let start = hybrid_platform::time::now();
-        // SAFETY: the plugin's task and user data live until its drop function runs.
-        let ran = unsafe { f(task.user.0, ctx.as_raw()) };
-        body = start.elapsed();
-        ran
+    let ran = plugin.call_in(ctx, "a scheduled task", |ctx| {
+        entered = start.elapsed();
+        let before = hybrid_platform::time::now();
+        let result = crate::context::open_call(ctx, |raw| {
+            // SAFETY: the plugin's task and user data live until its drop function runs.
+            unsafe { f(task.user.0, raw) }
+        });
+        body = before.elapsed();
+        result
     });
-    (ran, lock_wait, body)
+    (ran, entered, body)
 }
 
 /// A host reference for a background job.
@@ -881,8 +1063,8 @@ fn run_background(inner: &Inner, task: Task) {
     IN_BACKGROUND.set(true);
     let ran = run_with(inner, &task, task.run, None);
     IN_BACKGROUND.set(false);
-    let tick = inner.tick.load(Ordering::Acquire);
-    inner.tasks.finish(inner, task, Queue::Global, tick, ran);
+    let turn = inner.tasks.now(inner, Queue::Global);
+    inner.tasks.finish(inner, task, Queue::Global, turn, ran);
 }
 
 /// The owner of a callback's context ([`abi::scheduler::Scheduler::current`]).
@@ -902,7 +1084,7 @@ pub(crate) fn current(ctx: &mut CallCtx<'_, '_>) -> abi::Owner {
     }
     let kind = if ctx.worlds.is_some() {
         abi::owner::EXCLUSIVE
-    } else if IN_BACKGROUND.get() {
+    } else if IN_BACKGROUND.get() || ctx.thread {
         abi::owner::BACKGROUND
     } else {
         abi::owner::GLOBAL
@@ -954,6 +1136,8 @@ mod tests {
             plugin: u32::MAX,
             period: 0,
             entity: None,
+            left: None,
+            gone: false,
             background: false,
             run: no_task,
             retired: None,

@@ -20,6 +20,7 @@ use hybrid_platform::time::{Duration, Instant};
 use std::fmt::Write as _;
 use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use base64::Engine;
@@ -38,6 +39,8 @@ use tokio::sync::mpsc;
 use crate::raknet::{self, Received};
 use crate::session::Shared;
 use crate::version::Version;
+
+mod guard;
 
 /// Datagrams of one NetherNet session with their source address.
 pub(crate) type Inbox = mpsc::Sender<(SocketAddr, Vec<u8>)>;
@@ -69,6 +72,11 @@ const MAX_ADDRESSES: u8 = 2;
 const SEGMENT: usize = (64 << 10) - 1;
 /// `a=max-message-size` the server accepts.
 const MAX_MESSAGE: u32 = 256 << 10;
+/// Datagrams taken from one client per second; more are dropped and SCTP sends them again. A fast
+/// download needs a few thousand acknowledgements per second.
+const MAX_DATAGRAMS_PER_SECOND: u32 = 8000;
+/// Datagram bytes a client may send until it logged in (a login has a megabyte or two).
+const MAX_BYTES_BEFORE_LOGIN: usize = 6 << 20;
 /// Data the SCTP layer may hold unacknowledged.
 const SCTP_BUFFER: usize = 1 << 20;
 const STUN_COOKIE: [u8; 4] = [0x21, 0x12, 0xa4, 0x42];
@@ -84,12 +92,32 @@ struct Route {
     addresses: u8,
 }
 
+/// A `Host` name that was looked up.
+#[derive(Debug, Clone)]
+struct Name {
+    /// Its address, when it resolved.
+    address: Option<SocketAddr>,
+    at: Instant,
+    /// A player logged in with this address: names nobody plays through make room first.
+    used: Arc<AtomicBool>,
+}
+
+/// How an offer came.
+pub(crate) enum Signal {
+    /// Over HTTP; the name that gave the server's candidate gets the mark once a player
+    /// logged in with it.
+    Http(Option<Arc<AtomicBool>>),
+    /// Through LAN discovery. From a `private` address it may come without an identity (the
+    /// login is then not required to be Xbox Live's either).
+    Discovery { private: bool },
+}
+
 /// Sessions waiting for or using their UDP path, by local ICE username.
 pub(crate) struct Hub {
     sessions: Mutex<FxHashMap<String, Route>>,
     per_ip: Mutex<raknet::PerIp>,
-    /// Resolved `Host` names (address, when resolved) and the lookups running.
-    names: Mutex<FxHashMap<String, (Option<SocketAddr>, Instant)>>,
+    /// Resolved `Host` names and the lookups running.
+    names: Mutex<FxHashMap<String, Name>>,
     lookups: tokio::sync::Semaphore,
     key: p384::SecretKey,
     /// Tells the UDP loop to forget the addresses of ended sessions.
@@ -252,13 +280,19 @@ pub(crate) enum Incoming {
 }
 
 impl Incoming {
-    /// The next connection; `None` once the Java listener is gone.
-    async fn next(&mut self) -> Option<std::io::Result<(TcpStream, SocketAddr)>> {
+    /// The next connection with what was read of it already; `None` once the Java listener is
+    /// gone.
+    async fn next(&mut self) -> Option<std::io::Result<(TcpStream, SocketAddr, Vec<u8>)>> {
         match self {
-            Incoming::Listener(listener) => Some(listener.accept().await),
+            Incoming::Listener(listener) => Some(
+                listener
+                    .accept()
+                    .await
+                    .map(|(s, from)| (s, from, Vec::new())),
+            ),
             Incoming::Java(handed) => {
-                let (stream, from) = handed.recv().await?;
-                Some(TcpStream::from_std(stream).map(|s| (s, from)))
+                let (stream, from, read) = handed.recv().await?;
+                Some(TcpStream::from_std(stream).map(|s| (s, from, read)))
             }
         }
     }
@@ -276,7 +310,7 @@ pub(crate) async fn serve(
         raknet::PerNetwork::new(HTTP_WINDOW, HTTP_PER_NETWORK, hybrid_platform::time::now());
     let mut retry = hybrid_net::accept_retry::AcceptRetry::default();
     while let Some(next) = incoming.next().await {
-        let (stream, from) = match next {
+        let (stream, from, read) = match next {
             Ok(v) => v,
             Err(e) => {
                 retry
@@ -294,10 +328,14 @@ pub(crate) async fn serve(
         };
         let (shared, hub, socket) = (Arc::clone(&shared), Arc::clone(&hub), Arc::clone(&socket));
         tokio::spawn(async move {
-            let _permit = permit;
-            let _ =
-                tokio::time::timeout(HTTP_TIMEOUT, request(stream, from, &shared, &hub, &socket))
-                    .await;
+            let answered = tokio::time::timeout(
+                HTTP_TIMEOUT,
+                request(stream, from, read, &shared, &hub, &socket),
+            );
+            tokio::select! {
+                _ = answered => {}
+                () = permit.evicted() => {}
+            }
         });
     }
 }
@@ -321,6 +359,7 @@ impl Response {
 async fn request(
     mut stream: TcpStream,
     from: SocketAddr,
+    read: Vec<u8>,
     shared: &Arc<Shared>,
     hub: &Arc<Hub>,
     socket: &Arc<UdpSocket>,
@@ -328,7 +367,8 @@ async fn request(
     let Ok(local) = stream.local_addr() else {
         return;
     };
-    let mut buf = Vec::with_capacity(2048);
+    let mut buf = read;
+    buf.reserve(2048);
     let Ok(Some(head_end)) =
         tokio::time::timeout(HEAD_TIMEOUT, read_head(&mut stream, &mut buf)).await
     else {
@@ -522,15 +562,15 @@ async fn public_address(
     host: &str,
     local: SocketAddr,
     udp_port: u16,
-) -> Option<SocketAddr> {
+) -> Option<(SocketAddr, Option<Arc<AtomicBool>>)> {
     if host.is_empty() {
-        return Some(SocketAddr::new(local.ip(), udp_port));
+        return Some((SocketAddr::new(local.ip(), udp_port), None));
     }
     if let Ok(a) = host.parse::<SocketAddr>() {
-        return Some(a);
+        return Some((a, None));
     }
     if let Ok(ip) = host.trim_matches(['[', ']']).parse::<IpAddr>() {
-        return Some(SocketAddr::new(ip, udp_port));
+        return Some((SocketAddr::new(ip, udp_port), None));
     }
     let (name, port) = match host.rsplit_once(':') {
         Some((name, port)) => (name, port.parse::<u16>().ok()?),
@@ -541,16 +581,17 @@ async fn public_address(
     }
     let key = format!("{}:{port}", name.to_ascii_lowercase());
     let now = hybrid_platform::time::now();
-    let cached = hub.names.lock().ok()?.get(&key).copied();
-    if let Some((found, at)) = cached
-        && now.saturating_duration_since(at) < LOOKUP_TTL
+    let cached = hub.names.lock().ok()?.get(&key).cloned();
+    let known = |name: Name| Some((name.address?, Some(name.used)));
+    if let Some(name) = &cached
+        && now.saturating_duration_since(name.at) < LOOKUP_TTL
     {
-        return found;
+        return known(name.clone());
     }
     let Ok(_lookup) = hub.lookups.try_acquire() else {
         return cached
-            .and_then(|(found, _)| found)
-            .or(Some(SocketAddr::new(local.ip(), udp_port)));
+            .and_then(known)
+            .or(Some((SocketAddr::new(local.ip(), udp_port), None)));
     };
     let found: Vec<SocketAddr> =
         tokio::time::timeout(LOOKUP_TIMEOUT, hybrid_platform::net::lookup(key.as_str()))
@@ -563,30 +604,44 @@ async fn public_address(
         .find(|a| a.is_ipv4())
         .or_else(|| found.first())
         .copied();
+    // A failed lookup never replaces a name that resolved before.
+    if found.is_none() && cached.as_ref().is_some_and(|n| n.address.is_some()) {
+        return cached.and_then(known);
+    }
+    let name = Name {
+        address: found,
+        at: now,
+        used: cached.map(|n| n.used).unwrap_or_default(),
+    };
     if let Ok(mut names) = hub.names.lock() {
-        if names.len() >= MAX_LOOKUPS_KEPT && !names.contains_key(&key) {
-            // Failed and expired lookups go first; resolved names only make room for each
-            // other, the oldest first.
-            names.retain(|_, (f, at)| {
-                f.is_some() && now.saturating_duration_since(*at) < LOOKUP_TTL
-            });
-            if names.len() >= MAX_LOOKUPS_KEPT {
-                found?;
-                let oldest = names
-                    .iter()
-                    .min_by_key(|(_, (_, at))| *at)
-                    .map(|(k, _)| k.clone());
-                if let Some(oldest) = oldest {
-                    names.remove(&oldest);
-                }
+        remember(&mut names, key, name.clone(), now);
+    }
+    known(name)
+}
+
+/// Keeps a looked-up name, [`MAX_LOOKUPS_KEPT`] at most. Failed and expired lookups make room
+/// first, then the oldest name; names players logged in with stay longest, so names that only
+/// ask cannot push out the server's own.
+fn remember(names: &mut FxHashMap<String, Name>, key: String, name: Name, now: Instant) {
+    let used = |n: &Name| n.used.load(Ordering::Relaxed);
+    if names.len() >= MAX_LOOKUPS_KEPT && !names.contains_key(&key) {
+        names.retain(|_, n| {
+            n.address.is_some() && (used(n) || now.saturating_duration_since(n.at) < LOOKUP_TTL)
+        });
+        if names.len() >= MAX_LOOKUPS_KEPT {
+            if name.address.is_none() {
+                return;
+            }
+            let oldest = names
+                .iter()
+                .min_by_key(|(_, n)| (used(n), n.at))
+                .map(|(k, _)| k.clone());
+            if let Some(oldest) = oldest {
+                names.remove(&oldest);
             }
         }
-        // A failed lookup never replaces a name that resolved before.
-        if found.is_some() || cached.is_none_or(|(f, _)| f.is_none()) {
-            names.insert(key, (found, now));
-        }
     }
-    found.or_else(|| cached.and_then(|(f, _)| f))
+    names.insert(key, name);
 }
 
 /// Whether `name` is a DNS host name (letters, digits and hyphens in dot-separated labels).
@@ -603,7 +658,7 @@ fn is_dns_name(name: &str) -> bool {
         })
 }
 
-/// Sets up a session for an offer and returns the answer.
+/// Sets up a session for an offer that came over HTTP and returns the answer.
 async fn accept(
     sdp: &str,
     from: SocketAddr,
@@ -613,23 +668,46 @@ async fn accept(
     hub: &Arc<Hub>,
     socket: &Arc<UdpSocket>,
 ) -> Result<String, (u16, String)> {
-    let bad = |why: &str| (400u16, why.to_owned());
-    let pending = crate::PendingSlot::take(&shared.pending, shared.config.max_pending_logins)
-        .ok_or_else(|| (503u16, "too many logins in progress".to_owned()))?;
-    let offer = parse_offer(sdp).ok_or_else(|| bad("malformed SDP offer"))?;
-    let client_key = match offer.identity {
-        Some(identity) => Some(verify_identity(identity, offer.fingerprint).map_err(|e| bad(&e))?),
-        None if shared.config.online_mode => return Err(bad("the offer has no identity")),
-        None => None,
-    };
     let udp_port = socket
         .local_addr()
         .map_err(|e| (503, e.to_string()))?
         .port();
-    let candidate_addr = public_address(hub, host, tcp_local, udp_port)
+    let (candidate_addr, name) = public_address(hub, host, tcp_local, udp_port)
         .await
-        .filter(|a| !a.ip().is_unspecified())
-        .ok_or_else(|| bad("cannot resolve the Host header"))?;
+        .filter(|(a, _)| !a.ip().is_unspecified())
+        .ok_or_else(|| (400, "cannot resolve the Host header".to_owned()))?;
+    let signal = Signal::Http(name);
+    open(sdp, from, candidate_addr, signal, shared, hub, socket)
+}
+
+/// Sets up a session for an offer from `from` and returns the answer. The server's candidate
+/// is `candidate_addr`.
+pub(crate) fn open(
+    sdp: &str,
+    from: SocketAddr,
+    candidate_addr: SocketAddr,
+    signal: Signal,
+    shared: &Arc<Shared>,
+    hub: &Arc<Hub>,
+    socket: &Arc<UdpSocket>,
+) -> Result<String, (u16, String)> {
+    let bad = |why: &str| (400u16, why.to_owned());
+    // The address of a discovery offer is not proven yet: those have their own few places.
+    let (places, lan) = match signal {
+        Signal::Http(_) => (&shared.pending, false),
+        Signal::Discovery { private } => (&shared.offered, private),
+    };
+    let pending = places
+        .admit(from.ip())
+        .ok_or_else(|| (503u16, "too many logins in progress".to_owned()))?;
+    let offer = parse_offer(sdp).ok_or_else(|| bad("malformed SDP offer"))?;
+    let client_key = match offer.identity {
+        Some(identity) => Some(verify_identity(identity, offer.fingerprint).map_err(|e| bad(&e))?),
+        None if shared.config.online_mode && !lan => {
+            return Err(bad("the offer has no identity"));
+        }
+        None => None,
+    };
     let (mut conn, answer) = connect(
         &offer,
         candidate_addr,
@@ -638,6 +716,11 @@ async fn accept(
         &hub.key,
         hybrid_platform::time::now(),
     )?;
+    conn.lan = lan;
+    match signal {
+        Signal::Http(name) => conn.name = name,
+        Signal::Discovery { .. } => conn.awaited = true,
+    }
     let ufrag = conn.ufrag.clone();
     let pwd = std::mem::take(&mut conn.pwd);
     let (tx, rx) = mpsc::channel(512);
@@ -686,6 +769,7 @@ fn connect(
     let candidate =
         Candidate::host(candidate_addr, "udp").map_err(|e| bad(&format!("candidate: {e}")))?;
     let rtc = Rtc::builder()
+        .set_crypto_provider(guard::provider())
         .set_ice_lite(true)
         .set_sctp_max_message_size(MAX_MESSAGE)
         .set_sctp_max_buffered_amount(SCTP_BUFFER)
@@ -713,7 +797,12 @@ fn connect(
         closed: None,
         next_timeout: now,
         last_receive: now,
+        datagrams: (now, 0),
+        before_login: Some(0),
         client_key,
+        lan: false,
+        name: None,
+        awaited: false,
         ufrag: String::new(),
         pwd: String::new(),
     };
@@ -947,8 +1036,18 @@ pub(crate) struct NetConn {
     next_timeout: Instant,
     /// Last time anything arrived.
     pub last_receive: Instant,
+    /// Start of the current one-second window and the datagrams received in it.
+    datagrams: (Instant, u32),
+    /// Bytes received until the client logged in.
+    before_login: Option<usize>,
     /// The key the client proved in its offer.
     pub client_key: Option<p384::PublicKey>,
+    /// Joined through LAN discovery from a private address: the login may lack Xbox Live.
+    pub lan: bool,
+    /// The mark of the `Host` name whose address the client got.
+    name: Option<Arc<AtomicBool>>,
+    /// Offered through LAN discovery, and nothing of the client arrived yet.
+    awaited: bool,
     /// The local ICE username (the session's key in the hub).
     ufrag: String,
     /// The local ICE password (handed to the hub).
@@ -974,6 +1073,37 @@ impl NetConn {
         self.queued > limit
     }
 
+    /// The client logged in.
+    pub fn logged_in(&mut self) {
+        self.before_login = None;
+        if let Some(name) = self.name.take() {
+            name.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Whether the client of a LAN discovery offer has not sent anything yet.
+    pub fn unheard(&self) -> bool {
+        self.awaited
+    }
+
+    /// Counts a datagram: whether it is taken.
+    fn count(&mut self, len: usize, now: Instant) -> Result<bool, String> {
+        if now.saturating_duration_since(self.datagrams.0) >= Duration::from_secs(1) {
+            self.datagrams = (now, 0);
+        }
+        self.datagrams.1 = self.datagrams.1.saturating_add(1);
+        if self.datagrams.1 > MAX_DATAGRAMS_PER_SECOND {
+            return Ok(false);
+        }
+        if let Some(bytes) = &mut self.before_login {
+            *bytes = bytes.saturating_add(len);
+            if *bytes > MAX_BYTES_BEFORE_LOGIN {
+                return Err("too much data before the login".into());
+            }
+        }
+        Ok(true)
+    }
+
     /// Handles one datagram.
     pub fn receive(
         &mut self,
@@ -981,7 +1111,10 @@ impl NetConn {
         data: &[u8],
         now: Instant,
     ) -> Result<Received, String> {
-        if let Ok(contents) = data.try_into() {
+        let mut connected = false;
+        if self.count(data.len(), now)?
+            && let Ok(contents) = data.try_into()
+        {
             let input = Input::Receive(
                 now,
                 Receive {
@@ -992,8 +1125,19 @@ impl NetConn {
                 },
             );
             if self.rtc.accepts(&input) {
-                self.rtc.handle_input(input).map_err(|e| e.to_string())?;
-                self.last_receive = now;
+                match self.rtc.handle_input(input) {
+                    Ok(()) => {
+                        self.last_receive = now;
+                        connected = std::mem::take(&mut self.awaited);
+                    }
+                    // The sender of a broken datagram is not verified: it only counts
+                    // while the connection is set up. What ends a connection shows in `drain`
+                    // and in the timers.
+                    Err(e) if self.before_login.is_none() => {
+                        log::debug!("NetherNet datagram dropped: {e}");
+                    }
+                    Err(e) => return Err(e.to_string()),
+                }
                 self.drain();
             }
         }
@@ -1007,6 +1151,7 @@ impl NetConn {
         }
         Ok(Received {
             game,
+            connected,
             ..Received::default()
         })
     }
@@ -1158,193 +1303,9 @@ impl NetConn {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn identity_round_trip() {
-        let key = <p384::SecretKey as p384::elliptic_curve::Generate>::generate();
-        let fp = "sha-256 AA:BB:CC";
-        let attr = server_identity(&key, "sha-256", "AA:BB:CC");
-        let got = verify_identity(&attr, fp).ok();
-        assert_eq!(got, Some(key.public_key()));
-        assert!(verify_identity(&attr, "sha-256 AA:BB:CD").is_err());
-    }
-
-    /// Drains a client's output: datagrams for the server, received messages.
-    fn drain_client(client: &mut Rtc, out: &mut Vec<Vec<u8>>, got: &mut Vec<Vec<u8>>) -> Instant {
-        loop {
-            match client.poll_output().expect("client output") {
-                Output::Timeout(t) => return t,
-                Output::Transmit(t) => out.push(t.contents.into()),
-                Output::Event(Event::ChannelData(d)) => got.push(d.data),
-                Output::Event(_) => {}
-            }
-        }
-    }
-
-    /// A batch over 64 KiB crosses ICE, DTLS and SCTP in segments str0m accepts (#182: larger
-    /// segments were refused and the session stalled before `start_game`).
-    #[test]
-    fn large_batch_reaches_a_webrtc_client() {
-        let start = hybrid_platform::time::now();
-        let client_addr: SocketAddr = "127.0.0.1:40000".parse().expect("addr");
-        let server_addr: SocketAddr = "127.0.0.1:40001".parse().expect("addr");
-        let mut client = Rtc::builder()
-            .set_sctp_max_message_size(MAX_MESSAGE)
-            .build(start);
-        client.add_local_candidate(Candidate::host(client_addr, "udp").expect("candidate"));
-        let mut api = client.sdp_api();
-        let _ = api.add_channel(RELIABLE.into());
-        let (offer, pending) = api.apply().expect("offer");
-        let sdp = offer.to_sdp_string();
-        let parsed = parse_offer(&sdp).expect("offer parses");
-        let key = <p384::SecretKey as p384::elliptic_curve::Generate>::generate();
-        let (mut conn, answer) =
-            connect(&parsed, server_addr, None, 1 << 20, &key, start).expect("connect");
-        let answer = str0m::change::SdpAnswer::from_sdp_string(&answer).expect("answer parses");
-        client
-            .sdp_api()
-            .accept_answer(pending, answer)
-            .expect("answer accepted");
-
-        let payload: Vec<u8> = (0..200_000u32)
-            .map(|i| u8::try_from(i % 251).unwrap_or(0))
-            .collect();
-        let (mut now, mut sent, mut got) = (start, false, Vec::new());
-        let mut segments: Vec<Vec<u8>> = Vec::new();
-        let mut to_server = Vec::new();
-        for _ in 0..4000 {
-            let mut wake = drain_client(&mut client, &mut to_server, &mut got);
-            for d in to_server.drain(..) {
-                conn.receive(client_addr, &d, now).expect("server receive");
-            }
-            if conn.reliable.is_some() && !sent {
-                conn.send_game(&payload);
-                sent = true;
-            }
-            let mut to_client: Vec<Vec<u8>> = Vec::new();
-            conn.flush(now, |_, d| to_client.push(d.to_vec()));
-            assert_eq!(conn.closed(), None);
-            for d in to_client {
-                let contents = d.as_slice().try_into().expect("datagram");
-                client
-                    .handle_input(Input::Receive(
-                        now,
-                        Receive {
-                            proto: Protocol::Udp,
-                            source: server_addr,
-                            destination: client_addr,
-                            contents,
-                        },
-                    ))
-                    .expect("client receive");
-                wake = drain_client(&mut client, &mut to_server, &mut got);
-            }
-            segments.append(&mut got);
-            if segments.first().is_some_and(|s| s.first() == Some(&0))
-                || segments.last().is_some_and(|s| s.first() == Some(&0))
-            {
-                break;
-            }
-            now += Duration::from_millis(5);
-            if now >= wake {
-                client
-                    .handle_input(Input::Timeout(now))
-                    .expect("client timeout");
-            }
-        }
-        assert!(sent, "the reliable channel never opened");
-        assert!(segments.iter().all(|s| s.len() <= 64 << 10));
-        let counts: Vec<u8> = segments.iter().filter_map(|s| s.first().copied()).collect();
-        assert_eq!(counts, vec![3, 2, 1, 0]);
-        let joined: Vec<u8> = segments
-            .iter()
-            .flat_map(|s| s.get(1..).unwrap_or_default().iter().copied())
-            .collect();
-        assert_eq!(joined, payload);
-    }
-
-    /// The packets a client sends right before it closes the channel (its `packet_violation_warning`
-    /// when it rejects a packet) are still handed out; the close follows (#280: the complaint was
-    /// dropped, so the log never named the rejected packet).
-    #[test]
-    fn packets_that_arrive_with_the_close_are_handed_out() {
-        let start = hybrid_platform::time::now();
-        let client_addr: SocketAddr = "127.0.0.1:40002".parse().expect("addr");
-        let server_addr: SocketAddr = "127.0.0.1:40003".parse().expect("addr");
-        let mut client = Rtc::builder().build(start);
-        client.add_local_candidate(Candidate::host(client_addr, "udp").expect("candidate"));
-        let mut api = client.sdp_api();
-        let _ = api.add_channel(RELIABLE.into());
-        let (offer, _pending) = api.apply().expect("offer");
-        let sdp = offer.to_sdp_string();
-        let parsed = parse_offer(&sdp).expect("offer parses");
-        let key = <p384::SecretKey as p384::elliptic_curve::Generate>::generate();
-        let (mut conn, _) =
-            connect(&parsed, server_addr, None, 1 << 20, &key, start).expect("connect");
-        conn.game.push(vec![156, 1, 2]);
-        conn.closed = Some("the client closed the connection".into());
-        let got = conn
-            .receive(client_addr, &[], start)
-            .expect("the last packets come first");
-        assert_eq!(got.game, vec![vec![156, 1, 2]]);
-        assert!(conn.receive(client_addr, &[], start).is_err());
-        assert!(conn.closed().is_some());
-    }
-
-    /// A binding request with USERNAME `abc:xyz` and MESSAGE-INTEGRITY keyed with `key`.
-    fn binding_request(key: &[u8]) -> Vec<u8> {
-        use hmac::{KeyInit, Mac};
-        let mut d = vec![0, 1, 0, 36, 0x21, 0x12, 0xa4, 0x42];
-        d.extend([0u8; 12]);
-        d.extend([0, 6, 0, 7]);
-        d.extend(b"abc:xyz\0");
-        let mut mac = hmac::Hmac::<sha1::Sha1>::new_from_slice(key).unwrap();
-        mac.update(&d);
-        d.extend([0, 8, 0, 20]);
-        d.extend(mac.finalize().into_bytes());
-        d
-    }
-
-    #[test]
-    fn stun_username_and_integrity() {
-        let d = binding_request(b"secret");
-        let (ufrag, at) = stun_request(&d).unwrap();
-        assert_eq!(ufrag, "abc");
-        assert!(stun_integrity_ok(&d, at, b"secret"));
-        assert!(!stun_integrity_ok(&d, at, b"other"));
-        // Without the attribute nothing routes.
-        assert_eq!(stun_request(d.get(..32).unwrap()), None);
-    }
-
-    #[test]
-    fn stun_routes_few_addresses_and_only_with_integrity() {
-        let (closed, _rx) = mpsc::unbounded_channel();
-        let hub = Hub::new(None, closed);
-        let (tx, _inbox) = mpsc::channel(1);
-        hub.sessions.lock().unwrap().insert(
-            "abc".into(),
-            Route {
-                inbox: tx,
-                pwd: "secret".into(),
-                addresses: 0,
-            },
-        );
-        assert!(hub.route(&binding_request(b"guess")).is_none());
-        let good = binding_request(b"secret");
-        for _ in 0..MAX_ADDRESSES {
-            assert!(hub.route(&good).is_some());
-        }
-        assert!(hub.route(&good).is_none());
-    }
-
-    #[test]
-    fn host_names_are_checked() {
-        assert!(is_dns_name("play.example.com"));
-        assert!(is_dns_name("localhost"));
-        for bad in ["", "a..b", "-a.com", "a_b.com", "a b", &"a".repeat(64)] {
-            assert!(!is_dns_name(bad), "{bad:?}");
-        }
-    }
-}
+#[allow(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "tests build input by hand"
+)]
+pub(crate) mod tests;

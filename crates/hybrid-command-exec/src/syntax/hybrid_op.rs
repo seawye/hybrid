@@ -68,6 +68,13 @@ pub enum HybridOp {
     /// `hybrid restart update [<seconds> [<reason>]]`: a restart onto the new server
     /// program waiting next to the running one.
     RestartUpdate,
+    /// `hybrid update [<seconds> [<reason>]]`: asks GitHub at once for a newer build of
+    /// `updates.channel`, downloads and verifies it, then restarts onto it like `restart update`.
+    Update,
+    /// `hybrid update cancel`: like `restart cancel`.
+    UpdateCancel,
+    /// `hybrid update download`: only downloads it, for the next start or restart.
+    UpdateDownload,
     /// `hybrid backup status`.
     BackupStatus,
     /// `hybrid backup [now] [<name>]`.
@@ -118,6 +125,9 @@ pub enum HybridOp {
     TunnelOff,
     /// `hybrid tunnel name [<name>]`: an own tunnel name, or the default one.
     TunnelName,
+    /// `hybrid multiversion [blocks [<version> [<page>]]]`: the stand-in blocks clients of
+    /// older versions see, with the server owner's (`multiversion-blocks.toml`).
+    Multiversion,
 }
 
 impl HybridOp {
@@ -162,6 +172,9 @@ impl HybridOp {
             | Self::Restart
             | Self::RestartCancel
             | Self::RestartUpdate
+            | Self::Update
+            | Self::UpdateCancel
+            | Self::UpdateDownload
             | Self::BackupStatus
             | Self::BackupNow
             | Self::BackupList
@@ -183,7 +196,8 @@ impl HybridOp {
             | Self::TunnelOn
             | Self::TunnelOnConfirm
             | Self::TunnelOff
-            | Self::TunnelName => false,
+            | Self::TunnelName
+            | Self::Multiversion => false,
         }
     }
 
@@ -197,7 +211,7 @@ impl HybridOp {
 
     /// The subcommands with their permission nodes and default permission levels, in help
     /// order.
-    pub const SUBCOMMANDS: [(HybridOp, &'static str, &'static str, u8); 21] = [
+    pub const SUBCOMMANDS: [(HybridOp, &'static str, &'static str, u8); 23] = [
         (
             HybridOp::Version,
             "version",
@@ -285,6 +299,12 @@ impl HybridOp {
             level::OWNERS,
         ),
         (
+            HybridOp::Update,
+            "update",
+            "hybrid.command.update",
+            level::OWNERS,
+        ),
+        (
             HybridOp::BackupStatus,
             "backup",
             "hybrid.command.backup",
@@ -307,6 +327,12 @@ impl HybridOp {
             HybridOp::Tunnel,
             "tunnel",
             "hybrid.command.tunnel",
+            level::OWNERS,
+        ),
+        (
+            HybridOp::Multiversion,
+            "multiversion",
+            "hybrid.command.multiversion",
             level::OWNERS,
         ),
     ];

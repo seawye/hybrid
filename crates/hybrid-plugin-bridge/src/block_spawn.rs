@@ -45,7 +45,7 @@ pub(super) fn merge_into(
 ) -> Result<()> {
     let old = level.block_entity_nbt(pos).ok_or(status::NOT_FOUND)?;
     let mut merged = old.clone();
-    hybrid_command_exec::merge_compound(&mut merged, nbt);
+    merged.merge(nbt);
     // A foreign key (Bukkit's persistent data) is the plugin's whole value: it replaces the old
     // one, so a removed persistent data key goes; an empty compound removes the key.
     for (key, value) in nbt.iter() {
@@ -53,7 +53,7 @@ pub(super) fn merge_into(
             merged.insert(key, value.clone());
         }
     }
-    if merged == old || level.load_block_entity_nbt(pos, &merged) {
+    if merged == old || level.load_block_entity_nbt_paper(pos, &merged) {
         Ok(())
     } else {
         Err(status::INVALID_ARGUMENT)
@@ -93,11 +93,12 @@ pub fn own_spawn(data: &SavedDataStore, keys: ExtraData) -> Option<Spawn> {
 }
 
 /// Writes `spawn` into the place `keys` says, keeping the file's other entries.
-fn store_own_spawn(data: &SavedDataStore, keys: ExtraData, spawn: &Spawn) {
+pub fn store_own_spawn(data: &SavedDataStore, keys: ExtraData, spawn: &Spawn) {
     let [file, _] = spawn_files(keys);
-    let mut overrides = data.read(file).ok().flatten().unwrap_or_default();
-    overrides.insert("spawn", spawn.to_nbt());
-    data.write(file, overrides);
+    let spawn = spawn.to_nbt();
+    data.update(file, "spawn", move |overrides| {
+        overrides.insert("spawn", spawn.clone());
+    });
 }
 
 /// Stores a new own spawn of the Nether or End (its first start, as Paper's initial spawn of
@@ -123,7 +124,7 @@ pub(super) fn spawn(
     level: &hybrid_game::level::Level,
     server: Option<&SpawnReader>,
 ) -> Option<Place> {
-    level.own_spawn.or_else(|| server?.read())
+    level.own_spawn.get().or_else(|| server?.read())
 }
 
 /// Sets the world's spawn: an extra world's own; the Nether's or End's own, kept in its
@@ -140,7 +141,7 @@ pub fn set_spawn(w: &mut PluginWorld<'_>, pos: [f64; 3], yaw: f32, pitch: f32) {
     if id == WorldId(0) {
         hybrid_command_exec::world_cmd::set_respawn(
             &w.1.parts(),
-            w.0.frame(),
+            (w.0.frame(), Some(w.0.level())),
             dimension,
             block,
             yaw,
@@ -153,7 +154,7 @@ pub fn set_spawn(w: &mut PluginWorld<'_>, pos: [f64; 3], yaw: f32, pitch: f32) {
             yaw,
             pitch,
         };
-        w.0.level_mut().own_spawn = Some(spawn_place(&spawn));
+        w.0.level().own_spawn.set(Some(spawn_place(&spawn)));
         if dimensions.folder(id).is_none() {
             store_own_spawn(w.0.saved_data(), w.1.parts().world.extra_data, &spawn);
             return;

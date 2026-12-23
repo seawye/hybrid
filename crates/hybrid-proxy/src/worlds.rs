@@ -74,6 +74,16 @@ struct Book {
     last_retention: Option<Instant>,
 }
 
+impl Book {
+    /// Whether `owner` has a world that is not being deleted.
+    fn exists(&self, owner: Uuid) -> Result<(), String> {
+        if self.deleting.contains(&owner) || !self.worlds.iter().any(|w| w.owner == owner) {
+            return Err("the world is being deleted".to_owned());
+        }
+        Ok(())
+    }
+}
+
 /// The worlds and their ports.
 pub(crate) struct Worlds {
     /// The settings; replaced by a reload.
@@ -378,6 +388,7 @@ impl Worlds {
             return;
         }
         state.worlds.retain(|w| !old.contains(&w.owner));
+        state.making.retain(|owner, _| !old.contains(owner));
         // Blocked until their folders are gone, so nobody creates a world into them.
         state.deleting.extend(old.iter().copied());
         self.save(state);
@@ -418,9 +429,15 @@ impl Worlds {
 
     /// Makes the folder of `owner`'s world if it is new (the template copied on a blocking
     /// thread, once for everybody who connects meanwhile).
+    /// Refused for a world that is deleted (or being deleted) meanwhile.
     pub(crate) async fn prepare(self: Arc<Self>, owner: Uuid) -> Result<(), String> {
-        let Some(making) = self.lock().making.get(&owner).cloned() else {
-            return Ok(());
+        let making = {
+            let state = self.lock();
+            state.exists(owner)?;
+            match state.making.get(&owner) {
+                Some(making) => Arc::clone(making),
+                None => return Ok(()),
+            }
         };
         let made = *making
             .get_or_init(|| {
@@ -433,6 +450,7 @@ impl Worlds {
             })
             .await;
         let mut state = self.lock();
+        state.exists(owner)?;
         let current = state
             .making
             .get(&owner)

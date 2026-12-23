@@ -99,11 +99,18 @@ pub fn strike(level: &mut Level, column: BlockPos, input: StrikeInput) -> Option
 /// Whether plugins let lightning strike at `pos` (`LIGHTNING_STRIKE`, Bukkit's
 /// `LightningStrikeEvent`; `cause` from `lightning_cause`). `true` when no plugin listens.
 pub fn may_strike(level: &Level, pos: Vec3, visual_only: bool, cause: u32) -> bool {
+    may_strike_as(level, pos, visual_only, cause, 0)
+}
+
+/// [`may_strike`] of a bolt whose UUID was given out before it strikes (a plugin's queued
+/// strike): the event names it, as Paper's names the bolt it then adds.
+pub fn may_strike_as(level: &Level, pos: Vec3, visual_only: bool, cause: u32, bolt: u128) -> bool {
     crate::block::hook_events::passes(level, crate::hooks::EventKind::LightningStrike, |base| {
         crate::hooks::Event {
             to: crate::hooks::Place::at(pos),
             flags: u32::from(visual_only),
             cause,
+            entity: bolt,
             ..base
         }
     })
@@ -112,13 +119,22 @@ pub fn may_strike(level: &Level, pos: Vec3, visual_only: bool, cause: u32) -> bo
 /// Adds a lightning bolt at `pos` (`EntityTypes.LIGHTNING_BOLT.create`): it draws its seed and
 /// flashes from its own random.
 pub fn spawn(level: &mut Level, pos: Vec3, visual_only: bool) -> EntityId {
+    spawn_with(level, pos, visual_only, None)
+}
+
+/// [`spawn`] of a bolt whose UUID was given out before it was added (a plugin's queued strike).
+pub fn spawn_as(level: &mut Level, pos: Vec3, visual_only: bool, uuid: u128) -> EntityId {
+    spawn_with(level, pos, visual_only, Some(uuid))
+}
+
+fn spawn_with(level: &mut Level, pos: Vec3, visual_only: bool, uuid: Option<u128>) -> EntityId {
     let network_ids = std::sync::Arc::clone(level.network_ids_arc());
-    spawn_in(
+    spawn_into(
         &level.seeds,
         &mut level.entities,
         &network_ids,
-        pos,
-        visual_only,
+        (pos, visual_only),
+        uuid,
     )
 }
 
@@ -130,11 +146,21 @@ pub fn spawn_in(
     pos: Vec3,
     visual_only: bool,
 ) -> EntityId {
+    spawn_into(seeds, ents, network_ids, (pos, visual_only), None)
+}
+
+fn spawn_into(
+    seeds: &crate::seeds::Seeds,
+    ents: &mut Entities,
+    network_ids: &hybrid_world::entity::NetworkIds,
+    (pos, visual_only): (Vec3, bool),
+    uuid: Option<u128>,
+) -> EntityId {
     let mut random = LegacyRandom::new(crate::seeds::new_entity_seed(seeds));
     let seed = random.next_long();
     let flashes = random.next_int_bounded(3) + 1;
     // The bolt's random took the entity's seed: the UUID takes none.
-    let uuid = crate::seeds::new_uuid(seeds);
+    let uuid = uuid.unwrap_or_else(|| crate::seeds::new_uuid(seeds));
     let network_id = network_ids.next();
     ents.spawn_bolt(
         NewEntity::new(ids::LIGHTNING_BOLT, network_id, uuid, pos),
@@ -322,9 +348,7 @@ pub fn tick(level: &mut Level, id: EntityId, hits: &mut Vec<EntityId>) {
     if bolt.life < 0 {
         if bolt.flashes == 0 {
             strike_triggers(level_data.as_deref(), &mut level.entities, id, pos);
-            level
-                .entities
-                .despawn_for(id, crate::gameplay_actions::remove_cause::DESPAWN);
+            level.despawn_for(id, crate::gameplay_actions::remove_cause::DESPAWN);
             return;
         }
         if bolt.life < -bolt.random.next_int_bounded(10) {

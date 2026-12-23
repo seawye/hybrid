@@ -63,9 +63,6 @@ impl Staging {
         }))
     }
 
-    pub fn abort(&self) {
-        self.journal.abort();
-    }
     pub fn backlog(&self) -> usize {
         self.stage.bytes.load(Ordering::Relaxed)
     }
@@ -134,7 +131,7 @@ impl Staging {
                 slot.1.z
             );
             let owner = stage.clone();
-            let result = writer.write_or_keep(tag, move || {
+            let result = writer.stage_or_keep(tag, move || {
                 let (meta, bytes) = value
                     .as_ref()
                     .as_ref()
@@ -182,11 +179,24 @@ impl Stage {
     pub(super) fn forget(&self, key: Slot, installed: &Blob) {
         let mut displaced = Vec::new();
         let mut map = self.index(&mut displaced);
-        if matches!(map.get(&key),Some(Version::Written(b)) if b.matches(installed)) {
+        if matches!(map.get(&key),Some(Version::Written(b)) if b.same(installed)) {
             displaced.extend(map.remove(&key));
         }
         drop(map);
     }
+
+    /// Reads this version from its copy `blob` from now on, so the log it was in can go.
+    pub(super) fn rehome(&self, key: Slot, blob: &Blob) {
+        let mut displaced = Vec::new();
+        let mut map = self.index(&mut displaced);
+        if let Some(version) = map.get_mut(&key)
+            && matches!(version, Version::Written(b) if b.same(blob))
+        {
+            displaced.push(std::mem::replace(version, Version::Written(blob.clone())));
+        }
+        drop(map);
+    }
+
     pub(super) fn apply(&self, ops: Vec<StoreOp>) -> io::Result<()> {
         for result in blocking::run(&self.store, ops) {
             match result {

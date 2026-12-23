@@ -232,16 +232,17 @@ fn hurt_rod(
         return;
     }
     let d = item::damage(rod) + points;
-    let broke =
-        crate::gameplay_events::apply_damage(owner, rod, |rod| match ents.player_mut(player) {
-            Some(p) => crate::advancements::view::apply_damage(
-                Some(&mut p.advancements),
-                Some(&mut p.stats),
-                rod,
-                d,
-            ),
-            None => crate::advancements::view::apply_damage(None, None, rod, d),
-        });
+    let before = crate::gameplay_events::before_break(env.hooks, rod);
+    let broke = match ents.player_mut(player) {
+        Some(p) => crate::advancements::view::apply_damage(
+            Some(&mut p.advancements),
+            Some(&mut p.stats),
+            rod,
+            d,
+        ),
+        None => crate::advancements::view::apply_damage(None, None, rod, d),
+    };
+    crate::gameplay_events::broke_in(ents, env.hooks, env.hook_world, player, before, broke);
     if broke {
         let slot = match hand {
             Hand::MainHand => item::EquipmentSlot::MainHand,

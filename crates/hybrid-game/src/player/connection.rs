@@ -29,6 +29,8 @@ use super::movement::{Body, Kick, MoveContext, MoveRequest, Movement};
 use super::play::{Digging, PlayContext};
 use super::sink::PacketSink;
 use super::{ClientInformation, MainHand};
+use crate::inventory::PlayerInventory;
+use crate::item::ItemStack;
 use hybrid_base::BlockPos;
 use hybrid_protocol::packets::play::clientbound::SetHeldSlot;
 use hybrid_protocol::packets::play::serverbound::Hand;
@@ -67,9 +69,57 @@ pub use crate::state::player::connection::{
 impl HeldAt {
     /// The hands with `slot` selected and nothing swapped since.
     pub fn new(slot: usize) -> Self {
-        Self {
-            slot,
-            swapped: None,
+        let mut now = [0; 10];
+        for (at, i) in now.iter_mut().zip(0..) {
+            *at = i;
+        }
+        Self { slot, now }
+    }
+
+    /// Moves the stacks back to where they were when the use was sent; [`Self::redo_swaps`]
+    /// moves them on again.
+    pub fn undo_swaps(&self, inventory: &mut PlayerInventory) {
+        self.move_stacks(inventory, |then, now| (now, then));
+    }
+
+    /// The swaps [`Self::undo_swaps`] took back, on whatever the slots hold now.
+    pub fn redo_swaps(&self, inventory: &mut PlayerInventory) {
+        self.move_stacks(inventory, |then, now| (then, now));
+    }
+
+    fn move_stacks(
+        &self,
+        inventory: &mut PlayerInventory,
+        way: fn(usize, usize) -> (usize, usize),
+    ) {
+        let places = || self.now.iter().map(|&now| usize::from(now)).enumerate();
+        if places().all(|(then, now)| then == now) {
+            return;
+        }
+        let hotbar = usize::from(Self::OFFHAND);
+        let mut stacks = [const { ItemStack::EMPTY }; 10];
+        let mut hands = inventory.items.iter_mut().take(hotbar).collect::<Vec<_>>();
+        hands.push(&mut inventory.offhand);
+        for (stack, hand) in stacks.iter_mut().zip(&mut hands) {
+            std::mem::swap(stack, *hand);
+        }
+        // `now` holds every place once, so each stack goes to a place of its own.
+        for (then, now) in places() {
+            let (from, to) = way(then, now);
+            if let (Some(stack), Some(hand)) = (stacks.get_mut(from), hands.get_mut(to)) {
+                std::mem::swap(stack, *hand);
+            }
+        }
+    }
+
+    /// The hotbar slot `slot` was swapped with the offhand.
+    fn swapped(&mut self, slot: usize) {
+        for at in &mut self.now {
+            if usize::from(*at) == slot {
+                *at = Self::OFFHAND;
+            } else if *at == Self::OFFHAND {
+                *at = u8::try_from(slot).unwrap_or(Self::OFFHAND);
+            }
         }
     }
 }
@@ -93,11 +143,7 @@ impl EntityAction {
         | EntityAction::StartUsing(_, held)
         | EntityAction::ReleaseUseItem { held, .. } = self
         {
-            held.swapped = if held.swapped == Some(slot) {
-                None
-            } else {
-                Some(slot)
-            };
+            held.swapped(slot);
         }
     }
 }
@@ -162,6 +208,7 @@ impl crate::hooks::LentConnection {
             input: connection.vehicle.input,
             flying,
             teleport: connection.movement.pending_teleport().map(|(id, _)| id),
+            next_teleport: connection.movement.last_teleport(),
             loaded: connection.movement.has_client_loaded(),
             view_distance: connection.paper.view_distance,
             simulation_distance: connection.paper.simulation_distance,
@@ -384,8 +431,9 @@ impl Connection {
     ) -> Result<(), Kick> {
         let sink = self.sink.as_ref();
         let (hooks, uuid) = (play.hooks, play.actor.uuid);
-        let fail_move = move |cause: u32, from: Vec3, to: Vec3| {
-            crate::gameplay_actions::fail_move(hooks, uuid, cause, from, to)
+        let world: &PlayContext<'_> = play;
+        let fail_move = move |failed: super::movement::FailedMove| {
+            failed.ask(hooks, || world.hook_world(), uuid)
         };
         let (level, me) = (play.level.level(), play.actor.entity);
         let solids = move |area: &hybrid_base::Aabb, out: &mut Vec<hybrid_base::Aabb>| {
@@ -394,7 +442,7 @@ impl Connection {
             }
         };
         let resend_block = move |pos: hybrid_base::BlockPos, sink: &dyn PacketSink| {
-            if let Some(level) = level {
+            if let Some(level) = level.filter(|l| !l.hides_block(pos)) {
                 sink.send(&hybrid_protocol::packets::play::clientbound::BlockUpdate {
                     pos,
                     state: i32::from(level.block(pos).0),
@@ -491,8 +539,14 @@ impl Connection {
             }
             ServerboundPlay::MoveVehicle(p) => {
                 let target = self.movement.vehicle_target(&p, ctx)?;
-                if self.movement.has_client_loaded() {
+                if !self
+                    .movement
+                    .update_awaiting_teleport(&mut state.body, sink)
+                    && self.movement.has_client_loaded()
+                {
                     self.vehicle.moved = Some((target.0, target.1, target.2, p.on_ground));
+                    self.vehicle.held =
+                        super::Movement::lacks_terrain(ctx, state.body.pos, target.0);
                     self.vehicle.too_fast_exempt = ctx.too_fast_exempt;
                 }
             }
@@ -745,12 +799,22 @@ impl Connection {
                 // Bukkit's `PlayerInteractEvent` `LEFT_CLICK_AIR`: cancelled, nobody sees the
                 // swing.
                 let swing = !play.hooks.wants(crate::hooks::EventKind::PlayerInteract)
-                    || play.interact_event(
+                    || play.interact_in_packet(
                         crate::hooks::codes::interact::LEFT_CLICK_AIR,
                         Hand::MainHand,
                         None,
+                        Some(super::play::PacketMotion {
+                            movement: &mut self.movement,
+                            body: &mut state.body,
+                            sink: self.sink.as_ref(),
+                        }),
                     );
-                if swing && Self::arm_swing_event(play) {
+                let motion = super::play::PacketMotion {
+                    movement: &mut self.movement,
+                    body: &mut state.body,
+                    sink: self.sink.as_ref(),
+                };
+                if swing && Self::arm_swing_event(play, motion) {
                     // `handlePunch`: the main hand's `attack_animation`.
                     play.swings
                         .push((Hand::MainHand, crate::player::play::Swing::Attack));
@@ -855,11 +919,17 @@ impl Connection {
                 inventory::select_bundle_item(p.slot_id, p.selected_item_index, play);
             }
             ServerboundPlay::ContainerButtonClick(p) => {
-                self.container_button(p.container_id, p.button_id, play);
+                play.acting(|play| self.container_button(p.container_id, p.button_id, play));
             }
-            ServerboundPlay::RenameItem(p) => self.rename_item(&p.name, play),
-            ServerboundPlay::SelectTrade(p) => self.select_trade(p.item, play),
-            ServerboundPlay::SetBeacon(p) => self.set_beacon(p.primary, p.secondary, play)?,
+            ServerboundPlay::RenameItem(p) => {
+                play.acting(|play| self.rename_item(&p.name, play));
+            }
+            ServerboundPlay::SelectTrade(p) => {
+                play.acting(|play| self.select_trade(p.item, play));
+            }
+            ServerboundPlay::SetBeacon(p) => {
+                play.acting(|play| self.set_beacon(p.primary, p.secondary, play))?;
+            }
             ServerboundPlay::ContainerSlotStateChanged(p) => {
                 self.container_slot_state(p.slot_id, p.container_id, p.new_state, play);
             }
@@ -883,8 +953,10 @@ impl Connection {
                 let uuid = play.actor.uuid;
                 if let Some(level) = play.level.level_mut()
                     && level.is_loaded(pos)
+                    && !crate::block::sign::update_text(level, pos, uuid, p.front, &p.lines)
                 {
-                    crate::block::sign::update_text(level, pos, uuid, p.front, &p.lines);
+                    let what = "A player just tried to change a non-editable sign";
+                    self.movement.warnings.warn(what, format_args!("{what}"));
                 }
             }
             ServerboundPlay::SetCommandBlock(p) => {
@@ -912,21 +984,28 @@ impl Connection {
             }
             // `handlePlayerAbilities`.
             ServerboundPlay::PlayerAbilities(p) => {
-                let flying = p.is_flying() && play.actor.abilities.mayfly;
-                // Bukkit's `PlayerToggleFlightEvent`: cancelled, the client is corrected.
-                let cancelled = flying != state.flying
-                    && play
+                if play.actor.abilities.mayfly && p.is_flying() != state.flying {
+                    let cancelled = play
                         .player_event(crate::hooks::EventKind::PlayerToggleFlight, |_, e| {
-                            e.flags = u32::from(flying);
+                            e.flags = u32::from(p.is_flying());
                         })
                         .is_some_and(|e| e.cancelled);
-                if cancelled {
-                    sink.send(&super::join::abilities_packet(
-                        &play.actor.abilities,
-                        state.flying,
-                    ));
-                } else {
-                    state.flying = flying;
+                    // A listener can revoke flight or change it itself before cancelling.
+                    if cancelled || !play.actor.abilities.mayfly {
+                        let flying = play.connection.map_or(state.flying, |c| c.flying);
+                        sink.send(&super::join::abilities_packet(
+                            &play.actor.abilities,
+                            flying,
+                        ));
+                    } else {
+                        state.flying = p.is_flying();
+                        if let Some(connection) = &mut play.connection {
+                            connection.flying = state.flying;
+                        }
+                        if let Some(survival) = &mut play.survival {
+                            survival.flying = state.flying;
+                        }
+                    }
                 }
             }
             ServerboundPlay::ChangeDifficulty(p) => {
@@ -1198,7 +1277,10 @@ impl Connection {
                     play.inventory.selected = slot;
                 }
             }
-            _ => log::warn!("{} tried to set an invalid carried item", chat.name),
+            _ => self.movement.warnings.warn(
+                "A player tried to set an invalid carried item",
+                format_args!("{} tried to set an invalid carried item", chat.name),
+            ),
         }
     }
 }
@@ -1218,14 +1300,20 @@ fn close_container(play: &mut PlayContext<'_>) {
             infinite,
             disconnected: false,
         };
-        if let Some(level) = play.level.level_mut() {
-            crate::menu::container::close(play.inventory, level, who, play.drops, None);
-        }
+        play.acting(|play| {
+            if let Some(level) = play.level.level_mut() {
+                crate::menu::container::close(play.inventory, level, who, play.drops, None);
+            }
+        });
     } else {
         // Bukkit's `InventoryCloseEvent` of the player's own inventory.
-        if let Some(level) = play.level.level_mut()
-            && let Some(hooks) = level.hooks_for(crate::hooks::EventKind::InventoryClose)
-        {
+        play.acting(|play| {
+            let Some(level) = play.level.level_mut() else {
+                return;
+            };
+            let Some(hooks) = level.hooks_for(crate::hooks::EventKind::InventoryClose) else {
+                return;
+            };
             let uuid = play.actor.uuid;
             let mut ev = crate::hooks::Event {
                 entity: uuid,
@@ -1233,13 +1321,14 @@ fn close_container(play: &mut PlayContext<'_>) {
                 flags: crate::hooks::codes::menu_flag::CLIENT,
                 ..crate::hooks::Event::new(crate::hooks::EventKind::InventoryClose)
             };
-            let world = crate::hooks::HookWorld {
-                player: Some((uuid, &*play.inventory)),
-                attributes: None,
-                ..crate::hooks::HookWorld::of(level)
+            let mut menu = crate::player::acting::OwnMenu {
+                inventory: &mut *play.inventory,
+                level,
             };
-            hooks.event(world, &mut ev);
-        }
+            hooks.event_lent(crate::hooks::HookWorld::NONE, &mut ev, uuid, &mut menu);
+        });
+        // Read live: a handler may have changed the game mode.
+        let infinite = play.actor.game_mode == hybrid_config::GameMode::Creative;
         play.inventory.close(infinite, play.drops);
     }
     play.slot_changes();

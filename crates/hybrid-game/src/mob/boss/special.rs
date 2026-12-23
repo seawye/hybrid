@@ -12,6 +12,7 @@ use crate::mob::MobContext;
 use crate::state::Entities;
 use crate::state::Level;
 use crate::state::context::Env;
+use crate::state::motion::FluidTracking;
 
 pub use crate::state::mob::boss::special::SpecialData;
 
@@ -62,6 +63,39 @@ pub fn tick(
         id,
     };
     f(&mut t);
+}
+
+/// The fluid contact and the random's state of a special entity that flies.
+fn flight(data: &mut SpecialData) -> Option<(&mut FluidTracking, &mut i64)> {
+    match data {
+        SpecialData::WitherSkull(s) => Some((&mut s.fluids, &mut s.random_state)),
+        SpecialData::DragonFireball(f) => Some((&mut f.fluids, &mut f.random_state)),
+        SpecialData::ThrownPotion(p) => Some((&mut p.fluids, &mut p.random_state)),
+        SpecialData::EndCrystal(_) | SpecialData::OminousItemSpawner(_) => None,
+    }
+}
+
+/// The own random of a loaded special entity (`Entity.random`) starts from `seed`.
+pub fn seed(data: &mut SpecialData, seed: i64) {
+    if let Some((_, state)) = flight(data) {
+        *state = hybrid_base::random::LegacyRandom::new(seed).state();
+    }
+}
+
+/// `Entity.updateFluidInteraction` of `baseTick`, where the entity is now
+/// ([`crate::mob::projectile::flight_fluids`]).
+pub fn update_fluids(t: &mut SpecialTick<'_, '_>) {
+    let Some((fluids, state)) = t.ents.special_mut(t.id).and_then(flight) else {
+        return;
+    };
+    let state = (*fluids, *state);
+    let new =
+        crate::mob::projectile::stored_flight_fluids(t.level, t.ents, t.env, t.id, state, true);
+    if new != state
+        && let Some((fluids, state)) = t.ents.special_mut(t.id).and_then(flight)
+    {
+        (*fluids, *state) = new;
+    }
 }
 
 /// The owner a special entity's spawn packet names (`Projectile.getAddEntityPacket`).
@@ -158,6 +192,7 @@ pub fn apply(data: &mut SpecialData, kind: EntityTypeId, tag: &Compound) {
         (SpecialData::WitherSkull(n), SpecialData::WitherSkull(o)) => {
             keep(&mut n.owner, n.owner_uuid, o.owner, o.owner_uuid);
             n.tick_count = o.tick_count;
+            (n.fluids, n.random_state) = (o.fluids, o.random_state);
         }
         (SpecialData::EndCrystal(n), SpecialData::EndCrystal(o)) => {
             (n.time, n.removed) = (o.time, o.removed);
@@ -165,10 +200,12 @@ pub fn apply(data: &mut SpecialData, kind: EntityTypeId, tag: &Compound) {
         (SpecialData::DragonFireball(n), SpecialData::DragonFireball(o)) => {
             keep(&mut n.owner, n.owner_uuid, o.owner, o.owner_uuid);
             n.tick_count = o.tick_count;
+            (n.fluids, n.random_state) = (o.fluids, o.random_state);
         }
         (SpecialData::ThrownPotion(n), SpecialData::ThrownPotion(o)) => {
             keep(&mut n.owner, n.owner_uuid, o.owner, o.owner_uuid);
             n.tick_count = o.tick_count;
+            (n.fluids, n.random_state) = (o.fluids, o.random_state);
         }
         (SpecialData::OminousItemSpawner(n), SpecialData::OminousItemSpawner(o)) => {
             n.tick_count = o.tick_count;

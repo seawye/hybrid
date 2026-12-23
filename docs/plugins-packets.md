@@ -18,6 +18,11 @@ network::listen(true, packet_state::PLAY, id).handle(|packet| {
 - `cancel()` drops a packet, `set_body` replaces it, `insert(after, body)` sends another packet
   to the same connection before or after it.
 - `broadcast()` receives a packet sent to many players once, before it is encoded per player.
+- `filter(bytes)` lets the listener see only bodies that contain these bytes (at most 256, as
+  the listener would see the body: after earlier listeners' replacements), e.g. a string tag
+  named `translate`. The server tests that before it calls the plugin, so a listener on a hot
+  packet such as `set_entity_data` costs the plugin nothing for the other bodies
+  (`hybrid.network` 1.6).
 - Listeners run on the network threads, in order per connection and direction, without the
   plugin's state. Keep them short.
 
@@ -121,6 +126,27 @@ web page. Start their threads in `enable` and stop them in `disable`. From those
 
 Players reach such a service on its own port: document that it must be opened (and published
 in Docker, e.g. `-p 24454:24454/udp`).
+
+## HTTP on the game port
+
+A plugin can also answer plain HTTP requests on the Minecraft port itself, as Paper plugins do
+that serve their resource pack there (`hybrid.network` 1.5, `raw::network::subscribe_http`).
+While a handler is there, a connection that starts with `GET `, `HEAD` or `POST` has its head read (at
+most 8 KiB within the handshake timeout, else 431 or closed) and goes to the handlers in turn as
+a `REQUEST` event; without a handler the port does not look at the first bytes at all.
+
+- The handler answers `OK` to take the connection; any other status declines it. A connection
+  no handler takes goes to Bedrock's `NetherNet` signaling when Bedrock shares the port, else it
+  is closed.
+- `http_write` and `http_close` work from any thread, also during the `REQUEST` call (writes of a
+  handler that then declines are dropped). Writes are buffered up to 4 MiB per connection: then
+  `LIMIT`, and a `WRITABLE` event once half of it is sent; send large files in pieces.
+- Bytes after the head, a request body and further keep-alive requests come as `DATA`; `CLOSED`
+  is the last event. A connection is closed after 30 seconds without reading or writing.
+- Handlers run on network threads and may block; like a `CONCURRENT` packet listener they run
+  without a `serialized` plugin's lock, so they and what they touch must be thread-safe. Taken connections count against the server's
+  connection limit and at most 8 per address; they stay open when the handler is removed (without
+  further events) and close when the plugin is unloaded.
 
 ## Anti-cheat checks
 

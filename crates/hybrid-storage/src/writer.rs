@@ -18,6 +18,7 @@ use hybrid_base::hash::FxHashMap;
 use hybrid_platform::time::Instant;
 
 use crate::health::{Backoff, StorageHealth};
+use crate::journal::{GROUPS, Published};
 
 /// Tracks a scope's queued and retained writes. Each write owns one reference
 /// until it succeeds or is superseded, even while the writer retries it.
@@ -62,8 +63,20 @@ impl WriteGroup {
 }
 
 fn attempt(write: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(write))
-        .unwrap_or_else(|_| Err(io::Error::other("storage write panicked")))
+    attempted(write)
+}
+
+fn attempted<T>(write: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(write)).unwrap_or_else(|_| {
+        Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "storage write panicked",
+        ))
+    })
+}
+
+fn stopped() -> io::Error {
+    io::Error::other("storage writer stopped")
 }
 
 enum Job {
@@ -139,7 +152,17 @@ fn serve(rx: &mailbox::Receiver<Job>, kept: &Kept) {
 }
 
 /// A kept write: run again until it returns `Ok`.
-type KeptWrite = Box<dyn FnMut() -> io::Result<()> + Send>;
+struct KeptWrite {
+    write: Box<dyn FnMut() -> io::Result<()> + Send>,
+    /// The record belongs to the open group, which is not complete without it.
+    joint: bool,
+}
+
+/// Whether a failed record can never be staged as it is: its group goes on without it, while
+/// a full disk keeps the group open.
+fn hopeless(e: &io::Error) -> bool {
+    e.kind() == io::ErrorKind::InvalidData
+}
 
 /// The name the writer reports to the health with.
 const SOURCE: &str = "small files";
@@ -155,6 +178,13 @@ struct KeptWrites {
     backoff: Backoff,
     /// When the next retry is due; `None` while nothing is kept.
     due: Option<Instant>,
+}
+
+impl KeptWrites {
+    /// Whether the open group still waits for a record.
+    fn incomplete(&self) -> bool {
+        self.by_key.values().any(|kept| kept.joint)
+    }
 }
 
 /// The kept writes and where they are reported, shared by the handles and the thread.
@@ -174,8 +204,9 @@ impl Kept {
         let mut error = None;
         let mut left = FxHashMap::default();
         for (key, mut write) in writes {
-            if let Err(e) = attempt(&mut write) {
-                error.get_or_insert(e);
+            if let Err(e) = attempt(&mut write.write) {
+                write.joint &= !hopeless(&e);
+                error.get_or_insert_with(|| io::Error::new(e.kind(), format!("{key}: {e}")));
                 left.insert(key, write);
             }
         }
@@ -248,7 +279,10 @@ impl FileWriter {
                 thread_kept.retry();
                 let left = thread_kept.lock().by_key.len();
                 if left > 0 {
-                    log::error!("{left} small files (player data, level.dat) could not be saved");
+                    log::error!(
+                        "{left} small files could not be saved:{}",
+                        thread_kept.health.unsaved()
+                    );
                 }
             }
         })?;
@@ -261,7 +295,8 @@ impl FileWriter {
 
     /// Enable joint commits when both storage slots belong to this server.
     pub fn enable_journal(&mut self, base: &std::path::Path, level: &std::path::Path) {
-        self.journal = Some(Arc::new(crate::journal::Journal::new(base, level)));
+        let journal = crate::journal::Journal::new(base, level);
+        self.journal = Some(Arc::new(journal.with_health(self.kept.health.clone())));
     }
 
     /// Joint commit state for the built-in stores.
@@ -273,24 +308,24 @@ impl FileWriter {
     pub fn publish(&self, done: impl FnOnce(bool) + Send + 'static) {
         let sequence = self.journal().map_or(0, |j| j.sequence());
         let writer = self.clone();
-        self.submit(move || done(writer.close_group(sequence, true)));
+        self.submit(move || done(writer.close_group(sequence)));
     }
 
     /// [`FileWriter::publish`] of a cut whose records are still being encoded: until `drained`
     /// holds, the records queued with [`FileWriter::submit_record`] run in this group ahead of
-    /// every job queued after this call. Then `complete` (whether every record of the cut was
-    /// encoded) runs, after which records go to the next group again, and the group closes.
+    /// every job queued after this call. Then `complete` runs, after which
+    /// records go to the next group again, and the group closes.
     pub fn publish_when(
         &self,
         drained: impl Fn() -> bool + Send + 'static,
-        complete: impl FnOnce() -> bool + Send + 'static,
+        complete: impl FnOnce() + Send + 'static,
         done: impl FnOnce(bool) + Send + 'static,
     ) {
         let sequence = self.journal().map_or(0, |j| j.sequence());
         let writer = self.clone();
         let finish = Box::new(move || {
-            let complete = complete();
-            done(writer.close_group(sequence, complete));
+            complete();
+            done(writer.close_group(sequence));
         });
         // No lock: the writer thread alone decides which records join the cut, in queue order.
         if let Err(mpsc::SendError(job)) = self.jobs.send(Job::Cut(Box::new(drained), finish)) {
@@ -305,30 +340,33 @@ impl FileWriter {
         }
     }
 
-    /// Seals and installs the open group on the writer thread if `complete`.
-    fn close_group(&self, sequence: u64, complete: bool) -> bool {
+    /// Seals and installs the open group on the writer thread. A failed small
+    /// file (statistics, saved data) does not keep the group back, nor does a record that can
+    /// never be stored; only a record its log could not take yet does.
+    fn close_group(&self, sequence: u64) -> bool {
         if self.kept.lock().due.is_some() {
             self.kept.retry();
         }
-        let ok = complete
-            && self.kept.lock().by_key.is_empty()
-            && self
-                .journal()
-                .is_none_or(|j| match attempt(|| j.publish()) {
-                    Ok(()) => true,
-                    Err(e) => {
-                        log::error!("Failed to publish world recovery journal: {e}");
-                        false
-                    }
-                });
-        if let Some(j) = self.journal() {
-            if ok {
+        let Some(j) = self.journal() else {
+            return self.kept.lock().by_key.is_empty();
+        };
+        if self.kept.lock().incomplete() {
+            j.tried(false);
+            log::debug!("Incomplete world save, keeping the previous recovery point");
+            return false;
+        }
+        match attempted(|| j.publish()) {
+            Ok(published) => {
+                j.tried(true);
                 j.committed(sequence);
-            } else {
-                log::error!("Incomplete world save, keeping the previous recovery point");
+                matches!(published, Published::Installed)
+            }
+            Err(e) => {
+                j.tried(false);
+                self.kept.health.report(GROUPS, 1, Some(&e));
+                false
             }
         }
-        ok
     }
 
     /// Queues a write or read of a staged record like [`FileWriter::submit`]; while
@@ -350,6 +388,33 @@ impl FileWriter {
         self.publish_dimension(world, dimension, true, flush)
     }
 
+    /// Behind every queued write: installs what the open group still holds of a world that
+    /// closes, so no later write touches its folder. Without records nothing is written.
+    /// [`io::ErrorKind::WouldBlock`]: they need a joint save with the worlds they are linked to.
+    pub fn settle_world(&self, world: u16, dimension: String) -> io::Result<()> {
+        let Some(j) = self.journal().cloned() else {
+            return self.barrier().then_some(()).ok_or_else(stopped);
+        };
+        let writer = self.clone();
+        let (send, wait) = mpsc::channel();
+        self.submit(move || {
+            let result = if !j.holds_dimension(&dimension) {
+                Ok(())
+            } else if !writer.kept.lock().incomplete() {
+                attempt(|| j.publish_local(world, &dimension, true)).and_then(|()| {
+                    if j.holds_dimension(&dimension) {
+                        return Err(io::Error::other("records left behind"));
+                    }
+                    Ok(())
+                })
+            } else {
+                Err(io::Error::other("unsaved records"))
+            };
+            let _ = send.send(result);
+        });
+        wait.recv().map_err(|_| stopped())?
+    }
+
     fn publish_dimension(
         &self,
         world: u16,
@@ -363,10 +428,10 @@ impl FileWriter {
         let writer = self.clone();
         let (send, wait) = mpsc::channel();
         let queued = self.enqueue(move || {
-            let result = if writer.kept.lock().by_key.is_empty() {
-                attempt(|| j.publish_local(world, &dimension, allow_empty))
-            } else {
+            let result = if writer.kept.lock().incomplete() {
                 Err(io::Error::other("unsaved records"))
+            } else {
+                attempt(|| j.publish_local(world, &dimension, allow_empty))
             };
             if flush {
                 let _ = send.send(result);
@@ -382,7 +447,7 @@ impl FileWriter {
         } else if queued {
             Ok(())
         } else {
-            Err(io::Error::other("storage writer stopped"))
+            Err(stopped())
         }
     }
 
@@ -420,14 +485,46 @@ impl FileWriter {
     pub fn write_or_keep(
         &self,
         key: impl Into<String>,
+        write: impl FnMut() -> io::Result<()> + Send + 'static,
+    ) -> io::Result<()> {
+        self.keep(key.into(), false, write)
+    }
+
+    /// [`FileWriter::write_or_keep`] of a record of the open group: the group is not published
+    /// before the record is in its log.
+    pub(crate) fn stage_or_keep(
+        &self,
+        key: impl Into<String>,
+        write: impl FnMut() -> io::Result<()> + Send + 'static,
+    ) -> io::Result<()> {
+        self.keep(key.into(), true, write)
+    }
+
+    /// Runs the kept writes again now, on the writer thread.
+    pub(crate) fn retry_kept(&self) {
+        let writer = self.clone();
+        self.submit(move || {
+            if writer.kept.lock().due.is_some() {
+                writer.kept.retry();
+            }
+        });
+    }
+
+    fn keep(
+        &self,
+        key: String,
+        joint: bool,
         mut write: impl FnMut() -> io::Result<()> + Send + 'static,
     ) -> io::Result<()> {
         debug_assert!(
             ON_WRITER.with(Cell::get),
             "kept writes run on the writer thread only, in the order of their jobs"
         );
-        let key = key.into();
         let result = attempt(&mut write);
+        let named = result
+            .as_ref()
+            .err()
+            .map(|e| (hopeless(e), io::Error::new(e.kind(), format!("{key}: {e}"))));
         let mut kept = self.kept.lock();
         let count = kept.by_key.len();
         if result.is_ok() {
@@ -440,7 +537,14 @@ impl FileWriter {
                 kept.due = None;
             }
         } else {
-            kept.by_key.insert(key, Box::new(write));
+            let hopeless = named.as_ref().is_some_and(|(hopeless, _)| *hopeless);
+            kept.by_key.insert(
+                key,
+                KeptWrite {
+                    write: Box::new(write),
+                    joint: joint && !hopeless,
+                },
+            );
             if kept.due.is_none() {
                 kept.due = Some(kept.backoff.next(&self.kept.health));
             }
@@ -448,7 +552,8 @@ impl FileWriter {
         let now = kept.by_key.len();
         drop(kept);
         if now != count || result.is_err() {
-            self.kept.health.report(SOURCE, now, result.as_ref().err());
+            let error = named.as_ref().map(|(_, e)| e);
+            self.kept.health.report(SOURCE, now, error);
         }
         result
     }
@@ -501,7 +606,7 @@ mod tests {
         let publish = log("publish");
         writer.publish_when(
             move || ready.load(Ordering::SeqCst),
-            || true,
+            || {},
             move |ok| {
                 assert!(ok);
                 publish();

@@ -8,12 +8,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hybrid_nbt::Compound;
+use hybrid_nbt::write::stored_compound_len;
 
 use super::{
     DamagedRecord, JsonFile, PlayerDataStoreProvider, PlayerDataWorld, PlayerRecordStore,
     uuid_string,
 };
 use crate::files;
+use crate::set_aside::{self, MAX_VALUES, SetAside};
 
 /// Fills the `player-data` slot with [`PlayerFiles`].
 #[derive(Clone, Copy, Debug, Default)]
@@ -21,7 +23,9 @@ pub struct PlayerFilesProvider;
 
 impl PlayerDataStoreProvider for PlayerFilesProvider {
     fn open(&self, world: &PlayerDataWorld<'_>) -> io::Result<Arc<dyn PlayerRecordStore>> {
-        Ok(Arc::new(PlayerFiles::new(world.level_dir)))
+        let files = PlayerFiles::new(world.level_dir);
+        files.create_data_dir()?;
+        Ok(Arc::new(files))
     }
 }
 
@@ -31,14 +35,20 @@ pub struct PlayerFiles {
     /// `<world>/players`.
     dir: PathBuf,
     journal: Option<Arc<crate::journal::Journal>>,
+    /// Most a record holds; the largest items above it go to `aside`.
+    limit: usize,
+    aside: Arc<SetAside>,
 }
 
 impl PlayerFiles {
     /// The files in `<level_dir>/players`.
     pub fn new(level_dir: &Path) -> PlayerFiles {
+        let dir = level_dir.join("players");
         PlayerFiles {
-            dir: level_dir.join("players"),
+            aside: Arc::new(SetAside::new(set_aside::folder(&dir))),
+            dir,
             journal: None,
+            limit: MAX_VALUES,
         }
     }
 
@@ -48,6 +58,19 @@ impl PlayerFiles {
             journal: Some(journal),
             ..Self::new(level)
         }
+    }
+
+    /// Lowers the size above which the largest items are set aside.
+    #[cfg(test)]
+    pub(crate) fn with_limit(mut self, limit: usize) -> Self {
+        self.limit = limit;
+        self
+    }
+
+    /// Creates `<world>/players/data` as Vanilla's `PlayerDataStorage` does when the server
+    /// starts: plugins look for the player files there before anyone joined.
+    pub fn create_data_dir(&self) -> io::Result<()> {
+        hybrid_platform::fs::create_dir_all(self.data_dir())
     }
 
     fn data_dir(&self) -> PathBuf {
@@ -86,11 +109,11 @@ fn read_file(path: &Path) -> io::Result<Option<Compound>> {
     }
 }
 
-impl PlayerRecordStore for PlayerFiles {
+impl PlayerFiles {
     /// `<uuid>.dat`, or `<uuid>.dat_old` when that is missing or damaged, like Vanilla. A file
     /// that could not be read for another reason (the disk) is an error even when the other
     /// one is fine, so the next save never links an unread file over a good one.
-    fn read_data(&self, uuid: u128) -> io::Result<Option<Compound>> {
+    fn read_record(&self, uuid: u128) -> io::Result<Option<Compound>> {
         let path = self.path(uuid);
         if let Some(j) = &self.journal
             && let Some(bytes) = j.read_player(uuid)?
@@ -124,11 +147,48 @@ impl PlayerRecordStore for PlayerFiles {
             (Err(e), Some(damaged)) => Err(if DamagedRecord::is(&e) { damaged } else { e }),
         }
     }
+}
+
+impl PlayerRecordStore for PlayerFiles {
+    /// The player's record with the items that were set aside when it was written.
+    fn read_data(&self, uuid: u128) -> io::Result<Option<Compound>> {
+        let Some(mut data) = self.read_record(uuid)? else {
+            return Ok(None);
+        };
+        if let Some(mark) = data.remove(set_aside::MARK)
+            && let Some((hash, _)) = set_aside::parse_mark(&mark)
+            && let Some(nbt) = self.aside.read(&uuid_string(uuid), hash)?
+        {
+            let mut budget = hybrid_nbt::Budget::record(nbt.len());
+            let taken = hybrid_nbt::read::read_network(&mut &nbt[..], &mut budget)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("{e:?}")))?;
+            if let Some(hybrid_nbt::Tag::Compound(taken)) = taken {
+                set_aside::merge(&mut data, &taken);
+            }
+        }
+        Ok(Some(data))
+    }
 
     /// Like Vanilla: atomically, the previous file kept as `<uuid>.dat_old`.
     fn write_data(&self, uuid: u128, data: &Compound) -> io::Result<()> {
+        let mut size = stored_compound_len(data);
+        let mut split = None;
+        if size > self.limit {
+            let rest = split.insert(data.clone());
+            if let Some(aside) = set_aside::split(rest, self.limit) {
+                let mut nbt = Vec::new();
+                hybrid_nbt::write::write_stored_compound(&aside, &mut nbt)
+                    .map_err(io::Error::other)?;
+                let name = uuid_string(uuid);
+                let what = format!("A part of the items of player {name}");
+                let hash = self.aside.write(&name, &what, &nbt)?;
+                rest.insert(set_aside::MARK, set_aside::mark(hash));
+            }
+            size = stored_compound_len(rest);
+        }
+        let data = split.as_ref().unwrap_or(data);
         if let Some(j) = &self.journal {
-            let mut raw = Vec::new();
+            let mut raw = Vec::with_capacity(size.saturating_add(16));
             hybrid_nbt::write::write_named("", data, &mut raw).map_err(io::Error::other)?;
             let dimension = data
                 .get("Dimension")
@@ -227,6 +287,65 @@ mod tests {
             })
             .count();
         assert_eq!(kept, 1);
+        std::fs::remove_dir_all(&level).unwrap();
+    }
+
+    /// The player data folder exists once the store is opened, before any player is saved.
+    #[test]
+    fn opening_creates_the_player_data_folder() {
+        let level = hybrid_platform::env::temp_dir().join(format!(
+            "hybrid-player-folder-{}",
+            hybrid_platform::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&level);
+        let world = PlayerDataWorld {
+            level_name: "world",
+            level_dir: &level,
+        };
+        PlayerFilesProvider.open(&world).unwrap();
+        assert!(level.join("players").join("data").is_dir());
+        std::fs::remove_dir_all(&level).unwrap();
+    }
+
+    /// The largest items above the limit of a record go to a file of their own.
+    #[test]
+    fn the_largest_items_are_set_aside() {
+        use hybrid_nbt::{List, Tag};
+        let level = hybrid_platform::env::temp_dir().join(format!(
+            "hybrid-player-aside-{}",
+            hybrid_platform::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&level);
+        let store = PlayerFiles::new(&level).with_limit(5000);
+        let item = |slot: i8, size: usize| {
+            Tag::Compound(
+                Compound::new()
+                    .with("Slot", slot)
+                    .with("data", Tag::ByteArray(vec![1; size])),
+            )
+        };
+        let items = |items: Vec<Tag>| Some(Tag::List(List(items)));
+        let data = Compound::new()
+            .with("Inventory", List(vec![item(0, 10), item(1, 9000)]))
+            .with("XpLevel", 7);
+        store.write_data(1, &data).unwrap();
+        let read = store.read_record(1).unwrap().unwrap();
+        assert_eq!(read.get("Inventory"), items(vec![item(0, 10)]).as_ref());
+        assert_eq!(read.get("XpLevel"), Some(&Tag::Int(7)));
+        // Another server run reads the whole inventory again, once.
+        for _ in 0..2 {
+            let read = PlayerFiles::new(&level).read_data(1).unwrap().unwrap();
+            assert_eq!(read, data);
+        }
+        let kept = level
+            .join("players/set-aside")
+            .join(format!("{}.nbt", uuid_string(1)));
+        let kept = files::read_gzip_nbt(&kept).unwrap().unwrap();
+        assert_eq!(kept.get("Inventory"), items(vec![item(1, 9000)]).as_ref());
+        // Once everything fits again, the file is not read any more.
+        let less = Compound::new().with("Inventory", List(vec![item(0, 10)]));
+        store.write_data(1, &less).unwrap();
+        assert_eq!(store.read_data(1).unwrap(), Some(less));
         std::fs::remove_dir_all(&level).unwrap();
     }
 }

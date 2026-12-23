@@ -600,6 +600,15 @@ enum ItemSet {
     Tag(Box<str>),
 }
 
+/// `damage_source_properties`: the light predicate on the facts of entity loot and, for an
+/// entity with parts it does not cover, Vanilla's full one through [`LootContext::world`].
+#[derive(Clone, Debug)]
+struct DamageSourceCheck {
+    light: crate::predicate::DamageSourcePredicate,
+    direct: Option<crate::advancements::predicate::EntityPredicate>,
+    cause: Option<crate::advancements::predicate::EntityPredicate>,
+}
+
 #[derive(Debug)]
 enum Cond {
     /// A named predicate (index into [`LootTables::predicates`]).
@@ -634,7 +643,7 @@ enum Cond {
     /// `entity_properties` on `this` with an empty predicate.
     ThisPresent,
     KilledByPlayer,
-    DamageSource(Box<crate::predicate::DamageSourcePredicate>),
+    DamageSource(Box<DamageSourceCheck>),
     /// `weather_check`.
     Weather {
         raining: Option<bool>,

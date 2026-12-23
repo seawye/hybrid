@@ -207,13 +207,14 @@ impl<'a> TimeSkipEvent<'a> {
 #[derive(Debug)]
 pub struct PortalCreateEvent<'a> {
     raw: &'a mut abi::events::PortalCreateEvent,
+    lent: crate::event::Lent,
 }
 
 impl<'a> Event<'a> for PortalCreateEvent<'a> {
     type Raw = abi::events::PortalCreateEvent;
 
-    fn wrap(raw: &'a mut abi::events::PortalCreateEvent, _lent: crate::event::Lent) -> Self {
-        Self { raw }
+    fn wrap(raw: &'a mut abi::events::PortalCreateEvent, lent: crate::event::Lent) -> Self {
+        Self { raw, lent }
     }
 
     fn header(&self) -> &abi::EventHeader {
@@ -245,11 +246,23 @@ impl<'a> PortalCreateEvent<'a> {
     pub fn entity(&self) -> abi::Uuid {
         self.raw.entity
     }
+
+    ///  Since 1.39. Every block the portal sets (a traveller's exit: its platform, frame
+    ///  and portal blocks; fire: the portal blocks), each once, in the order of its last
+    ///  change; read it only when the header's size covers it.
+    pub fn blocks(&self) -> &'a [abi::BlockPos] {
+        self.lent.items(self.raw.blocks)
+    }
+
+    ///  Since 1.39. The state each of `Self::blocks` gets.
+    pub fn states(&self) -> &'a [abi::BlockState] {
+        self.lent.items(self.raw.states)
+    }
 }
 
-///  `WORLD_LOAD` and `WORLD_UNLOAD`.
+///  `WORLD_INIT`, `WORLD_LOAD` and `WORLD_UNLOAD`.
 ///
-/// The record of [`WorldLoad`](super::super::WorldLoad), [`WorldUnload`](super::super::WorldUnload).
+/// The record of [`WorldLoad`](super::super::WorldLoad), [`WorldUnload`](super::super::WorldUnload), [`WorldInit`](super::super::WorldInit).
 #[derive(Debug)]
 pub struct WorldLoadEvent<'a> {
     raw: &'a mut abi::events::WorldLoadEvent,

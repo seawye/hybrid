@@ -81,6 +81,8 @@ automatically:
   names why it holds in a `// SAFETY:` comment, and a value from the other side of the ABI is
   read through the views of `hybrid-abi` (`Str::to_str`, `Items::as_slice`, ...), not with
   own pointer code. Crates without unsafe code declare `#![forbid(unsafe_code)]`.
+  `unsafe-baseline.toml` records the count of every crate; a changed count needs its reason there
+  (`# <new count>: + <what and why>`), or the lints fail.
 - **No plugin code under a lock**: copy out what a plugin callback, sink or `drop` needs and
   release the lock first. The plugin host's locks are `lockcheck::CheckedMutex` and
   `CheckedRwLock` (the lints fail on a plain `std::sync` lock there), as are the server systems

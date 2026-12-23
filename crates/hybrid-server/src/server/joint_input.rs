@@ -65,6 +65,7 @@ impl LentWorlds<'_> {
         if let Some(message) = message.filter(|_| !back) {
             global.roster.players.broadcast_system(message, false, None);
         }
+        crate::players::send_player_list(&global, &frame, uuid);
         self.visit_world(index, |w| w.send_joined_chunks(uuid));
     }
 
@@ -132,7 +133,7 @@ impl LentWorlds<'_> {
     }
 
     /// The player `uuid` leaves: its quit event with every world lent, then it is saved and
-    /// removed on the world it is in then.
+    /// removed on the world it is in then, and its connection closes.
     fn joint_leave(&mut self, uuid: u128, how: Leave) {
         let global = Arc::clone(&self.global);
         let frame = Arc::clone(&self.server.frame);
@@ -160,6 +161,13 @@ impl LentWorlds<'_> {
         });
         // Where the handlers left the player: it is saved and removed there.
         let index = self.world_holding(uuid).unwrap_or(index);
-        self.visit_world(index, |w| w.leave_end(&global, leaving, message));
+        let closed = self.visit_world(index, |w| {
+            w.leave_end(&global, leaving, message);
+            w.unlist_left(&global, &frame)
+        });
+        // Paper closes the connection right after the quit, before anything else happens.
+        for entry in closed.into_iter().flatten() {
+            crate::plugins::connection_close(&*frame, &entry, Some(self));
+        }
     }
 }

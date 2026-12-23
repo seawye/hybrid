@@ -15,9 +15,8 @@ use hybrid_game::level::BlockEntity;
 use hybrid_plugin_host::Text;
 use hybrid_plugin_host::api::{Error, Result};
 use hybrid_protocol::packets::play::clientbound::{
-    BlockEntityData, BlockUpdate, OpenBook, OpenSignEditor, PlayerInfoRemove, PlayerInfoUpdate,
-    ResourcePackPop, ResourcePackPush, SectionBlocksUpdate, SetEquipment, SetPlayerInventory,
-    info_action,
+    BlockEntityData, BlockUpdate, OpenBook, OpenSignEditor, PlayerInfoUpdate, ResourcePackPop,
+    ResourcePackPush, SectionBlocksUpdate, SetEquipment, SetPlayerInventory, info_action,
 };
 use hybrid_protocol::packets::play::serverbound::Hand;
 use hybrid_protocol::text::Component;
@@ -181,12 +180,7 @@ pub(super) fn push_resource_pack(
         return Err(Error::invalid("the resource pack record is too small"));
     }
     let (url, hash) = (field_str(pack, pack.url)?, field_str(pack, pack.hash)?);
-    if url.is_empty() || url.len() > 32767 {
-        return Err(Error::invalid("the URL is empty or too long"));
-    }
-    if !hash.is_empty() && (hash.len() != 40 || !hash.bytes().all(|b| b.is_ascii_hexdigit())) {
-        return Err(Error::invalid("the hash is no SHA-1 in hexadecimal digits"));
-    }
+    hybrid_plugin_host::check_resource_pack(url, hash).map_err(Error::invalid)?;
     let prompt = if pack.prompt.text.len == 0 {
         None
     } else {
@@ -273,33 +267,6 @@ pub(super) fn set_list_entry(
         );
     }
     Ok(())
-}
-
-/// `setEntityHidden` of a player also takes it off the viewer's tab list (Paper's
-/// `hidePlayer`), or puts it back.
-pub(super) fn set_player_listed(w: &PluginWorld<'_>, viewer: u128, other: u128, hidden: bool) {
-    if viewer == other {
-        return;
-    }
-    let Some((sink, entry)) =
-        w.1.parts()
-            .roster
-            .players
-            .set_hidden(Uuid(viewer), other, hidden)
-    else {
-        return;
-    };
-    match (hidden, entry) {
-        (true, Some(_)) => {
-            sink.send(&PlayerInfoRemove {
-                ids: vec![WireUuid(other)],
-            });
-        }
-        (false, Some(entry)) => {
-            sink.send(&hybrid_game::player::player_info_add([&entry]));
-        }
-        _ => {}
-    }
 }
 
 /// The ticks left of a player's item cooldown group.

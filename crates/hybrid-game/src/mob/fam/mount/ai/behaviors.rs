@@ -543,7 +543,9 @@ fn breeze_shoot_tick(t: &mut Tick<'_, '_>) {
     let mut own = crate::mob::missile::new_projectile_random(&t.level.seeds);
     let velocity = super::super::wind::movement_to_shoot(&mut own, dir, 0.7, uncertainty);
     let rot = super::super::wind::rotation_of(velocity);
-    let data = super::super::wind::new_charge(crate::mob::missile::MissileKind::BreezeWindCharge);
+    let mut data =
+        super::super::wind::new_charge(crate::mob::missile::MissileKind::BreezeWindCharge);
+    data.random_state = own.state();
     crate::mob::missile::spawn_shot(t, Vec3::new(p.x, firing, p.z), velocity, rot, data);
     crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_BREEZE_SHOOT, 1.5, 1.0);
 }

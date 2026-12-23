@@ -11,7 +11,7 @@ use hybrid_protocol::frame::encode_frame;
 use hybrid_protocol::tap::{BatchMark, PacketTap, Stage, Verdict};
 use hybrid_protocol::{SharedPacket, State};
 use hybrid_world::entity::EntityId;
-use hybrid_world::tracking::{EntityTracker, EntityUpdate, Message, TrackerOutput};
+use hybrid_world::tracking::{EntityUpdate, Message, SeenBy, TrackerOutput};
 
 /// Frames packets into the arena once for all viewers, through the broadcast stage of the
 /// packet listeners.
@@ -78,7 +78,7 @@ impl KnownVehicles {
         &mut self,
         entities: &Entities,
         updates: &TrackerOutput,
-        tracker: &dyn EntityTracker,
+        seen: &SeenBy,
         index: usize,
         message: &Message,
     ) -> Option<(EntityId, Vec<EntityId>)> {
@@ -103,14 +103,10 @@ impl KnownVehicles {
             .filter(|&&(e, i, _)| e == vehicle && i > index)
             .filter_map(|&(_, i, spawn)| {
                 let m = updates.messages().get(i)?;
-                Some((spawn, updates.viewers_of(m, tracker)))
+                Some((spawn, updates.viewers_of(m, seen)))
             });
-        knowing(
-            updates.viewers_of(message, tracker),
-            tracker.seen_by(vehicle),
-            &later,
-        )
-        .map(|keep| (vehicle, keep))
+        knowing(updates.viewers_of(message, seen), seen.get(vehicle), &later)
+            .map(|keep| (vehicle, keep))
     }
 }
 

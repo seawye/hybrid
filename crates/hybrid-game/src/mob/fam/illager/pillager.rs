@@ -55,6 +55,7 @@ pub fn finalize_spawn(
     data: Option<&hybrid_gamedata::GameData>,
     m: &mut MobData,
     ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
 ) {
     m.equipment.set(
         EquipmentSlot::MainHand,
@@ -67,9 +68,10 @@ pub fn finalize_spawn(
         EquipmentSlot::MainHand,
         0.25,
         ctx.special_multiplier,
+        random,
     );
-    if m.random.next_int_bounded(300) == 0 {
-        enchant_piercing(data, m, ctx.special_multiplier);
+    if random.next_int_bounded(300) == 0 {
+        enchant_piercing(data, m, ctx.special_multiplier, random);
     }
     for slot in [
         EquipmentSlot::Feet,
@@ -77,7 +79,7 @@ pub fn finalize_spawn(
         EquipmentSlot::Chest,
         EquipmentSlot::Head,
     ] {
-        equipment::enchant_spawned(data, m, slot, 0.5, ctx.special_multiplier);
+        equipment::enchant_spawned(data, m, slot, 0.5, ctx.special_multiplier, random);
     }
 }
 
@@ -86,6 +88,7 @@ fn enchant_piercing(
     game_data: Option<&hybrid_gamedata::GameData>,
     m: &mut MobData,
     special_multiplier: f32,
+    random: &mut crate::mob::fam::SpawnRandom,
 ) {
     let Some(data) = game_data else {
         return;
@@ -98,7 +101,7 @@ fn enchant_piercing(
         &mut s,
         names::enchantment_provider::PILLAGER_SPAWN_CROSSBOW,
         special_multiplier,
-        &mut m.random,
+        random,
     );
     m.equipment.set(EquipmentSlot::MainHand, s);
 }

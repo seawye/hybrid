@@ -87,7 +87,7 @@ fn kind_gene(m: &MobData) -> u8 {
 }
 
 /// `Gene.getRandom`.
-pub fn random_gene(r: &mut LegacyRandom) -> u8 {
+pub fn random_gene(r: &mut impl RandomSource) -> u8 {
     match r.next_int_bounded(16) {
         0 => gene::LAZY,
         1 => gene::WORRIED,
@@ -254,14 +254,18 @@ fn set_attributes(m: &mut MobData) {
 }
 
 /// `finalizeSpawn`: random genes.
-pub fn finalize_spawn(m: &mut MobData, ctx: &mut SpawnContext<'_>) {
-    let main = random_gene(&mut m.random);
-    let hidden = random_gene(&mut m.random);
+pub fn finalize_spawn(
+    m: &mut MobData,
+    ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
+) {
+    let main = random_gene(random);
+    let hidden = random_gene(random);
     let s = st_mut(m);
     s.main_gene = main;
     s.hidden_gene = hidden;
     set_attributes(m);
-    super::ageable_group(m, ctx, true, 0.2);
+    super::ageable_group(m, ctx, true, 0.2, random);
 }
 
 /// `getAmbientSound`.
@@ -429,9 +433,7 @@ fn handle_eating(t: &mut Tick<'_, '_>) {
                 hybrid_data::tags::item::PANDA_EATS_FROM_GROUND,
             )
         {
-            t.mob()
-                .equipment
-                .set(EquipmentSlot::MainHand, ItemStack::default());
+            crate::equip::tick_set_item_slot(t, EquipmentSlot::MainHand, ItemStack::default());
             crate::mob::equipment::broadcast(t);
             let at = t.pos();
             let eat = crate::game_events::events().eat;
@@ -545,7 +547,7 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
     let (baby, age, in_love, sitting) =
         (m.baby, m.age, m.in_love, st(m).panda_flags & SITTING != 0);
     let (age_locked, in_water) = (m.age_locked, m.fluids.in_water());
-    if m.target.is_some()
+    if crate::mob::goals::has_target(ix.ents, ix.env.difficulty, ix.target)
         && let Some(m) = ix.ents.mob_mut(ix.target)
     {
         st_mut(m).got_bamboo = true;
@@ -580,10 +582,13 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
         let s = st_mut(m);
         s.panda_flags |= SITTING;
         s.eat = 1;
-        std::mem::replace(&mut m.equipment.items[0], one)
+        crate::equip::mob_swap_slot(m, EquipmentSlot::MainHand, one)
     });
-    if let Some(current) = current
-        && !current.is_empty()
+    let Some((current, equipped)) = current else {
+        return Interaction::Pass;
+    };
+    equipped.emit_to(ix.ents, ix.env.out, ix.target);
+    if !current.is_empty()
         && !infinite
         && let Some(pos) = ix.ents.store.get(ix.target).map(|e| e.pos())
     {
@@ -654,9 +659,10 @@ pub fn pick_up(t: &mut Tick<'_, '_>, item: EntityId) -> bool {
         return false;
     };
     let count = stack.count;
-    let m = t.mob();
-    m.equipment.set(EquipmentSlot::MainHand, stack);
-    m.equipment.set_guaranteed_drop(EquipmentSlot::MainHand);
+    crate::equip::tick_set_item_slot(t, EquipmentSlot::MainHand, stack);
+    t.mob()
+        .equipment
+        .set_guaranteed_drop(EquipmentSlot::MainHand);
     crate::mob::equipment::take(t, item, count);
     t.cx.discarded.push(item);
     crate::mob::equipment::broadcast(t);
@@ -869,9 +875,8 @@ pub fn stop(t: &mut Tick<'_, '_>, g: &mut Goal) {
             let held = t.mob_ref().equipment.get(EquipmentSlot::MainHand).clone();
             if !held.is_empty() {
                 crate::mob::equipment::spawn_at_location(t, held, 0.0);
-                t.mob()
-                    .equipment
-                    .set(EquipmentSlot::MainHand, ItemStack::default());
+                let empty = ItemStack::default();
+                crate::equip::tick_set_item_slot(t, EquipmentSlot::MainHand, empty);
                 crate::mob::equipment::broadcast(t);
                 let lazy = kind_gene(t.mob_ref()) == gene::LAZY;
                 let r = &mut t.mob().random;

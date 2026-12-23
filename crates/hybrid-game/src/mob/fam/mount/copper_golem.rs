@@ -222,15 +222,14 @@ fn turn_to_statue(t: &mut Tick<'_, '_>) {
     let name = t.mob_ref().custom_name.clone();
     t.cx.actions.push(WorldAction::StatueName(pos, name));
     // `dropPreservedEquipment`.
-    let pos_v = t.pos();
     for slot in crate::mob::equipment::SLOTS {
         let m = t.mob();
         if m.equipment.drop_chance(slot) > 1.0 && !m.equipment.get(slot).is_empty() {
-            let stack = std::mem::take(&mut m.equipment.items[usize::from(slot.ordinal())]);
+            let (stack, equipped) = crate::equip::mob_swap_slot(m, slot, ItemStack::default());
+            equipped.emit_to(t.ents, t.env.out, t.id);
             crate::mob::equipment::spawn_at_location(t, stack, 0.0);
         }
     }
-    let _ = pos_v;
     super::make_sound(t, names::sound_event::ENTITY_COPPER_GOLEM_BECOME_STATUE);
     let m = t.mob();
     m.removed = true;
@@ -277,8 +276,8 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
     if ix.stack.is_empty() && !held.is_empty() {
         let player_pos = ix.ents.store.get(ix.player).map_or(pos, |e| e.pos());
         if let Some(m) = ix.ents.mob_mut(ix.target) {
-            m.equipment
-                .set(EquipmentSlot::MainHand, ItemStack::default());
+            crate::equip::mob_set_slot(m, EquipmentSlot::MainHand, ItemStack::default())
+                .emit_to(ix.ents, ix.env.out, ix.target);
         }
         // `detectEquipmentUpdates`.
         if let Some(e) = crate::mob::equipment::tracking_update(ix.ents, ix.target) {
@@ -390,12 +389,12 @@ pub(crate) fn shear(
         1.0,
         1.0,
     );
-    let antenna = ents
-        .mob_mut(target)
-        .map(|m| {
-            std::mem::take(&mut m.equipment.items[usize::from(EquipmentSlot::Saddle.ordinal())])
-        })
-        .unwrap_or_default();
+    let Some(m) = ents.mob_mut(target) else {
+        return;
+    };
+    let (antenna, equipped) =
+        crate::equip::mob_swap_slot(m, EquipmentSlot::Saddle, ItemStack::default());
+    equipped.emit_to(ents, env.out, target);
     // `detectEquipmentUpdates`.
     if let Some(e) = crate::mob::equipment::tracking_update(ents, target) {
         env.out.push(e);

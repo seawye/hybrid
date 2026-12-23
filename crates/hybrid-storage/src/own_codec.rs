@@ -37,7 +37,7 @@ use hybrid_chunk::{
 };
 use hybrid_data::version::DATA_VERSION;
 
-use crate::compression::{zstd_compress, zstd_decompress};
+use crate::compression::{LARGE_RECORD, index_len, large_fits, zstd_compress, zstd_decompress};
 use crate::upgrade::{IdRemap, Upgrades};
 
 /// Version of the record layout.
@@ -253,7 +253,7 @@ impl OwnCodec {
         }
         let meta = RecordMeta {
             data_version: DATA_VERSION as u32,
-            raw_len: u32::try_from(out.len()).unwrap_or(u32::MAX),
+            raw_len: index_len(out.len()),
             checksum: 0,
             status: chunk.status as u8,
             flags: flags & !(FLAG_EXTRA | FLAG_BIOME_RETROGEN),
@@ -351,13 +351,21 @@ impl OwnCodec {
             let kind = r.u16()?;
             let len = r.u32()? as usize;
             let kind = (kind != NO_KIND).then_some(kind);
+            let nbt = r.take(len)?;
+            if len > LARGE_RECORD {
+                // It is read as a tree once its chunk goes live: checked before that.
+                let mut budget = hybrid_nbt::Budget::record(len);
+                hybrid_nbt::read::skip_network(nbt, &mut budget)
+                    .map_err(|e| invalid(pos, format!("block entity: {e:?}")))?;
+                large_fits(usize::try_from(budget.usage() / 2).unwrap_or(usize::MAX))?;
+            }
             block_entities.push(BlockEntityData {
                 pos: at,
                 kind: match ids {
                     None => kind,
                     Some(ids) => kind.and_then(|kind| ids.block_entity_type(kind)),
                 },
-                nbt: Arc::from(r.take(len)?),
+                nbt: Arc::from(nbt),
             });
         }
         let ticks = read_saved_ticks(&mut r, ids)?;
@@ -399,6 +407,7 @@ impl OwnCodec {
             generation: None,
             noise_biomes: noise_biomes.map(Arc::from),
             retrogen_noise_biomes: None,
+            plugin_writes: hybrid_chunk::slots::PluginWrites::default(),
             biome_retrogen,
             block_entities_pending: status < ChunkStatus::Full || biome_retrogen,
             blending,
@@ -833,7 +842,7 @@ fn stream_root(
     let nbt = zstd_decompress(record).map_err(|e| invalid(pos, e))?;
     let root = crate::read_root(pos, &nbt)?;
     // Converted NBT streams in V1 only carried the raw length.
-    if nbt.len() != meta.raw_len as usize
+    if index_len(nbt.len()) != meta.raw_len
         || meta.flags != 0
         || (meta.data_version == 0 && meta.status != 0)
         || (meta.data_version != 0
@@ -854,7 +863,7 @@ impl ChunkCodec for OwnCodec {
         record: &[u8],
     ) -> io::Result<Decoded<ProtoChunk>> {
         let raw = zstd_decompress(record).map_err(|e| invalid(pos, e))?;
-        if raw.len() != meta.raw_len as usize
+        if index_len(raw.len()) != meta.raw_len
             || raw.len() < 7
             || raw[1] != meta.status
             || raw[2] & 7 != meta.flags
@@ -902,7 +911,7 @@ impl ChunkCodec for OwnCodec {
             .map_err(|e| invalid(chunk.pos, format!("{e:?}")))?;
         let meta = RecordMeta {
             data_version: DATA_VERSION as u32,
-            raw_len: u32::try_from(nbt.len()).unwrap_or(u32::MAX),
+            raw_len: index_len(nbt.len()),
             checksum: 0,
             status: RecordMeta::STATUS_UNKNOWN,
             flags: 0,
@@ -929,7 +938,7 @@ impl ChunkCodec for OwnCodec {
             .map_err(|e| invalid(chunk.pos, format!("{e:?}")))?;
         let meta = RecordMeta {
             data_version: DATA_VERSION as u32,
-            raw_len: u32::try_from(nbt.len()).unwrap_or(u32::MAX),
+            raw_len: index_len(nbt.len()),
             checksum: 0,
             status: RecordMeta::STATUS_UNKNOWN,
             flags: 0,

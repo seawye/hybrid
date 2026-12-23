@@ -13,6 +13,7 @@ publish = false
 [dependencies]
 hybrid-base.workspace = true
 hybrid-block.workspace = true
+hybrid-chunk.workspace = true
 hybrid-command.workspace = true
 hybrid-config.workspace = true
 hybrid-data.workspace = true

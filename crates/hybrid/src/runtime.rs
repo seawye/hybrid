@@ -89,7 +89,7 @@ enum Step {
 struct Found {
     /// Native plugin packages.
     packages: bool,
-    /// Paper and Spigot jars.
+    /// Plugins a layer runs: Paper and Spigot jars, WebAssembly plugins.
     jars: bool,
 }
 
@@ -136,7 +136,8 @@ pub fn dispatch(dir: &Path, version: &str, note: Option<&str>) -> Outcome {
     let plugins = dir.join("plugins");
     let in_plugins = Found {
         packages: loader::has_packages(&plugins),
-        jars: !loader::bukkit_jars(&plugins).is_empty(),
+        jars: !loader::bukkit_jars(&plugins).is_empty()
+            || !loader::wasm_plugins(&plugins).is_empty(),
     };
     let Ok(exe) = std::env::current_exe() else {
         return cannot_load("cannot find the server program", None);

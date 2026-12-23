@@ -162,6 +162,10 @@ decl! {
             LOADED = 1,
             /// An extra world (own folder); otherwise a dimension of the default world.
             EXTRA = 2,
+            /// Since 1.21. Its built-in generator is the flat one (Bukkit's `WorldType.FLAT`),
+            /// also when a plugin generator replaces it. Not set before the world was first
+            /// loaded.
+            FLAT = 4,
         }
         /// Flags of an explosion (`explode`, the event `ENTITY_EXPLODE`).
         pub mod explode_flag: u32 {
@@ -309,6 +313,10 @@ decl! {
             /// default world's overworld (Paper's `World.getWorldPath`). Empty before the world
             /// was first loaded.
             pub dimension_dir: Str,
+            /// Since 1.20, present when `size` covers it. The UUID plugins know the world by
+            /// (Bukkit's `World.getUID`): the one Paper keeps in its folder. It stays the same
+            /// over restarts. Nil before the world was first loaded.
+            pub uid: Uuid,
         }
         /// A world's weather as `level.dat` keeps it: times in ticks, 0 when not set (Vanilla
         /// then rolls a new one).
@@ -542,7 +550,7 @@ output_by_pointer!(
 
 interface! {
     /// The worlds.
-    pub interface Worlds = "hybrid.worlds" (1, 19), export hybrid_worlds {
+    pub interface Worlds = "hybrid.worlds" (1, 21), export hybrid_worlds {
         /// The worlds, loaded or not, in index order.
         fn list(plugin: PluginId) -> Each<WorldHandle> [global];
         /// What a world is (one element).
@@ -565,8 +573,8 @@ interface! {
         fn time(plugin: PluginId, world: WorldHandle) -> i64 [global];
         /// Sets the time of day (`/time set`).
         fn set_time(plugin: PluginId, world: WorldHandle, time: i64) [global];
-        /// The weather. The weather is the server's (Vanilla keeps one for all dimensions), so
-        /// every world reports the same.
+        /// The weather: the world's own, or that of the main world while all worlds share it
+        /// (`worlds.separate-values`).
         fn weather(plugin: PluginId, world: WorldHandle) -> WeatherInfo [global];
         /// Sets the weather ([`weather`]) for a duration in ticks (-1: Vanilla's random
         /// duration), as `/weather`.

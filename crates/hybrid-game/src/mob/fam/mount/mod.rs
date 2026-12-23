@@ -102,9 +102,14 @@ fn load_ageable(m: &mut MobData, tag: &Compound, can_be_baby: bool) {
 
 /// `AgeableMob.finalizeSpawn` with `AgeableMobGroupData(babyChance)`: later members of a
 /// group spawn as babies by chance.
-fn finalize_ageable(m: &mut MobData, ctx: &SpawnContext<'_>, baby_chance: f32) {
+fn finalize_ageable(
+    m: &mut MobData,
+    ctx: &SpawnContext<'_>,
+    baby_chance: f32,
+    random: &mut crate::mob::fam::SpawnRandom,
+) {
     use hybrid_base::random::RandomSource;
-    if ctx.group_index > 0 && m.random.next_float() <= baby_chance {
+    if ctx.group_index > 0 && random.next_float() <= baby_chance {
         m.age = crate::mob::age_lock::baby_start_age(m.kind);
         m.baby = true;
     }
@@ -112,7 +117,7 @@ fn finalize_ageable(m: &mut MobData, ctx: &SpawnContext<'_>, baby_chance: f32) {
 
 /// The game time of a spawn (0 without a level).
 fn spawn_time(ctx: &SpawnContext<'_>) -> i64 {
-    ctx.level.map_or(0, Level::game_time)
+    ctx.game_time()
 }
 
 /// `Animal`'s pathfinding malus: burning blocks are avoided.
@@ -369,19 +374,20 @@ impl FamilyHooks for Hooks {
         game_data: Option<&hybrid_gamedata::GameData>,
         m: &mut MobData,
         ctx: &mut SpawnContext<'_>,
+        random: &mut crate::mob::fam::SpawnRandom,
     ) {
         match m.kind {
             Kind::Camel => {
                 camel::finalize(m, ctx);
-                finalize_ageable(m, ctx, 0.2);
+                finalize_ageable(m, ctx, 0.2, random);
             }
             Kind::CamelHusk => camel::finalize(m, ctx),
-            Kind::HappyGhast => finalize_ageable(m, ctx, 0.05),
+            Kind::HappyGhast => finalize_ageable(m, ctx, 0.05, random),
             Kind::Nautilus => {
-                nautilus::finalize(game_data, m, ctx);
-                finalize_ageable(m, ctx, 0.05);
+                nautilus::finalize(game_data, m, ctx, random);
+                finalize_ageable(m, ctx, 0.05, random);
             }
-            Kind::ZombieNautilus => nautilus::finalize(game_data, m, ctx),
+            Kind::ZombieNautilus => nautilus::finalize(game_data, m, ctx, random),
             Kind::CopperGolem => copper_golem::finalize(m),
             _ => {}
         }
@@ -505,12 +511,6 @@ impl FamilyHooks for Hooks {
             Kind::Nautilus | Kind::ZombieNautilus => nautilus::after_hurt(h),
             Kind::CopperGolem => copper_golem::after_hurt(h),
             _ => {}
-        }
-    }
-
-    fn on_die(h: &mut Hurt<'_, '_>) {
-        if h.ents.mob(h.target).is_some_and(|m| m.kind == Kind::Allay) {
-            allay::on_die(h);
         }
     }
 

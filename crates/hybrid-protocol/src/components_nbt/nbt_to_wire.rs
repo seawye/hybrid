@@ -1,14 +1,15 @@
 //! Conversion of component values from NBT to the wire.
 
 use super::{
-    Conv, F, M, PROPERTY, S, SKIN_PATCH, compound, double, elements, float, int, long, rgb, schema,
-    snbt_or_compound, string, type_by_name, type_name, uuid, write_bool, write_tag,
+    Conv, F, M, PROPERTY, S, SKIN_PATCH, STACK_SIZES, compound, double, elements, float, int, long,
+    rgb, schema, snbt_or_compound, string, type_by_name, type_name, uuid, write_bool, write_tag,
 };
 use crate::codec::{Error, Result, write_len, write_str, write_varint};
 use hybrid_base::BlockPos;
 use hybrid_data::names;
 use hybrid_data::registry::{HolderSetRef, qualify};
 use hybrid_nbt::{Compound, List, Tag};
+use std::borrow::Cow;
 use uuid::uuid_from_tag;
 
 impl Conv<'_> {
@@ -26,11 +27,19 @@ impl Conv<'_> {
     }
 
     fn wire(&mut self, s: S, tag: &Tag, out: &mut Vec<u8>) -> Result<()> {
+        self.at.work.charge(1)?;
         match s {
             S::Unit => {
                 compound(tag)?;
             }
             S::VarInt => write_varint(out, int(tag)?),
+            S::StackSize => {
+                let size = int(tag)?;
+                if self.strict && !STACK_SIZES.contains(&size) {
+                    return Err(Error::Invalid("max stack size"));
+                }
+                write_varint(out, size.clamp(*STACK_SIZES.start(), *STACK_SIZES.end()));
+            }
             S::Int => out.extend_from_slice(&int(tag)?.to_be_bytes()),
             S::Rgb => out.extend_from_slice(&rgb(tag)?.to_be_bytes()),
             S::Float => out.extend_from_slice(&float(tag)?.to_be_bytes()),
@@ -40,12 +49,7 @@ impl Conv<'_> {
             S::Str => write_str(out, string(tag)?),
             S::Id => write_str(out, &qualify(string(tag)?)),
             S::Tag => write_tag(tag, out)?,
-            // Vanilla holds the decoded component and writes it back in its own form; a tag
-            // the codec rejects is kept as it is.
-            S::Text => match crate::text::Component::try_from_nbt(tag) {
-                Ok(text) => write_tag(&text.to_nbt(), out)?,
-                Err(_) => write_tag(tag, out)?,
-            },
+            S::Text => self.text_to_wire(tag, out)?,
             S::Compound => {
                 compound(tag)?;
                 write_tag(tag, out)?;
@@ -127,10 +131,7 @@ impl Conv<'_> {
                 }
             },
             S::Template => {
-                self.deeper()?;
-                let result = self.template_to_wire(tag, out);
-                self.shallower();
-                result?;
+                self.nested(|c| c.template_to_wire(tag, out))?;
             }
             S::Typed(registry) => {
                 let c = &snbt_or_compound(tag)?;
@@ -156,6 +157,19 @@ impl Conv<'_> {
             },
         }
         Ok(())
+    }
+
+    /// [`S::Text`]: Vanilla holds the decoded component and writes it back in its own form. A
+    /// value that is only checked needs no form of the text, just any valid one.
+    #[inline(never)]
+    fn text_to_wire(&self, tag: &Tag, out: &mut Vec<u8>) -> Result<()> {
+        let text = crate::text::Component::from_nbt_at(tag, self.at)
+            .map_err(|_| Error::Invalid("text component"))?;
+        if self.at.check_only {
+            write_tag(&Tag::String(String::new()), out)
+        } else {
+            write_tag(&text.to_nbt(), out)
+        }
     }
 
     /// [`S::Holder`]: the id + 1 of a name, or 0 and the inline value.
@@ -198,7 +212,7 @@ impl Conv<'_> {
             return Ok(());
         }
         let items = match tag {
-            Tag::String(_) => vec![tag.clone()],
+            Tag::String(_) => Cow::Borrowed(std::slice::from_ref(tag)),
             _ => elements(tag)?,
         };
         let n = items
@@ -207,7 +221,7 @@ impl Conv<'_> {
             .and_then(|n| i32::try_from(n).ok())
             .ok_or(Error::Invalid("holder set size"))?;
         write_varint(out, n);
-        for item in &items {
+        for item in items.iter() {
             self.write_entry_id(registry, string(item)?, out)?;
         }
         Ok(())
@@ -224,7 +238,7 @@ impl Conv<'_> {
         } else {
             write_len(out, items.len());
         }
-        for item in &items {
+        for item in items.iter() {
             self.wire(*e, item, out)?;
         }
         Ok(())
@@ -237,10 +251,10 @@ impl Conv<'_> {
             Tag::List(_) | Tag::ByteArray(_) | Tag::IntArray(_) | Tag::LongArray(_) => {
                 elements(tag)?
             }
-            _ => vec![tag.clone()],
+            _ => Cow::Borrowed(std::slice::from_ref(tag)),
         };
         write_len(out, items.len());
-        for item in &items {
+        for item in items.iter() {
             self.wire(*e, item, out)?;
         }
         Ok(())
@@ -279,18 +293,14 @@ impl Conv<'_> {
     fn exact_to_wire(&mut self, tag: &Tag, out: &mut Vec<u8>) -> Result<()> {
         let c = compound(tag)?;
         write_len(out, c.len());
-        self.deeper()?;
-        let result = (|| -> Result<()> {
+        self.nested(|conv| {
             for (key, value) in c.iter() {
                 let t = type_by_name(key).ok_or(Error::Invalid("component type"))?;
                 write_varint(out, i32::from(t));
-                self.value_to_wire(t, value, out)?;
+                conv.value_to_wire(t, value, out)?;
             }
             Ok(())
-        })();
-        self.shallower();
-        result?;
-        Ok(())
+        })
     }
 
     /// [`S::Predicates`]: predicate types or component types with an NBT value.
@@ -320,7 +330,7 @@ impl Conv<'_> {
     fn container_to_wire(&mut self, tag: &Tag, out: &mut Vec<u8>) -> Result<()> {
         let mut slots: Vec<Option<&Tag>> = Vec::new();
         let entries = elements(tag)?;
-        for entry in &entries {
+        for entry in entries.iter() {
             let c = compound(entry)?;
             let slot = usize::try_from(int(c.get("slot").ok_or(Error::Invalid("slot"))?)?)
                 .ok()
@@ -461,10 +471,10 @@ impl Conv<'_> {
             Some(Tag::Compound(map)) => {
                 let mut list = Vec::new();
                 for (name, values) in map.iter() {
-                    for value in elements(values)? {
+                    for value in elements(values)?.iter() {
                         let mut p = Compound::new();
                         p.insert("name", name);
-                        p.insert("value", value);
+                        p.insert("value", value.clone());
                         list.push(Tag::Compound(p));
                     }
                 }

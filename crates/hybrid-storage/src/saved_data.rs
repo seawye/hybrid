@@ -120,6 +120,20 @@ impl SavedDataStore {
         });
     }
 
+    /// Queues a change of `id` that keeps the entries `change` does not touch: it gets the
+    /// data as the file holds it then (empty without one). `part` names what changes, so that
+    /// changes of other parts never replace this one when it has to be tried again.
+    pub fn update(&self, id: &str, part: &str, change: impl Fn(&mut Compound) + Send + 'static) {
+        let dir = self.dir.clone();
+        let id = id.to_owned();
+        let key = format!("saved data {} {id} {part}", dir.display());
+        self.writes.submit(&self.writer, key, move || {
+            let mut data = read_saved_data(&dir, &id)?.unwrap_or_default();
+            change(&mut data);
+            write_saved_data(&dir, &id, data)
+        });
+    }
+
     /// Waits until every write queued before this call is done.
     pub fn flush(&self) {
         self.writer.flush();

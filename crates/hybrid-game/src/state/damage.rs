@@ -40,6 +40,9 @@ pub struct DamageSource {
     /// `isCreativePlayer`: the causing entity is a player in creative mode, whose damage the
     /// `Invulnerable` tag does not stop. Set by the callers that have the entities.
     pub cause_creative_player: bool,
+    /// Paper's `eventEntityDamager`: the entity the plugins' damage event shows where Vanilla's
+    /// source has no direct entity (a wither skull or evoker fangs without an owner).
+    pub event_damager: Option<EntityId>,
 }
 
 /// A player in another world that caused damage: its UUID, world number and which player
@@ -49,6 +52,14 @@ pub struct RemoteCause {
     pub uuid: u128,
     pub world: u16,
     pub life: u64,
+}
+
+/// The entities behind a damage source as the enchantments of a hurt player see them, read
+/// before the player is borrowed ([`crate::mob::attack::attackers`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Attackers {
+    pub cause: Option<hybrid_gamedata::predicate::EntityFacts>,
+    pub direct: Option<hybrid_gamedata::predicate::EntityFacts>,
 }
 
 impl DamageSource {
@@ -68,7 +79,13 @@ impl DamageSource {
             own_blocked_by_item: false,
             remote: None,
             cause_creative_player: false,
+            event_damager: None,
         }
+    }
+
+    /// `isDirect`: the causing entity is the direct one; also without any entity.
+    pub fn is_direct(&self) -> bool {
+        self.cause == self.direct
     }
 
     /// The horizontal direction towards the attacker for the default knockback

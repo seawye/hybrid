@@ -233,6 +233,9 @@ fn button_check_pressed(level: &mut Level, state: BlockState, pos: BlockPos) {
     };
     let should_be_pressed = arrow.is_some();
     if should_be_pressed != powered(state) {
+        if arrow.is_some_and(|a| crate::block::contact::physical_cancelled(level, pos, a)) {
+            return;
+        }
         let (old, new) = if should_be_pressed { (0, 15) } else { (15, 0) };
         if (crate::block::hook_events::redstone(level, pos, state, old, new) > 0)
             != should_be_pressed

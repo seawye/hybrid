@@ -1,3 +1,0 @@
-tick = 140
-cause = "End dragon session replay (bot scenario end_dragon, recording without dragon fight data, so both servers create a fresh dragon): the dragon_fireball the dragon shoots in its strafe phase spawns about 0.4/0.3/0.7 blocks off Vanilla's position with a slightly different direction, while the dragon itself still matches; likely the head part position or the aim of DragonStrafePlayerPhase (fireball origin and direction) is computed from another state than Vanilla's"
-owner = "gameplay-developer #1148"

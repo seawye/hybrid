@@ -1,0 +1,797 @@
+{
+  "description": "Enchantment requirements on every part of `entity_properties` the entity itself answers: effects, equipment, team, passenger, vehicle, nbt, entity tags, slots, target and components of the victim, the statistics, recipes, advancements, level, input, food and looked at entity of the attacking player, in the damage, armour effectiveness, protection, immunity, post attack, experience, tick, location and block hit effects, for mobs and for players inside and outside their own tick.",
+  "tier": "fast",
+  "dimensions": true,
+  "datapack": "enchant_entity_predicate",
+  "player_state": true,
+  "rules": {
+    "spawn_monsters": "false",
+    "natural_health_regeneration": "false"
+  },
+  "region": [
+    [
+      0,
+      -62,
+      0
+    ],
+    [
+      15,
+      -55,
+      15
+    ]
+  ],
+  "ticks": 210,
+  "entities": [
+    {
+      "name": "steve",
+      "type": "minecraft:player",
+      "pos": [
+        4.5,
+        -60.0,
+        4.5
+      ],
+      "rot": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "alex",
+      "type": "minecraft:player",
+      "pos": [
+        11.5,
+        -60.0,
+        4.5
+      ],
+      "rot": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "herobrine",
+      "type": "minecraft:player",
+      "pos": [
+        11.5,
+        -60.0,
+        11.5
+      ],
+      "rot": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "husk",
+      "type": "minecraft:husk",
+      "pos": [
+        3.5,
+        -60.0,
+        7.0
+      ],
+      "rot": [
+        0,
+        0
+      ],
+      "seed": 43
+    },
+    {
+      "name": "cow",
+      "type": "minecraft:cow",
+      "pos": [
+        6.5,
+        -60.0,
+        6.5
+      ],
+      "rot": [
+        0,
+        0
+      ],
+      "seed": 44
+    },
+    {
+      "name": "pig",
+      "type": "minecraft:cow",
+      "pos": [
+        1.5,
+        -60.0,
+        4.5
+      ],
+      "rot": [
+        0,
+        0
+      ],
+      "seed": 45
+    },
+    {
+      "name": "hunter",
+      "type": "minecraft:husk",
+      "pos": [
+        4.5,
+        -60.0,
+        1.5
+      ],
+      "rot": [
+        0,
+        0
+      ],
+      "seed": 46
+    },
+    {
+      "name": "target",
+      "type": "minecraft:husk",
+      "pos": [
+        11.5,
+        -60.0,
+        7.2
+      ],
+      "rot": [
+        0,
+        0
+      ],
+      "seed": 47
+    }
+  ],
+  "actions": [
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "data merge entity @e[type=minecraft:husk,x=3.5,y=-60,z=7.0,distance=..0.6,limit=1] {NoAI:1b,Tags:[\"marked\"],attributes:[{id:\"minecraft:max_health\",base:1000.0}],PersistenceRequired:1b}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "data merge entity @e[type=minecraft:cow,x=6.5,y=-60,z=6.5,distance=..0.6,limit=1] {NoAI:1b,variant:\"minecraft:cold\",attributes:[{id:\"minecraft:max_health\",base:1000.0}],PersistenceRequired:1b}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "data merge entity @e[type=minecraft:cow,x=1.5,y=-60,z=4.5,distance=..0.6,limit=1] {NoAI:1b,variant:\"minecraft:warm\",Tags:[\"marked\",\"plain\"],attributes:[{id:\"minecraft:max_health\",base:1000.0}],PersistenceRequired:1b}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "data merge entity @e[type=minecraft:husk,x=4.5,y=-60,z=1.5,distance=..0.6,limit=1] {attributes:[{id:\"minecraft:max_health\",base:1000.0},{id:\"minecraft:movement_speed\",base:0.0},{id:\"minecraft:attack_damage\",base:0.0}],PersistenceRequired:1b}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "data merge entity @e[type=minecraft:husk,x=11.5,y=-60,z=7.2,distance=..0.6,limit=1] {NoAI:1b,attributes:[{id:\"minecraft:max_health\",base:1000.0}],PersistenceRequired:1b}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "attribute steve minecraft:max_health base set 1000"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "attribute steve minecraft:attack_speed base set 20"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "attribute alex minecraft:max_health base set 1000"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "attribute alex minecraft:attack_speed base set 20"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "attribute herobrine minecraft:max_health base set 1000"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "attribute herobrine minecraft:attack_speed base set 20"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "team add red"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "team add blue"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "summon minecraft:minecart 1.5 -60 12.5 {Tags:[\"cart\"]}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "summon minecraft:chicken 6.5 -60 12.5 {NoAI:1b,Tags:[\"rider\"],PersistenceRequired:1b}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "item replace entity steve weapon.mainhand with minecraft:stick[minecraft:enchantments={\"hybrid_test:victim\":1}]"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "item replace entity alex weapon.mainhand with minecraft:stick[minecraft:enchantments={\"hybrid_test:attacker\":1}]"
+    },
+    {
+      "tick": 2,
+      "op": "command",
+      "command": "effect give @e[type=cow] minecraft:instant_health 1 9 true"
+    },
+    {
+      "tick": 2,
+      "op": "command",
+      "command": "execute as @e[type=husk] run data modify entity @s Health set value 1000.0f"
+    },
+    {
+      "tick": 2,
+      "op": "command",
+      "command": "effect give steve minecraft:instant_health 1 9 true"
+    },
+    {
+      "tick": 2,
+      "op": "command",
+      "command": "effect give alex minecraft:instant_health 1 9 true"
+    },
+    {
+      "tick": 2,
+      "op": "command",
+      "command": "effect give herobrine minecraft:instant_health 1 9 true"
+    },
+    {
+      "tick": 3,
+      "op": "command",
+      "command": "item replace entity herobrine armor.chest with minecraft:diamond_chestplate[minecraft:enchantments={\"hybrid_test:ward\":1}]"
+    },
+    {
+      "tick": 3,
+      "op": "command",
+      "command": "item replace entity herobrine armor.legs with minecraft:diamond_leggings[minecraft:enchantments={\"hybrid_test:pulse\":1}]"
+    },
+    {
+      "tick": 3,
+      "op": "command",
+      "command": "item replace entity herobrine armor.feet with minecraft:diamond_boots[minecraft:enchantments={\"hybrid_test:stoic\":1}]"
+    },
+    {
+      "tick": 3,
+      "op": "command",
+      "command": "summon minecraft:zombie 13.5 -60 13.5 {NoAI:1b,PersistenceRequired:1b,Tags:[\"z\"]}"
+    },
+    {
+      "tick": 3,
+      "op": "command",
+      "command": "summon minecraft:minecart 14.5 -60 9.5 {Tags:[\"cart\"]}"
+    },
+    {
+      "tick": 3,
+      "op": "command",
+      "command": "summon minecraft:zombie 9.5 -60 13.5 {NoAI:1b,PersistenceRequired:1b,equipment:{legs:{id:\"minecraft:diamond_leggings\",components:{\"minecraft:enchantments\":{\"hybrid_test:pulse\":1}}},offhand:{id:\"minecraft:apple\"}},Tags:[\"w\"]}"
+    },
+    {
+      "tick": 20,
+      "op": "attack_entity",
+      "entity": "steve",
+      "target": "husk"
+    },
+    {
+      "tick": 20,
+      "op": "attack_entity",
+      "entity": "alex",
+      "target": "target"
+    },
+    {
+      "tick": 20,
+      "op": "command",
+      "command": "damage herobrine 50 minecraft:mob_attack by @e[tag=z,limit=1]"
+    },
+    {
+      "tick": 22,
+      "op": "attack_entity",
+      "entity": "steve",
+      "target": "cow"
+    },
+    {
+      "tick": 24,
+      "op": "attack_entity",
+      "entity": "steve",
+      "target": "pig"
+    },
+    {
+      "tick": 26,
+      "op": "attack_entity",
+      "entity": "steve",
+      "target": "hunter"
+    },
+    {
+      "tick": 30,
+      "op": "command",
+      "command": "effect give @e[type=husk] minecraft:speed 1000 1 true"
+    },
+    {
+      "tick": 30,
+      "op": "command",
+      "command": "effect give @e[type=cow] minecraft:speed 1000 0 true"
+    },
+    {
+      "tick": 30,
+      "op": "command",
+      "command": "team join red @e[type=husk,limit=1,tag=marked]"
+    },
+    {
+      "tick": 30,
+      "op": "command",
+      "command": "team join blue @e[type=cow,tag=marked]"
+    },
+    {
+      "tick": 31,
+      "op": "command",
+      "command": "item replace entity @e[type=husk,tag=marked] armor.head with minecraft:stone"
+    },
+    {
+      "tick": 31,
+      "op": "command",
+      "command": "item replace entity @e[type=cow] weapon.offhand with minecraft:apple"
+    },
+    {
+      "tick": 31,
+      "op": "command",
+      "command": "ride @e[type=chicken,limit=1] mount @e[type=cow,limit=1,tag=!marked]"
+    },
+    {
+      "tick": 31,
+      "op": "command",
+      "command": "ride @e[type=cow,limit=1,tag=marked] mount @e[type=minecart,limit=1]"
+    },
+    {
+      "tick": 31,
+      "op": "command",
+      "command": "damage herobrine 50 minecraft:magic"
+    },
+    {
+      "tick": 32,
+      "op": "command",
+      "command": "tp @e[type=minecart,x=1,y=-61,z=12,dx=1,dy=2,dz=1] 1.5 -60 4.5"
+    },
+    {
+      "tick": 32,
+      "op": "command",
+      "command": "item replace entity alex armor.head with minecraft:stone"
+    },
+    {
+      "tick": 33,
+      "op": "command",
+      "command": "effect give herobrine minecraft:poison 3 1 true"
+    },
+    {
+      "tick": 38,
+      "op": "command",
+      "command": "execute as @e[type=husk] run data modify entity @s Health set value 1000.0f"
+    },
+    {
+      "tick": 38,
+      "op": "command",
+      "command": "execute as @e[type=cow] run data modify entity @s Health set value 1000.0f"
+    },
+    {
+      "tick": 39,
+      "op": "command",
+      "command": "execute positioned 11.5 -60 7.2 run data modify entity @e[type=husk,distance=..2,limit=1] Health set value 1000.0f"
+    },
+    {
+      "tick": 40,
+      "op": "attack_entity",
+      "entity": "steve",
+      "target": "husk"
+    },
+    {
+      "tick": 41,
+      "op": "attack_entity",
+      "entity": "alex",
+      "target": "target"
+    },
+    {
+      "tick": 42,
+      "op": "attack_entity",
+      "entity": "steve",
+      "target": "cow"
+    },
+    {
+      "tick": 44,
+      "op": "attack_entity",
+      "entity": "steve",
+      "target": "pig"
+    },
+    {
+      "tick": 44,
+      "op": "command",
+      "command": "experience add alex 6 levels"
+    },
+    {
+      "tick": 45,
+      "op": "command",
+      "command": "team join red herobrine"
+    },
+    {
+      "tick": 45,
+      "op": "command",
+      "command": "team join red @e[tag=w]"
+    },
+    {
+      "tick": 46,
+      "op": "attack_entity",
+      "entity": "steve",
+      "target": "hunter"
+    },
+    {
+      "tick": 50,
+      "op": "command",
+      "command": "tag @e[type=cow] remove plain"
+    },
+    {
+      "tick": 50,
+      "op": "command",
+      "command": "ride @e[type=chicken,limit=1] dismount"
+    },
+    {
+      "tick": 50,
+      "op": "command",
+      "command": "effect clear @e[type=husk]"
+    },
+    {
+      "tick": 50,
+      "op": "command",
+      "command": "team leave @e[type=husk]"
+    },
+    {
+      "tick": 51,
+      "op": "command",
+      "command": "execute positioned 11.5 -60 7.2 run data modify entity @e[type=husk,distance=..2,limit=1] Health set value 1000.0f"
+    },
+    {
+      "tick": 53,
+      "op": "attack_entity",
+      "entity": "alex",
+      "target": "target"
+    },
+    {
+      "tick": 56,
+      "op": "command",
+      "command": "recipe give alex minecraft:diamond_block"
+    },
+    {
+      "tick": 56,
+      "op": "command",
+      "command": "damage herobrine 50 minecraft:mob_attack by @e[tag=z,limit=1]"
+    },
+    {
+      "tick": 58,
+      "op": "command",
+      "command": "execute as @e[type=husk] run data modify entity @s Health set value 1000.0f"
+    },
+    {
+      "tick": 58,
+      "op": "command",
+      "command": "execute as @e[type=cow] run data modify entity @s Health set value 1000.0f"
+    },
+    {
+      "tick": 60,
+      "op": "attack_entity",
+      "entity": "steve",
+      "target": "husk"
+    },
+    {
+      "tick": 62,
+      "op": "attack_entity",
+      "entity": "steve",
+      "target": "cow"
+    },
+    {
+      "tick": 63,
+      "op": "command",
+      "command": "execute positioned 11.5 -60 7.2 run data modify entity @e[type=husk,distance=..2,limit=1] Health set value 1000.0f"
+    },
+    {
+      "tick": 64,
+      "op": "attack_entity",
+      "entity": "steve",
+      "target": "pig"
+    },
+    {
+      "tick": 65,
+      "op": "attack_entity",
+      "entity": "alex",
+      "target": "target"
+    },
+    {
+      "tick": 66,
+      "op": "attack_entity",
+      "entity": "steve",
+      "target": "hunter"
+    },
+    {
+      "tick": 67,
+      "op": "command",
+      "command": "damage herobrine 50 minecraft:magic"
+    },
+    {
+      "tick": 68,
+      "op": "command",
+      "command": "advancement grant alex only hybrid_test:given"
+    },
+    {
+      "tick": 70,
+      "op": "command",
+      "command": "effect give herobrine minecraft:poison 3 1 true"
+    },
+    {
+      "tick": 75,
+      "op": "command",
+      "command": "execute positioned 11.5 -60 7.2 run data modify entity @e[type=husk,distance=..2,limit=1] Health set value 1000.0f"
+    },
+    {
+      "tick": 77,
+      "op": "attack_entity",
+      "entity": "alex",
+      "target": "target"
+    },
+    {
+      "tick": 80,
+      "op": "command",
+      "command": "tp alex 11.5 -60 4.5 180 0"
+    },
+    {
+      "tick": 80,
+      "op": "command",
+      "command": "item replace entity @e[tag=z] armor.head with minecraft:stone"
+    },
+    {
+      "tick": 87,
+      "op": "command",
+      "command": "execute positioned 11.5 -60 7.2 run data modify entity @e[type=husk,distance=..2,limit=1] Health set value 1000.0f"
+    },
+    {
+      "tick": 89,
+      "op": "attack_entity",
+      "entity": "alex",
+      "target": "target"
+    },
+    {
+      "tick": 90,
+      "op": "command",
+      "command": "damage herobrine 50 minecraft:mob_attack by @e[tag=z,limit=1]"
+    },
+    {
+      "tick": 92,
+      "op": "command",
+      "command": "effect give alex minecraft:luck 1000 0 true"
+    },
+    {
+      "tick": 99,
+      "op": "command",
+      "command": "execute positioned 11.5 -60 7.2 run data modify entity @e[type=husk,distance=..2,limit=1] Health set value 1000.0f"
+    },
+    {
+      "tick": 101,
+      "op": "attack_entity",
+      "entity": "alex",
+      "target": "target"
+    },
+    {
+      "tick": 101,
+      "op": "command",
+      "command": "damage herobrine 50 minecraft:magic"
+    },
+    {
+      "tick": 104,
+      "op": "command",
+      "command": "team join blue alex"
+    },
+    {
+      "tick": 104,
+      "op": "command",
+      "command": "ride herobrine mount @e[type=minecart,limit=1,x=14,y=-61,z=9,dx=1,dy=2,dz=1]"
+    },
+    {
+      "tick": 105,
+      "op": "command",
+      "command": "effect give herobrine minecraft:poison 3 1 true"
+    },
+    {
+      "tick": 111,
+      "op": "command",
+      "command": "execute positioned 11.5 -60 7.2 run data modify entity @e[type=husk,distance=..2,limit=1] Health set value 1000.0f"
+    },
+    {
+      "tick": 113,
+      "op": "attack_entity",
+      "entity": "alex",
+      "target": "target"
+    },
+    {
+      "tick": 116,
+      "op": "command",
+      "command": "item replace entity alex hotbar.3 with minecraft:apple 3"
+    },
+    {
+      "tick": 118,
+      "op": "command",
+      "command": "damage herobrine 50 minecraft:mob_attack by @e[tag=z,limit=1]"
+    },
+    {
+      "tick": 123,
+      "op": "command",
+      "command": "execute positioned 11.5 -60 7.2 run data modify entity @e[type=husk,distance=..2,limit=1] Health set value 1000.0f"
+    },
+    {
+      "tick": 125,
+      "op": "attack_entity",
+      "entity": "alex",
+      "target": "target"
+    },
+    {
+      "tick": 128,
+      "op": "command",
+      "command": "tp alex 11.5 -60 4.5 0 0"
+    },
+    {
+      "tick": 129,
+      "op": "command",
+      "command": "damage herobrine 50 minecraft:magic"
+    },
+    {
+      "tick": 131,
+      "op": "command",
+      "command": "ride herobrine dismount"
+    },
+    {
+      "tick": 131,
+      "op": "command",
+      "command": "tag @e[tag=z] add harmless"
+    },
+    {
+      "tick": 132,
+      "op": "command",
+      "command": "item replace entity herobrine weapon.offhand with minecraft:apple"
+    },
+    {
+      "tick": 135,
+      "op": "command",
+      "command": "execute positioned 11.5 -60 7.2 run data modify entity @e[type=husk,distance=..2,limit=1] Health set value 1000.0f"
+    },
+    {
+      "tick": 136,
+      "op": "command",
+      "command": "damage herobrine 50 minecraft:mob_attack by @e[tag=z,limit=1]"
+    },
+    {
+      "tick": 137,
+      "op": "attack_entity",
+      "entity": "alex",
+      "target": "target"
+    },
+    {
+      "tick": 140,
+      "op": "command",
+      "command": "effect give alex minecraft:hunger 5 200 true"
+    },
+    {
+      "tick": 140,
+      "op": "command",
+      "command": "tp herobrine 11.5 -60 10.5"
+    },
+    {
+      "tick": 141,
+      "op": "command",
+      "command": "tp @e[tag=w] 9.5 -60 13.5"
+    },
+    {
+      "tick": 144,
+      "op": "command",
+      "command": "tp herobrine 11.5 -60 12.5"
+    },
+    {
+      "tick": 145,
+      "op": "command",
+      "command": "tp @e[tag=w] 9.5 -60 12.5"
+    },
+    {
+      "tick": 147,
+      "op": "command",
+      "command": "execute positioned 11.5 -60 7.2 run data modify entity @e[type=husk,distance=..2,limit=1] Health set value 1000.0f"
+    },
+    {
+      "tick": 147,
+      "op": "command",
+      "command": "damage herobrine 50 minecraft:magic"
+    },
+    {
+      "tick": 148,
+      "op": "command",
+      "command": "tp herobrine 11.5 -60 10.5"
+    },
+    {
+      "tick": 149,
+      "op": "attack_entity",
+      "entity": "alex",
+      "target": "target"
+    },
+    {
+      "tick": 149,
+      "op": "command",
+      "command": "tp @e[tag=w] 9.5 -60 13.5"
+    },
+    {
+      "tick": 149,
+      "op": "command",
+      "command": "item replace entity herobrine weapon.offhand with minecraft:air"
+    },
+    {
+      "tick": 152,
+      "op": "command",
+      "command": "tp herobrine 11.5 -60 12.5"
+    },
+    {
+      "tick": 153,
+      "op": "command",
+      "command": "tp @e[tag=w] 9.5 -60 12.5"
+    },
+    {
+      "tick": 160,
+      "op": "command",
+      "command": "team leave herobrine"
+    },
+    {
+      "tick": 160,
+      "op": "command",
+      "command": "tp herobrine 11.5 -60 6.5"
+    },
+    {
+      "tick": 160,
+      "op": "command",
+      "command": "team join red @e[type=husk]"
+    },
+    {
+      "tick": 170,
+      "op": "attack_entity",
+      "entity": "alex",
+      "target": "herobrine"
+    },
+    {
+      "tick": 172,
+      "op": "command",
+      "command": "summon minecraft:arrow 2.5 -59 12.0 {Tags:[\"shot\"],Motion:[0.0,-1.0,0.0],weapon:{id:\"minecraft:bow\",count:1,components:{\"minecraft:enchantments\":{\"hybrid_test:shot\":1}}}}"
+    },
+    {
+      "tick": 172,
+      "op": "command",
+      "command": "summon minecraft:arrow 4.5 -59 12.0 {Motion:[0.0,-1.0,0.0],weapon:{id:\"minecraft:bow\",count:1,components:{\"minecraft:enchantments\":{\"hybrid_test:shot\":1}}}}"
+    },
+    {
+      "tick": 172,
+      "op": "command",
+      "command": "summon minecraft:arrow 3.5 -59 9.5 {Motion:[0.0,0.0,-1.0],weapon:{id:\"minecraft:bow\",count:1,components:{\"minecraft:enchantments\":{\"hybrid_test:victim\":1}}}}"
+    },
+    {
+      "tick": 182,
+      "op": "command",
+      "command": "tp herobrine 13.5 -60 11.5"
+    },
+    {
+      "tick": 183,
+      "op": "command",
+      "command": "data modify entity @e[type=husk,x=11,y=-61,z=6,dx=2,dy=3,dz=2,limit=1] Health set value 1.0f"
+    },
+    {
+      "tick": 184,
+      "op": "attack_entity",
+      "entity": "alex",
+      "target": "target"
+    }
+  ]
+}

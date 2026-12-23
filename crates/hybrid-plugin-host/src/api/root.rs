@@ -18,7 +18,7 @@ pub(crate) static ROOT: abi::HostRoot = abi::HostRoot {
 };
 
 /// Every interface: its name, version and table.
-fn tables() -> [(&'static str, u16, u16, *const c_void); 32] {
+fn tables() -> [(&'static str, u16, u16, *const c_void); 35] {
     macro_rules! entry {
         ($module:ident :: $table:ident) => {
             (
@@ -62,6 +62,9 @@ fn tables() -> [(&'static str, u16, u16, *const c_void); 32] {
         entry!(structures::Structures),
         entry!(trim::Trim),
         entry!(services::Services),
+        entry!(audio::Audio),
+        entry!(fakeplayers::FakePlayers),
+        entry!(translations::Translations),
     ]
 }
 
@@ -73,7 +76,7 @@ unsafe extern "C" fn interface(
     minor_out: *mut u16,
 ) -> *const c_void {
     let mut found = std::ptr::null();
-    generate::run(|| {
+    generate::run("root.interface", || {
         super::host(plugin, false, |_| {
             // SAFETY: the plugin's string is valid for the call.
             let name = unsafe { generate::str_arg(name) }?;
@@ -96,7 +99,7 @@ unsafe extern "C" fn interface(
 }
 
 unsafe extern "C" fn log(plugin: PluginId, level: u32, message: abi::Str) {
-    generate::run(|| {
+    generate::run("root.log", || {
         super::host(plugin, false, |call| {
             let level = match level {
                 abi::log_level::ERROR => log::Level::Error,
@@ -118,7 +121,7 @@ unsafe extern "C" fn log(plugin: PluginId, level: u32, message: abi::Str) {
 }
 
 unsafe extern "C" fn last_error(out: *mut abi::StrBuf) -> Status {
-    let (code, message) = LAST_ERROR.with_borrow(|(code, message)| (*code, message.clone()));
+    let (code, message) = LAST_ERROR.with_borrow(|(code, message, _)| (*code, message.clone()));
     if code == status::OK {
         return status::NOT_FOUND;
     }

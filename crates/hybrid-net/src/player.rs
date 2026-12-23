@@ -1,6 +1,7 @@
 //! What the server receives from a connection: the login to decide on, then the player that
 //! finished configuration and enters play.
 
+use crate::limits::Via;
 use crate::outbound::Outbound;
 use std::collections::VecDeque;
 use std::net::SocketAddr;
@@ -10,6 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use tokio::sync::{Notify, oneshot};
 
 use hybrid_protocol::packets::common::ClientInfo;
+use hybrid_protocol::packets::handshake::{plain_host, sent_host};
 use hybrid_protocol::text::Component;
 use hybrid_protocol::types::GameProfile;
 
@@ -176,7 +178,8 @@ impl Injector {
 pub struct ClientDetails {
     protocol: AtomicI32,
     brand: OnceLock<String>,
-    virtual_host: OnceLock<String>,
+    /// The plain `host:port` and the one the client sent ([`ClientDetails::handshake_host`]).
+    virtual_host: OnceLock<(String, String)>,
     resumed: OnceLock<std::time::Duration>,
     received: AtomicU64,
     sent: Arc<crate::sent_log::SentLog>,
@@ -210,6 +213,11 @@ impl ClientDetails {
         self.tunnel.load(Ordering::Relaxed)
     }
 
+    /// How the client's address is known.
+    pub(crate) fn via(&self) -> Via {
+        crate::via(self.tunnel())
+    }
+
     /// The game marks an operator (Vanilla's spam throttle exempts them too): chat, command
     /// and plugin message volume never kicks it, and a burst beyond the inbound queue or the
     /// inbound byte limit makes the connection read slower instead of kicking. Set at the join
@@ -230,12 +238,12 @@ impl ClientDetails {
         let _ = self.brand.set(brand.to_owned());
     }
 
-    /// Keeps the `host:port` the client connected to (from its handshake, without the
-    /// forwarding data a proxy or mod loader appends after a NUL).
+    /// Keeps the `host:port` the client connected to, from its handshake.
     pub(crate) fn set_virtual_host(&self, host: &str, port: u16) {
-        let host = host.split('\0').next().unwrap_or_default();
-        let host = host.strip_suffix('.').unwrap_or(host);
-        let _ = self.virtual_host.set(format!("{host}:{port}"));
+        let (plain, sent) = (plain_host(host), sent_host(host));
+        let _ = self
+            .virtual_host
+            .set((format!("{plain}:{port}"), format!("{sent}:{port}")));
     }
 
     #[inline]
@@ -253,9 +261,15 @@ impl ClientDetails {
         self.brand.get().map(String::as_str)
     }
 
-    /// The `host:port` the client connected to, from its handshake.
+    /// The `host:port` the client connected to, from its handshake ([`plain_host`]).
     pub fn virtual_host(&self) -> Option<&str> {
-        self.virtual_host.get().map(String::as_str)
+        self.virtual_host.get().map(|(plain, _)| plain.as_str())
+    }
+
+    /// [`ClientDetails::virtual_host`] with the host as the client sent it ([`sent_host`]):
+    /// clients since 26.4 may append a query (`mc.example.org.?_o=example.org%3A25565:25565`).
+    pub fn handshake_host(&self) -> Option<&str> {
+        self.virtual_host.get().map(|(_, sent)| sent.as_str())
     }
 
     pub(crate) fn set_resumed(&self, pause: std::time::Duration) {

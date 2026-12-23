@@ -473,6 +473,7 @@ impl ServicesHost for HostCall<'_> {
             contract::ECONOMY => services.economy.entries(),
             contract::GROUPS => services.groups.entries(),
             contract::PROTECTION => services.protection.entries(),
+            contract::AUDIO => services.audio.entries(),
             _ => return Err(Error::invalid("the contract is not one of contract")),
         };
         for (plugin, priority, name) in entries {

@@ -12,6 +12,11 @@ publish = false
 [dependencies]
 hybrid-protocol.workspace = true
 hybrid-data.workspace = true
+hybrid-platform.workspace = true
+# The voice listeners (`voice`): Simple Voice Chat's AES-GCM, Plasmo Voice's RSA and AES-CBC.
+aes.workspace = true
+ring.workspace = true
+rsa.workspace = true
 flate2.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["net"] }

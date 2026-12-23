@@ -59,10 +59,6 @@ impl ExperienceOrbActions for Game {
         crate::experience_orb::spawn(seeds, entities, level, network_ids, pos, direction, value)
     }
     #[inline(always)]
-    fn touching_water(level: &Level, b: &Aabb) -> bool {
-        crate::experience_orb::touching_water(level, b)
-    }
-    #[inline(always)]
     fn with_entity_random<R>(seeds: &Seeds, f: impl FnOnce(&mut LegacyRandom) -> R) -> R {
         crate::experience_orb::with_entity_random(seeds, f)
     }

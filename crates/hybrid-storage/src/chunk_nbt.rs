@@ -258,7 +258,7 @@ impl Codec {
     /// and decoded again; it is marked [`Decoded::upgraded`], so it is saved in the current
     /// version.
     pub fn read_bytes(&self, pos: ChunkPos, nbt: &[u8]) -> io::Result<Decoded<ProtoChunk>> {
-        let mut budget = Budget::record(nbt.len());
+        let mut budget = crate::compression::record_budget(nbt)?;
         let mut cursor = Cursor::new(nbt, &mut budget);
         let error = match self.stream(pos, &mut cursor, true) {
             Ok(chunk) => return Ok(Decoded::current(chunk)),
@@ -435,7 +435,6 @@ impl Codec {
         let post_processing =
             unpack_post_processing(post_processing_tag.as_ref(), pos, min_section);
 
-        let extra = extra_bytes(extra, &section_tags);
         let mut chunk = ProtoChunk {
             pos,
             status,
@@ -449,10 +448,11 @@ impl Codec {
             post_processing,
             entities: Vec::new(),
             poi: None,
-            extra,
+            extra: extra_bytes(extra, &section_tags),
             generation: None,
             noise_biomes,
             retrogen_noise_biomes: None,
+            plugin_writes: hybrid_chunk::slots::PluginWrites::default(),
             biome_retrogen,
             block_entities_pending,
             blending,
@@ -1024,7 +1024,8 @@ pub(crate) fn old_generation_in_extra(extra: &[u8]) -> Option<OldGeneration> {
     if !extra.windows(ENTRY.len()).any(|w| w == ENTRY) {
         return None;
     }
-    let tag = hybrid_nbt::read::read_network(&mut &extra[..], &mut Budget::file()).ok()??;
+    let tag = hybrid_nbt::read::read_network(&mut &extra[..], &mut Budget::record(extra.len()))
+        .ok()??;
     old_generation(tag.as_compound()?.get("blending_data")?)
 }
 
@@ -1056,6 +1057,46 @@ fn write_status(root: &mut Compound, chunk: &ProtoChunk) {
     } else {
         root.insert("status", chunk.status.name());
     }
+}
+
+/// The status of a chunk ([`hybrid_chunk::store::ChunkCodec::stored_status`]) from its NBT
+/// where the status tag alone tells it, without decoding the chunk: in a chunk of the current
+/// version (but not at `noise_biomes` with a `retrogen`, see [`biome_retrogen`]), and in a full
+/// one of an older version without a retrogen, which stays full when it is upgraded. `None`: the
+/// chunk must be decoded.
+pub(crate) fn stored_status(nbt: &[u8]) -> Option<ChunkStatus> {
+    let mut budget = Budget::record(nbt.len());
+    let mut c = Cursor::new(nbt, &mut budget);
+    let (mut version, mut status, mut retrogen) = (None, None, false);
+    c.named_root().ok()?;
+    while let Some((ty, name)) = c.entry().ok()? {
+        match name {
+            b"DataVersion" => version = c.int(ty).ok()?,
+            b"status" | b"Status" => {
+                status = c.str(ty).ok()?.and_then(|name| ChunkStatus::by_name(&name));
+            }
+            b"retrogen" | b"below_zero_retrogen" => {
+                retrogen = true;
+                c.skip(ty).ok()?;
+            }
+            _ => {
+                c.skip(ty).ok()?;
+            }
+        }
+        if version == Some(i64::from(DATA_VERSION))
+            && status.is_some_and(|status| status != ChunkStatus::Biomes)
+        {
+            return status;
+        }
+    }
+    let plain = match version? {
+        v if v == i64::from(DATA_VERSION) => true,
+        v if v < i64::from(DATA_VERSION) => {
+            v >= i64::from(OLDEST_DATA_VERSION) && status == Some(ChunkStatus::Full)
+        }
+        _ => false,
+    };
+    status.filter(|_| plain && !retrogen)
 }
 
 /// [`biome_retrogen`], with the rest of `retrogen` kept in `extra`.
@@ -1158,7 +1199,7 @@ pub(crate) fn marked_for_saving(nbt: &[u8]) -> Option<Vec<u8>> {
     }
     mark_for_saving(&mut tag);
     let mut out = Vec::with_capacity(nbt.len() + 16);
-    hybrid_nbt::write::write_network(&tag, &mut out).ok()?;
+    hybrid_nbt::write::write_stored_compound(tag.as_compound()?, &mut out).ok()?;
     Some(out)
 }
 
@@ -1339,7 +1380,7 @@ pub fn read_entities(pos: ChunkPos, root: &Compound) -> io::Result<Decoded<Vec<A
     if let Some(Tag::List(list)) = root.get("Entities") {
         for entity in list.0.iter().filter_map(Tag::as_compound) {
             let mut nbt = Vec::new();
-            hybrid_nbt::write::write_network_compound(entity, &mut nbt).map_err(nbt_err)?;
+            hybrid_nbt::write::write_stored_compound(entity, &mut nbt).map_err(nbt_err)?;
             out.push(nbt.into());
         }
     }
@@ -1380,7 +1421,7 @@ pub fn read_poi(pos: ChunkPos, mut root: Compound) -> io::Result<Decoded<Arc<[u8
     }
     root.remove("DataVersion");
     let mut nbt = Vec::new();
-    hybrid_nbt::write::write_network_compound(&root, &mut nbt).map_err(nbt_err)?;
+    hybrid_nbt::write::write_stored_compound(&root, &mut nbt).map_err(nbt_err)?;
     Ok(Decoded {
         value: nbt.into(),
         upgraded: crate::datafix::is_old(version),

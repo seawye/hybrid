@@ -41,20 +41,6 @@ pub(super) fn finding_key(name: &str, outcome: &super::Outcome) -> Option<String
         {
             Some("block_leaves".into())
         }
-        super::Outcome::Diverges(34, sig, diff)
-            if name == "fuzz_20800024"
-                && sig == "entities missing: [EntityObs"
-                && sand_rail_drops_only(diff) =>
-        {
-            Some("sand_rail_drops".into())
-        }
-        super::Outcome::Diverges(3716, sig, diff)
-            if name == "session_30100_2026_12_05_12_07_08_s2"
-                && sig == "entities missing: [EntityObs"
-                && silverfish_rng_only(diff) =>
-        {
-            Some("silverfish_rng_s2_3716".into())
-        }
         _ => outcome.signature(),
     }
 }
@@ -86,66 +72,6 @@ fn leaves_distance_difference(states: &str) -> bool {
         return false;
     };
     a.contains("_leaves[") && a == c && b == d && x.abs_diff(y) == 1
-}
-
-fn sand_rail_drops_only(diff: &[String]) -> bool {
-    let [missing, unexpected, rest @ ..] = diff else {
-        return false;
-    };
-    let drops = |line: &str| {
-        line.matches("EntityObs { ").count() == 2
-            && line
-                .matches(r#"EntityObs { kind: "minecraft:item","#)
-                .count()
-                == 2
-            && line.contains(r#""item": String("minecraft:sand")"#)
-            && line.contains(r#""item": String("minecraft:rail")"#)
-            && line.matches(r#""count": Number(1)"#).count() == 2
-    };
-    missing.starts_with("tick 34 entities missing: [")
-        && unexpected.starts_with("tick 34 entities unexpected: [")
-        && drops(missing)
-        && drops(unexpected)
-        && !rest
-            .first()
-            .is_some_and(|line| line.starts_with("tick 34 "))
-}
-
-fn silverfish_rng_only(diff: &[String]) -> bool {
-    fn fish(obs: &str) -> Option<(&str, u64, &str)> {
-        let detail = obs.strip_prefix("kind: \"minecraft:silverfish\"")?;
-        let (before, tail) = detail.split_once("\"rng\": Number(")?;
-        let (rng, after) = tail.split_once(')')?;
-        Some((before, rng.parse().ok()?, after))
-    }
-    fn pair(line: &str) -> Option<(&str, &str)> {
-        let (first, second) = line
-            .strip_prefix("EntityObs { ")?
-            .split_once(", EntityObs { ")?;
-        (!second.contains("EntityObs { ")).then_some((first, second))
-    }
-
-    let [missing, unexpected, rest @ ..] = diff else {
-        return false;
-    };
-    let (Some(a), Some(b)) = (
-        missing.strip_prefix("tick 3716 entities missing: ["),
-        unexpected.strip_prefix("tick 3716 entities unexpected: ["),
-    ) else {
-        return false;
-    };
-    if rest
-        .first()
-        .is_some_and(|line| line.starts_with("tick 3716 "))
-    {
-        return false;
-    }
-    let (Some((a1, a2)), Some((b1, b2))) = (pair(a), pair(b)) else {
-        return false;
-    };
-    [(a1, b1), (a2, b2)].into_iter().all(|(x, y)| {
-        matches!((fish(x), fish(y)), (Some((p, r, s)), Some((q, t, u))) if p == q && s == u && r != t)
-    })
 }
 
 /// Whether the found divergence `name` is registered with its cause and owner
@@ -365,85 +291,26 @@ mod tests {
     }
 
     #[test]
-    fn minecart_registration_does_not_hide_other_block_failures() {
-        let key = |name, tick| {
-            let outcome = super::super::Outcome::Diverges(tick, "block".to_owned(), Vec::new());
-            finding_key(name, &outcome).expect("block divergence")
+    fn a_generated_block_failure_keeps_its_own_unregistered_finding() {
+        let found = |name, tick, sig: &str| {
+            let outcome = super::super::Outcome::Diverges(tick, sig.to_owned(), Vec::new());
+            let key = finding_key(name, &outcome).expect("divergence");
+            super::super::found_name(name, &key)
         };
-        let cart = "gen_vehicles_stack_tnt_minecart";
-        let torch = "fuzz_20803126";
-        assert_ne!(key(cart, 2), key(torch, 63));
-        for (name, tick, known) in [
-            (cart, 2, true),
-            (cart, 3, false),
-            ("gen_vehicles_other", 2, false),
-            (torch, 63, false),
+        let cart = found("gen_vehicles_stack_tnt_minecart", 2, "block");
+        let torch = found("fuzz_20803126", 63, "block");
+        assert_ne!(cart, torch);
+        let missing = "entities missing: [EntityObs";
+        for finding in [
+            cart,
+            torch,
+            found("gen_vehicles_stack_tnt_minecart", 3, "block"),
+            found("gen_vehicles_other", 2, "block"),
+            found("fuzz_20800024", 34, missing),
+            found("session_30100_2026_12_05_12_07_08_s2", 3716, missing),
         ] {
-            assert_eq!(
-                registered(&super::super::found_name(name, &key(name, tick))),
-                known
-            );
+            assert!(!registered(&finding), "{finding}");
         }
-    }
-
-    #[test]
-    fn sand_rail_registration_excludes_other_drops() {
-        let name = "fuzz_20800024";
-        let sand = r#"EntityObs { kind: "minecraft:item", detail: Some({"item": String("minecraft:sand"), "count": Number(1)}) }"#;
-        let rail = sand.replace("sand", "rail");
-        let known = |scenario, tick, item| {
-            let diff = vec![
-                format!("tick {tick} entities missing: [{sand}, {item}]"),
-                format!("tick {tick} entities unexpected: [{item}, {sand}]"),
-            ];
-            let outcome =
-                super::super::Outcome::Diverges(tick, "entities missing: [EntityObs".into(), diff);
-            let key = finding_key(scenario, &outcome).expect("drop divergence");
-            registered(&super::super::found_name(scenario, &key))
-        };
-        assert!(known(name, 34, &rail));
-        assert!(!known("fuzz_28513", 34, &rail));
-        assert!(!known(name, 35, &rail));
-        assert!(!known(name, 34, &sand.replace("sand", "shield")));
-    }
-
-    #[test]
-    fn silverfish_registration_excludes_other_replay_differences() {
-        let name = "session_30100_2026_12_05_12_07_08_s2";
-        let fish = r#"EntityObs { kind: "minecraft:silverfish", "rng": Number(1) }"#;
-        let missing = format!("tick 3716 entities missing: [{fish}, {fish}]");
-        let unexpected = missing
-            .replace("missing", "unexpected")
-            .replace("(1)", "(2)");
-        let known = |scenario, tick, a, b| {
-            let outcome = super::super::Outcome::Diverges(
-                tick,
-                "entities missing: [EntityObs".into(),
-                vec![a, b],
-            );
-            let key = finding_key(scenario, &outcome).expect("session divergence");
-            registered(&super::super::found_name(scenario, &key))
-        };
-        assert!(known(name, 3716, missing.clone(), unexpected.clone()));
-        assert!(!known(
-            "session_other_s2",
-            3716,
-            missing.clone(),
-            unexpected.clone()
-        ));
-        assert!(!known(name, 3717, missing.clone(), unexpected.clone()));
-        assert!(!known(
-            name,
-            3716,
-            missing.replace("silverfish", "item"),
-            unexpected.replace("silverfish", "item")
-        ));
-        assert!(!known(
-            name,
-            3716,
-            missing,
-            unexpected.replace("kind", "motion")
-        ));
     }
 
     #[test]

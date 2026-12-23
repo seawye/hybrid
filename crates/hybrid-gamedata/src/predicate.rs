@@ -2,11 +2,18 @@
 //! parsed once from data pack JSON and tested against a small view of the world. Loot
 //! conditions and enchantment requirements share them; unknown parts make a predicate fail
 //! (they are reported by the parser).
+//!
+//! Only parts the few [`EntityFacts`] answer are read here. The complete predicate is
+//! `crate::advancements::predicate`: loot takes it for conditions with other parts, enchantment
+//! requirements for exactly the parts [`EntityPredicate::split`] leaves over.
 
+use crate::advancements::predicate::{DistancePredicate, LocationPredicate};
+use crate::enchant::LocationWorld;
+use hybrid_base::{BlockPos, Vec3};
 use hybrid_data::entity::EntityTypeId;
 use hybrid_data::names;
 use hybrid_data::registry::{HolderSetRef, is_identifier};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use hybrid_item::damage::{DamageKind, DamageTypes, tag};
 
@@ -78,8 +85,10 @@ pub struct EntityFacts {
     pub flying: bool,
     /// `movement.fall_distance`.
     pub fall_distance: f64,
-    /// `location.can_see_sky` at the entity's position (known where the level is).
-    pub can_see_sky: bool,
+    /// The position, where the entity is in the level of the context.
+    pub pos: Option<Vec3>,
+    /// `mainSupportingBlockPos` of an entity on the ground.
+    pub supporting: Option<BlockPos>,
     /// A fishing hook and whether it fishes in open water.
     pub fishing_hook: Option<bool>,
     /// The type of the entity this one rides.
@@ -100,14 +109,11 @@ pub struct EntityFacts {
     /// `tickCount` (`periodic_tick`).
     pub tick_count: i32,
     /// `getKnownMovement()` in blocks per tick (`movement`).
-    pub movement: hybrid_base::Vec3,
-    /// The block below that affects the movement (`movement_affected_by`), where the level is
-    /// known.
-    pub movement_block: Option<hybrid_data::block::BlockState>,
+    pub movement: Vec3,
 }
 
-/// `EntityPredicate`: the parts the game evaluates (`type`, `flags`); other parts are
-/// unsupported and make it fail.
+/// `EntityPredicate`: the parts the game evaluates; other parts are unsupported and make it
+/// fail.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EntityPredicate {
     pub types: Option<TypeSet>,
@@ -137,10 +143,14 @@ pub struct EntityPredicate {
     pub movement: Option<Box<MovementBounds>>,
     /// `periodic_tick`.
     pub periodic_tick: Option<i32>,
-    /// `movement_affected_by` with a `block.blocks` holder set entry (`"ns:id"`, `"#tag"`).
-    pub movement_affected_by: Option<Vec<String>>,
-    /// `location.can_see_sky`.
-    pub can_see_sky: Option<bool>,
+    /// `location`: at the entity's position.
+    pub location: Option<Box<LocationPredicate>>,
+    /// `stepping_on`: at the block an entity on the ground stands on.
+    pub stepping_on: Option<Box<LocationPredicate>>,
+    /// `movement_affected_by`: at the block below that affects the movement (Soul Speed).
+    pub movement_affected_by: Option<Box<LocationPredicate>>,
+    /// `distance`: from the origin of the context.
+    pub distance: Option<Box<DistancePredicate>>,
     /// `type_specific/fishing_hook`: a hook, with `in_open_water` if given.
     pub fishing_hook: Option<Option<bool>>,
     /// `vehicle`: the types of the ridden entity (other parts are not evaluated).
@@ -234,30 +244,6 @@ fn parse_components(p: &mut EntityPredicate, v: &Value) {
         || (farm.is_some() && p.farm_variant.is_none());
 }
 
-/// The `movement_affected_by` of an entity predicate: only a block set (Soul Speed).
-fn parse_movement_affected_by(p: &mut EntityPredicate, v: &Value) {
-    // Only a block set (Soul Speed).
-    let block = v.get("block").filter(|_| {
-        v.as_object()
-            .is_some_and(|l| l.keys().all(|k| k == "block"))
-    });
-    let blocks = block
-        .filter(|b| {
-            b.as_object()
-                .is_some_and(|b| b.keys().all(|k| k == "blocks"))
-        })
-        .and_then(|b| b.get("blocks"));
-    p.movement_affected_by = match blocks {
-        Some(Value::String(s)) => Some(vec![s.clone()]),
-        Some(Value::Array(a)) => a
-            .iter()
-            .map(|e| e.as_str().map(str::to_owned))
-            .collect::<Option<Vec<_>>>(),
-        _ => None,
-    };
-    p.unsupported |= p.movement_affected_by.is_none();
-}
-
 impl EntityPredicate {
     /// Parses an entity predicate object. Both `type` and `minecraft:entity_type` (the
     /// component form of 26.3 enchantment requirements) name the types.
@@ -320,14 +306,12 @@ impl EntityPredicate {
                         .filter(|&n| n > 0);
                     p.unsupported |= p.periodic_tick.is_none();
                 }
-                "movement_affected_by" => parse_movement_affected_by(&mut p, v),
-                "location" => {
-                    // Only `can_see_sky` (Channeling).
-                    let only = v
-                        .as_object()
-                        .is_some_and(|l| l.keys().all(|k| k == "can_see_sky"));
-                    p.can_see_sky = v.get("can_see_sky").and_then(Value::as_bool);
-                    p.unsupported |= !only || p.can_see_sky.is_none();
+                "location" => p.location = p.location_part(v),
+                "stepping_on" => p.stepping_on = p.location_part(v),
+                "movement_affected_by" => p.movement_affected_by = p.location_part(v),
+                "distance" => {
+                    p.distance = DistancePredicate::parse(v).ok().map(Box::new);
+                    p.unsupported |= p.distance.is_none();
                 }
                 "type_specific/fishing_hook" => {
                     p.fishing_hook = Some(v.get("in_open_water").and_then(Value::as_bool));
@@ -365,12 +349,92 @@ impl EntityPredicate {
         p
     }
 
-    /// Whether `entity` matches; a missing entity never does.
+    /// The location predicate of a part; one that is not valid makes the whole unsupported.
+    fn location_part(&mut self, v: &Value) -> Option<Box<LocationPredicate>> {
+        let location = LocationPredicate::parse(v)
+            .ok()
+            .filter(LocationPredicate::is_supported);
+        self.unsupported |= location.is_none();
+        location.map(Box::new)
+    }
+
+    /// Whether testing it needs the level of the context.
+    pub(crate) fn needs_level(&self) -> bool {
+        self.location.is_some()
+            || self.stepping_on.is_some()
+            || self.movement_affected_by.is_some()
+            || self.distance.is_some()
+    }
+
+    /// Splits the parts of an entity predicate of an enchantment into those the facts of the
+    /// context answer (all Vanilla's own enchantments use, and the ones that read the place of
+    /// the entity) and those left to the complete predicate.
+    pub(crate) fn split(parts: &Map<String, Value>) -> (Map<String, Value>, Map<String, Value>) {
+        let of_facts = |k: &str, part: &Value| {
+            let single = Value::Object(std::iter::once((k.to_owned(), part.clone())).collect());
+            let p = EntityPredicate::parse(&single);
+            if p.unsupported {
+                return false;
+            }
+            match k.trim_start_matches("minecraft:") {
+                "type"
+                | "entity_type"
+                | "location"
+                | "stepping_on"
+                | "movement_affected_by"
+                | "distance"
+                | "movement"
+                | "periodic_tick"
+                | "type_specific/player" => true,
+                // Entities that are not living pass the last two whatever they ask for.
+                "flags" => p.sneaking.is_none() && p.baby.is_none() && p.fall_flying != Some(true),
+                // The facts of a ticking player do not know what it rides.
+                "vehicle" => p.in_vehicle,
+                _ => false,
+            }
+        };
+        let (facts, rest): (Vec<_>, Vec<_>) = parts
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .partition(|(k, v)| of_facts(k, v));
+        (facts.into_iter().collect(), rest.into_iter().collect())
+    }
+
+    /// The parts that read the level (`origin`: that of the context); without one they do not
+    /// hold.
+    fn test_level(&self, e: &EntityFacts, origin: Option<(Vec3, &dyn LocationWorld)>) -> bool {
+        let (Some((origin, world)), Some(pos)) = (origin, e.pos) else {
+            return false;
+        };
+        let at_block = |p: &LocationPredicate, offset: f32| {
+            let b = world.on_pos(pos, e.supporting, offset);
+            let center = |v: i32| f64::from(v) + 0.5;
+            world.location_matches(p, Vec3::new(center(b.x), center(b.y), center(b.z)))
+        };
+        self.distance
+            .as_ref()
+            .is_none_or(|d| d.matches(origin, pos))
+            && self
+                .location
+                .as_ref()
+                .is_none_or(|p| world.location_matches(p, pos))
+            && self
+                .stepping_on
+                .as_ref()
+                .is_none_or(|p| e.on_ground && at_block(p, 1.0e-5))
+            && self
+                .movement_affected_by
+                .as_ref()
+                .is_none_or(|p| at_block(p, 0.500_001))
+    }
+
+    /// Whether `entity` matches; a missing entity never does. `origin` is the origin of the
+    /// context and its level, for the parts that read it.
     pub fn test(
         &self,
-        data: Option<&crate::GameData>,
         entity: Option<&EntityFacts>,
         tags: &dyn EntityTags,
+        origin: Option<(Vec3, &dyn LocationWorld)>,
     ) -> bool {
         let Some(e) = entity else {
             return false;
@@ -418,7 +482,6 @@ impl EntityPredicate {
                 .player
                 .as_ref()
                 .is_none_or(|p| e.player.is_some_and(|(mode, food)| p.test(mode, food)))
-            && flag(self.can_see_sky, e.can_see_sky)
             && self
                 .vehicle
                 .as_ref()
@@ -438,20 +501,11 @@ impl EntityPredicate {
             && self
                 .periodic_tick
                 .is_none_or(|n| e.tick_count.checked_rem(n) == Some(0))
-            && self.movement_affected_by.as_ref().is_none_or(|blocks| {
-                e.movement_block.is_some_and(|state| {
-                    data.is_some_and(|d| {
-                        blocks.iter().any(|entry| {
-                            d.holder_set(names::registry::BLOCK, entry)
-                                .contains(&u32::from(state.block().0))
-                        })
-                    })
-                })
-            })
             && self.fishing_hook.is_none_or(|want| {
                 e.fishing_hook
                     .is_some_and(|open| want.is_none_or(|w| w == open))
             })
+            && (!self.needs_level() || self.test_level(e, origin))
     }
 }
 
@@ -654,13 +708,27 @@ impl DamageSourcePredicate {
         p
     }
 
-    /// Whether `source` matches.
+    pub(crate) fn entities(&self) -> impl Iterator<Item = &EntityPredicate> {
+        self.direct_entity.iter().chain(&self.source_entity)
+    }
+
+    /// Whether every part is evaluated, also of the entity predicates.
+    pub(crate) fn is_supported(&self) -> bool {
+        !self.unsupported && self.entities().all(|p| !p.unsupported)
+    }
+
+    /// Whether testing it needs the level of the context.
+    pub(crate) fn needs_level(&self) -> bool {
+        self.entities().any(EntityPredicate::needs_level)
+    }
+
+    /// Whether `source` matches; `origin` as in [`EntityPredicate::test`].
     pub fn test(
         &self,
-        data: Option<&crate::GameData>,
         source: &SourceFacts,
         types: &DamageTypes,
         tags: &dyn EntityTags,
+        origin: Option<(Vec3, &dyn LocationWorld)>,
     ) -> bool {
         if self.unsupported {
             return false;
@@ -672,11 +740,11 @@ impl DamageSourcePredicate {
             && self
                 .direct_entity
                 .as_ref()
-                .is_none_or(|p| p.test(data, source.direct.as_ref(), tags))
+                .is_none_or(|p| p.test(source.direct.as_ref(), tags, origin))
             && self
                 .source_entity
                 .as_ref()
-                .is_none_or(|p| p.test(data, source.cause.as_ref(), tags))
+                .is_none_or(|p| p.test(source.cause.as_ref(), tags, origin))
     }
 }
 
@@ -719,7 +787,6 @@ mod tests {
 
     #[test]
     fn sheep_loot_predicates() {
-        let game_data: Option<&crate::GameData> = None;
         let p = EntityPredicate::parse(&serde_json::json!({
             "minecraft:components": {"minecraft:sheep/color": "lime"},
             "minecraft:type_specific/sheep": {"sheared": false}
@@ -729,17 +796,16 @@ mod tests {
             sheep_color: Some(5),
             ..EntityFacts::default()
         };
-        assert!(p.test(game_data, Some(&sheep), &NoTags));
+        assert!(p.test(Some(&sheep), &NoTags, None));
         sheep.sheared = true;
-        assert!(!p.test(game_data, Some(&sheep), &NoTags));
+        assert!(!p.test(Some(&sheep), &NoTags, None));
         sheep.sheared = false;
         sheep.sheep_color = Some(0);
-        assert!(!p.test(game_data, Some(&sheep), &NoTags));
+        assert!(!p.test(Some(&sheep), &NoTags, None));
     }
 
     #[test]
     fn vanilla_mob_loot_predicates() {
-        let game_data: Option<&crate::GameData> = None;
         let parse = |v: serde_json::Value| {
             let p = EntityPredicate::parse(&v);
             assert!(!p.unsupported, "{v}");
@@ -751,21 +817,19 @@ mod tests {
             baby: true,
             ..EntityFacts::default()
         };
-        assert!(!jockey.test(game_data, Some(&e), &NoTags));
+        assert!(!jockey.test(Some(&e), &NoTags, None));
         e.vehicle = Some(hybrid_data::entity::ids::CHICKEN);
-        assert!(jockey.test(game_data, Some(&e), &NoTags));
+        assert!(jockey.test(Some(&e), &NoTags, None));
 
         let big = parse(serde_json::json!(
             {"minecraft:type_specific/cube_mob": {"size": {"min": 2}}}));
         let tiny = parse(serde_json::json!({"minecraft:type_specific/cube_mob": {"size": 1}}));
         let mut e = EntityFacts::default();
-        assert!(
-            !big.test(game_data, Some(&e), &NoTags) && !tiny.test(game_data, Some(&e), &NoTags)
-        );
+        assert!(!big.test(Some(&e), &NoTags, None) && !tiny.test(Some(&e), &NoTags, None));
         e.cube_size = Some(1);
-        assert!(!big.test(game_data, Some(&e), &NoTags) && tiny.test(game_data, Some(&e), &NoTags));
+        assert!(!big.test(Some(&e), &NoTags, None) && tiny.test(Some(&e), &NoTags, None));
         e.cube_size = Some(4);
-        assert!(big.test(game_data, Some(&e), &NoTags) && !tiny.test(game_data, Some(&e), &NoTags));
+        assert!(big.test(Some(&e), &NoTags, None) && !tiny.test(Some(&e), &NoTags, None));
 
         let captain = parse(serde_json::json!(
             {"minecraft:type_specific/raider": {"is_captain": true}}));
@@ -773,12 +837,12 @@ mod tests {
             raider: Some((false, false)),
             ..EntityFacts::default()
         };
-        assert!(!captain.test(game_data, Some(&e), &NoTags));
+        assert!(!captain.test(Some(&e), &NoTags, None));
         e.raider = Some((false, true));
-        assert!(captain.test(game_data, Some(&e), &NoTags));
+        assert!(captain.test(Some(&e), &NoTags, None));
         // `RaiderPredicate.hasRaid` defaults to false: a wave captain drops nothing.
         e.raider = Some((true, true));
-        assert!(!captain.test(game_data, Some(&e), &NoTags));
+        assert!(!captain.test(Some(&e), &NoTags, None));
 
         let brown = parse(serde_json::json!(
             {"minecraft:components": {"minecraft:mooshroom/variant": "brown"}}));
@@ -786,20 +850,19 @@ mod tests {
             mooshroom_variant: Some(0),
             ..EntityFacts::default()
         };
-        assert!(!brown.test(game_data, Some(&e), &NoTags));
+        assert!(!brown.test(Some(&e), &NoTags, None));
         e.mooshroom_variant = Some(1);
-        assert!(brown.test(game_data, Some(&e), &NoTags));
+        assert!(brown.test(Some(&e), &NoTags, None));
     }
 
     #[test]
     fn fire_aspect_smelts() {
-        let data: Option<&crate::GameData> = None;
         let p = EntityPredicate::parse(&serde_json::json!({"minecraft:equipment": {"mainhand": {
             "predicates": {"minecraft:enchantments": [{"enchantments": "#minecraft:smelts_loot"}]}}}}));
         assert!(!p.unsupported);
         let mut killer = EntityFacts::default();
-        assert!(!p.test(data, Some(&killer), &NoTags));
+        assert!(!p.test(Some(&killer), &NoTags, None));
         killer.smelts_loot = true;
-        assert!(p.test(data, Some(&killer), &NoTags));
+        assert!(p.test(Some(&killer), &NoTags, None));
     }
 }

@@ -15,9 +15,11 @@ pub(crate) mod attributes;
 pub(crate) mod block_entity;
 pub(crate) mod border;
 pub(crate) mod cut;
+mod detached;
 pub(crate) mod difficulty;
 mod entity_storage;
-pub use entity_storage::load_detached;
+pub use detached::load_detached;
+pub(crate) use detached::{finalize_loaded, save_detached_mob};
 use hybrid_base::jcast;
 pub(crate) mod explosion;
 pub(crate) use crate::state::level::fluid_shapes;
@@ -26,8 +28,10 @@ pub(crate) mod game_event;
 use crate::state::level::generation;
 pub(crate) mod live;
 pub(crate) use crate::locate;
+mod loads;
 pub(crate) mod mob_env;
 mod neighbors;
+mod root_vehicle;
 pub(crate) use crate::particles;
 pub(crate) use crate::place_area as place;
 pub(crate) use crate::state::level::redstone_memo;
@@ -48,6 +52,7 @@ pub use crate::random_sequences::RandomSequences;
 
 mod block_changes;
 mod block_level;
+mod travelled;
 
 /// The loot random sequences the levels of a server share.
 pub type SharedRandomSequences = Arc<std::sync::Mutex<RandomSequences>>;
@@ -57,6 +62,8 @@ mod block_entity_runtime_tests;
 #[cfg(test)]
 mod cut_tests;
 #[cfg(test)]
+mod load_tests;
+#[cfg(test)]
 mod physics_batch_tests;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -65,7 +72,7 @@ use std::sync::Arc;
 
 use hybrid_base::hash::{FxHashMap, FxHashSet};
 use hybrid_base::random::{LegacyRandom, RandomSource};
-use hybrid_base::{BlockPos, ChunkPos};
+use hybrid_base::{BlockPos, ChunkPos, Direction};
 use hybrid_chunk::ProtoChunk;
 use hybrid_data::block::{BlockId, BlockState};
 use hybrid_data::fluid::FluidState;
@@ -77,6 +84,8 @@ use crate::block::weather::Climate;
 use crate::block::{self, Behaviours};
 use crate::state::Entities;
 
+pub use crate::state::level::values::WorldValues;
+pub use crate::state::level::{EntitySession, OwnSpawn};
 pub use block_entity::{BlockEntities, BlockEntity};
 pub use neighbors::NeighborUpdater;
 
@@ -147,10 +156,32 @@ impl SectionChanges {
         }
     }
 
+    /// Whether `pos` changed.
+    pub fn contains(&self, pos: BlockPos) -> bool {
+        match &self.seen {
+            Some(seen) => {
+                let (word, bit) = Self::bit(pos);
+                seen[word] & bit != 0
+            }
+            None => self.positions.contains(&pos),
+        }
+    }
+
+    /// The index of `pos` in its section: `(y * 16 + z) * 16 + x`, below 4096.
+    #[inline]
+    pub fn place(pos: BlockPos) -> usize {
+        jcast::index((pos.y & 15) << 8 | (pos.z & 15) << 4 | (pos.x & 15))
+    }
+
+    /// The word and bit of `pos`.
+    fn bit(pos: BlockPos) -> (usize, u64) {
+        let index = Self::place(pos);
+        (index >> 6, 1u64 << (index & 63))
+    }
+
     /// Sets the bit of `pos`; whether it was clear.
     fn mark(seen: &mut [u64; 64], pos: BlockPos) -> bool {
-        let index = jcast::index((pos.y & 15) << 8 | (pos.z & 15) << 4 | (pos.x & 15));
-        let (word, bit) = (index >> 6, 1u64 << (index & 63));
+        let (word, bit) = Self::bit(pos);
         let new = seen[word] & bit == 0;
         seen[word] |= bit;
         new
@@ -197,11 +228,63 @@ impl std::fmt::Debug for Level {
     }
 }
 
+/// Whether the block at `pos` touches no transparent block. Blocks that are not loaded or outside
+/// the world count as opaque.
+pub fn covered(chunks: &Chunks, pos: BlockPos) -> bool {
+    Direction::ALL.iter().all(|&side| {
+        chunks
+            .block(pos.relative(side))
+            .is_none_or(|s| BlockState(s).has(hybrid_data::block::flags::SOLID_RENDER))
+    })
+}
+
 impl Level {
     /// Installs the plugin hooks of this world (only when plugins are loaded).
     pub fn set_hooks(&mut self, hooks: Arc<dyn crate::hooks::GameHooks + Send>) {
         self.entities.set_hooks(Arc::clone(&hooks));
+        self.safe_point_due = hooks.safe_point_flag();
+        self.phase_due = hooks.phase_flag();
         self.hooks = Some(hooks);
+    }
+
+    /// An apply point of plugin writes (`docs/architecture/plugin-world-access.md`): called
+    /// after each step of the world (a scheduled tick with its updates, a block event, a block
+    /// entity, a random tick, an entity's tick) where no borrow of the step is alive. The
+    /// writes plugins queued during the step apply here; without them it is one relaxed load.
+    #[inline]
+    pub fn plugin_safe_point(&mut self) {
+        self.plugin_safe_point_holding(None);
+    }
+
+    /// [`Self::plugin_safe_point`] while the step still holds `held` out of the level (the
+    /// player whose packets are handled): writes to it wait for the next one.
+    #[inline]
+    pub fn plugin_safe_point_holding(&mut self, held: Option<u128>) {
+        if self.plugin_safe_point_due()
+            && let Some(hooks) = self.hooks.clone()
+        {
+            hooks.safe_point(self, held);
+        }
+    }
+
+    /// Whether [`Self::plugin_safe_point`] has work: for apply points that first have to put
+    /// back what the step took out of the level.
+    #[inline]
+    pub fn plugin_safe_point_due(&self) -> bool {
+        self.safe_point_due
+            .as_ref()
+            .is_some_and(|due| due.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// Whether the world's phase boundary has plugin work: writes of its steps, or writes that
+    /// wait for the whole world. Without plugins one branch.
+    #[inline]
+    pub fn plugin_phase_due(&self) -> bool {
+        self.plugin_safe_point_due()
+            || self
+                .phase_due
+                .as_ref()
+                .is_some_and(|due| due.load(std::sync::atomic::Ordering::Relaxed))
     }
 
     /// The plugin hooks when a plugin listens to `kind` ([`crate::hooks::EventKind`]): without
@@ -264,13 +347,16 @@ impl Level {
         let max_y = info.min_y + info.height.cast_signed() - 1;
         let mut entities = Entities::new();
         entities.item_obfuscation = settings.item_obfuscation;
+        entities.dimension = info.dimension.as_str().into();
         let mut level = Level {
             chunks,
             entities: Box::new(entities),
             spare_entities: None,
+            session: std::sync::Mutex::default(),
             tracking_effects: Vec::new(),
             updater: NeighborUpdater::new(settings.max_chained_neighbor_updates),
             settings,
+            values: Arc::default(),
             behaviours,
             game_data: None,
             seeds: crate::seeds::Seeds::default(),
@@ -279,7 +365,7 @@ impl Level {
             tree_features: None,
             block_entities: BlockEntities::default(),
             pushed_up_players: Vec::new(),
-            own_spawn: None,
+            own_spawn: crate::state::level::OwnSpawn::default(),
             border: border::WorldBorder::default(),
             forced: forced::ForcedChunks::default(),
             generation: None,
@@ -304,6 +390,7 @@ impl Level {
             sound_seeds: LegacyRandom::new(seed ^ 0x50_4E_44_53),
             next_entity_seed: None,
             rand_value: LegacyRandom::new(seed ^ 0x5DEE_CE66).next_int(),
+            tile_key: seed,
             fluid_shapes: Arc::default(),
             random_sequences: Arc::new(std::sync::Mutex::new(
                 crate::random_sequences::RandomSequences::new(seed),
@@ -326,6 +413,7 @@ impl Level {
             test_instance_actions: Vec::new(),
             maps: None,
             structure_refs: Arc::default(),
+            searches: crate::state::level::searches::LevelSearches::default(),
             templates: None,
             packs: None,
             min_y,
@@ -336,6 +424,8 @@ impl Level {
             command_runner: None,
             loot_access: None,
             hooks: None,
+            safe_point_due: None,
+            phase_due: None,
             plugin_writes: 0,
             poi_changes: Vec::new(),
         };
@@ -370,6 +460,23 @@ impl Level {
         self.templates.as_ref()
     }
 
+    /// Starts the level's own randoms anew from unique seeds, as `Level` makes them with
+    /// `RandomSource.create()`. [`Self::new`] starts them from the world seed instead, so that
+    /// scenarios repeat; a server's worlds call this first, as clients see what they draw.
+    pub fn use_unique_randoms(&mut self) {
+        let unique = || crate::seeds::generate_unique_seed().cast_signed();
+        self.random = LegacyRandom::new(unique());
+        self.sound_seeds = LegacyRandom::new(unique());
+        self.rand_value = LegacyRandom::new(unique()).next_int();
+        self.tile_key = unique();
+    }
+
+    /// What the tiles' random streams of parallel chunk ticks are seeded with
+    /// ([`tiles::tile_seed`]).
+    pub(crate) fn tile_key(&self) -> i64 {
+        self.tile_key
+    }
+
     /// `getSeed`.
     pub fn seed(&self) -> i64 {
         self.seed
@@ -379,9 +486,8 @@ impl Level {
     /// `block_entity_data` packet with its update tag go to the clients that see its chunk.
     pub fn send_block_entity_updated(&mut self, pos: BlockPos) {
         self.send_block_updated(pos);
-        if !self.output.block_entity_updates.contains(&pos) {
-            self.output.block_entity_updates.push(pos);
-        }
+        // The broadcast sends each position once.
+        self.output.block_entity_updates.push(pos);
     }
 
     /// `player.openMenu(provider)` from block code: the player handlers open it.
@@ -800,6 +906,14 @@ impl Level {
         }
     }
 
+    /// Whether clients may not have the real block at `pos`: Anti-Xray is on and the block is
+    /// covered. A player who asks for such a block (by clicking, digging or picking it) gets no
+    /// answer, whatever the block is, so its client keeps the block it was last sent: the hidden
+    /// one, or the real one after a change nearby.
+    pub fn hides_block(&self, pos: BlockPos) -> bool {
+        self.settings.hidden_below.is_some_and(|top| pos.y < top) && covered(&self.chunks, pos)
+    }
+
     /// [`Level::block`] if the position is loaded ([`Level::is_loaded`]), with one chunk
     /// lookup inside the build height.
     #[inline]
@@ -841,10 +955,22 @@ impl Level {
     /// `getChunk(x, z)` (`ServerChunkCache.getChunk(x, z, FULL, true)`): a chunk that is not
     /// accessible gets a temporary `unknown` ticket and is loaded or generated while the
     /// world thread waits; chunks that became live get their block entities.
+    /// The `CHUNK_LOAD` handlers of a chunk loaded inside a running game action write only
+    /// the chunks' plugin data ([`crate::hooks::LentWrites::PluginData`]): the action does not
+    /// re-validate what it read before.
     #[inline]
     pub fn load_chunk(&mut self, chunk: ChunkPos) {
-        if self.chunks.load_now(chunk) {
-            self.finish_promotions(&mut Vec::new());
+        if self.load_now(chunk) {
+            self.finish_promotions(&mut Vec::new(), crate::hooks::LentWrites::PluginData);
+        }
+    }
+
+    /// [`Level::load_chunk`] for a plugin that holds the level writable (its task, or a hook
+    /// site that lent [`crate::hooks::LentWrites::World`] and re-validates on
+    /// [`Level::plugin_writes`]): the `CHUNK_LOAD` handlers write blocks at once, as on Paper.
+    pub fn load_chunk_for_plugin(&mut self, chunk: ChunkPos) {
+        if self.load_now(chunk) {
+            self.finish_promotions(&mut Vec::new(), crate::hooks::LentWrites::World);
         }
     }
 
@@ -875,7 +1001,7 @@ impl Level {
                 .and_then(|v| v.parse::<usize>().ok())
                 .map_or(8, |n| n.clamp(1, 64));
             if self.chunks.load_batch_now(&changed, max_in_flight) > 0 {
-                self.finish_promotions(&mut Vec::new());
+                self.finish_promotions(&mut Vec::new(), crate::hooks::LentWrites::World);
             }
         }
         changed

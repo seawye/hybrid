@@ -259,7 +259,8 @@ impl EventKind for PlayerSpawnChange {
     type Event<'a> = PlayerBlockEvent<'a>;
 }
 
-///  A player died (`PlayerDeathEvent`).
+///  A player died (`PlayerDeathEvent`); since 1.50
+///  cancellable: it lives on and nothing of the death happens.
 #[derive(Debug)]
 pub enum PlayerDeath {}
 
@@ -324,6 +325,21 @@ impl EventKind for PlayerCustomClick {
     type Event<'a> = CustomClickEvent<'a>;
 }
 
+///  Since 1.44. A client is in its configuration: logged in, not in the world yet
+///  (`PlayerConfigureEvent`, Paper's
+///  `AsyncPlayerConnectionConfigureEvent`). Handlers offer resource packs it loads
+///  before it sees the world. Runs on a thread of its own, not on an owner: handlers
+///  may wait (a database, a lookup) up to 10 seconds in all, after which the player
+///  joins without their packs; they touch no world, and the player is not online.
+///  Not for Bedrock players, who cannot load Java packs.
+#[derive(Debug)]
+pub enum PlayerConfigure {}
+
+impl EventKind for PlayerConfigure {
+    const KIND: u32 = abi::events::event::PLAYER_CONFIGURE;
+    type Event<'a> = PlayerConfigureEvent<'a>;
+}
+
 ///  Since 1.7. A criterion of an advancement was revoked from a player
 ///  (`AdvancementCriterionEvent`).
 #[derive(Debug)]
@@ -342,6 +358,50 @@ pub enum PlayerAdvancementRevoke {}
 impl EventKind for PlayerAdvancementRevoke {
     const KIND: u32 = abi::events::event::PLAYER_ADVANCEMENT_REVOKE;
     type Event<'a> = AdvancementEvent<'a>;
+}
+
+///  Since 1.37. The tracker is about to show an entity to a player, before its spawn
+///  goes out (`TrackEntityEvent`); cancellable: the
+///  player is not sent the spawn, the tracker counts it as shown all the same.
+#[derive(Debug)]
+pub enum PlayerTrackEntity {}
+
+impl EventKind for PlayerTrackEntity {
+    const KIND: u32 = abi::events::event::PLAYER_TRACK_ENTITY;
+    type Event<'a> = TrackEntityEvent<'a>;
+}
+
+///  Since 1.37. The tracker stopped showing an entity to a player: out of range, the
+///  entity left its world (removed, unloaded) or the player its view
+///  (`TrackEntityEvent`).
+#[derive(Debug)]
+pub enum PlayerUntrackEntity {}
+
+impl EventKind for PlayerUntrackEntity {
+    const KIND: u32 = abi::events::event::PLAYER_UNTRACK_ENTITY;
+    type Event<'a> = TrackEntityEvent<'a>;
+}
+
+///  Since 1.39. A command block or command block minecart is about to run its command
+///  (`BlockCommandEvent`); cancellable.
+#[derive(Debug)]
+pub enum BlockCommand {}
+
+impl EventKind for BlockCommand {
+    const KIND: u32 = abi::events::event::BLOCK_COMMAND;
+    type Event<'a> = BlockCommandEvent<'a>;
+}
+
+///  Since 1.45. Where a player respawns is decided: after its death, or on its way out
+///  of the End (`RespawnLocationEvent`). The
+///  player is still where it died, nothing is sent and nobody sees it at the new place
+///  yet; `PLAYER_RESPAWN` reports where it ended up.
+#[derive(Debug)]
+pub enum PlayerRespawnLocation {}
+
+impl EventKind for PlayerRespawnLocation {
+    const KIND: u32 = abi::events::event::PLAYER_RESPAWN_LOCATION;
+    type Event<'a> = RespawnLocationEvent<'a>;
 }
 
 ///  Since 1.3. A player's food level is about to change: eating, exhaustion, the
@@ -1058,6 +1118,28 @@ pub enum PlayerNaturalSpawn {}
 impl EventKind for PlayerNaturalSpawn {
     const KIND: u32 = abi::events::event::PLAYER_NATURAL_SPAWN;
     type Event<'a> = ActionEvent<'a>;
+}
+
+///  Since 1.50. A mob or armor stand is about to die
+///  (`EntityDyingEvent`); cancellable: it lives on,
+///  keeps what it carries and neither `ENTITY_DEATH` nor `ENTITY_DROPS` follows.
+#[derive(Debug)]
+pub enum EntityDying {}
+
+impl EventKind for EntityDying {
+    const KIND: u32 = abi::events::event::ENTITY_DYING;
+    type Event<'a> = EntityDyingEvent<'a>;
+}
+
+///  Since 1.52. A player or mob drew its crossbow fully and is about to load it
+///  (`LoadCrossbowEvent`); cancellable: it stays
+///  empty and nothing is used up. Asked again every tick while it stays drawn.
+#[derive(Debug)]
+pub enum EntityLoadCrossbow {}
+
+impl EventKind for EntityLoadCrossbow {
+    const KIND: u32 = abi::events::event::ENTITY_LOAD_CROSSBOW;
+    type Event<'a> = LoadCrossbowEvent<'a>;
 }
 
 ///  A projectile is launched (`ProjectileLaunchEvent`); cancellable: it is removed.

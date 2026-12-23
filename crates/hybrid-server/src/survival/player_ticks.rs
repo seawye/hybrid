@@ -166,7 +166,7 @@ impl WorldSurvival {
         );
         let mut removed = std::mem::take(&mut self.scratch);
         let level = &global.world.level;
-        let rules = level.rules().clone();
+        let values = std::sync::Arc::clone(&world_mut.values);
         // The players' `pushEntities` and `touch` see the level without its entities, as the
         // mob ticks do.
         let mut ents = std::mem::take(&mut world_mut.entities);
@@ -197,14 +197,19 @@ impl WorldSurvival {
             // The plugins' damage and death events of a ticking player see the world.
             let mut spares = self.lend_spares.take();
             {
-                let mut lend =
-                    survival::PlayerLend::new(Some(world), &mut ents, &hooks, &mut spares);
+                let mut lend = survival::PlayerLend::new(
+                    world.game_data(),
+                    Some(world),
+                    &mut ents,
+                    &hooks,
+                    &mut spares,
+                );
                 let mut env = self.env(
                     world_mut.game_data(),
                     &world_mut.seeds,
                     &mut random,
                     level,
-                    &rules,
+                    &values,
                     &blocks,
                     &raining,
                     dimension,
@@ -213,6 +218,7 @@ impl WorldSurvival {
                     &names,
                     &teams,
                 );
+                env.level = Some(world);
                 env.border = Some(&world.border);
                 env.ahead = &ahead;
                 env.lend = Some(&mut lend);
@@ -249,10 +255,18 @@ impl WorldSurvival {
         let level_data = world.game_data_arc().cloned();
         let mut seen = Vec::new();
         for id in removed.drain(..) {
+            // `setRemoved(KILLED)`; a player that won the game stays as it is.
+            if (world.entities.player(id)).is_some_and(|p| p.survival.removed) {
+                world.leave_removed(id);
+            }
             // `ChunkMap.removeEntity` → `TrackedEntity.removePlayer`: everything the player saw
             // leaves its view (the viewers drop it without packets from now on).
             seen.clear();
             self.tracker.seen_of(id, &mut seen);
+            crate::world::untrack_seen(world, id, &seen);
+            if crate::world::untrack_viewers(world, world.entities.seen_by().get(id), id) {
+                self.untracked_dead.push(id);
+            }
             if !seen.is_empty() {
                 self.effects.push(Effect::To {
                     player: id,
@@ -324,11 +338,12 @@ fn tick_player(
             })?;
             // `pushEntities` and `touch` at the end of the player's `aiStep`; the world picks
             // up items, arrows and orbs in the connection tick.
-            lent(env, |entities, env| {
+            let riptide = lent(env, |entities, env| {
                 hybrid_game::mob::player_ai_step_end(world, entities, env, cx, id, |_, _| {});
+                entities.plugin_riptide(id)
             });
             survival::with_player(env, id, |entity, data, env| {
-                tick_end(entity, data, env, result)
+                tick_end(entity, data, env, result, riptide)
             })?
         }
     };
@@ -345,9 +360,10 @@ fn tick_end(
     data: &mut hybrid_game::player::PlayerData,
     env: &mut Env<'_>,
     result: TickResult,
+    riptide: bool,
 ) -> TickResult {
     let before = entity.as_ref().pose();
-    let result = survival::do_tick_end(entity, data, env, result);
+    let result = survival::do_tick_end(entity, data, env, result, riptide);
     let pose = entity.as_ref().pose();
     let action = hybrid_game::gameplay_actions::action::POSE_CHANGE;
     if pose != before && hybrid_game::gameplay_actions::wants(env.hooks, action) {

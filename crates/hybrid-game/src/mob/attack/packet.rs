@@ -1,8 +1,8 @@
 //! A packet hit that releases the level to the damage event between filtering and applying it.
 
 use super::{
-    Entities, EntityId, Env, Level, MobContext, PreparedHit, armor_effectiveness, combat,
-    finish_hit, post_piercing_attack, prepare_attack,
+    Entities, EntityId, Env, Level, MobContext, PlayerHit, PreparedHit, combat, finish_hit,
+    post_piercing_attack, prepare_attack, step_player_hurt,
 };
 use crate::hooks::{DamageWorld, GameHooks};
 use crate::survival::{DamageTypes, PlayerHurt, lend_player, player};
@@ -59,14 +59,7 @@ impl PacketAttack {
                 (Some(uuid), Some(uuid)),
                 names,
             ));
-            let done = lend_player(
-                Some(level),
-                ents,
-                env,
-                &mut cx.lend_spares,
-                target,
-                |e, p, env| hurt.step(e, p, env, None),
-            )?;
+            let done = step_player_hurt(level, ents, env, &mut cx.lend_spares, target, &mut hurt)?;
             if let Some(taken) = done {
                 finish_hit(level, ents, env, cx, &hit, taken);
                 post_piercing_attack(level, ents, env, cx, attacker);
@@ -126,8 +119,7 @@ impl PacketAttack {
                 {
                     return;
                 }
-                let armor =
-                    armor_effectiveness(env.seeds, env.data, ents, env.types, target, &hit.source);
+                let facts = PlayerHit::of(ents, env, target, &hit.source);
                 let Some((taken, died)) = lend_player(
                     Some(level),
                     ents,
@@ -136,13 +128,15 @@ impl PacketAttack {
                     target,
                     |e, p, env| {
                         loop {
-                            if let Some(taken) = hurt.step(e, p, env, armor.as_deref()) {
+                            if let Some(taken) = hurt.step(e, p, env, facts.facts()) {
                                 p.survival.blocked_by_item = None;
                                 break (taken, p.survival.is_dead_or_dying());
                             }
-                            let types = env.types;
-                            player::event_world(env, e, p, |hooks, world| {
-                                hurt.ask(hooks, types, DamageWorld::Read(world));
+                            // The world lent as in the player's own hurt: the death event's
+                            // `setKiller` gives the kill credit.
+                            let (hooks, types, world) = (env.hooks, env.types, env.hook_world);
+                            player::lend_event_world(env, e, p, |lent| {
+                                hurt.ask(hooks, types, lent.unwrap_or(DamageWorld::Read(world)));
                             });
                         }
                     },

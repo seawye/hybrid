@@ -130,7 +130,7 @@ pub(super) fn fall_flying_collisions(
     // `Player.playSound`: everyone near but the player hears it.
     let (id, pos) = (entity.as_ref().id(), entity.as_ref().pos());
     super::player_sound(env, id, pos, sound);
-    let source = DamageSource::of(env.types.named(names::damage_type::FLY_INTO_WALL));
+    let source = DamageSource::of(env.types.fly_into_wall);
     hurt(entity, player, env, source, damage);
 }
 
@@ -459,20 +459,42 @@ fn simulate_move(
         let support = player.survival.supporting;
         movement_emission(entity, player, env, mv, movement, support);
     }
-    // `getBlockSpeedFactor`.
-    let here = env
-        .blocks
-        .block_state(block_pos(to))
-        .map_or(1.0, |s| s.block().info().speed_factor);
-    let factor = if here == 1.0 {
+    let factor = f64::from(block_speed_factor(env, player, entity.as_ref().flags(), to));
+    let v = entity.as_ref().velocity();
+    entity.set_velocity(v.multiply(factor, 1.0, factor));
+}
+
+/// `Player.getBlockSpeedFactor` of the player standing at `pos`, which the end of every
+/// `Entity.move` of a player (its own travel and its client's move packets) multiplies its
+/// horizontal motion by: 1 while flying or gliding, else the block at its feet (or, if that
+/// one has none, the block below that affects its movement) lerped towards 1 by its
+/// `movement_efficiency`.
+pub(super) fn block_speed_factor(
+    env: &Env<'_>,
+    player: &PlayerData,
+    flags: EntityFlags,
+    pos: Vec3,
+) -> f32 {
+    if player.survival.flying || flags.contains(EntityFlags::FALL_FLYING) {
+        return 1.0;
+    }
+    let state = env.blocks.block_state(block_pos(pos));
+    let here = state.map_or(1.0, |s| s.block().info().speed_factor);
+    let in_water = state.is_some_and(|s| {
+        let name = s.block().name();
+        name == names::block::WATER || name == names::block::BUBBLE_COLUMN
+    });
+    let factor = if here == 1.0 && !in_water {
         env.blocks
-            .block_state(pos_below_affecting_movement(env, player, to))
+            .block_state(pos_below_affecting_movement(env, player, pos))
             .map_or(1.0, |s| s.block().info().speed_factor)
     } else {
         here
     };
-    let v = entity.as_ref().velocity();
-    entity.set_velocity(v.multiply(f64::from(factor), 1.0, f64::from(factor)));
+    let efficiency =
+        Game::player_data_attribute(player, names::attribute::MOVEMENT_EFFICIENCY, 0.0, 0.0, 1.0)
+            as f32;
+    factor + efficiency * (1.0 - factor)
 }
 
 /// The axes `Entity.move` of a player collided on.

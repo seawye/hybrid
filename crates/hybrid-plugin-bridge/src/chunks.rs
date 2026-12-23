@@ -3,6 +3,7 @@
 
 use hybrid_abi::chunks::{ChunkData, StructureRef};
 use hybrid_abi::{BlockPos as AbiPos, WorldHandle, status};
+use hybrid_chunk::LightNibbles;
 use hybrid_plugin_host::api::{
     Caller, ChunksGlobal, ChunksRead, ChunksWrite, Error, Result, chunks as host_chunks,
 };
@@ -58,25 +59,72 @@ fn structures(
     Ok(())
 }
 
-/// The sky and block light of a loaded chunk, section by section as `DataLayer`s.
+/// The sky and block light of a loaded chunk, section by section as `DataLayer`s: the levels of
+/// [`Level::light`](hybrid_game::level::Level::light), a layer at a time.
 fn light(level: &hybrid_game::level::Level, x: i32, z: i32) -> Result<Vec<u8>> {
-    let chunk = loaded_chunk(level, x, z)?;
-    let sections = chunk.chunk.section_count();
-    let min_y = chunk.chunk.min_section().saturating_mul(16);
-    let mut out = vec![0u8; sections * 2048 * 2];
-    let (sky, block) = out.split_at_mut(sections * 2048);
-    let int = |v: usize| i32::try_from(v).unwrap_or(0);
-    for index in 0..sections * 4096 {
-        // `y << 8 | z << 4 | x` over all sections: y counts from the chunk's bottom.
-        let (lx, lz, y) = (index & 15, (index >> 4) & 15, index >> 8);
-        let pos = hybrid_base::BlockPos::new(x * 16 + int(lx), min_y + int(y), z * 16 + int(lz));
-        let (sky_light, block_light) = level.light(pos);
-        let shift = (index & 1) * 4;
-        let byte = index >> 1;
-        sky[byte] |= u8::try_from(sky_light.clamp(0, 15)).unwrap_or(0) << shift;
-        block[byte] |= u8::try_from(block_light.clamp(0, 15)).unwrap_or(0) << shift;
+    const LAYER: usize = hybrid_chunk::light::NIBBLE_BYTES;
+    let chunk = &loaded_chunk(level, x, z)?.chunk;
+    let mut out = vec![0u8; chunk.section_count() * LAYER * 2];
+    let (sky, block) = out.split_at_mut(chunk.section_count() * LAYER);
+    let copy = |layer: &LightNibbles, out: &mut [u8]| match layer {
+        LightNibbles::Absent => {}
+        LightNibbles::Uniform(level) => out.fill(level * 17),
+        LightNibbles::Data(data) => out.copy_from_slice(&data[..]),
+    };
+    let light = chunk.light();
+    let layers = std::iter::zip(
+        sky.as_chunks_mut::<LAYER>().0,
+        block.as_chunks_mut::<LAYER>().0,
+    );
+    // The light starts a section below the blocks.
+    for (index, (sky, block)) in (1..).zip(layers) {
+        if let Some(layer) = light.block().get(index) {
+            copy(layer, block);
+        }
+        if level.settings.has_sky_light {
+            match light.sky().get(index) {
+                Some(LightNibbles::Absent) | None => {
+                    let above = light.sky().get(index + 1..).unwrap_or_default();
+                    copy(&LightNibbles::sky_below(above), sky);
+                }
+                Some(layer) => copy(layer, sky),
+            }
+        }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hybrid_base::{BlockPos, ChunkPos};
+
+    /// The layers hold what [`Level::light`](hybrid_game::level::Level::light) reads.
+    #[test]
+    fn light_layers_are_the_levels_of_each_block() {
+        let mut level = super::super::test_level::flat_level();
+        let pos = ChunkPos::new(0, 0);
+        level.chunks.modify_chunk(pos, |proto| {
+            let light = proto.chunk.light_mut();
+            light.sky_mut()[3].set(5, 0, 6, 9);
+            light.sky_mut()[5] = LightNibbles::Uniform(7);
+            light.sky_mut()[4] = LightNibbles::Absent;
+            light.block_mut()[2].set(1, 2, 3, 12);
+        });
+        let layers = light(&level, 0, 0).unwrap();
+        let min = level.chunks.chunk(pos).unwrap().chunk.min_section() * 16;
+        let half = layers.len() / 2;
+        for index in 0..half * 2 {
+            let int = |v: usize| i32::try_from(v).unwrap();
+            let at = BlockPos::new(
+                int(index & 15),
+                min + int(index >> 8),
+                int((index >> 4) & 15),
+            );
+            let get = |from: usize| i32::from(layers[from + index / 2] >> ((index & 1) * 4) & 15);
+            assert_eq!((get(0), get(half)), level.light(at), "{at:?}");
+        }
+    }
 }
 
 /// `CHUNKS_SAVED`: the chunks the world handed to storage with changed blocks since its last
@@ -168,7 +216,7 @@ impl ChunksWrite for PluginWorld<'_> {
         valid_chunk(x, z)?;
         let pos = hybrid_base::ChunkPos::new(x, z);
         let level = self.0.level_mut();
-        level.load_chunk(pos);
+        level.load_chunk_for_plugin(pos);
         if level.chunks.is_full(pos) {
             Ok(())
         } else {

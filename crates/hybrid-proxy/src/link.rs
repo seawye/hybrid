@@ -35,7 +35,7 @@ enum Source {
 enum Sink {
     Socket(OwnedWriteHalf),
     /// Packet bodies of a virtual connection.
-    Virtual(mpsc::Sender<Vec<u8>>),
+    Virtual(hybrid_net::BodySender),
 }
 
 /// Reading side.
@@ -49,6 +49,15 @@ pub(crate) struct Rx {
 }
 
 impl Rx {
+    /// The client's own protocol number, 0 for a Bedrock player (a virtual connection).
+    pub(crate) fn client_version(&self) -> i32 {
+        match (&self.adapter, &self.read) {
+            (Some(adapter), _) => adapter.version().protocol,
+            (None, Source::Virtual(_)) => 0,
+            (None, Source::Socket(_)) => hybrid_protocol::PROTOCOL_VERSION,
+        }
+    }
+
     /// The next complete packet body, translated for an older client; `None` if none is
     /// buffered. Packets the translation drops are skipped.
     pub(crate) fn next_frame(&mut self) -> hybrid_protocol::Result<Option<&[u8]>> {
@@ -189,7 +198,7 @@ impl Tx {
 }
 
 /// Sends the frames (uncompressed, unencrypted) of `out` as bodies.
-async fn send_frames(tx: &mpsc::Sender<Vec<u8>>, out: &[u8]) -> std::io::Result<()> {
+async fn send_frames(tx: &mut hybrid_net::BodySender, out: &[u8]) -> std::io::Result<()> {
     let mut r = Reader::new(out);
     while r.remaining() > 0 {
         let len = r
@@ -209,7 +218,7 @@ async fn send_frames(tx: &mpsc::Sender<Vec<u8>>, out: &[u8]) -> std::io::Result<
 /// `to_client` the proxy's bodies to it.
 pub(crate) fn virtual_link(
     from_client: mpsc::Receiver<Vec<u8>>,
-    to_client: mpsc::Sender<Vec<u8>>,
+    to_client: hybrid_net::BodySender,
 ) -> (Rx, Tx) {
     (
         Rx {

@@ -8,12 +8,21 @@ use crate::state::PlayerData;
 pub use crate::state::advancements::award::Award;
 
 impl Award {
-    /// Applies the award to the player (`events`: for Bukkit's `PlayerRecipeDiscoverEvent`).
+    /// The recipes it unlocks, for their `PlayerRecipeDiscoverEvent`s.
+    pub fn recipes(&self) -> Vec<String> {
+        match self {
+            Award::Recipes(ids) => ids.clone(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Applies the award to the player (`events`: what Bukkit's `PlayerRecipeDiscoverEvent`s
+    /// decided).
     pub fn apply(
         self,
         data: Option<&hybrid_gamedata::GameData>,
         player: &mut PlayerData,
-        events: Option<crate::inventory_events::PlayerHooks<'_>>,
+        events: Option<&crate::state::advancements::award::Discoveries>,
     ) {
         match self {
             Award::Stat(stat, count) => player.stats.award(stat, count),

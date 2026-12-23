@@ -234,7 +234,7 @@ fn team_msg(
             } else {
                 &incoming
             };
-            receiver.send_chat(&message, chat_type, max);
+            (global.roster.players).send_chat(receiver.uuid, &message, chat_type, max);
         }
     }
     Ok(count(receivers.len()))

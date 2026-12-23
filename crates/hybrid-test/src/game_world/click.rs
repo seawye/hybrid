@@ -87,6 +87,7 @@ impl GameWorld {
                 stats: Some(std::cell::RefCell::new(&mut player.stats)),
                 advancements: Some(&mut player.advancements),
                 connection: None,
+                moved: Vec::new(),
             };
             let at = click.pos;
             if click.air {

@@ -4,9 +4,11 @@ use super::{
     Arg, ClickEvent, Color, Component, Content, DEFAULT_ATLAS, HoverEvent, MAX_DEPTH, NbtSource,
     ObjectInfo, OpaqueNbt, Result, Style, TextError, bool_tag,
 };
+use crate::work::At;
 use hybrid_data::names;
 use hybrid_nbt::{Compound, List, Tag};
 use serde_json::Value;
+use std::borrow::Cow;
 
 /// A read-only view of a decoded value (NBT tag or JSON value).
 pub(super) trait Input: Sized {
@@ -22,8 +24,12 @@ pub(super) trait Input: Sized {
     fn is_map(&self) -> bool;
     /// A UUID: an int array of 4 or a UUID string (`UUIDUtil.LENIENT_CODEC`).
     fn as_uuid(&self) -> Option<u128>;
-    /// The value as opaque NBT.
-    fn to_tag(&self) -> Option<Tag>;
+    /// The value as opaque NBT, borrowed where it is NBT already.
+    fn tag(&self) -> Option<Cow<'_, Tag>>;
+    /// The value as opaque NBT of its own.
+    fn to_tag(&self) -> Option<Tag> {
+        self.tag().map(Cow::into_owned)
+    }
     /// A translation argument primitive, if this is one.
     fn as_primitive(&self) -> Option<Arg>;
 }
@@ -88,8 +94,8 @@ impl Input for NbtIn<'_> {
         }
     }
 
-    fn to_tag(&self) -> Option<Tag> {
-        Some(self.0.clone())
+    fn tag(&self) -> Option<Cow<'_, Tag>> {
+        Some(Cow::Borrowed(self.0))
     }
 
     fn as_primitive(&self) -> Option<Arg> {
@@ -152,8 +158,8 @@ impl Input for JsonIn<'_> {
         }
     }
 
-    fn to_tag(&self) -> Option<Tag> {
-        json_to_tag(self.0, 0)
+    fn tag(&self) -> Option<Cow<'_, Tag>> {
+        json_to_tag(self.0, 0).map(Cow::Owned)
     }
 
     fn as_primitive(&self) -> Option<Arg> {
@@ -261,27 +267,26 @@ fn opt<I: Input, T>(v: &I, name: &str, f: impl FnOnce(&I) -> Option<T>) -> Resul
 }
 
 #[inline(never)]
-fn opt_component<I: Input>(v: &I, name: &str, depth: usize) -> Result<Option<Box<Component>>> {
+fn opt_component<I: Input>(v: &I, name: &str, at: At<'_>) -> Result<Option<Box<Component>>> {
     match v.field(name) {
         None => Ok(None),
-        Some(x) => decode(&x, depth).map(|c| Some(Box::new(c))),
+        Some(x) => decode(&x, at).map(|c| Some(Box::new(c))),
     }
 }
 
-pub(super) fn decode<I: Input>(v: &I, depth: usize) -> Result<Component> {
+pub(super) fn decode<I: Input>(v: &I, at: At<'_>) -> Result<Component> {
     let mut out = Vec::with_capacity(1);
-    decode_into(v, depth, &mut out)?;
+    decode_into(v, at, &mut out)?;
     out.pop().ok_or(TextError::new("not a component"))
 }
 
 /// Decodes one component and pushes it to `out`. Recursion goes through this small frame only
 /// (values are built and moved in the non-inlined helpers below, also in debug builds), so
 /// nesting up to [`MAX_DEPTH`] fits on a network thread's stack.
-fn decode_into<I: Input>(v: &I, depth: usize, out: &mut Vec<Component>) -> Result<()> {
-    if depth > MAX_DEPTH {
-        return Err(TextError::new("too deeply nested"));
-    }
-    let next = depth.saturating_add(1);
+fn decode_into<I: Input>(v: &I, at: At<'_>, out: &mut Vec<Component>) -> Result<()> {
+    let next = at
+        .text_node()
+        .ok_or(TextError::new("too deeply nested or too large"))?;
     if let Some(s) = v.as_str() {
         push_text(out, s);
         return Ok(());
@@ -347,16 +352,16 @@ fn push_component(
 }
 
 #[inline(never)]
-fn decode_content_boxed<I: Input>(v: &I, depth: usize) -> Result<Box<Content>> {
-    decode_content(v, depth).map(Box::new)
+fn decode_content_boxed<I: Input>(v: &I, at: At<'_>) -> Result<Box<Content>> {
+    decode_content(v, at).map(Box::new)
 }
 
 /// The style with its hover event (which nests components).
 #[inline(never)]
-fn decode_full_style<I: Input>(v: &I, depth: usize) -> Result<Box<Style>> {
-    let mut style = Box::new(decode_style(v)?);
+fn decode_full_style<I: Input>(v: &I, at: At<'_>) -> Result<Box<Style>> {
+    let mut style = Box::new(decode_style(v, at)?);
     if let Some(e) = v.field("hover_event") {
-        style.hover_event = Some(decode_hover(&e, depth)?);
+        style.hover_event = Some(decode_hover(&e, at)?);
     }
     Ok(style)
 }
@@ -373,20 +378,20 @@ const CONTENT_TYPES: [&str; 7] = [
 ];
 
 #[inline(never)]
-fn decode_content<I: Input>(v: &I, depth: usize) -> Result<Content> {
+fn decode_content<I: Input>(v: &I, at: At<'_>) -> Result<Content> {
     if let Some(t) = v.field("type") {
         let name = t.as_str().ok_or(TextError::new("type is not a string"))?;
         if !CONTENT_TYPES.contains(&name) {
             return Err(TextError::new("unknown content type"));
         }
-        return decode_content_of(v, name, depth, &mut false);
+        return decode_content_of(v, name, at, &mut false);
     }
     // `selector` and `nbt` share the `separator` field: an invalid one is decoded only once, so
     // the cost of a decode stays linear in the size of the input.
     let mut separator_failed = false;
     CONTENT_TYPES
         .iter()
-        .find_map(|name| decode_content_of(v, name, depth, &mut separator_failed).ok())
+        .find_map(|name| decode_content_of(v, name, at, &mut separator_failed).ok())
         .ok_or(TextError::new("no content"))
 }
 
@@ -395,23 +400,23 @@ fn decode_content<I: Input>(v: &I, depth: usize) -> Result<Content> {
 fn decode_content_of<I: Input>(
     v: &I,
     kind: &str,
-    depth: usize,
+    at: At<'_>,
     separator_failed: &mut bool,
 ) -> Result<Content> {
     match kind {
-        "translatable" => decode_translatable(v, depth),
-        _ => decode_other_content(v, kind, depth, separator_failed),
+        "translatable" => decode_translatable(v, at),
+        _ => decode_other_content(v, kind, at, separator_failed),
     }
 }
 
 #[inline(never)]
-fn decode_translatable<I: Input>(v: &I, depth: usize) -> Result<Content> {
+fn decode_translatable<I: Input>(v: &I, at: At<'_>) -> Result<Content> {
     let key = req_str(v, "translate")?;
     // `lenientOptionalFieldOf`: invalid counts as absent.
     let fallback = v
         .field("fallback")
         .and_then(|f| f.as_str().map(str::to_owned));
-    let args = decode_args(v, depth)?;
+    let args = decode_args(v, at)?;
     Ok(Content::Translatable {
         key,
         fallback,
@@ -423,7 +428,7 @@ fn decode_translatable<I: Input>(v: &I, depth: usize) -> Result<Content> {
 fn decode_other_content<I: Input>(
     v: &I,
     kind: &str,
-    depth: usize,
+    at: At<'_>,
     separator_failed: &mut bool,
 ) -> Result<Content> {
     Ok(match kind {
@@ -437,8 +442,10 @@ fn decode_other_content<I: Input>(
             }
         }
         "selector" => Content::Selector {
-            pattern: req_str(v, "selector")?,
-            separator: opt_component(v, "separator", depth).inspect_err(|_| {
+            pattern: Some(req_str(v, "selector")?)
+                .filter(|p| crate::item::selector_parses(p))
+                .ok_or(TextError::new("invalid selector"))?,
+            separator: opt_component(v, "separator", at).inspect_err(|_| {
                 *separator_failed = true;
             })?,
         },
@@ -457,14 +464,14 @@ fn decode_other_content<I: Input>(
                 separator: if *separator_failed {
                     None
                 } else {
-                    opt_component(v, "separator", depth).unwrap_or(None)
+                    opt_component(v, "separator", at).unwrap_or(None)
                 },
                 source: decode_nbt_source(v)?,
             }
         }
         "object" => Content::Object {
-            info: decode_object(v)?,
-            fallback: opt_component(v, "fallback", depth)?,
+            info: decode_object(v, at)?,
+            fallback: opt_component(v, "fallback", at)?,
         },
         _ => return Err(TextError::new("unknown content type")),
     })
@@ -491,7 +498,7 @@ fn decode_nbt_source<I: Input>(v: &I) -> Result<NbtSource> {
 }
 
 #[inline(never)]
-fn decode_object<I: Input>(v: &I) -> Result<ObjectInfo> {
+fn decode_object<I: Input>(v: &I, at: At<'_>) -> Result<ObjectInfo> {
     let of = |kind: &str| -> Result<ObjectInfo> {
         Ok(match kind {
             "atlas" => ObjectInfo::Atlas {
@@ -502,11 +509,7 @@ fn decode_object<I: Input>(v: &I) -> Result<ObjectInfo> {
                 sprite: identifier(&req_str(v, "sprite")?)?,
             },
             "player" => ObjectInfo::Player {
-                player: OpaqueNbt(
-                    v.field("player")
-                        .and_then(|p| p.to_tag())
-                        .ok_or(TextError::new("missing player"))?,
-                ),
+                player: decode_profile(v, at)?,
                 hat: opt(v, "hat", Input::as_bool)?.unwrap_or(true),
             },
             _ => return Err(TextError::new("unknown object type")),
@@ -521,10 +524,58 @@ fn decode_object<I: Input>(v: &I) -> Result<ObjectInfo> {
     }
 }
 
+/// The profile of a player's head (`ResolvableProfile.CODEC`, as in the `profile` component).
+#[inline(never)]
+fn decode_profile<I: Input>(v: &I, at: At<'_>) -> Result<OpaqueNbt> {
+    let player = v
+        .field("player")
+        .and_then(|p| p.to_tag())
+        .ok_or(TextError::new("missing player"))?;
+    let component = Tag::Compound(
+        hybrid_nbt::Compound::new().with(names::data_component_type::PROFILE, player.clone()),
+    );
+    crate::components_nbt::check_patch_at(&component, &crate::item::InstalledRegistries, at)
+        .map_err(|_| TextError::new("invalid player"))?;
+    Ok(OpaqueNbt(player))
+}
+
+/// The dialog of a click event (`Dialog.CODEC`): the name of one, which has to exist once the
+/// server is loaded, or a dialog of a known type with a title.
+#[inline(never)]
+fn decode_dialog<I: Input>(v: &I, at: At<'_>) -> Result<OpaqueNbt> {
+    let dialog = v.field("dialog").ok_or(TextError::new("missing dialog"))?;
+    if let Some(name) = dialog.as_str() {
+        let name = identifier(name)?;
+        if crate::item::registries_installed()
+            && !crate::components::Registries::has_entry(
+                &crate::item::InstalledRegistries,
+                names::registry::DIALOG,
+                &name,
+            )
+        {
+            return Err(TextError::new("unknown dialog"));
+        }
+    } else {
+        let kind = identifier(&req_str(&dialog, "type")?)?;
+        let types = hybrid_data::registry::Registry::by_name(names::registry::DIALOG_TYPE);
+        if types.is_none_or(|types| types.id(&kind).is_none()) {
+            return Err(TextError::new("unknown dialog type"));
+        }
+        let title = dialog
+            .field("title")
+            .ok_or(TextError::new("dialog without a title"))?;
+        decode_into(&title, at, &mut Vec::with_capacity(1))?;
+    }
+    dialog
+        .to_tag()
+        .map(OpaqueNbt)
+        .ok_or(TextError::new("missing dialog"))
+}
+
 /// The `with` list. Each argument is `TranslatableContents.ARG_CODEC`: a primitive, or a
 /// component that collapses to a string when it is plain text.
 #[inline(never)]
-fn decode_args<I: Input>(v: &I, depth: usize) -> Result<Vec<Arg>> {
+fn decode_args<I: Input>(v: &I, at: At<'_>) -> Result<Vec<Arg>> {
     let Some(w) = v.field("with") else {
         return Ok(Vec::new());
     };
@@ -535,7 +586,7 @@ fn decode_args<I: Input>(v: &I, depth: usize) -> Result<Vec<Arg>> {
         if push_primitive_arg(&mut args, item) {
             continue;
         }
-        decode_into(item, depth, &mut parts)?;
+        decode_into(item, at, &mut parts)?;
         push_component_arg(&mut args, &mut parts);
     }
     Ok(args)
@@ -565,7 +616,7 @@ fn push_component_arg(args: &mut Vec<Arg>, parts: &mut Vec<Component>) {
 /// `TextColor.parseColor`'s error.
 #[cold]
 fn invalid_color(color: &str) -> TextError {
-    TextError(std::borrow::Cow::Owned(match color.strip_prefix('#') {
+    TextError(Cow::Owned(match color.strip_prefix('#') {
         Some(hex) if i32::from_str_radix(hex, 16).is_ok() => {
             format!("Color value out of range: {color}")
         }
@@ -611,7 +662,7 @@ pub(crate) fn argb_from_floats(tag: &Tag) -> Option<i32> {
 }
 
 #[inline(never)]
-pub(super) fn decode_style<I: Input>(v: &I) -> Result<Style> {
+pub(super) fn decode_style<I: Input>(v: &I, at: At<'_>) -> Result<Style> {
     let color = match opt(v, "color", |c| c.as_str().map(str::to_owned))? {
         Some(c) => Some(Color::parse(&c).ok_or_else(|| invalid_color(&c))?),
         None => None,
@@ -628,7 +679,7 @@ pub(super) fn decode_style<I: Input>(v: &I) -> Result<Style> {
         strikethrough: opt(v, "strikethrough", Input::as_bool)?,
         obfuscated: opt(v, "obfuscated", Input::as_bool)?,
         click_event: match v.field("click_event") {
-            Some(e) => Some(decode_click(&e)?),
+            Some(e) => Some(decode_click(&e, at)?),
             None => None,
         },
         // Decoded by the caller, outside this large frame.
@@ -642,7 +693,7 @@ pub(super) fn decode_style<I: Input>(v: &I) -> Result<Style> {
 }
 
 #[inline(never)]
-fn decode_click<I: Input>(v: &I) -> Result<ClickEvent> {
+fn decode_click<I: Input>(v: &I, at: At<'_>) -> Result<ClickEvent> {
     let action = req_str(v, "action")?;
     Ok(match action.as_str() {
         "open_url" => {
@@ -659,11 +710,7 @@ fn decode_click<I: Input>(v: &I) -> Result<ClickEvent> {
         // `open_file` is not allowed from servers (`filterForSerialization`).
         "run_command" => ClickEvent::RunCommand(chat_string(&req_str(v, "command")?)?),
         "suggest_command" => ClickEvent::SuggestCommand(chat_string(&req_str(v, "command")?)?),
-        "show_dialog" => ClickEvent::ShowDialog(OpaqueNbt(
-            v.field("dialog")
-                .and_then(|d| d.to_tag())
-                .ok_or(TextError::new("missing dialog"))?,
-        )),
+        "show_dialog" => ClickEvent::ShowDialog(decode_dialog(v, at)?),
         "change_page" => ClickEvent::ChangePage(
             v.field("page")
                 .and_then(|p| p.as_i64())
@@ -738,23 +785,23 @@ fn is_uri(url: &str) -> bool {
 }
 
 #[inline(never)]
-pub(super) fn decode_hover<I: Input>(v: &I, depth: usize) -> Result<Box<HoverEvent>> {
+pub(super) fn decode_hover<I: Input>(v: &I, at: At<'_>) -> Result<Box<HoverEvent>> {
     let action = req_str(v, "action")?;
     let mut parts = Vec::with_capacity(1);
     match action.as_str() {
         "show_text" => {
             let value = v.field("value").ok_or(TextError::new("missing value"))?;
-            decode_into(&value, depth, &mut parts)?;
+            decode_into(&value, at, &mut parts)?;
             show_text(parts)
         }
         "show_entity" => {
             let tooltip = decode_entity_tooltip(v)?;
             if let Some(name) = v.field("name") {
-                decode_into(&name, depth, &mut parts)?;
+                decode_into(&name, at, &mut parts)?;
             }
             Ok(show_entity(tooltip, parts))
         }
-        "show_item" => decode_item_tooltip(v),
+        "show_item" => decode_item_tooltip(v, at),
         _ => Err(TextError::new("unknown hover action")),
     }
 }
@@ -789,7 +836,7 @@ fn decode_entity_tooltip<I: Input>(v: &I) -> Result<(String, u128)> {
 }
 
 #[inline(never)]
-fn decode_item_tooltip<I: Input>(v: &I) -> Result<Box<HoverEvent>> {
+fn decode_item_tooltip<I: Input>(v: &I, at: At<'_>) -> Result<Box<HoverEvent>> {
     let id = identifier(&req_str(v, "id")?)?;
     // `Item.CODEC`: a registered item other than air.
     if id == names::item::AIR || hybrid_data::item::ItemId::by_name(&id).is_none() {
@@ -804,19 +851,28 @@ fn decode_item_tooltip<I: Input>(v: &I) -> Result<Box<HoverEvent>> {
                 .ok_or(TextError::new("invalid count"))?,
             None => 1,
         },
-        components: match opt(v, "components", Input::to_tag)? {
-            Some(Tag::Compound(c)) if c.is_empty() => None,
-            Some(tag) => {
-                // `DataComponentPatch.CODEC` against the registries, once the server has them.
-                if crate::item::registries_installed() {
-                    crate::components_nbt::check_patch(&tag, &crate::item::InstalledRegistries)
-                        .map_err(|_| TextError::new("invalid item components"))?;
-                }
-                Some(OpaqueNbt(tag))
-            }
-            None => None,
-        },
+        components: decode_item_components(v, at)?,
     }))
+}
+
+/// The component patch of an item tooltip (`DataComponentPatch.CODEC`), checked against the
+/// registries once the server has them.
+#[inline(never)]
+fn decode_item_components<I: Input>(v: &I, at: At<'_>) -> Result<Option<OpaqueNbt>> {
+    let Some(field) = v.field("components") else {
+        return Ok(None);
+    };
+    let tag = field
+        .tag()
+        .ok_or(TextError::new("invalid optional field"))?;
+    if matches!(&*tag, Tag::Compound(c) if c.is_empty()) {
+        return Ok(None);
+    }
+    if crate::item::registries_installed() {
+        crate::components_nbt::check_patch_at(&tag, &crate::item::InstalledRegistries, at)
+            .map_err(|_| TextError::new("invalid item components"))?;
+    }
+    Ok((!at.check_only).then(|| OpaqueNbt(tag.into_owned())))
 }
 
 // ---------------------------------------------------------------------------------------------

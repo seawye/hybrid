@@ -43,6 +43,9 @@ impl Tag {
 #[derive(Debug)]
 struct Slot {
     thread: String,
+    /// The thread's doorbell: a thread waiting for a lock this thread holds hands its call to
+    /// it there ([`waker_of`]).
+    waker: hybrid_handover::Waker,
     plugin: AtomicPtr<Tag>,
     /// Ticks (or world tasks) the thread runs right now; written by the thread only.
     ticking: AtomicU32,
@@ -62,6 +65,7 @@ fn slot() -> &'static Slot {
         let thread = std::thread::current();
         let slot: &'static Slot = Box::leak(Box::new(Slot {
             thread: thread.name().unwrap_or("unnamed").to_owned(),
+            waker: hybrid_handover::waker(),
             plugin: AtomicPtr::new(ptr::null_mut()),
             ticking: AtomicU32::new(0),
         }));
@@ -72,6 +76,17 @@ fn slot() -> &'static Slot {
         cell.set(Some(slot));
         slot
     })
+}
+
+/// The doorbell of the thread with this token (`hybrid_handover::thread_token`), when it
+/// called a plugin already: the holder of a plugin's lock did.
+pub(crate) fn waker_of(token: u64) -> Option<hybrid_handover::Waker> {
+    SLOTS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .find(|slot| slot.waker.token().get() == token)
+        .map(|slot| slot.waker.clone())
 }
 
 /// Marks this thread as inside `tag` until dropped.

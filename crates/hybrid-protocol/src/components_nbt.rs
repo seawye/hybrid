@@ -27,13 +27,16 @@
     reason = "colour channels: Vanilla's (int) then (byte) casts, bit for bit"
 )]
 
+use std::borrow::Cow;
+
 use hybrid_base::jcast;
 use hybrid_data::names;
 use hybrid_data::registry::{DATA_COMPONENT_TYPE, Registry, qualify};
 use hybrid_nbt::{Budget, Compound, List, Tag};
 
 use crate::codec::{Error, Reader, Result, write_varint};
-use crate::components::{MAX_NESTING, Registries};
+use crate::components::{Registries, STACK_SIZES};
+use crate::work::{At, Work};
 
 mod hash;
 mod nbt_to_wire;
@@ -42,6 +45,7 @@ mod wire_to_nbt;
 
 pub use hash::hash;
 pub use predicates::{check_item_predicate, check_patch, check_predicate, check_predicates};
+pub(crate) use predicates::{check_item_predicate_at, check_patch_at, check_predicate_at};
 
 /// `CustomData.COMPOUND_TAG_CODEC`: a compound, or an SNBT string of one
 /// (`TagParser.FLATTENED_CODEC`).
@@ -60,16 +64,13 @@ fn snbt_or_compound(tag: &Tag) -> Result<Compound> {
 /// in [`hybrid_data::registry`] first.
 pub trait RegistryNames: Registries {
     /// The name of entry `id` of `registry`.
-    fn entry_name(&self, registry: &str, id: usize) -> Option<std::borrow::Cow<'_, str>>;
+    fn entry_name(&self, registry: &str, id: usize) -> Option<Cow<'_, str>>;
     /// The id of entry `name` (a full identifier) of `registry`.
     fn entry_id(&self, registry: &str, name: &str) -> Option<usize>;
 }
 
 /// Most elements of one list (also bounds the tags of holder sets).
 const MAX_ELEMENTS: usize = 1 << 16;
-/// NBT limits of one embedded tag.
-const NBT_QUOTA: u64 = hybrid_nbt::read::NETWORK_QUOTA;
-const NBT_DEPTH: u32 = hybrid_nbt::read::MAX_DEPTH;
 
 /// Whether a component type has no persistent codec (`DataComponentType.isTransient`).
 pub fn is_transient(type_id: u16) -> bool {
@@ -86,7 +87,8 @@ pub fn is_transient(type_id: u16) -> bool {
 /// The persistent NBT form of one component value in its wire form. `None` for transient
 /// types and values without a persistent form.
 pub fn to_nbt(type_id: u16, wire: &[u8], names: &dyn RegistryNames) -> Result<Tag> {
-    let mut c = Conv::new(names);
+    let work = Work::stored();
+    let mut c = Conv::new(names, At::start(&work));
     let mut r = Reader::new(wire);
     let tag = c.value_to_nbt(type_id, &mut r)?;
     if r.remaining() == 0 {
@@ -97,13 +99,11 @@ pub fn to_nbt(type_id: u16, wire: &[u8], names: &dyn RegistryNames) -> Result<Ta
 }
 
 /// The wire form of one component value from its persistent NBT form, checked like a value
-/// from a client.
+/// from a client but for its size.
 pub fn from_nbt(type_id: u16, tag: &Tag, names: &dyn RegistryNames) -> Result<Box<[u8]>> {
-    let mut c = Conv::new(names);
-    let mut out = Vec::new();
-    c.value_to_wire(type_id, tag, &mut out)?;
-    crate::components::validate(type_id, &out, names)?;
-    Ok(out.into_boxed_slice())
+    let work = Work::stored();
+    let mut c = Conv::new(names, At::start(&work));
+    c.checked(type_id, tag).map(Vec::into_boxed_slice)
 }
 
 /// [`from_nbt`] with the codec's message where Vanilla's is known (an unknown entry of a static
@@ -113,13 +113,11 @@ pub fn from_nbt_message(
     tag: &Tag,
     names: &dyn RegistryNames,
 ) -> std::result::Result<Box<[u8]>, String> {
-    let mut c = Conv::new(names);
-    let mut out = Vec::new();
-    let result = c
-        .value_to_wire(type_id, tag, &mut out)
-        .and_then(|()| crate::components::validate(type_id, &out, names));
-    match result {
-        Ok(()) => Ok(out.into_boxed_slice()),
+    let work = Work::stored();
+    let mut c = Conv::new(names, At::start(&work));
+    c.strict = true;
+    match c.checked(type_id, tag) {
+        Ok(out) => Ok(out.into_boxed_slice()),
         Err(e) => Err(c.unknown.take().unwrap_or_else(|| e.to_string())),
     }
 }
@@ -143,6 +141,8 @@ enum S {
     Unit,
     /// VarInt; int.
     VarInt,
+    /// VarInt of [`STACK_SIZES`]; int.
+    StackSize,
     /// Fixed int; int.
     Int,
     /// Fixed int; int, or `[r, g, b]` floats read as an opaque colour
@@ -559,12 +559,10 @@ fn item_damage_default() -> Tag {
 fn schema(name: &str) -> Option<S> {
     Some(match name {
         "unbreakable" | "glider" | "waxed" => const { S::Unit },
-        "max_stack_size"
-        | "max_damage"
-        | "damage"
-        | "repair_cost"
-        | "map_id"
-        | "ominous_bottle_amplifier" => const { S::VarInt },
+        "max_stack_size" => const { S::StackSize },
+        "max_damage" | "damage" | "repair_cost" | "map_id" | "ominous_bottle_amplifier" => {
+            const { S::VarInt }
+        }
         "villager_food" => const { S::Record(&[req("nutrition", S::VarInt)]) },
         "enchantable" => const { S::Record(&[req("value", S::VarInt)]) },
         "enchantment_glint_override" => const { S::Bool },
@@ -963,7 +961,7 @@ fn rgb(tag: &Tag) -> Result<i32> {
         return Ok(v);
     }
     let channels = elements(tag)?;
-    let [r, g, b] = channels.as_slice() else {
+    let [r, g, b] = &*channels else {
         return Err(Error::Invalid("expected int or 3 floats"));
     };
     // `ARGB.as8BitChannel`: `Mth.floor(v * 255)`, then the low 8 bits.
@@ -1010,9 +1008,9 @@ fn compound(tag: &Tag) -> Result<&Compound> {
 }
 
 /// The elements of a list-like tag (`NbtOps.getStream`).
-fn elements(tag: &Tag) -> Result<Vec<Tag>> {
+fn elements(tag: &Tag) -> Result<Cow<'_, [Tag]>> {
     Ok(match tag {
-        Tag::List(l) => l.0.clone(),
+        Tag::List(l) => Cow::Borrowed(l.0.as_slice()),
         Tag::ByteArray(a) => a.iter().map(|v| Tag::Byte(*v)).collect(),
         Tag::IntArray(a) => a.iter().map(|v| Tag::Int(*v)).collect(),
         Tag::LongArray(a) => a.iter().map(|v| Tag::Long(*v)).collect(),
@@ -1052,7 +1050,7 @@ fn write_tag(tag: &Tag, out: &mut Vec<u8>) -> Result<()> {
 fn read_tag(r: &mut Reader<'_>) -> Result<Tag> {
     let mut input = r.rest();
     let before = input.len();
-    let mut budget = Budget::new(NBT_QUOTA, NBT_DEPTH);
+    let mut budget = Budget::input(before);
     let tag = hybrid_nbt::read::read_network(&mut input, &mut budget)?;
     r.skip(before.saturating_sub(input.len()))?;
     tag.ok_or(Error::Invalid("expected non-empty tag"))
@@ -1066,32 +1064,41 @@ fn list_len(r: &mut Reader<'_>) -> Result<usize> {
 
 struct Conv<'n> {
     names: &'n dyn RegistryNames,
-    depth: u32,
+    at: At<'n>,
+    /// Whether a stack size out of range is an error; stored data gets the nearest one, so
+    /// the item (and the container it is in) is not lost.
+    strict: bool,
     /// The codec message of the first unknown entry of a static registry
     /// (`Registry.byNameCodec`), for [`from_nbt_message`].
     unknown: std::cell::RefCell<Option<String>>,
 }
 
 impl<'n> Conv<'n> {
-    fn new(names: &'n dyn RegistryNames) -> Self {
+    fn new(names: &'n dyn RegistryNames, at: At<'n>) -> Self {
         Self {
             names,
-            depth: 0,
+            at,
+            strict: at.check_only,
             unknown: std::cell::RefCell::new(None),
         }
     }
 
-    fn deeper(&mut self) -> Result<()> {
-        self.depth = self.depth.saturating_add(1);
-        if self.depth > MAX_NESTING {
-            Err(Error::Invalid("component values nested too deeply"))
-        } else {
-            Ok(())
-        }
+    /// The wire form of a value from its persistent form, checked like a value from a client.
+    /// Its texts are decoded once, by the conversion.
+    fn checked(&mut self, type_id: u16, tag: &Tag) -> Result<Vec<u8>> {
+        let mut out = Vec::new();
+        self.value_to_wire(type_id, tag, &mut out)?;
+        crate::components::validate_converted(type_id, &out, self.names, self.at)?;
+        Ok(out)
     }
 
-    fn shallower(&mut self) {
-        self.depth = self.depth.saturating_sub(1);
+    /// Runs `f` one level of component values deeper.
+    fn nested<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        let outer = self.at;
+        self.at = outer.deeper()?;
+        let result = f(self);
+        self.at = outer;
+        result
     }
 
     fn entry_name(&self, registry: &str, id: usize) -> Result<String> {
@@ -1102,7 +1109,7 @@ impl<'n> Conv<'n> {
                 .map(Into::into),
             None => self.names.entry_name(registry, id),
         };
-        name.map(std::borrow::Cow::into_owned)
+        name.map(Cow::into_owned)
             .ok_or(Error::Invalid("unknown registry entry id"))
     }
 

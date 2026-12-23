@@ -727,15 +727,20 @@ impl RecipesWrite for PluginWorld<'_> {
             .player_by_uuid(player.to_u128())
             .ok_or_else(|| Error::not_found("no such player in this world"))?;
         // `awardRecipes` with Bukkit's `PlayerRecipeDiscoverEvent`, as Paper's `discoverRecipe`.
-        let kinds = [hybrid_game::hooks::EventKind::RecipeDiscover];
-        let entities = self.0.entities_mut();
-        let changed = hybrid_game::player::with_player_hooks(entities, id, &kinds, |p, events| {
-            if discovered {
-                p.unlock_recipes(data, events, &[&key])
-            } else {
-                p.lock_recipes(data, &[&key])
-            }
-        })
+        let recipes: &[&str] = if discovered { &[&key] } else { &[] };
+        let changed = hybrid_game::player::with_recipe_events(
+            self.0.level_mut(),
+            id,
+            data,
+            recipes,
+            |p, found| {
+                if discovered {
+                    p.unlock_recipes(data, found, &[&key])
+                } else {
+                    p.lock_recipes(data, &[&key])
+                }
+            },
+        )
         .ok_or_else(|| Error::not_found("no such player"))?;
         // `CriterionTrigger.trigger` runs at once: the `recipe_unlocked` advancements (and
         // their Bukkit events) are granted within the call, as on Paper.

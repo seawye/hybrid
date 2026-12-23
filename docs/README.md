@@ -22,5 +22,6 @@ kept with the code:
 | [Worlds](worlds.md) | World formats, folder layouts, conversion and export, data packs, saving and backups. |
 | [Plugin development](plugins.md) | Writing native plugins with the Rust SDK, `plugin.toml`, threads, the API and ABI versioning. |
 | [Architecture guide](architecture/README.md) | For contributors and forks: what each crate does, who owns which state, how a tick runs, the extension points, adding a mechanic or a crate; details on the server, configuration and world access. |
+| [Builder app](builder.md) | Hybrid Builder (its own repository, seawye/hybrid-builder): a small window app that builds a branch or commit into a server folder, with the matching Open Bukkit Layer, and sets up the tools it needs. |
 | [Development](development.md) | Setup, everyday commands, merging, Minecraft version updates, parity tests, benchmarks, Docker, releases and CI. |
 | [Benchmarks](../benchmarks/README.md) | Nightly measurements: Hybrid's `vanilla` profile against Vanilla, its `balanced` profile against PaperMC (generated). |

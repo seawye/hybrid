@@ -232,19 +232,8 @@ pub(crate) fn shear(
     let flags = crate::mob::conversion::copied_flags(e.flags(), m);
     let velocity = e.velocity();
     let uuid = crate::seeds::new_uuid(env.seeds);
-    if !ents.transforming(
-        target,
-        Kind::Cow.type_id(),
-        uuid,
-        crate::hooks::codes::transform_reason::SHEARED,
-    ) {
-        return;
-    }
     let parent = e.uuid();
-    if let Some(m) = ents.mob_mut(target) {
-        m.removed = true;
-    }
-    cx.discarded.push(target);
+    // Paper makes the cow before the event and adds it after: it is not added yet.
     let id = crate::mob::spawn(
         ents,
         level.network_ids(),
@@ -258,6 +247,14 @@ pub(crate) fn shear(
         },
         cow,
     );
+    if !ents.transforming_into(target, id, crate::hooks::codes::transform_reason::SHEARED) {
+        ents.despawn_unspawned(id);
+        return;
+    }
+    if let Some(m) = ents.mob_mut(target) {
+        m.removed = true;
+    }
+    cx.discarded.push(target);
     if ents.spawned(
         Some(level),
         id,

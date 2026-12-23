@@ -600,9 +600,10 @@ fn pick_up_items(t: &mut Tick<'_, '_>, s: &mut Transport, c: ContainerRef) {
             break;
         }
     }
-    let m = t.mob();
-    m.equipment.set(EquipmentSlot::MainHand, taken);
-    m.equipment.set_guaranteed_drop(EquipmentSlot::MainHand);
+    crate::equip::tick_set_item_slot(t, EquipmentSlot::MainHand, taken);
+    t.mob()
+        .equipment
+        .set_guaranteed_drop(EquipmentSlot::MainHand);
     crate::mob::equipment::broadcast(t);
     clear_memories(t, s);
 }
@@ -612,10 +613,12 @@ fn pick_up_items(t: &mut Tick<'_, '_>, s: &mut Transport, c: ContainerRef) {
 fn put_down_item(t: &mut Tick<'_, '_>, s: &mut Transport, c: ContainerRef) {
     let mut held = t.mob_ref().equipment.get(EquipmentSlot::MainHand).clone();
     let mut changed = Vec::new();
+    let mut placed = false;
     for slot in 0..c.size(t.level) {
         let mut stack = c.get(t.level, slot);
         if stack.is_empty() {
-            changed.push((slot, std::mem::take(&mut held)));
+            changed.push((slot, held.clone()));
+            placed = true;
             break;
         }
         let max = crate::item::max_stack_size(&stack);
@@ -631,8 +634,13 @@ fn put_down_item(t: &mut Tick<'_, '_>, s: &mut Transport, c: ContainerRef) {
         }
     }
     t.cx.actions.push(WorldAction::ContainerSlots(c, changed));
-    let empty = held.is_empty();
+    let empty = placed || held.is_empty();
+    // Merging shrinks the held stack itself: `setItemSlot` with it, or with nothing once it is
+    // used up, is no change. Only a stack put into an empty slot leaves the hand (`UNEQUIP`).
     t.mob().equipment.set(EquipmentSlot::MainHand, held);
+    if placed {
+        crate::equip::tick_set_item_slot(t, EquipmentSlot::MainHand, ItemStack::default());
+    }
     crate::mob::equipment::broadcast(t);
     if empty {
         clear_memories(t, s);

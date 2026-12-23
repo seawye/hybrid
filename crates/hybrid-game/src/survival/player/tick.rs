@@ -80,7 +80,7 @@ pub fn do_tick(
         std::ops::ControlFlow::Break(result) => result,
         std::ops::ControlFlow::Continue(result) => {
             let result = do_tick_ai(entity, player, env, result, &[]);
-            do_tick_end(entity, player, env, result)
+            do_tick_end(entity, player, env, result, false)
         }
     }
 }
@@ -137,6 +137,27 @@ pub fn do_tick_base(
         }
     }
     Continue(base_tick_after_portal(entity, player, env))
+}
+
+/// The stuck arrows and stingers of `LivingEntity.tick`: a falling arrow goes through
+/// `setArrowCount` and its event (the world lent to it, [`event_world`]).
+fn tick_arrows(entity: &mut EntityMut<'_>, player: &mut PlayerData, env: &mut Env<'_>) {
+    let mut changed = false;
+    if let Some(new) = player.survival.arrows.tick_arrows() {
+        let old = player.survival.arrows.count;
+        let kind =
+            crate::gameplay_actions::kind_of(crate::gameplay_actions::action::ARROW_BODY_COUNT);
+        let uuid = entity.as_ref().uuid();
+        let new = event_world_if(env, entity, player, kind, Some(new), |hooks, world| {
+            let who = (uuid, names::entity_type::PLAYER);
+            crate::gameplay_actions::arrow_body_count(hooks, world, who, old, new)
+        });
+        changed |= player.survival.arrows.set_arrows(new);
+    }
+    changed |= player.survival.arrows.tick_stingers();
+    if changed {
+        entity.mark_data_dirty();
+    }
 }
 
 /// The base tick of a player whose portal took it to another world (`TickResult::Portal`),
@@ -242,10 +263,8 @@ pub fn base_tick_after_portal(
         if s.hurt_time > 0 {
             s.hurt_time -= 1;
         }
-        if s.arrows.tick() {
-            entity.mark_data_dirty();
-        }
     }
+    tick_arrows(entity, player, env);
     if player.survival.is_dead_or_dying() {
         // `tickDeath`.
         let s = &mut player.survival;
@@ -455,12 +474,25 @@ pub fn do_tick_ai(
     result
 }
 
+/// The reset of `attackStrengthTicker` in `Player.tick` when another item is in the main hand
+/// than at the last tick. A world that picks up items after [`do_tick_end`] asks again after
+/// them: Vanilla touches them in `aiStep`, before this.
+pub fn main_hand_changed(player: &mut PlayerData) {
+    let main_hand = player.inventory.selected_item().item;
+    let s = &mut player.survival;
+    if main_hand != s.last_main_hand_item {
+        (s.attack_ticker, s.last_main_hand_item) = (0, main_hand);
+    }
+}
+
 /// [`do_tick`] after `Player.aiStep`: the body turn, the food tick and the health packets.
+/// `plugin_riptide`: a plugin set the riptide flag (`setRiptiding`), which the pose follows.
 pub fn do_tick_end(
     entity: &mut EntityMut<'_>,
     player: &mut PlayerData,
     env: &mut Env<'_>,
     result: TickResult,
+    plugin_riptide: bool,
 ) -> TickResult {
     body::tick_head_turn(entity, &mut player.survival);
     Game::count_fall_fly_ticks(entity, player);
@@ -469,12 +501,8 @@ pub fn do_tick_end(
     }
     // `Player.tick` after `aiStep` (the riptide hit): `attackStrengthTicker`, reset when
     // another item comes into the main hand.
-    let main_hand = player.inventory.selected_item().item;
-    let s = &mut player.survival;
-    s.attack_ticker = s.attack_ticker.saturating_add(1);
-    if main_hand != s.last_main_hand_item {
-        (s.attack_ticker, s.last_main_hand_item) = (0, main_hand);
-    }
+    player.survival.attack_ticker = player.survival.attack_ticker.saturating_add(1);
+    main_hand_changed(player);
     {
         let exempt = player.game_mode == GameMode::Spectator
             || entity.as_ref().flags().contains(EntityFlags::PASSENGER);
@@ -488,9 +516,10 @@ pub fn do_tick_end(
         // `noCollision(player, box)` in the player's context: powder snow after a fall.
         let fast_fall = player.survival.fall_distance > 2.5;
         let snow = super::travel::snow_collision(player.survival.fall_distance);
+        // `isAutoSpinAttack`: the living flag of a riptide spin or a plugin's `setRiptiding`.
         Game::update_player_pose(
             entity,
-            player.survival.spin_attack.is_some(),
+            player.survival.spin_attack.is_some() || plugin_riptide,
             player.survival.flying,
             exempt,
             crate::player_size::scale_of(&player.survival.effects.modifiers),
@@ -590,6 +619,7 @@ pub fn do_tick_end(
                 env,
                 players: &[],
                 names: &[],
+                attackers: None,
             };
             if crate::status::active::EffectHost::wants_effect_changes(&host) {
                 crate::status::active::EffectHost::effects(&mut host)

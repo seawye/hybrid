@@ -85,13 +85,13 @@ pub(super) fn finalize_spawn(
     data: Option<&hybrid_gamedata::GameData>,
     m: &mut MobData,
     ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
 ) {
     if m.baby {
         return;
     }
     // `level.isSpawningMonsters()`.
-    if m.random.next_int_bounded(30) == 0 && ctx.level.is_none_or(|l| l.settings.spawning_monsters)
-    {
+    if random.next_int_bounded(30) == 0 && ctx.level.is_none_or(|l| l.settings.spawning_monsters) {
         let seed = crate::seeds::new_entity_seed(&ctx.seeds);
         let mut rider = MobData::new(Kind::ZombifiedPiglin, seed);
         let mut inner = SpawnContext {
@@ -101,7 +101,7 @@ pub(super) fn finalize_spawn(
             ride: None,
             ..*ctx
         };
-        kinds::finalize_spawn(data, &mut rider, &mut inner, &mut m.random);
+        kinds::finalize_spawn_with(data, &mut rider, &mut inner, random);
         rider.equipment.set(
             EquipmentSlot::MainHand,
             equipment::stack(names::item::WARPED_FUNGUS_ON_A_STICK),
@@ -114,7 +114,7 @@ pub(super) fn finalize_spawn(
             offset: Vec3::ZERO,
             relation: Relation::RidesIt,
         });
-    } else if m.random.next_int_bounded(10) == 0 {
+    } else if random.next_int_bounded(10) == 0 {
         let seed = crate::seeds::new_entity_seed(&ctx.seeds);
         let mut rider = MobData::new(Kind::Strider, seed);
         rider.age = crate::mob::age_lock::baby_start_age(rider.kind);
@@ -126,7 +126,7 @@ pub(super) fn finalize_spawn(
             ride: None,
             ..*ctx
         };
-        kinds::finalize_spawn(data, &mut rider, &mut inner, &mut m.random);
+        kinds::finalize_spawn_with(data, &mut rider, &mut inner, random);
         ctx.extra.push(ExtraMob {
             mob: rider,
             offset: Vec3::ZERO,
@@ -245,19 +245,12 @@ pub(super) fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
         && !saddled
     {
         if let Some(m) = ix.ents.mob_mut(ix.target) {
-            m.equipment
-                .set(EquipmentSlot::Saddle, ix.stack.with_count(1));
+            let saddle = ix.stack.with_count(1);
+            let equipped = crate::equip::mob_set_slot(m, EquipmentSlot::Saddle, saddle);
             m.equipment.set_guaranteed_drop(EquipmentSlot::Saddle);
+            equipped.emit_to(ix.ents, ix.env.out, ix.target);
         }
         use_item(ix.ents, ix.player, ix.hand);
-        crate::mob::animal::sound_at(
-            ix.ents,
-            ix.env,
-            ix.target,
-            names::sound_event::ENTITY_STRIDER_SADDLE,
-            hybrid_protocol::packets::play::clientbound::SoundSource::Neutral,
-            1.0,
-        );
         broadcast_equipment(ix);
         return Interaction::Success;
     }

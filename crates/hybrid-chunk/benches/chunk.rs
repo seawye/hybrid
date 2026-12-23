@@ -103,6 +103,13 @@ fn access(c: &mut Bench) {
             BatchSize::SmallInput,
         );
     });
+    // What a loaded chunk of a world with plugin generators costs more.
+    let mut chunk = terrain_chunk();
+    c.bench_function("chunk/prime_live_heightmaps", |b| {
+        b.iter(|| {
+            black_box(&mut chunk).prime_live_heightmaps();
+        });
+    });
 }
 
 fn encode(c: &mut Bench) {

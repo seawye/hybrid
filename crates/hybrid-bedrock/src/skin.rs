@@ -1,12 +1,15 @@
 //! Player skins on the Bedrock side.
 //!
 //! Bedrock players keep the skin their client sent (shown to other Bedrock players). Java players
-//! start with a plain built-in skin; their Mojang skin is fetched from the texture server named
-//! in their signed `textures` property and replaces it once loaded.
+//! show the skin named in their `textures` property or, without one, the default skin the Java
+//! client picks for their UUID. Both are loaded from Mojang's texture server; the plain built-in
+//! skin stands in until then and when that fails.
 //!
 //! Java players see Bedrock players with the default skin: Java clients only show skins signed by
 //! Mojang, and a Bedrock skin has no such signature (uploading it to a signing service would send
 //! player data to a third party), so the Java side keeps the default Steve/Alex look.
+
+use std::sync::Arc;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -70,23 +73,63 @@ const SKULL_GEOMETRY: &str = r#"{"format_version":"1.10.0","geometry.hybrid.skul
 /// Where Java skins may be loaded from.
 const TEXTURE_HOST: &str = "https://textures.minecraft.net/texture/";
 
-/// A Java skin in the frontend's cache.
-#[derive(Debug, Clone)]
-pub(crate) enum JavaSkin {
-    Loading,
-    /// The load failed at this time.
-    Failed(hybrid_platform::time::Instant),
-    Loaded(std::sync::Arc<Skin>),
+/// The Java client's default skins (`DefaultPlayerSkin.DEFAULT_SKINS`, in its order) as Mojang's
+/// texture server has them: nine for the slim model, then the same for the wide one.
+#[rustfmt::skip]
+const DEFAULT_SKINS: [&str; 18] = [
+    "46acd06e8483b176e8ea39fc12fe105eb3a2a4970f5100057e9d84d4b60bdfa7", // slim/alex
+    "6ac6ca262d67bcfb3dbc924ba8215a18195497c780058a5749de674217721892", // slim/ari
+    "fece7017b1bb13926d1158864b283b8b930271f80a90482f174cca6a17e88236", // slim/efe
+    "226c617fde5b1ba569aa08bd2cb6fd84c93337532a872b3eb7bf66bdd5b395f8", // slim/kai
+    "7cb3ba52ddd5cc82c0b050c3f920f87da36add80165846f479079663805433db", // slim/makena
+    "6c160fbd16adbc4bff2409e70180d911002aebcfa811eb6ec3d1040761aea6dd", // slim/noor
+    "d5c4ee5ce20aed9e33e866c66caa37178606234b3721084bf01d13320fb2eb3f", // slim/steve
+    "b66bc80f002b10371e2fa23de6f230dd5e2f3affc2e15786f65bc9be4c6eb71a", // slim/sunny
+    "eee522611005acf256dbd152e992c60c0bb7978cb0f3127807700e478ad97664", // slim/zuri
+    "1abc803022d8300ab7578b189294cce39622d9a404cdc00d3feacfdf45be6981", // wide/alex
+    "4c05ab9e07b3505dc3ec11370c3bdce5570ad2fb2b562e9b9dd9cf271f81aa44", // wide/ari
+    "daf3d88ccb38f11f74814e92053d92f7728ddb1a7955652a60e30cb27ae6659f", // wide/efe
+    "e5cdc3243b2153ab28a159861be643a4fc1e3c17d291cdd3e57a7f370ad676f3", // wide/kai
+    "dc0fcfaf2aa040a83dc0de4e56058d1bbb2ea40157501f3e7d15dc245e493095", // wide/makena
+    "90e75cd429ba6331cd210b9bd19399527ee3bab467b5a9f61cb8a27b177f6789", // wide/noor
+    "31f477eb1a7beee631c2ca64d06f8f68fa93a3386d04452ab27f43acdf1b60cb", // wide/steve
+    "a3bd16079f764cd541e072e888fe43885e711f98658323db0f9a6045da91ee7a", // wide/sunny
+    "f5dddb41dcafef616e959c2817808e0be741c89ffbfed39134a13e75b811863d", // wide/zuri
+];
+
+/// A Java skin: the name of its image on the texture server and its model.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Texture {
+    hash: Arc<str>,
+    slim: bool,
 }
 
-/// The skin URL and model (slim) of a Java profile's `textures` property.
-pub fn java_texture(properties: &[hybrid_protocol::types::Property]) -> Option<(String, bool)> {
+impl Texture {
+    /// The default skin of a player without one (`DefaultPlayerSkin.get`).
+    pub fn default_of(uuid: u128) -> Self {
+        // `UUID.hashCode`: the four 32-bit words combined; `Math.floorMod` of the signed value.
+        let word = |shift: u32| u32::try_from(uuid.wrapping_shr(shift) & 0xffff_ffff).unwrap_or(0);
+        let hash = (word(96) ^ word(64) ^ word(32) ^ word(0)).cast_signed();
+        let index = usize::try_from(hash.rem_euclid(18)).unwrap_or(0);
+        Self {
+            hash: DEFAULT_SKINS.get(index).copied().unwrap_or_default().into(),
+            slim: index < 9,
+        }
+    }
+
+    pub(crate) fn is_default(&self) -> bool {
+        DEFAULT_SKINS.contains(&&*self.hash)
+    }
+}
+
+/// The skin of a Java profile's `textures` property.
+pub fn java_texture(properties: &[hybrid_protocol::types::Property]) -> Option<Texture> {
     let p = properties.iter().find(|p| p.name == "textures")?;
     texture_of(&p.value)
 }
 
-/// The skin URL and model (slim) of a `textures` property value.
-pub fn texture_of(value: &str) -> Option<(String, bool)> {
+/// The skin of a `textures` property value.
+pub fn texture_of(value: &str) -> Option<Texture> {
     let json = STANDARD.decode(value.as_bytes()).ok()?;
     let v: Value = serde_json::from_slice(&json).ok()?;
     let skin = field(field(&v, "textures"), "SKIN");
@@ -98,20 +141,21 @@ pub fn texture_of(value: &str) -> Option<(String, bool)> {
         return None;
     }
     let slim = field(field(skin, "metadata"), "model").as_str() == Some("slim");
-    Some((format!("{TEXTURE_HOST}{hash}"), slim))
+    Some(Texture {
+        hash: hash.into(),
+        slim,
+    })
 }
 
 /// Loads a Java skin (blocking): 64x64 PNG from the texture server.
-pub fn fetch_java(url: &str, slim: bool) -> Option<Skin> {
-    if !url.starts_with(TEXTURE_HOST) {
-        return None;
-    }
+pub(crate) fn fetch_java(texture: &Texture) -> Option<Skin> {
     let client = hybrid_platform::http::Client::new(&hybrid_platform::http::Config {
         timeout: Some(std::time::Duration::from_secs(5)),
         ..hybrid_platform::http::Config::default()
     });
+    let url = format!("{TEXTURE_HOST}{}", texture.hash);
     let png = client.get(url).call().ok()?.read_to_vec(64 << 10).ok()?;
-    Skin::from_java_png(&png, slim, url.rsplit('/').next().unwrap_or("java"))
+    Skin::from_java_png(&png, texture.slim, &texture.hash)
 }
 
 impl Skin {
@@ -156,7 +200,7 @@ impl Skin {
             return None;
         }
         Some(Self {
-            id: format!("hybrid.java.{id}"),
+            id: format!("hybrid.java.{id}{}", if slim { ".slim" } else { "" }),
             resource_patch: if slim { SLIM_PATCH } else { DEFAULT_PATCH }
                 .as_bytes()
                 .to_vec(),
@@ -314,6 +358,19 @@ mod tests {
                 skin.id
             );
         }
+    }
+
+    /// Expected: `DefaultPlayerSkin.get` of 26.4.1 for offline UUIDs.
+    #[test]
+    fn default_skins_are_those_of_the_java_client() {
+        let of = |name: &str| {
+            let t = Texture::default_of(hybrid_protocol::types::Uuid::offline(name).0);
+            (DEFAULT_SKINS.iter().position(|h| **h == *t.hash), t.slim)
+        };
+        assert_eq!(of("Alice"), (Some(5), true));
+        assert_eq!(of("Bob"), (Some(4), true));
+        assert_eq!(of("Steve"), (Some(11), false));
+        assert_eq!(of("Bot_1"), (Some(14), false));
     }
 
     #[test]

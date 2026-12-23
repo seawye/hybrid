@@ -21,6 +21,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::codec::{Encode, Error, Reader, Result, write_len, write_varint};
 use crate::components::Registries;
+use crate::work::Work;
 
 /// Most components one stack may carry (Vanilla has about 100 component types).
 pub const MAX_COMPONENTS: usize = 128;
@@ -227,7 +228,7 @@ impl ItemStack {
     /// A copy with another count (`copyWithCount`).
     #[must_use]
     pub fn with_count(&self, count: i32) -> ItemStack {
-        if count <= 0 {
+        if count <= 0 || self.is_empty() {
             return ItemStack::EMPTY;
         }
         ItemStack {
@@ -259,8 +260,26 @@ impl ItemStack {
     }
 
     /// Decodes the untrusted codec (`set_creative_mode_slot`). `max_count` bounds the count;
-    /// every component value must pass [`crate::components::validate`] with `registries`.
+    /// every component value must pass [`crate::components::validate`] with `registries`, all of
+    /// them within the work of one stack ([`Work::client`]).
     pub fn decode_untrusted(r: &mut Reader<'_>, registries: &dyn Registries) -> Result<ItemStack> {
+        // One limit for all values of the stack.
+        let work = Work::client();
+        Self::decode_delimited(r, registries, &work, MAX_COMPONENT_BYTES, MAX_PATCH_BYTES)
+    }
+
+    /// Decodes what [`Self::encode_untrusted`] wrote into saved data: values of any size.
+    pub fn decode_stored(r: &mut Reader<'_>, registries: &dyn Registries) -> Result<ItemStack> {
+        Self::decode_delimited(r, registries, &Work::stored(), usize::MAX, usize::MAX)
+    }
+
+    fn decode_delimited(
+        r: &mut Reader<'_>,
+        registries: &dyn Registries,
+        work: &Work,
+        max_component: usize,
+        max_patch: usize,
+    ) -> Result<ItemStack> {
         let count = r.varint()?;
         if count <= 0 {
             return Ok(ItemStack::EMPTY);
@@ -286,17 +305,17 @@ impl ItemStack {
         let mut total = 0usize;
         for _ in 0..added {
             let t = component_type(r)?;
-            let len = r.len_prefix("component value", MAX_COMPONENT_BYTES, 1)?;
+            let len = r.len_prefix("component value", max_component, 1)?;
             total = total.saturating_add(len);
-            if total > MAX_PATCH_BYTES {
+            if total > max_patch {
                 return Err(Error::TooLong {
                     what: "component patch bytes",
                     len: total,
-                    max: MAX_PATCH_BYTES,
+                    max: max_patch,
                 });
             }
             let value = r.take(len)?;
-            crate::components::validate(t, value, registries)?;
+            crate::components::validate_within(t, value, registries, work)?;
             if patch.get(t).is_some() {
                 return Err(Error::Invalid("duplicate component"));
             }
@@ -499,6 +518,9 @@ pub struct RegistryInfo {
     pub tags: HashMap<String, HashSet<String>>,
     /// Dynamic registry → its entry names in id order (for saved item components).
     pub names: HashMap<String, Vec<String>>,
+    /// Whether a text's entity selector parses (the parser is the command system's). A client
+    /// refuses a text with one that does not.
+    pub selector: Option<fn(&str) -> bool>,
 }
 
 /// The installed information with the entry ids by name.
@@ -534,6 +556,14 @@ fn dynamic_name(registry: &str, id: usize) -> Option<std::borrow::Cow<'static, s
 /// Whether [`install_registries`] ran.
 pub fn registries_installed() -> bool {
     INSTALLED.get().is_some()
+}
+
+/// Whether the entity selector of a text parses; every one until the server is loaded.
+pub(crate) fn selector_parses(pattern: &str) -> bool {
+    INSTALLED
+        .get()
+        .and_then(|i| i.info.selector)
+        .is_none_or(|parses| parses(pattern))
 }
 
 /// Installs the registry information. Later calls are ignored: registries are frozen for the

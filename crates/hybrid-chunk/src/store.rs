@@ -23,6 +23,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 
 use hybrid_base::ChunkPos;
 
+use crate::ChunkStatus;
 use crate::slots::{ProtoChunk, WorldInfo};
 
 /// A dimension of the server (process-local index). One store instance serves one dimension;
@@ -341,6 +342,17 @@ impl<T> Decoded<T> {
     }
 }
 
+impl Decoded<ProtoChunk> {
+    /// What [`ChunkCodec::stored_status`] says of the record this chunk was decoded from.
+    pub fn stored_status(&self) -> ChunkStatus {
+        if self.value.biome_retrogen && !self.upgraded {
+            self.value.status.min(ChunkStatus::Biomes)
+        } else {
+            self.value.status
+        }
+    }
+}
+
 /// The error of a chunk record that a codec refuses because it is too old to upgrade (written
 /// by a Minecraft version before the oldest one the codec upgrades). Unlike an unreadable
 /// record, its chunk is never generated again and never saved over it: the world keeps it
@@ -390,6 +402,24 @@ pub trait ChunkCodec: Send + Sync {
         meta: &RecordMeta,
         bytes: &[u8],
     ) -> io::Result<Decoded<ProtoChunk>>;
+
+    /// The status up to which a chunk record is generated, for callers that need nothing else of
+    /// it when the store does not know it ([`RecordMeta::STATUS_UNKNOWN`]): the status
+    /// [`ChunkCodec::decode`] gives, but a record of the current version whose biomes per block
+    /// are still to be made ([`ProtoChunk::biome_retrogen`]) is only at
+    /// [`ChunkStatus::Biomes`]. A finished chunk of an older version is `Full`: loading it makes
+    /// its biomes per block, nothing of it is generated. Fails like `decode` on records too old
+    /// or too new and never changes, copies or moves the record. Default: decodes the chunk;
+    /// formats override it to read only the status.
+    fn stored_status(
+        &self,
+        pos: ChunkPos,
+        meta: &RecordMeta,
+        bytes: &[u8],
+    ) -> io::Result<ChunkStatus> {
+        self.decode(pos, meta, bytes)
+            .map(|chunk| chunk.stored_status())
+    }
 
     /// Encodes a chunk into a record.
     fn encode(&self, chunk: &ProtoChunk) -> io::Result<(RecordMeta, Arc<[u8]>)>;

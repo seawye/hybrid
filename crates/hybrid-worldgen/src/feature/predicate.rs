@@ -348,7 +348,7 @@ pub fn ordered_blocks(json: &Value, parser: &FeatureParser<'_>) -> Result<Vec<Bl
 
 /// One entry of a fluid state's `StatePropertiesPredicate`: a property (`level`, `source`) and
 /// an exact value or an inclusive range of values.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FluidProperty {
     name: String,
     min: Option<String>,
@@ -357,19 +357,16 @@ pub struct FluidProperty {
 
 impl FluidProperty {
     /// `StatePropertiesPredicate.CODEC`: `{"name": "value"}` or `{"name": {"min", "max"}}`.
-    fn parse_all(json: &Value) -> Result<Vec<Self>, Error> {
+    pub fn parse_all(json: &Value) -> Result<Vec<Self>, Error> {
         let map = json
             .as_object()
             .ok_or_else(|| Error::new(format!("invalid state properties {json}")))?;
         map.iter()
             .map(|(name, value)| {
                 let text = |v: &Value| -> Result<String, Error> {
-                    match v {
-                        Value::String(s) => Ok(s.clone()),
-                        Value::Bool(b) => Ok(b.to_string()),
-                        Value::Number(n) => Ok(n.to_string()),
-                        _ => Err(Error::new(format!("invalid property value {v}"))),
-                    }
+                    v.as_str()
+                        .map(str::to_owned)
+                        .ok_or_else(|| Error::new(format!("invalid property value {v}")))
                 };
                 let (min, max) = match value {
                     Value::Object(range) => (
@@ -392,13 +389,16 @@ impl FluidProperty {
 
     /// `PropertyMatcher.match(fluidState)`: false if the state has no such property or its
     /// value is outside the range (values ordered as the property orders them).
-    fn matches(&self, fluid: FluidState) -> bool {
+    pub fn matches(&self, fluid: FluidState) -> bool {
         if fluid.is_empty() {
             return false;
         }
         let info = fluid.info();
         let (value, parse): (i64, fn(&str) -> Option<i64>) = match self.name.as_str() {
-            "level" => (i64::from(info.amount), |s| s.parse().ok()),
+            // `LEVEL_FLOWING`: other values are not values of the property.
+            "level" => (i64::from(info.amount), |s| {
+                s.parse().ok().filter(|level| (1..=8).contains(level))
+            }),
             "source" => (i64::from(info.source), |s| match s {
                 "false" => Some(0),
                 "true" => Some(1),

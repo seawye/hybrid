@@ -15,6 +15,7 @@ use crate::item::{EquipmentSlot, ItemStack};
 use crate::level::game_event::{EntityListener, GameEventContext, Listener, events};
 use crate::mob::animal::{self, Interaction};
 use crate::mob::boss::warden::LevelAction;
+use crate::mob::equipment::{PickupAnswer, pickup_event};
 use crate::mob::fam::{Hurt, Interact};
 use crate::mob::nav::{MoveKind, NavKind};
 use crate::mob::{Kind, MobData, Tick};
@@ -360,46 +361,6 @@ pub fn hurt_filter(h: &mut Hurt<'_, '_>, amount: f32) -> Option<f32> {
     Some(amount)
 }
 
-/// `dropEquipment`: the inventory and the held item drop.
-pub fn on_die(h: &mut Hurt<'_, '_>) {
-    let Some(pos) = h.ents.store.get(h.target).map(|e| e.pos()) else {
-        return;
-    };
-    let Some(m) = h.ents.mob_mut(h.target) else {
-        return;
-    };
-    let inv = std::mem::take(&mut *allay_mut(m).inventory);
-    let mut held = m.equipment.get(EquipmentSlot::MainHand).clone();
-    // The held item is guaranteed (`dropEquipment`), not by chance, unless it vanishes.
-    if crate::mob::equipment::prevents_drop(h.level.game_data(), &held) {
-        held = ItemStack::default();
-    } else {
-        m.equipment
-            .set(EquipmentSlot::MainHand, ItemStack::default());
-    }
-    m.equipment.set_drop_chance(EquipmentSlot::MainHand, 0.0);
-    for stack in [inv, held] {
-        drop_at(h.env, pos, stack);
-    }
-}
-
-fn drop_at(env: &mut Env<'_>, pos: Vec3, stack: ItemStack) {
-    if stack.is_empty() {
-        return;
-    }
-    let (uuid, y_rot, velocity, item_random) = crate::seeds::new_item_entity(env.seeds);
-    env.out.push(Effect::DropItem {
-        dropper: None,
-        random: item_random,
-        uuid,
-        pos,
-        velocity,
-        y_rot,
-        pickup_delay: 10,
-        stack,
-    });
-}
-
 /// `BehaviorUtils.throwItem(thrower, item, target, velocity, handYDistanceFromEye)`.
 pub fn throw_item(
     ents: &Entities,
@@ -449,7 +410,19 @@ pub fn wants_to_pick_up(m: &MobData, rules: bool, stack: &ItemStack) -> bool {
     }
     let inv = &allay(m).inventory;
     inv.is_empty()
-        || (crate::item::matches(inv, stack) && inv.count < crate::item::max_stack_size(inv))
+        || (inv.same_item_same_components(stack) && inv.count < crate::item::max_stack_size(inv))
+}
+
+/// How many items of `stack` an allay's inventory takes (`SimpleContainer.addItem`).
+fn room_for(inventory: &ItemStack, stack: &ItemStack) -> i32 {
+    let max = crate::item::max_stack_size(stack);
+    if inventory.is_empty() {
+        stack.count.min(max)
+    } else if inventory.same_item_same_components(stack) {
+        (max - inventory.count).min(stack.count).max(0)
+    } else {
+        0
+    }
 }
 
 /// `Mob.aiStep`'s looting with `Allay.canPickUpLoot` (no pickup cooldown, an item in hand),
@@ -482,21 +455,28 @@ pub fn pick_up_items(t: &mut Tick<'_, '_>) {
         if t.ents.mob_pickup_blocked(id) {
             continue;
         }
-        let stack = data.stack.clone();
-        if !wants_to_pick_up(t.mob_ref(), griefing, &stack) {
+        if !wants_to_pick_up(t.mob_ref(), griefing, &data.stack) {
             continue;
         }
+        let fits = room_for(&allay(t.mob_ref()).inventory, &data.stack);
+        match pickup_event(t, id, fits) {
+            PickupAnswer::Take => {}
+            PickupAnswer::Leave => continue,
+            PickupAnswer::Gone => break,
+        }
+        let Some(stack) = t.ents.item(id).map(|d| d.stack.clone()) else {
+            continue;
+        };
         // `SimpleContainer.addItem`.
         let a = allay_mut(t.mob());
-        let added = if a.inventory.is_empty() {
-            *a.inventory = stack.clone();
-            stack.count
-        } else {
-            let max = crate::item::max_stack_size(&a.inventory);
-            let n = (max - a.inventory.count).min(stack.count).max(0);
-            a.inventory.count += n;
-            n
-        };
+        let added = room_for(&a.inventory, &stack);
+        if added > 0 {
+            if a.inventory.is_empty() {
+                *a.inventory = stack.with_count(added);
+            } else {
+                a.inventory.count += added;
+            }
+        }
         if added > 0 {
             crate::mob::equipment::take(t, id, added);
         }
@@ -525,9 +505,10 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
     if held.is_empty() && !ix.stack.is_empty() {
         let uuid = ix.ents.store.get(ix.player).map(|e| e.uuid());
         if let Some(m) = ix.ents.mob_mut(ix.target) {
-            m.equipment
-                .set(EquipmentSlot::MainHand, ix.stack.with_count(1));
+            let equipped =
+                crate::equip::mob_set_slot(m, EquipmentSlot::MainHand, ix.stack.with_count(1));
             super::ai::set_liked_player(m, uuid);
+            equipped.emit_to(ix.ents, ix.env.out, ix.target);
         }
         animal::use_item(ix.ents, ix.player, ix.hand);
         sound_for_player(ix, names::sound_event::ENTITY_ALLAY_ITEM_GIVEN);
@@ -539,10 +520,14 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
         hybrid_protocol::packets::play::serverbound::Hand::MainHand
     );
     if !held.is_empty() && main && ix.stack.is_empty() {
-        let inv = ix.ents.mob_mut(ix.target).map(|m| {
-            m.equipment
-                .set(EquipmentSlot::MainHand, ItemStack::default());
-            std::mem::take(&mut *allay_mut(m).inventory)
+        let taken = ix.ents.mob_mut(ix.target).map(|m| {
+            let hand = EquipmentSlot::MainHand;
+            let equipped = crate::equip::mob_set_slot(m, hand, ItemStack::default());
+            (std::mem::take(&mut *allay_mut(m).inventory), equipped)
+        });
+        let inv = taken.map(|(inv, equipped)| {
+            equipped.emit_to(ix.ents, ix.env.out, ix.target);
+            inv
         });
         sound_for_player(ix, names::sound_event::ENTITY_ALLAY_ITEM_TAKEN);
         // `swing(MAIN_HAND, itemInHand.getInteractAnimation())`: no Vanilla item has an

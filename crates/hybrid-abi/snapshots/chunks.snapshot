@@ -1,10 +1,11 @@
-abi 1.4
+abi 1.5
 const chunk_state::UNLOADED: u32 = 0
 const chunk_state::FULL: u32 = 1
 const chunk_state::BLOCK_TICKING: u32 = 2
 const chunk_state::ENTITY_TICKING: u32 = 3
 const batch_flag::LOAD: u32 = 1
 const batch_flag::UPDATE: u32 = 2
+const batch_flag::REPLACE_BLOCK_ENTITIES: u32 = 4
 const chunk_limits::MAX_CAPTURE_BATCH: u32 = 4096
 const chunk_request_flag::GENERATE: u32 = 1
 struct ChunkSection size=64 align=8

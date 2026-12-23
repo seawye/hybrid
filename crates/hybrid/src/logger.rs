@@ -13,7 +13,8 @@
 //! `NO_COLOR` turns colours off, `FORCE_COLOR` or `CLICOLOR_FORCE` on.
 //!
 //! Every line is written, however often the same one comes, as by Vanilla and Paper: panels,
-//! log watchers and plugins that read the console expect each one.
+//! log watchers and plugins that read the console expect each one. Warnings a client can cause
+//! with every packet are limited where they are logged (`hybrid_base::log_limit`).
 //!
 //! With [`start_file`] the same lines, always plain, also go to `logs/latest.log` ([`logfile`]).
 
@@ -689,9 +690,9 @@ pub fn init() {
 }
 
 /// Also writes the log lines to `<dir>/logs/latest.log` from now on, after archiving the
-/// previous one.
-pub fn start_file(dir: &Path) {
-    match logfile::start(dir) {
+/// previous one; archives older than `keep_days` are deleted (0: none).
+pub fn start_file(dir: &Path, keep_days: u32) {
+    match logfile::start(dir, keep_days) {
         Ok(file) => {
             let _ = FILE.set(file);
         }

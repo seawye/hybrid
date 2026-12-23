@@ -13,9 +13,10 @@ const EMPTY_RELEASE_SETTLE_TICKS: u32 = 100;
 /// Ticks after the start until a server nobody joined yet releases its memory the first time
 /// (`performance.memory.release-when-empty`): the start's world generation is over by then.
 pub(super) const START_RELEASE_TICKS: u64 = 40;
-/// Ticks after a server-list ping without a join during which an empty server does not release
-/// its memory again: clients refresh the list every few minutes, and every release would make
-/// the next ping read the advancements and build the spawn generator again.
+/// Empty ticks (paused ones too) after a server-list ping without a join during which an empty
+/// server does not release its memory again: clients refresh the list every few minutes, and
+/// every release would make the next ping read the advancements and build the spawn generator
+/// again.
 const HINT_HOLD_TICKS: u64 = 5 * 60 * 20;
 
 impl Server {
@@ -80,7 +81,9 @@ impl Server {
         for id in self.loaded_worlds() {
             self.run_in_world(
                 id,
-                Box::new(move |w: &mut ServerWorld| w.step_save_round(left)),
+                Box::new(move |w: &mut ServerWorld| {
+                    w.step_save_round(left, &hybrid_game::level::inline_fork);
+                }),
             );
         }
     }
@@ -271,6 +274,8 @@ impl Server {
         if self.tunnel().is_some()
             || self.frame.operator.restart.plan().is_some()
             || self.global.plugin.plugins.holds_awake()
+            // Only memory holds what is not written yet.
+            || self.global.world.level.writer().health().unwritten() > 0
         {
             return;
         }

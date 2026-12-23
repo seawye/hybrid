@@ -77,9 +77,14 @@ pub mod tag {
     pub const BURN_FROM_STEPPING: u64 = 1 << 30;
     pub const NO_ANGER: u64 = 1 << 31;
     pub const CANNOT_HURT_PERCHING_ENDER_DRAGON: u64 = 1 << 32;
+    pub const ALWAYS_HURTS_ENDER_DRAGONS: u64 = 1 << 33;
+    pub const IS_PLAYER_ATTACK: u64 = 1 << 34;
+    pub const IS_MACE_SMASH: u64 = 1 << 35;
+    pub const NO_WOLF_RETALIATION: u64 = 1 << 36;
+    pub const NO_HURT_SOUND: u64 = 1 << 37;
 
     /// Tag names and their bits.
-    pub const NAMES: [(&str, u64); 33] = [
+    pub const NAMES: [(&str, u64); 38] = [
         (hybrid_data::tags::damage_type::IS_FALL.name(), IS_FALL),
         (hybrid_data::tags::damage_type::IS_FIRE.name(), IS_FIRE),
         (
@@ -200,6 +205,26 @@ pub mod tag {
             hybrid_data::tags::damage_type::CANNOT_HURT_PERCHING_ENDER_DRAGON.name(),
             CANNOT_HURT_PERCHING_ENDER_DRAGON,
         ),
+        (
+            hybrid_data::tags::damage_type::ALWAYS_HURTS_ENDER_DRAGONS.name(),
+            ALWAYS_HURTS_ENDER_DRAGONS,
+        ),
+        (
+            hybrid_data::tags::damage_type::IS_PLAYER_ATTACK.name(),
+            IS_PLAYER_ATTACK,
+        ),
+        (
+            hybrid_data::tags::damage_type::MACE_SMASH.name(),
+            IS_MACE_SMASH,
+        ),
+        (
+            hybrid_data::tags::damage_type::NO_WOLF_RETALIATION.name(),
+            NO_WOLF_RETALIATION,
+        ),
+        (
+            hybrid_data::tags::damage_type::NO_HURT_SOUND.name(),
+            NO_HURT_SOUND,
+        ),
     ];
 }
 
@@ -222,49 +247,98 @@ pub struct DamageType {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DamageKind(pub u16);
 
-/// The damage types of the server, with the ids of those the game creates itself.
-#[derive(Clone, Debug)]
-pub struct DamageTypes {
-    types: Vec<DamageType>,
-    pub in_fire: DamageKind,
-    pub lightning_bolt: DamageKind,
-    pub on_fire: DamageKind,
-    pub lava: DamageKind,
-    pub hot_floor: DamageKind,
-    pub in_wall: DamageKind,
-    pub outside_border: DamageKind,
-    pub drown: DamageKind,
-    pub starve: DamageKind,
-    pub fall: DamageKind,
-    pub stalagmite: DamageKind,
-    pub out_of_world: DamageKind,
-    pub generic: DamageKind,
-    pub generic_kill: DamageKind,
-    pub cramming: DamageKind,
-    pub mob_attack: DamageKind,
-    pub player_attack: DamageKind,
-    pub arrow: DamageKind,
-    pub explosion: DamageKind,
-    pub player_explosion: DamageKind,
-    pub magic: DamageKind,
-    pub indirect_magic: DamageKind,
-    pub wither: DamageKind,
-    pub mob_projectile: DamageKind,
-    pub sting: DamageKind,
-    pub thorns: DamageKind,
-    pub freeze: DamageKind,
-    pub wither_skull: DamageKind,
-    pub dragon_breath: DamageKind,
-    pub sonic_boom: DamageKind,
-    pub fireworks: DamageKind,
-    pub fly_into_wall: DamageKind,
-    pub cactus: DamageKind,
-    pub sweet_berry_bush: DamageKind,
-    pub campfire: DamageKind,
-    pub falling_block: DamageKind,
-    pub falling_anvil: DamageKind,
-    pub falling_stalactite: DamageKind,
-    pub bad_respawn_point: DamageKind,
+/// [`DamageTypes`] with a field for each of Vanilla's damage types. A field takes its id from
+/// the `names::damage_type` constant beside it, so an id that is no damage type (an item's or an
+/// entity's name) does not compile.
+macro_rules! built_in_kinds {
+    ($($field:ident: $name:ident,)*) => {
+        /// The damage types of the server, with the kinds of Vanilla's own types.
+        #[derive(Clone, Debug)]
+        pub struct DamageTypes {
+            types: Vec<DamageType>,
+            $(pub $field: DamageKind,)*
+        }
+
+        impl DamageTypes {
+            /// The ids of Vanilla's damage types ([`names::damage_type`]).
+            pub const VANILLA: &'static [&'static str] = &[$(names::damage_type::$name,)*];
+
+            /// The types in network id order. A Vanilla type that `types` lacks (a data pack
+            /// may filter it out, see [`DamageTypes::missing`]) acts as `generic`, without that
+            /// as the first type.
+            pub fn new(types: Vec<DamageType>) -> DamageTypes {
+                let fallback =
+                    kind_in(&types, names::damage_type::GENERIC).unwrap_or(DamageKind(0));
+                DamageTypes {
+                    $($field: kind_in(&types, names::damage_type::$name).unwrap_or(fallback),)*
+                    types,
+                }
+            }
+        }
+    };
+}
+
+built_in_kinds! {
+    in_fire: IN_FIRE,
+    campfire: CAMPFIRE,
+    lightning_bolt: LIGHTNING_BOLT,
+    on_fire: ON_FIRE,
+    lava: LAVA,
+    hot_floor: HOT_FLOOR,
+    sulfur_cube_hot: SULFUR_CUBE_HOT,
+    in_wall: IN_WALL,
+    cramming: CRAMMING,
+    drown: DROWN,
+    starve: STARVE,
+    cactus: CACTUS,
+    fall: FALL,
+    ender_pearl: ENDER_PEARL,
+    fly_into_wall: FLY_INTO_WALL,
+    out_of_world: OUT_OF_WORLD,
+    generic: GENERIC,
+    magic: MAGIC,
+    wither: WITHER,
+    dragon_breath: DRAGON_BREATH,
+    dry_out: DRY_OUT,
+    sweet_berry_bush: SWEET_BERRY_BUSH,
+    freeze: FREEZE,
+    stalagmite: STALAGMITE,
+    falling_block: FALLING_BLOCK,
+    falling_anvil: FALLING_ANVIL,
+    falling_stalactite: FALLING_STALACTITE,
+    sting: STING,
+    mob_attack: MOB_ATTACK,
+    mob_attack_no_aggro: MOB_ATTACK_NO_AGGRO,
+    player_attack: PLAYER_ATTACK,
+    spear: SPEAR,
+    arrow: ARROW,
+    trident: TRIDENT,
+    mob_projectile: MOB_PROJECTILE,
+    spit: SPIT,
+    wind_charge: WIND_CHARGE,
+    fireworks: FIREWORKS,
+    fireball: FIREBALL,
+    unattributed_fireball: UNATTRIBUTED_FIREBALL,
+    wither_skull: WITHER_SKULL,
+    thrown: THROWN,
+    indirect_magic: INDIRECT_MAGIC,
+    thorns: THORNS,
+    explosion: EXPLOSION,
+    player_explosion: PLAYER_EXPLOSION,
+    sonic_boom: SONIC_BOOM,
+    bad_respawn_point: BAD_RESPAWN_POINT,
+    outside_border: OUTSIDE_BORDER,
+    generic_kill: GENERIC_KILL,
+    mace_smash: MACE_SMASH,
+}
+
+/// The kind of the type `id` among `types`.
+fn kind_in(types: &[DamageType], id: &str) -> Option<DamageKind> {
+    types
+        .iter()
+        .position(|t| t.id == id)
+        .and_then(|i| u16::try_from(i).ok())
+        .map(DamageKind)
 }
 
 /// The built-in types of Vanilla 26.3 with their values, for servers without data packs (tests).
@@ -322,99 +396,49 @@ const BUILT_IN: &[(&str, &str, Scaling, f32, Effects, DeathMessageType, u64)] = 
 };
 
 impl DamageTypes {
-    /// The types in network id order. Missing well-known types map to the first entry.
-    pub fn new(types: Vec<DamageType>) -> DamageTypes {
-        let find = |id: &str| {
-            DamageKind(
-                types
-                    .iter()
-                    .position(|t| t.id == id)
-                    .and_then(|i| u16::try_from(i).ok())
-                    .unwrap_or(0),
-            )
-        };
-        DamageTypes {
-            in_fire: find(names::damage_type::IN_FIRE),
-            lightning_bolt: find(names::damage_type::LIGHTNING_BOLT),
-            on_fire: find(names::damage_type::ON_FIRE),
-            lava: find(names::damage_type::LAVA),
-            hot_floor: find(names::damage_type::HOT_FLOOR),
-            in_wall: find(names::damage_type::IN_WALL),
-            outside_border: find(names::damage_type::OUTSIDE_BORDER),
-            drown: find(names::damage_type::DROWN),
-            starve: find(names::damage_type::STARVE),
-            fall: find(names::damage_type::FALL),
-            stalagmite: find(names::damage_type::STALAGMITE),
-            out_of_world: find(names::damage_type::OUT_OF_WORLD),
-            generic: find(names::damage_type::GENERIC),
-            generic_kill: find(names::damage_type::GENERIC_KILL),
-            cramming: find(names::damage_type::CRAMMING),
-            mob_attack: find(names::damage_type::MOB_ATTACK),
-            player_attack: find(names::damage_type::PLAYER_ATTACK),
-            arrow: find(names::damage_type::ARROW),
-            explosion: find(names::damage_type::EXPLOSION),
-            player_explosion: find(names::damage_type::PLAYER_EXPLOSION),
-            magic: find(names::damage_type::MAGIC),
-            indirect_magic: find(names::damage_type::INDIRECT_MAGIC),
-            wither: find(names::damage_type::WITHER),
-            mob_projectile: find(names::damage_type::MOB_PROJECTILE),
-            sting: find(names::damage_type::STING),
-            thorns: find(names::damage_type::THORNS),
-            freeze: find(names::damage_type::FREEZE),
-            wither_skull: find(names::damage_type::WITHER_SKULL),
-            dragon_breath: find(names::damage_type::DRAGON_BREATH),
-            sonic_boom: find(names::damage_type::SONIC_BOOM),
-            fireworks: find(names::damage_type::FIREWORKS),
-            fly_into_wall: find(names::damage_type::FLY_INTO_WALL),
-            cactus: find(names::damage_type::CACTUS),
-            sweet_berry_bush: find(names::damage_type::SWEET_BERRY_BUSH),
-            campfire: find(names::damage_type::CAMPFIRE),
-            falling_block: find(names::damage_type::FALLING_BLOCK),
-            falling_anvil: find(names::damage_type::FALLING_ANVIL),
-            falling_stalactite: find(names::damage_type::FALLING_STALACTITE),
-            bad_respawn_point: find(names::damage_type::BAD_RESPAWN_POINT),
-            types,
-        }
-    }
-
-    /// A few built-in types, for servers without data packs.
+    /// Vanilla's types for servers without data packs (tests): those of [`BUILT_IN`] with their
+    /// values, the others with the values of `generic`.
     pub fn built_in() -> DamageTypes {
-        DamageTypes::new(
-            BUILT_IN
-                .iter()
-                .map(
-                    |&(id, msg, scaling, exhaustion, effects, dm, tags)| DamageType {
-                        id: id.to_owned(),
-                        msg_id: msg.to_owned(),
-                        scaling,
-                        exhaustion,
-                        effects,
-                        death_message_type: dm,
-                        tags: tags | armor_stand_tags(id) | perching_dragon_tags(id),
-                    },
-                )
-                .collect(),
-        )
-    }
-
-    /// The kind of a type id, e.g. `minecraft:generic`.
-    pub fn kind(&self, id: &str) -> Option<DamageKind> {
-        self.types
+        let mut types: Vec<DamageType> = BUILT_IN
             .iter()
-            .position(|t| t.id == id)
-            .and_then(|i| u16::try_from(i).ok())
-            .map(DamageKind)
+            .map(
+                |&(id, msg, scaling, exhaustion, effects, dm, tags)| DamageType {
+                    id: id.to_owned(),
+                    msg_id: msg.to_owned(),
+                    scaling,
+                    exhaustion,
+                    effects,
+                    death_message_type: dm,
+                    tags: tags | armor_stand_tags(id) | perching_dragon_tags(id),
+                },
+            )
+            .collect();
+        for id in Self::VANILLA {
+            if types.iter().all(|t| t.id != *id) {
+                types.push(DamageType {
+                    id: (*id).to_owned(),
+                    msg_id: "generic".to_owned(),
+                    scaling: Scaling::WhenCausedByLivingNonPlayer,
+                    tags: tag::BYPASSES_ARMOR | armor_stand_tags(id) | perching_dragon_tags(id),
+                    ..FALLBACK.clone()
+                });
+            }
+        }
+        DamageTypes::new(types)
     }
 
-    /// The kind of a damage type by id (`minecraft:fireball`); the first type when unknown.
-    pub fn named(&self, id: &str) -> DamageKind {
-        DamageKind(
-            self.types
-                .iter()
-                .position(|t| t.id == id)
-                .and_then(|i| u16::try_from(i).ok())
-                .unwrap_or(0),
-        )
+    /// The kind of a type id from data or a plugin, e.g. `minecraft:generic`. The game's own
+    /// types are the fields.
+    pub fn kind(&self, id: &str) -> Option<DamageKind> {
+        kind_in(&self.types, id)
+    }
+
+    /// The Vanilla types this server does not have.
+    pub fn missing(&self) -> impl Iterator<Item = &'static str> + '_ {
+        Self::VANILLA
+            .iter()
+            .copied()
+            .filter(|id| self.kind(id).is_none())
     }
 
     /// The type of a kind.
@@ -471,3 +495,36 @@ static FALLBACK: DamageType = DamageType {
     death_message_type: DeathMessageType::Default,
     tags: 0,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Without data packs too, no Vanilla type stands in for another.
+    #[test]
+    fn the_built_in_types_are_complete() {
+        let types = DamageTypes::built_in();
+        assert_eq!(types.missing().count(), 0);
+        assert_ne!(types.mace_smash, types.generic);
+    }
+
+    /// Every built-in tag has a bit: data that names one (advancements, loot tables) is
+    /// evaluated, not unsupported.
+    #[test]
+    fn every_built_in_tag_has_its_own_bit() {
+        type Tag = hybrid_data::tags::DamageTypeTag;
+        let mut bits = 0;
+        for (name, bit) in tag::NAMES {
+            assert!(Tag::by_name(name).is_some(), "{name}");
+            assert_eq!(bits & bit, 0, "{name}");
+            bits |= bit;
+        }
+        for tag in (0..Tag::COUNT).filter_map(Tag::from_index) {
+            assert!(
+                tag::NAMES.iter().any(|(n, _)| *n == tag.name()),
+                "{}",
+                tag.name()
+            );
+        }
+    }
+}

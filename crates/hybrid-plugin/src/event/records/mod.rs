@@ -4,6 +4,7 @@
 
 mod player;
 mod player_actions;
+mod player_later;
 mod entity;
 mod gameplay;
 mod vehicle;
@@ -17,6 +18,7 @@ mod server;
 
 pub use player::*;
 pub use player_actions::*;
+pub use player_later::*;
 pub use entity::*;
 pub use gameplay::*;
 pub use vehicle::*;

@@ -25,18 +25,18 @@ pub(super) fn record(
     let Some(m) = ents.mob(target) else {
         return;
     };
-    let entry = CombatEntry {
-        source,
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "Vanilla stores `(float)fallDistance`"
+    )]
+    let entry = CombatEntry::new(
+        &source,
         damage,
         // `FallLocation.getCurrentFallLocation`: mobs keep no climbable, only water counts.
-        fall_location: m.fluids.in_water().then_some(FallLocation::Water),
-        #[allow(
-            clippy::cast_possible_truncation,
-            reason = "Vanilla stores `(float)fallDistance`"
-        )]
-        fall_distance: m.fall_distance as f32,
+        m.fluids.in_water().then_some(FallLocation::Water),
+        m.fall_distance as f32,
         names,
-    };
+    );
     let tick_count = m.tick_count;
     if let Some(kinds) = ents.kinds_of_mut(target) {
         kinds.combat.entry(target).or_default().record_damage(

@@ -517,7 +517,7 @@ pub fn tick_entity(level: &mut Level, id: EntityId) {
         );
     }
     if expired {
-        level.entities.despawn(id);
+        level.despawn(id);
     }
 }
 
@@ -532,7 +532,7 @@ fn base_tick(
 ) -> bool {
     // `checkBelowWorld`.
     if pos.y < f64::from(level.min_y()) - 64.0 {
-        level.entities.despawn(id);
+        level.despawn(id);
         return false;
     }
     // `baseTick`: a burning orb takes one fire damage every second outside lava.
@@ -542,7 +542,7 @@ fn base_tick(
         if data.fire_ticks % 20 == 0 && !in_lava {
             data.health -= 1;
             if data.health <= 0 {
-                level.entities.despawn(id);
+                level.despawn(id);
                 return false;
             }
         }
@@ -565,7 +565,9 @@ fn fluid_movement(
     aabb: Aabb,
     v: &mut Vec3,
 ) -> (bool, bool, bool) {
-    // `baseTick`: `updateFluidInteraction` (flowing water and lava push the orb), then `ExperienceOrb.tick` swims up with its eyes in water.
+    // `baseTick`: `updateFluidInteraction` (flowing water and lava push the orb, which never
+    // splashes: its `onEnterFluid` is empty), then `ExperienceOrb.tick` swims up with its eyes
+    // in water.
     let eye = Vec3::new(pos.x, pos.y + f64::from(0.425_f32), pos.z);
     let (contact, currents) = crate::mob::living::fluid_currents(
         level,
@@ -585,7 +587,13 @@ fn fluid_movement(
         let drag = f64::from(0.99_f32);
         let rise = (v.y + f64::from(5.0e-4_f32)).min(f64::from(0.06_f32));
         *v = Vec3::new(v.x * drag, rise, v.z * drag);
-    } else if !colliding {
+    } else if !colliding
+        && !level
+            .entities
+            .store
+            .get(id)
+            .is_some_and(|e| e.flags().contains(EntityFlags::NO_GRAVITY))
+    {
         // `applyGravity` adds a vector: a -0.0 of x or z becomes 0.0.
         *v = *v + Vec3::new(0.0, -GRAVITY, 0.0);
     }
@@ -697,6 +705,15 @@ fn move_and_collide(
     (new_pos, below)
 }
 
+/// `EXTINGUISH` on an orb's way, with the first powder snow a burning orb melts and the first
+/// filled cauldron it lowers before it goes out.
+#[derive(Clone, Copy, Default)]
+struct Extinguish {
+    acts: bool,
+    snow: Option<BlockPos>,
+    cauldron: Option<BlockPos>,
+}
+
 /// What the blocks on an orb's way do (`applyEffectsFromBlocks`).
 struct InsideWalk {
     dims: Option<hybrid_world::entity::Dimensions>,
@@ -705,7 +722,7 @@ struct InsideWalk {
     /// extinguishing.
     fire: Option<(f32, u8)>,
     lava: u8,
-    extinguish: bool,
+    extinguish: Extinguish,
     reacting: Vec<BlockPos>,
     bubbles: [Option<(BlockPos, hybrid_data::block::BlockState)>; 4],
     /// `makeStuckInBlock` of cobweb and powder snow (the last one on the way).
@@ -725,7 +742,7 @@ fn walk_inside(level: &Level, id: EntityId, pos: Vec3, new_pos: Vec3) -> InsideW
     // The `InsideBlockEffectType`s of the walk: fire damage, lava, extinguishing.
     let mut fire: Option<(f32, u8)> = None;
     let mut lava = 0_u8;
-    let mut extinguish = false;
+    let mut extinguish = Extinguish::default();
     let mut reacting = Vec::new();
     let mut bubbles = [None; 4];
     // `makeStuckInBlock` of cobweb and powder snow (the last one on the way).
@@ -748,7 +765,7 @@ fn walk_inside(level: &Level, id: EntityId, pos: Vec3, new_pos: Vec3) -> InsideW
                 if facts().is_lava(fluid) {
                     lava = lava.saturating_add(1);
                 } else if facts().is_water(fluid) {
-                    extinguish = true;
+                    extinguish.acts = true;
                     water_visited = true;
                 }
             }
@@ -759,11 +776,12 @@ fn walk_inside(level: &Level, id: EntityId, pos: Vec3, new_pos: Vec3) -> InsideW
                 }
                 if block == ids::LAVA_CAULDRON {
                     lava = lava.saturating_add(1);
-                } else if block == ids::WATER_CAULDRON
-                    || block == ids::POWDER_SNOW_CAULDRON
-                    || block == ids::POWDER_SNOW
-                {
-                    extinguish = true;
+                } else if block == ids::WATER_CAULDRON || block == ids::POWDER_SNOW_CAULDRON {
+                    extinguish.acts = true;
+                    extinguish.cauldron.get_or_insert(cell.pos);
+                } else if block == ids::POWDER_SNOW {
+                    extinguish.acts = true;
+                    extinguish.snow.get_or_insert(cell.pos);
                 }
                 if let Some(m) = crate::block::falling::stuck_multiplier(block) {
                     stuck = Some(m);
@@ -853,7 +871,7 @@ fn inside_blocks_react(
         };
         d.health -= 1;
         if d.health <= 0 {
-            level.entities.despawn(id);
+            level.despawn(id);
             return false;
         }
     }
@@ -875,7 +893,7 @@ fn burn_effects(
     pos: Vec3,
     fire: Option<(f32, u8)>,
     lava: u8,
-    extinguish: bool,
+    extinguish: Extinguish,
 ) -> bool {
     let Some(d) = level.entities.experience_orb(id).copied() else {
         return false;
@@ -922,7 +940,23 @@ fn burn_effects(
             }
         }
     }
-    if extinguish {
+    if extinguish.acts {
+        if d.fire_ticks > 0 && !removed {
+            if let Some(snow) = extinguish.snow
+                && level.settings.mob_griefing
+                && crate::hook_events::change_block_in(
+                    level,
+                    id,
+                    snow,
+                    hybrid_data::block::BlockState::AIR,
+                )
+            {
+                level.destroy_block(snow, false, None);
+            }
+            if let Some(cauldron) = extinguish.cauldron {
+                crate::block::cauldron::burning_inside(level, cauldron);
+            }
+        }
         d.fire_ticks = d.fire_ticks.min(0);
     }
     for pitch in burn_pitches {
@@ -938,7 +972,7 @@ fn burn_effects(
         );
     }
     if removed {
-        level.entities.despawn(id);
+        level.despawn(id);
         return false;
     }
     if d.fire_ticks > 0 {
@@ -973,27 +1007,6 @@ fn burn_effects(
         *slot = d;
     }
     true
-}
-
-/// `isInWater()` (`wasTouchingWater`): water reaches into the box shrunk by 0.001.
-pub(crate) fn touching_water(level: &Level, b: &Aabb) -> bool {
-    use hybrid_base::math::ceil;
-    let min_y = b.min_y + 0.001;
-    for x in floor(b.min_x + 0.001)..ceil(b.max_x - 0.001) {
-        for y in floor(min_y)..ceil(b.max_y - 0.001) {
-            for z in floor(b.min_z + 0.001)..ceil(b.max_z - 0.001) {
-                let at = BlockPos::new(x, y, z);
-                let fluid = level.fluid(at);
-                if crate::block::fluid::is_water(fluid)
-                    && f64::from(y) + f64::from(crate::block::fluid::height(level, fluid, at))
-                        >= min_y
-                {
-                    return true;
-                }
-            }
-        }
-    }
-    false
 }
 
 /// The scale of the lava current (`applyCurrentTo(LAVA, ...)`): faster where lava is fast.
@@ -1153,15 +1166,20 @@ pub fn repair_player_items(
     amount: i32,
     random: &mut dyn FnMut(i32) -> i32,
 ) -> i32 {
-    repair_player_items_with(inv, enchanting, amount, random, &mut |_, _, repair, _| {
-        Some(repair)
-    })
+    repair_player_items_with(
+        inv,
+        enchanting,
+        amount,
+        random,
+        &mut |_, _, _, repair, _| Some(repair),
+    )
 }
 
-/// What decides a Mending repair (Bukkit's `PlayerItemMendEvent`): it gets the item, its
-/// slot, the repair and the experience used for it and answers the repair, `None` when
+/// What decides a Mending repair (Bukkit's `PlayerItemMendEvent`): it gets the inventory, the
+/// item in it, its slot, the repair and the experience used for it and answers the repair, `None` when
 /// cancelled (the experience then goes to the player).
-pub type MendFn<'a> = dyn FnMut(&ItemStack, EquipmentSlot, i32, i32) -> Option<i32> + 'a;
+pub type MendFn<'a> =
+    dyn FnMut(&PlayerInventory, &ItemStack, EquipmentSlot, i32, i32) -> Option<i32> + 'a;
 
 /// [`repair_player_items`] where `mend` decides each repair.
 pub fn repair_player_items_with(
@@ -1202,9 +1220,7 @@ pub fn repair_player_items_with(
         else {
             return amount;
         };
-        let Some(stack) = inv.get_mut(index) else {
-            return amount;
-        };
+        let stack = inv.get(index);
         // `EnchantmentHelper.modifyDurabilityToRepairFromXp`.
         let to_repair = enchanting.durability_to_repair_from_xp(stack, amount);
         let damage = item::damage(stack);
@@ -1214,11 +1230,13 @@ pub fn repair_player_items_with(
         } else {
             0
         };
-        let Some(repair) = mend(stack, slot, repair, used) else {
+        let Some(repair) = mend(inv, stack, slot, repair, used) else {
             return amount;
         };
         let repair = repair.clamp(0, damage);
-        item::set_damage(stack, damage - repair);
+        if let Some(stack) = inv.get_mut(index) {
+            item::set_damage(stack, damage - repair);
+        }
         if repair <= 0 || to_repair <= 0 {
             return 0;
         }

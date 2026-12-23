@@ -82,6 +82,7 @@ pub(crate) mod chat;
 pub(crate) mod chunk_floor;
 pub(crate) mod chunks;
 pub(crate) mod connection;
+pub(crate) mod facts;
 pub(crate) mod floating;
 pub(crate) mod movement;
 pub(crate) mod play;

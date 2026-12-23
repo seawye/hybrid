@@ -1,5 +1,7 @@
 pub(crate) mod blocks;
 
+pub(crate) mod clock;
+
 pub(crate) mod combat;
 
 pub(crate) mod food;

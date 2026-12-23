@@ -200,7 +200,7 @@ fn decode_bees(mut data: &[u8]) -> Option<Vec<Occupant>> {
     let mut out = Vec::with_capacity(count.min(MAX_OCCUPANTS));
     for _ in 0..count {
         let kind = EntityTypeId(u16::try_from(varint(&mut data)?).ok()?);
-        let mut budget = hybrid_nbt::Budget::network();
+        let mut budget = hybrid_nbt::Budget::input(data.len());
         let tag = hybrid_nbt::read::read_network(&mut data, &mut budget).ok()??;
         let Tag::Compound(mut entity_data) = tag else {
             return None;
@@ -663,7 +663,7 @@ pub fn anger_nearby_bees(level: &mut Level, pos: BlockPos) {
         return;
     }
     for id in bees {
-        if level.entities.mob(id).is_some_and(|m| m.target.is_none()) {
+        if !Game::mob_has_target(&level.entities, level.spawner_env.difficulty, id) {
             let i = level.random().next_int_bounded(players.len() as i32);
             let target = players[usize::try_from(i).unwrap_or(0)];
             // `bee.setTarget`: `asValidTarget` drops a creative player.

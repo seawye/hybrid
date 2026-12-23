@@ -77,7 +77,7 @@ pub(super) fn may_pickup_result(view: &ContainerView<'_>) -> bool {
     match view.menu.kind {
         MenuKind::Anvil => {
             let cost = view.menu.data.first().copied().unwrap_or(0);
-            let level = view.xp.as_ref().map_or(0, |x| x.level);
+            let level = view.experience().map_or(0, |x| x.level);
             (view.menu.state.creative || level >= cost) && cost > 0
         }
         _ => true,
@@ -172,6 +172,8 @@ impl ContainerView<'_> {
             MenuKind::Loom => self.loom_changed(game_data),
             MenuKind::CartographyTable => self.cartography_changed(game_data),
             MenuKind::Smithing => {
+                // `ItemCombinerMenu.slotsChanged` prepares the result, then Paper's
+                // `SmithingMenu.slotsChanged` once more.
                 self.smithing_result(game_data);
                 self.prepare_result();
                 let has_error = !self.local(0).is_empty()
@@ -179,6 +181,7 @@ impl ContainerView<'_> {
                     && !self.local(2).is_empty()
                     && self.local(3).is_empty();
                 self.set_data(0, i32::from(has_error));
+                self.prepare_result();
             }
             _ => {}
         }
@@ -194,6 +197,8 @@ impl ContainerView<'_> {
             !self.menu.last_input.is_empty() && self.menu.last_input.item == input.item
         };
         if same {
+            // Paper's `slotsChanged` prepares the result also when the input stays.
+            self.prepare_result();
             return;
         }
         self.menu.last_input = input.clone();
@@ -236,10 +241,17 @@ impl ContainerView<'_> {
         self.prepare_result();
     }
 
+    /// Whether the menu's result changes fire the prepare events: the server's own menus, also
+    /// those plugins open (Paper's `MenuType` views and `openAnvil`, `openMerchant`, ...), but
+    /// not a menu showing a plugin's container (a custom inventory has no workstation logic).
+    pub(super) fn fires_result_events(&self) -> bool {
+        !self.menu.plugin || self.menu.shared.is_none()
+    }
+
     /// `PREPARE_RESULT` (Bukkit's `PrepareSmithingEvent`, `PrepareGrindstoneEvent`, Paper's
     /// `PrepareResultEvent`) after the menu computed its result: plugins may replace it.
     pub(super) fn prepare_result(&mut self) {
-        if self.menu.plugin {
+        if !self.fires_result_events() {
             return;
         }
         let Some(slot) = result_slot(self.menu.kind) else {
@@ -251,7 +263,7 @@ impl ContainerView<'_> {
         let result = self.local(slot);
         let kind = self.menu.kind.name();
         if let Some(changed) =
-            inventory_events::prepare_result(&*hooks, self.menu.player, kind, &result)
+            inventory_events::prepare_result(&*hooks, (self.menu.player, self), kind, &result)
         {
             self.set_local(slot, changed);
         }
@@ -370,7 +382,7 @@ impl ContainerView<'_> {
         /// The highest level cost a plugin may set.
         const MAX_COST: i64 = 32767;
         self.anvil_create_result(game_data);
-        if self.menu.plugin {
+        if !self.fires_result_events() {
             return;
         }
         let Some(hooks) = self.level.hooks_for(EventKind::AnvilPrepare) else {
@@ -383,7 +395,9 @@ impl ContainerView<'_> {
             text: self.menu.item_name.clone().unwrap_or_default(),
             ..crate::hooks::Event::new(EventKind::AnvilPrepare)
         };
-        hooks.event(crate::hooks::HookWorld::of(self.level), &mut ev);
+        // As the other prepare events: the handlers read the anvil's view (its inputs).
+        let player = self.menu.player;
+        hooks.event_lent(crate::hooks::HookWorld::NONE, &mut ev, player, self);
         if let Some(result) = ev.item_out.as_deref().and_then(crate::hooks::parse_item) {
             self.set_local(2, result);
         }
@@ -578,17 +592,14 @@ impl ContainerView<'_> {
 
     /// `player.getRandom().nextFloat()`.
     fn player_random_float(&mut self) -> f32 {
-        match self.random.as_deref_mut() {
-            Some(r) => r.next_float(),
-            None => self.level.random().next_float(),
-        }
+        self.player_random().next_float()
     }
 
     /// `AnvilMenu.onTake`.
     fn anvil_take(&mut self, game_data: Option<&hybrid_gamedata::GameData>) {
         let cost = self.menu.data.first().copied().unwrap_or(0);
         if !self.menu.state.creative
-            && let Some(xp) = self.xp.as_deref_mut()
+            && let Some(xp) = self.experience_mut()
         {
             xp.give_levels(-cost);
         }
@@ -1101,7 +1112,7 @@ fn smithing_result(
 impl ContainerView<'_> {
     /// The player's `enchantmentSeed`.
     fn enchantment_seed(&self) -> i32 {
-        self.xp.as_ref().map_or(0, |x| x.seed)
+        self.experience().map_or(0, |x| x.seed)
     }
 
     /// Bookshelves around the table (`EnchantingTableBlock.BOOKSHELF_OFFSETS`).
@@ -1236,8 +1247,15 @@ impl ContainerView<'_> {
             (name, level, costs[i])
         });
         let (player, pos) = (self.menu.player, self.menu.pos);
-        if !inventory_events::enchant_prepare(&*hooks, player, pos, item, bookshelves, &mut offers)
-        {
+        if !inventory_events::enchant_prepare(
+            &*hooks,
+            player,
+            pos,
+            item,
+            bookshelves,
+            &mut offers,
+            self,
+        ) {
             *costs = [0; 3];
             *clues = [(-1, -1); 3];
             return;
@@ -1251,6 +1269,54 @@ impl ContainerView<'_> {
                 None => (-1, -1),
             };
         }
+    }
+
+    /// Bukkit's `EnchantItemEvent` for the offer `button` of level `cost`: the item as the
+    /// handlers left it, and the enchantments to add, `None` when nothing is enchanted
+    /// (cancelled, none left, or a changed cost above the player's level: the cost is what the
+    /// player must have, the levels taken stay those of the button).
+    fn enchant_event(
+        &mut self,
+        hooks: &dyn crate::hooks::GameHooks,
+        d: &hybrid_gamedata::GameData,
+        (button, cost): (i32, i32),
+        item: ItemStack,
+        list: &[(u32, i32)],
+    ) -> (ItemStack, Option<Vec<(u32, i32)>>) {
+        let mut chosen = hybrid_nbt::Compound::new();
+        for &(id, level) in list {
+            if let Some(e) = d.enchanting.get(id) {
+                chosen.insert(e.name.clone(), hybrid_nbt::Tag::Int(level));
+            }
+        }
+        let mut ev = crate::hooks::Event {
+            entity: self.menu.player,
+            pos: self.menu.pos,
+            item: crate::hooks::item_snbt(&item),
+            value: i64::from(cost),
+            extra: i64::from(button),
+            text: hybrid_nbt::snbt::to_string(&hybrid_nbt::Tag::Compound(chosen)),
+            ..crate::hooks::Event::new(EventKind::EnchantItem)
+        };
+        let player = self.menu.player;
+        let before = [self.local(0), self.local(1)];
+        hooks.event_lent(crate::hooks::HookWorld::NONE, &mut ev, player, self);
+        // What handlers did to the table's slots themselves stays: nothing is enchanted then, or
+        // the item they took out would be there twice.
+        if before != [self.local(0), self.local(1)] {
+            return (self.local(0), None);
+        }
+        let changed = ev.item_out.as_deref().and_then(crate::hooks::parse_item);
+        let item = changed.unwrap_or(item);
+        let level = self.experience().map_or(0, |x| x.level);
+        if ev.cancelled || (ev.value > i64::from(level) && !self.menu.state.creative) {
+            return (item, None);
+        }
+        let list = ev.text_out.map_or_else(
+            || list.to_vec(),
+            |text| chosen_enchantments(&d.enchanting, text.as_str()),
+        );
+        (item, (!list.is_empty()).then_some(list))
     }
 
     /// `EnchantmentMenu.clickMenuButton`.
@@ -1270,7 +1336,7 @@ impl ContainerView<'_> {
         let item = self.local(0);
         let currency = self.local(1);
         let cost = id + 1;
-        let level = self.xp.as_ref().map_or(0, |x| x.level);
+        let level = self.experience().map_or(0, |x| x.level);
         let option_cost = self.menu.data.get(slot).copied().unwrap_or(0);
         if (currency.is_empty() || currency.count < cost) && !infinite {
             return false;
@@ -1291,38 +1357,30 @@ impl ContainerView<'_> {
             option_cost,
             enchantable,
         );
-        if list.is_empty() {
-            return true;
-        }
-        // Bukkit's `EnchantItemEvent`: a cancelled enchantment takes nothing.
-        if !self.menu.plugin
+        let hinted = self.menu.data.get(4 + slot).is_some_and(|&clue| clue >= 0);
+        let (item, list) = if !self.menu.plugin
+            && (hinted || !list.is_empty())
             && let Some(hooks) = self.level.hooks_for(EventKind::EnchantItem)
         {
-            let mut chosen = hybrid_nbt::Compound::new();
-            for &(id, level) in &list {
-                if let Some(e) = d.enchanting.get(id) {
-                    chosen.insert(e.name.clone(), hybrid_nbt::Tag::Int(level));
-                }
+            let (item, enchant) = self.enchant_event(&*hooks, d, (id, option_cost), item, &list);
+            // The handlers changed the item in its slot (Bukkit's `event.getItem()` is the slot's
+            // stack), whether or not it is enchanted.
+            if let Some(s) = self.menu.local.get_mut(0) {
+                s.clone_from(&item);
             }
-            let mut ev = crate::hooks::Event {
-                entity: self.menu.player,
-                pos: self.menu.pos,
-                item: crate::hooks::item_snbt(&item),
-                value: i64::from(option_cost),
-                text: hybrid_nbt::snbt::to_string(&hybrid_nbt::Tag::Compound(chosen)),
-                ..crate::hooks::Event::new(EventKind::EnchantItem)
-            };
-            hooks.event(crate::hooks::HookWorld::of(self.level), &mut ev);
-            if ev.cancelled {
-                return false;
+            match enchant {
+                Some(list) => (item, list),
+                None => return true,
             }
+        } else {
+            (item, list)
+        };
+        if item.is_empty() || list.is_empty() {
+            return true;
         }
         // `onEnchantmentPerformed`: levels and a new seed.
-        let new_seed = match self.random.as_deref_mut() {
-            Some(r) => r.next_int(),
-            None => self.level.random().next_int(),
-        };
-        if let Some(xp) = self.xp.as_deref_mut() {
+        let new_seed = self.player_random().next_int();
+        if let Some(xp) = self.experience_mut() {
             xp.enchantment_performed(cost, new_seed);
         }
         let mut result = item;
@@ -1368,6 +1426,25 @@ impl ContainerView<'_> {
         self.level.play_block_sound(None, pos, sound, 4, 1.0, pitch);
         true
     }
+}
+
+/// The enchantments a handler chose, as SNBT (`{"minecraft:sharpness":3}`); unknown ones and
+/// levels below 1 add nothing.
+fn chosen_enchantments(e: &Enchanting, snbt: &str) -> Vec<(u32, i32)> {
+    let Ok(chosen) = hybrid_nbt::snbt::parse_compound(snbt) else {
+        return Vec::new();
+    };
+    chosen
+        .iter()
+        .filter_map(|(name, level)| {
+            let id = e
+                .list
+                .iter()
+                .position(|info| is_identifier(&info.name, name))?;
+            let level = level.as_i64().and_then(|l| i32::try_from(l).ok())?;
+            Some((u32::try_from(id).ok()?, level.min(255))).filter(|&(_, level)| level > 0)
+        })
+        .collect()
 }
 
 /// `EnchantmentMenu.getEnchantmentList` with `EnchantmentHelper.selectEnchantment`.

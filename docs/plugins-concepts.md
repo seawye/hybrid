@@ -12,15 +12,18 @@ exactly one owner at a time:
 | Global | Server-wide state: the player list, scoreboards, boss bars, configuration. No world. |
 | World | One world: its blocks, chunks and entities. |
 | Region | The owner of a block (today its world). |
-| Entity | The owner of an entity (its world), following it from world to world. |
+| Entity | The owner of any entity (its world), following it from world to world until it is removed or unloaded. |
 | Exclusive | Every world while no world ticks. Only for what needs it, see below. |
 | Background | Nothing of the game: files, databases, the network. |
 
 A callback (an event handler, a command, a task) runs on an owner and gets a context, `Ctx`,
 that is valid only during the call. Functions that touch game state take the context and name
 their subject: `ctx.entity(uuid).teleport(..)`, `ctx.world(world).set_block(..)`. They work
-when the context owns the subject and fail with `ErrorCode::WrongOwner` otherwise; the plugin
-then schedules a task on the subject's owner ([Scheduler](plugins-scheduler.md)):
+from every callback: the server runs them on the subject's world, at once when the context holds
+it, otherwise the world hands itself over to the caller at its next safe point (usually within
+microseconds). Code outside every callback (the plugin's own threads) gets a context for its
+thread from the scheduler (`thread_ctx`, ABI 1.2). To do several things on another owner
+without waiting, schedule a task there ([Scheduler](plugins-scheduler.md)):
 
 ```rust
 scheduler::run_on(Owner::of_entity(target), 0, move |ctx| ctx.entity(target).teleport(&spawn))?;
@@ -32,7 +35,8 @@ time and weather, item stacks, configuration) work from any thread and need no c
 
 Event handlers run on the owner of the event's subject, so the subject is always reachable
 through their context. Some events fire while their world is ticking (a player's movement); their
-context is read-only, which the event's documentation says. Player interactions, clicks, drags
+context lends the world read-only, so a handler's writes apply right after the current step (the
+entity's tick, the packet) and the handler reads them back at once. Player interactions, clicks, drags
 and crafts in a container's menu and hopper moves lend their world's blocks: a handler's block,
 block entity and block container writes apply at once, it reads them back, and the click or move
 after it runs on them (one that no longer fits, e.g. on a removed chest, does nothing).
@@ -87,13 +91,22 @@ through `Arc` and atomics.
   `Text::mini`) or legacy codes (`Text::legacy("&6Hi")`). Markup and legacy codes give the same
   components as Paper's Adventure: gradients, rainbows and transitions colour each letter alike,
   `<click>`, `<hover>`, `<lang>`, `<key>`, `<newline>` and the other standard tags included.
+- A translation (`Component::translatable`, `<lang:key>`) of Minecraft's own keys is shown by
+  the client in its language. The plugin's own keys (`myplugin.help.header`) the server renders
+  for each player from the plugin's patterns, as Paper renders Adventure's global translator:
+  ship `lang/<locale>.json` in the package or register them with
+  `hybrid_plugin::translations` ([Plugin translations](plugins.md#plugin-translations)). A
+  key no plugin has reaches the client as it is, which shows it raw unless a resource pack has
+  it or it has a fallback (`<lang_or:key:fallback>`, `Component::translatable(key).fallback(..)`).
 
 ## Errors
 
 Every call returns `Result<_, Error>`. An error has a code (`ErrorCode::NotFound`,
 `WrongOwner`, `InvalidArgument`, `NotLoaded`, `Limit`, ...) and the server's message
 (`unknown block state minecraft:stne`). Handlers return `Result` too: an error a handler returns
-is logged under the plugin's name; a panic disables the plugin and the server keeps running.
+is logged under the plugin's name. A panic in an event handler
+[cancels the event](plugins-events.md#when-a-handler-panics) and the plugin stays enabled; a panic
+anywhere else disables the plugin. The server keeps running.
 Build plugins with `panic = "unwind"` (the default); the server refuses other builds.
 
 ## Raw functions

@@ -30,6 +30,8 @@ pub struct PluginParts {
     /// The packet tap the network layer asks about every packet (the plugins' packet
     /// listeners).
     pub packet_tap: Arc<hybrid_protocol::tap::PacketTap>,
+    /// The plugins' HTTP handlers of the game port.
+    pub http: Arc<hybrid_net::http::HttpPlugins>,
     /// The item stacks plugins hold (`hybrid.items`).
     pub item_stacks: Arc<crate::Stacks>,
     /// What only some clients see (`hybrid.client`), per viewer.
@@ -42,6 +44,12 @@ pub struct PluginParts {
     pub joint_input: std::sync::atomic::AtomicBool,
     /// A player's chat message, command or plugin message waits for the joint input phase.
     pub input_waiting: std::sync::atomic::AtomicBool,
+    /// The slots of the loaded worlds (their queued plugin writes), by world id.
+    pub worlds: crate::world_slots::WorldSlots,
+    /// The registry tags as `/reload` replaces them: hook views read them (a structure search).
+    pub tags: hybrid_command_exec::systems::SharedTags,
+    /// The memory and CPU use of the process, read once a plugin asks.
+    pub(crate) resources: crate::resources::ResourceUse,
 }
 
 impl PluginParts {
@@ -49,20 +57,25 @@ impl PluginParts {
     pub fn new(
         proxy_enabled: bool,
         plugins: hybrid_plugin_host::PluginHost,
-        packet_tap: Arc<hybrid_protocol::tap::PacketTap>,
+        hooks: crate::NetHooks,
         journal: Option<Arc<hybrid_storage::journal::Journal>>,
+        tags: hybrid_command_exec::systems::SharedTags,
     ) -> Self {
         Self {
             paused: std::sync::atomic::AtomicBool::new(false),
             proxy_enabled,
             trees: std::sync::OnceLock::new(),
             plugins,
-            packet_tap,
+            packet_tap: hooks.tap,
+            http: hooks.http,
             item_stacks: Arc::new(crate::Stacks::new(journal)),
             client_views: crate::client_views::ClientViews::default(),
             plugin_chunk_work: std::sync::atomic::AtomicBool::new(false),
             joint_input: std::sync::atomic::AtomicBool::new(false),
             input_waiting: std::sync::atomic::AtomicBool::new(false),
+            worlds: crate::world_slots::WorldSlots::default(),
+            tags,
+            resources: crate::resources::ResourceUse::default(),
         }
     }
 }
@@ -79,16 +92,22 @@ impl<'a> crate::Hooks<'a> {
     }
 
     fn for_id(plugin: &'a PluginParts, state: &'a WorldState, world: Option<WorldId>) -> Self {
+        let generation = world
+            .and_then(|w| state.dimensions.generation(w))
+            .unwrap_or(0);
         Self {
             packet_frame: None,
             host: &plugin.plugins,
             world: world.map_or(0, |w| u32::from(w.0)),
-            generation: world
-                .and_then(|w| state.dimensions.generation(w))
-                .unwrap_or(0),
+            generation,
             stacks: &plugin.item_stacks,
             spawn: state.level.spawn_reader(),
-            weather: state.level.weather_cell(),
+            own_spawn: None,
+            values: world.map_or_else(|| state.level.values(), |w| state.values(w)),
+            slot: crate::world_slots::SlotRef::Found(
+                world.and_then(|w| plugin.worlds.get(w, generation)),
+            ),
+            tags: &plugin.tags,
         }
     }
 }
@@ -130,6 +149,9 @@ pub trait PluginFrame: CommandFrame {
     /// server does not run.
     fn console(&self, line: String) -> bool;
 
+    /// The message of the day as it is now, as a JSON text component.
+    fn motd(&self) -> Arc<String>;
+
     /// Sets the message of the day the server list shows (a plugin's).
     fn set_motd(&self, motd: Component);
 
@@ -163,6 +185,26 @@ pub trait PluginFrame: CommandFrame {
     /// The folder of a plugin's dimension `key` in the default world `level_dir` (Paper's
     /// `World.getWorldFolder`), `None` for Vanilla's dimensions.
     fn plugin_key_dir(&self, level_dir: &Path, key: &str) -> Option<PathBuf>;
+
+    /// Runs `f` on `world` at once when this thread ticks another world and `world` waits for
+    /// its turn (sequential dimensions), loaded and not in use; false otherwise, when only the
+    /// world's owner can lend it (H).
+    fn with_idle_world(&self, world: WorldId, f: &mut dyn FnMut(&mut dyn PluginPorts)) -> bool;
+
+    /// Runs `f` on the level of `world` when a command execution of this thread left it for
+    /// another world (`execute in`) and no command uses it now; false otherwise.
+    fn with_left_level(&self, world: WorldId, f: &mut dyn FnMut(&mut Level)) -> bool;
+
+    /// Runs `f` while this thread holds the worlds that wait for their turn while it ticks
+    /// another one (sequential dimensions) whole, so that the waits inside `f` lend them to
+    /// the threads that wait for them (H), with `generators` only to generator code; just runs
+    /// `f` otherwise.
+    fn hold_idle_worlds(&self, generators: bool, f: &mut dyn FnMut());
+
+    /// Runs `f`, a plugin callback at a safe point, with the worlds that wait for their turn
+    /// while this thread ticks another one open ([`hybrid_handover::Slot::open`]); just
+    /// runs `f` otherwise.
+    fn open_idle_worlds(&self, f: &mut dyn FnMut());
 
     // --- Game services ---
 
@@ -253,6 +295,18 @@ pub trait PluginPorts: WorldPorts {
     /// The chunk tickets plugins hold in this world.
     fn plugin_tickets(&mut self) -> &mut crate::PluginTickets;
 
+    /// Places a player a plugin made without a client in this world now
+    /// ([`hybrid_plugin_host::api::FakePlayersWorld::place_fake`]).
+    fn place_fake(
+        &mut self,
+        player: &hybrid_plugin_host::FakePlayer,
+        here: bool,
+    ) -> Result<Option<hybrid_abi::WorldHandle>, hybrid_abi::Status>;
+
+    /// Lets a player of this world a plugin placed quit now
+    /// ([`hybrid_plugin_host::api::FakePlayersWorld::remove_fake`]).
+    fn remove_fake(&mut self, player: u128) -> Result<(), hybrid_abi::Status>;
+
     /// The dimension's saved data (`<dimension>/data/`).
     fn saved_data(&self) -> &SavedDataStore;
 
@@ -277,6 +331,9 @@ pub trait PluginPorts: WorldPorts {
     /// The players that see `entity` now: [`PluginPorts::seen_by`], or as the tracker
     /// pairs an entity added since its last update.
     fn viewers_now(&self, entity: EntityId) -> Vec<EntityId>;
+
+    /// Bukkit's `hideEntity`: `viewer` stops seeing `entity` now.
+    fn stop_showing(&mut self, viewer: EntityId, entity: EntityId);
 
     /// The weather packets a player joining the world gets.
     fn join_weather(&self) -> Vec<GameEvent>;

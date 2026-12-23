@@ -1,10 +1,12 @@
-abi 1.0
+abi 1.2
 const menu_owner::BLOCK: u32 = 1
 const menu_owner::DOUBLE: u32 = 2
 const menu_owner::PLAYER: u32 = 3
 const menu_owner::ENDER: u32 = 4
 const menu_owner::TRADER: u32 = 5
 const menu_owner::STATION: u32 = 6
+const menu_owner::ENTITY: u32 = 7
+const menu_owner::MOUNT: u32 = 8
 struct MenuTarget size=80 align=8
   size: u32 @0
   kind: u32 @4
@@ -16,9 +18,11 @@ struct MenuTarget size=80 align=8
   second: u32 @60
   reachable: Bool @64
   session: u64 @72
-struct MenuTargets size=48 align=8
+struct MenuTargets size=64 align=8
   identity(ctx:Ctx,world:WorldHandle,pos:BlockPos)->u32 [read(world,pos)] @8
   open_target(ctx:Ctx,player:Uuid,target:In<MenuTarget>,name:Str,title:Text)->u32 [write(player)] @16
   close_target(ctx:Ctx,player:Uuid,session:u64)->Bool [write(player)] @24
   open_remote(ctx:Ctx,player:Uuid,target:In<MenuTarget>,name:Str,title:Text)->u32 [host] @32
   close_remote(ctx:Ctx,player:Uuid,session:u64)->Bool [host] @40
+  prepare_target(ctx:Ctx,player:Uuid,target:In<MenuTarget>,name:Str)->Bool [write(player)] @48
+  unlocks(ctx:Ctx,world:WorldHandle,pos:BlockPos,item:ItemStack)->Bool [read(world,pos)] @56

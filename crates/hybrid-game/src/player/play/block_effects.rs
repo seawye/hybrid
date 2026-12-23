@@ -5,13 +5,15 @@ use hybrid_protocol::packets::play::serverbound::Hand;
 
 use super::PlayContext;
 
-/// Applies what blocks did to the player during a use ([`crate::block::PlayerEffect`]).
-pub(super) fn apply_player_effects(ctx: &mut PlayContext<'_>, hand: Hand) {
+/// Applies what blocks did to the player during a use ([`crate::block::PlayerEffect`]). Whether
+/// a plugin cancelled what the client predicted.
+pub(super) fn apply_player_effects(ctx: &mut PlayContext<'_>, hand: Hand) -> bool {
     use crate::block::PlayerEffect;
     let Some(level) = ctx.level.level_mut() else {
-        return;
+        return false;
     };
     let effects = level.take_player_effects();
+    let mut denied = false;
     for (player, effect) in effects {
         if Some(player) != ctx.actor.entity {
             continue;
@@ -37,6 +39,12 @@ pub(super) fn apply_player_effects(ctx: &mut PlayContext<'_>, hand: Hand) {
                     });
                 }
             }
+            PlayerEffect::Denied => {
+                denied = true;
+                if let Some(s) = ctx.survival.as_deref_mut() {
+                    s.resend_health();
+                }
+            }
             PlayerEffect::GiveIfMissing(mut stack) => {
                 if !ctx.inventory.contains(&stack) {
                     ctx.inventory.add(None, &mut stack, true);
@@ -53,4 +61,5 @@ pub(super) fn apply_player_effects(ctx: &mut PlayContext<'_>, hand: Hand) {
             }
         }
     }
+    denied
 }

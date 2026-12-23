@@ -294,10 +294,11 @@ pub fn finalize_spawn(
     _data: Option<&hybrid_gamedata::GameData>,
     m: &mut MobData,
     ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
 ) {
     if m.kind == Kind::SulfurCube {
         // `AgeableMob.finalizeSpawn` (5 % babies after the first of a group).
-        if ctx.group_index > 0 && m.random.next_float() <= 0.05 {
+        if ctx.group_index > 0 && random.next_float() <= 0.05 {
             m.age = crate::mob::age_lock::baby_start_age(m.kind);
             m.baby = true;
         }
@@ -306,8 +307,8 @@ pub fn finalize_spawn(
         return;
     }
     // `setSpawnSize`: 1, 2 or 4, larger on harder difficulties.
-    let mut scale = m.random.next_int_bounded(3);
-    if scale < 2 && m.random.next_float() < 0.5 * ctx.special_multiplier {
+    let mut scale = random.next_int_bounded(3);
+    if scale < 2 && random.next_float() < 0.5 * ctx.special_multiplier {
         scale += 1;
     }
     set_size(m, 1 << scale, true);

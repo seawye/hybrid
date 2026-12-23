@@ -82,8 +82,12 @@ pub enum Op {
     ShiftB { noise: u32 },
     /// `EndIslandFunction.Sampler` over a simplex noise.
     EndIslands { noise: u32 },
-    /// A function computed outside the engine: `external` indexes [`Program::externals`].
-    External { external: u32 },
+    /// A function computed outside the engine: `external` indexes [`Program::externals`]. With
+    /// an `input` (the function it wraps), the input's values at the points are passed in.
+    External {
+        external: u32,
+        input: Option<OpIndex>,
+    },
     /// `DistanceToPointFunction.Sampler`.
     DistanceToPoint {
         x: i32,
@@ -695,9 +699,12 @@ impl Program {
             | Op::Noise { .. }
             | Op::ShiftB { .. }
             | Op::EndIslands { .. }
-            | Op::External { .. }
+            | Op::External { input: None, .. }
             | Op::DistanceToPoint { .. }
             | Op::Gradient { .. } => {}
+            Op::External {
+                input: Some(input), ..
+            } => out.push(input),
             Op::ShiftedNoiseXz {
                 shift_x, shift_z, ..
             } => out.extend([shift_x, shift_z]),

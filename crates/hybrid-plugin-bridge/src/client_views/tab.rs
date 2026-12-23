@@ -248,9 +248,8 @@ pub(super) fn listed(
     Ok(())
 }
 
-/// A player joined (after the tab list of all players): its entries and unlisted players, and
-/// the viewers that unlisted it unlist it again.
-pub(super) fn joined(tab: &mut Tab, global: &dyn PluginFrame, sink: &dyn PacketSink, player: u128) {
+/// A player joined: the entries plugins show it.
+pub(super) fn joined(tab: &Tab, sink: &dyn PacketSink, player: u128) {
     let entries: Vec<PlayerInfoUpdate> = tab
         .entries
         .values()
@@ -260,6 +259,11 @@ pub(super) fn joined(tab: &mut Tab, global: &dyn PluginFrame, sink: &dyn PacketS
     for update in &entries {
         sink.send(update);
     }
+}
+
+/// A player joined, after the tab list of all players: its unlisted players, and the viewers
+/// that unlisted it unlist it again.
+pub(super) fn unlisted(tab: &Tab, global: &dyn PluginFrame, sink: &dyn PacketSink, player: u128) {
     if let Some(unlisted) = tab.unlisted.get(&player) {
         for &other in unlisted {
             if global.parts().roster.players.contains(Uuid(other)) {

@@ -30,10 +30,10 @@ pub use properties::{
     Difficulty, GameMode, PropertyInfo, PropertyKind, RegionFileCompression, ServerProperties,
 };
 pub use rule::{
-    AntiXrayMode, AutoOr, BackupFormat, ColdChunks, DisabledOr, ExtraData, FullRingShape,
-    GeneratorEngine, HardwareClass, HugePages, JournalCut, Kind, PluginRuntime, Profile,
-    RedstoneImplementation, RuleInfo, RuleSet, RuleValue, StorageLayout, ValueShape, ValueType,
-    VanillaOr, WorldFormat,
+    AntiXrayMode, AttackIndicator, AutoOr, BackupFormat, ColdChunks, DisabledOr, ExtraData,
+    FullRingShape, GeneratorEngine, HardwareClass, HugePages, JournalCut, Kind, PluginRuntime,
+    Profile, RedstoneImplementation, RuleInfo, RuleSet, RuleValue, StorageLayout, UpdateChannel,
+    ValueShape, ValueType, VanillaOr, WorldFormat,
 };
 pub use toml;
 
@@ -279,7 +279,9 @@ fn rewrite_renamed_tables(path: &Path, mut text: String) -> String {
     let sections = std::iter::once(Vec::new()).chain(
         worlds
             .into_iter()
-            .flat_map(|w| w.keys().map(|d| vec!["worlds".to_owned(), d.clone()])),
+            .flatten()
+            .filter(|(_, section)| section.is_table())
+            .map(|(d, _)| vec!["worlds".to_owned(), d.clone()]),
     );
     let mut changed = false;
     for section in sections {
@@ -337,7 +339,9 @@ fn drop_retired_keys(path: &Path, mut text: String) -> String {
     let sections = std::iter::once(Vec::new()).chain(
         worlds
             .into_iter()
-            .flat_map(|w| w.keys().map(|d| vec!["worlds".to_owned(), d.clone()])),
+            .flatten()
+            .filter(|(_, section)| section.is_table())
+            .map(|(d, _)| vec!["worlds".to_owned(), d.clone()]),
     );
     let mut changed = false;
     for section in sections {
@@ -475,6 +479,14 @@ fn migrate_retired_profile(path: &Path, text: String) -> String {
 }
 
 impl Config {
+    /// Whether players' names belong to Minecraft accounts: checked by this server
+    /// (`online-mode`) or by the proxy that forwards them (`proxy.online-mode`).
+    pub fn players_have_accounts(&self) -> bool {
+        let proxy = &self.server.proxy;
+        let forwarding = proxy.bungeecord || !proxy.velocity_secret.is_empty();
+        self.properties.online_mode || (forwarding && proxy.online_mode)
+    }
+
     /// Loads both files from `dir`, writing `server.properties` back with all keys and creating
     /// a commented `hybrid.toml` if it is missing.
     pub fn load(dir: &Path) -> Result<Config, ConfigError> {
@@ -674,7 +686,16 @@ impl Config {
             std::sync::Arc::new(schedule::Schedule::from_toml(table.remove("schedule"))?);
         rename_tables(&mut table);
         let world_sections = match table.remove("worlds") {
-            Some(toml::Value::Table(worlds)) => worlds,
+            Some(toml::Value::Table(worlds)) => {
+                // `worlds.separate-values` and the like are server rules beside the sections.
+                let (sections, keys): (toml::Table, toml::Table) = worlds
+                    .into_iter()
+                    .partition(|(key, value)| value.is_table() || !is_worlds_rule(key));
+                if !keys.is_empty() {
+                    table.insert("worlds".to_owned(), toml::Value::Table(keys));
+                }
+                sections
+            }
             Some(other) => return Err(format!("worlds: expected a table, found {other}")),
             None => toml::Table::new(),
         };
@@ -847,6 +868,13 @@ impl Config {
             .unwrap_or(&self.world_defaults)
             .clone()
     }
+}
+
+/// Whether `worlds.<key>` is a server rule and not a world's section.
+fn is_worlds_rule(key: &str) -> bool {
+    ServerRules::RULES
+        .iter()
+        .any(|r| r.key.strip_prefix("worlds.") == Some(key))
 }
 
 /// Keys that were replaced by several rules: the old key sets each of them.

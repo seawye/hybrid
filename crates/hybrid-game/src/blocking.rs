@@ -276,18 +276,17 @@ mod tests {
         assert_eq!(b.item_damage(2.9), 0);
         assert_eq!(b.item_damage(3.0), 4);
         let types = DamageTypes::built_in();
-        let mob = types.named("minecraft:mob_attack");
+        let mob = types.mob_attack;
         let quarter = std::f64::consts::FRAC_PI_4;
         assert!((b.resolve_blocked_damage(&types, mob, 6.0, quarter) - 6.0).abs() < 1e-6);
         assert!(b.resolve_blocked_damage(&types, mob, 6.0, 3.0).abs() < 1e-6);
         assert!(!b.bypassed_by(&types, mob));
         // `bypassed_by` is the tag `#minecraft:bypasses_shield`.
-        for id in ["minecraft:magic", "minecraft:fall", "minecraft:arrow"] {
-            let kind = types.named(id);
+        for kind in [types.generic, types.fall, types.out_of_world] {
             assert_eq!(
                 b.bypassed_by(&types, kind),
                 types.is(kind, tag::BYPASSES_SHIELD),
-                "{id}"
+                "{kind:?}"
             );
         }
     }

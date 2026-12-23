@@ -18,7 +18,7 @@ use hybrid_data::block::{BlockId, BlockState};
 use hybrid_game::entities::Entities;
 use hybrid_game::hooks::{GameHooks, HookWorld, LentLevel, LentMenu, LentPlay, LentWrites};
 use hybrid_game::level::Level;
-use hybrid_plugin_host::{InteractTarget, Location, NewText, PluginHost, Settings, Text};
+use hybrid_plugin_host::{InteractTarget, Location, NewText, PluginHost, Settings, Text, Victim};
 use hybrid_protocol::text::Component;
 
 use hybrid_server_state::level::SpawnReader;
@@ -54,6 +54,7 @@ mod combat_props;
 pub mod command_tree;
 mod commands;
 mod data;
+mod deaths;
 mod dialogs;
 mod early;
 mod entities;
@@ -63,18 +64,24 @@ mod entity_gaps;
 mod entity_objects;
 mod entity_ops;
 mod entity_props;
+mod event_entities;
 #[cfg(test)]
 mod event_entity_writes_tests;
 mod frame;
 pub mod game_codes;
 mod goals;
+pub mod handover;
 mod holders;
 mod host;
 mod hosting;
+mod http_bridge;
 mod hurt_props;
 mod inventories;
 mod items;
+#[cfg(test)]
+mod large_items_tests;
 mod last_tick;
+mod layer_setup;
 mod loot;
 mod maps;
 mod menu_extras;
@@ -91,6 +98,7 @@ mod packet_bridge;
 mod paper_props;
 pub mod permission_grants;
 mod physics;
+pub mod player_configure;
 pub mod player_data;
 mod player_events;
 mod player_profile;
@@ -105,31 +113,46 @@ mod projectile_acts;
 mod raids;
 mod recipes;
 pub mod region_readers;
+mod resources;
 mod scheduler;
 mod scoreboard;
 mod server;
 pub mod server_ping;
 mod slot_moves;
+#[cfg(test)]
+mod spawn_query_tests;
+mod stored_writes;
 pub mod structure_hook;
 mod structures;
 #[cfg(test)]
+mod teleport_tests;
+#[cfg(test)]
 mod test_level;
 mod trim;
+mod wasm_layer;
 mod world_broadcast;
 mod world_effects;
 mod world_extras;
+mod world_hooks;
 mod world_props;
 mod world_queries;
+pub mod world_slots;
 mod worlds;
+#[cfg(test)]
+mod write_behind_tests;
 
 pub use bedrock_forms::BedrockForms;
 pub use chunk_requests::{between_ticks, tick_chunk_runtime};
 pub use chunk_state::PluginTickets;
-pub use client_events::{connection_close, server_command, spawn_location, unknown_command};
+pub use client_events::{
+    block_command, connection_close, server_command, spawn_location, unknown_command,
+};
 pub use data::registry_changes;
+pub use entities::teleport_relatives;
 pub use hosting::VanillaJar;
 pub use items::Stacks;
 pub use last_tick::player_values;
+pub use npcs::parse_properties as profile_properties;
 pub use openbukkit::LAYER_ID as OPENBUKKIT_ID;
 pub use openbukkit::jars_allowed as bukkit_jars_allowed;
 pub use openbukkit::java_binary;
@@ -139,17 +162,19 @@ pub use player_events::{
 };
 pub use populators::with_populators;
 pub use trim::{StoredRun, TrimPorts};
+pub use world_hooks::WorldHooks;
 
 /// Loads the plugins of `dir/plugins` with the `plugins.*` settings, with the packet tap the
-/// network layer asks about every packet. `vanilla_jar` is where plugins get Mojang's server
-/// jar from. `prepared` runs when the Open Bukkit Layer and its Java runtime
-/// are installed, before the plugins load; its result is returned with them.
+/// network layer asks about every packet and the plugins' HTTP handlers of the game port.
+/// `vanilla_jar` is where plugins get Mojang's server jar from. `prepared` runs when the Open
+/// Bukkit Layer and its Java runtime and the WebAssembly plugin layer are installed, before the
+/// plugins load; its result is returned with them.
 pub fn load<T>(
     dir: &std::path::Path,
     config: &Config,
     vanilla_jar: hosting::VanillaJar<'_>,
     prepared: impl FnOnce() -> T,
-) -> (PluginHost, Arc<hybrid_protocol::tap::PacketTap>, T) {
+) -> (PluginHost, NetHooks, T) {
     let rules = &config.server.plugins;
     let mut skip = Vec::new();
     if rules.enabled {
@@ -162,9 +187,11 @@ pub fn load<T>(
         if openbukkit::retire_former(&dir.join("plugins")) {
             skip.push(openbukkit::FORMER_LAYER_ID.to_owned());
         }
+        wasm_layer::prepare(&dir.join("plugins"), &config.server.wasm);
     }
     let prepared = prepared();
     let tap = Arc::new(hybrid_protocol::tap::PacketTap::new());
+    let http = Arc::new(hybrid_net::http::HttpPlugins::default());
     let host = PluginHost::load(
         &dir.join("plugins"),
         Settings {
@@ -172,11 +199,15 @@ pub fn load<T>(
             skip_crashed: rules.skip_crashed,
             development: rules.development,
             pins: rules.pins.clone(),
+            required: rules.required.clone(),
             skip,
             data_version: hybrid_data::version::DATA_VERSION,
             server_jar: hosting::server_jar(dir, vanilla_jar),
             packet_protocol: Some(hybrid_plugin_host::Protocol(Arc::new(
                 packet_bridge::TapProtocol(Arc::clone(&tap)),
+            ))),
+            http_port: Some(hybrid_plugin_host::http::HttpPortRef(Arc::new(
+                http_bridge::Port(Arc::clone(&http)),
             ))),
             data_registries: hybrid_data::dynamic_registries::WORLD
                 .iter()
@@ -195,17 +226,30 @@ pub fn load<T>(
     );
     builtin_voice::maybe_load(&host, &dir.join("plugins"), config);
     tap.install(Arc::new(packet_bridge::Bridge(host.downgrade())));
-    (host, tap, prepared)
+    http.install(Arc::new(http_bridge::Handlers(host.downgrade())));
+    (host, NetHooks { tap, http }, prepared)
+}
+
+/// Where the network meets the plugins: the packet tap and the HTTP handlers of the game port.
+#[derive(Debug)]
+pub struct NetHooks {
+    /// The packet tap the network asks about every packet.
+    pub tap: Arc<hybrid_protocol::tap::PacketTap>,
+    /// The plugins' HTTP handlers of the game port.
+    pub http: Arc<hybrid_net::http::HttpPlugins>,
 }
 
 /// Paper's `PlayerAdvancementCriterionGrantEvent` for a player's advancements: asks the
 /// plugins (`PLAYER_ADVANCEMENT_CRITERION`) before a criterion is granted, when one listens.
 pub fn grant_gate(plugin: &PluginParts, player: u128) -> hybrid_game::advancements::GrantGate {
     let host = plugin.plugins.clone();
-    hybrid_game::advancements::GrantGate(Arc::new(move |advancement: &str, criterion: &str| {
+    hybrid_game::advancements::GrantGate(Arc::new(move |events, advancement, criterion| {
         let kind = hybrid_abi::events::event::PLAYER_ADVANCEMENT_CRITERION;
         if !host.wants(kind) {
             return true;
+        }
+        if let Some(events) = events {
+            return events.criterion_grant(player, advancement, criterion);
         }
         let mut event = hybrid_plugin_host::GameEvent {
             kind,
@@ -355,6 +399,8 @@ impl Services {
                 rules.insert(info.key.to_owned(), v.to_string());
             }
         }
+        let stacks = Arc::clone(&frame.plugin().item_stacks);
+        let _ = stacks.frame.set(Arc::downgrade(frame));
         Services {
             frame: Arc::downgrade(frame),
             spawn_background,
@@ -364,7 +410,7 @@ impl Services {
             player_store: player_store.clone(),
             batches: chunk_batch::Queues::default(),
             profiles: hybrid_net::profiles::ProfileLookup::default(),
-            stacks: Arc::clone(&frame.plugin().item_stacks),
+            stacks,
         }
     }
 }
@@ -400,8 +446,18 @@ pub trait ReadWorld {
     fn lent_attributes(&self, _player: u128) -> Option<hybrid_game::hooks::LentAttributes<'_>> {
         None
     }
+    /// The inventory of `player` when the hook site lends it (the acting player's, out of the
+    /// level with it).
+    fn lent_inventory(&self, _player: u128) -> Option<&hybrid_game::inventory::PlayerInventory> {
+        None
+    }
     /// The global state when this world reaches it (not during a hook of its level).
     fn global(&self) -> Option<&dyn PluginFrame> {
+        None
+    }
+    /// The current place and motion of `entity` when the hook site holds them outside the
+    /// store ([`HookWorld::held`]).
+    fn held(&self, _entity: u128) -> Option<&hybrid_game::hooks::HeldEntity> {
         None
     }
 }
@@ -431,12 +487,9 @@ impl LevelWrite for PluginWorld<'_> {
 
 impl LevelWrite for LevelView<'_> {
     fn break_as_player(&mut self, player: u128, pos: BlockPos) -> Result<bool, i32> {
-        let play = self
-            .play
-            .as_deref_mut()
-            .filter(|p| p.world().player.is_some_and(|(id, _)| id == player))
-            .ok_or(hybrid_abi::status::WRONG_OWNER)?;
-        Ok(play.break_block(pos))
+        self.play_mut()
+            .and_then(|play| play.break_block(player, pos))
+            .ok_or(hybrid_abi::status::WRONG_OWNER)
     }
 
     fn level_mut(&mut self) -> Result<&mut Level, i32> {
@@ -560,8 +613,14 @@ pub struct LevelView<'a> {
     /// What plugins may change through `level_mut`.
     writes: LentWrites,
     spawn: Option<&'a SpawnReader>,
-    /// The server's weather, when the hook site has it.
-    weather: Option<&'a std::sync::Mutex<hybrid_game::survival::WeatherData>>,
+    /// The world's own spawn, for a view without the level.
+    own_spawn: Option<&'a hybrid_game::level::OwnSpawn>,
+    /// The world's weather and difficulty, when the hook site has them.
+    values: Option<&'a hybrid_game::level::WorldValues>,
+    /// The registry tags, when the hook site has them.
+    tags: Option<&'a hybrid_command_exec::systems::SharedTags>,
+    /// The world's queue of plugin writes the view cannot make at once (write-behind).
+    behind: Option<&'a hybrid_plugin_host::api::write_behind::WriteBehind>,
 }
 
 impl<'a> LevelView<'a> {
@@ -583,16 +642,32 @@ impl<'a> LevelView<'a> {
             level_mut: None,
             writes: LentWrites::World,
             spawn: None,
-            weather: None,
+            own_spawn: None,
+            values: None,
+            tags: None,
+            behind: None,
         }
     }
 
-    fn acting_player(
-        &mut self,
-        uuid: u128,
-    ) -> hybrid_plugin_host::api::Result<&mut (dyn LentPlay + 'a)> {
-        self.play
-            .as_deref_mut()
+    /// The acting player, lent itself or with its open menu.
+    fn play(&self) -> Option<&dyn LentPlay> {
+        match (&self.play, &self.lent) {
+            (Some(play), _) => Some(&**play),
+            (None, Some((_, lent))) => lent.play(),
+            (None, None) => None,
+        }
+    }
+
+    fn play_mut(&mut self) -> Option<&mut dyn LentPlay> {
+        match (&mut self.play, &mut self.lent) {
+            (Some(play), _) => Some(&mut **play),
+            (None, Some((_, lent))) => lent.play_mut(),
+            (None, None) => None,
+        }
+    }
+
+    fn acting_player(&mut self, uuid: u128) -> hybrid_plugin_host::api::Result<&mut dyn LentPlay> {
+        self.play_mut()
             .filter(|p| p.world().player.is_some_and(|(id, _)| id == uuid))
             .ok_or_else(hybrid_plugin_host::api::Error::wrong_owner)
     }
@@ -604,16 +679,15 @@ impl<'a> LevelView<'a> {
         let frame = self.packet_frame.ok_or_else(Error::wrong_owner)?;
         let world = WorldId(u16::try_from(self.id).map_err(|_| Error::wrong_owner())?);
         let level = self
-            .play
-            .as_deref_mut()
+            .play_mut()
             .and_then(|p| p.level_mut())
             .ok_or_else(Error::wrong_owner)?;
         Ok((level, world, frame))
     }
 
-    /// The server's weather, set through this view.
-    pub fn weather(&self) -> Option<&'a std::sync::Mutex<hybrid_game::survival::WeatherData>> {
-        self.weather
+    /// The world's weather and difficulty, set through this view.
+    pub fn values(&self) -> Option<&'a hybrid_game::level::WorldValues> {
+        self.values
     }
 
     /// The view of a player's own click, with its inventory and open menu lent.
@@ -711,8 +785,14 @@ pub struct Hooks<'a> {
     /// The item stacks plugins hold.
     pub stacks: &'a Stacks,
     spawn: &'a SpawnReader,
-    /// The server's weather.
-    pub weather: &'a std::sync::Mutex<hybrid_game::survival::WeatherData>,
+    /// The world's own spawn, for views without the level; `None` outside its world's hooks.
+    own_spawn: Option<&'a hybrid_game::level::OwnSpawn>,
+    /// The world's game rules, weather, clocks and difficulty.
+    pub values: &'a hybrid_game::level::WorldValues,
+    /// The world's slot (its queued plugin writes); `None` for no loaded world.
+    slot: world_slots::SlotRef<'a>,
+    /// The registry tags.
+    tags: &'a hybrid_command_exec::systems::SharedTags,
 }
 
 impl<'a> Hooks<'a> {
@@ -720,7 +800,10 @@ impl<'a> Hooks<'a> {
     pub fn view<'v>(&'v self, world: HookWorld<'v>) -> LevelView<'v> {
         let mut view = LevelView::new(world, self.world, self.generation, self.stacks);
         view.spawn = Some(self.spawn);
-        view.weather = Some(self.weather);
+        view.own_spawn = self.own_spawn;
+        view.values = Some(self.values);
+        view.tags = Some(self.tags);
+        view.behind = self.slot.get().map(|s| &s.writes);
         view
     }
 
@@ -752,6 +835,7 @@ impl<'a> Hooks<'a> {
             entities: None,
             player: lent.player,
             attributes: lent.attributes,
+            held: None,
         };
         let mut view = self.view(world);
         if lent.writes == LentWrites::WorldAndEntities {
@@ -775,219 +859,6 @@ impl Hooks<'_> {
                 [pos.x, pos.y, pos.z],
                 &state_text(state),
             )
-    }
-}
-
-/// The game hooks a level keeps ([`hybrid_game::level::Level::set_hooks`]): the hooks of
-/// one world, owning a handle of the plugin host.
-#[derive(Debug)]
-pub struct WorldHooks {
-    host: PluginHost,
-    world: u32,
-    generation: u32,
-    stacks: Arc<Stacks>,
-    spawn: SpawnReader,
-    weather: Arc<std::sync::Mutex<hybrid_game::survival::WeatherData>>,
-}
-
-impl WorldHooks {
-    /// The hooks of the world `world`.
-    pub fn new(plugin: &PluginParts, state: &WorldState, world: WorldId) -> Self {
-        WorldHooks {
-            host: plugin.plugins.clone(),
-            world: u32::from(world.0),
-            generation: state.dimensions.generation(world).unwrap_or(0),
-            stacks: Arc::clone(&plugin.item_stacks),
-            spawn: state.level.spawn_reader().clone(),
-            weather: Arc::clone(state.level.weather_cell()),
-        }
-    }
-
-    fn hooks(&self) -> Hooks<'_> {
-        Hooks {
-            packet_frame: None,
-            host: &self.host,
-            world: self.world,
-            generation: self.generation,
-            stacks: &self.stacks,
-            spawn: &self.spawn,
-            weather: &self.weather,
-        }
-    }
-}
-
-impl GameHooks for WorldHooks {
-    fn wants(&self, kind: hybrid_game::hooks::EventKind) -> bool {
-        self.hooks().wants(kind)
-    }
-
-    fn event(&self, world: HookWorld<'_>, event: &mut hybrid_game::hooks::Event) {
-        GameHooks::event(&self.hooks(), world, event);
-    }
-
-    fn event_entities(
-        &self,
-        level: Option<&Level>,
-        entities: &mut Entities,
-        event: &mut hybrid_game::hooks::Event,
-    ) {
-        self.hooks().event_entities(level, entities, event);
-    }
-
-    fn event_spawn(
-        &self,
-        world: HookWorld<'_>,
-        event: &mut hybrid_game::hooks::Event,
-        data: &mut hybrid_nbt::Compound,
-    ) {
-        self.hooks().event_spawn(world, event, data);
-    }
-
-    fn physics_batch(
-        &self,
-        world: HookWorld<'_>,
-        source: BlockState,
-        entries: &mut [hybrid_game::hooks::PhysicsEntry],
-    ) -> bool {
-        GameHooks::physics_batch(&self.hooks(), world, source, entries)
-    }
-
-    fn event_lent(
-        &self,
-        world: HookWorld<'_>,
-        event: &mut hybrid_game::hooks::Event,
-        player: u128,
-        lent: &mut dyn LentMenu,
-    ) {
-        GameHooks::event_lent(&self.hooks(), world, event, player, lent);
-    }
-
-    fn event_level(&self, lent: &mut LentLevel<'_>, event: &mut hybrid_game::hooks::Event) {
-        GameHooks::event_level(&self.hooks(), lent, event);
-    }
-
-    fn shared_inventory_changed(&self) {
-        self.stacks.link_inventory(self.world);
-    }
-
-    fn queue_menu_click(&self, player: u128) -> bool {
-        self.stacks
-            .containers
-            .clicks
-            .get()
-            .is_some_and(|tx| tx.send((self.world, player)).is_ok())
-    }
-
-    fn deferred_writes(&self) -> u64 {
-        self.host.same_tick_world_tasks()
-    }
-
-    fn entity_damage(
-        &self,
-        world: hybrid_game::hooks::DamageWorld<'_>,
-        entity: u128,
-        entity_type: &str,
-        damage_type: &str,
-        amount: f32,
-        protection: f32,
-        attacker: Option<u128>,
-        direct: Option<u128>,
-    ) -> Option<f32> {
-        self.hooks().entity_damage(
-            world,
-            entity,
-            entity_type,
-            damage_type,
-            amount,
-            protection,
-            attacker,
-            direct,
-        )
-    }
-
-    fn event_play(&self, lent: &mut dyn LentPlay, event: &mut hybrid_game::hooks::Event) {
-        self.hooks().event_play(lent, event);
-    }
-
-    fn block_place(
-        &self,
-        play: &mut dyn LentPlay,
-        player: u128,
-        pos: BlockPos,
-        state: BlockState,
-        placed: &hybrid_game::hooks::BlockPlaced<'_>,
-    ) -> bool {
-        self.hooks().block_place(play, player, pos, state, placed)
-    }
-
-    fn bed_enter(&self, player: u128, pos: BlockPos, state: BlockState) -> bool {
-        self.hooks().bed_enter(player, pos, state)
-    }
-
-    fn bed_leave(&self, player: u128, pos: BlockPos, state: BlockState) {
-        self.hooks().bed_leave(player, pos, state);
-    }
-
-    fn spawn_change(&self, player: u128, pos: BlockPos, state: BlockState) -> bool {
-        self.hooks().spawn_change(player, pos, state)
-    }
-
-    fn player_death(
-        &self,
-        world: HookWorld<'_>,
-        player: u128,
-        damage_type: &str,
-        killer: Option<u128>,
-        death: &mut hybrid_game::hooks::Death,
-    ) {
-        self.hooks()
-            .player_death(world, player, damage_type, killer, death);
-    }
-
-    fn entity_death(
-        &self,
-        world: HookWorld<'_>,
-        entity: u128,
-        entity_type: &str,
-        damage_type: &str,
-        killer: Option<u128>,
-    ) {
-        self.hooks()
-            .entity_death(world, entity, entity_type, damage_type, killer);
-    }
-
-    fn player_interact(
-        &self,
-        world: HookWorld<'_>,
-        player: u128,
-        action: u32,
-        hand: u32,
-        item: &hybrid_game::item::ItemStack,
-        block: Option<hybrid_game::hooks::InteractBlock>,
-    ) -> bool {
-        self.hooks()
-            .player_interact(world, player, action, hand, item, block)
-    }
-
-    fn player_interact_level(
-        &self,
-        lent: &mut dyn LentPlay,
-        player: u128,
-        action: u32,
-        hand: u32,
-        item: &hybrid_game::item::ItemStack,
-        block: Option<hybrid_game::hooks::InteractBlock>,
-    ) -> bool {
-        self.hooks()
-            .player_interact_level(lent, player, action, hand, item, block)
-    }
-
-    fn structures_locate(
-        &self,
-        world: HookWorld<'_>,
-        locate: &mut hybrid_game::level::StructuresLocate,
-    ) {
-        self.hooks().structures_locate(world, locate);
     }
 }
 
@@ -1027,7 +898,10 @@ impl Hooks<'_> {
         world: Option<&mut dyn hybrid_plugin_host::api::World>,
         event: &mut hybrid_game::hooks::Event,
     ) {
-        if !self.host.wants(game_codes::abi_kind(event.kind)) {
+        if !self
+            .host
+            .wants_game_event(game_codes::abi_kind(event.kind), event.entity, event.flags)
+        {
             return;
         }
         let mut e = hybrid_plugin_host::GameEvent {
@@ -1061,6 +935,7 @@ impl Hooks<'_> {
         };
         self.host.game_event(world, &mut e);
         event.cancelled = e.cancelled;
+        event.other = e.other;
         let back = |l: hybrid_plugin_host::Location| hybrid_game::hooks::Place {
             world: (l.world != self.world).then_some(l.world),
             pos: l.pos,
@@ -1086,12 +961,42 @@ impl GameHooks for Hooks<'_> {
         self.host.wants(game_codes::abi_kind(kind))
     }
 
+    fn watches_removal(&self, uuid: u128) -> bool {
+        self.host.removal_watched(uuid)
+    }
+
     fn event(&self, world: HookWorld<'_>, event: &mut hybrid_game::hooks::Event) {
-        if !self.host.wants(game_codes::abi_kind(event.kind)) {
+        if !self
+            .host
+            .wants_game_event(game_codes::abi_kind(event.kind), event.entity, event.flags)
+        {
             return;
         }
         let mut view = self.view(world);
         self.event_in(Some(&mut view), event);
+    }
+
+    fn advancement_done(
+        &self,
+        world: HookWorld<'_>,
+        player: u128,
+        advancement: &str,
+        message: &str,
+    ) -> Option<hybrid_game::hooks::NewText> {
+        let kind = hybrid_abi::events::event::PLAYER_ADVANCEMENT_DONE;
+        if !self.host.wants(kind) {
+            return None;
+        }
+        let mut view = self.view(world);
+        Some(
+            match self
+                .host
+                .advancement_done(Some(&mut view), player, advancement, message)?
+            {
+                NewText::Plain(s) => hybrid_game::hooks::NewText::Plain(s),
+                NewText::Json(s) => hybrid_game::hooks::NewText::Json(s),
+            },
+        )
     }
 
     fn event_entities(
@@ -1176,6 +1081,7 @@ impl GameHooks for Hooks<'_> {
             return;
         }
         let mut view = self.view(world).with_lent(player, lent);
+        view.packet_frame = self.packet_frame;
         self.event_in(Some(&mut view), event);
     }
 
@@ -1203,6 +1109,12 @@ impl GameHooks for Hooks<'_> {
         self.host.same_tick_world_tasks()
     }
 
+    fn writes_wait(&self, player: u128) -> bool {
+        self.slot
+            .get()
+            .is_some_and(|slot| slot.writes.waits_for(player))
+    }
+
     fn entity_damage(
         &self,
         world: hybrid_game::hooks::DamageWorld<'_>,
@@ -1210,7 +1122,7 @@ impl GameHooks for Hooks<'_> {
         entity_type: &str,
         damage_type: &str,
         amount: f32,
-        protection: f32,
+        reductions: &hybrid_game::hooks::DamageReductions,
         attacker: Option<u128>,
         direct: Option<u128>,
     ) -> Option<f32> {
@@ -1219,6 +1131,15 @@ impl GameHooks for Hooks<'_> {
         }
         let mut view = self.view(HookWorld::default());
         view.damage = Some(world);
+        let r = reductions;
+        let reductions = hybrid_plugin_host::DamageReductions {
+            protection: r.protection,
+            armor: r.armor,
+            toughness: r.toughness,
+            resistance: r.resistance,
+            absorption: r.absorption,
+            helmet: r.helmet,
+        };
         self.host.entity_damage(
             Some(&mut view),
             self.world,
@@ -1226,7 +1147,7 @@ impl GameHooks for Hooks<'_> {
             entity_type,
             damage_type,
             amount,
-            protection,
+            &reductions,
             attacker,
             direct,
         )
@@ -1295,35 +1216,22 @@ impl GameHooks for Hooks<'_> {
 
     fn player_death(
         &self,
-        world: HookWorld<'_>,
+        world: hybrid_game::hooks::DamageWorld<'_>,
         player: u128,
         damage_type: &str,
         killer: Option<u128>,
         death: &mut hybrid_game::hooks::Death,
     ) {
-        if !self.host.wants(hybrid_abi::events::event::PLAYER_DEATH) {
-            return;
-        }
-        let message = death
-            .message
-            .as_ref()
-            .map(Component::to_json_string)
-            .unwrap_or_default();
-        let Some(outcome) = self.host.player_death(
-            Some(&mut self.view(world)),
-            self.world,
-            player,
-            damage_type,
-            killer,
-            &message,
-            death.keep_inventory,
-        ) else {
-            return;
-        };
-        death.keep_inventory = outcome.keep_inventory;
-        if let Some(text) = outcome.message {
-            death.message = (!player_events::is_empty(&text)).then(|| new_component(&text));
-        }
+        self.player_dying(world, player, damage_type, killer, death);
+    }
+
+    fn entity_dying(
+        &self,
+        level: Option<&Level>,
+        entities: &mut Entities,
+        dying: &mut hybrid_game::hooks::Dying,
+    ) {
+        self.mob_dying(level, entities, dying);
     }
 
     fn entity_death(
@@ -1339,11 +1247,13 @@ impl GameHooks for Hooks<'_> {
         }
         self.host.entity_death(
             Some(&mut self.view(world)),
-            self.world,
-            entity,
-            entity_type,
-            damage_type,
-            killer,
+            Victim {
+                world: self.world,
+                entity,
+                kind: entity_type,
+                damage_type,
+                killer,
+            },
         );
     }
 

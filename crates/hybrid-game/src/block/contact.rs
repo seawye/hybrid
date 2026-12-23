@@ -38,7 +38,9 @@ pub(super) fn lily_pad_entity_inside(
     pos: BlockPos,
     entity: EntityId,
 ) {
-    if level.entities.boat(entity).is_some() {
+    if level.entities.boat(entity).is_some()
+        && crate::hook_events::break_block_in(level, entity, pos)
+    {
         level.destroy_block(pos, true, Some(entity));
     }
 }
@@ -49,7 +51,10 @@ pub fn step_on(level: &mut Level, pos: BlockPos, entity: EntityId) {
     let state = level.block(pos);
     if is_redstone_ore(state.block()) {
         // `RedStoneOreBlock.stepOn`.
-        super::weather::redstone_ore_interact(level, state, pos);
+        if !physical_cancelled(level, pos, entity) {
+            let state = level.block(pos);
+            super::weather::redstone_ore_interact(level, state, pos, entity);
+        }
     } else if state.is(ids::BRITTLE_ICE) {
         super::weather::brittle_ice_step_on(level, pos, entity);
     } else {
@@ -271,7 +276,8 @@ pub fn can_trample(width: f32, height: f32) -> bool {
 
 /// Bukkit's `PlayerInteractEvent` `PHYSICAL` of a player, its `EntityInteractEvent` of any
 /// other entity: whether a plugin cancelled the step of `entity` on the block at `pos`
-/// (pressure plates, tripwire, farmland).
+/// (pressure plates, tripwire, farmland, turtle eggs, redstone ore, sculk, dripleaves; an arrow
+/// in a button).
 pub fn physical_cancelled(level: &Level, pos: BlockPos, entity: EntityId) -> bool {
     if level.entities.player(entity).is_none() {
         return !crate::gameplay_actions::allowed_in(

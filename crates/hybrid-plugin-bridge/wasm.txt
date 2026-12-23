@@ -1,0 +1,11 @@
+# The WebAssembly plugin layer release that `plugins.wasm.auto-setup` installs for this Hybrid
+# version: a line `version <x.y.z>`, then the lines of the release's SHA256SUMS
+# (`<sha256>  wasm-<version>-<target>.tar.gz`). Without them (no release pinned yet) or for a
+# target without a line, the log says how to build and install the layer by hand.
+# Written by scripts/release/pin-layer.sh wasm <version> (checks the release's attestation).
+version 0.1.2
+a40ed7df37e47f5541216098a2e124d5c2d25b35b4c7fd8a21fb34e9dacea58a  wasm-0.1.2-aarch64-apple-darwin.tar.gz
+346c91be898a5cc2452032950184891024823eae3acc6caac2f7a14b8047f7e8  wasm-0.1.2-aarch64-unknown-linux-gnu.tar.gz
+8b52f4f2ed8d2735dd35a09ac23d8ba7a20ed9438617a0da6243904fe525d6c2  wasm-0.1.2-x86_64-apple-darwin.tar.gz
+4a0a1827804ca34eafd0427fe573475c09c4b74e02132c872e898e6ba7530def  wasm-0.1.2-x86_64-pc-windows-msvc.tar.gz
+907466bd848c668a3a76ecda5d5b0dc64720c7e22c38bd1d35a9a5883fcefbe1  wasm-0.1.2-x86_64-unknown-linux-gnu.tar.gz

@@ -36,6 +36,26 @@ fn lands_on_the_floor() {
     assert!((moved.y + 0.5).abs() < 1.0e-9);
 }
 
+/// A long move ends where the whole box around it would let it end.
+#[test]
+fn a_long_move_collides_like_a_short_one() {
+    let from = mob_box(Vec3::new(-60.5, 90.0, -7.5));
+    for way in [
+        Vec3::new(200.0, 0.0, 90.0),
+        Vec3::new(200.0, -25.5, 90.0),
+        Vec3::new(200.0, -40.0, 250.0),
+        Vec3::new(-50.0, 40.0, 0.0),
+        Vec3::new(0.0, -300.0, 0.0),
+    ] {
+        let mut scratch = Vec::new();
+        let area = from.expand_towards(way.x, way.y, way.z);
+        colliders(&Floor, &area, &mut scratch);
+        let whole = collide_with_shapes(way, from, &scratch);
+        let moved = collide(&Floor, from, way, 0.0, false, &mut scratch);
+        assert_eq!(moved, whole, "{way:?}");
+    }
+}
+
 #[test]
 fn steps_up_a_block_only_with_jump_height() {
     let mut scratch = Vec::new();

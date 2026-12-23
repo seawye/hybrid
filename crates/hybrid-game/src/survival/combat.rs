@@ -157,13 +157,13 @@ impl CombatTracker {
         let mut alt_damage = 0.0f32;
         let mut best_fall = 0.0f32;
         for (i, entry) in self.entries.iter().enumerate() {
-            let is_fake_fall = types.is(entry.source.kind, tag::ALWAYS_MOST_SIGNIFICANT_FALL);
+            let is_fake_fall = types.is(entry.kind, tag::ALWAYS_MOST_SIGNIFICANT_FALL);
             let fall_distance = if is_fake_fall {
                 f32::MAX
             } else {
                 entry.fall_distance
             };
-            if (types.is(entry.source.kind, tag::IS_FALL) || is_fake_fall)
+            if (types.is(entry.kind, tag::IS_FALL) || is_fake_fall)
                 && fall_distance > 0.0
                 && (result.is_none() || fall_distance > best_fall)
             {
@@ -200,7 +200,7 @@ impl CombatTracker {
         let Some(killing) = self.entries.last() else {
             return Component::translatable("death.attack.generic", vec![victim]);
         };
-        let killing_type = types.get(killing.source.kind);
+        let killing_type = types.get(killing.kind);
         let knock_off = self.most_significant_fall(types);
         match (killing_type.death_message_type, knock_off) {
             (DeathMessageType::FallVariants, Some(knock_off)) => {
@@ -223,9 +223,9 @@ impl CombatTracker {
 
 /// The display name of a source's causing entity, else the type name it was recorded with.
 fn cause_name(entry: &CombatEntry) -> Option<AttackerName> {
-    entry.source.cause?;
-    entry.names.cause.as_deref().cloned().or_else(|| {
-        entry.source.cause_name.map(|key| AttackerName {
+    entry.cause?;
+    entry.cause_display.as_deref().cloned().or_else(|| {
+        entry.cause_name.map(|key| AttackerName {
             name: Component::translatable(key, vec![]),
             item: None,
         })
@@ -239,7 +239,7 @@ fn fall_message(
     killing: &CombatEntry,
     victim: Component,
 ) -> Component {
-    let k = knock_off.source.kind;
+    let k = knock_off.kind;
     if types.is(k, tag::IS_FALL) || types.is(k, tag::ALWAYS_MOST_SIGNIFICANT_FALL) {
         let location = knock_off.fall_location.unwrap_or(FallLocation::Generic);
         return Component::translatable(location.language_key(), vec![victim]);
@@ -267,9 +267,8 @@ fn localized_death_message(
     victim: Component,
     kill_credit: Option<Component>,
 ) -> Component {
-    let key = format!("death.attack.{}", types.get(killing.source.kind).msg_id);
-    let source = &killing.source;
-    if source.cause.is_none() && source.direct.is_none() {
+    let key = format!("death.attack.{}", types.get(killing.kind).msg_id);
+    if killing.cause.is_none() && killing.direct.is_none() {
         return match kill_credit {
             Some(credit) => Component::translatable(format!("{key}.player"), vec![victim, credit]),
             None => Component::translatable(key, vec![victim]),
@@ -277,11 +276,10 @@ fn localized_death_message(
     }
     let (name, item) = match cause_name(killing) {
         Some(a) => (a.name, a.item),
-        None if source.cause.is_some() => (Component::empty(), None),
+        None if killing.cause.is_some() => (Component::empty(), None),
         None => (
             killing
-                .names
-                .direct
+                .direct_display
                 .as_deref()
                 .cloned()
                 .unwrap_or_else(Component::empty),
@@ -348,13 +346,13 @@ mod tests {
         };
         let types = DamageTypes::built_in();
         let mut tracker = CombatTracker::default();
-        let entry = CombatEntry {
-            source: DamageSource::of(types.generic_kill),
-            damage: f32::MAX,
-            fall_location: None,
-            fall_distance: 0.0,
-            names: SourceNames::default(),
-        };
+        let entry = CombatEntry::new(
+            &DamageSource::of(types.generic_kill),
+            f32::MAX,
+            None,
+            0.0,
+            SourceNames::default(),
+        );
         tracker.record_damage(entry, 1, true, false);
         let uuid = hybrid_protocol::types::Uuid::offline("Bob").0;
         let name = crate::player::join::display_name("Bob", uuid);
@@ -369,13 +367,7 @@ mod tests {
     }
 
     fn hit(source: DamageSource, names: SourceNames, fall_distance: f32) -> CombatEntry {
-        CombatEntry {
-            source,
-            damage: 4.0,
-            fall_location: None,
-            fall_distance,
-            names,
-        }
+        CombatEntry::new(&source, 4.0, None, fall_distance, names)
     }
 
     /// The types the death message tests need (the built-in set lacks the entity sources).
@@ -549,13 +541,13 @@ mod tests {
         let types = DamageTypes::built_in();
         let mut tracker = CombatTracker::default();
         tracker.record_damage(
-            CombatEntry {
-                source: DamageSource::of(types.fall),
-                damage: 20.0,
-                fall_location: None,
-                fall_distance: 23.0,
-                names: SourceNames::default(),
-            },
+            CombatEntry::new(
+                &DamageSource::of(types.fall),
+                20.0,
+                None,
+                23.0,
+                SourceNames::default(),
+            ),
             10,
             true,
             false,
@@ -571,13 +563,13 @@ mod tests {
         // A short fall dies with the plain fall message.
         let mut tracker = CombatTracker::default();
         tracker.record_damage(
-            CombatEntry {
-                source: DamageSource::of(types.fall),
-                damage: 2.0,
-                fall_location: None,
-                fall_distance: 5.0,
-                names: SourceNames::default(),
-            },
+            CombatEntry::new(
+                &DamageSource::of(types.fall),
+                2.0,
+                None,
+                5.0,
+                SourceNames::default(),
+            ),
             10,
             true,
             false,
@@ -587,5 +579,18 @@ mod tests {
             message,
             Component::translatable("death.attack.fall", vec![Component::text("Alice")])
         );
+    }
+}
+
+#[cfg(test)]
+mod size_tests {
+    /// A tracker keeps one entry per hit and a world's output one effect per change: both stay
+    /// small, with the large and rare payloads (names, death messages, rockets) boxed.
+    #[test]
+    fn combat_entries_and_effects_stay_small() {
+        let entry = size_of::<super::CombatEntry>();
+        let effect = size_of::<crate::output::Effect>();
+        assert!(entry <= 104, "CombatEntry has {entry} bytes");
+        assert!(effect <= 144, "Effect has {effect} bytes");
     }
 }

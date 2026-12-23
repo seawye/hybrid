@@ -2,6 +2,7 @@
 //! the stack (`PotionContents`, `SuspiciousStewEffects`, `OminousBottleAmplifier`), then the
 //! status effects of the stack's `on_consume_effects` ([`hybrid_item::consumable`]).
 
+use hybrid_base::random::RandomSource;
 use hybrid_data::entity::EntityTypeId;
 
 use super::potion::{self, PotionContents};
@@ -9,6 +10,29 @@ use super::{EffectHost, EffectInstance, HurtKind, MobEffect, active};
 use crate::item::ItemStack;
 
 pub use hybrid_item::consumable::ConsumeEffect;
+
+/// The draws of `Consumable.emitParticlesAndSounds`: four per particle (`spawnItemParticles`),
+/// then the volume and pitch of `sound` (none without a sound).
+pub fn emit_draws(
+    r: &mut impl RandomSource,
+    c: &hybrid_item::consumable::Consumable,
+    sound: &str,
+    particles: i32,
+) -> Option<(f32, f32)> {
+    if c.has_consume_particles {
+        for _ in 0..particles.saturating_mul(4) {
+            r.next_float();
+        }
+    }
+    if sound.is_empty() {
+        None
+    } else if c.drink {
+        Some((0.5, r.next_float() * (1.0 - 0.9) + 0.9))
+    } else {
+        let volume = if r.next_boolean() { 0.5 } else { 1.0 };
+        Some((volume, 1.0 + 0.2 * (r.next_float() - r.next_float())))
+    }
+}
 
 /// `addEffect` with `canBeAffected` for the entity type `kind`.
 pub fn add_effect(
@@ -58,7 +82,7 @@ pub fn apply_potion(
 
 /// The `ConsumableListener`s of `stack` that touch the effects, for an entity of type `kind`:
 /// potion contents, stew effects and the ominous bottle amplifier. `drinker` is the source of
-/// instant potion damage.
+/// instant potion damage. As on Paper only the potion's effects name their cause.
 pub fn listeners(
     data: Option<&hybrid_gamedata::GameData>,
     stack: &ItemStack,
@@ -81,19 +105,18 @@ pub fn listeners(
         source,
     );
     for e in potion::stew_effects(stack) {
-        add_effect_by(data, kind, e, host, active::effect_cause::FOOD);
+        add_effect(data, kind, e, host);
     }
     // `OminousBottleAmplifier`: the stack's component, else the item's default.
     let amplifier =
         hybrid_item::item_nbt::effective_component(stack, ids::OMINOUS_BOTTLE_AMPLIFIER)
             .and_then(|b| hybrid_protocol::codec::Reader::new(&b).varint().ok());
     if let Some(amplifier) = amplifier {
-        add_effect_by(
+        add_effect(
             data,
             kind,
             EffectInstance::with_flags(MobEffect::BAD_OMEN, 120_000, amplifier, false, false, true),
             host,
-            active::effect_cause::POTION_DRINK,
         );
     }
 }

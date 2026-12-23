@@ -67,6 +67,22 @@ pub struct SupportingBlock {
     pub no_blocks: bool,
 }
 
+/// `Entity.moveDist` and `nextStep`: the way an entity moved and where its next step is due.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StepDistance {
+    pub moved: f32,
+    pub next: f32,
+}
+
+impl Default for StepDistance {
+    fn default() -> Self {
+        StepDistance {
+            moved: 0.0,
+            next: 1.0,
+        }
+    }
+}
+
 /// What holds a leash in entity NBT (`leash`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LeashRef {
@@ -82,6 +98,18 @@ pub struct FluidContact {
     pub lava_height: f64,
     pub eye_in_water: bool,
     pub eye_in_lava: bool,
+}
+
+/// What `Entity.fluidInteraction` and `firstTick` keep between two `updateFluidInteraction`
+/// calls of an entity without mob data (not saved).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FluidTracking {
+    /// The first `baseTick` is over (`!firstTick`): only then falling into water splashes.
+    pub ticked: bool,
+    /// `isInWater()`: what the last update found.
+    pub in_water: bool,
+    /// The last update kept a fluid tracker ([`FluidContact::tracked`]).
+    pub tracked: bool,
 }
 
 /// One fluid's accumulated current.

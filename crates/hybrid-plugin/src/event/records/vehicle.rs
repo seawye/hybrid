@@ -93,7 +93,8 @@ impl<'a> VehicleDamageEvent<'a> {
         self.raw.damage_type
     }
 
-    ///  The damage; changeable for `VEHICLE_DAMAGE`.
+    ///  The damage; changeable for `VEHICLE_DAMAGE`. Before 1.48 always 0 for
+    ///  `VEHICLE_DESTROY`.
     pub fn damage(&self) -> f64 {
         self.raw.damage
     }
@@ -101,6 +102,12 @@ impl<'a> VehicleDamageEvent<'a> {
     /// Changes `damage`.
     pub fn set_damage(&mut self, value: f64) {
         self.raw.damage = value;
+    }
+
+    ///  Since 1.49. The entity that hit it: the arrow of a shot, the attacker itself of a
+    ///  blow (`Uuid::NIL` for none).
+    pub fn direct(&self) -> abi::Uuid {
+        self.raw.direct
     }
 }
 

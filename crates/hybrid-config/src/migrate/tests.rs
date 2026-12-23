@@ -118,8 +118,8 @@ fn a_paper_folder_becomes_a_hybrid_toml() {
     write(
         &dir,
         PAPER_GLOBAL,
-        "_version: 31\nproxies:\n  velocity:\n    enabled: true\n    online-mode: true\n    secret: s3cret\n\
-         misc:\n  max-joins-per-tick: 5\n",
+        "_version: 31\nproxies:\n  velocity:\n    enabled: true\n    online-mode: false\n    secret: s3cret\n\
+         misc:\n  max-joins-per-tick: 5\ntime:\n  affects-all-worlds: true\n",
     );
     write(
         &dir,
@@ -133,7 +133,7 @@ fn a_paper_folder_becomes_a_hybrid_toml() {
         "world/dimensions/minecraft/the_nether/paper-world.yml",
         "_version: 31\nanticheat:\n  anti-xray:\n    enabled: true\n",
     );
-    for world in ["overworld", "voidw", "skylands"] {
+    for world in ["overworld", "voidw", "skylands", "cave"] {
         write(
             &dir,
             &format!("world/dimensions/minecraft/{world}/data/minecraft/world_gen_settings.dat"),
@@ -146,7 +146,9 @@ fn a_paper_folder_becomes_a_hybrid_toml() {
         "minecraft:overworld:\n  generator: ''\n  read-only:\n    environment: normal\n    legacy-world-name: world\n\
          minecraft:voidw:\n  auto-load: true\n  generator: VoidWorldGenerator\n  read-only:\n    environment: normal\n    \
          legacy-world-name: voidw\nminecraft:skylands:\n  generator: ''\n  read-only:\n    environment: nether\n    \
-         legacy-world-name: skylands\nminecraft:gone:\n  read-only:\n    environment: normal\n    legacy-world-name: gone\n",
+         legacy-world-name: skylands\nminecraft:gone:\n  read-only:\n    environment: normal\n    legacy-world-name: gone\n\
+         town:mine:\n  read-only:\n    environment: custom\n    legacy-world-name: world_town_mine\n\
+         minecraft:cave:\n  read-only:\n    environment: custom\n    legacy-world-name: world_minecraft_cave\n",
     );
     let config = Config::load(&dir).unwrap();
     let text = fs::read_to_string(dir.join(crate::HYBRID_FILE)).unwrap();
@@ -170,6 +172,8 @@ fn a_paper_folder_becomes_a_hybrid_toml() {
         vec!["minecraft:copper_ore".to_owned()]
     );
     assert_eq!(config.server.proxy.velocity_secret, "s3cret");
+    assert!(!config.server.proxy.online_mode);
+    assert_eq!(config.server.worlds.separate_time.get(), Some(false));
     let worlds: Vec<(&str, &str, &str)> = config
         .extra_worlds
         .iter()
@@ -202,7 +206,68 @@ fn a_paper_folder_becomes_a_hybrid_toml() {
         log.contains("Multiverse world gone is not on disk"),
         "{log}"
     );
+    // The dimensions of data packs, which the server loads itself, are not reported.
+    assert!(!log.contains("town_mine") && !log.contains("cave"), "{log}");
     assert!(dir.join(BACKUP_DIR).join("server.properties").is_file());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Newer Paper builds move `bukkit.yml` and `spigot.yml` into `config/` and `paper-world.yml`:
+/// their settings are taken from there.
+#[test]
+fn settings_paper_merged_into_its_own_files_are_migrated() {
+    let dir = folder("merged");
+    write(&dir, "server.properties", "level-name=world\n");
+    write(
+        &dir,
+        PAPER_GLOBAL,
+        "_version: 32\nproxies:\n  bungee-cord:\n    enabled: true\n    online-mode: true\n\
+         world-generators:\n  world:\n    generator: PlotMe\n",
+    );
+    write(
+        &dir,
+        PAPER_WORLD_DEFAULTS,
+        "_version: 33\nchunks:\n  simulation-distance: default\n  view-distance: 7\nentities:\n  \
+         activation-range:\n    monsters: 24\n    wake-up-inactive:\n      animals-every: 900\n  \
+         behavior:\n    merge-radius:\n      experience: -1.0\n      item: 4.5\n  spawning:\n    \
+         item-despawn-rate: 4321\n  tracking-range:\n    animal: 60\nfixes:\n  \
+         max-tnt-per-tick: 55\ntick-rates:\n  hopper-transfer: 9\n",
+    );
+    write(
+        &dir,
+        "world/dimensions/minecraft/the_nether/paper-world.yml",
+        "_version: 33\nentities:\n  spawning:\n    item-despawn-rate: 1234\n",
+    );
+    let config = Config::load(&dir).unwrap();
+    assert!(config.server.proxy.bungeecord);
+    // A world made here must be readable when the folder goes back to Paper.
+    assert_eq!(
+        config.server.storage.world_format,
+        crate::WorldFormat::Anvil
+    );
+    let world = config.world_rules("minecraft:overworld");
+    assert_eq!(world.generation.generator, "bukkit:PlotMe");
+    let text = fs::read_to_string(dir.join(crate::HYBRID_FILE)).unwrap();
+    for (path, value) in [
+        ("chunks.view-distance", "7"),
+        ("entities.activation-range.monsters", "24"),
+        (
+            "entities.activation-range.wake-up-inactive.animals-every",
+            "900",
+        ),
+        ("entities.behavior.merge-radius.item", "4.5"),
+        ("entities.spawning.item-despawn-rate", "4321"),
+        ("entities.tracking-range.animal", "60"),
+        ("fixes.max-tnt-per-tick", "55"),
+        ("tick-rates.hopper-transfer", "9"),
+    ] {
+        let line = format!("# Migrated from {PAPER_WORLD_DEFAULTS} {path}: {value}.");
+        assert!(text.contains(&line), "{line} missing");
+    }
+    assert!(
+        text.contains("the_nether/paper-world.yml entities.spawning.item-despawn-rate: 1234."),
+        "{text}"
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -240,6 +305,7 @@ fn a_spigot_folder_keeps_its_layout_and_worlds() {
     assert_eq!(config.extra_worlds[0].name, "caves");
     assert_eq!(config.extra_worlds[0].environment, "nether");
     assert!(config.server.proxy.bungeecord);
+    assert!(config.server.proxy.online_mode && config.players_have_accounts());
     assert_eq!(config.server.proxy.bungeeguard_tokens, ["t0ken"]);
     let _ = fs::remove_dir_all(&dir);
 }

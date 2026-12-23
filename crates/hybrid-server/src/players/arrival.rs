@@ -2,6 +2,7 @@
 //! a plugin puts it.
 
 use hybrid_base::Vec3;
+use hybrid_config::GameMode;
 use hybrid_game::hooks::GameHooks;
 use hybrid_game::player::ClientInformation;
 use hybrid_nbt::Tag;
@@ -63,6 +64,14 @@ pub(super) fn load_motion(data: &hybrid_nbt::Compound) -> Vec3 {
         },
         _ => Vec3::ZERO,
     }
+}
+
+/// `loadGameTypes`' `previousPlayerGameType`.
+pub(super) fn load_previous_game_mode(data: &hybrid_nbt::Compound) -> Option<GameMode> {
+    data.get("previousPlayerGameType")
+        .and_then(Tag::as_i64)
+        .and_then(|v| i32::try_from(v).ok())
+        .and_then(super::game_mode::game_mode_by_id)
 }
 
 /// `ServerPlayer.readAdditionalSaveData`'s `post_effects`: the valid identifiers.

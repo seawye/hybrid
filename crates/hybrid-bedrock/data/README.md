@@ -22,6 +22,11 @@ Sources (MIT licence, Copyright (c) 2019-2026 GeyserMC, http://geysermc.org):
   `core/src/main/java/org/geysermc/geyser/registry/populator/conversion` (replacement blocks and
   items for releases that lack them)
 
+- `actor_flags.txt` (the numbers of the actor flags, the same in all supported releases): the
+  flag map of https://github.com/CloudburstMC/Protocol (Apache 2.0), compared with Mojang's
+  https://github.com/Mojang/bedrock-protocol-docs. Older pages there lack `CAN_DASH` (46), so
+  that their later numbers are one too low.
+
 GeyserMC does not relicense Minecraft data owned by Mojang or Microsoft.
 
 To update, check out both repositories at the new versions (a directory with the Geyser
@@ -35,3 +40,10 @@ them per protocol). For a new Bedrock release add its palette version to the com
 `Palette` in `src/data.rs` and a `Version` in `src/version.rs`, plus a layout method there for
 each packet the release changed (compare the release's packet changes, e.g. in gophertunnel or
 CloudburstMC Protocol). Drop the oldest release the same way when Geyser drops it.
+
+The Bedrock item tags recipe ingredients name (`BEDROCK_TAGS` in `src/recipes.rs`) must have
+exactly the items the newest release gives them. Check them against a dump of that release's
+item tags (a JSON object of tag -> item names, dumped from the Bedrock Dedicated Server of
+that release):
+
+    python3 tools/bedrock-data/check_item_tags.py <item_tags.json>

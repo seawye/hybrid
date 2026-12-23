@@ -1086,6 +1086,8 @@ mod tests {
             assert!(!bh::trigger(t, 0, 2));
         });
         level.set_game_time(20);
+        assert!(level.entities.look_candidate(creeper).is_some());
+        level.set_game_time(260);
         assert!(level.entities.look_candidate(creeper).is_none());
     }
 

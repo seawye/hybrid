@@ -749,51 +749,70 @@ fn run_all(
     results.into_iter().map(|r| r.1).collect()
 }
 
-/// Runs the data pack scenarios `alone` in child processes of this test binary side by side
-/// (`threads / 4`, at least 2): each runs test `test` for its share of them (every n-th in name
-/// order) with `HYBRID_SCENARIO_ALONE=serial`, one after the other in its own process.
+/// Whether the test data pack `name` has enchantments of its own.
+fn adds_enchantments(name: &str) -> bool {
+    let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("datapacks")
+        .join(name)
+        .join("data");
+    std::fs::read_dir(data).is_ok_and(|dirs| {
+        dirs.flatten()
+            .any(|d| d.path().join("enchantment").is_dir())
+    })
+}
+
+/// Runs the data pack scenarios `alone` in child processes of this test binary, `threads / 4`
+/// (at least 2) at a time: each runs test `test` for its scenarios with
+/// `HYBRID_SCENARIO_ALONE=serial`, one after the other in its own process. The registry
+/// names of saved items stay those of a process's first server, so a pack with enchantments has
+/// a process of its own; the scenarios of the others share as many as run at a time.
 /// Returns one message per failing child, with its output.
 fn check_alone(alone: &[&Scenario], test: &str, threads: usize) -> Vec<String> {
     let exe = match std::env::current_exe() {
         Ok(e) => e,
         Err(e) => return vec![format!("data pack scenarios: test binary: {e}")],
     };
-    let parts = alone.len().min((threads / 4).max(2));
+    let parts = (threads / 4).max(2);
+    let mut groups = std::collections::BTreeMap::<_, Vec<&str>>::new();
+    for (i, s) in alone.iter().enumerate() {
+        let own = s.world.datapack.as_deref().filter(|p| adds_enchantments(p));
+        let shared = if own.is_some() { 0 } else { i % parts };
+        groups.entry((own, shared)).or_default().push(&s.name);
+    }
+    let groups: Vec<String> = groups.into_values().map(|names| names.join(",")).collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let run = || {
+        let mut done = Vec::new();
+        while let Some(names) = groups.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+        {
+            let mut cmd = std::process::Command::new(&exe);
+            cmd.args(["--exact", test, "--include-ignored", "--test-threads", "1"])
+                .env("HYBRID_SCENARIO", names)
+                .env("HYBRID_SCENARIO_ALONE", "serial")
+                .env_remove("HYBRID_SCENARIO_SHARD")
+                .stdin(std::process::Stdio::null());
+            done.push((names, cmd.output()));
+        }
+        done
+    };
     std::thread::scope(|scope| {
-        let runs: Vec<_> = (0..parts)
-            .map(|k| {
-                let names: Vec<&str> = alone
-                    .iter()
-                    .skip(k)
-                    .step_by(parts)
-                    .map(|s| s.name.as_str())
-                    .collect();
-                let mut cmd = std::process::Command::new(&exe);
-                cmd.args(["--exact", test, "--include-ignored", "--test-threads", "1"])
-                    .env("HYBRID_SCENARIO", names.join(","))
-                    .env("HYBRID_SCENARIO_ALONE", "serial")
-                    .env_remove("HYBRID_SCENARIO_SHARD")
-                    .stdin(std::process::Stdio::null());
-                scope.spawn(move || (names, cmd.output()))
-            })
+        let runs: Vec<_> = (0..parts.min(groups.len()))
+            .map(|_| scope.spawn(run))
             .collect();
         runs.into_iter()
-            .filter_map(|r| {
-                let (names, out) = r.join().unwrap_or_else(|p| std::panic::resume_unwind(p));
-                let names = names.join(", ");
-                match out {
-                    Ok(o) if o.status.success() => None,
-                    Ok(o) => Some(format!(
-                        "data pack scenarios {names} ({}):\n{}{}",
-                        o.status,
-                        String::from_utf8_lossy(&o.stdout),
-                        String::from_utf8_lossy(&o.stderr)
-                    )),
-                    Err(e) => Some(format!(
-                        "data pack scenarios {names}: {}: {e}",
-                        exe.display()
-                    )),
-                }
+            .flat_map(|r| r.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))
+            .filter_map(|(names, out)| match out {
+                Ok(o) if o.status.success() => None,
+                Ok(o) => Some(format!(
+                    "data pack scenarios {names} ({}):\n{}{}",
+                    o.status,
+                    String::from_utf8_lossy(&o.stdout),
+                    String::from_utf8_lossy(&o.stderr)
+                )),
+                Err(e) => Some(format!(
+                    "data pack scenarios {names}: {}: {e}",
+                    exe.display()
+                )),
             })
             .collect()
     })

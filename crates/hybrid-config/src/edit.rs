@@ -80,7 +80,10 @@ impl KeyPath {
     /// Parses a key as typed in a command.
     pub fn parse(text: &str) -> Result<KeyPath, String> {
         let text = text.trim();
-        let (world, key) = match text.strip_prefix("worlds.") {
+        let (world, key) = match text
+            .strip_prefix("worlds.")
+            .filter(|_| rule(text).is_none())
+        {
             Some(rest) => {
                 let (dimension, key) = split_dimension(rest)
                     .ok_or_else(|| format!("{text}: expected worlds.<dimension>.<key>"))?;
@@ -730,6 +733,24 @@ mod tests {
         assert!(KeyPath::parse(&format!("worlds.the_nether.{}", server.key)).is_err());
         assert!(KeyPath::parse("worlds.the_nether.profile").is_err());
         assert!(KeyPath::parse("no.such.key").is_err());
+    }
+
+    /// `[worlds]` has rules of the server beside the sections of the worlds.
+    #[test]
+    fn worlds_rules_of_the_server_stand_beside_the_worlds() {
+        let path = key("worlds.separate-values");
+        assert_eq!(path.world, None);
+        let section = "[worlds.\"minecraft:the_nether\"]\n# nether\n";
+        let text = set_in_text(section, &path, &toml::Value::Boolean(true))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(file_value(&text, &path), Some(toml::Value::Boolean(true)));
+        validate(&text).unwrap_or_else(|e| panic!("{e}"));
+        let table = text.parse().unwrap_or_else(|e| panic!("{e}"));
+        let env = EnvOverrides::default();
+        let config = Config::from_parts(ServerProperties::default(), table, &env)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(config.server.worlds.separate_values.get(), Some(true));
+        assert_eq!(config.server.worlds.separate_time.get(), None);
     }
 
     #[test]

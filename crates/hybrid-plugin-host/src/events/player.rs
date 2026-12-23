@@ -1,14 +1,12 @@
 //! Hook points of logins, deaths, world changes, game modes and interactions.
 
-use std::cell::Cell;
-
 use hybrid_abi::events::{self as ev, event};
 use hybrid_abi::{self as abi};
 
 use super::bus::{self, record};
-use super::{InteractTarget, LoginOutcome, PlayerDeath, TextSlot, block_pos, id, uuid};
+use super::{InteractTarget, LoginOutcome, TextSlot, block_pos, id};
 use crate::PluginHost;
-use crate::api::events::convert::Conv;
+use crate::api::events::convert::{Conv, from_location};
 
 impl PluginHost {
     /// A voice chat event (`VOICE_CONNECTED`, `VOICE_DISCONNECTED`, `VOICE_SPEAK`), as the voice
@@ -59,7 +57,7 @@ impl PluginHost {
         &self,
         player: u128,
         name: &str,
-        (address, hostname): (&str, &str),
+        (address, hostname, handshake_host): (&str, &str, &str),
         properties: &str,
     ) -> Option<LoginOutcome> {
         let kind = event::PLAYER_PRE_LOGIN;
@@ -86,6 +84,7 @@ impl PluginHost {
                         hostname: abi::Str::new(hostname),
                         properties: abi::Str::new(properties),
                         profile_out: profile.out(),
+                        handshake_host: abi::Str::new(handshake_host),
                     }
                 );
             },
@@ -106,7 +105,7 @@ impl PluginHost {
         &self,
         player: u128,
         name: &str,
-        (address, hostname): (&str, &str),
+        (address, hostname, handshake_host): (&str, &str, &str),
         reason: u32,
         message: &str,
     ) -> Option<LoginOutcome> {
@@ -139,6 +138,7 @@ impl PluginHost {
                         hostname: abi::Str::new(hostname),
                         properties: abi::Str::new(""),
                         profile_out: std::ptr::null(),
+                        handshake_host: abi::Str::new(handshake_host),
                     }
                 );
             },
@@ -148,89 +148,6 @@ impl PluginHost {
             message: slot.take(),
             profile: None,
         })
-    }
-
-    /// A player died; `message` is its death message as JSON (empty when none is shown) and
-    /// `access` its world as far as the hook site lends it. `None` when no plugin listens.
-    #[allow(clippy::too_many_arguments, reason = "one parameter per field")]
-    pub fn player_death(
-        &self,
-        access: Option<&mut dyn crate::api::World>,
-        world: u32,
-        player: u128,
-        damage_type: &str,
-        killer: Option<u128>,
-        message: &str,
-        keep_inventory: bool,
-    ) -> Option<PlayerDeath> {
-        let kind = event::PLAYER_DEATH;
-        if !self.wants(kind) {
-            return None;
-        }
-        let slot = TextSlot::display();
-        let keep = Cell::new(keep_inventory);
-        let message = abi::Str::new(message);
-        self.inner.fire_kind(
-            kind,
-            access,
-            false,
-            &mut |c: &mut bool, conv: &mut Conv, h: bus::Handlers<'_>| {
-                let r = record!(
-                    h,
-                    c,
-                    event::PLAYER_DEATH,
-                    ev::PlayerDeathEvent {
-                        world: conv.world(world),
-                        player: id(player),
-                        damage_type: Conv::key(damage_type),
-                        killer: uuid(killer),
-                        message,
-                        message_out: slot.out(),
-                        keep_inventory: u32::from(keep.get()),
-                    }
-                );
-                keep.set(r.keep_inventory != 0);
-            },
-        );
-        Some(PlayerDeath {
-            message: slot.take(),
-            keep_inventory: keep.get(),
-        })
-    }
-
-    /// A mob died; `access` is its world as far as the hook site lends it.
-    pub fn entity_death(
-        &self,
-        access: Option<&mut dyn crate::api::World>,
-        world: u32,
-        entity: u128,
-        entity_type: &str,
-        damage_type: &str,
-        killer: Option<u128>,
-    ) {
-        let kind = event::ENTITY_DEATH;
-        if !self.wants(kind) {
-            return;
-        }
-        self.inner.fire_kind(
-            kind,
-            access,
-            false,
-            &mut |c: &mut bool, conv: &mut Conv, h: bus::Handlers<'_>| {
-                record!(
-                    h,
-                    c,
-                    event::ENTITY_DEATH,
-                    ev::EntityDeathEvent {
-                        world: conv.world(world),
-                        entity: id(entity),
-                        kind: Conv::key(entity_type),
-                        damage_type: Conv::key(damage_type),
-                        killer: uuid(killer),
-                    }
-                );
-            },
-        );
     }
 
     /// A player respawned (`respawn`) or arrived from another world, now in `world` at `pos`
@@ -276,6 +193,53 @@ impl PluginHost {
                 );
             },
         );
+    }
+
+    /// Where a player respawns is decided (`PLAYER_RESPAWN_LOCATION`), in `world`, which it is
+    /// still in: the place a handler chose, `None` when none changed it. Its world is
+    /// `u32::MAX` when the handler named one that is gone. Without a handler one mask check.
+    pub fn respawn_location(
+        &self,
+        world: Option<&mut dyn crate::api::World>,
+        player: u128,
+        respawn: &super::RespawnPlace,
+    ) -> Option<crate::Location> {
+        let kind = event::PLAYER_RESPAWN_LOCATION;
+        if !self.wants(kind) {
+            return None;
+        }
+        let mut chosen = None;
+        self.inner.fire_kind(
+            kind,
+            world,
+            false,
+            &mut |c: &mut bool, conv: &mut Conv, h: bus::Handlers<'_>| {
+                let location = conv.location(respawn.location);
+                let r = record!(
+                    h,
+                    c,
+                    kind,
+                    ev::RespawnLocationEvent {
+                        player: id(player),
+                        reason: respawn.reason,
+                        bed: abi::Bool::from(respawn.bed),
+                        anchor: abi::Bool::from(respawn.anchor),
+                        missing: abi::Bool::from(respawn.missing),
+                        location,
+                    }
+                );
+                let mut to = from_location(r.location);
+                let generation = r.location.world.generation;
+                if to == respawn.location && generation == location.world.generation {
+                    return;
+                }
+                if conv.world(to.world).generation != generation {
+                    to.world = u32::MAX;
+                }
+                chosen = Some(to);
+            },
+        );
+        chosen
     }
 
     /// A player's game mode is about to change (modes from [`abi::game_mode`]). Returns

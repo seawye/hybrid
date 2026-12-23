@@ -121,33 +121,6 @@ impl fmt::Display for Stats {
     }
 }
 
-/// The light a chunk stored for a cell (`kind` as in [`Diff`]), read like [`World::compare`]
-/// reads it: a sky layer Vanilla did not save repeats the bottom row of the next layer above.
-#[allow(
-    clippy::cast_sign_loss,
-    reason = "a cell of the overworld's build height"
-)]
-pub fn stored_light(chunk: &ProtoChunk, kind: char, pos: [i32; 3]) -> u8 {
-    let layer = ((pos[1] - MIN_Y) >> 4) as usize + 1;
-    let (x, y, z) = (
-        (pos[0] & 15) as u32,
-        (pos[1] & 15) as u32,
-        (pos[2] & 15) as u32,
-    );
-    let layers = if kind == 's' {
-        chunk.chunk.light().sky()
-    } else {
-        chunk.chunk.light().block()
-    };
-    match &layers[layer] {
-        LightNibbles::Absent if kind == 's' => layers[layer + 1..]
-            .iter()
-            .find(|l| **l != LightNibbles::Absent)
-            .map_or(15, |l| l.get(x, 0, z)),
-        other => other.get(x, y, z),
-    }
-}
-
 /// How the compared chunk is lit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {

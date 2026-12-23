@@ -506,21 +506,22 @@ fn use_item_on(
 }
 
 /// `updateSignText` of `ServerboundSignUpdatePacket`: the editing player sets one side.
+/// `false` when the player may not edit the sign.
 pub fn update_text(
     level: &mut Level,
     pos: BlockPos,
     player: u128,
     front: bool,
     lines: &[String; 4],
-) {
+) -> bool {
     let Some(BlockEntity::Sign(sign)) = level.block_entity(pos) else {
-        return;
+        return true;
     };
     if sign.waxed || sign.editor != Some(player) {
-        log::warn!("A player just tried to change a non-editable sign");
-        return;
+        return false;
     }
     write_text(level, pos, player, front, lines);
+    true
 }
 
 /// [`update_text`] of an editable sign.

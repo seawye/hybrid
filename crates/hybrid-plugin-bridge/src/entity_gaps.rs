@@ -30,7 +30,7 @@ const MAX_DISTANCE: i32 = 32;
 /// `lastHurtByPlayerMemoryTime` Paper's `setKiller` gives.
 const KILLER_MEMORY: i32 = 100;
 
-fn ours(p: u32) -> bool {
+pub(super) fn ours(p: u32) -> bool {
     (prop::SPAWN_REASON..=prop::HOOK_MAX_LURE_TIME).contains(&p)
 }
 
@@ -108,11 +108,6 @@ pub(super) fn uuid(u: u128) -> Value {
 /// The UUID of an entity of the world, nil for none.
 pub(super) fn uuid_of(ents: &Entities, id: Option<EntityId>) -> Value {
     uuid(id.and_then(|i| ents.store.get(i)).map_or(0, |e| e.uuid()))
-}
-
-/// The UUID plugins know a world by: `UUID.nameUUIDFromBytes` of its dimension key.
-pub(super) fn world_uuid(dimension: &str) -> u128 {
-    hybrid_protocol::types::Uuid::from_name_bytes(dimension.as_bytes()).0
 }
 
 /// A whole number a property takes (a bool, an int or a whole float within `i32`).
@@ -221,7 +216,7 @@ fn read(w: &impl ReadWorld, entity: u128, p: u32) -> Result<Value> {
             None => value(value_tag::NONE),
         },
         prop::ORIGIN_WORLD => match origin(ents, id) {
-            Some(_) => uuid(world_uuid(&w.level()?.settings.dimension)),
+            Some(_) => uuid(w.level()?.settings.uid),
             None => uuid(0),
         },
         prop::NO_PHYSICS => {
@@ -395,6 +390,13 @@ fn read_player(
         };
         return Ok(int(i64::from(distance)));
     }
+    if let Some(lent) = w.lent_attributes(uuid) {
+        match p {
+            prop::PLAYER_EXP_COOLDOWN => return Ok(int(i64::from(lent.survival.take_xp_delay))),
+            prop::PLAYER_DEATH_SCORE => return Ok(int(i64::from(lent.survival.score))),
+            _ => {}
+        }
+    }
     let player = ents.player(id).ok_or(status::INVALID_ARGUMENT)?;
     let paper = &player.connection.paper;
     Ok(match p {
@@ -411,22 +413,47 @@ fn read_player(
     })
 }
 
-/// Sets one of this module's properties, `None` for the others; read-only ones and those the
-/// entity does not have are `INVALID_ARGUMENT`.
+/// Sets one of this module's properties that need more than the entity store (a player's own
+/// view and simulation distance, a piglin's dance), `None` for the others.
 pub(super) fn set(w: &mut PluginWorld<'_>, entity: u128, p: u32, v: &Value) -> Option<Result<()>> {
-    ours(p).then(|| write(w, entity, p, v))
+    (ours(p) && needs_world(w.0.entities(), entity, p)).then(|| match p {
+        prop::DANCING | prop::DANCE_TICKS => piglin_dance(w, entity, p, v),
+        _ => write_distance(w, entity, p, v),
+    })
 }
 
-fn write(w: &mut PluginWorld<'_>, entity: u128, p: u32, v: &Value) -> Result<()> {
-    let id = any_entity(w.0.entities(), entity)?;
-    if (prop::PLAYER_EXP_COOLDOWN..=prop::PLAYER_FISHING).contains(&p) {
-        return write_player(w, id, p, v);
-    }
+/// Whether `p` of `entity` needs more than the entity store.
+fn needs_world(ents: &Entities, entity: u128, p: u32) -> bool {
     match p {
-        prop::DANCING | prop::DANCE_TICKS => return dance(w, entity, p, v),
-        _ => {}
+        prop::PLAYER_VIEW_DISTANCE | prop::PLAYER_SIMULATION_DISTANCE => true,
+        prop::DANCING | prop::DANCE_TICKS => ents
+            .store
+            .by_uuid(entity)
+            .and_then(|id| ents.mob(id))
+            .is_some_and(|m| m.kind == Kind::Piglin),
+        _ => false,
     }
-    let ents = w.0.entities_mut();
+}
+
+/// Sets one of this module's properties that only the entity store holds, `None` for the
+/// others; read-only ones and those the entity does not have are `INVALID_ARGUMENT`.
+pub(super) fn set_stored(
+    ents: &mut Entities,
+    entity: u128,
+    p: u32,
+    v: &Value,
+) -> Option<Result<()>> {
+    (ours(p) && !needs_world(ents, entity, p)).then(|| write(ents, entity, p, v))
+}
+
+fn write(ents: &mut Entities, entity: u128, p: u32, v: &Value) -> Result<()> {
+    let id = any_entity(ents, entity)?;
+    if (prop::PLAYER_EXP_COOLDOWN..=prop::PLAYER_FISHING).contains(&p) {
+        return write_player(ents, id, p, v);
+    }
+    if matches!(p, prop::DANCING | prop::DANCE_TICKS) {
+        return allay_dance(ents, id, p, v);
+    }
     if let Some(f) = mob_flag(p) {
         let on = boolean(v)?;
         let m = ents.mob_mut(id).ok_or(status::INVALID_ARGUMENT)?;
@@ -600,35 +627,30 @@ fn write_kind(ents: &mut Entities, id: EntityId, p: u32, v: &Value) -> Result<()
     Ok(())
 }
 
-/// A piglin's or allay's dance (`DANCING`, `DANCE_TICKS`).
-fn dance(w: &mut PluginWorld<'_>, entity: u128, p: u32, v: &Value) -> Result<()> {
-    let ents = w.0.entities_mut();
-    let id = any_entity(ents, entity)?;
-    let kind = mob(ents, id)?.kind;
-    match (kind, p) {
-        (Kind::Allay, prop::DANCING) => {
-            let on = boolean(v)?;
-            if let Some(m) = ents.mob_mut(id) {
-                mob::force_dancing(m, on);
-            }
-            dirty(ents, id)
-        }
-        (Kind::Piglin, prop::DANCING) => {
-            let on = boolean(v)?;
-            with_mob(w, entity, |t| {
-                Ok(plugin_state::set_piglin_dancing(t, on, None))
-            })
-            .map(|_| ())
-        }
-        (Kind::Piglin, _) => {
-            let n = i64::from(whole(v)?);
-            with_mob(w, entity, |t| {
-                Ok(plugin_state::set_piglin_dancing(t, n > 0, Some(n)))
-            })
-            .map(|_| ())
-        }
-        _ => Err(status::INVALID_ARGUMENT),
+/// An allay's dance (`DANCING`); the other kinds but piglins have none.
+fn allay_dance(ents: &mut Entities, id: EntityId, p: u32, v: &Value) -> Result<()> {
+    if mob(ents, id)?.kind != Kind::Allay || p != prop::DANCING {
+        return Err(status::INVALID_ARGUMENT);
     }
+    let on = boolean(v)?;
+    if let Some(m) = ents.mob_mut(id) {
+        mob::force_dancing(m, on);
+    }
+    dirty(ents, id)
+}
+
+/// A piglin's dance (`DANCING`, `DANCE_TICKS`), which its tick changes.
+fn piglin_dance(w: &mut PluginWorld<'_>, entity: u128, p: u32, v: &Value) -> Result<()> {
+    let (on, ticks) = if p == prop::DANCING {
+        (boolean(v)?, None)
+    } else {
+        let n = i64::from(whole(v)?);
+        (n > 0, Some(n))
+    };
+    with_mob(w, entity, |t| {
+        Ok(plugin_state::set_piglin_dancing(t, on, ticks))
+    })
+    .map(|_| ())
 }
 
 /// A player's own distance: 2 to 32, -1 for the world's.
@@ -640,14 +662,8 @@ fn distance(v: &Value) -> Result<Option<u8>> {
     }
 }
 
-fn write_player(w: &mut PluginWorld<'_>, id: EntityId, p: u32, v: &Value) -> Result<()> {
-    use hybrid_protocol::packets::play::clientbound::{SetChunkCacheRadius, SetSimulationDistance};
-    let world_view = w.0.view_distance();
-    let world_simulation = w.0.level().chunks.settings().simulation_distance;
-    let player =
-        w.0.entities_mut()
-            .player_mut(id)
-            .ok_or(status::INVALID_ARGUMENT)?;
+fn write_player(ents: &mut Entities, id: EntityId, p: u32, v: &Value) -> Result<()> {
+    let player = ents.player_mut(id).ok_or(status::INVALID_ARGUMENT)?;
     match p {
         prop::PLAYER_EXP_COOLDOWN => {
             let n = whole(v)?;
@@ -671,6 +687,20 @@ fn write_player(w: &mut PluginWorld<'_>, id: EntityId, p: u32, v: &Value) -> Res
                 _ => return Err(status::INVALID_ARGUMENT),
             };
         }
+        _ => return Err(status::INVALID_ARGUMENT),
+    }
+    Ok(())
+}
+
+/// A player's own view or simulation distance, which the world's own one caps.
+fn write_distance(w: &mut PluginWorld<'_>, entity: u128, p: u32, v: &Value) -> Result<()> {
+    use hybrid_protocol::packets::play::clientbound::{SetChunkCacheRadius, SetSimulationDistance};
+    let world_view = w.0.view_distance();
+    let world_simulation = w.0.level().chunks.settings().simulation_distance;
+    let ents = w.0.entities_mut();
+    let id = any_entity(ents, entity)?;
+    let player = ents.player_mut(id).ok_or(status::INVALID_ARGUMENT)?;
+    match p {
         prop::PLAYER_VIEW_DISTANCE => {
             let own = distance(v)?;
             player.connection.paper.view_distance = own;

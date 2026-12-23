@@ -409,3 +409,59 @@ fn real_world_poi_round_trip() {
     }
     assert!(count > 0, "no POI records in the test world");
 }
+
+/// The status read without decoding a chunk is the one decoding gives, for finished and started
+/// chunks of this version and an older one. A chunk upgraded but not finished yet, as this
+/// server saves it, is only at `noise_biomes`.
+#[test]
+fn stored_status_is_the_decoded_status() {
+    use hybrid_chunk::store::{ChunkCodec as _, RecordMeta};
+    let (current, old) = (golden(), golden_26_3());
+    let all: Vec<_> = current.iter().chain(&old).cloned().collect();
+    let nbt_codec = codec(&all);
+    let anvil = crate::AnvilCodec::new(nbt_codec.info(), crate::Compression::None);
+    let status = |pos: ChunkPos, root: &Compound| {
+        let mut record = vec![crate::Compression::None.id()];
+        hybrid_nbt::write::write_named("", root, &mut record).unwrap();
+        let meta = RecordMeta::default();
+        let decoded = anvil.decode(pos, &meta, &record).unwrap();
+        let status = anvil.stored_status(pos, &meta, &record).unwrap();
+        assert_eq!(status, decoded.stored_status(), "{pos:?}");
+        let direct = stored_status(&record[1..]);
+        assert!(direct.is_none_or(|direct| direct == status), "{pos:?}");
+        (status, decoded, direct.is_some())
+    };
+    for (pos, _, root) in &current {
+        for stored in ChunkStatus::ALL {
+            let mut root = root.clone();
+            root.insert("status", stored.name());
+            let (status, _, direct) = status(*pos, &root);
+            assert_eq!((status, direct), (stored, true), "{pos:?}");
+        }
+        for name in ["minecraft:surface", "minecraft:carvers"] {
+            let mut root = root.clone();
+            root.insert("status", name);
+            assert_eq!(status(*pos, &root).0, ChunkStatus::Biomes);
+        }
+    }
+    for (pos, _, root) in &old {
+        let (stored, decoded, direct) = status(*pos, root);
+        assert_eq!(stored, decoded.value.status);
+        assert_eq!(direct, stored == ChunkStatus::Full, "{pos:?}");
+        let upgraded = nbt_codec.write(&decoded.value).unwrap();
+        assert_eq!(status(*pos, &upgraded).0, ChunkStatus::Biomes);
+    }
+    // Records of a version that cannot be loaded fail like they do on load.
+    for version in [OLDEST_DATA_VERSION - 1, DATA_VERSION + 1] {
+        let mut root = current[0].2.clone();
+        root.insert("DataVersion", version);
+        let mut record = vec![crate::Compression::None.id()];
+        hybrid_nbt::write::write_named("", &root, &mut record).unwrap();
+        let meta = RecordMeta::default();
+        let error = anvil
+            .stored_status(current[0].0, &meta, &record)
+            .unwrap_err();
+        let load = anvil.decode(current[0].0, &meta, &record).unwrap_err();
+        assert_eq!(error.to_string(), load.to_string());
+    }
+}

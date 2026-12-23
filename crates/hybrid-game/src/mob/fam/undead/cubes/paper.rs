@@ -65,9 +65,7 @@ pub fn swallow(t: &mut Tick<'_, '_>, stack: &ItemStack) -> bool {
     let height = f64::from(t.core().dims().height);
     let dropper = Some((t.core().uuid(), t.core().kind()));
     super::super::drop_item(t.env, pos + Vec3::new(0.0, height, 0.0), old, dropper);
-    let m = t.mob();
-    m.equipment.set(EquipmentSlot::Body, stack.with_count(1));
-    m.equipment.set_guaranteed_drop(EquipmentSlot::Body);
+    super::interact::set_body_item(t.ents, t.env, t.id, stack.with_count(1));
     let seed = crate::output::sound_seed(&t.level.seeds);
     crate::output::play_sound(
         t.env.out,

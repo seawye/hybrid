@@ -18,6 +18,10 @@ use crate::world::WorldId;
 /// How long the watchdog waits for the emergency save before it ends the process.
 pub(crate) const EMERGENCY_SAVE_TIME: Duration = Duration::from_secs(10);
 
+/// How long of [`EMERGENCY_SAVE_TIME`] the emergency save waits for the worlds: the rest is
+/// for the server's own data (`level.dat`, the journal), which it saves after them.
+const EMERGENCY_WORLDS_TIME: Duration = Duration::from_secs(7);
+
 thread_local! {
     /// The message and backtrace of the last panic on this thread, for its crash report.
     static LAST_PANIC: RefCell<Option<(String, Backtrace)>> = const { RefCell::new(None) };
@@ -115,13 +119,13 @@ pub(super) fn emergency_save(
     frame: Arc<crate::frame::Frame>,
 ) -> Box<dyn FnOnce(&str) + Send> {
     Box::new(move |details| {
+        let deadline = hybrid_platform::time::now() + EMERGENCY_WORLDS_TIME;
         write_report(
             frame.operator.dir(),
             &global.edge.version,
             "Watching Server",
             details,
         );
-        let deadline = hybrid_platform::time::now() + EMERGENCY_SAVE_TIME;
         let skip_chunks = !global.world.level.auto_save.load(Ordering::Relaxed);
         let (done, saved) = mpsc::channel::<WorldId>();
         let mut pending = Vec::new();
@@ -145,7 +149,7 @@ pub(super) fn emergency_save(
             let task = Box::new(move |world: &mut crate::world::ServerWorld| {
                 world.save(true, skip_chunks, true);
                 if state.world.level.writer().journal().is_none()
-                    || (!world.in_transit() && !world.level().chunks.outstanding_writes())
+                    || (!world.in_transit() && !world.level().chunks.saves_under_way())
                 {
                     let _ = done.send(id);
                 }
@@ -165,7 +169,7 @@ pub(super) fn emergency_save(
         }
         let name = |id: WorldId| global.world.dimensions.name(id).unwrap_or("?").to_owned();
         let unsaved: Vec<String> = pending.into_iter().map(name).collect();
-        global.systems.game.save(&global.world.level.data);
+        global.systems.game.save(&global.world.level);
         global.world.level.save();
         global.world.level.writer().flush();
         let writer = global.world.level.writer();

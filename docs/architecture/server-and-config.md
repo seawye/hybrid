@@ -39,6 +39,13 @@ Crates: `hybrid-server`, `hybrid-config`, binary `hybrid`.
   (`anticheat.anti-xray.engine-mode`) is "disabled" in every profile as well. On, the delayed
   destroy counts the real ticks since the start and is dropped (block sent again) when it does
   not complete within the dig time seen so far plus 20 ticks.
+- `anticheat.digging.delayed-break-check` (`Kind::Fix`): Vanilla checks reach, world border and
+  spawn protection only when a dig starts. On (every profile but `vanilla`), a delayed destroy
+  checks them once more before it breaks the block, and a dig does not carry into another world.
+- Anti-Xray also covers the answers to a single player: `Level::hides_block` decides from the six
+  neighbours whether a block is covered, and then no block update, support block or picked item is
+  sent, whatever the block is (an answer only for some blocks would tell which ones are hidden).
+  The client keeps what it was last sent, which after a change nearby is the real block.
 
 ## Slots (`slot.rs`)
 
@@ -140,7 +147,9 @@ the embedder's defaults through `Config::adapt_default`, values it fixes by assi
   pool, and the writer's marker (`FileWriter::publish_when`) takes the records of every
   encode job started before the cut ahead of later jobs. Until then the shared
   `SaveFence` keeps the worlds' new encode jobs back, so no later record joins the group;
-  synchronous saves wait for it. The cut serializes the block entities and entities whose
+  synchronous saves wait for it. Save rounds encode behind chunk generation; the cut brings
+  their jobs still waiting in the pool forward to its own priority, so exploring players
+  never hold up its publication. The cut serializes the block entities and entities whose
   items, chunk membership or riding changed on the compute pool and writes them back in order;
   record rounds before it write the rest ([journal cut](journal-cut.md)). Chunks still being
   generated hold nothing
@@ -150,6 +159,17 @@ the embedder's defaults through `Config::adapt_default`, values it fixes by assi
   publishes the checksummed log before applying targets and retires it after all commits.
   Startup repeats interrupted installs before opening storage. Backups exclude staging
   files and share the publication lock.
+- One record that fails holds nothing else back. A target that cannot be written keeps its records
+  in the redo log, which is rewritten to hold only those; the next group takes them over and tries
+  again, later each time. A chunk that cannot be encoded is left out of the group and stays in
+  memory (`SaveFence::take_left_out`), and its world is not unloaded. `StorageHealth` tells the
+  owner per source, and shutdown ends with a failure code while something is not on disk.
+- A value set aside from a record that is too large (`set_aside`) leaves a mark with the hash of
+  its content in the record. Reading the record puts back the content of exactly that hash, so it
+  is part of the record's version and never appears twice.
+- A redo log with records outside the level folder is replayed only for the server that wrote it:
+  the server folder and the world hold the same id then (`journal::owner`), so a copied world
+  never writes into the other worlds of the server it was copied to.
 - Synchronous plugin saves can commit an independent world. While a transfer links owners,
   `save_player_data` and `restore_saved` return `DENIED` and request a joint save. Keep
   the source and receipt. After a successful global player save or world flush, retry the
@@ -157,6 +177,12 @@ the embedder's defaults through `Config::adapt_default`, values it fixes by assi
 - Shutdown (Ctrl-C, SIGTERM, `stop`): stops ticking, saves every world with flush on its
   owner thread, joins the world threads, drains the compute pool, releases `session.lock`
   (held with an OS file lock so a second server cannot open the same world).
+- After a panic the crashed world is not saved, after one of the server thread none is: the unwind
+  may have dropped what a phase had taken out of a world. With the journal all worlds and players
+  keep the last common save; without it (a plugin's store) the other worlds are saved.
+- A scheduled restore reads and checks the whole backup before it empties a folder, and marks the
+  folders until they are filled (`restore-unfinished.txt`): a start on a half restored world is
+  refused.
 - Watchdog: compares the clock with the current tick deadline. After
   `watchdog.early-warning-after` seconds it warns every `watchdog.warning-interval` seconds
   and names the busy threads with their tick phase (server thread: start, commands, joins,

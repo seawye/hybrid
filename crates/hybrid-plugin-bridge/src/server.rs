@@ -1,7 +1,10 @@
 //! `hybrid.server` for plugins: tick statistics, the server list's message, messages
 //! to everyone and the access lists, as `/op`, `/whitelist`, `/ban` and `/ban-ip` change them.
 
-use hybrid_abi::server::{AccessEntry, ServerStats, access_list, tick_flag};
+use hybrid_abi::server::{
+    AccessEntry, ServerResources, ServerStats, ServerVersion, TickWindowStats, access_list,
+    tick_flag,
+};
 use hybrid_abi::{Str, Uuid as AbiUuid, WorldHandle, status};
 use hybrid_plugin_host::Text;
 use hybrid_plugin_host::api::{Caller, Error, Result, ServerGlobal};
@@ -149,6 +152,21 @@ impl ServerGlobal for Services {
             max_players: u32::try_from(global.parts().roster.players.max_players())
                 .unwrap_or(u32::MAX),
         })
+    }
+
+    fn version(&self, _caller: &Caller<'_>, out: &mut dyn FnMut(&ServerVersion)) -> Result<()> {
+        out(&ServerVersion {
+            size: hybrid_abi::size_of::<ServerVersion>(),
+            protocol: hybrid_data::version::PROTOCOL_VERSION,
+            game: Str::new(hybrid_data::version::VERSION_ID),
+            software: Str::new("Hybrid"),
+            software_version: Str::new(env!("CARGO_PKG_VERSION")),
+        });
+        Ok(())
+    }
+
+    fn motd(&self, _caller: &Caller<'_>) -> Result<String> {
+        Ok(self.live()?.motd().as_ref().clone())
     }
 
     fn set_motd(&self, _caller: &Caller<'_>, motd: Text<'_>) -> Result<()> {
@@ -389,6 +407,43 @@ impl ServerGlobal for Services {
         Ok(self.live()?.cancel_pregen(world))
     }
 
+    fn tick_window(
+        &self,
+        _caller: &Caller<'_>,
+        ticks: u32,
+        percentile: f64,
+    ) -> Result<TickWindowStats> {
+        if !(0.0..=1.0).contains(&percentile) {
+            return Err(Error::invalid("percentile outside 0 to 1"));
+        }
+        let ticks = usize::try_from(ticks).unwrap_or(usize::MAX);
+        let window = self
+            .live()?
+            .parts()
+            .ticking
+            .tick_times
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .window_at(ticks, percentile);
+        let (w, at) = window.unwrap_or_default();
+        let stats = TickWindowStats {
+            size: hybrid_abi::size_of::<TickWindowStats>(),
+            ticks: u32::try_from(w.ticks).unwrap_or(u32::MAX),
+            tps: w.tps,
+            mean: w.mean,
+            median: w.p50,
+            p95: w.p95,
+            min: w.min,
+            max: w.max,
+            percentile: at,
+        };
+        Ok(stats)
+    }
+
+    fn resources(&self, _caller: &Caller<'_>) -> Result<ServerResources> {
+        Ok(self.live()?.plugin().resources.latest().record())
+    }
+
     fn tick_times(&self, _caller: &Caller<'_>, out: &mut dyn FnMut(&i64)) -> Result<()> {
         let samples = *self
             .live()?
@@ -441,7 +496,7 @@ impl ServerGlobal for Services {
             let pos = hybrid_base::BlockPos::new(x as i32, y as i32, z as i32);
             hybrid_command_exec::world_cmd::set_respawn(
                 &shared.parts(),
-                w.frame(),
+                (w.frame(), Some(w.level())),
                 &dimension,
                 pos,
                 spawn.yaw,

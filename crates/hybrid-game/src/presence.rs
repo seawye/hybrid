@@ -16,6 +16,11 @@ pub use crate::state::presence::{
     Elsewhere, PLAYER_PROPS, PlayerValues, PlayersElsewhere, Presence, RemotePlayer, life,
 };
 
+pub use hybrid_world::tracking::may_see;
+
+/// The most entities one player is told to see otherwise than by their default.
+const MAX_TOLD: usize = 65_536;
+
 impl Presence {
     /// The respawns of this login: the player object an attached rocket follows across worlds.
     pub fn lives(&self) -> u32 {
@@ -46,6 +51,66 @@ impl Presence {
         self.hidden.store(hidden, Ordering::Release);
     }
 
+    /// Whether plugins told this player to see something otherwise than by its default; false
+    /// for nearly every player, and then nobody asks [`Presence::told`].
+    #[inline]
+    pub fn has_told(&self) -> bool {
+        self.has_told.load(Ordering::Acquire)
+    }
+
+    /// What plugins told this player about the entity or player `uuid`: to see it (true), not
+    /// to see it (false), or nothing (its default counts; [`may_see`]).
+    #[inline]
+    pub fn told(&self, uuid: u128) -> Option<bool> {
+        if !self.has_told() {
+            return None;
+        }
+        let told = self.told.read().unwrap_or_else(PoisonError::into_inner);
+        told.get(&uuid).copied()
+    }
+
+    /// Tells this player to see the entity or player `uuid` (or not), `None` to forget it.
+    /// `false` when it was told about too many already.
+    pub fn tell(&self, uuid: u128, visible: Option<bool>) -> bool {
+        if visible.is_none() && !self.has_told() {
+            return true;
+        }
+        let mut told = self.told.write().unwrap_or_else(PoisonError::into_inner);
+        match visible {
+            Some(visible) if told.len() < MAX_TOLD || told.contains_key(&uuid) => {
+                told.insert(uuid, visible);
+            }
+            Some(_) => return false,
+            None => {
+                told.remove(&uuid);
+            }
+        }
+        self.has_told.store(!told.is_empty(), Ordering::Release);
+        true
+    }
+
+    /// Everything plugins told this player ([`Presence::told`]).
+    pub fn all_told(&self) -> Vec<(u128, bool)> {
+        if !self.has_told() {
+            return Vec::new();
+        }
+        let told = self.told.read().unwrap_or_else(PoisonError::into_inner);
+        told.iter()
+            .map(|(&uuid, &visible)| (uuid, visible))
+            .collect()
+    }
+
+    /// Whether the player travels between worlds (out of one, not yet in another): what it
+    /// published last is all there is of it ([`Self::read_values`]).
+    pub fn in_transit(&self) -> bool {
+        self.transit.load(Ordering::Acquire)
+    }
+
+    /// The player left its world to travel (`true`) or landed in one (`false`).
+    pub fn set_transit(&self, transit: bool) {
+        self.transit.store(transit, Ordering::Release);
+    }
+
     /// The player as it is at the end of server tick `tick`.
     pub fn publish(&self, tick: u64, player: RemotePlayer) {
         self.positions
@@ -60,6 +125,16 @@ impl Presence {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .publish(tick, values);
+    }
+
+    /// What the plugin bridge read of the player as it entered its world, before its world
+    /// ends a tick with it: a joining player's callbacks (its command tree's permission checks)
+    /// read it from the world's own thread, which cannot lend the world then.
+    pub fn publish_joined_values(&self, values: PlayerValues) {
+        self.values
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .set_now(values);
     }
 
     /// The values published before server tick `tick` ([`Presence::read`]).
@@ -114,7 +189,7 @@ impl Elsewhere {
     }
 
     /// [`PlayersElsewhere::values`].
-    pub fn values(&self, uuid: u128) -> Option<PlayerValues> {
+    pub fn values(&self, uuid: u128) -> Option<(PlayerValues, bool)> {
         self.0.as_ref()?.values(uuid)
     }
 
@@ -213,5 +288,26 @@ mod tests {
         assert_eq!(p.read(5), Some(at(4.0)));
         assert_eq!(p.read(6), Some(at(5.0)));
         assert_eq!(p.latest(), Some(at(5.0)));
+    }
+
+    /// A joining player's values are there for its join's callbacks before its world ends a
+    /// tick with it; the end of that tick publishes over them as usual.
+    #[test]
+    fn joined_values_are_read_before_the_first_tick_ends() {
+        let p = Presence::default();
+        let values = |health: f64| PlayerValues {
+            world: 0,
+            generation: 1,
+            pos: Vec3::ZERO,
+            rot: (0.0, 0.0),
+            velocity: Vec3::ZERO,
+            props: [health; PLAYER_PROPS],
+        };
+        assert_eq!(p.read_values(u64::MAX), None);
+        p.publish_joined_values(values(20.0));
+        assert_eq!(p.read_values(u64::MAX), Some(values(20.0)));
+        p.publish_values(7, values(19.0));
+        assert_eq!(p.read_values(7), Some(values(20.0)));
+        assert_eq!(p.read_values(8), Some(values(19.0)));
     }
 }

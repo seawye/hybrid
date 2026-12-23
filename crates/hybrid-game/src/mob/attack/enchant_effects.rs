@@ -4,8 +4,9 @@ use crate::actions::{EnchantActions, ExperienceOrbActions, Game};
 
 use super::super::MobContext;
 use super::super::combat::{self, entity_source};
-use super::{combat_data, facts, hurt_equipment, post_attack, static_sound};
+use super::{combat_data, entity_context, hurt_equipment, post_attack, static_sound};
 use crate::item::EquipmentSlot;
+use crate::loot::EnchantWorld;
 use crate::output::Effect;
 use crate::state::Entities;
 use crate::state::Level;
@@ -13,7 +14,6 @@ use crate::state::damage::DamageSource;
 use crate::survival::player::{self, Env};
 use hybrid_base::Vec3;
 use hybrid_base::random::RandomSource;
-use hybrid_gamedata::enchant::EnchantContext;
 use hybrid_gamedata::enchant::EntityEffect;
 use hybrid_gamedata::enchant::Party;
 use hybrid_protocol::SharedPacket;
@@ -69,33 +69,24 @@ pub fn hit_block_effects(
     {
         return;
     }
-    let sees_sky = super::super::can_see_sky(level, block);
-    // `blockHitContext`: the projectile, the hit position and the hit block.
-    let effects = {
-        let ecx = EnchantContext {
-            types: env.types,
-            tags: combat,
-            this: facts(env.data, ents, projectile),
-            attacker: None,
-            direct_attacker: None,
-            attacking_player: None,
-            source: None,
-            raining: level.is_raining(),
-            thundering: level.is_thundering(),
-            location: Some((state, sees_sky)),
-            enchantment_active: None,
-            block_state: Some(state),
-        };
-        combat
-            .enchants
-            .hit_block_effects(env.data, weapon, &ecx, env.random)
-    };
-    let clamp = |v: f64, b: i32| v.clamp(f64::from(b), f64::from(b) + 1.0);
+    // `BlockPos.clampLocationWithin`: inside the block, so that `location_check` tests it.
+    let inset = f64::from(1.0E-5_f32);
+    let clamp = |v: f64, b: i32| v.clamp(f64::from(b) + inset, f64::from(b) + 1.0 - inset);
     let pos = Vec3::new(
         clamp(at.x, block.x),
         clamp(at.y, block.y),
         clamp(at.z, block.z),
     );
+    // `blockHitContext`: the projectile, the hit position and the hit block.
+    let effects = {
+        let world = EnchantWorld::new(Some(level), ents);
+        let mut ecx = entity_context(&world, env.data, env.types, combat, projectile);
+        ecx.location = Some((pos, level));
+        ecx.block_state = Some(state);
+        combat
+            .enchants
+            .hit_block_effects(env.data, weapon, &ecx, env.random)
+    };
     // `EnchantedItemInUse(weapon, null, owner)`: a living owner.
     let owner = owner.filter(|&o| ents.mob(o).is_some() || ents.player(o).is_some());
     for (effect, ench_level) in effects {

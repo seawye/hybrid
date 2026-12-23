@@ -25,6 +25,9 @@ thread_local! {
 pub enum Sender {
     /// The console: level 4 at the world spawn.
     Console,
+    /// The remote console with this answer ([`hybrid_command_exec::answers`]): as the
+    /// console, its feedback joins the answer (lost when no command runs there any more).
+    Remote(u64),
     /// A player of the world, with its own level.
     Player(u128),
     /// Another entity of the world: level 0, no feedback.
@@ -124,15 +127,26 @@ fn source(
         ))
     };
     match sender {
-        Sender::Console => Some(CommandSource::new(
-            global.plugin_arc(),
-            SourceKind::Console,
-            4,
-            id,
-            global.parts().systems.game.spawn(),
-            (0.0, 0.0),
-            None,
-        )),
+        Sender::Console | Sender::Remote(_) => {
+            let (kind, level) = match sender {
+                Sender::Remote(answer) => {
+                    let out = global.parts().systems.answers.running(answer);
+                    let out = out.unwrap_or_default();
+                    let level = out.level();
+                    (SourceKind::Rcon(out), level)
+                }
+                _ => (SourceKind::Console, 4),
+            };
+            Some(CommandSource::new(
+                global.plugin_arc(),
+                kind,
+                level,
+                id,
+                global.parts().systems.game.spawn(),
+                (0.0, 0.0),
+                None,
+            ))
+        }
         Sender::Player(uuid) => hybrid_command_exec::player_source(
             entities,
             &global.parts(),
@@ -204,9 +218,9 @@ fn run_as(
         level,
         global: &global.parts(),
         world: id,
-        others: Vec::new(),
+        others: hybrid_command_exec::OtherLevels::none(),
     };
-    let mut engine = hybrid_command_exec::functions::new_engine(&global.parts());
+    let mut engine = hybrid_command_exec::functions::new_engine(&global.parts(), source.world);
     let line = engine::Line {
         parsed: Arc::new(parsed),
         signed: None,

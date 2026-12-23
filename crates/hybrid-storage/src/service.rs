@@ -47,6 +47,7 @@ use crate::vwr::VwrFile;
 use read_cache::ReadCache;
 
 mod blocked;
+mod commit;
 pub(crate) use blocked::{Blocked, retry};
 mod compact;
 mod mixed;
@@ -732,10 +733,12 @@ impl StoreInner {
             if (staging.is_some() || matches!(op, StoreOp::Get(_) | StoreOp::Meta(_)))
                 && let Err(e) = self.check(key.pos)
             {
-                if let Some(stage) = staging
-                    && matches!(op, StoreOp::Put { .. } | StoreOp::Delete(_))
+                // Only this chunk stays behind: the others are saved.
+                if matches!(op, StoreOp::Put { .. } | StoreOp::Delete(_))
+                    && let Some(chunks) = self.blocked.refuse(key.pos)
                 {
-                    stage.abort();
+                    let source = format!("unreadable chunks of {}", self.dir.display());
+                    self.pool.health().report(&source, chunks, Some(&e));
                 }
                 answers.push((index, StoreResult::Failed(e)));
                 continue;
@@ -1252,126 +1255,6 @@ impl StoreInner {
                 self.pool.push(priority, Work::File(Arc::clone(self), fk));
             }
         }
-    }
-
-    /// Writes every put with a sequence number up to `upto`, then syncs the touched files.
-    fn run_commit(self: &Arc<Self>, upto: u64) -> io::Result<()> {
-        let mut first_error = None;
-        // Files whose commit failed in this round: they stay dirty for the next round.
-        let mut failed: Vec<FileKey> = Vec::new();
-        // Writes that failed before are tried once more in this round.
-        for shard in &self.shards {
-            let mut state = lock(&shard.state);
-            for file in state.files.values_mut() {
-                for write in file.writes.values_mut() {
-                    if write.failed && write.first <= upto {
-                        write.failed = false;
-                        self.backlog.fetch_add(write.len(), Ordering::Relaxed);
-                    }
-                }
-            }
-        }
-        for shard in &self.shards {
-            loop {
-                let mut state = lock(&shard.state);
-                let pending = state.files.iter().find_map(|(&fk, f)| {
-                    f.writes
-                        .values()
-                        .any(|w| w.first <= upto && !w.failed)
-                        .then_some((fk, f.busy))
-                });
-                if let Some((fk, busy)) = pending {
-                    if busy {
-                        drop(
-                            shard
-                                .idle
-                                .wait(state)
-                                .unwrap_or_else(PoisonError::into_inner),
-                        );
-                    } else {
-                        drop(state);
-                        self.run_file(fk);
-                    }
-                    continue;
-                }
-                let dirty = state
-                    .files
-                    .iter()
-                    .find(|(fk, f)| {
-                        f.dirty && (f.region.is_some() || f.busy) && !failed.contains(fk)
-                    })
-                    .map(|(&fk, f)| (fk, f.busy));
-                let Some((fk, busy)) = dirty else {
-                    break;
-                };
-                if busy {
-                    drop(
-                        shard
-                            .idle
-                            .wait(state)
-                            .unwrap_or_else(PoisonError::into_inner),
-                    );
-                    continue;
-                }
-                // `dirty` stays set until the commit is done, so a concurrent round waits.
-                #[allow(
-                    clippy::expect_used,
-                    reason = "found above under the same lock; `dirty` files are open"
-                )]
-                let file = state.files.get_mut(&fk).expect("found above");
-                file.busy = true;
-                #[allow(
-                    clippy::expect_used,
-                    reason = "found above under the same lock; `dirty` files are open"
-                )]
-                let mut region = file.region.take().expect("dirty files are open");
-                drop(state);
-                let result = region.commit(self.settings.sync);
-                let ok = result.is_ok();
-                if let Err(e) = result {
-                    log::error!("Couldn't sync {}: {e}", self.path(fk).display());
-                    first_error.get_or_insert(e);
-                    failed.push(fk);
-                }
-                let mut state = lock(&shard.state);
-                #[allow(
-                    clippy::expect_used,
-                    reason = "a busy file stays in the table until its worker clears `busy`"
-                )]
-                let file = state
-                    .files
-                    .get_mut(&fk)
-                    .expect("a busy file stays in the table");
-                file.busy = false;
-                file.dirty = !ok;
-                file.region = Some(region);
-                let requeue =
-                    (file.has_work() && file.queued.is_none()).then(|| file.best_priority());
-                if let Some(priority) = requeue {
-                    file.queued = Some(priority);
-                }
-                drop(state);
-                shard.idle.notify_all();
-                if let Some(priority) = requeue {
-                    self.pool.push(priority, Work::File(Arc::clone(self), fk));
-                }
-            }
-        }
-        let unwritten = self.unwritten();
-        if unwritten + failed.len() == 0 {
-            lock(&self.backoff).reset();
-            self.pool.health().report(&self.source(), 0, None);
-        } else {
-            self.kept(first_error.as_ref());
-        }
-        if unwritten > 0 && first_error.is_none() {
-            first_error = Some(io::Error::other(format!(
-                "{unwritten} records of {} could not be written; they stay in memory and are \
-                 written again with the next save",
-                self.dir.display()
-            )));
-        }
-        first_error.map_or(Ok(()), Err)
     }
 }
 

@@ -1,0 +1,311 @@
+{
+  "description": "Random parity scenario (#132), seed 48948: a spider at the end of its path stays there when the block under its target breaks, as the new path has the same nodes with another path type (Path.sameAs compares positions only).",
+  "tier": "fast",
+  "time": 13000,
+  "difficulty": "hard",
+  "region": [
+    [
+      0,
+      -62,
+      0
+    ],
+    [
+      15,
+      -36,
+      15
+    ]
+  ],
+  "ticks": 94,
+  "setup": [
+    {
+      "op": "set",
+      "pos": [
+        11,
+        -49,
+        2
+      ],
+      "block": "minecraft:oak_planks"
+    },
+    {
+      "op": "place",
+      "pos": [
+        9,
+        -61,
+        4
+      ],
+      "block": "minecraft:water"
+    }
+  ],
+  "entities": [
+    {
+      "name": "p",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        11.5,
+        -48.0,
+        2.5
+      ],
+      "rot": [
+        315.0,
+        0.0
+      ],
+      "inventory": [
+        [
+          0,
+          "minecraft:leather_boots",
+          1
+        ],
+        [
+          1,
+          "minecraft:wooden_pickaxe",
+          1
+        ],
+        [
+          2,
+          "minecraft:golden_apple",
+          2
+        ],
+        [
+          3,
+          "minecraft:rail",
+          8
+        ],
+        [
+          4,
+          "minecraft:sand",
+          16
+        ],
+        [
+          5,
+          "minecraft:oak_planks",
+          16
+        ]
+      ],
+      "food": 6
+    },
+    {
+      "name": "m0",
+      "type": "minecraft:pig",
+      "pos": [
+        9.5,
+        -60,
+        1.5
+      ],
+      "rot": [
+        270.0,
+        0.0
+      ],
+      "seed": 774272
+    },
+    {
+      "name": "m1",
+      "type": "minecraft:spider",
+      "pos": [
+        10.5,
+        -60,
+        5.5
+      ],
+      "rot": [
+        0.0,
+        0.0
+      ],
+      "seed": 539125,
+      "finalize": false
+    }
+  ],
+  "actions": [
+    {
+      "tick": 18,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "4023f59dea3a1a5ec0489292daccaead401014c42b8bcb4400",
+      "what": "MovePlayerPos { x: 9.979720420448924, y: -49.14510664934401, z: 4.020279579551076, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    },
+    {
+      "tick": 19,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "4023a7c74e731d01c048cbda76fc9b9e4010b0716319c5fe00",
+      "what": "MovePlayerPos { x: 9.827692462493816, y: -49.59260451635713, z: 4.1723075375061836, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    },
+    {
+      "tick": 20,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "402359f0b2ac1fa4c0490e05d05b7f8540114c1e9aa7c0b800",
+      "what": "MovePlayerPos { x: 9.675664504538709, y: -50.109552426029985, z: 4.324335495461291, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    },
+    {
+      "tick": 21,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "40230c1a16e52247c04958e76320bbd84011e7cbd235bb7200",
+      "what": "MovePlayerPos { x: 9.523636546583601, y: -50.69456137750939, z: 4.476363453416399, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    },
+    {
+      "tick": 22,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "4022be437b1e24eac049ac52948cd3f14012837909c3b62c00",
+      "what": "MovePlayerPos { x: 9.371608588628494, y: -51.3462701499592, z: 4.628391411371506, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    },
+    {
+      "tick": 23,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "4022706cdf57278dc04a081bae40488940131f264151b0e600",
+      "what": "MovePlayerPos { x: 9.219580630673386, y: -52.06334474696002, z: 4.780419369326614, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    },
+    {
+      "tick": 29,
+      "op": "packet",
+      "entity": "p",
+      "packet": "set_carried_item",
+      "data": "0002",
+      "what": "SetCarriedItem { slot: 2 }"
+    },
+    {
+      "tick": 29,
+      "op": "packet",
+      "entity": "p",
+      "packet": "use_item",
+      "data": "000243610000c2540000",
+      "what": "UseItem { hand: MainHand, sequence: 2, y_rot: 225.0, x_rot: -53.0 }"
+    },
+    {
+      "tick": 29,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "4020b4bf3435b694c04cd5626c9f3ac940169681979492d700",
+      "what": "MovePlayerPos { x: 8.353021270329272, y: -57.667066171406596, z: 5.646978729670727, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    },
+    {
+      "tick": 30,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "40208e9b2a705e45c04d673c34cabd4c4016e2c9ab1f437500",
+      "what": "MovePlayerPos { x: 8.278527570931269, y: -58.806524847978466, z: 5.72147242906873, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    },
+    {
+      "tick": 31,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "402073e856cca074c04e0000000000004017182f5266bf1701",
+      "what": "MovePlayerPos { x: 8.226381981352667, y: -60.0, z: 5.7736180186473325, flags: MoveFlags { on_ground: true, horizontal_collision: false } }"
+    },
+    {
+      "tick": 51,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "402073e856cca074c04e0000000000004017182f5266bf1701",
+      "what": "MovePlayerPos { x: 8.226381981352667, y: -60.0, z: 5.7736180186473325, flags: MoveFlags { on_ground: true, horizontal_collision: false } }"
+    },
+    {
+      "tick": 68,
+      "op": "packet",
+      "entity": "p",
+      "packet": "player_action",
+      "data": "0600000000000000000000",
+      "what": "PlayerActionPacket { action: ReleaseUseItem, pos: BlockPos { x: 0, y: 0, z: 0 }, direction: 0, sequence: 0 }"
+    },
+    {
+      "tick": 70,
+      "op": "packet",
+      "entity": "p",
+      "packet": "player_action",
+      "data": "0800000000000000000000",
+      "what": "PlayerActionPacket { action: SwapItemWithOffhand, pos: BlockPos { x: 0, y: 0, z: 0 }, direction: 0, sequence: 0 }"
+    },
+    {
+      "tick": 71,
+      "op": "packet",
+      "entity": "p",
+      "packet": "player_action",
+      "data": "000000020000005fc30103",
+      "what": "PlayerActionPacket { action: StartDestroyBlock, pos: BlockPos { x: 8, y: -61, z: 5 }, direction: 1, sequence: 3 }"
+    },
+    {
+      "tick": 71,
+      "op": "packet",
+      "entity": "p",
+      "packet": "punch",
+      "data": "",
+      "what": "Punch"
+    },
+    {
+      "tick": 71,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos_rot",
+      "data": "402073e856cca074c04e0000000000004017182f5266bf17c3070000429f500001",
+      "what": "MovePlayerPosRot { x: 8.226381981352667, y: -60.0, z: 5.7736180186473325, y_rot: -135.0, x_rot: 79.65625, flags: MoveFlags { on_ground: true, horizontal_collision: false } }"
+    },
+    {
+      "tick": 72,
+      "op": "packet",
+      "entity": "p",
+      "packet": "punch",
+      "data": "",
+      "what": "Punch"
+    },
+    {
+      "tick": 79,
+      "op": "packet",
+      "entity": "p",
+      "packet": "punch",
+      "data": "",
+      "what": "Punch"
+    },
+    {
+      "tick": 80,
+      "op": "packet",
+      "entity": "p",
+      "packet": "punch",
+      "data": "",
+      "what": "Punch"
+    },
+    {
+      "tick": 81,
+      "op": "packet",
+      "entity": "p",
+      "packet": "punch",
+      "data": "",
+      "what": "Punch"
+    },
+    {
+      "tick": 82,
+      "op": "packet",
+      "entity": "p",
+      "packet": "player_action",
+      "data": "030000020000005fc30104",
+      "what": "PlayerActionPacket { action: StopDestroyBlock, pos: BlockPos { x: 8, y: -61, z: 5 }, direction: 1, sequence: 4 }"
+    },
+    {
+      "tick": 83,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_rot",
+      "data": "430b0000c170000001",
+      "what": "MovePlayerRot { y_rot: 139.0, x_rot: -15.0, flags: MoveFlags { on_ground: true, horizontal_collision: false } }"
+    },
+    {
+      "tick": 84,
+      "op": "packet",
+      "entity": "p",
+      "packet": "set_carried_item",
+      "data": "0001",
+      "what": "SetCarriedItem { slot: 1 }"
+    }
+  ]
+}

@@ -27,8 +27,9 @@ pub(super) struct Blob {
 }
 
 impl Blob {
-    pub fn matches(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.file, &other.file) && self.offset == other.offset && self.len == other.len
+    /// Whether both are the same version of a record, also as copies in different logs.
+    pub fn same(&self, other: &Self) -> bool {
+        self.len == other.len && self.hash == other.hash && self.meta == other.meta
     }
 
     pub fn read(&self) -> io::Result<Vec<u8>> {
@@ -111,9 +112,14 @@ pub(super) fn check_dir(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// An open log is rewritten once it is this long and mostly replaced versions.
+const COMPACT_FROM: u64 = 256 << 20;
+
 pub(super) struct Log {
     pub file: Arc<File>,
     end: u64,
+    /// The length at which to look for replaced versions again.
+    compact_at: u64,
     pub entries: FxHashMap<Key, Blob>,
 }
 
@@ -128,8 +134,33 @@ impl Log {
         Ok(Self {
             file: Arc::new(file),
             end: 0,
+            compact_at: COMPACT_FROM,
             entries: FxHashMap::default(),
         })
+    }
+
+    /// A new log at `path` with a copy of `entries`.
+    pub fn copy(path: &Path, entries: &FxHashMap<Key, Blob>) -> io::Result<Self> {
+        match fs::remove_file(path) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        let mut log = Self::create(path)?;
+        for (key, b) in entries {
+            log.put(key.clone(), b.meta, &b.read()?)?;
+        }
+        Ok(log)
+    }
+
+    /// Whether most of a long log is versions that were replaced: while no group can be
+    /// published, the file must not grow with every save.
+    pub fn wasteful(&mut self) -> bool {
+        if self.end < self.compact_at {
+            return false;
+        }
+        let live: u64 = self.entries.values().map(|b| u64::from(b.len)).sum();
+        self.compact_at = (live * 4).max(self.end + COMPACT_FROM);
+        live * 4 <= self.end
     }
 
     pub fn put(&mut self, key: Key, meta: RecordMeta, bytes: &[u8]) -> io::Result<Blob> {
@@ -234,6 +265,11 @@ impl Log {
                 return Err(invalid());
             }
         }
-        Ok(Self { file, end, entries })
+        Ok(Self {
+            file,
+            end,
+            compact_at: u64::MAX,
+            entries,
+        })
     }
 }

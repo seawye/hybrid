@@ -100,7 +100,7 @@ pub(crate) fn fire(
         }
         event::ENTITY_SHOOT_BOW => {
             let (bow, consumable) = (conv.item(e.item), conv.item(e.other_item));
-            record!(
+            let r = record!(
                 h,
                 c,
                 event::ENTITY_SHOOT_BOW,
@@ -115,6 +115,23 @@ pub(crate) fn fire(
                     force: f32_of(e.amount)
                 }
             );
+            e.other = r.projectile.to_u128();
+        }
+        event::ENTITY_LOAD_CROSSBOW => {
+            let crossbow = conv.item(e.item);
+            let r = record!(
+                h,
+                c,
+                event::ENTITY_LOAD_CROSSBOW,
+                ev::LoadCrossbowEvent {
+                    entity,
+                    kind: Conv::key(e.entity_type),
+                    crossbow,
+                    hand: e.cause,
+                    consume: Bool::from(e.flags != 0)
+                }
+            );
+            e.flags = u32::from(r.consume != 0);
         }
         event::ENTITY_CHANGE_BLOCK => {
             let (world, state) = (conv.world(e.world), conv.state_or(e.block_state, e.state));

@@ -8,10 +8,12 @@ use crate::hooks::EventKind;
 use hybrid_base::{BlockPos, ChunkPos};
 use hybrid_worldgen::generator::TerrainGenerator;
 use hybrid_worldgen::structure::placement::StructurePlacement;
+use hybrid_worldgen::structure::rings::StillSearching;
 use hybrid_worldgen::structure::state::StructureState;
 use hybrid_worldgen::structure::{LevelHeight, StructureId, StructureSetId};
 
 use crate::hooks::{GameHooks, HookWorld};
+use crate::state::level::generation::Generation;
 use crate::state::level::structure_refs::StructureReferences;
 
 /// `LocateCommand.MAX_STRUCTURE_SEARCH_RADIUS` (the radius eyes of ender search too).
@@ -76,15 +78,18 @@ pub use crate::state::locate::StructuresLocate;
 /// the handlers see the search first (with `world` to read) and may cancel it (nothing is
 /// found), give the result (no search runs) or change its structures, radius and
 /// `find_unexplored`. Then it searches the start-referencing way with `refs` when it finds
-/// unexplored starts only. The result is the position and the structure's id.
+/// unexplored starts only. The result is the position and the structure's id;
+/// [`StillSearching`] when it depends on stronghold positions a plugin's world has not found
+/// yet: their search goes on (or starts) in the background, as it can take minutes.
 pub fn search_with_event(
     hooks: Option<Arc<dyn GameHooks + Send>>,
     world: HookWorld<'_>,
-    terrain: &TerrainGenerator,
+    generation: &Generation,
     mut search: Search,
     level: LevelHeight,
     refs: &StructureReferences,
-) -> Option<(BlockPos, String)> {
+) -> Result<Option<(BlockPos, String)>, StillSearching> {
+    let terrain = &*generation.terrain();
     let registry = terrain.structures();
     if let Some(hooks) = hooks {
         let mut locate = StructuresLocate {
@@ -101,10 +106,10 @@ pub fn search_with_event(
         };
         hooks.structures_locate(world, &mut locate);
         if locate.cancelled {
-            return None;
+            return Ok(None);
         }
         if locate.result.is_some() {
-            return locate.result;
+            return Ok(locate.result);
         }
         search = Search {
             wanted: locate
@@ -118,23 +123,60 @@ pub fn search_with_event(
         };
     }
     let found = if search.find_unexplored {
-        nearest_structure_claiming(
-            terrain,
-            &search.wanted,
-            search.origin,
-            level,
-            search.radius,
-            &mut |chunk, id| refs.try_add_reference(chunk, &registry.structure(id).name),
-        )
+        // Nothing is referenced before the whole search can run.
+        rings_known(terrain, &search.wanted).and_then(|()| {
+            nearest_structure_claiming(
+                terrain,
+                &search.wanted,
+                search.origin,
+                level,
+                search.radius,
+                &mut |chunk, id| refs.try_add_reference(chunk, &registry.structure(id).name),
+            )
+        })
     } else {
         nearest_structure(terrain, &search.wanted, search.origin, level, search.radius)
     };
-    found.map(|(pos, id)| (pos, registry.structure(id).name.clone()))
+    if found.is_err() {
+        generation.shared.search_structures();
+    }
+    Ok(found?.map(|(pos, id)| (pos, registry.structure(id).name.clone())))
+}
+
+/// The structure sets `wanted` are placed by (`getPlacementsForStructure`).
+fn sets_of(terrain: &TerrainGenerator, wanted: &[StructureId]) -> Vec<StructureSetId> {
+    let registry = terrain.structures();
+    let holds = |id: StructureSetId| {
+        let structures = &registry.set(id).structures;
+        structures.iter().any(|(s, _)| wanted.contains(s))
+    };
+    let sets = registry.possible_sets().iter().copied();
+    sets.filter(|&id| holds(id)).collect()
+}
+
+/// Whether every ring position of `wanted` is known, or found without waiting long
+/// ([`hybrid_worldgen::structure::rings::Ring::position_now`]).
+fn rings_known(terrain: &TerrainGenerator, wanted: &[StructureId]) -> Result<(), StillSearching> {
+    if !terrain.samples_plugins() {
+        return Ok(());
+    }
+    let state = StructureState::new(terrain);
+    for set in sets_of(terrain, wanted) {
+        if let StructurePlacement::ConcentricRings { rings, .. } =
+            &terrain.structures().set(set).placement
+        {
+            for ring in state.rings(rings) {
+                ring.position_now()?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `ServerLevel.findNearestMapStructure(structures, origin, max_radius, false)` for the
 /// structures `names` (the content of a structure tag) with its plugin event (`world` is what
-/// the handlers read): `None` in a world that generates no structures.
+/// the handlers read): `None` in a world that generates no structures, and while the answer is
+/// [`StillSearching`].
 pub fn nearest_named(
     level: &crate::state::Level,
     world: HookWorld<'_>,
@@ -164,17 +206,20 @@ pub fn nearest_named(
     search_with_event(
         level.hooks_for(EventKind::StructuresLocate),
         world,
-        &terrain,
+        g,
         search,
         height,
         level.structure_refs(),
     )
+    .ok()
+    .flatten()
     .map(|(pos, _)| pos)
 }
 
 /// `ExplorationMapFunction.claimStructureAt`: references the start of one of `wanted` whose
 /// box holds `pos` (`StructureManager.getStructureAt`: the starts within reach, 8 chunks),
-/// if it can be referenced.
+/// if it can be referenced. None while ring positions are [`StillSearching`] (the search that
+/// follows then finds nothing either).
 pub fn claim_structure_at(
     terrain: &TerrainGenerator,
     wanted: &[StructureId],
@@ -182,20 +227,25 @@ pub fn claim_structure_at(
     level: LevelHeight,
     refs: &StructureReferences,
 ) {
-    let state = StructureState::new(terrain);
     let registry = terrain.structures();
-    let sets: Vec<_> = state
-        .possible_structure_sets()
-        .iter()
-        .copied()
-        .filter(|&id| {
-            registry
-                .set(id)
-                .structures
-                .iter()
-                .any(|(s, _)| wanted.contains(s))
-        })
-        .collect();
+    claim_structure_with(terrain, wanted, pos, level, &mut |chunk, id| {
+        refs.try_add_reference(chunk, &registry.structure(id).name)
+    });
+}
+
+/// [`claim_structure_at`] with `claim` as in [`nearest_structure_claiming`].
+pub(crate) fn claim_structure_with(
+    terrain: &TerrainGenerator,
+    wanted: &[StructureId],
+    pos: BlockPos,
+    level: LevelHeight,
+    claim: &mut dyn FnMut(ChunkPos, StructureId) -> bool,
+) {
+    if rings_known(terrain, wanted).is_err() {
+        return;
+    }
+    let state = StructureState::new(terrain);
+    let sets = sets_of(terrain, wanted);
     let center = ChunkPos::new(pos.x >> 4, pos.z >> 4);
     for dx in -8..=8 {
         for dz in -8..=8 {
@@ -210,7 +260,7 @@ pub fn claim_structure_at(
                 let inside = hybrid_worldgen::place::structure_start(terrain, id, chunk, level)
                     .is_some_and(|start| start.bounding_box().is_inside(pos));
                 if inside {
-                    refs.try_add_reference(chunk, &registry.structure(id).name);
+                    claim(chunk, id);
                     return;
                 }
             }
@@ -225,7 +275,7 @@ pub fn nearest_structure(
     origin: BlockPos,
     level: LevelHeight,
     max_radius: i32,
-) -> Option<(BlockPos, StructureId)> {
+) -> Result<Option<(BlockPos, StructureId)>, StillSearching> {
     nearest_structure_claiming(terrain, wanted, origin, level, max_radius, &mut |_, _| true)
 }
 
@@ -240,33 +290,26 @@ pub fn nearest_structure_claiming(
     level: LevelHeight,
     max_radius: i32,
     claim: &mut dyn FnMut(ChunkPos, StructureId) -> bool,
-) -> Option<(BlockPos, StructureId)> {
+) -> Result<Option<(BlockPos, StructureId)>, StillSearching> {
     let state = StructureState::new(terrain);
     let registry = terrain.structures();
-    // `getPlacementsForStructure` of the wanted structures, by set.
-    let sets: Vec<StructureSetId> = state
-        .possible_structure_sets()
-        .iter()
-        .copied()
-        .filter(|&id| {
-            registry
-                .set(id)
-                .structures
-                .iter()
-                .any(|(s, _)| wanted.contains(s))
-        })
-        .collect();
+    let sets = sets_of(terrain, wanted);
     let mut nearest: Option<(BlockPos, StructureId)> = None;
     let mut best = f64::MAX;
     let mut spreads = Vec::new();
     for &set in &sets {
         match &registry.set(set).placement {
             StructurePlacement::ConcentricRings { rings, .. } => {
-                let Some(positions) = state.ring_positions_for(rings) else {
-                    continue;
-                };
                 let mut closest: Option<((BlockPos, StructureId), f64)> = None;
-                for &chunk in positions {
+                for ring in state.rings(rings) {
+                    // One too far away whatever its search finds is not searched for.
+                    if closest
+                        .as_ref()
+                        .is_some_and(|(_, d)| ring.least_dist_sqr(origin, 32) >= *d)
+                    {
+                        continue;
+                    }
+                    let chunk = ring.position_now()?;
                     let center = BlockPos::new((chunk.x << 4) + 8, 32, (chunk.z << 4) + 8);
                     let dist = dist_sqr(center, origin);
                     if closest.as_ref().is_none_or(|(_, d)| dist < *d)
@@ -289,7 +332,7 @@ pub fn nearest_structure_claiming(
         }
     }
     if spreads.is_empty() {
-        return nearest;
+        return Ok(nearest);
     }
     let (cx, cz) = (origin.x >> 4, origin.z >> 4);
     let seed = state.level_seed();
@@ -326,8 +369,8 @@ pub fn nearest_structure_claiming(
             }
         }
         if found_something {
-            return nearest;
+            return Ok(nearest);
         }
     }
-    nearest
+    Ok(nearest)
 }

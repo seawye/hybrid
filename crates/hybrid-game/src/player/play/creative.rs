@@ -51,7 +51,8 @@ impl Digging {
                     thrown: true,
                 });
             } else {
-                log::warn!("A player was dropping items too fast in creative mode, ignoring.");
+                let what = "A player was dropping items too fast in creative mode, ignoring.";
+                self.warnings.warn(what, format_args!("{what}"));
             }
         }
         true

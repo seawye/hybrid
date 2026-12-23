@@ -287,8 +287,8 @@ pub fn nautilus_brain(m: &mut MobData) {
 }
 
 /// `NautilusAi.initMemories`: the first non-player attack waits 2400 to 3600 ticks.
-pub fn nautilus_init_memories(m: &mut MobData) {
-    let ticks = m.random.next_int_between_inclusive(2400, 3600);
+pub fn nautilus_init_memories(m: &mut MobData, random: &mut crate::mob::fam::SpawnRandom) {
+    let ticks = random.next_int_between_inclusive(2400, 3600);
     if let Some(b) = m.brain.as_deref_mut() {
         b.set(M::AttackTargetCooldown, MemValue::Int(ticks));
     }
@@ -819,7 +819,8 @@ mod tests {
     #[test]
     fn nautilus_memories() {
         let mut m = MobData::new(Kind::Nautilus, 9);
-        nautilus_init_memories(&mut m);
+        let mut random = crate::mob::fam::SpawnRandom::Legacy(m.random.clone());
+        nautilus_init_memories(&mut m, &mut random);
         let b = m.brain.as_deref().expect("brain");
         let ticks = b.int(M::AttackTargetCooldown).expect("cooldown");
         assert!((2400..=3600).contains(&ticks));
@@ -873,6 +874,7 @@ mod tests {
                 random: &mut random,
                 out: &mut out,
                 hooks: &hooks,
+                level: None,
                 hook_world: crate::hooks::HookWorld::NONE,
                 ahead: &[],
                 lend: None,

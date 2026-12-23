@@ -189,6 +189,25 @@ pub fn brush_block(
         return false;
     }
     b.cooldown_ends_at = time + COOLDOWN;
+    // Bukkit's `EntityChangeBlockEvent` of a stroke that changes the block: cancelled, it does
+    // not count.
+    let previous = b.completion();
+    b.brush_count += 1;
+    let (next, done) = (b.completion(), b.brush_count >= REQUIRED);
+    b.brush_count -= 1;
+    if let Some(user) = user
+        && (done || next != previous)
+    {
+        let state = level.block(pos);
+        let new = if done {
+            turns_into(state)
+        } else {
+            state.set(DUSTED, next)
+        };
+        if !crate::hook_events::change_block_in(level, user, pos, new) {
+            return false;
+        }
+    }
     unpack_loot(level, pos, user, luck, tool);
     let Some(BlockEntity::Brushable(b)) = level.block_entity_mut(pos) else {
         return false;

@@ -301,15 +301,17 @@ pub fn unpack_for_signal(level: &mut Level, pos: BlockPos) {
         kind_of(state.block()),
         Some(Kind::Chest | Kind::TrappedChest)
     ) {
-        super::chest_loot::unpack(level, pos, None);
+        super::chest_loot::unpack_when_ready(level, pos);
         return;
     }
     match menu_provider(level, state, pos).map(|r| r.storage) {
         Some(Storage::Double(a, b)) => {
-            super::chest_loot::unpack(level, a, None);
-            super::chest_loot::unpack(level, b, None);
+            super::chest_loot::unpack_when_ready(level, a);
+            super::chest_loot::unpack_when_ready(level, b);
         }
-        Some(_) => super::chest_loot::unpack(level, pos, None),
+        Some(_) => {
+            super::chest_loot::unpack_when_ready(level, pos);
+        }
         None => {}
     }
 }
@@ -1302,28 +1304,25 @@ pub fn save_name(name: &Option<Component>, out: &mut Compound) {
 }
 
 impl Container {
-    /// Loads the stored fields: a container whose loot table was not rolled yet has no
-    /// stacks (`tryLoadLootTable`, else `loadAllItems`).
+    /// Loads the stored fields: the loot table and the stacks, also those next to a table
+    /// (Paper's `tryLoadLootTable`, see [`super::chest_loot::load`]).
     pub fn load(&mut self, nbt: &Compound) {
         self.custom_name = load_name(nbt);
         self.lock = super::lock::load(nbt);
         (self.loot_table, self.loot_seed) = super::chest_loot::load(nbt);
-        if self.loot_table.is_none() {
-            load_items(nbt, &mut self.items);
-        }
+        load_items(nbt, &mut self.items);
     }
 
-    /// Saves the stored fields (`trySaveLootTable`, else `saveAllItems`): `Items` also when
-    /// empty, except for shulker boxes (`also_when_empty` false).
+    /// Saves the stored fields (`trySaveLootTable`, `saveAllItems`): `Items` also when empty,
+    /// except for shulker boxes (`also_when_empty` false) and next to a loot table.
     pub fn save(&self, out: &mut Compound, also_when_empty: bool) {
         super::lock::save(&self.lock, out);
         save_name(&self.custom_name, out);
-        if !super::chest_loot::save(self.loot_table.as_deref(), self.loot_seed, out) {
-            if also_when_empty {
-                save_items_always(&self.items, out);
-            } else {
-                save_items(&self.items, out);
-            }
+        let table = super::chest_loot::save(self.loot_table.as_deref(), self.loot_seed, out);
+        if also_when_empty && !table {
+            save_items_always(&self.items, out);
+        } else {
+            save_items(&self.items, out);
         }
     }
 }

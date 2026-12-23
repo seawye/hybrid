@@ -56,6 +56,9 @@ pub fn profiles(
     profiles_of(env, source, arg)
 }
 
+/// The level of `/op`, `/ban` and `/whitelist`.
+const OPERATOR_LEVEL: u8 = 3;
+
 /// The profiles of a game profile argument ([`profiles`]).
 pub fn profiles_of(
     env: &Env<'_>,
@@ -94,10 +97,16 @@ pub fn profiles_of(
             // from then on), else the offline UUID.
             let looked_up = || {
                 if global.roster.online_mode {
-                    let (uuid, name) = hybrid_net::services::lookup_profile(
-                        name,
-                        std::time::Duration::from_secs(5),
-                    )?;
+                    // Vanilla's commands that take such names need operator rights; a plugin's
+                    // command may be open to everybody, who must not hold the server up.
+                    let (uuid, name) = if source.level >= OPERATOR_LEVEL {
+                        hybrid_net::services::lookup_profile(
+                            name,
+                            std::time::Duration::from_secs(5),
+                        )
+                    } else {
+                        global.roster.lookups.by_name(name)
+                    }?;
                     global.roster.access.remember_user(uuid, &name);
                     Some(Profile { uuid, name })
                 } else {
@@ -349,7 +358,11 @@ pub fn execute(
         | CommandId::TimeAdd
         | CommandId::TimePause
         | CommandId::TimeResume
-        | CommandId::TimeRate => time(source, global, parsed),
+        | CommandId::TimeRate => time(
+            source,
+            (global, env.level_ref(source.world).as_deref()),
+            parsed,
+        ),
         CommandId::GameRuleQuery(index) => Ok(survival::game_rule_query(
             source,
             global,
@@ -362,7 +375,8 @@ pub fn execute(
                 (None, Some(i)) => *i,
                 (None, None) => return Err(missing("value")),
             };
-            survival::game_rule_set(source, global, env.frame, rule, value)
+            let level = env.level_ref(source.world);
+            survival::game_rule_set(source, (global, level.as_deref()), env.frame, rule, value)
         }
         CommandId::KillSelf | CommandId::KillTargets => {
             let victims = if parsed.command == CommandId::KillSelf {
@@ -518,7 +532,10 @@ fn execute_other(
             super::world_cmd::spawn_point(&targets, &parsed.args, source, env)
         }
         CommandId::DifficultyQuery => Ok(super::world_cmd::difficulty_query(source, global)),
-        CommandId::DifficultySet(id) => super::world_cmd::difficulty_set(source, global, id),
+        CommandId::DifficultySet(id) => {
+            let level = env.level_ref(source.world);
+            super::world_cmd::difficulty_set(source, (global, level.as_deref()), id)
+        }
         CommandId::DefaultGameMode => {
             super::world_cmd::default_game_mode(&parsed.args, source, env)
         }
@@ -603,7 +620,7 @@ fn teleport(
 /// The `time` commands of `execute`.
 fn time(
     source: &CommandSource,
-    global: &crate::Parts<'_>,
+    (global, level): (&crate::Parts<'_>, Option<&hybrid_game::level::Level>),
     parsed: &Parsed<CommandId>,
 ) -> Result<i32, CommandError> {
     let clock = survival::clock(
@@ -628,18 +645,18 @@ fn time(
         }
         CommandId::TimeSet => {
             let time = parsed.args.time("time").ok_or_else(|| missing("time"))?;
-            survival::time_set(source, global, clock, *time)
+            survival::time_set(source, (global, level), clock, *time)
         }
         CommandId::TimeSetMarker => {
             let marker = parsed
                 .args
                 .identifier("timemarker")
                 .ok_or_else(|| missing("timemarker"))?;
-            survival::time_set_marker(source, global, clock, marker)
+            survival::time_set_marker(source, (global, level), clock, marker)
         }
         CommandId::TimeAdd => {
             let time = parsed.args.time("time").ok_or_else(|| missing("time"))?;
-            Ok(survival::time_add(source, global, clock, *time))
+            Ok(survival::time_add(source, (global, level), clock, *time))
         }
         CommandId::TimePause => survival::time_pause(source, global, clock, true),
         CommandId::TimeResume => survival::time_pause(source, global, clock, false),

@@ -4,7 +4,7 @@ use crate::mob_kind::Kind;
 use crate::physics::Blocks;
 use crate::state::context::{Env, MobContext};
 use crate::state::hooks::{GameHooks, HookWorld};
-use crate::state::inventory::PlayerInventory;
+use crate::state::inventory::{Drop, PlayerInventory};
 use crate::state::{Entities, Level};
 use hybrid_base::{Aabb, BlockPos, Vec3};
 use hybrid_config::GameMode;
@@ -15,6 +15,7 @@ use hybrid_protocol::packets::play::serverbound::Hand;
 use hybrid_world::entity::EntityId;
 
 pub(crate) trait PlayerActions {
+    fn check_inventory_in(level: &mut Level, player: EntityId);
     fn apply_pending_teleports(ents: &mut Entities, env: &mut Env<'_>, player: EntityId);
     fn is_flying_vehicle(ents: &Entities, vehicle: EntityId) -> bool;
     fn no_blocks_around(blocks: &dyn Blocks, aabb: Aabb) -> bool;
@@ -33,6 +34,7 @@ pub(crate) trait PlayerActions {
         stack: ItemStack,
         thrown: bool,
     );
+    fn drop_in_level(level: &mut Level, player: EntityId, drop: Drop) -> Option<EntityId>;
     fn translate(key: &str) -> Option<String>;
     fn teleport_event(
         hooks: Option<&dyn GameHooks>,

@@ -9,36 +9,62 @@
 //! tables, dynamic ones and tags through [`Registries`]); unknown fields are ignored like
 //! `RecordCodecBuilder` does.
 
+use std::borrow::Cow;
+
 use hybrid_data::names;
 use hybrid_data::registry::{Registry, qualify};
 use hybrid_nbt::{Compound, Tag};
 
 use super::{
-    MAX_NESTING, RegistryNames, compound, elements, is_transient, snbt_or_compound, string,
-    type_by_name,
+    RegistryNames, compound, elements, is_transient, snbt_or_compound, string, type_by_name,
 };
 use crate::codec::{Error, Result};
 use crate::components::Registries;
+use crate::work::{At, Work};
 
 /// `DataComponentPredicate.CODEC`: predicate types (or component types for "any value") with
 /// their predicate.
 pub fn check_predicates(tag: &Tag, registries: &dyn Registries) -> Result<()> {
-    Check::new(registries).predicates(tag)
+    Check::new(registries, At::start(&Work::stored())).predicates(tag)
 }
 
 /// One predicate of predicate type `name` (`DataComponentPredicate.Type.codec()`).
 pub fn check_predicate(name: &str, tag: &Tag, registries: &dyn Registries) -> Result<()> {
-    Check::new(registries).predicate(&qualify(name), tag)
+    check_predicate_at(name, tag, registries, At::start(&Work::stored()))
+}
+
+/// [`check_predicate`] inside a value being decoded.
+pub(crate) fn check_predicate_at(
+    name: &str,
+    tag: &Tag,
+    registries: &dyn Registries,
+    at: At<'_>,
+) -> Result<()> {
+    Check::new(registries, at).predicate(&qualify(name), tag)
 }
 
 /// `ItemPredicate.CODEC` (the `lock` component).
 pub fn check_item_predicate(tag: &Tag, registries: &dyn Registries) -> Result<()> {
-    Check::new(registries).item(tag)
+    check_item_predicate_at(tag, registries, At::start(&Work::stored()))
+}
+
+/// [`check_item_predicate`] inside a value being decoded.
+pub(crate) fn check_item_predicate_at(
+    tag: &Tag,
+    registries: &dyn Registries,
+    at: At<'_>,
+) -> Result<()> {
+    Check::new(registries, at).item(tag)
 }
 
 /// `DataComponentPatch.CODEC`: component values by persistent key, removals as `!key`.
 pub fn check_patch(tag: &Tag, registries: &dyn Registries) -> Result<()> {
-    Check::new(registries).patch(tag)
+    check_patch_at(tag, registries, At::start(&Work::stored()))
+}
+
+/// [`check_patch`] inside a value being decoded.
+pub(crate) fn check_patch_at(tag: &Tag, registries: &dyn Registries, at: At<'_>) -> Result<()> {
+    Check::new(registries, at).patch(tag)
 }
 
 /// Name lookups for the conversion: only whether a name exists matters.
@@ -59,7 +85,7 @@ impl Registries for Lookup<'_> {
 }
 
 impl RegistryNames for Lookup<'_> {
-    fn entry_name(&self, _: &str, _: usize) -> Option<std::borrow::Cow<'_, str>> {
+    fn entry_name(&self, _: &str, _: usize) -> Option<Cow<'_, str>> {
         None
     }
 
@@ -73,7 +99,7 @@ type FieldCheck<'f, 'r> = &'f dyn Fn(&mut Check<'r>, &Tag) -> Result<()>;
 
 struct Check<'r> {
     lookup: Lookup<'r>,
-    depth: u32,
+    at: At<'r>,
 }
 
 /// `MinMaxBounds` element type.
@@ -84,27 +110,29 @@ enum Bound {
 }
 
 impl<'r> Check<'r> {
-    fn new(registries: &'r dyn Registries) -> Self {
+    fn new(registries: &'r dyn Registries, at: At<'r>) -> Self {
         Self {
             lookup: Lookup(registries),
-            depth: 0,
+            at: At {
+                check_only: true,
+                ..at
+            },
         }
     }
 
     fn nested(&mut self, f: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
-        self.depth = self.depth.saturating_add(1);
-        let result = if self.depth > MAX_NESTING {
-            Err(Error::Invalid("predicates nested too deeply"))
-        } else {
-            f(self)
-        };
-        self.depth = self.depth.saturating_sub(1);
+        let outer = self.at;
+        self.at = outer.deeper()?;
+        let result = f(self);
+        self.at = outer;
         result
     }
 
     /// One component value in its persistent form (`DataComponentType.codec()`).
     fn component(&self, type_id: u16, tag: &Tag) -> Result<()> {
-        super::from_nbt(type_id, tag, &self.lookup).map(drop)
+        super::Conv::new(&self.lookup, self.at.deeper()?)
+            .checked(type_id, tag)
+            .map(drop)
     }
 
     /// `DataComponentType.PERSISTENT_CODEC`: a registered, non-transient component type.
@@ -127,11 +155,11 @@ impl<'r> Check<'r> {
                         Err(Error::Invalid("unknown tag"))
                     };
                 }
-                vec![tag.clone()]
+                Cow::Borrowed(std::slice::from_ref(tag))
             }
             _ => elements(tag)?,
         };
-        for name in &names {
+        for name in names.iter() {
             let name = string(name)?;
             if !self.entry_exists(registry, name) {
                 return Err(Error::Invalid("unknown registry entry name"));
@@ -201,8 +229,8 @@ impl<'r> Check<'r> {
     }
 
     /// `ComponentSerialization.CODEC`.
-    fn text(tag: &Tag) -> Result<()> {
-        crate::text::Component::try_from_nbt(tag)
+    fn text(&self, tag: &Tag) -> Result<()> {
+        crate::text::Component::from_nbt_at(tag, self.at)
             .map(drop)
             .map_err(|_| Error::Invalid("text component"))
     }
@@ -225,12 +253,14 @@ impl<'r> Check<'r> {
     ) -> Result<()> {
         let c = compound(tag)?;
         if let Some(contains) = c.get("contains") {
-            for e in &elements(contains)? {
+            for e in elements(contains)?.iter() {
+                self.at.work.charge(1)?;
                 element(self, e)?;
             }
         }
         if let Some(counts) = c.get("count") {
-            for entry in &elements(counts)? {
+            for entry in elements(counts)?.iter() {
+                self.at.work.charge(1)?;
                 let entry = compound(entry)?;
                 element(
                     self,
@@ -271,12 +301,13 @@ impl<'r> Check<'r> {
     }
 
     fn predicate(&mut self, name: &str, tag: &Tag) -> Result<()> {
+        self.at.work.charge(1)?;
         let short = name.strip_prefix("minecraft:").unwrap_or(name);
         let ints = |_: &mut Self, t: &Tag| Self::bounds(t, Bound::Int);
         match short {
             "damage" => self.fields(compound(tag)?, &[("durability", &ints), ("damage", &ints)]),
             "enchantments" | "stored_enchantments" => {
-                for e in &elements(tag)? {
+                for e in elements(tag)?.iter() {
                     self.fields(
                         compound(e)?,
                         &[
@@ -327,7 +358,7 @@ impl<'r> Check<'r> {
                 compound(tag)?,
                 &[
                     ("pages", &|s: &mut Self, t: &Tag| {
-                        s.collection(t, &|_: &mut Self, t: &Tag| Self::text(t))
+                        s.collection(t, &|s: &mut Self, t: &Tag| s.text(t))
                     }),
                     ("author", &|_: &mut Self, t: &Tag| Self::string(t)),
                     ("title", &|_: &mut Self, t: &Tag| Self::string(t)),

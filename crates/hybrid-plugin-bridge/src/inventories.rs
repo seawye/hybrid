@@ -4,6 +4,7 @@
 use hybrid_data::names;
 use hybrid_plugin_host::lockcheck::CheckedMutex;
 use std::collections::HashMap;
+use std::hash::BuildHasher;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError};
 
@@ -225,8 +226,7 @@ pub(super) fn set_menu_stack(
             return false;
         }
         stacks.link_inventory(world);
-        slots.set_item(w_data.as_deref(), slot, stack);
-        slots.set_changed(w_data.as_deref(), slot);
+        slots.container_set_item(w_data.as_deref(), slot, stack);
         let current = slots.item(slot).clone();
         let state = slots.state();
         state.set_remote(slot, &current);
@@ -407,7 +407,7 @@ impl InventoriesRead for PluginWorld<'_> {
     }
 
     fn offers(&self, holder: &Holder, out: &mut dyn FnMut(&MerchantOffer)) -> Result<()> {
-        let offers = holders::offers(self.0.level(), holders::checked(holder)?)?;
+        let offers = holders::offers(self, holders::checked(holder)?)?;
         holders::deliver_offers(&self.1.plugin().item_stacks, &offers, out)
     }
 
@@ -426,6 +426,42 @@ impl InventoriesRead for PluginWorld<'_> {
         )?;
         holders::deliver_contents(stacks, items, out)
     }
+
+    fn player_stamps(&self, player: Uuid, out: &mut [u64]) -> Result<()> {
+        let entities = self.0.entities();
+        let id = entity(entities, player.to_u128())?;
+        let player = entities
+            .player(id)
+            .ok_or_else(|| Error::not_found("no such player"))?;
+        stamp_player(&player.inventory, |_| None, out)
+    }
+}
+
+/// The stacks of a player that `player_stamps` reads, in its order.
+pub(crate) const STAMPED: usize = PLAYER_INVENTORY_SLOTS + 1 + 4 + 27;
+
+/// The stamps of a player's stacks; `lent` answers a slot that an event lends elsewhere.
+pub(crate) fn stamp_player<'a>(
+    inventory: &'a PlayerInventory,
+    lent: impl Fn(EntitySlot) -> Option<&'a ItemStack>,
+    out: &mut [u64],
+) -> Result<()> {
+    if out.len() > STAMPED {
+        return Err(Error::invalid("a player has 73 stamped slots"));
+    }
+    for (i, stamp) in out.iter_mut().enumerate() {
+        let slot = match i {
+            0..PLAYER_INVENTORY_SLOTS => EntitySlot::Inventory(i),
+            PLAYER_INVENTORY_SLOTS => EntitySlot::Cursor,
+            42..46 => EntitySlot::Craft(i - 42),
+            _ => EntitySlot::EnderChest(i - 46),
+        };
+        let stack = lent(slot)
+            .or_else(|| items::player_slot_ref(inventory, slot))
+            .unwrap_or(&ItemStack::EMPTY);
+        *stamp = hybrid_base::hash::FxBuildHasher.hash_one(stack).max(1);
+    }
+    Ok(())
 }
 
 impl InventoriesWrite for PluginWorld<'_> {
@@ -704,6 +740,13 @@ impl InventoriesRead for LevelView<'_> {
         if let Some(inventory) = self.menu_inventory(player.to_u128()) {
             return self.stacks.insert(inventory.carried().clone());
         }
+        // Events of a player whose data is in its world, some without the level.
+        if let Ok(entities) = self.entities()
+            && let Some(id) = entities.player_by_uuid(player.to_u128())
+            && let Some(data) = entities.player(id)
+        {
+            return self.stacks.insert(data.inventory.carried().clone());
+        }
         cursor_handle(self.stacks, self, player)
     }
 
@@ -754,12 +797,41 @@ impl InventoriesRead for LevelView<'_> {
         holders::deliver_contents(self.stacks, items, out)
     }
 
+    fn player_stamps(&self, player: Uuid, out: &mut [u64]) -> Result<()> {
+        let uuid = player.to_u128();
+        let entities = self.entities();
+        let inventory = if let Some(inventory) = self.player_inventory(uuid) {
+            inventory
+        } else {
+            let entities = entities?;
+            let id = entity(entities, uuid)?;
+            &entities
+                .player(id)
+                .ok_or_else(|| Error::not_found("no such player"))?
+                .inventory
+        };
+        // A menu over a player's storage holds its slots itself while an event lends it.
+        let storage = self.lent.as_ref().and_then(|(_, lent)| {
+            let (owner, ender) = lent.storage_owner()?;
+            (owner == uuid).then(|| (lent.slots(), ender))
+        });
+        stamp_player(
+            inventory,
+            |slot| match (slot, storage) {
+                (EntitySlot::Inventory(i @ 0..36), Some((slots, false)))
+                | (EntitySlot::EnderChest(i), Some((slots, true))) => Some(slots.item(i)),
+                _ => None,
+            },
+            out,
+        )
+    }
+
     fn offers(&self, holder: &Holder, out: &mut dyn FnMut(&MerchantOffer)) -> Result<()> {
         let holder = holders::checked(holder)?;
         if let Some(Lent::Menu(lent)) = self.lent_holder(holder) {
             return holders::deliver_offers(self.stacks, menu_extras::lent_offers(lent)?, out);
         }
-        let offers = holders::offers(self.level()?, holder)?;
+        let offers = holders::offers(self, holder)?;
         holders::deliver_offers(self.stacks, &offers, out)
     }
 
@@ -826,8 +898,7 @@ impl LevelView<'_> {
                     store.link_inventory(world);
                 }
                 for (i, stack) in (start..end).zip(new) {
-                    slots.set_item(data, i, stack);
-                    slots.set_changed(data, i);
+                    slots.container_set_item(data, i, stack);
                 }
                 Ok(())
             }
@@ -865,6 +936,9 @@ impl LevelView<'_> {
 
     // Block picks lend the inventory separately, entity picks lend the entity store.
     fn menu_inventory(&self, player: u128) -> Option<&PlayerInventory> {
+        if self.entities().is_ok_and(Entities::menu_out) {
+            return None;
+        }
         self.player_inventory(player).or_else(|| {
             if self.picker != Some(player) {
                 return None;
@@ -915,11 +989,13 @@ impl InventoriesWrite for LevelView<'_> {
         {
             self.stacks.link_inventory(self.id);
             let slots = lent.slots_mut();
-            slots.set_item(None, i, stack);
-            slots.set_changed(None, i);
+            slots.container_set_item(None, i, stack);
             return Ok(());
         }
         let uuid = holder.to_u128();
+        let Some(stack) = self.set_dying_slot(uuid, slot, stack)? else {
+            return Ok(());
+        };
         let allow_menu_slots = self.picker.is_none() && self.player_inventory(uuid).is_some();
         let inventory = self.event_inventory(uuid)?;
         let slot = lent_slot(inventory, slot)?;
@@ -952,8 +1028,7 @@ impl InventoriesWrite for LevelView<'_> {
             (lent.slots_mut(), slot)
         };
         stacks.link_inventory(world);
-        slots.set_item(game_data, slot, stack);
-        slots.set_changed(game_data, slot);
+        slots.container_set_item(game_data, slot, stack);
         Ok(())
     }
 

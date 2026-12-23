@@ -14,15 +14,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// distance.
 pub const HUGE_PAGES_MIN_MEMORY: u64 = 2 << 30;
 
-/// Huge pages were turned off before the allocator started ([`huge_pages_off_at_start`]).
-static OFF_AT_START: AtomicBool = AtomicBool::new(false);
-
 /// Turns huge pages off for the process before the allocator maps its first memory: the release
 /// builds call it from a constructor where `auto` would turn them off (`hybrid`'s
 /// `alloc.rs`), so the start's memory is not backed by them either. The configuration file can
 /// still turn them on again ([`HugePageState::setup`]). Allocates nothing.
 pub fn huge_pages_off_at_start() {
-    OFF_AT_START.store(true, Ordering::Relaxed);
     hybrid_platform::limits::set_huge_pages_off(true);
 }
 
@@ -39,13 +35,10 @@ impl HugePageState {
     /// Applies `setting` for a server with the memory budget `memory` and logs what changed.
     pub(crate) fn setup(&self, setting: HugePages, memory: Option<u64>) {
         let always = hybrid_platform::limits::huge_pages_always();
-        let at_start = OFF_AT_START.load(Ordering::Relaxed);
         match setting {
-            HugePages::System => {
-                if at_start {
-                    self.set_off(false);
-                }
-            }
+            // Also when the constructor left them on: a process started by `exec` from an
+            // idle server (waking from `performance.sleep`, an update) inherits them off.
+            HugePages::System => self.set_off(false),
             HugePages::Off => {
                 self.set_off(true);
                 if always {
@@ -65,9 +58,7 @@ impl HugePageState {
                 );
             }
             HugePages::Auto => {
-                if at_start {
-                    self.set_off(false);
-                }
+                self.set_off(false);
                 self.off_when_idle.store(true, Ordering::Relaxed);
                 log::info!(
                     "Transparent huge pages: as the system sets them (always), off while the \

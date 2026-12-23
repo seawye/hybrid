@@ -28,6 +28,12 @@ decl! {
             /// world editor's fast mode; block entities, points of interest, heightmaps and
             /// light follow the new blocks either way.
             UPDATE = 2,
+            /// Since 1.5. Writes load each compound of [`ChunkData::block_entities_in`] as the
+            /// whole data of its block entity (`BlockEntity.loadWithComponents`: what it leaves
+            /// out gets its default) instead of merging it. Position and type are the block's;
+            /// what the old data held is gone, not dropped. A compound without a position inside
+            /// the chunk is [`status::INVALID_ARGUMENT`], nothing is written then.
+            REPLACE_BLOCK_ENTITIES = 4,
         }
         /// Since 1.4. Limits of the chunks interface.
         pub mod chunk_limits: u32 {
@@ -43,7 +49,7 @@ decl! {
     }
     structs {
         /// One 16×16×16 section of a [`ChunkData`]: block states as a palette with 4096
-        /// indices, and the 64 biomes.
+        /// indices, and the biomes.
         pub struct ChunkSection {
             /// Size of this record in bytes.
             pub size: u32,
@@ -60,7 +66,10 @@ decl! {
             pub indices: ItemsMut<u16>,
             /// 64 numeric biome ids (the order of `data.registry_entries` for
             /// `minecraft:worldgen/biome`) at `(y * 4 + z) * 4 + x` in quart coordinates; empty
-            /// to skip them. In writes an entry of `u32::MAX` keeps the biome that is there.
+            /// to skip them. In writes an entry of `u32::MAX` keeps the biome that is there. A
+            /// read gives a cell the biome of its first block, a write sets all 64 blocks of it.
+            /// Since 1.5 also 4096 entries, the biome of each block at `(y * 16 + z) * 16 + x`
+            /// like `indices`; the length tells which.
             pub biomes: ItemsMut<u32>,
         }
         /// A batch of whole sections of one chunk for `read` and `write`.
@@ -115,7 +124,7 @@ decl! {
 
 interface! {
     /// Chunks of a world.
-    pub interface Chunks = "hybrid.chunks" (1, 4), export hybrid_chunks {
+    pub interface Chunks = "hybrid.chunks" (1, 5), export hybrid_chunks {
         /// How far a chunk is loaded ([`chunk_state`]).
         fn state(ctx: Ctx, world: WorldHandle, x: i32, z: i32) -> u32 [read(world)];
         /// Loads a chunk now, generating it when it never was: the owner waits. It stays loaded

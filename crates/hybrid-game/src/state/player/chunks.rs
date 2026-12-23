@@ -51,8 +51,4 @@ pub struct PlayerChunks {
     /// The chunks sent (true) and forgotten (false) since [`PlayerChunks::take_reported`],
     /// for the plugin events of the player's tick; at most [`MAX_REPORTED`].
     pub(crate) reported: Vec<(ChunkPos, bool)>,
-    /// The entities (by UUID) plugins told this player to see (true) or not to see (false)
-    /// otherwise than by their default (`Player.showEntity` / `hideEntity`); empty for nearly
-    /// every player, and then the entity tracker never asks.
-    pub entity_overrides: hybrid_base::hash::FxHashMap<u128, bool>,
 }

@@ -35,11 +35,11 @@ pub(crate) fn ignite(fire_ticks: &mut i32, by: Ignite) {
 }
 
 /// The fire part at the end of `applyEffectsFromBlocks`, `previous` being the count before the
-/// way: water on the way and rain put it out (`clearFire`); a vehicle not burning and not
+/// way: rain puts it out (`clearFire`); a vehicle not burning and not
 /// ignited on the way has no count left (`-getFireImmuneTicks()`). Whether it went out
 /// (`playEntityOnFireExtinguishedSound`).
-pub(crate) fn settle(fire_ticks: &mut i32, previous: i32, water: bool, rain: bool) -> bool {
-    if water || rain {
+pub(crate) fn settle(fire_ticks: &mut i32, previous: i32, rain: bool) -> bool {
+    if rain {
         *fire_ticks = (*fire_ticks).min(0);
     }
     if *fire_ticks <= 0 && *fire_ticks <= previous {
@@ -96,15 +96,15 @@ mod tests {
         assert_eq!(t, 160);
         ignite(&mut t, Ignite::Lava);
         assert_eq!(t, 300);
-        // Water puts it out; a count set below 0 without fire is gone after the way.
-        assert!(settle(&mut t, 300, true, false));
+        // Rain puts it out; a count set below 0 without fire is gone after the way.
+        assert!(settle(&mut t, 300, true));
         assert_eq!(t, 0);
         let mut t = -50;
-        assert!(!settle(&mut t, -50, false, false));
+        assert!(!settle(&mut t, -50, false));
         assert_eq!(t, 0);
         // Burning on: kept, and a boat hurts every 20th tick outside lava.
         let mut t = 40;
-        assert!(!settle(&mut t, 40, false, false));
+        assert!(!settle(&mut t, 40, false));
         assert!(burn(&mut t, false));
         assert_eq!(t, 39);
         let mut t = 40;

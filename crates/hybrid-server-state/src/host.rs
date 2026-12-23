@@ -3,6 +3,10 @@
 
 use std::path::PathBuf;
 
+/// The tag of the development build this program is (`dev-YYYYMMDD-HHMM`, set as
+/// `HYBRID_DEV_BUILD` by the dev build workflow); `None` for releases and own builds.
+pub const DEV_BUILD: Option<&str> = option_env!("HYBRID_DEV_BUILD");
+
 /// What the program around the server lets it do with the process (`ServerBuilder::host` of `hybrid-server`).
 /// The default is an embedding application: the server replaces no program and keeps no
 /// players across a restart.

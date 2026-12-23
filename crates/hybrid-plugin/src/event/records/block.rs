@@ -82,6 +82,20 @@ impl<'a> BlockDropEvent<'a> {
     pub fn block_entity(&self) -> &'a str {
         self.lent.str(self.raw.block_entity)
     }
+
+    ///  Since 1.48. The item entity of each entry of `drops`, made but not yet in the
+    ///  world: a handler reads and changes them (their stacks too) with the entity
+    ///  functions, and one it removes does not drop. Entity queries leave them out. What
+    ///  is left joins the world after the event.
+    pub fn entities(&self) -> &'a [abi::Uuid] {
+        self.lent.items(self.raw.entities)
+    }
+
+    ///  Since 1.48. One byte per entry of `entities`, 1 at the start: a handler sets an
+    ///  entry to 0 so that item does not drop.
+    pub fn add(&mut self) -> &mut [u8] {
+        self.lent.items_mut(self.raw.add)
+    }
 }
 
 ///  `BLOCK_GROW`, `BLOCK_FORM`, `BLOCK_SPREAD`, `BLOCK_FADE`, `LEAVES_DECAY` and

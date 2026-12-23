@@ -379,7 +379,11 @@ pub fn set_target_goals(m: &mut MobData) {
 
 /// `finalizeSpawn`: the variant of the biome (`#spawns_snow_foxes`), kits from the third of
 /// a group, the item in the mouth.
-pub fn finalize_spawn(m: &mut MobData, ctx: &mut SpawnContext<'_>) {
+pub fn finalize_spawn(
+    m: &mut MobData,
+    ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
+) {
     let variant = i32::from(ctx.biome_is(hybrid_data::tags::biome::SPAWNS_SNOW_FOXES));
     m.variant = if let GroupData::Fox(v) = ctx.group {
         v
@@ -393,14 +397,14 @@ pub fn finalize_spawn(m: &mut MobData, ctx: &mut SpawnContext<'_>) {
     }
     set_target_goals(m);
     // `populateDefaultEquipmentSlots`.
-    if m.random.next_float() < 0.2 {
-        let odds = m.random.next_float();
+    if random.next_float() < 0.2 {
+        let odds = random.next_float();
         let item = if odds < 0.05 {
             names::item::EMERALD
         } else if odds < 0.2 {
             names::item::EGG
         } else if odds < 0.4 {
-            if m.random.next_boolean() {
+            if random.next_boolean() {
                 names::item::RABBIT_FOOT
             } else {
                 names::item::RABBIT_HIDE
@@ -446,43 +450,49 @@ pub fn ambient_sound_at(t: &mut Tick<'_, '_>) -> &'static str {
     names::sound_event::ENTITY_FOX_AMBIENT
 }
 
+/// `isConsumableFood`: the `food` and `consumable` components.
 fn is_consumable_food(s: &ItemStack) -> bool {
-    super::is_food_item(s)
+    hybrid_item::consumable::food(s).is_some() && hybrid_item::consumable::is_consumable(s)
 }
 
-/// `Fox.aiStep`: eating the food in the mouth, the aggro sound while defending.
-pub fn ai_step(t: &mut Tick<'_, '_>) {
-    if t.mob_ref().is_alive() {
-        st_mut(t.mob()).ticks_since_eaten += 1;
-        let held = t.mob_ref().equipment.get(EquipmentSlot::MainHand).clone();
-        let can_eat = is_consumable_food(&held)
-            && t.target().is_none()
-            && t.on_ground()
-            && !flag_of(t.mob_ref(), SLEEPING);
-        if can_eat {
-            let since = st(t.mob_ref()).ticks_since_eaten;
-            if since > 600 {
-                // `finishUsingItem`: the food is eaten and heals.
-                let heal = super::food_nutrition(&held).unwrap_or(0.0);
-                let m = t.mob();
-                super::heal(m, heal);
-                let mut rest = held;
-                rest.shrink(1);
-                m.equipment.set(EquipmentSlot::MainHand, rest);
-                st_mut(m).ticks_since_eaten = 0;
-                crate::mob::equipment::broadcast(t);
-            } else if since > 560 && t.mob().random.next_float() < 0.1 {
-                crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_FOX_EAT, 1.0, 1.0);
-                let id = t.id;
-                crate::mob::living::entity_event(t, id, 45);
+/// `Fox.aiStep` before `super.aiStep()`: eating the food in the mouth.
+pub fn ai_step_start(t: &mut Tick<'_, '_>) {
+    if !t.mob_ref().is_alive() || t.mob_ref().no_ai {
+        return;
+    }
+    let s = st_mut(t.mob());
+    s.ticks_since_eaten += 1;
+    let since = s.ticks_since_eaten;
+    let can_eat = since > 560
+        && is_consumable_food(t.mob_ref().equipment.get(EquipmentSlot::MainHand))
+        && t.target().is_none()
+        && t.on_ground()
+        && !flag_of(t.mob_ref(), SLEEPING);
+    if can_eat {
+        if since > 600 {
+            st_mut(t.mob()).eating = true;
+            crate::mob::consume::finish_using_item(t, None);
+            if !t.exists() {
+                return;
             }
-        }
-        let target_alive = t.target().and_then(|id| t.other(id)).is_some();
-        if !target_alive {
-            set_flag(t, CROUCHING, false);
-            set_flag(t, INTERESTED, false);
+            let s = st_mut(t.mob());
+            s.eating = false;
+            s.ticks_since_eaten = 0;
+        } else if t.mob().random.next_float() < 0.1 {
+            crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_FOX_EAT, 1.0, 1.0);
+            let id = t.id;
+            crate::mob::living::entity_event(t, id, 45);
         }
     }
+    let target_alive = t.target().and_then(|id| t.other(id)).is_some();
+    if !target_alive {
+        set_flag(t, CROUCHING, false);
+        set_flag(t, INTERESTED, false);
+    }
+}
+
+/// `Fox.aiStep` after `super.aiStep()`: the aggro sound while defending.
+pub fn ai_step(t: &mut Tick<'_, '_>) {
     if flag_of(t.mob_ref(), DEFENDING) && t.mob().random.next_float() < 0.05 {
         crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_FOX_AGGRO, 1.0, 1.0);
     }
@@ -532,6 +542,23 @@ pub fn hurt_filter(h: &mut Hurt<'_, '_>, amount: f32) -> Option<f32> {
 /// `dropAllDeathLoot`: the item in the mouth drops first (equipment drops handle it with a
 /// guaranteed chance).
 pub fn on_die(_h: &mut Hurt<'_, '_>) {}
+
+/// `Fox.dropAllDeathLoot`: the item in the mouth always drops, before the other loot and
+/// whatever `mob_drops` says. Moved out of the slot, so the equipment drops leave it alone.
+/// A fox its food kills has used up one of the stack: the dropped stack is the one it eats.
+/// The stack held and the one that drops; `None` for other mobs.
+pub fn take_mouth_item(m: &mut MobData) -> Option<(ItemStack, ItemStack)> {
+    if m.kind != Kind::Fox {
+        return None;
+    }
+    let hand = usize::from(EquipmentSlot::MainHand.ordinal());
+    let held = std::mem::take(&mut m.equipment.items[hand]);
+    let mut stack = held.clone();
+    if st(m).eating {
+        stack.shrink(1);
+    }
+    Some((held, stack))
+}
 
 /// `getBreedOffspring`: a parent's variant; the players that fed the parents are trusted. A
 /// bred kit gets no prey target goals (`setTargetGoals` runs only in `finalizeSpawn` and
@@ -658,9 +685,8 @@ pub fn pick_up(t: &mut Tick<'_, '_>, item: EntityId) -> bool {
         crate::mob::equipment::spawn_at_location(t, old, 1.0);
         crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_FOX_SPIT, 1.0, 1.0);
     }
+    crate::equip::tick_set_item_slot(t, EquipmentSlot::MainHand, stack.with_count(1));
     let m = t.mob();
-    m.equipment
-        .set(EquipmentSlot::MainHand, stack.with_count(1));
     m.equipment.set_guaranteed_drop(EquipmentSlot::MainHand);
     st_mut(m).ticks_since_eaten = 0;
     crate::mob::equipment::take(t, item, count);
@@ -1292,7 +1318,7 @@ pub fn tick(t: &mut Tick<'_, '_>, g: &mut Goal) {
                 crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_FOX_SNIFF, 1.0, 1.0);
             }
             let target = BlockPos::new(base.block_pos.x, base.block_pos.y + 1, base.block_pos.z);
-            base.tick(t, target, 2.0);
+            base.tick_with(t, target, 2.0, 100);
         }
         Goal::SearchForItems => {
             if t.mob_ref()
@@ -1333,22 +1359,27 @@ fn eat_berries(t: &mut Tick<'_, '_>, pos: BlockPos) {
     match state.block().name() {
         names::block::SWEET_BERRY_BUSH => {
             let age: i32 = state.get(AGE).unwrap_or(0);
-            let mut count = 1 + t.mob().random.next_int_bounded(2) + i32::from(age == 3);
+            if state
+                .with(AGE, 1)
+                .is_some_and(|s| !t.may_change_block(pos, s))
+            {
+                return;
+            }
+            let mut count = 1 + t.env.random.next_int_bounded(2) + i32::from(age == 3);
             if t.mob_ref()
                 .equipment
                 .get(EquipmentSlot::MainHand)
                 .is_empty()
             {
-                t.mob().equipment.set(
-                    EquipmentSlot::MainHand,
-                    equipment::stack(names::item::SWEET_BERRIES),
-                );
+                let berry = equipment::stack(names::item::SWEET_BERRIES);
+                crate::equip::tick_set_item_slot(t, EquipmentSlot::MainHand, berry);
                 crate::mob::equipment::broadcast(t);
                 count -= 1;
             }
             if count > 0 {
                 let berries = equipment::stack(names::item::SWEET_BERRIES).with_count(count);
-                crate::mob::equipment::spawn_at_location(t, berries, 0.0);
+                t.cx.actions
+                    .push(crate::mob::WorldAction::PopResource(pos, berries));
             }
             crate::mob::kinds::play_sound(
                 t,
@@ -1359,22 +1390,14 @@ fn eat_berries(t: &mut Tick<'_, '_>, pos: BlockPos) {
             if let Some(s) = state.with(AGE, 1) {
                 t.cx.actions
                     .push(crate::mob::WorldAction::SetBlock(pos, s, 2));
+                let event = crate::game_events::events().block_change;
+                let at = crate::game_events::center(pos);
+                crate::mob::living::post_game_event(t, event, at, None);
             }
         }
         names::block::CAVE_VINES | names::block::CAVE_VINES_PLANT => {
-            // `CaveVines.use`: the glow berries pop out.
-            let berries = equipment::stack(names::item::GLOW_BERRIES);
-            crate::mob::equipment::spawn_at_location(t, berries, 0.0);
-            crate::mob::kinds::play_sound(
-                t,
-                names::sound_event::BLOCK_CAVE_VINES_PICK_BERRIES,
-                1.0,
-                1.0,
-            );
-            if let Some(s) = state.with(BERRIES, false) {
-                t.cx.actions
-                    .push(crate::mob::WorldAction::SetBlock(pos, s, 2));
-            }
+            t.cx.actions
+                .push(crate::mob::WorldAction::PickGlowBerries(pos, t.id));
         }
         _ => {}
     }

@@ -370,7 +370,9 @@ pub fn contact_damage(
         else {
             continue;
         };
-        let kind = env.types.named(&damage.damage_type);
+        let Some(kind) = env.types.kind(&damage.damage_type) else {
+            continue;
+        };
         let source = if damage.attribute_to_source || ents.player(other).is_some() {
             crate::mob::combat::entity_source(ents, kind, cube, cube)
         } else {

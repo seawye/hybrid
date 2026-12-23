@@ -134,6 +134,7 @@ impl Client {
         if status != bp::play_status(bp::status::LOGIN_SUCCESS) {
             return err("login failed");
         }
+        client.rak.logged_in();
         client.recv(id::RESOURCE_PACKS_INFO).await?;
         client
             .send(id::RESOURCE_PACK_CLIENT_RESPONSE, &pack_response(2))
@@ -333,20 +334,44 @@ pub fn block_runtime_id(v: &Version, java_state: u16) -> u32 {
     u32::from(v.palette.blocks().entry(u32::from(java_state)) & !crate::data::WATERLOGGED)
 }
 
-/// Encodes `inventory_transaction`: use the held item on a block face.
-pub fn use_item_on(v: &Version, pos: [i32; 3], face: u8, hotbar: i32, click: [f32; 3]) -> Vec<u8> {
+/// The start of `inventory_transaction` of a kind (2: use item, 4: release item).
+fn transaction(v: &Version, kind: u32) -> Vec<u8> {
     let mut out = Vec::new();
     io::write_vari32(&mut out, 0); // legacy request id
     out.push(0); // no legacy slots
     if v.before_26_50() {
         out.push(1);
     }
-    io::write_varu32(&mut out, 2); // use item
+    io::write_varu32(&mut out, kind);
     if v.before_26_50() {
         out.push(1);
     }
     io::write_varu32(&mut out, 0); // no actions
+    out
+}
+
+/// Encodes `inventory_transaction`: use the held item on a block face.
+pub fn use_item_on(v: &Version, pos: [i32; 3], face: u8, hotbar: i32, click: [f32; 3]) -> Vec<u8> {
+    let mut out = transaction(v, 2);
     bp::write_use_item(&mut out, v, (0, pos, face, hotbar, click, 0));
+    out
+}
+
+/// Encodes `inventory_transaction`: use the held item in the air, with a click or because the
+/// button is still held (`repeat`); `loaded`: the client sees a loaded crossbow in its hand.
+pub fn use_item(v: &Version, hotbar: i32, repeat: bool, loaded: bool) -> Vec<u8> {
+    let mut held = vec![1, 0, 1, 0]; // some item, one of it
+    held.extend_from_slice(&[0, 0, 0]); // metadata, no stack id, no block
+    let user: &[u8] = if loaded { b"chargedItem" } else { b"" };
+    io::write_bytes(&mut held, user);
+    let mut out = transaction(v, 2);
+    bp::write_use_item_with(
+        &mut out,
+        v,
+        (1, [0; 3], 255, hotbar, [0.0; 3], 0),
+        if repeat { 2 } else { 1 },
+        &held,
+    );
     out
 }
 

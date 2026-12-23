@@ -273,7 +273,7 @@ pub fn tick_item_spawner(level: &mut Level, id: EntityId) {
         pos,
         crate::output::GameEventContext::of(Some(id)),
     );
-    level.entities.despawn(id);
+    level.despawn(id);
 }
 
 /// The synched data of an ominous item spawner: `DATA_ITEM` (8).

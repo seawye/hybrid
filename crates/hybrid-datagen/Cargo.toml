@@ -11,6 +11,7 @@ homepage.workspace = true
 publish = false
 
 [dependencies]
+flate2.workspace = true
 # Doubles parsed correctly rounded, as Java prints them (the default parser can be one ulp off for
 # 17 digits, e.g. 0.23F's 0.23000000417232513), so the generated tables hold Vanilla's exact values.
 serde_json = { workspace = true, features = ["float_roundtrip", "preserve_order"] }

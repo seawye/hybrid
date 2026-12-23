@@ -559,8 +559,13 @@ fn checklist(r: &mut String, s: &Switch<'_>, steps: &Steps, areas: &Areas, final
     ));
     item(format!(
         "Open Bukkit Layer: a layer release built against the {new} server, pinned with \
-         `scripts/release/pin-openbukkit.sh <layer version>`."
+         `scripts/release/pin-layer.sh openbukkit <layer version>`."
     ));
+    item(
+        "WebAssembly plugin layer: when the plugin ABI grew, a layer release built against it, \
+         pinned with `scripts/release/pin-layer.sh wasm <layer version>`."
+            .to_owned(),
+    );
     item(format!(
         "Benchmark comparison servers: Vanilla follows `data/vanilla/version.toml`, Paper is \
          pinned by `cargo xtask bench pins` (run it again while PaperMC has no build of {new}); \

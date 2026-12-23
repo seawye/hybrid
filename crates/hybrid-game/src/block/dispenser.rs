@@ -186,8 +186,8 @@ fn tick(level: &mut Level, state: BlockState, pos: BlockPos) {
         );
         let target = ContainerRef::at_point(level, centre);
         let writes = level.plugin_writes();
-        let allowed = target
-            .is_none_or(|into| super::hopper::move_allowed(level, container, into, &stack, None));
+        let moved =
+            target.and_then(|into| super::hopper::move_event(level, container, into, &stack, None));
         // Plugins that wrote the world during the event: the slot keeps what they left there,
         // no stale copy goes back.
         if let Some(into) = target
@@ -195,24 +195,27 @@ fn tick(level: &mut Level, state: BlockState, pos: BlockPos) {
         {
             return;
         }
-        match target {
-            Some(_) if !allowed => stack,
+        match (target, moved) {
+            (Some(_), None) => stack,
             // `DropperBlock.dispenseFrom`: one item into the container in front (if not cancelled).
-            Some(into) => {
+            (Some(into), Some(moved)) => {
+                // A stack plugins put in its place goes in instead of the dropper's item, which
+                // stays (Bukkit's `InventoryMoveItemEvent.setItem`).
+                let own = moved == stack.with_count(1);
                 let rest = super::hopper::add_item(
                     level,
                     Some(container),
                     into,
-                    stack.with_count(1),
+                    moved,
                     Some(facing.opposite()),
                 );
                 let mut remaining = stack;
-                if rest.is_empty() {
+                if own && rest.is_empty() {
                     remaining.shrink(1);
                 }
                 remaining
             }
-            None => dispense(level, source, stack, Behaviour::Default),
+            (None, _) => dispense(level, source, stack, Behaviour::Default),
         }
     } else {
         let behaviour = behaviour_of(level.game_data(), &stack);

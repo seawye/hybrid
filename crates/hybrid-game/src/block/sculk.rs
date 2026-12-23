@@ -446,6 +446,9 @@ pub fn step_on(level: &mut Level, pos: BlockPos, entity: EntityId) {
         return;
     }
     let position = entity_ref.pos();
+    if super::contact::physical_cancelled(level, pos, entity) {
+        return;
+    }
     let step = events().step;
     if !matches!(level.block_entity(pos), Some(BlockEntity::SculkSensor(_)))
         || !can_receive_vibration(level, pos, pos, step)

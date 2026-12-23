@@ -1,4 +1,5 @@
 use crate::item::ItemStack;
+use hybrid_base::Vec3;
 use hybrid_base::random::LegacyRandom;
 use hybrid_data::entity::EntityTypeId;
 
@@ -71,7 +72,10 @@ pub struct BoatData {
     pub in_lava: bool,
     /// `remainingFireTicks`: the boat burns down like any entity (`Entity.baseTick`).
     pub fire_ticks: i32,
+    /// `stuckSpeedMultiplier` of cobweb and powder snow for the next move the server makes.
+    pub(crate) stuck: Vec3,
     /// `Entity.firstTick`: true until the end of the first `baseTick` of this entity object
     /// (also after a load).
     pub first_tick: bool,
+    pub steps: crate::state::motion::StepDistance,
 }

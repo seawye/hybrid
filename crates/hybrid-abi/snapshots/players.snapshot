@@ -1,4 +1,4 @@
-abi 1.22
+abi 1.25
 type ClickCallbackFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,player:Uuid,payload:Str,)->Status
 const sound_source::MASTER: u32 = 0
 const sound_source::MUSIC: u32 = 1
@@ -87,7 +87,7 @@ struct PlayerInfo size=24 align=4
   game_mode: u32 @12
   op_level: u32 @16
   ping: i32 @20
-struct ClientInfo size=88 align=8
+struct ClientInfo size=104 align=8
   size: u32 @0
   edition: u32 @4
   protocol: i32 @8
@@ -98,6 +98,7 @@ struct ClientInfo size=88 align=8
   brand: Str @40
   address: Str @56
   virtual_host: Str @72
+  handshake_host: Str @88
 struct PlayerState size=136 align=8
   size: u32 @0
   flags: u32 @4
@@ -158,7 +159,7 @@ struct KnownPlayer size=48 align=8
   player: Uuid @8
   name: Str @24
   last_seen: i64 @40
-struct Players size=488 align=8
+struct Players size=504 align=8
   online(plugin:PluginId)->Each<Uuid> [global] @8
   find(plugin:PluginId,name:Str)->Uuid [global] @16
   name(plugin:PluginId,player:Uuid)->Str [global] @24
@@ -219,3 +220,5 @@ struct Players size=488 align=8
   find_known(plugin:PluginId,name:Str)->Each<KnownPlayer> [global] @464
   lookup_profile(plugin:PluginId,name:Str,id:Uuid,flags:u32)->Str [global] @472
   click_callback(plugin:PluginId,spec:In<ClickCallbackSpec>)->u64 [host] @480
+  display_name(plugin:PluginId,player:Uuid)->Str [global] @488
+  list_name(plugin:PluginId,player:Uuid)->Str [global] @496

@@ -208,7 +208,7 @@ fn shoulder(w: &mut PluginWorld<'_>, entity: u128, spec: &ActionSpec) -> Result<
                 )
                 .ok_or(status::INVALID_ARGUMENT)?;
                 tag.insert("id", hybrid_nbt::Tag::String(kind.name().into()));
-                super::entity_ops::remove_entity(w.0.entities_mut(), spec.target.to_u128())?;
+                super::entity_ops::remove_entity(w.0.level_mut(), spec.target.to_u128())?;
                 tag
             };
             let changed = !(tag.is_empty() && side.is_empty());
@@ -301,14 +301,13 @@ fn set_last_death(w: &mut PluginWorld<'_>, entity: u128, spec: &ActionSpec) -> R
         None
     } else {
         let wanted = spec.target.to_u128();
-        let name =
-            w.1.parts()
-                .world
-                .dimensions
-                .names()
-                .find(|n| super::entity_gaps::world_uuid(n) == wanted)
-                .ok_or(status::INVALID_ARGUMENT)?
-                .to_owned();
+        let dims = &w.1.parts().world.dimensions;
+        let name = dims
+            .worlds()
+            .find(|&id| dims.uid(id) == wanted)
+            .and_then(|id| dims.name(id))
+            .ok_or(status::INVALID_ARGUMENT)?
+            .to_owned();
         Some((name, pos_of(spec)))
     };
     let ents = w.0.entities_mut();

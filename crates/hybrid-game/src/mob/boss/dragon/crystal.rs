@@ -9,8 +9,6 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
-use crate::actions::{ExperienceOrbActions, Game};
-
 use hybrid_base::{Aabb, BlockPos, Vec3};
 use hybrid_data::entity::{EntityTypeId, ids as entity_ids};
 use hybrid_nbt::{Compound, Tag};
@@ -122,10 +120,11 @@ pub fn spawn_fireball(
     start: Vec3,
     direction: Vec3,
 ) -> EntityId {
+    let random = crate::mob::missile::new_projectile_random(env.seeds);
     let mut new = NewEntity::new(
         entity_ids::DRAGON_FIREBALL,
         level.network_ids().next(),
-        new_uuid(env),
+        crate::seeds::new_uuid(env.seeds),
         start,
     );
     new.velocity = direction.normalize() * 0.1;
@@ -140,6 +139,8 @@ pub fn spawn_fireball(
             left_owner: false,
             has_been_shot: false,
             tick_count: 0,
+            fluids: crate::state::motion::FluidTracking::default(),
+            random_state: random.state(),
         })),
     );
     ents.launched(Some(level), id, Some(owner));
@@ -284,6 +285,8 @@ pub fn kill_crystal(ents: &mut Entities, env: &Env<'_>, cx: &mut MobContext, id:
         pos: BlockPos::containing(pos.x, pos.y, pos.z),
         source: DamageSource::of(env.types.generic),
     });
+    cx.discard_causes
+        .insert(id, crate::gameplay_actions::remove_cause::DEATH);
     cx.discarded.push(id);
     cx.actions.push(WorldAction::Level(
         crate::mob::boss::warden::LevelAction::GameEvent {
@@ -333,10 +336,8 @@ pub fn tick_fireball(t: &mut SpecialTick<'_, '_>) {
     };
     f.owner = owner;
     let (power, tick_count) = (f.acceleration_power, f.tick_count);
-    // `applyInertia`; `isInWater()`: water reaches into the box (where the last tick's
-    // `baseTick` saw it).
-    let in_water = Game::touching_water(t.level, &aabb);
-    let inertia = if in_water { 0.8_f32 } else { 0.95_f32 };
+    // `applyInertia`; `isInWater()`: what the last tick's `baseTick` saw.
+    let inertia = if f.fluids.in_water { 0.8_f32 } else { 0.95_f32 };
     v = (v + v.normalize() * power) * f64::from(inertia);
     if !t.level.is_loaded(BlockPos::containing(pos.x, pos.y, pos.z)) {
         t.cx.discarded.push(id);
@@ -408,6 +409,7 @@ pub fn tick_fireball(t: &mut SpecialTick<'_, '_>) {
             f.left_owner = left;
         }
     }
+    crate::mob::boss::special::update_fluids(t);
     if let Some((entity, _)) = hit {
         // `Projectile.onHit`: a `#redirectable_projectile` it hits flies off along the owner's
         // look.
@@ -555,6 +557,8 @@ pub fn load(kind: EntityTypeId, tag: &Compound) -> Option<SpecialData> {
             left_owner: tag.get_bool_or("LeftOwner", false),
             has_been_shot: tag.get_bool_or("HasBeenShot", false),
             tick_count: 0,
+            fluids: crate::state::motion::FluidTracking::default(),
+            random_state: 0,
         })))
     } else {
         None

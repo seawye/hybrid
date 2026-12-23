@@ -199,11 +199,11 @@ minecraft:block.chiseled_bookshelf.pickup pickup.chiseled_bookshelf
 minecraft:block.chiseled_bookshelf.pickup.enchanted pickup.chiseled_bookshelf
 minecraft:block.chiseled_bookshelf.place place.chiseled_bookshelf
 minecraft:block.chiseled_bookshelf.step step.chiseled_bookshelf
-minecraft:block.chiseled_hybrid.break block.chiseled_hybrid.break
-minecraft:block.chiseled_hybrid.fall block.chiseled_hybrid.fall
-minecraft:block.chiseled_hybrid.hit block.chiseled_hybrid.hit
-minecraft:block.chiseled_hybrid.place block.chiseled_hybrid.place
-minecraft:block.chiseled_hybrid.step block.chiseled_hybrid.step
+minecraft:block.chiseled_soulshale.break block.chiseled_soulshale.break
+minecraft:block.chiseled_soulshale.fall block.chiseled_soulshale.fall
+minecraft:block.chiseled_soulshale.hit block.chiseled_soulshale.hit
+minecraft:block.chiseled_soulshale.place block.chiseled_soulshale.place
+minecraft:block.chiseled_soulshale.step block.chiseled_soulshale.step
 minecraft:block.chorus_flower.death block.chorusflower.death
 minecraft:block.chorus_flower.grow block.chorusflower.grow
 minecraft:block.cinnabar.break block.cinnabar.break

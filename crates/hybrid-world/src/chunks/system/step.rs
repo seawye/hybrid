@@ -9,7 +9,7 @@ use hybrid_chunk::{ChunkStatus, ProtoChunk};
 
 use super::{ChunkSystem, LivePort, SystemDone};
 use crate::chunks::order::{job_priority, urgency};
-use crate::chunks::{DoneSender, Executor, finished, guard};
+use crate::chunks::{ChunkSlots, DoneSender, finished, guard};
 
 impl ChunkSystem {
     pub(super) fn run_step(
@@ -74,7 +74,7 @@ impl ChunkSystem {
             ChunkStatus::InitializeLight => {
                 let light = Arc::clone(&self.slots.light);
                 spawn_step(
-                    &*self.slots.executor,
+                    &self.slots,
                     urgent,
                     priority,
                     Box::new(move || {
@@ -97,7 +97,7 @@ impl ChunkSystem {
             ChunkStatus::Light => {
                 let light = Arc::clone(&self.slots.light);
                 spawn_step(
-                    &*self.slots.executor,
+                    &self.slots,
                     urgent,
                     priority,
                     Box::new(move || {
@@ -156,7 +156,7 @@ impl ChunkSystem {
         let generator = Arc::clone(&self.slots.generator);
         let light = Arc::clone(&self.slots.light);
         spawn_step(
-            &*self.slots.executor,
+            &self.slots,
             urgent,
             priority,
             Box::new(move || job.run(&*generator, &*light, &tx)),
@@ -473,13 +473,18 @@ fn retrogen_biomes(
 }
 
 /// Queues a step's job: one of a chunk in an urgent area as a job a player waits for
-/// ([`Executor::spawn_awaited`]).
+/// ([`crate::chunks::Executor::spawn_awaited`]). It runs as a job of this world
+/// ([`super::super::jobs_key`]): a synchronous load of the world declines the calls its plugin
+/// generator code makes on it.
 pub(super) fn spawn_step(
-    executor: &dyn Executor,
+    slots: &ChunkSlots,
     urgent: bool,
     priority: u32,
     job: Box<dyn FnOnce() + Send>,
 ) {
+    let key = super::super::jobs_key(slots);
+    let executor = &*slots.executor;
+    let job: Box<dyn FnOnce() + Send> = Box::new(move || hybrid_handover::as_job(key, job));
     if urgent {
         executor.spawn_awaited(priority, job);
     } else {

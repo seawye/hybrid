@@ -26,12 +26,35 @@ use hybrid_abi::{self as abi, ListSink, Status, status};
 use super::{Error, Result};
 
 thread_local! {
-    /// The message of this thread's last failed host call ([`abi::HostRoot::last_error`]).
-    pub(crate) static LAST_ERROR: RefCell<(Status, String)> = const { RefCell::new((0, String::new())) };
+    /// The message of this thread's last failed host call ([`abi::HostRoot::last_error`]),
+    /// and the report of a call refused inside the running one that waits for its name
+    /// ([`report_refusal`]).
+    pub(crate) static LAST_ERROR: RefCell<(Status, String, Option<String>)> =
+        const { RefCell::new((0, String::new(), None)) };
 }
 
-/// Runs a host function: catches a panic and records the error of a failure.
-pub(crate) fn run(f: impl FnOnce() -> Result<()>) -> Status {
+/// Logs `report`, the warning of a call another world's owner refused, once the host function
+/// it was made in ends ([`run`]), which names it; one still waiting from before is logged now
+/// without a name.
+pub(crate) fn report_refusal(report: String) {
+    let earlier = LAST_ERROR
+        .try_with(|last| last.borrow_mut().2.replace(report))
+        .ok()
+        .flatten();
+    if let Some(earlier) = earlier {
+        log::warn!("{earlier}");
+    }
+}
+
+/// Logs the refusal reported inside the host function `call` ([`report_refusal`]).
+fn name_refusal(pending: &mut Option<String>, call: &str) {
+    if let Some(report) = pending.take() {
+        log::warn!("{report}; call {call}");
+    }
+}
+
+/// Runs the host function `call`: catches a panic and records the error of a failure.
+pub(crate) fn run(call: &str, f: impl FnOnce() -> Result<()>) -> Status {
     let result = if crate::hang_report::reporting() {
         // The threads the call may wait for may be the hanging ones.
         Err(Error::new(
@@ -47,7 +70,10 @@ pub(crate) fn run(f: impl FnOnce() -> Result<()>) -> Status {
     match result {
         Ok(()) => {
             // `last_error` answers for the last call: NOT_FOUND after a success.
-            LAST_ERROR.with_borrow_mut(|last| last.0 = status::OK);
+            LAST_ERROR.with_borrow_mut(|last| {
+                last.0 = status::OK;
+                name_refusal(&mut last.2, call);
+            });
             status::OK
         }
         Err(e) => {
@@ -55,6 +81,7 @@ pub(crate) fn run(f: impl FnOnce() -> Result<()>) -> Status {
                 last.0 = e.code;
                 last.1.clear();
                 last.1.push_str(e.message());
+                name_refusal(&mut last.2, call);
             });
             e.code
         }
@@ -441,36 +468,208 @@ macro_rules! shim {
             /// Whether the call may change what a session replay compares.
             #[allow(dead_code, reason = "only `[global]` and `[host]` functions read it")]
             const CHANGES: bool = $crate::api::effects::changes(stringify!($table), stringify!($f));
-            $crate::api::generate::run(|| {
+            $crate::api::generate::run(concat!(stringify!($table), ".", stringify!($f)), || {
                 $(
                     #[allow(unused_unsafe, reason = "only some conversions read pointers")]
                     // SAFETY: the plugin's arguments are valid for the call.
                     let $p = $crate::api::generate::conv!($pt $(< $pa >)?, $p)?;
                 )*
-                $crate::api::generate::shim!(@owner [$g $r $w $h] [$($owner)*] $first out $f ($($p),*) [$($rty $(< $rarg >)?)?])
+                $crate::api::generate::shim!(@owner [$g $r $w $h] [$($owner)*] $first out $f ($($p),*) [$($rty $(< $rarg >)?)?] { $([$pt $(< $pa >)?])* })
             })
         }
     };
 
-    (@owner [$g:ident $r:ident $w:ident $h:ident] [global] $first:ident $out:ident $f:ident $args:tt $ret:tt) => {
+    (@owner [$g:ident $r:ident $w:ident $h:ident] [global] $first:ident $out:ident $f:ident $args:tt $ret:tt $types:tt) => {
         $crate::api::global($first, CHANGES, |server, caller| {
             $crate::api::generate::shim!(@call [<dyn $crate::api::Server as $g>::$f] (server, caller) $out $args $ret)
         })
     };
-    (@owner [$g:ident $r:ident $w:ident $h:ident] [read ($($s:ident),+)] $first:ident $out:ident $f:ident $args:tt $ret:tt) => {
-        $crate::api::read($first, $crate::api::Subject::from(($($s),+)), |world| {
+    (@owner [$g:ident $r:ident EntitiesWrite $h:ident] [write ($s:ident)] $first:ident $out:ident set ($entity:ident,$prop:ident,$value:ident) [] $types:tt) => {
+        $crate::api::entities::set_property($first, $entity, $prop, $value)
+    };
+    (@owner [$g:ident $r:ident EntitiesWrite $h:ident] [write ($s:ident)] $first:ident $out:ident spawn ($world:ident,$spec:ident) $ret:tt $types:tt) => {
+        $crate::api::entities::spawn_or_draft($first, $world, $spec)
+            .and_then(|uuid| $crate::api::generate::Deliver::deliver(uuid, $out))
+    };
+    (@owner [$g:ident $r:ident EntitiesWrite $h:ident] [write ($s:ident)] $first:ident $out:ident spawn_prepared ($world:ident,$draft:ident,$spec:ident) $ret:tt $types:tt) => {
+        $crate::api::entities::spawn_prepared_or_draft($first, $world, $draft, $spec)
+            .and_then(|uuid| $crate::api::generate::Deliver::deliver(uuid, $out))
+    };
+    (@owner [$g:ident $r:ident EntitiesWrite $h:ident] [write ($s:ident)] $first:ident $out:ident drop_slot ($player:ident,$slot:ident,$expected:ident,$count:ident,$spec:ident) $ret:tt $types:tt) => {
+        $crate::api::entities::drop_slot_or_draft($first, $player, $slot, $expected, $count, $spec)
+            .and_then(|uuid| $crate::api::generate::Deliver::deliver(uuid, $out))
+    };
+    (@owner [$g:ident $r:ident AiWrite $h:ident] [write ($s:ident)] $first:ident $out:ident spawn_npc ($world:ident,$spec:ident) $ret:tt $types:tt) => {
+        $crate::api::ai::spawn_npc_or_draft($first, $world, $spec)
+            .and_then(|uuid| $crate::api::generate::Deliver::deliver(uuid, $out))
+    };
+    (@owner [$g:ident $r:ident BlocksWrite $h:ident] [write ($sw:ident, $sp:ident)] $first:ident $out:ident dispense ($world:ident,$pos:ident) $ret:tt $types:tt) => {
+        $crate::api::blocks::dispense_or_queue($first, $world, $pos)
+            .and_then(|dispenses| $crate::api::generate::Deliver::deliver(dispenses, $out))
+    };
+    (@owner [$g:ident $r:ident WorldsWrite $h:ident] [write ($s:ident)] $first:ident $out:ident strike_lightning ($world:ident,$pos:ident,$flags:ident) $ret:tt $types:tt) => {
+        $crate::api::worlds::strike_lightning_or_draft($first, $world, $pos, $flags)
+            .and_then(|bolt| $crate::api::generate::Deliver::deliver(bolt, $out))
+    };
+    (@owner [$g:ident $r:ident BlocksWrite $h:ident] [write ($sw:ident, $sp:ident)] $first:ident $out:ident destroy ($world:ident,$pos:ident,$tool:ident,$breaker:ident,$flags:ident) $ret:tt $types:tt) => {
+        $crate::api::blocks::destroy_or_queue($first, $world, $pos, $tool, $breaker, $flags)
+            .and_then(|changed| $crate::api::generate::Deliver::deliver(changed, $out))
+    };
+    (@owner [$g:ident $r:ident BlocksWrite $h:ident] [write ($sw:ident, $sp:ident)] $first:ident $out:ident set ($world:ident,$pos:ident,$state:ident,$mode:ident) $ret:tt $types:tt) => {
+        $crate::api::blocks::set_or_queue($first, $world, $pos, $state, $mode)
+            .and_then(|changed| $crate::api::generate::Deliver::deliver(changed, $out))
+    };
+    // A biome search runs on the world's published generator, without the world, when it can.
+    (@owner [$g:ident WorldsRead $w:ident $h:ident] [read ($s:ident)] $first:ident $out:ident locate_biome ($world:ident,$search:ident) $ret:tt $types:tt) => {
+        $crate::api::read_published_first($first, $crate::api::Subject::from($s), |world| {
+            $crate::api::generate::shim!(@call [<dyn $crate::api::WorldRead as WorldsRead>::locate_biome] (world) $out ($world, $search) $ret)
+        })
+    };
+    // A chunk load from a thread without a world waits for the chunk without the world first.
+    (@owner [$g:ident $r:ident ChunksWrite $h:ident] [write ($s:ident)] $first:ident $out:ident load ($world:ident,$x:ident,$z:ident) [] $types:tt) => {{
+        $crate::api::chunks::await_off_owner($first, $world, $x, $z);
+        $crate::api::generate::shim!(@write_or_queue ChunksWrite ($s) $first load ($world, $x, $z) $types)
+    }};
+    (@owner [$g:ident EntitiesRead $w:ident $h:ident] [read ($s:ident)] $first:ident $out:ident get ($entity:ident,$prop:ident) $ret:tt $types:tt) => {
+        $crate::api::generate::shim!(@overlaid $first $out (entity_prop $entity, $prop) EntitiesRead ($s) get ($entity, $prop) $ret)
+    };
+    (@owner [$g:ident EntitiesRead $w:ident $h:ident] [read ($s:ident)] $first:ident $out:ident location ($entity:ident) $ret:tt $types:tt) => {
+        $crate::api::generate::shim!(@overlaid $first $out (entity_location $entity) EntitiesRead ($s) location ($entity) $ret)
+    };
+    (@owner [$g:ident EntitiesRead $w:ident $h:ident] [read ($s:ident)] $first:ident $out:ident velocity ($entity:ident) $ret:tt $types:tt) => {
+        $crate::api::generate::shim!(@overlaid $first $out (entity_velocity $entity) EntitiesRead ($s) velocity ($entity) $ret)
+    };
+    (@owner [$g:ident BlocksRead $w:ident $h:ident] [read ($sw:ident, $sp:ident)] $first:ident $out:ident get ($world:ident,$pos:ident) $ret:tt $types:tt) => {
+        $crate::api::generate::shim!(@overlaid $first $out (block $world, $pos) BlocksRead ($sw, $sp) get ($world, $pos) $ret)
+    };
+    (@owner [$g:ident InventoriesRead $w:ident $h:ident] [read ($s:ident)] $first:ident $out:ident slot ($holder:ident,$slot:ident) $ret:tt $types:tt) => {
+        $crate::api::generate::shim!(@overlaid $first $out (slot $holder, $slot) InventoriesRead ($s) slot ($holder, $slot) $ret)
+    };
+    (@owner [$g:ident EntitiesRead $w:ident $h:ident] [read ($s:ident)] $first:ident $out:ident data ($entity:ident,$key:ident) $ret:tt $types:tt) => {{
+        let aspect = $crate::api::write_behind::Aspect::Data($entity.to_u128(), $key.to_owned());
+        $crate::api::generate::each($out, |sink| {
+            match $crate::api::write_behind::overlay::data($first, $crate::api::Subject::Entity($entity), &aspect, sink) {
+                Some(result) => result,
+                None => $crate::api::read($first, $crate::api::Subject::Entity($entity), |world| {
+                    <dyn $crate::api::WorldRead as EntitiesRead>::data(world, $entity, $key, sink)
+                }),
+            }
+        })
+    }};
+    (@owner [$g:ident BlocksRead $w:ident $h:ident] [read ($sw:ident, $sp:ident)] $first:ident $out:ident data ($world:ident,$pos:ident,$key:ident) $ret:tt $types:tt) => {{
+        let aspect = $crate::api::write_behind::Aspect::BlockData(($pos.x, $pos.y, $pos.z), $key.to_owned());
+        $crate::api::generate::each($out, |sink| {
+            match $crate::api::write_behind::overlay::data($first, $crate::api::Subject::Block($world, $pos), &aspect, sink) {
+                Some(result) => result,
+                None => $crate::api::read($first, $crate::api::Subject::Block($world, $pos), |world| {
+                    <dyn $crate::api::WorldRead as BlocksRead>::data(world, $world, $pos, $key, sink)
+                }),
+            }
+        })
+    }};
+    (@owner [$g:ident InventoriesRead $w:ident $h:ident] [read ($s:ident)] $first:ident $out:ident slots ($holder:ident,$first_slot:ident,$slots:ident) [] $types:tt) => {
+        $crate::api::read_inventory($first, $crate::api::Subject::from($holder), |world| {
+            <dyn $crate::api::WorldRead as InventoriesRead>::slots(world, $holder, $first_slot, &mut *$slots)
+        })
+        .and_then(|()| $crate::api::write_behind::overlay::patch_slots($first, $holder, $first_slot, $slots))
+    };
+    (@owner [$g:ident InventoriesRead $w:ident $h:ident] [read ($s:ident)] $first:ident $out:ident slot_contents ($holder:ident,$first_slot:ident,$slots:ident) [] $types:tt) => {
+        $crate::api::read_inventory($first, $crate::api::Subject::from($holder), |world| {
+            <dyn $crate::api::WorldRead as InventoriesRead>::slot_contents(world, $holder, $first_slot, &mut *$slots)
+        })
+        .and_then(|()| $crate::api::write_behind::overlay::patch_contents($first, $holder, $first_slot, $slots))
+    };
+    (@owner [$g:ident InventoriesRead $w:ident $h:ident] [read ($s:ident)] $first:ident $out:ident player_stamps ($player:ident,$stamps:ident) [] $types:tt) => {
+        $crate::api::read_inventory($first, $crate::api::Subject::Entity($player), |world| {
+            <dyn $crate::api::WorldRead as InventoriesRead>::player_stamps(world, $player, &mut *$stamps)
+        })
+        .and_then(|()| $crate::api::write_behind::overlay::patch_stamps($first, $player, $stamps))
+    };
+    // The reads of an inventory, which a view lending only that inventory answers too.
+    (@read InventoriesRead) => { $crate::api::read_inventory };
+    (@read $r:ident) => { $crate::api::read };
+    // [`shim!`]'s `@read` with the context taken.
+    (@read_in InventoriesRead) => { $crate::api::read_inventory_in };
+    (@read_in $r:ident) => { $crate::api::read_in };
+    // The queued writes and the world answer inside one use of the context: taking it is the
+    // larger part of a small read.
+    (@overlaid $first:ident $out:ident ($seen:ident $($arg:ident),+) $r:ident ($($s:ident),+) $f:ident $args:tt $ret:tt) => {
+        $crate::api::with_context($first, |ctx| {
+            match $crate::api::write_behind::overlay::$seen(ctx, $($arg),+) {
+                Some(result) => result.and_then(|value| $crate::api::generate::Deliver::deliver(value, $out)),
+                None => $crate::api::generate::shim!(@read_in $r)(ctx, &$crate::api::Subject::from(($($s),+)), |world| {
+                    $crate::api::generate::shim!(@call [<dyn $crate::api::WorldRead as $r>::$f] (world) $out $args $ret)
+                }),
+            }
+        })
+    };
+    // Writes whose answer the Bukkit layer does not read (their Bukkit methods are void):
+    // queued, they answer `true` (the call is taken).
+    (@owner [$g:ident $r:ident EntitiesWrite $h:ident] [write ($($s:ident),+)] $first:ident $out:ident damage $args:tt [Bool] $types:tt) => {
+        $crate::api::generate::shim!(@taken EntitiesWrite ($($s),+) $first $out damage $args $types)
+    };
+    (@owner [$g:ident $r:ident AiWrite $h:ident] [write ($($s:ident),+)] $first:ident $out:ident attack $args:tt [Bool] $types:tt) => {
+        $crate::api::generate::shim!(@taken AiWrite ($($s),+) $first $out attack $args $types)
+    };
+    (@owner [$g:ident $r:ident RaidsWrite $h:ident] [write ($($s:ident),+)] $first:ident $out:ident set_bad_omen $args:tt [Bool] $types:tt) => {
+        $crate::api::generate::shim!(@taken RaidsWrite ($($s),+) $first $out set_bad_omen $args $types)
+    };
+    (@owner [$g:ident $r:ident BlocksWrite $h:ident] [write ($($s:ident),+)] $first:ident $out:ident stop_jukebox $args:tt [Bool] $types:tt) => {
+        $crate::api::generate::shim!(@taken BlocksWrite ($($s),+) $first $out stop_jukebox $args $types)
+    };
+    (@owner [$g:ident $r:ident BlocksWrite $h:ident] [write ($($s:ident),+)] $first:ident $out:ident add_bee $args:tt [Bool] $types:tt) => {
+        $crate::api::generate::shim!(@taken BlocksWrite ($($s),+) $first $out add_bee $args $types)
+    };
+    (@taken $w:ident ($($s:ident),+) $first:ident $out:ident $f:ident ($($p:ident),*) { $([$($ty:tt)*])* }) => {
+        $crate::api::write_or_queue(
+            $first,
+            $crate::api::Subject::from(($($s),+)),
+            |world| <dyn $crate::api::World as $w>::$f(world, $($p),*),
+            |args, _| {
+                let _ = &args;
+                $( let $p = $crate::api::write_behind::keep::keep!(args, [$($ty)*], $p)?; )*
+                let write: $crate::api::write_behind::QueuedWrite = Box::new(move |world: &mut dyn $crate::api::World| {
+                    <dyn $crate::api::World as $w>::$f(world, $($crate::api::write_behind::keep::lend!([$($ty)*], $p)),*).map(drop)
+                });
+                Ok((true, (None, Vec::new(), write)))
+            },
+            |answer| $crate::api::generate::Deliver::deliver(answer, $out),
+        )
+    };
+    (@owner [$g:ident $r:ident $w:ident $h:ident] [write ($($s:ident),+)] $first:ident $out:ident $f:ident ($($p:ident),*) [] $types:tt) => {
+        $crate::api::generate::shim!(@write_or_queue $w ($($s),+) $first $f ($($p),*) $types)
+    };
+    (@write_or_queue $w:ident ($($s:ident),+) $first:ident $f:ident ($($p:ident),*) { $([$($ty:tt)*])* }) => {
+        $crate::api::write_or_queue(
+            $first,
+            $crate::api::Subject::from(($($s),+)),
+            |world| <dyn $crate::api::World as $w>::$f(world, $($p),*),
+            |args, _| {
+                let _ = &args;
+                let seen = $crate::api::write_behind::overlay::seen!(args, $w $f ($($p),*))?;
+                let take = $crate::api::write_behind::take!($w $f ($($p),*));
+                $( let $p = $crate::api::write_behind::keep::keep!(args, [$($ty)*], $p)?; )*
+                // A write with an `InOut` record is never queued (`keep!` refuses it).
+                #[allow(unreachable_code, reason = "a write with an `InOut` record is not queued")]
+                let write: $crate::api::write_behind::QueuedWrite = Box::new(move |world: &mut dyn $crate::api::World| {
+                    <dyn $crate::api::World as $w>::$f(world, $($crate::api::write_behind::keep::lend!([$($ty)*], $p)),*)
+                });
+                Ok(((), (take, seen, write)))
+            },
+            Ok,
+        )
+    };
+    (@owner [$g:ident $r:ident $w:ident $h:ident] [read ($($s:ident),+)] $first:ident $out:ident $f:ident $args:tt $ret:tt $types:tt) => {
+        $crate::api::generate::shim!(@read $r)($first, $crate::api::Subject::from(($($s),+)), |world| {
             $crate::api::generate::shim!(@call [<dyn $crate::api::WorldRead as $r>::$f] (world) $out $args $ret)
         })
     };
-    (@owner [$g:ident $r:ident EntitiesWrite $h:ident] [write ($s:ident)] $first:ident $out:ident set ($entity:ident,$prop:ident,$value:ident) []) => {
-        $crate::api::entities::set_property($first, $entity, $prop, $value)
-    };
-    (@owner [$g:ident $r:ident $w:ident $h:ident] [write ($($s:ident),+)] $first:ident $out:ident $f:ident $args:tt $ret:tt) => {
+    (@owner [$g:ident $r:ident $w:ident $h:ident] [write ($($s:ident),+)] $first:ident $out:ident $f:ident $args:tt $ret:tt $types:tt) => {
         $crate::api::write($first, $crate::api::Subject::from(($($s),+)), |world| {
             $crate::api::generate::shim!(@call [<dyn $crate::api::World as $w>::$f] (world) $out $args $ret)
         })
     };
-    (@owner [$g:ident $r:ident $w:ident $h:ident] [host] $first:ident $out:ident $f:ident $args:tt $ret:tt) => {
+    (@owner [$g:ident $r:ident $w:ident $h:ident] [host] $first:ident $out:ident $f:ident $args:tt $ret:tt $types:tt) => {
         $crate::api::generate::shim!(@host $h $first $first $out $f $args $ret)
     };
     (@host $h:ident plugin $first:ident $out:ident $f:ident $args:tt $ret:tt) => {

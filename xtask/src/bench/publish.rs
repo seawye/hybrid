@@ -162,6 +162,13 @@ pub(super) fn metrics_of(name: &str) -> Vec<Metric> {
                 r["warm_start_s"].clone()
             }),
         ],
+        "first-join" => vec![m(
+            "restart_in_world_s",
+            "first player after a restart",
+            "s",
+            Better::Lower,
+            |r| r["restart"]["in_world_s"]["median"].clone(),
+        )],
         "pregen" => vec![
             m(
                 "cpu_ms_per_chunk",

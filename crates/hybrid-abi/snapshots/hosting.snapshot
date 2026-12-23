@@ -1,9 +1,10 @@
-abi 1.2
+abi 1.3
 type HangReportFn = unsafeextern"C"fn(user:*mutc_void,sink:*constByteSink)
 const hosting_limits::MAX_HOSTED_PLUGINS: u32 = 4096
 const child_state::LOADING: u32 = 0
 const child_state::ENABLED: u32 = 1
 const child_state::DISABLED: u32 = 2
+const child_state::CRASHED: u32 = 3
 struct HostedPlugin size=104 align=8
   size: u32 @0
   enabled: Bool @4

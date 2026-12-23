@@ -53,4 +53,8 @@ impl SchedulerHost for HostCall<'_> {
     fn current(&self, ctx: &mut CallCtx<'_, '_>) -> Result<Owner> {
         Ok(crate::scheduler::current(ctx))
     }
+
+    fn thread_ctx(&self) -> Result<Ctx> {
+        Ok(crate::context::thread_ctx(self.plugin))
+    }
 }

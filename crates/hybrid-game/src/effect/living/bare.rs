@@ -48,10 +48,21 @@ pub(super) trait Lookup: Sized {
 
 impl Lookup for crate::survival::Survival {
     fn get(ents: &Entities, id: EntityId) -> Option<&Self> {
-        ents.player(id).map(|p| &p.survival)
+        // The acting player's own is lent to the level apart from it.
+        match ents.player(id) {
+            Some(p) => Some(&p.survival),
+            None => (ents.acting.as_deref())
+                .filter(|a| a.entity == id)
+                .map(|a| &a.survival),
+        }
     }
     fn get_mut(ents: &mut Entities, id: EntityId) -> Option<&mut Self> {
-        ents.player_mut(id).map(|p| &mut p.survival)
+        if ents.player(id).is_some() {
+            return ents.player_mut(id).map(|p| &mut p.survival);
+        }
+        (ents.acting.as_deref_mut())
+            .filter(|a| a.entity == id)
+            .map(|a| &mut a.survival)
     }
     fn effects(&mut self) -> &mut ActiveEffects {
         &mut self.effects

@@ -67,8 +67,8 @@ fn tracker(ents: &Entities, id: EntityId) -> Result<(CombatTracker, i32)> {
 }
 
 /// Sets one of this module's properties, `None` for the others.
-pub(super) fn set(w: &mut PluginWorld<'_>, entity: u128, p: u32, v: &Value) -> Option<Result<()>> {
-    ours(p).then(|| write(w.0.entities_mut(), entity, p, v))
+pub(super) fn set(ents: &mut Entities, entity: u128, p: u32, v: &Value) -> Option<Result<()>> {
+    ours(p).then(|| write(ents, entity, p, v))
 }
 
 fn write(ents: &mut Entities, entity: u128, p: u32, v: &Value) -> Result<()> {
@@ -251,14 +251,14 @@ fn fall_of(id: &str) -> Option<FallLocation> {
 /// A combat entry as the SNBT compound of [`action::COMBAT_ENTRIES`].
 fn entry_tag(ents: &Entities, types: &DamageTypes, e: &CombatEntry) -> Tag {
     let mut c = Compound::new();
-    c.insert("type", types.get(e.source.kind).id.clone());
+    c.insert("type", types.get(e.kind).id.clone());
     let uuid = |id: Option<EntityId>| id.and_then(|i| ents.store.get(i)).map(|e| e.uuid());
-    for (name, id) in [("causing", e.source.cause), ("direct", e.source.direct)] {
+    for (name, id) in [("causing", e.cause), ("direct", e.direct)] {
         if let Some(u) = uuid(id) {
             c.insert(name, Tag::uuid(u));
         }
     }
-    if let Some(p) = e.source.position {
+    if let Some(p) = e.position {
         c.insert(
             "pos",
             Tag::List(List(vec![
@@ -337,16 +337,15 @@ fn set_entries(w: &mut PluginWorld<'_>, entity: u128, spec: &ActionSpec) -> Resu
             let Ok(source) = entry_of(ents, env.types, c) else {
                 return false;
             };
-            entries.push(CombatEntry {
-                source,
-                damage: number(c, "damage"),
-                fall_location: c
-                    .get("fall_location")
+            entries.push(CombatEntry::new(
+                &source,
+                number(c, "damage"),
+                c.get("fall_location")
                     .and_then(Tag::as_str)
                     .and_then(fall_of),
-                fall_distance: number(c, "fall_distance"),
-                names: hybrid_game::mob::source_names(ents, env, &source),
-            });
+                number(c, "fall_distance"),
+                hybrid_game::mob::source_names(ents, env, &source),
+            ));
         }
         true
     })?;

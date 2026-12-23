@@ -9,9 +9,11 @@
 //! `minecraft:projectile_count`, `minecraft:projectile_spread`, `minecraft:projectile_piercing`
 //! and `minecraft:ammo_use`.
 //!
-//! Requirements are the loot conditions enchantments use: `entity_properties`,
-//! `damage_source_properties`, `all_of`, `any_of`, `inverted`, `random_chance` and
-//! `match_tool` (by item only, for the item effects); other ones never hold.
+//! Requirements are the loot conditions enchantments use ([`Requirement`]). One path evaluates
+//! them: [`Requirement::test`] with an [`EnchantContext`] the call sites build from the facts
+//! of the entities (copies, cheap for every hit and tick). Parts of `entity_properties` the
+//! facts do not answer are split off when the data packs load and ask the entities themselves
+//! through [`ContextWorld`], with the complete predicate loot and advancements use.
 
 #![allow(
     clippy::cast_possible_truncation,
@@ -25,6 +27,7 @@ pub use hybrid_item::item::slot_group_matches;
 use serde_json::Value;
 
 use hybrid_item::item::EquipmentSlot;
+use hybrid_world::entity::EntityId;
 
 mod enchantments;
 pub use enchantments::slot_name;
@@ -672,6 +675,12 @@ pub struct Enchantment {
     pub damage_protection: Vec<Conditional<ValueEffect>>,
     /// `minecraft:damage_immunity` (Frost Walker against `#burn_from_stepping`).
     pub damage_immunity: Vec<Conditional<()>>,
+    /// Whether a requirement of the two above reads the entities behind the damage
+    /// ([`Enchantments::new`]).
+    pub defence_reads_attacker: bool,
+    /// Whether a requirement of the two above asks the entities themselves
+    /// ([`Requirement::reads_world`]).
+    pub defence_reads_world: bool,
     pub armor_effectiveness: Vec<Conditional<ValueEffect>>,
     pub smash_damage_per_fallen_block: Vec<Conditional<ValueEffect>>,
     pub post_attack: Vec<PostAttack>,
@@ -722,22 +731,62 @@ const SLOT_GROUPS: [&str; 11] = [
     "saddle",
 ];
 
-fn conditionals<T>(v: Option<&Value>, parse: impl Fn(&Value) -> Option<T>) -> Vec<Conditional<T>> {
+fn conditionals<T>(
+    v: Option<&Value>,
+    cx: Parsing<'_, '_>,
+    parse: impl Fn(&Value) -> Option<T>,
+) -> Vec<Conditional<T>> {
     v.and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(|e| {
             Some(Conditional {
                 effect: parse(e.get("effect")?)?,
-                requirements: e.get("requirements").map(Requirement::parse),
+                requirements: requirements(e, cx),
+            })
+        })
+        .collect()
+}
+
+fn requirements(effect: &Value, cx: Parsing<'_, '_>) -> Option<Requirement> {
+    effect
+        .get("requirements")
+        .map(|r| Requirement::parse(r, cx))
+}
+
+/// The `minecraft:attributes` effects.
+fn attribute_effects(v: Option<&Value>) -> Vec<AttributeEffect> {
+    v.and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.get("attribute")?.as_str()?;
+            let attribute = hybrid_data::entity::ATTRIBUTES
+                .iter()
+                .find(|a| a.name == name)?
+                .name;
+            let op = e.get("operation")?.as_str()?;
+            let operation = ["add_value", "add_multiplied_base", "add_multiplied_total"]
+                .iter()
+                .position(|x| *x == op)?;
+            Some(AttributeEffect {
+                id: e.get("id")?.as_str()?.to_owned(),
+                attribute,
+                amount: LevelBased::parse(e.get("amount")?)?,
+                operation: u8::try_from(operation).ok()?,
             })
         })
         .collect()
 }
 
 impl Enchantment {
-    /// Parses an enchantment definition.
-    pub fn parse(id: &str, v: &Value) -> Enchantment {
+    /// Parses an enchantment definition; a requirement with a part that is not supported never
+    /// holds and logs a warning. `predicates` gives the predicates of the data packs by id.
+    pub fn parse<'p>(
+        id: &str,
+        v: &Value,
+        predicates: &dyn Fn(&str) -> Option<&'p Value>,
+    ) -> Enchantment {
         let slots = match v.get("slots") {
             Some(Value::String(s)) => vec![s.as_str()],
             Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).collect(),
@@ -750,7 +799,11 @@ impl Enchantment {
         let empty = Value::Null;
         let effects = v.get("effects").unwrap_or(&empty);
         let get = |k: &str| effects.get(k);
-        let values = |k: &str| conditionals(get(k), ValueEffect::parse);
+        let report = |what: &str| {
+            log::warn!("enchantment {id}: {what} is not supported, the requirement never holds");
+        };
+        let cx = Parsing::new(&report, predicates);
+        let values = |k: &str| conditionals(get(k), cx, ValueEffect::parse);
         let post_attack = get(names::enchantment_effect_component_type::POST_ATTACK)
             .and_then(Value::as_array)
             .into_iter()
@@ -760,7 +813,7 @@ impl Enchantment {
                     enchanted: Party::parse(e.get("enchanted"))?,
                     affected: Party::parse(e.get("affected"))?,
                     effect: EntityEffect::parse(e.get("effect")?),
-                    requirements: e.get("requirements").map(Requirement::parse),
+                    requirements: requirements(e, cx),
                 })
             })
             .collect();
@@ -773,29 +826,7 @@ impl Enchantment {
                     enchanted: Party::parse(e.get("enchanted"))
                         .filter(|p| *p != Party::DamagingEntity)?,
                     effect: ValueEffect::parse(e.get("effect")?)?,
-                    requirements: e.get("requirements").map(Requirement::parse),
-                })
-            })
-            .collect();
-        let attributes = get(names::enchantment_effect_component_type::ATTRIBUTES)
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|e| {
-                let name = e.get("attribute")?.as_str()?;
-                let attribute = hybrid_data::entity::ATTRIBUTES
-                    .iter()
-                    .find(|a| a.name == name)?
-                    .name;
-                let op = e.get("operation")?.as_str()?;
-                let operation = ["add_value", "add_multiplied_base", "add_multiplied_total"]
-                    .iter()
-                    .position(|x| *x == op)?;
-                Some(AttributeEffect {
-                    id: e.get("id")?.as_str()?.to_owned(),
-                    attribute,
-                    amount: LevelBased::parse(e.get("amount")?)?,
-                    operation: u8::try_from(operation).ok()?,
+                    requirements: requirements(e, cx),
                 })
             })
             .collect();
@@ -807,8 +838,11 @@ impl Enchantment {
             damage_protection: values(names::enchantment_effect_component_type::DAMAGE_PROTECTION),
             damage_immunity: conditionals(
                 get(names::enchantment_effect_component_type::DAMAGE_IMMUNITY),
+                cx,
                 |_| Some(()),
             ),
+            defence_reads_attacker: false,
+            defence_reads_world: false,
             armor_effectiveness: values(
                 names::enchantment_effect_component_type::ARMOR_EFFECTIVENESS,
             ),
@@ -818,9 +852,12 @@ impl Enchantment {
             post_attack,
             projectile_spawned: conditionals(
                 get(names::enchantment_effect_component_type::PROJECTILE_SPAWNED),
+                cx,
                 |e| Some(EntityEffect::parse(e)),
             ),
-            attributes,
+            attributes: attribute_effects(get(
+                names::enchantment_effect_component_type::ATTRIBUTES,
+            )),
             crossbow_charge_time: get(
                 names::enchantment_effect_component_type::CROSSBOW_CHARGE_TIME,
             )
@@ -862,10 +899,12 @@ impl Enchantment {
             ),
             hit_block: conditionals(
                 get(names::enchantment_effect_component_type::HIT_BLOCK),
+                cx,
                 |e| Some(EntityEffect::parse(e)),
             ),
             post_piercing_attack: conditionals(
                 get(names::enchantment_effect_component_type::POST_PIERCING_ATTACK),
+                cx,
                 |e| Some(EntityEffect::parse(e)),
             ),
             block_experience: values(names::enchantment_effect_component_type::BLOCK_EXPERIENCE),
@@ -879,11 +918,14 @@ impl Enchantment {
                 names::enchantment_effect_component_type::PREVENT_EQUIPMENT_DROP,
             )
             .is_some(),
-            tick: conditionals(get(names::enchantment_effect_component_type::TICK), |e| {
-                Some(EntityEffect::parse(e))
-            }),
+            tick: conditionals(
+                get(names::enchantment_effect_component_type::TICK),
+                cx,
+                |e| Some(EntityEffect::parse(e)),
+            ),
             location_changed: conditionals(
                 get(names::enchantment_effect_component_type::LOCATION_CHANGED),
+                cx,
                 |e| Some(EntityEffect::parse(e)),
             ),
         }
@@ -893,6 +935,73 @@ impl Enchantment {
     #[inline]
     pub fn works_in(&self, slot: EquipmentSlot) -> bool {
         self.slots.iter().any(|&g| slot_group_matches(g, slot))
+    }
+}
+
+/// The level of the location predicates of requirements.
+pub trait LocationWorld {
+    /// `LocationPredicate.matches(level, x, y, z)`.
+    fn location_matches(
+        &self,
+        predicate: &crate::advancements::predicate::LocationPredicate,
+        at: hybrid_base::Vec3,
+    ) -> bool;
+
+    /// `Entity.getOnPos(offset)` of an entity at `pos` with that `mainSupportingBlockPos`.
+    fn on_pos(
+        &self,
+        pos: hybrid_base::Vec3,
+        supporting: Option<hybrid_base::BlockPos>,
+        offset: f32,
+    ) -> hybrid_base::BlockPos;
+}
+
+/// The entities of the contexts for the parts of `entity_properties` their facts do not answer:
+/// asked only when such a requirement is tested.
+pub trait ContextWorld: std::fmt::Debug {
+    /// `EntityPredicate.matches(level, origin, entity)`.
+    fn entity_matches(
+        &self,
+        entity: EntityId,
+        predicate: &crate::advancements::predicate::EntityPredicate,
+        origin: Option<hybrid_base::Vec3>,
+    ) -> bool;
+}
+
+/// The entities of a context behind its facts.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ContextEntities<'a> {
+    pub this: Option<EntityId>,
+    /// `attacking_entity`, a player also `attacking_player`.
+    pub attacker: Option<EntityId>,
+    pub direct_attacker: Option<EntityId>,
+    /// `None`: requirements that ask it do not hold.
+    pub world: Option<&'a dyn ContextWorld>,
+}
+
+/// The answers to the tests of entities ([`Requirement::EntityFull`]) of some effects, taken
+/// while the entities are at hand for a context that outlives them.
+#[derive(Debug)]
+pub struct WorldAnswers<'a>(
+    Vec<(
+        EntityId,
+        &'a crate::advancements::predicate::EntityPredicate,
+        bool,
+    )>,
+);
+
+impl ContextWorld for WorldAnswers<'_> {
+    fn entity_matches(
+        &self,
+        entity: EntityId,
+        predicate: &crate::advancements::predicate::EntityPredicate,
+        _origin: Option<hybrid_base::Vec3>,
+    ) -> bool {
+        let answer = self
+            .0
+            .iter()
+            .find(|(e, p, _)| *e == entity && std::ptr::eq(*p, predicate));
+        answer.is_some_and(|(_, _, matches)| *matches)
     }
 }
 
@@ -909,12 +1018,38 @@ pub struct EnchantContext<'a> {
     /// `weather_check`: the level rains / thunders.
     pub raining: bool,
     pub thundering: bool,
-    /// `location_check`: the block at the origin and whether it sees the sky.
-    pub location: Option<(hybrid_data::block::BlockState, bool)>,
+    /// The origin (`location_check`, `distance`) and the level it is in.
+    pub location: Option<(hybrid_base::Vec3, &'a dyn LocationWorld)>,
+    pub entities: ContextEntities<'a>,
     /// `enchantment_active` of the location based effects.
     pub enchantment_active: Option<bool>,
     /// `block_state`: the hit block of `hit_block`.
     pub block_state: Option<hybrid_data::block::BlockState>,
+}
+
+impl EnchantContext<'_> {
+    fn entity_of(&self, target: Target) -> Option<EntityId> {
+        let e = &self.entities;
+        match target {
+            Target::This => e.this,
+            Target::Attacker => e.attacker,
+            Target::DirectAttacker => e.direct_attacker,
+            Target::AttackingPlayer => self.attacking_player.and(e.attacker),
+        }
+    }
+
+    /// `LootItemEntityPropertyCondition.test` of a part the facts do not answer; a missing
+    /// entity never matches.
+    fn entity_matches(
+        &self,
+        target: Target,
+        predicate: &crate::advancements::predicate::EntityPredicate,
+    ) -> bool {
+        let origin = self.location.map(|(at, _)| at);
+        self.entity_of(target)
+            .zip(self.entities.world)
+            .is_some_and(|(id, world)| world.entity_matches(id, predicate, origin))
+    }
 }
 
 impl std::fmt::Debug for EnchantContext<'_> {
@@ -931,6 +1066,12 @@ impl std::fmt::Debug for EnchantContext<'_> {
 #[derive(Clone, Debug, Default)]
 pub struct Enchantments {
     pub list: Vec<Enchantment>,
+    /// Whether any enchantment has [`Enchantment::defence_reads_attacker`].
+    pub defence_reads_attacker: bool,
+    /// Whether a requirement of an enchantment that works for a player of its own (defence and
+    /// location based effects) asks the entities themselves: the player's entity and data must
+    /// be put back for it.
+    pub player_reads_world: bool,
 }
 
 #[cfg(test)]
@@ -965,7 +1106,7 @@ mod tests {
             "effect": {"type": "minecraft:add", "value": {"type": "minecraft:linear", "base": 2.5, "per_level_above_first": 2.5}},
             "requirements": {"type": "minecraft:entity_properties", "entity": "this",
                 "predicate": {"minecraft:entity_type": "#minecraft:sensitive_to_smite"}}}]}});
-        let e = Enchantment::parse("minecraft:smite", &json);
+        let e = Enchantment::parse("minecraft:smite", &json, &|_| None);
         let types = DamageTypes::built_in();
         let cx = EnchantContext {
             types: &types,
@@ -981,6 +1122,7 @@ mod tests {
             raining: false,
             thundering: false,
             location: None,
+            entities: ContextEntities::default(),
             enchantment_active: None,
             block_state: None,
         };
@@ -1017,7 +1159,7 @@ mod value_tests {
             let text = hybrid_platform::fs::read_to_string(format!("{dir}{name}.json"))
                 .unwrap_or_default();
             let json: Value = serde_json::from_str(&text).unwrap_or_default();
-            let e = Enchantment::parse(name, &json);
+            let e = Enchantment::parse(name, &json, &|_| None);
             let effects: Vec<&EntityEffect> = e
                 .post_attack
                 .iter()
@@ -1032,6 +1174,116 @@ mod value_tests {
                 "{name}: {effects:?}"
             );
         }
+    }
+
+    /// Every part of a block predicate is read; a part that is not understood is never dropped,
+    /// also not inside a `not`.
+    #[test]
+    fn block_predicates_drop_nothing() {
+        use super::super::world::BlockTest;
+        let fluid = |state: Value| {
+            BlockTest::parse(&serde_json::json!({"type": "minecraft:matching_fluids",
+                "fluids": "minecraft:water", "state": state}))
+        };
+        let source = fluid(serde_json::json!({"source": "true"}));
+        assert!(
+            matches!(&source, BlockTest::MatchingFluids(_, _, state) if state.len() == 1),
+            "{source:?}"
+        );
+        assert_eq!(
+            fluid(serde_json::json!({"source": [1]})),
+            BlockTest::Unsupported
+        );
+        assert!(matches!(
+            BlockTest::parse(&serde_json::json!({"type": "minecraft:below_heightmap",
+                "heightmap": "WORLD_SURFACE"})),
+            BlockTest::BelowHeightmap(_)
+        ));
+        let unknown = serde_json::json!({"type": "minecraft:not",
+            "predicate": {"type": "minecraft:unknown"}});
+        assert_eq!(BlockTest::parse(&unknown), BlockTest::Unsupported);
+    }
+
+    /// Every field of a `location_check` is read; one that is not valid is reported by name and
+    /// turns the requirement off, also around an inversion.
+    #[test]
+    fn location_checks_drop_nothing() {
+        let reported = std::cell::RefCell::new(Vec::new());
+        let report = |what: &str| reported.borrow_mut().push(what.to_owned());
+        let parse = |v: Value| Requirement::parse(&v, Parsing::new(&report, &|_| None));
+        let full = serde_json::json!({"type": "minecraft:location_check", "offsetY": -1,
+            "predicate": {"position": {"y": {"min": 0}}, "biomes": "#minecraft:is_ocean",
+                "structures": "minecraft:monument", "dimension": "minecraft:overworld",
+                "smokey": false, "light": {"light": {"max": 7}}, "can_see_sky": true,
+                "block": {"blocks": ["minecraft:stone"], "state": {"lit": "true"}},
+                "fluid": {"fluids": "minecraft:water", "state": {"source": "true"}}}});
+        assert!(matches!(
+            parse(full),
+            Requirement::LocationCheck(Some(_), [0, -1, 0])
+        ));
+        assert!(reported.borrow().is_empty(), "{reported:?}");
+        let bad = serde_json::json!({"type": "minecraft:inverted", "term": {
+            "type": "minecraft:all_of", "terms": [{"type": "minecraft:location_check",
+                "predicate": {"smokey": "yes", "can_see_sky": true}}]}});
+        assert_eq!(parse(bad), Requirement::Unsupported);
+        assert_eq!(reported.borrow().len(), 1, "{reported:?}");
+        assert!(reported.borrow()[0].contains("`smokey`"), "{reported:?}");
+    }
+
+    /// The location parts of `entity_properties` read every field; a part that is not
+    /// supported is reported by name and turns the requirement off, also around an inversion.
+    #[test]
+    fn entity_properties_drop_nothing() {
+        let reported = std::cell::RefCell::new(Vec::new());
+        let report = |what: &str| reported.borrow_mut().push(what.to_owned());
+        let named = serde_json::json!({"type": "minecraft:entity_properties", "entity": "this",
+            "predicate": {"minecraft:team": 3}});
+        let itself = serde_json::json!(["test:itself"]);
+        let predicates = |id: &str| match id {
+            "test:named" => Some(&named),
+            "test:itself" => Some(&itself),
+            _ => None,
+        };
+        let cx = Parsing::new(&report, &predicates);
+        let parse = |predicate: Value| {
+            let v = serde_json::json!({"type": "minecraft:inverted", "term": {
+                "type": "minecraft:entity_properties", "entity": "this", "predicate": predicate}});
+            Requirement::parse(&v, cx)
+        };
+        let location = serde_json::json!({"position": {"y": {"min": 0}},
+            "biomes": "#minecraft:is_ocean", "structures": "minecraft:monument",
+            "dimension": "minecraft:overworld", "smokey": false, "light": {"light": {"max": 7}},
+            "block": {"blocks": ["minecraft:stone"], "state": {"lit": "true"}},
+            "fluid": {"fluids": "minecraft:water"}, "can_see_sky": true});
+        let all = parse(
+            serde_json::json!({"location": location, "stepping_on": location,
+            "minecraft:movement_affected_by": location, "distance": {"absolute": {"max": 3}}}),
+        );
+        assert!(matches!(all, Requirement::Inverted(_)), "{all:?}");
+        assert!(reported.borrow().is_empty(), "{reported:?}");
+        let bad = parse(
+            serde_json::json!({"minecraft:team": "red", "location": location,
+            "minecraft:slots": {"weapon.third": {}},
+            "stepping_on": {"light": 3, "can_see_sky": true}}),
+        );
+        assert_eq!(bad, Requirement::Unsupported);
+        for id in ["test:named", "test:itself", "test:missing"] {
+            let r = Requirement::parse(&Value::from(id), cx);
+            assert!(!format!("{r:?}").contains("Entity"), "{r:?}");
+        }
+        let reported = reported.borrow();
+        assert_eq!(reported.len(), 5, "{reported:?}");
+        assert!(reported.iter().any(|r| r.contains("`minecraft:slots`")));
+        for (part, id) in [("`minecraft:team`", "named"), ("inside itself", "itself")] {
+            let of = |r: &&String| r.contains(part) && r.contains(id);
+            assert!(reported.iter().any(|r| of(&r)), "{reported:?}");
+        }
+        assert!(reported.iter().any(|r| r.contains("`test:missing`")));
+        assert!(
+            reported
+                .iter()
+                .any(|r| r.contains("`light`") && r.contains("`stepping_on`"))
+        );
     }
 
     #[test]

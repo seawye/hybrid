@@ -73,7 +73,9 @@ pub enum Owner {
     World(WorldHandle),
     /// The owner of a block of a world (its world today).
     Region(WorldHandle, BlockPos),
-    /// The owner of an entity, wherever it goes.
+    /// The owner of an entity (a player, mob, display, item ...), wherever it goes. A task on it
+    /// is dropped without running when no loaded world has the entity once it is due (removed,
+    /// unloaded, a player offline).
     Entity(Uuid),
     /// A background thread: nothing of the game.
     Background,

@@ -490,7 +490,8 @@ codes! {
         PLAYER_VELOCITY = 47,
         /// Since 1.16. Paper's `PlayerFailMoveEvent`: the move of the player `entity` from
         /// `from` to `to` failed a check, `cause` 0 moved too quickly, 1 moved wrongly;
-        /// `flags` bit 0 lets it through, bit 1 logs the warning (both changeable).
+        /// `flags` bit 0 lets it through, bit 1 logs the warning (both changeable); since
+        /// 1.47 the other bits of [`fail_move_flag`](super::fail_move_flag) say more about cause 1.
         FAIL_MOVE = 48,
         /// Since 1.22. Paper's `EndermanAttackPlayerEvent` (`ENDERMAN_ATTACK_PLAYER`): the
         /// enderman `entity` checks whether the player `other` stares at it
@@ -538,6 +539,11 @@ codes! {
         /// to place (`flags` 1) or take `item` in or out of the flower pot at `pos`.
         /// Cancellable: nothing changes.
         FLOWER_POT_MANIPULATE = 58,
+        /// Since 1.38. Bukkit's `ArrowBodyCountChangeEvent` (`setArrowCount`): the arrows stuck
+        /// in the body of the living `entity` are about to change from `extra` to `value`
+        /// (changeable, not negative): one fell out, or an arrow hit it. Cancellable: the
+        /// count stays (a falling-out starts its countdown again).
+        ARROW_BODY_COUNT = 59,
     }
 
     /// Since 1.10. Why a hanging entity breaks (`gameplay_action::HANGING_BREAK`),
@@ -553,6 +559,14 @@ codes! {
         OBSTRUCTION = 3,
         /// It lost its support.
         PHYSICS = 4,
+    }
+
+    /// Which menu prepares its result (`CraftPrepareEvent::flags`).
+    pub mod craft_prepare {
+        /// A crafter's.
+        CRAFTER = 1,
+        /// The crafter's menu is being built.
+        OPENING = 2,
     }
 
     /// Which container a hopper looks for (`HopperSearchEvent::flags`).
@@ -667,6 +681,15 @@ codes! {
         /// Since 1.11. `INVENTORY_CLOSE`: the player closed it itself (its client); without
         /// it the server closed it.
         CLIENT = 2,
+        /// Since 1.48. `INVENTORY_CLOSE`: another menu opens for the player.
+        REPLACED = 4,
+        /// Since 1.48. `INVENTORY_CLOSE`: the player goes to another world.
+        WORLD_LEFT = 8,
+        /// Since 1.48. `INVENTORY_CLOSE`: the player leaves the server or respawns.
+        PLAYER_LEFT = 16,
+        /// Since 1.48. `INVENTORY_CLOSE`: the menu cannot stay open: its block, entity or world is
+        /// gone or out of reach, or the player is dead.
+        UNUSABLE = 32,
     }
 
     /// Portals (`PortalEvent::portal`).
@@ -845,6 +868,18 @@ codes! {
         PLUGIN = 8,
     }
 
+    /// Flags of a failed move (`gameplay_action::FAIL_MOVE`).
+    pub mod fail_move_flag {
+        /// The move goes through (changeable).
+        ALLOWED = 1,
+        /// The warning is logged (changeable).
+        WARN = 2,
+        /// Paper's `CLIPPED_INTO_BLOCK`: the player would be in a block it was not in before.
+        CLIPPED = 4,
+        /// Paper's `MOVED_INTO_UNLOADED_CHUNK`: the client was not sent the chunk there yet.
+        UNLOADED_CHUNK = 8,
+    }
+
     /// Why a player is teleported (`PlayerTeleportEvent::cause`).
     pub mod teleport_cause {
         /// Anything else.
@@ -863,6 +898,10 @@ codes! {
         END_GATEWAY = 6,
         /// Dismounting a vehicle.
         DISMOUNT = 7,
+        /// A nether portal.
+        NETHER_PORTAL = 8,
+        /// An end portal.
+        END_PORTAL = 9,
     }
 
     /// What primed TNT (`TntPrimeEvent::cause`).

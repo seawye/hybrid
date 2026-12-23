@@ -168,8 +168,14 @@ decl! {
             pub pos: BlockPos,
             /// The entity whose travel created it ([`Uuid::NIL`] when fire lit it).
             pub entity: Uuid,
+            /// Since 1.39. Every block the portal sets (a traveller's exit: its platform, frame
+            /// and portal blocks; fire: the portal blocks), each once, in the order of its last
+            /// change; read it only when the header's size covers it.
+            pub blocks: Items<BlockPos>,
+            /// Since 1.39. The state each of [`Self::blocks`] gets.
+            pub states: Items<BlockState>,
         }
-        /// `WORLD_LOAD` and `WORLD_UNLOAD`.
+        /// `WORLD_INIT`, `WORLD_LOAD` and `WORLD_UNLOAD`.
         pub struct WorldLoadEvent {
             /// Header; cancellable for unloading: it stays loaded.
             pub header: EventHeader,

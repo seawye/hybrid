@@ -164,8 +164,8 @@ fn read(w: &impl ReadWorld, entity: u128, p: u32) -> Result<Value> {
 
 /// Sets one of this module's properties, `None` for the others; read-only ones and those the
 /// entity does not have are `INVALID_ARGUMENT`.
-pub(super) fn set(w: &mut PluginWorld<'_>, entity: u128, p: u32, v: &Value) -> Option<Result<()>> {
-    ours(p).then(|| write(w.0.entities_mut(), entity, p, v))
+pub(super) fn set(ents: &mut Entities, entity: u128, p: u32, v: &Value) -> Option<Result<()>> {
+    ours(p).then(|| write(ents, entity, p, v))
 }
 
 fn write(ents: &mut Entities, entity: u128, p: u32, v: &Value) -> Result<()> {

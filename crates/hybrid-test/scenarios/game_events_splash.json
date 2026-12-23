@@ -1,0 +1,158 @@
+{
+  "description": "Entities without a mob's data that fall into water splash (Entity.doWaterSplashEffect from updateFluidInteraction in baseTick): the SPLASH game event turns the sculk sensor on (its comparator gives the frequency, 2) and the pitch and particles draw from the entity's own random, which the arrow uses again when its block goes. Experience orbs (their onEnterFluid is empty), primed TNT and falling blocks (they never call baseTick) stay silent. One entity every 60 ticks, after the sensor's cooldown.",
+  "tier": "fast",
+  "time": 6000,
+  "rules": {
+    "spawn_monsters": "false",
+    "spawn_mobs": "false",
+    "mob_griefing": "false",
+    "random_tick_speed": "0"
+  },
+  "region": [
+    [
+      0,
+      -63,
+      0
+    ],
+    [
+      15,
+      -55,
+      15
+    ]
+  ],
+  "ticks": 785,
+  "setup": [
+    {
+      "op": "fill",
+      "from": [
+        3,
+        -63,
+        7
+      ],
+      "to": [
+        7,
+        -61,
+        11
+      ],
+      "block": "minecraft:stone"
+    },
+    {
+      "op": "fill",
+      "from": [
+        4,
+        -62,
+        8
+      ],
+      "to": [
+        6,
+        -61,
+        10
+      ],
+      "block": "minecraft:water"
+    },
+    {
+      "op": "set",
+      "pos": [
+        5,
+        -60,
+        5
+      ],
+      "block": "minecraft:sculk_sensor"
+    },
+    {
+      "op": "set",
+      "pos": [
+        6,
+        -60,
+        5
+      ],
+      "block": "minecraft:comparator[facing=west]"
+    },
+    {
+      "op": "set",
+      "pos": [
+        7,
+        -60,
+        5
+      ],
+      "block": "minecraft:redstone_wire"
+    }
+  ],
+  "actions": [
+    {
+      "tick": 5,
+      "op": "command",
+      "command": "summon minecraft:arrow 5.5 -57.0 9.5 {HasBeenShot:1b,Motion:[0.0,-0.6,0.0]}"
+    },
+    {
+      "tick": 30,
+      "op": "command",
+      "command": "fill 4 -63 8 6 -63 10 minecraft:water"
+    },
+    {
+      "tick": 38,
+      "op": "command",
+      "command": "fill 4 -63 8 6 -63 10 minecraft:stone"
+    },
+    {
+      "tick": 65,
+      "op": "command",
+      "command": "summon minecraft:trident 5.5 -57.0 9.5 {HasBeenShot:1b,Motion:[0.0,-0.6,0.0]}"
+    },
+    {
+      "tick": 125,
+      "op": "command",
+      "command": "summon minecraft:snowball 5.5 -57.0 9.5 {HasBeenShot:1b,Motion:[0.0,-0.4,0.0]}"
+    },
+    {
+      "tick": 185,
+      "op": "command",
+      "command": "summon minecraft:experience_orb 5.5 -57.0 9.5 {Value:3s}"
+    },
+    {
+      "tick": 245,
+      "op": "command",
+      "command": "summon minecraft:small_fireball 5.5 -57.0 9.5 {HasBeenShot:1b,Motion:[0.0,-0.5,0.0]}"
+    },
+    {
+      "tick": 305,
+      "op": "command",
+      "command": "summon minecraft:wither_skull 5.5 -57.0 9.5 {HasBeenShot:1b,Motion:[0.0,-0.5,0.0]}"
+    },
+    {
+      "tick": 365,
+      "op": "command",
+      "command": "summon minecraft:splash_potion 5.5 -57.0 9.5 {HasBeenShot:1b}"
+    },
+    {
+      "tick": 425,
+      "op": "command",
+      "command": "summon minecraft:llama_spit 5.5 -57.0 9.5 {HasBeenShot:1b,Motion:[0.0,-0.5,0.0]}"
+    },
+    {
+      "tick": 485,
+      "op": "command",
+      "command": "summon minecraft:shulker_bullet 5.5 -57.0 9.5 {HasBeenShot:1b,Motion:[0.0,-0.3,0.0]}"
+    },
+    {
+      "tick": 545,
+      "op": "command",
+      "command": "summon minecraft:wind_charge 5.5 -57.0 9.5 {HasBeenShot:1b,Motion:[0.0,-0.5,0.0]}"
+    },
+    {
+      "tick": 605,
+      "op": "command",
+      "command": "summon minecraft:firework_rocket 5.5 -57.0 9.5 {HasBeenShot:1b,LifeTime:25,ShotAtAngle:1b,Motion:[0.0,-0.3,0.0]}"
+    },
+    {
+      "tick": 665,
+      "op": "command",
+      "command": "summon minecraft:tnt 5.5 -57.0 9.5 {fuse:4000}"
+    },
+    {
+      "tick": 725,
+      "op": "command",
+      "command": "summon minecraft:falling_block 5.5 -57.0 9.5 {BlockState:\"minecraft:sand\",Time:1,CancelDrop:1b}"
+    }
+  ]
+}

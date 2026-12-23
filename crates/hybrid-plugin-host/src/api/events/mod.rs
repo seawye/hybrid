@@ -114,6 +114,20 @@ impl EventsHost for crate::api::HostCall<'_> {
         Ok(crate::events::bus::take_stages(ctx))
     }
 
+    fn set_armed(&self, handler: u64, armed: bool) -> crate::api::Result<()> {
+        if self
+            .inner
+            .events
+            .set_armed(self.plugin.local, handler, armed)
+        {
+            Ok(())
+        } else {
+            Err(crate::api::Error::not_found(
+                "no handler of this plugin with that handle",
+            ))
+        }
+    }
+
     fn fire_voice(&self, kind: u32, player: Uuid, whispering: bool) -> crate::api::Result<bool> {
         if !matches!(
             kind,

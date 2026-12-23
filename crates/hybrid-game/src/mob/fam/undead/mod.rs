@@ -258,10 +258,12 @@ pub fn convert_to(
         ..rot
     };
     let uuid = crate::seeds::new_uuid(&t.level.seeds);
-    if !t.ents.transforming(t.id, kind.type_id(), uuid, reason) {
+    // Paper makes the new mob before the event and adds it after: it is not added yet.
+    let id = crate::mob::spawn(t.ents, t.level.network_ids(), uuid, pos, rot, new);
+    if !t.ents.transforming_into(t.id, id, reason) {
+        t.ents.despawn_unspawned(id);
         return None;
     }
-    let id = crate::mob::spawn(t.ents, t.level.network_ids(), uuid, pos, rot, new);
     let old_uuid = t.core().uuid();
     if !t.spawned(id, crate::hooks::codes::spawn_reason::CONVERSION, old_uuid) {
         return None;
@@ -532,9 +534,10 @@ impl FamilyHooks for Hooks {
         data: Option<&hybrid_gamedata::GameData>,
         m: &mut MobData,
         ctx: &mut SpawnContext<'_>,
+        random: &mut crate::mob::fam::SpawnRandom,
     ) {
         let kind = m.kind;
-        by_group!(kind, finalize_spawn(data, m, ctx), ());
+        by_group!(kind, finalize_spawn(data, m, ctx, random), ());
     }
 
     fn before_tick(t: &mut Tick<'_, '_>) {

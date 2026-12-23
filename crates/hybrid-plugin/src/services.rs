@@ -53,7 +53,7 @@ pub enum ServicePriority {
 }
 
 impl ServicePriority {
-    fn raw(self) -> u32 {
+    pub(crate) fn raw(self) -> u32 {
         match self {
             Self::Lowest => service_priority::LOWEST,
             Self::Low => service_priority::LOW,

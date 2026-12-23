@@ -1,7 +1,8 @@
 //! `logs/latest.log` like Vanilla: the console's lines without colours, written by a thread of
 //! its own. At the start, at the first line of a new day (UTC like the log times) and when it
 //! reaches [`MAX_FILE_BYTES`], the file becomes `logs/<yyyy-MM-dd>-<n>.log.gz` (the day it was
-//! last written). Files are readable by their owner and group only.
+//! last written). Files are readable by their owner and group only. With `logging.keep-days`
+//! archives older than that are deleted then.
 
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write as _};
@@ -9,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use flate2::Compression;
 use flate2::write::GzEncoder;
@@ -75,14 +76,14 @@ pub enum Message {
 }
 
 /// Starts the writer thread for `<dir>/logs/latest.log`; lines sent before the file is ready
-/// wait in the channel.
-pub fn start(dir: &Path) -> io::Result<LogFile> {
+/// wait in the channel. Archives older than `keep_days` are deleted (0: none).
+pub fn start(dir: &Path, keep_days: u32) -> io::Result<LogFile> {
     let logs = dir.join("logs");
     let (tx, rx) = mpsc::channel();
     let queued = Arc::new(AtomicUsize::new(0));
     let taken = Arc::clone(&queued);
     hybrid_platform::thread::named(WRITER_THREAD.to_owned()).spawn(move || {
-        if let Err(e) = write(&logs, &rx, &taken) {
+        if let Err(e) = write(&logs, &rx, &taken, keep_days) {
             eprintln!("Cannot write {}: {e}", logs.join("latest.log").display());
         }
     })?;
@@ -114,12 +115,18 @@ fn today() -> u64 {
         .map_or(0, |d| d.as_secs() / 86_400)
 }
 
-fn write(logs: &Path, rx: &Receiver<Message>, queued: &AtomicUsize) -> io::Result<()> {
+fn write(
+    logs: &Path,
+    rx: &Receiver<Message>,
+    queued: &AtomicUsize,
+    keep_days: u32,
+) -> io::Result<()> {
     fs::create_dir_all(logs)?;
     let latest = logs.join("latest.log");
     if let Err(e) = rotate(logs, &latest) {
         eprintln!("Cannot archive {}: {e}", latest.display());
     }
+    delete_old(logs, keep_days);
     let mut out = BufWriter::with_capacity(64 * 1024, create(&latest, false)?);
     let (mut day, mut size) = (today(), 0u64);
     let mut answers = Vec::new();
@@ -135,6 +142,7 @@ fn write(logs: &Path, rx: &Receiver<Message>, queued: &AtomicUsize) -> io::Resul
                         if let Err(e) = rotate(logs, &latest) {
                             eprintln!("Cannot archive {}: {e}", latest.display());
                         }
+                        delete_old(logs, keep_days);
                         out = BufWriter::with_capacity(64 * 1024, create(&latest, false)?);
                         (day, size) = (today(), 0);
                     }
@@ -170,6 +178,44 @@ fn rotate(logs: &Path, latest: &Path) -> io::Result<()> {
     io::copy(&mut File::open(latest)?, &mut encoder)?;
     encoder.finish()?.flush()?;
     fs::remove_file(latest)
+}
+
+/// Deletes the archives in `logs` whose date is more than `keep_days` days ago (0: none).
+fn delete_old(logs: &Path, keep_days: u32) {
+    if keep_days == 0 {
+        return;
+    }
+    let oldest = SystemTime::now()
+        .checked_sub(Duration::from_secs(u64::from(keep_days) * 86_400))
+        .map(date);
+    let (Some(oldest), Ok(entries)) = (oldest, fs::read_dir(logs)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let old = name
+            .to_str()
+            .and_then(archive_date)
+            // Dates of one length sort as text.
+            .is_some_and(|date| date < oldest.as_str());
+        if old
+            && entry.file_type().is_ok_and(|t| t.is_file())
+            && let Err(e) = fs::remove_file(entry.path())
+        {
+            eprintln!("Cannot delete {}: {e}", entry.path().display());
+        }
+    }
+}
+
+/// The date of an archive's name (`<yyyy-MM-dd>-<n>.log.gz`); `None` for any other file.
+fn archive_date(name: &str) -> Option<&str> {
+    let (date, number) = name.strip_suffix(".log.gz")?.split_at_checked(10)?;
+    let number = number.strip_prefix('-')?;
+    let dated = date.bytes().enumerate().all(|(i, b)| match i {
+        4 | 7 => b == b'-',
+        _ => b.is_ascii_digit(),
+    });
+    (dated && !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())).then_some(date)
 }
 
 /// The first `<date>-<n>.log.gz` in `logs` that does not exist, `n` from 1.
@@ -214,11 +260,40 @@ mod tests {
     }
 
     #[test]
+    fn deletes_only_archives_past_their_days() {
+        let dir = std::env::temp_dir().join(format!("hybrid-logkeep-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let day = |ago: u64| date(SystemTime::now() - Duration::from_secs(ago * 86_400));
+        let (kept, old) = (
+            format!("{}-1.log.gz", day(7)),
+            format!("{}-12.log.gz", day(9)),
+        );
+        let others = [
+            "latest.log",
+            "2001-01-01-1.log",
+            "2001-01-01-x.log.gz",
+            "a.log.gz",
+        ];
+        for name in others.iter().copied().chain([kept.as_str(), old.as_str()]) {
+            fs::write(dir.join(name), "x").unwrap();
+        }
+        delete_old(&dir, 0);
+        assert!(dir.join(&old).exists());
+        delete_old(&dir, 7);
+        assert!(!dir.join(&old).exists());
+        for name in others.iter().copied().chain([kept.as_str()]) {
+            assert!(dir.join(name).exists(), "{name}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn rotates_into_numbered_archives() {
         let dir = std::env::temp_dir().join(format!("hybrid-logfile-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         for line in ["first\n", "second\n"] {
-            let file = start(&dir).unwrap();
+            let file = start(&dir, 0).unwrap();
             file.line(line.to_owned());
             file.flush();
         }

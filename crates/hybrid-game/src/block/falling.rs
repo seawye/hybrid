@@ -356,7 +356,7 @@ pub fn tick_until_hurt(
 fn tick_move(level: &mut Level, id: EntityId) -> Option<Resume> {
     let data = level.entities.falling_block(id).cloned()?;
     if data.state.is_air() {
-        level.entities.despawn(id);
+        level.despawn(id);
         return None;
     }
     let time = data.time + 1;
@@ -619,9 +619,7 @@ fn land(level: &mut Level, id: EntityId, l: Landing) -> (bool, Vec3) {
     // Bukkit's removal cause of a landed falling block: `DESPAWN`.
     let remove = |level: &mut Level| {
         if !keep {
-            level
-                .entities
-                .despawn_for(id, crate::gameplay_actions::remove_cause::DESPAWN);
+            level.despawn_for(id, crate::gameplay_actions::remove_cause::DESPAWN);
         }
     };
     let Some(data) = level.entities.falling_block(id).cloned() else {
@@ -726,9 +724,7 @@ fn merge_block_data(
     let Some(mut merged) = level.block_entity_nbt(pos) else {
         return;
     };
-    for (key, tag) in extra.iter() {
-        merged.insert(key, tag.clone());
-    }
+    merged.insert_all(extra);
     level.load_block_entity_nbt(pos, &merged);
 }
 
@@ -961,7 +957,8 @@ fn collide_with_snow(
 }
 
 /// `FallingBlockEntity.tick` after placing the block: `block_update` and
-/// `add_transient_block` of the new state to the players tracking the entity, so the client
+/// `add_transient_block` of the new state to the players tracking the entity
+/// (`sendToTrackingPlayers`, so not to players beyond their view distance), so the client
 /// shows the block before the entity disappears.
 fn landed_packets(level: &mut Level, id: EntityId, pos: BlockPos) {
     use hybrid_protocol::packets::play::clientbound::{AddTransientBlock, BlockUpdate};
@@ -969,26 +966,19 @@ fn landed_packets(level: &mut Level, id: EntityId, pos: BlockPos) {
         return;
     };
     let state = i32::from(level.block(pos).0);
-    let range = f64::from(tracking_range());
-    let out = level.output();
-    out.push_nearby((
-        at,
-        range,
+    // The entity is discarded right after, before the delivery: tracked at its last place.
+    for packet in [
         hybrid_protocol::SharedPacket::of(&BlockUpdate { pos, state }),
-    ));
-    out.push_nearby((
-        at,
-        range,
         hybrid_protocol::SharedPacket::of(&AddTransientBlock { pos, state }),
-    ));
-}
-
-/// The tracking range of falling blocks in blocks (`clientTrackingRange(10)`).
-fn tracking_range() -> u32 {
-    entity_ids::FALLING_BLOCK
-        .info()
-        .tracking_range
-        .saturating_mul(16)
+    ] {
+        level
+            .tracking_effects
+            .push(crate::output::Effect::TrackingAt {
+                entity: id,
+                pos: at,
+                packet,
+            });
+    }
 }
 
 /// `FallingBlockEntity.addAdditionalSaveData`: the keys of a falling block's own data.

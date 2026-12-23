@@ -90,11 +90,52 @@ pub fn stray(scenario: &Value, trace: &Trace) -> Option<Stray> {
         .min_by_key(|s| s.tick)
 }
 
+/// Damage that a mob's or a projectile's own random decides (its aim, spread, path, attack
+/// timing, fuse). A recording without `entity_seed` (a server that does not seed entities)
+/// gives the replayed entities other randoms, and the mobs its server spawned are not spawned
+/// in the replay, so such a hit lands elsewhere or not at all.
+const ENTITY_RANDOM_DAMAGE: &[&str] = &[
+    "minecraft:arrow",
+    "minecraft:dragon_breath",
+    "minecraft:ender_pearl",
+    "minecraft:fireball",
+    "minecraft:fireworks",
+    "minecraft:indirect_magic",
+    "minecraft:mob_attack",
+    "minecraft:mob_attack_no_aggro",
+    "minecraft:mob_projectile",
+    "minecraft:player_explosion",
+    "minecraft:sonic_boom",
+    "minecraft:spear",
+    "minecraft:spit",
+    "minecraft:sting",
+    "minecraft:thrown",
+    "minecraft:trident",
+    "minecraft:unattributed_fireball",
+    "minecraft:wind_charge",
+    "minecraft:wither_skull",
+];
+
+/// Whether a recorded damage entry holds a hit of [`ENTITY_RANDOM_DAMAGE`].
+fn entity_random_damage(entry: &Value) -> bool {
+    entry["damage"].as_array().into_iter().flatten().any(|d| {
+        d[0].as_str()
+            .is_some_and(|kind| ENTITY_RANDOM_DAMAGE.contains(&kind))
+    })
+}
+
 /// Recorded outcomes are assertions against Vanilla, never inputs that force a hit or teleport.
+/// Without a recorded `entity_seed` a player's health is not checked from its first
+/// [`ENTITY_RANDOM_DAMAGE`] on: the replay cannot reproduce that hit. Respawns still are.
 pub fn encounter_mismatch(scenario: &Value, trace: &Trace) -> Option<(u32, String)> {
+    let seeded = scenario["entity_seed"].is_i64();
+    let mut unreplayable: Vec<&str> = Vec::new();
     for entry in scenario["encounters"].as_array()? {
         let tick = u32::try_from(entry["tick"].as_u64()?).ok()?;
         let player = entry["player"].as_str()?;
+        if !seeded && entry["health"].is_number() && entity_random_damage(entry) {
+            unreplayable.push(player);
+        }
         let entity = player_at(trace, tick, player);
         if let Some(pos) = crate::session::vec3(&entry["pos"]) {
             let at = entity.map(|e| e.pos);
@@ -104,7 +145,9 @@ pub fn encounter_mismatch(scenario: &Value, trace: &Trace) -> Option<(u32, Strin
                     format!("{player} respawn at tick {tick}: {at:?}, recorded {pos:?}"),
                 ));
             }
-        } else if let Some(health) = entry["health"].as_f64() {
+        } else if let Some(health) = entry["health"].as_f64()
+            && !unreplayable.contains(&player)
+        {
             let hp = entity
                 .and_then(|e| e.detail.as_ref()?.get("hp"))
                 .and_then(crate::trace::EntityObs::float_bits)
@@ -234,6 +277,7 @@ mod tests {
     #[test]
     fn damage_and_respawn_must_match_even_without_another_move() {
         let (mut scenario, mut trace) = replay(2, 2);
+        scenario["entity_seed"] = json!(7);
         scenario["encounters"] = json!([
             {"tick": 1, "player": "p0", "health": 0.0, "damage": [["minecraft:mob_attack", 3.0]]},
             {"tick": 2, "player": "p0", "pos": [2.0, 64.0, 0.5]}
@@ -247,6 +291,21 @@ mod tests {
         trace.frames[2].entities[0].pos[0] += 1.0;
         assert_eq!(encounter_mismatch(&scenario, &trace).map(|m| m.0), Some(2));
         trace.frames[1].entities.clear();
+        assert_eq!(encounter_mismatch(&scenario, &trace).map(|m| m.0), Some(1));
+    }
+
+    #[test]
+    fn unseeded_mob_hits_end_the_health_check_but_not_the_respawn_check() {
+        let (mut scenario, mut trace) = replay(3, 3);
+        scenario["encounters"] = json!([
+            {"tick": 1, "player": "p0", "health": 17.0, "damage": [["minecraft:mob_attack", 3.0]]},
+            {"tick": 2, "player": "p0", "health": 13.0, "damage": [["minecraft:fall", 4.0]]},
+            {"tick": 3, "player": "p0", "pos": [3.0, 64.0, 0.5]}
+        ]);
+        assert_eq!(encounter_mismatch(&scenario, &trace), None);
+        trace.frames[3].entities[0].pos[0] += 1.0;
+        assert_eq!(encounter_mismatch(&scenario, &trace).map(|m| m.0), Some(3));
+        scenario["encounters"][0]["damage"] = json!([["minecraft:fall", 3.0]]);
         assert_eq!(encounter_mismatch(&scenario, &trace).map(|m| m.0), Some(1));
     }
 

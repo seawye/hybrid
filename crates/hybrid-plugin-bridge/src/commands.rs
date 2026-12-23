@@ -4,6 +4,8 @@ use hybrid_abi::commands::{CommandResult, Sender, ServerCommand, sender};
 use hybrid_abi::{Str, Uuid, WorldHandle};
 use hybrid_plugin_host::api::{Caller, CommandsGlobal, CommandsWrite, Error, Result};
 
+use hybrid_command_exec::source::AnswerError;
+
 use super::{LevelView, PluginWorld, Services};
 use crate::plugin_run::{self, Refused};
 
@@ -43,6 +45,11 @@ impl CommandsGlobal for Services {
         ticks: u32,
     ) -> Result<u64> {
         let global = self.frame.upgrade().ok_or_else(Error::wrong_phase)?;
+        global
+            .plugin()
+            .plugins
+            .check_permission_node(caller, node)?;
+        global.plugin().plugins.check_grants(caller)?;
         super::permission_grants::grant(&*global, caller.id(), player, node, value, ticks)
     }
 
@@ -112,6 +119,45 @@ impl CommandsGlobal for Services {
         }
         Ok(())
     }
+
+    fn answer(&self, _caller: &Caller<'_>, answer: u64, text: &str) -> Result<()> {
+        let global = self.frame.upgrade().ok_or_else(Error::wrong_phase)?;
+        let answers = &global.parts().systems.answers;
+        answers.append(answer, text).map_err(answer_error)
+    }
+
+    fn hold_answer(&self, caller: &Caller<'_>, answer: u64) -> Result<u64> {
+        let global = self.frame.upgrade().ok_or_else(Error::wrong_phase)?;
+        let answers = &global.parts().systems.answers;
+        answers.hold(answer, caller.id()).map_err(answer_error)
+    }
+
+    fn release_answer(&self, caller: &Caller<'_>, hold: u64) -> Result<()> {
+        let global = self.frame.upgrade().ok_or_else(Error::wrong_phase)?;
+        if global.parts().systems.answers.release(hold, caller.id()) {
+            Ok(())
+        } else {
+            Err(Error::not_found("no such hold of the plugin"))
+        }
+    }
+}
+
+fn answer_error(e: AnswerError) -> Error {
+    match e {
+        AnswerError::Gone => Error::not_found("no remote command runs there"),
+        AnswerError::Limit => Error::code(hybrid_abi::status::LIMIT),
+    }
+}
+
+/// The part of a [`Sender`] every plugin sends: before 1.9 the record ends before `answer`.
+const SENDER_SIZE: usize = std::mem::offset_of!(Sender, answer);
+
+/// The remote console `from` names.
+fn sender_answer(from: &Sender) -> Option<u64> {
+    if (from.size as usize) < SENDER_SIZE.saturating_add(size_of::<u64>()) {
+        return None;
+    }
+    Some(from.answer).filter(|answer| *answer != 0)
 }
 
 /// A command storage id in its full form (`minecraft:` when it has no namespace).
@@ -122,11 +168,14 @@ fn storage_id(id: &str) -> Result<String> {
 
 impl CommandsWrite for PluginWorld<'_> {
     fn run(&mut self, _world: WorldHandle, from: &Sender, line: &str) -> Result<CommandResult> {
-        if (from.size as usize) < size_of::<Sender>() {
+        if (from.size as usize) < SENDER_SIZE {
             return Err(Error::invalid("the sender record is too short"));
         }
         let who = match from.kind {
-            sender::CONSOLE => plugin_run::Sender::Console,
+            sender::CONSOLE => match sender_answer(from) {
+                Some(answer) => plugin_run::Sender::Remote(answer),
+                None => plugin_run::Sender::Console,
+            },
             sender::PLAYER => plugin_run::Sender::Player(from.entity.to_u128()),
             sender::ENTITY => plugin_run::Sender::Entity(from.entity.to_u128()),
             sender::COMMAND_BLOCK => plugin_run::Sender::Block(hybrid_base::Vec3::new(
@@ -155,7 +204,7 @@ impl CommandsWrite for LevelView<'_> {
         use hybrid_command_exec::{
             CommandSource, Env, SourceKind, dispatch, permission_level, select, syntax::CommandId,
         };
-        if (from.size as usize) < size_of::<Sender>() || from.kind != sender::PLAYER {
+        if (from.size as usize) < SENDER_SIZE || from.kind != sender::PLAYER {
             return Err(Error::wrong_owner());
         }
         let uuid = from.entity.to_u128();
@@ -215,7 +264,7 @@ impl CommandsWrite for LevelView<'_> {
             world,
             frame,
             global: &parts,
-            others: Vec::new(),
+            others: hybrid_command_exec::OtherLevels::none(),
         };
         match dispatch::execute(
             &source,

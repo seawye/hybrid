@@ -291,7 +291,7 @@ impl<'c> PlayerMut<'c> {
         raw::players::move_now(self.ctx, self.uuid, to)
     }
 
-    /// The entity the player spectates.
+    /// The entity the player spectates; `NotFound` for the player's own view.
     pub fn spectator_target(&self) -> Result<Uuid> {
         raw::players::spectator_target(self.ctx, self.uuid)
     }

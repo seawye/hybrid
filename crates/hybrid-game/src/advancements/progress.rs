@@ -17,6 +17,8 @@ use super::trigger::{Event, TRIGGERS, TriggerContext, TriggerKind};
 use crate::inventory::PlayerInventory;
 use crate::item::ItemStack;
 use crate::state::advancements::progress::Listeners;
+use crate::state::menu::container::ContainerMenu;
+use crate::state::menu::container::kind::MenuKind;
 
 /// `VISIBILITY_DEPTH`: how many ancestors decide the visibility of an unfinished advancement.
 const VISIBILITY_DEPTH: usize = 2;
@@ -51,7 +53,7 @@ pub enum Grant {
 
 use crate::state::advancements::progress::Paused;
 pub use crate::state::advancements::progress::{
-    Completed, DoneFn, DoneGate, GrantFn, GrantGate, PlayerAdvancements,
+    AwardEvents, AwardWorld, Completed, DoneFn, DoneGate, GrantFn, GrantGate, PlayerAdvancements,
 };
 
 impl std::fmt::Debug for GrantGate {
@@ -98,6 +100,7 @@ impl PlayerAdvancements {
             events: Vec::new(),
             completed: Vec::new(),
             seen_inventory: Vec::new(),
+            seen_menu: None,
             combat: Vec::new(),
             explosion_cause: None,
             grant_gate: None,
@@ -265,13 +268,18 @@ impl PlayerAdvancements {
     /// `award`: grants a criterion; returns whether it changed. A completed advancement is
     /// queued for its rewards and announcement ([`take_completed`](Self::take_completed)).
     pub fn award(&mut self, index: u32, criterion: u16) -> bool {
+        self.award_in(index, criterion, None)
+    }
+
+    /// [`Self::award`] whose events fire through `events`.
+    pub fn award_in(&mut self, index: u32, criterion: u16, events: AwardEvents<'_>) -> bool {
         let was_done = self.is_done(index);
         let mut result = self.set_time(index, criterion, Some(now_millis()));
         if result
             && let Some(gate) = &self.grant_gate
             && let Some(a) = self.set.get(index)
             && let Some(c) = a.criteria.get(usize::from(criterion))
-            && !(gate.0)(&a.id, &c.name)
+            && !(gate.0)(events, &a.id, &c.name)
         {
             // Paper's `revokeProgress` of a cancelled grant.
             self.set_time(index, criterion, None);
@@ -286,7 +294,7 @@ impl PlayerAdvancements {
                     .done_gate
                     .as_ref()
                     .zip(self.set.get(index))
-                    .map(|(gate, a)| (gate.0)(a));
+                    .map(|(gate, a)| (gate.0)(events, a));
                 self.completed.push((index, announced));
             }
         }
@@ -313,6 +321,11 @@ impl PlayerAdvancements {
     /// `AdvancementCommands.Action.perform`: grants the remaining or revokes the completed
     /// criteria; whether the advancement was not done (grant) or had progress (revoke).
     pub fn perform(&mut self, action: Grant, index: u32) -> bool {
+        self.perform_in(action, index, None)
+    }
+
+    /// [`Self::perform`] whose award events fire through `events`.
+    pub fn perform_in(&mut self, action: Grant, index: u32, events: AwardEvents<'_>) -> bool {
         let count = self.set.get(index).map_or(0, |a| a.criteria.len());
         let criteria = (0..count).filter_map(|c| u16::try_from(c).ok());
         match action {
@@ -322,7 +335,7 @@ impl PlayerAdvancements {
                 }
                 for c in criteria {
                     if !self.criterion_done(index, c) {
-                        self.award(index, c);
+                        self.award_in(index, c, events);
                     }
                 }
                 true
@@ -454,26 +467,105 @@ impl PlayerAdvancements {
         inventory: &PlayerInventory,
         events: Option<crate::inventory_events::PlayerHooks<'_>>,
     ) {
-        let slots = inventory
-            .items
-            .iter()
-            .chain(inventory.armor.iter())
-            .chain(std::iter::once(&inventory.offhand));
+        if let Some((hooks, uuid, world)) = events {
+            let mut changes = self.inventory_changes(inventory);
+            let world = world.with_player(uuid, inventory);
+            fire_slot_changes(hooks, world, uuid, inventory, &mut changes);
+            self.inventory_changed(inventory, &changes);
+            return;
+        }
         self.seen_inventory.resize(SLOTS, ItemStack::EMPTY);
+        let opened = self.see_menu(inventory);
+        let silent = opened
+            && inventory
+                .container
+                .as_deref()
+                .is_some_and(broadcasts_when_built);
         let listens = self.listens(TriggerKind::INVENTORY_CHANGED);
-        for (index, (seen, now)) in self.seen_inventory.iter_mut().zip(slots).enumerate() {
+        let hidden = if hides_inventory(inventory) {
+            MAIN_SLOTS
+        } else {
+            0
+        };
+        let compared = self.seen_inventory.iter_mut().zip(slots(inventory));
+        for (index, (seen, now)) in compared.enumerate().skip(hidden) {
+            // A menu that opens shows its listener every filled slot of the inventory anew.
+            if opened && index < MAIN_SLOTS && (listens || silent) {
+                *seen = if silent {
+                    now.clone()
+                } else {
+                    ItemStack::EMPTY
+                };
+            }
             if !crate::item::matches(seen, now) {
-                let old = std::mem::replace(seen, now.clone());
-                let advance = events.is_none_or(|(hooks, uuid)| {
-                    let slot = crate::inventory::menu_slot_of(index)
-                        .and_then(|s| i32::try_from(s).ok())
-                        .unwrap_or(-1);
-                    let kind = crate::hooks::EventKind::InventorySlotChange;
-                    crate::inventory_events::slot_change(hooks, kind, uuid, slot, &old, now)
-                });
-                if listens && advance {
+                *seen = now.clone();
+                if listens {
                     self.events.push(Event::InventoryChanged(now.clone()));
                 }
+            }
+        }
+    }
+
+    /// The first half of [`Self::check_inventory`]: the slots that changed since the last
+    /// call, in the inventory menu's slot order, for their events ([`fire_slot_changes`]) and
+    /// then [`Self::inventory_changed`]. A menu opened since then reports every filled slot it
+    /// shows as new (`ServerPlayer.initMenu` adds the listener to a menu whose `lastSlots` are
+    /// empty), except the menus that broadcast before the listener is added.
+    pub fn inventory_changes(&mut self, inventory: &PlayerInventory) -> Vec<SlotChange> {
+        self.seen_inventory.resize(SLOTS, ItemStack::EMPTY);
+        let opened = self.see_menu(inventory);
+        let hidden = hides_inventory(inventory);
+        let silent = opened
+            && inventory
+                .container
+                .as_deref()
+                .is_some_and(broadcasts_when_built);
+        let mut changes = Vec::new();
+        for index in menu_order() {
+            let shown = index < MAIN_SLOTS;
+            if shown && hidden {
+                continue;
+            }
+            let (Some(seen), Some(now)) = (
+                self.seen_inventory.get_mut(index),
+                stack_at(inventory, index),
+            ) else {
+                continue;
+            };
+            if shown && opened {
+                *seen = if silent {
+                    now.clone()
+                } else {
+                    ItemStack::EMPTY
+                };
+            }
+            if !crate::item::matches(seen, now) {
+                let old = std::mem::replace(seen, now.clone());
+                changes.push(SlotChange {
+                    index,
+                    old,
+                    advance: true,
+                });
+            }
+        }
+        changes
+    }
+
+    /// Notes the menu `inventory` shows now: whether it opened since the last call.
+    fn see_menu(&mut self, inventory: &PlayerInventory) -> bool {
+        let id = inventory.container.as_ref().map(|m| m.state.container_id);
+        std::mem::replace(&mut self.seen_menu, id) != id && id.is_some()
+    }
+
+    /// The second half of [`Self::check_inventory`]: `inventory_changed` of each change its
+    /// event left in.
+    pub fn inventory_changed(&mut self, inventory: &PlayerInventory, changes: &[SlotChange]) {
+        if changes.is_empty() || !self.listens(TriggerKind::INVENTORY_CHANGED) {
+            return;
+        }
+        for change in changes.iter().filter(|c| c.advance) {
+            if let Some(now) = stack_at(inventory, change.index) {
+                self.events.push(Event::InventoryChanged(now.clone()));
             }
         }
     }
@@ -504,7 +596,7 @@ impl PlayerAdvancements {
         }
         while let Some(mut rest) = self.paused.pop() {
             while let Some((a, c)) = rest.awards.next() {
-                if self.award_completes(a, c) {
+                if self.award_completes(a, c, ctx.events) {
                     self.pause(rest);
                     return;
                 }
@@ -512,7 +604,7 @@ impl PlayerAdvancements {
             while let Some(event) = rest.events.next() {
                 rest.awards = self.matched(game_data, &event, ctx).into_iter();
                 while let Some((a, c)) = rest.awards.next() {
-                    if self.award_completes(a, c) {
+                    if self.award_completes(a, c, ctx.events) {
                         self.pause(rest);
                         return;
                     }
@@ -522,9 +614,9 @@ impl PlayerAdvancements {
     }
 
     /// [`award`](Self::award); whether it completed the advancement.
-    fn award_completes(&mut self, index: u32, criterion: u16) -> bool {
+    fn award_completes(&mut self, index: u32, criterion: u16, events: AwardEvents<'_>) -> bool {
         let before = self.completed.len();
-        self.award(index, criterion);
+        self.award_in(index, criterion, events);
         self.completed.len() > before
     }
 
@@ -543,7 +635,7 @@ impl PlayerAdvancements {
         ctx: &TriggerContext<'_>,
     ) {
         for (a, c) in self.matched(data, event, ctx) {
-            self.award(a, c);
+            self.award_in(a, c, ctx.events);
         }
     }
 
@@ -753,6 +845,97 @@ impl hybrid_gamedata::advancements::predicate::AdvancementProgress for PlayerAdv
     }
 }
 
+/// The inventory's slots in the order [`PlayerAdvancements::check_inventory`] compares them.
+fn slots(inventory: &PlayerInventory) -> impl Iterator<Item = &ItemStack> {
+    inventory
+        .items
+        .iter()
+        .chain(inventory.armor.iter())
+        .chain(std::iter::once(&inventory.offhand))
+}
+
+/// The main inventory's slots, the ones an open menu shows below its own.
+const MAIN_SLOTS: usize = 36;
+/// The first of them, the hotbar.
+const HOTBAR_SLOTS: usize = 9;
+
+/// The indices of [`slots`] in the inventory menu's slot order: the armour from the helmet
+/// down, the storage rows, the hotbar, the off hand.
+fn menu_order() -> impl Iterator<Item = usize> {
+    (MAIN_SLOTS..SLOTS - 1)
+        .rev()
+        .chain(HOTBAR_SLOTS..MAIN_SLOTS)
+        .chain(0..HOTBAR_SLOTS)
+        .chain(std::iter::once(SLOTS - 1))
+}
+
+/// The stack at an index of [`slots`].
+fn stack_at(inventory: &PlayerInventory, index: usize) -> Option<&ItemStack> {
+    match index.checked_sub(MAIN_SLOTS) {
+        None => inventory.items.get(index),
+        Some(armor) if armor < inventory.armor.len() => inventory.armor.get(armor),
+        Some(_) => (index == SLOTS - 1).then_some(&inventory.offhand),
+    }
+}
+
+/// Whether the open menu has no slots of the player's inventory (the lectern's): the listener
+/// hears of their changes once it closed.
+fn hides_inventory(inventory: &PlayerInventory) -> bool {
+    inventory
+        .container
+        .as_ref()
+        .is_some_and(|m| m.kind == MenuKind::Lectern)
+}
+
+/// Whether the menu calls `broadcastChanges` before `initMenu` adds the player's listener
+/// (the constructor of the crafter's menu, the result computed for the empty inputs of the
+/// others): the listener never hears of the slots filled by then.
+fn broadcasts_when_built(menu: &ContainerMenu) -> bool {
+    match menu.kind {
+        MenuKind::Anvil
+        | MenuKind::Stonecutter
+        | MenuKind::Smithing
+        | MenuKind::Grindstone
+        | MenuKind::CartographyTable => true,
+        // A plugin container shown as one is a plain menu.
+        MenuKind::Crafter => menu.shared.is_none(),
+        _ => false,
+    }
+}
+
+/// A slot of the inventory that changed since the last check
+/// ([`PlayerAdvancements::inventory_changes`]).
+#[derive(Clone, Debug)]
+pub struct SlotChange {
+    /// The slot in [`PlayerAdvancements::check_inventory`]'s order.
+    index: usize,
+    /// The stack before.
+    old: ItemStack,
+    /// Whether it triggers `inventory_changed` (its event may leave it out).
+    advance: bool,
+}
+
+/// Paper's `PlayerInventorySlotChangeEvent` of each of `changes` (the inventory now: `inventory`)
+/// of the player `uuid`, its handlers reading `world`: whether each still advances.
+pub fn fire_slot_changes(
+    hooks: &dyn crate::hooks::GameHooks,
+    world: crate::hooks::HookWorld<'_>,
+    uuid: u128,
+    inventory: &PlayerInventory,
+    changes: &mut [SlotChange],
+) {
+    let kind = crate::hooks::EventKind::InventorySlotChange;
+    for change in changes {
+        let Some(now) = stack_at(inventory, change.index) else {
+            continue;
+        };
+        let slot = crate::inventory::menu_slot_of(change.index)
+            .and_then(|s| i32::try_from(s).ok())
+            .unwrap_or(-1);
+        change.advance =
+            crate::inventory_events::slot_change(hooks, world, kind, uuid, slot, &change.old, now);
+    }
+}
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -873,12 +1056,12 @@ mod tests {
         let log = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let mut p = PlayerAdvancements::load(Arc::clone(&set), None);
         let grants = Arc::clone(&log);
-        p.grant_gate = Some(GrantGate(Arc::new(move |a: &str, c: &str| {
+        p.grant_gate = Some(GrantGate(Arc::new(move |_, a: &str, c: &str| {
             grants.lock().unwrap().push(format!("grant {a} {c}"));
             true
         })));
         let dones = Arc::clone(&log);
-        p.done_gate = Some(DoneGate(Arc::new(move |a| {
+        p.done_gate = Some(DoneGate(Arc::new(move |_, a| {
             dones.lock().unwrap().push(format!("done {}", a.id));
             Some(hybrid_protocol::text::Component::text(a.id.clone()))
         })));
@@ -996,14 +1179,14 @@ mod tests {
         let mut inventory = PlayerInventory::default();
         let hooks = SlotChanges::default();
         let count = || hooks.0.load(std::sync::atomic::Ordering::Relaxed);
-        p.check_inventory(&inventory, Some((&hooks, 1)));
+        p.check_inventory(&inventory, Some((&hooks, 1, crate::hooks::HookWorld::NONE)));
         let before = count();
         inventory.items[0] = crate::item::ItemStack::new(1, 1);
         // `broadcast_changes` within the plugin's call.
-        p.check_inventory(&inventory, Some((&hooks, 1)));
+        p.check_inventory(&inventory, Some((&hooks, 1, crate::hooks::HookWorld::NONE)));
         assert_eq!(count(), before + 1);
         // The player's tick.
-        p.check_inventory(&inventory, Some((&hooks, 1)));
+        p.check_inventory(&inventory, Some((&hooks, 1, crate::hooks::HookWorld::NONE)));
         assert_eq!(count(), before + 1);
     }
 }

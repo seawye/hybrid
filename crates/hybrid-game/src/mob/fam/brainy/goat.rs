@@ -161,14 +161,16 @@ fn init_memories(m: &mut MobData, random: &mut impl RandomSource) {
 }
 
 /// `finalizeSpawn`: cooldowns, 2 % screamers, 10 % one horn, then `AgeableMob`'s babies.
-pub fn finalize_spawn(m: &mut MobData, ctx: &mut SpawnContext<'_>) {
-    let mut r = m.random.clone();
-    init_memories(m, &mut r);
-    m.random = r;
-    let screaming = m.random.next_double() < 0.02;
+pub fn finalize_spawn(
+    m: &mut MobData,
+    ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
+) {
+    init_memories(m, random);
+    let screaming = random.next_double() < 0.02;
     state_mut(m).screaming = screaming;
-    if !m.baby && m.random.next_float() < 0.1 {
-        let left = m.random.next_boolean();
+    if !m.baby && random.next_float() < 0.1 {
+        let left = random.next_boolean();
         let s = state_mut(m);
         if left {
             s.left_horn = false;
@@ -176,7 +178,7 @@ pub fn finalize_spawn(m: &mut MobData, ctx: &mut SpawnContext<'_>) {
             s.right_horn = false;
         }
     }
-    if ctx.group_index > 0 && m.random.next_float() <= 0.05 {
+    if ctx.group_index > 0 && random.next_float() <= 0.05 {
         m.age = crate::mob::age_lock::baby_start_age(m.kind);
         m.baby = true;
     }
@@ -742,7 +744,7 @@ fn ram_tick(t: &mut Tick<'_, '_>, direction: Vec3) {
     if let Some(target) = target {
         let damage = t.mob_ref().attrs.attack_damage as f32;
         // `noAggroMobAttack`.
-        let kind = t.env.types.named(names::damage_type::MOB_ATTACK_NO_AGGRO);
+        let kind = t.env.types.mob_attack_no_aggro;
         let source = crate::mob::combat::entity_source(t.ents, kind, t.id, t.id);
         if crate::mob::combat::hurt(t.level, t.ents, t.env, t.cx, target, source, damage) {
             crate::mob::attack::post_attack_effects(t.level, t.ents, t.env, t.cx, target, &source);

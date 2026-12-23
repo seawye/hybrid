@@ -160,3 +160,76 @@ fn pregeneration_resumes_after_a_restart() {
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// How many chunks of the overworld's Anvil files are saved at each status.
+fn saved_statuses(dir: &Path, area: Area) -> std::collections::BTreeMap<String, u64> {
+    use hybrid_storage::region::RegionFile;
+    let region = dir.join("world/dimensions/minecraft/overworld/region");
+    let mut statuses = std::collections::BTreeMap::new();
+    let (r, (cx, cz)) = (area.radius, area.center);
+    for pos in (-r..=r).flat_map(|dx| (-r..=r).map(move |dz| ChunkPos::new(cx + dx, cz + dz))) {
+        let (x, z) = pos.region();
+        let file = RegionFile::open_read_only(&region.join(format!("r.{x}.{z}.mca"))).unwrap();
+        let status = file
+            .and_then(|mut file| file.read(pos).unwrap())
+            .map_or_else(
+                || "missing".to_owned(),
+                |(compression, data)| {
+                    let nbt = compression.decompress(&data).unwrap();
+                    let root = hybrid_nbt::read::read_named(
+                        &mut nbt.as_slice(),
+                        &mut hybrid_nbt::Budget::file(),
+                    )
+                    .unwrap();
+                    let status = root.get("status").and_then(hybrid_nbt::Tag::as_str);
+                    status.unwrap_or("none").to_owned()
+                },
+            );
+        *statuses.entry(status).or_default() += 1;
+    }
+    statuses
+}
+
+/// Anvil files keep the status of a chunk only inside its record: a pregeneration finishes the
+/// chunks saved during their generation around those loaded before, to what they are when they
+/// are generated at once, and skips the finished ones.
+#[test]
+fn pregeneration_finishes_started_chunks_of_anvil_worlds() {
+    const ANVIL: &str = "[storage]\nworld-format = \"anvil\"\n";
+    let area = Area {
+        center: (40, -40),
+        radius: 4,
+        shape: Shape::Square,
+    };
+    let positions: Vec<ChunkPos> = (-3..=3)
+        .flat_map(|dx| (-3..=3).map(move |dz| ChunkPos::new(40 + dx, -40 + dz)))
+        .collect();
+    let (dir, mut server) = test_server("anvil", ANVIL);
+    server.pregen_test_fingerprints(&[ChunkPos::new(40, -40)]);
+    server.shutdown();
+    let before = saved_statuses(&dir, area);
+    let full = before.get("minecraft:full").copied().unwrap_or(0);
+    let missing = before.get("missing").copied().unwrap_or(0);
+    assert!(full > 0 && full + missing < area.total(), "{before:?}");
+
+    let mut server = restart_test_server(&dir);
+    let job = pregen::start(&mut server, Spec::new(WorldId(0), area), None).expect("starts");
+    server.pregen_test_finish();
+    assert_eq!(job.done.load(Ordering::Relaxed), area.total());
+    assert_eq!(job.skipped.load(Ordering::Relaxed), full);
+    let finished = server.pregen_test_fingerprints(&positions);
+    server.shutdown();
+    let after = saved_statuses(&dir, area);
+    assert_eq!(
+        after.get("minecraft:full"),
+        Some(&area.total()),
+        "{after:?}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+
+    let (dir, mut server) = test_server("anvil-normal", ANVIL);
+    let generated = server.pregen_test_fingerprints(&positions);
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+    assert_eq!(finished, generated);
+}

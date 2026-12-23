@@ -71,7 +71,7 @@ flowchart TD
     sw -->|off| refuse["refuse: nothing changed"]
     sw -->|on| stage["stage: every file into &lt;folder&gt;.upgrading/<br/>chunk by chunk, original only read"]
     stage --> ok{"anything refused?"}
-    ok -->|yes| clean["delete the staging folders;<br/>refuse with every position"] 
+    ok -->|yes| clean["delete the staging folders;<br/>refuse with every position"]
     ok -->|no| swap["rename &lt;folder&gt; → &lt;folder&gt;-before-upgrade-&lt;version&gt;<br/>rename &lt;folder&gt;.upgrading → &lt;folder&gt;"]
     swap --> next["file fixes of 26.1, then the normal start"]
 ```

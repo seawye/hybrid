@@ -451,7 +451,7 @@ pub fn target_anger_on_load(ents: &mut crate::state::Entities, id: EntityId) {
     let Some(m) = ents.mob_mut(id) else {
         return;
     };
-    super::goals::assign_target(m, Some(target));
+    super::goals::assign_target(m, false, Some(target));
     if m.kind == Kind::Enderman {
         let tick = m.tick_count;
         let e = super::fam::classic::enderman_mut(m);

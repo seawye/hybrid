@@ -21,11 +21,17 @@ impl ServerWorld {
         spawn
     }
 
-    /// [`ServerWorld::search_initial_spawn`] of the Nether or End before its first tick: the
-    /// dimension type's ceiling (`hasCeiling`) decides where a column's search starts.
-    pub(crate) fn search_dimension_spawn(&mut self, has_ceiling: bool) -> hybrid_base::BlockPos {
+    /// [`ServerWorld::search_initial_spawn`] of a world before its first tick (the Nether, the
+    /// End, a new extra world): the dimension type's ceiling (`hasCeiling`) decides where a
+    /// column's search starts, below a Nether's bedrock roof (`getSpawnHeight`).
+    pub(crate) fn search_dimension_spawn(
+        &mut self,
+        has_ceiling: bool,
+        flat_height: Option<i32>,
+        plugin_generator: bool,
+    ) -> hybrid_base::BlockPos {
         self.level.spawner_env.env.has_ceiling = has_ceiling;
-        self.search_initial_spawn(None, false)
+        self.search_initial_spawn(flat_height, plugin_generator)
     }
 
     /// The search of [`ServerWorld::search_initial_spawn`].

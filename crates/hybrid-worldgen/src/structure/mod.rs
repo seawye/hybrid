@@ -79,9 +79,10 @@
 //!   parity test `tests/structure_goldens.rs` compares it with Vanilla's `createTag`).
 //!
 //! Entities of structures (witches, cats, drowned, template entities, …) are recorded in the
-//! chunk with [`crate::feature::WorldGenRegion::add_fresh_entity`] (type and position, see
-//! [`crate::feature::region::entity_tag`]); `finalizeSpawn` is not run, so its draws from the
-//! level's random are not made (no golden shows that random drift so far).
+//! chunk with [`crate::feature::WorldGenRegion::add_entity`] (their saved data, see
+//! [`crate::feature::region::entity_tag`]). The mobs get their start values (`finalizeSpawn`)
+//! there from the game's rules ([`crate::feature::mobs`]), at once and from the region's
+//! random like Vanilla: what is drawn after them depends on it.
 //!
 //! # Parity tests
 //!
@@ -100,6 +101,7 @@ pub mod piece;
 pub mod pieces;
 pub mod placement;
 pub mod pool;
+pub mod rings;
 pub mod scattered;
 pub mod start;
 pub mod state;

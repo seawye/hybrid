@@ -94,6 +94,11 @@ pub trait PacketSink: Send + Sync {
     fn is_closed(&self) -> bool;
     /// The smoothed keepalive round trip in milliseconds.
     fn latency_ms(&self) -> u32;
+    /// The oldest packet body a connection without a client keeps for the plugin that holds
+    /// its player (the motion of its own entity); `None` when none is left or it keeps none.
+    fn take_kept(&self) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 impl dyn PacketSink + '_ {

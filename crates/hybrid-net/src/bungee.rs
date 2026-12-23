@@ -16,6 +16,7 @@ use hybrid_protocol::sets::ServerboundHandshake;
 use hybrid_protocol::types::{Property, Uuid};
 
 use crate::config::NetConfig;
+use crate::limits::Via;
 
 /// Longest host field with forwarding on (Spigot's limit; the properties hold the skin).
 pub const MAX_HOST: usize = 32767;
@@ -103,22 +104,24 @@ pub fn decode_handshake(packet: &[u8]) -> Result<ServerboundHandshake> {
 /// Unsigned data is only taken where it cannot be forged by anyone who reaches the port:
 /// with `trusted_proxies` set, only from those; with a Velocity secret set as well, only
 /// with a `BungeeGuard` token or from a trusted proxy (else modern forwarding would protect
-/// nothing).
+/// nothing). A connection through the tunnel ([`Via::Tunnel`]) reaches the server past its
+/// firewall and its address is the relay's word: only a token vouches for its data.
 pub fn accept(
     config: &NetConfig,
     host: &str,
     peer: IpAddr,
+    via: Via,
 ) -> std::result::Result<Option<Forwarded>, &'static str> {
     if !config.bungee_forwarding {
         return Ok(None);
     }
-    let trusted = config.trusted_proxies.iter().any(|n| n.contains(peer));
+    let trusted = via == Via::Socket && config.trusted_proxies.iter().any(|n| n.contains(peer));
     match parse(host, config.bungeeguard_tokens.as_ref()) {
         Ok(_) if !config.trusted_proxies.is_empty() && !trusted => {
             Err("Unable to verify player details.")
         }
         Ok(_)
-            if config.forwarding_secret.is_some()
+            if (config.forwarding_secret.is_some() || via == Via::Tunnel)
                 && config.bungeeguard_tokens.is_none()
                 && !trusted =>
         {
@@ -223,6 +226,9 @@ mod tests {
             f.properties.first().and_then(|p| p.signature.as_deref()),
             Some("s")
         );
+        // Clients since 26.4 append a query to the host; the proxy's data follows it.
+        let queried = host.replacen('\0', "?_o=example.org%3A25565\0", 1);
+        assert_eq!(parse(&queried, None), Ok(f));
         // Without properties (BungeeCord with online mode off on old versions).
         assert!(parse(&format!("h\0::1\0{UUID}"), None).is_ok());
         assert_eq!(parse("play.example", None), Err(ForwardError::Missing));
@@ -247,6 +253,7 @@ mod tests {
             bungee_forwarding: true,
             ..NetConfig::default()
         };
+        let accept = |config: &NetConfig, host: &str, peer| accept(config, host, peer, Via::Socket);
         assert!(matches!(accept(&config, &host, other), Ok(Some(_))));
         config.forwarding_secret = crate::velocity::Secret::new(b"secret");
         assert!(
@@ -262,6 +269,36 @@ mod tests {
             accept(&config, &host, other).is_err(),
             "not a trusted proxy"
         );
+    }
+
+    /// Through the tunnel only a token vouches for forwarded data, whatever address the relay
+    /// names; players without forwarded data are taken as before.
+    #[test]
+    fn the_tunnel_takes_no_unsigned_data() {
+        let host = format!("h\x001.2.3.4\0{UUID}");
+        let proxy: IpAddr = [10, 0, 0, 5].into();
+        let mut config = NetConfig {
+            bungee_forwarding: true,
+            allow_direct_connections: true,
+            ..NetConfig::default()
+        };
+        assert!(accept(&config, &host, proxy, Via::Tunnel).is_err());
+        assert_eq!(accept(&config, "h", proxy, Via::Tunnel), Ok(None));
+        config.trusted_proxies = crate::limits::IpNet::parse("10.0.0.0/8")
+            .into_iter()
+            .collect();
+        assert!(matches!(
+            accept(&config, &host, proxy, Via::Socket),
+            Ok(Some(_))
+        ));
+        assert!(accept(&config, &host, proxy, Via::Tunnel).is_err());
+        config.trusted_proxies.clear();
+        config.bungeeguard_tokens = Tokens::new(["secret"]);
+        let signed = format!("{host}\0[{{\"name\":\"bungeeguard-token\",\"value\":\"secret\"}}]");
+        assert!(matches!(
+            accept(&config, &signed, proxy, Via::Tunnel),
+            Ok(Some(_))
+        ));
     }
 
     #[test]

@@ -8,9 +8,9 @@
 //! [`PlayerData`]: crate::state::PlayerData
 
 pub(crate) use crate::contact_blocks as blocks;
-pub(crate) mod clock;
 pub(crate) mod combat;
 pub(crate) use crate::state::damage;
+pub(crate) use crate::state::survival::clock;
 pub(crate) mod food;
 pub(crate) use crate::contact_inside as inside;
 pub(crate) mod player;
@@ -33,9 +33,13 @@ pub use player::{
     AheadWorld, Env, KillCredit, LendSpares, MAX_AIR, PlayerAhead, PlayerHurt, PlayerLend,
     PlayerTime, RespawnConfig, Survival, TickResult, apply_moves, base_tick_after_portal,
     do_tick_ai, do_tick_base, do_tick_end, event_world, forget_last_hurt_by_mob, kill_credit,
-    kill_credit_at, kill_credit_name, lend_player, start_swing, tick_entity, with_player,
+    kill_credit_at, kill_credit_name, lend_player, main_hand_changed, start_swing, tick_entity,
+    with_player,
 };
-pub use respawn::{find_respawn_and_use_spawn_block, find_spawn, spawn_pos_in_chunk};
+pub use respawn::{
+    find_respawn, find_respawn_and_use_spawn_block, find_spawn, respawn_block,
+    respawn_chunks_loaded, spawn_pos_in_chunk, use_anchor_charge,
+};
 pub use rules::{Difficulty, GameRules, RULES, Rule, RuleType};
 pub use sleep::{
     plugin_sleep, run_block_uses, skip_night, stop_sleep_in_bed, tick_players,

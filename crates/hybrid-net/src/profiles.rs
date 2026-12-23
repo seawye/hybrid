@@ -51,16 +51,31 @@ pub trait ProfileSource: Send + Sync {
 }
 
 /// Mojang's account and session services.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Mojang {
     client: OnceLock<http::Client>,
+    timeout: Duration,
+}
+
+impl Default for Mojang {
+    fn default() -> Self {
+        Self::with_timeout(TIMEOUT)
+    }
 }
 
 impl Mojang {
+    /// Waits at most `timeout` for an answer.
+    fn with_timeout(timeout: Duration) -> Self {
+        Self {
+            client: OnceLock::new(),
+            timeout,
+        }
+    }
+
     fn get(&self, url: String) -> Fetched<String> {
         let client = self.client.get_or_init(|| {
             http::Client::new(&http::Config {
-                timeout: Some(TIMEOUT),
+                timeout: Some(self.timeout),
                 any_status: true,
                 ..http::Config::default()
             })
@@ -230,6 +245,53 @@ impl ProfileLookup {
     }
 }
 
+/// How long commands of players without operator rights may wait for one account name.
+const PLAYER_TIMEOUT: Duration = Duration::from_secs(1);
+/// How long they may wait together in each [`PLAYER_WINDOW`]; the lookup that uses it up ends.
+const PLAYER_WAIT: Duration = Duration::from_millis(500);
+const PLAYER_WINDOW: Duration = Duration::from_secs(10);
+
+/// Account names in commands of players without operator rights. The command waits for the
+/// answer on the server thread as in Vanilla, so answers (also "no such account") are kept and
+/// the time all such commands wait is limited; beyond it a name counts as unknown.
+#[derive(Debug)]
+pub struct PlayerLookup {
+    lookup: ProfileLookup,
+    /// The current window's start and the time waited in it.
+    waited: Mutex<(Instant, Duration)>,
+}
+
+impl Default for PlayerLookup {
+    fn default() -> Self {
+        Self::new(Box::new(Mojang::with_timeout(PLAYER_TIMEOUT)))
+    }
+}
+
+impl PlayerLookup {
+    /// Lookups from `source`.
+    pub fn new(source: Box<dyn ProfileSource>) -> Self {
+        Self {
+            lookup: ProfileLookup::new(source),
+            waited: Mutex::new((hybrid_platform::time::now(), Duration::ZERO)),
+        }
+    }
+
+    /// The UUID and the account's spelling of a name.
+    pub fn by_name(&self, name: &str) -> Option<(u128, String)> {
+        let started = hybrid_platform::time::now();
+        let mut waited = self.waited.lock().unwrap_or_else(PoisonError::into_inner);
+        if started.saturating_duration_since(waited.0) >= PLAYER_WINDOW {
+            *waited = (started, Duration::ZERO);
+        }
+        let found = self.lookup.by_name(name, waited.1 >= PLAYER_WAIT);
+        waited.1 = waited.1.saturating_add(started.elapsed());
+        match found {
+            Fetched::Found(found) => Some(found),
+            _ => None,
+        }
+    }
+}
+
 impl State {
     /// Takes one request from the token bucket.
     fn take_token(&mut self, now: Instant) -> bool {
@@ -285,6 +347,34 @@ mod tests {
         fn by_id(&self, id: u128) -> Fetched<GameProfile> {
             self.0.by_id(id)
         }
+    }
+
+    /// A slow service holds commands of players up for a limited time only, and an unknown
+    /// name is asked for once.
+    #[test]
+    fn player_lookups_wait_a_limited_time() {
+        struct Slow(std::sync::Arc<Counting>);
+        impl ProfileSource for Slow {
+            fn by_name(&self, name: &str) -> Fetched<(u128, String)> {
+                std::thread::sleep(PLAYER_WAIT / 2);
+                self.0.by_name(name)
+            }
+            fn by_id(&self, id: u128) -> Fetched<GameProfile> {
+                self.0.by_id(id)
+            }
+        }
+        let source = std::sync::Arc::new(Counting::default());
+        let lookup = PlayerLookup::new(Box::new(Slow(source.clone())));
+        assert_eq!(lookup.by_name("Notch"), Some((7, "Notch".into())));
+        for _ in 0..3 {
+            assert_eq!(lookup.by_name("nobody"), None);
+        }
+        assert_eq!(source.0.load(Ordering::Relaxed), 2, "asked once each");
+        for n in 0..20 {
+            assert_eq!(lookup.by_name(&format!("other{n}")), None);
+        }
+        assert_eq!(source.0.load(Ordering::Relaxed), 2, "the time is used up");
+        assert!(lookup.by_name("notch").is_some(), "known names still work");
     }
 
     #[test]

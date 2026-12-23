@@ -144,18 +144,32 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
         let old = m.equipment.get(EquipmentSlot::Body).clone();
         let dropper = ix.ents.dropper(ix.target);
         super::super::drop_item(ix.env, pos + Vec3::new(0.0, height, 0.0), old, dropper);
-        if let Some(m) = ix.ents.mob_mut(ix.target) {
-            m.equipment.set(EquipmentSlot::Body, ix.stack.with_count(1));
-            m.equipment.set_guaranteed_drop(EquipmentSlot::Body);
-        }
+        set_body_item(ix.ents, ix.env, ix.target, ix.stack.with_count(1));
         crate::mob::animal::use_item(ix.ents, ix.player, ix.hand);
         play(ix, pos, names::sound_event::ENTITY_SULFUR_CUBE_ABSORB);
+        // The cube's own event; `Mob.interact` posts the player's after it.
+        let event = crate::game_events::events().entity_interact;
+        crate::mob::animal::entity_game_event(ix.ents, ix.env, ix.target, event, Some(ix.target));
         return Interaction::Success;
     }
     if name == names::item::BUCKET {
         return bucket(ix, pos);
     }
     Interaction::Pass
+}
+
+/// `setItemSlotAndDropWhenKilled(BODY, stack)`: the swallowed block, a guaranteed drop.
+pub(super) fn set_body_item(
+    ents: &mut crate::state::Entities,
+    env: &mut crate::state::context::Env<'_>,
+    id: EntityId,
+    stack: ItemStack,
+) {
+    if let Some(m) = ents.mob_mut(id) {
+        let equipped = crate::equip::mob_set_slot(m, EquipmentSlot::Body, stack);
+        m.equipment.set_guaranteed_drop(EquipmentSlot::Body);
+        equipped.emit_to(ents, env.out, id);
+    }
 }
 
 /// The sulfur cubes in the block at `pos` (`getEntitiesOfClass(SulfurCube, new AABB(pos))`).
@@ -205,10 +219,7 @@ pub fn dispense_swallow(level: &mut Level, pos: BlockPos, stack: &mut ItemStack)
             let old = m.equipment.get(EquipmentSlot::Body).clone();
             let dropper = ents.dropper(id);
             super::super::drop_item(env, pos + Vec3::new(0.0, height, 0.0), old, dropper);
-            if let Some(m) = ents.mob_mut(id) {
-                m.equipment.set(EquipmentSlot::Body, stack.with_count(1));
-                m.equipment.set_guaranteed_drop(EquipmentSlot::Body);
-            }
+            set_body_item(ents, env, id, stack.with_count(1));
             let seed = crate::output::sound_seed(env.seeds);
             crate::output::play_sound(
                 env.out,
@@ -264,8 +275,10 @@ pub(crate) fn shear(
     let Some(m) = ents.mob_mut(target) else {
         return;
     };
-    let block = std::mem::take(&mut m.equipment.items[usize::from(EquipmentSlot::Body.ordinal())]);
     cs_mut(m).pickup_timer = 100;
+    let (block, equipped) =
+        crate::equip::mob_swap_slot(m, EquipmentSlot::Body, ItemStack::default());
+    equipped.emit_to(ents, env.out, target);
     super::super::drop_item(env, pos + Vec3::new(0.0, height, 0.0), block, dropper);
     let seed = crate::output::sound_seed(env.seeds);
     crate::output::play_sound(
@@ -365,9 +378,7 @@ pub fn pick_up_items(t: &mut Tick<'_, '_>) {
             continue;
         }
         let one = d.stack.with_count(1);
-        let m = t.mob();
-        m.equipment.set(EquipmentSlot::Body, one);
-        m.equipment.set_guaranteed_drop(EquipmentSlot::Body);
+        set_body_item(t.ents, t.env, t.id, one);
         sound(t, names::sound_event::ENTITY_SULFUR_CUBE_ABSORB, 1.0, 1.0);
         equipment::take(t, id, 1);
         break;

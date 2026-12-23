@@ -17,6 +17,9 @@ pub struct Settings {
     pub development: bool,
     /// Pinned SHA-256 hashes: `id=hex,id=hex`.
     pub pins: String,
+    /// Names of plugins of any kind the server must not run without: while one is not running
+    /// only operators can join ([`PluginHost::review_required`](crate::PluginHost::review_required)).
+    pub required: Vec<String>,
     /// Ids of packages that are not loaded (the caller logs why).
     pub skip: Vec<String>,
     /// The server's data version (providers and plugins built for another one are refused).
@@ -28,6 +31,9 @@ pub struct Settings {
     /// The server's packet protocol for packet listeners; `None` refuses them
     /// ([`PacketProtocol`](crate::PacketProtocol)).
     pub packet_protocol: Option<Protocol>,
+    /// The network layer's side of the plugins' HTTP connections on the game port; `None`
+    /// refuses HTTP handlers ([`HttpPort`](crate::http::HttpPort)).
+    pub http_port: Option<crate::http::HttpPortRef>,
     /// The data-driven registries plugins may change in `load` (`data.modify_registry`), e.g.
     /// `minecraft:worldgen/biome`; empty refuses every change.
     pub data_registries: Vec<String>,
@@ -42,6 +48,8 @@ impl std::fmt::Debug for Settings {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Settings")
             .field("enabled", &self.enabled)
+            .field("required", &self.required)
+            .field("http_port", &self.http_port)
             .field("skip_crashed", &self.skip_crashed)
             .field("development", &self.development)
             .field("pins", &self.pins)

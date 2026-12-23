@@ -84,6 +84,35 @@ impl<'a> EntityDamageEvent<'a> {
     pub fn protection(&self) -> f32 {
         self.raw.protection
     }
+
+    ///  Since 1.41. The entity's armour (`getArmorValue`) when the event fires: what
+    ///  the server reduces the damage with after the event unless the damage type
+    ///  bypasses armour. 0 for an entity without armour.
+    pub fn armor(&self) -> f32 {
+        self.raw.armor
+    }
+
+    ///  Since 1.41. Its armour toughness (`ARMOR_TOUGHNESS`) when the event fires.
+    pub fn toughness(&self) -> f32 {
+        self.raw.toughness
+    }
+
+    ///  Since 1.41. The amplifier of its Resistance effect, -1 for none.
+    pub fn resistance(&self) -> i32 {
+        self.raw.resistance
+    }
+
+    ///  Since 1.41. Its absorption (`getAbsorptionAmount`), which takes the damage left
+    ///  before its health.
+    pub fn absorption(&self) -> f32 {
+        self.raw.absorption
+    }
+
+    ///  Since 1.41. It wears something on its head: damage of `#damages_helmet` is cut
+    ///  to three quarters (Bukkit's `HARD_HAT` modifier).
+    pub fn helmet(&self) -> bool {
+        self.raw.helmet != 0
+    }
 }
 
 ///  `ENTITY_DEATH`.
@@ -1059,9 +1088,17 @@ impl<'a> ShootBowEvent<'a> {
         crate::event::ItemRef::new(self.raw.consumable)
     }
 
-    ///  The projectile (not in the world yet).
+    ///  The projectile (not in the world yet). Since 1.49 handlers read and write it like
+    ///  any entity, and it is changeable: another entity's UUID (or `Uuid::NIL`) takes
+    ///  its place. It does not fly then, but the shot counts: the ammunition is used up
+    ///  and the weapon wears.
     pub fn projectile(&self) -> abi::Uuid {
         self.raw.projectile
+    }
+
+    /// Changes `projectile`.
+    pub fn set_projectile(&mut self, value: abi::Uuid) {
+        self.raw.projectile = value;
     }
 
     ///  Its type.
@@ -1074,7 +1111,8 @@ impl<'a> ShootBowEvent<'a> {
         self.raw.hand
     }
 
-    ///  The force: a bow's draw (0 to 1), a crossbow's projectile speed.
+    ///  The force: a bow's draw (0 to 1), a crossbow's projectile speed. Before 1.48 a
+    ///  bow's was the arrow's speed: three times the draw of a player, 1.6 of a mob.
     pub fn force(&self) -> f32 {
         self.raw.force
     }

@@ -19,15 +19,12 @@ use hybrid_game::advancements::{
     self, Event, Snapshot, TriggerContext, TriggerKind,
     predicate::{EffectView, EntityView, IdSet, PlayerFacts, World},
 };
-use hybrid_game::hooks::GameHooks as _;
 use hybrid_game::inventory::PlayerInventory;
-use hybrid_game::inventory_events::PlayerHooks;
 use hybrid_game::item::ItemStack;
 use hybrid_game::level::Level;
 use hybrid_game::mob::StructureIndex;
-use hybrid_game::player::{PlayerData, display_name, with_player_hooks};
-use hybrid_game::scoreboard::CriteriaKind;
-use hybrid_game::stats::{ScoreChange, Stat, StatEvents, StatType, StatsCounter};
+use hybrid_game::player::{PlayerData, display_name, with_recipe_events};
+use hybrid_game::stats::{Stat, StatType, StatsCounter};
 use hybrid_game::survival::{Rule, Survival};
 use hybrid_protocol::text::Component;
 use hybrid_world::entity::{EntityFlags, EntityId, EntityRef, Pose};
@@ -36,11 +33,16 @@ use crate::commands::Env;
 use crate::global::Global;
 use crate::systems::RegistryTags;
 use crate::world::WorldId;
-use hybrid_game::hooks::StatEventsExt as _;
+
+mod scores;
+pub(crate) use scores::apply_scores;
+use scores::{apply_tick_scores, fire_scores, take_scores};
 
 /// The world as the advancement predicates of one player read it.
 struct LevelWorld<'a> {
     level: &'a Level,
+    /// The level's entities (they may be taken out of it meanwhile).
+    entities: &'a hybrid_game::entities::Entities,
     dimension: &'a str,
     tags: &'a RegistryTags,
     biomes: &'a [String],
@@ -106,18 +108,7 @@ impl World for LevelWorld<'_> {
     }
 
     fn block_components(&self, pos: BlockPos) -> Option<Vec<(u16, Box<[u8]>)>> {
-        self.level.chunks.block(pos)?;
-        let entity = self.level.block_entities.get(pos)?;
-        let kept = self.level.block_entities.kept_components(pos);
-        let types =
-            u16::try_from(hybrid_data::registry::DATA_COMPONENT_TYPE.len()).unwrap_or(u16::MAX);
-        Some(
-            (0..types)
-                .filter_map(|t| {
-                    hybrid_game::level::collect_component_with(entity, kept, t).map(|v| (t, v))
-                })
-                .collect(),
-        )
+        hybrid_game::enchant::block_components(self.level, pos)
     }
 
     fn can_see_sky(&self, pos: BlockPos) -> bool {
@@ -132,17 +123,17 @@ impl World for LevelWorld<'_> {
         let at = origin
             .or_else(|| {
                 self.player
-                    .and_then(|p| self.level.entities.store.get(p))
+                    .and_then(|p| self.entities.store.get(p))
                     .map(|e| e.pos())
             })
             .unwrap_or(hybrid_base::Vec3::ZERO);
         let weather = {
-            let w = self.global.world.level.weather();
+            let w = self.level.values.weather();
             (w.raining, w.thundering)
         };
         crate::commands::loot_cmd::test_predicate(
             self.level.game_data(),
-            &self.level.entities,
+            self.entities,
             Some(self.level),
             &self.global.parts(),
             self.global,
@@ -158,21 +149,30 @@ impl World for LevelWorld<'_> {
     fn looking_at(&self) -> Option<&EntityView<'static>> {
         self.looking_at
             .get_or_init(|| {
-                let spectator = |id: EntityId| self.spectators.contains(&id);
+                let spectator = |id: EntityId| {
+                    let here = self.entities.player(id).map(|p| p.game_mode);
+                    here == Some(GameMode::Spectator) || self.spectators.contains(&id)
+                };
                 self.player
-                    .and_then(|p| advancements::looked_at(self.level, p, &spectator))
+                    .and_then(|p| advancements::looked_at(self.level, self.entities, p, &spectator))
                     .and_then(|id| {
-                        advancements::snapshot(self.level.game_data(), &self.level.entities, id)
+                        advancements::snapshot(self.level.game_data(), self.entities, id)
                     })
             })
             .as_deref()
     }
+
+    fn team_of(&self, holder: &str) -> Option<String> {
+        let game = &self.global.systems.game;
+        game.scoreboard().team_of(holder).map(|t| t.name.clone())
+    }
 }
 
-/// A player as the entity predicates see it.
+/// A player of `entities` as the entity predicates see it.
 #[allow(clippy::too_many_arguments, reason = "split borrows of world state")]
 fn player_view<'a>(
-    level: &Level,
+    data: Option<&hybrid_gamedata::GameData>,
+    entities: &hybrid_game::entities::Entities,
     id: EntityId,
     e: &EntityRef<'_>,
     inv: &'a PlayerInventory,
@@ -181,13 +181,14 @@ fn player_view<'a>(
     recipes: &'a hybrid_game::recipe::book::PlayerRecipeBook,
     input: hybrid_protocol::packets::play::serverbound::Input,
     game_mode: GameMode,
-    team: Option<String>,
+    name: &'a str,
 ) -> EntityView<'a> {
     use std::borrow::Cow;
     let flags = e.flags();
     let [feet, legs, chest, head] = &inv.armor;
     let mut v = EntityView::new(names::entity_type::PLAYER, e.pos());
     v.on_ground = flags.contains(EntityFlags::ON_GROUND);
+    v.supporting = survival.supporting.pos.filter(|_| v.on_ground);
     v.on_fire = flags.contains(EntityFlags::ON_FIRE);
     v.crouching = e.pose() == Pose::Crouching;
     v.sprinting = flags.contains(EntityFlags::SPRINTING);
@@ -198,7 +199,7 @@ fn player_view<'a>(
     v.in_water = survival.fluids.in_water();
     v.fall_distance = survival.fall_distance;
     v.tick_count = survival.tick_count;
-    v.movement = hybrid_game::spear::known_movement(&level.entities, id) * 20.0;
+    v.movement = hybrid_game::spear::known_movement(entities, id) * 20.0;
     v.inventory = Some(Cow::Borrowed(&inv.items[..]));
     v.equipment = [
         Cow::Borrowed(head),
@@ -209,7 +210,8 @@ fn player_view<'a>(
         Cow::Borrowed(inv.selected_item()),
         Cow::Borrowed(&inv.offhand),
     ];
-    v.team = team;
+    v.uuid = e.uuid();
+    v.profile_name = Some(Cow::Borrowed(name));
     v.player = Some(PlayerFacts {
         game_mode,
         level: survival.xp.level,
@@ -230,12 +232,10 @@ fn player_view<'a>(
             visible: e.visible,
         })
         .collect();
-    if let Some(vehicle) = level.entities.vehicle_of(id)
-        && let Some(view) =
-            hybrid_game::advancements::snapshot(level.game_data(), &level.entities, vehicle)
-    {
-        v.vehicle = Some(view);
+    if let Some(vehicle) = entities.vehicle_of(id) {
+        v.vehicle = hybrid_game::advancements::snapshot(data, entities, vehicle);
     }
+    v.passengers = advancements::snapshots(data, entities, entities.passengers_of(id));
     v
 }
 
@@ -283,14 +283,12 @@ pub(crate) fn tick(
         .unwrap_or(&no_biomes);
     // Statistics, triggers and recipes block code awarded during the tick.
     for (id, award) in level.take_player_awards() {
-        with_player_hooks(
-            &mut level.entities,
-            id,
-            &[hybrid_game::hooks::EventKind::RecipeDiscover],
-            |player, events| {
-                award.apply(level_data.as_deref(), player, events);
-            },
-        );
+        let names = award.recipes();
+        let recipes: Vec<&str> = names.iter().map(String::as_str).collect();
+        let data = level_data.as_deref();
+        with_recipe_events(level, id, data, &recipes, |player, found| {
+            award.apply(data, player, found);
+        });
     }
     // `ServerPlayer.tick`'s distance triggers, and the damage and deaths of the tick whose
     // triggers need the entities.
@@ -331,9 +329,7 @@ pub(crate) fn tick(
         let data = level.game_data_arc().cloned();
         for id in ids {
             if level.entities.store.get(id).is_some() {
-                with_player_hooks(&mut level.entities, id, &kinds, |p, ev| {
-                    inventory_checks(data.as_deref(), p, ev);
-                });
+                inventory_checks_in(level, id, data.as_deref());
             }
         }
     }
@@ -380,7 +376,7 @@ pub(crate) fn tick(
         level,
         global: &global.parts(),
         world,
-        others: Vec::new(),
+        others: hybrid_command_exec::OtherLevels::none(),
     };
     // `PlayerAdvancements.award`: the rewards and the announcement of what completed
     // ([`flush`] sends the progress at the end of `ServerPlayer.tick`).
@@ -424,12 +420,9 @@ pub(crate) fn inventory_listeners(
     dimension: &str,
     ids: &[EntityId],
 ) {
-    let kinds = [hybrid_game::hooks::EventKind::InventorySlotChange];
     for &id in ids {
         if env.level.entities.store.get(id).is_some() {
-            with_player_hooks(&mut env.level.entities, id, &kinds, |p, events| {
-                p.advancements.check_inventory(&p.inventory, events);
-            });
+            hybrid_game::player::check_inventory_in(&mut *env.level, id);
         }
     }
     settle(global, env, dimension);
@@ -518,7 +511,7 @@ pub(crate) fn tick_location(
         level,
         global: &global.parts(),
         world,
-        others: Vec::new(),
+        others: hybrid_command_exec::OtherLevels::none(),
     };
     for &id in &due {
         let completed = env
@@ -654,7 +647,7 @@ fn check_player(
     if ctx.level.entities.store.get(id).is_none() {
         return;
     }
-    inventory_checks(ctx.level.game_data(), player, None);
+    inventory_checks(ctx.level.game_data(), player);
     let a = &player.advancements;
     let mut extra = Vec::new();
     if a.listens(TriggerKind::TICK) {
@@ -663,33 +656,62 @@ fn check_player(
     process_events(ctx, structures, id, player, extra);
 }
 
-/// The first checks of [`check_player`]: the awards and crafts of the tick and the inventory
-/// (`events`: for Bukkit's events of recipe unlocks and inventory slot changes).
-fn inventory_checks(
-    data: Option<&hybrid_gamedata::GameData>,
-    player: &mut PlayerData,
-    events: Option<PlayerHooks<'_>>,
-) {
+/// The first checks of [`check_player`]: the awards and crafts of the tick and the inventory.
+fn inventory_checks(data: Option<&hybrid_gamedata::GameData>, player: &mut PlayerData) {
     for award in std::mem::take(&mut player.inventory.awards) {
-        award.apply(data, player, events);
+        award.apply(data, player, None);
     }
     // `ResultSlot.checkTakeAchievements`.
     for crafted in std::mem::take(&mut player.inventory.crafted) {
-        if !crafted.stack.is_empty() {
-            let stat = Stat::of(StatType::Crafted, crafted.stack.item);
-            player.stats.award(stat, crafted.stack.count);
-        }
-        // `awardUsedRecipes`: `recipe_crafted`, then the recipe unlocked (special ones stay
-        // out of the book).
-        if let Some(recipe) = crafted.recipe {
-            let event = Event::RecipeCrafted(recipe.clone(), crafted.ingredients);
-            player.advancements.trigger(event);
-            player.unlock_recipes(data, events, &[recipe.as_str()]);
-        }
+        crafted_checks(data, player, crafted, None);
     }
-    player
-        .advancements
-        .check_inventory(&player.inventory, events);
+    player.advancements.check_inventory(&player.inventory, None);
+}
+
+/// [`inventory_checks`] of the player `id` of `level` where plugins listen: Bukkit's events of
+/// recipe unlocks and inventory slot changes fire with the player in the level.
+fn inventory_checks_in(level: &mut Level, id: EntityId, data: Option<&hybrid_gamedata::GameData>) {
+    let Some(player) = level.entities.player_mut(id) else {
+        return;
+    };
+    let awards = std::mem::take(&mut player.inventory.awards);
+    let crafts = std::mem::take(&mut player.inventory.crafted);
+    for award in awards {
+        let names = award.recipes();
+        let recipes: Vec<&str> = names.iter().map(String::as_str).collect();
+        with_recipe_events(level, id, data, &recipes, |p, found| {
+            award.apply(data, p, found);
+        });
+    }
+    // `ResultSlot.checkTakeAchievements`.
+    for crafted in crafts {
+        let recipe = crafted.recipe.clone();
+        let recipes: Vec<&str> = recipe.as_deref().into_iter().collect();
+        with_recipe_events(level, id, data, &recipes, |p, found| {
+            crafted_checks(data, p, crafted, found);
+        });
+    }
+    hybrid_game::player::check_inventory_in(level, id);
+}
+
+/// One craft of [`inventory_checks`]: its statistic, `recipe_crafted`, then the recipe unlocked
+/// (special ones stay out of the book), `found`: what its discover event decided.
+fn crafted_checks(
+    data: Option<&hybrid_gamedata::GameData>,
+    player: &mut PlayerData,
+    crafted: hybrid_game::inventory::Crafted,
+    found: Option<&hybrid_game::player::Discoveries>,
+) {
+    if !crafted.stack.is_empty() {
+        let stat = Stat::of(StatType::Crafted, crafted.stack.item);
+        player.stats.award(stat, crafted.stack.count);
+    }
+    // `awardUsedRecipes`.
+    if let Some(recipe) = crafted.recipe {
+        let event = Event::RecipeCrafted(recipe.clone(), crafted.ingredients);
+        player.advancements.trigger(event);
+        player.unlock_recipes(data, found, &[recipe.as_str()]);
+    }
 }
 
 /// Fires the player's queued triggers and `extra`.
@@ -713,14 +735,8 @@ fn process_events(
     };
     let a = &player.advancements;
     if !extra.is_empty() || a.has_events() {
-        let name = &player.profile.name;
-        let team = global
-            .systems
-            .game
-            .scoreboard()
-            .team_of(name)
-            .map(|t| t.name.clone());
         let PlayerData {
+            profile,
             advancements,
             inventory,
             survival,
@@ -731,7 +747,8 @@ fn process_events(
             ..
         } = player;
         let view = player_view(
-            level,
+            level.game_data(),
+            &level.entities,
             id,
             &entity,
             inventory,
@@ -740,10 +757,11 @@ fn process_events(
             recipe_book,
             connection.vehicle.input,
             *game_mode,
-            team,
+            &profile.name,
         );
         let world = LevelWorld {
             level,
+            entities: &level.entities,
             dimension,
             tags,
             biomes,
@@ -756,143 +774,25 @@ fn process_events(
                 level.game_time() ^ (entity.uuid() as i64),
             )),
         };
+        // The award events' world: the level with the lent player in it.
+        let uuid = entity.uuid();
+        let events = level.hooks().map(|hooks| {
+            let attributes = hybrid_game::player::lent_attributes(
+                uuid, *game_mode, survival, inventory, connection,
+            );
+            let world = hybrid_game::hooks::HookWorld::of(level)
+                .with_player(uuid, inventory)
+                .with_attributes(Some(attributes));
+            hybrid_game::hooks::AwardIn(&**hooks, world)
+        });
+        let events = events
+            .as_ref()
+            .map(|site| site as &dyn hybrid_game::advancements::AwardWorld);
         advancements.process(
             ctx.level.game_data(),
             extra,
-            &TriggerContext::new(&world, &view, inventory),
+            &TriggerContext::new(&world, &view, inventory).with_events(events),
         );
-    }
-}
-
-/// A player's name, UUID and statistic changes.
-pub(crate) type PlayerScores = (String, u128, Vec<(Stat, ScoreChange)>);
-
-/// The `PlayerStatisticIncrementEvent`s [`take_scores`] prepared: the player, the index of
-/// its entry in the scores and the events.
-type PendingStats = Vec<(EntityId, usize, StatEvents)>;
-
-/// The statistic changes of `player` since the last call into `scores`; the Bukkit
-/// `PlayerStatisticIncrementEvent`s of its increases go into `fire`, for [`fire_scores`]
-/// once the players are back in the world.
-fn take_scores(
-    hooks: &crate::plugins::Hooks<'_>,
-    id: EntityId,
-    uuid: u128,
-    player: &mut PlayerData,
-    scores: &mut Vec<PlayerScores>,
-    fire: &mut PendingStats,
-) {
-    let mut changes = player.stats.take_score_changes();
-    if changes.is_empty() {
-        return;
-    }
-    if let Some(events) = player
-        .stats
-        .prepare_increases(&mut changes, hybrid_game::hooks::listened(hooks))
-    {
-        fire.push((id, scores.len(), events));
-    }
-    scores.push((player.profile.name.clone(), uuid, changes));
-}
-
-/// Fires the events [`take_scores`] prepared with every player back in the world and gives
-/// the kept increases back to their scores.
-fn fire_scores(
-    level: &mut Level,
-    hooks: &crate::plugins::Hooks<'_>,
-    scores: &mut Vec<PlayerScores>,
-    fire: PendingStats,
-) {
-    for (id, score, mut events) in fire {
-        let Some((_, uuid, changes)) = scores.get_mut(score) else {
-            continue;
-        };
-        events.fire(hooks, hybrid_game::hooks::HookWorld::of(level), *uuid);
-        if let Some(p) = level.entities.player_mut(id) {
-            changes.append(&mut p.stats.apply(events));
-        }
-    }
-    scores.retain(|(_, _, changes)| !changes.is_empty());
-}
-
-/// `updateScoreForCriteria` of the statistics the players' `doTick` awarded (the time
-/// statistics of every tick): Vanilla changes the scores at once, so they are in place before
-/// the next tick's commands and functions read them.
-fn apply_tick_scores(level: &mut Level, global: &Global, dimension: &str) {
-    let hooks = crate::plugins::hooks(global, dimension);
-    // Without a statistic objective and a plugin listening for the increases, the changes
-    // change nothing: dropped in place, without taking and handing them on.
-    if !hooks.wants(hybrid_game::hooks::EventKind::PlayerStatistic) && !has_stat_objectives(global)
-    {
-        let ids: Vec<EntityId> = level.entities.all_players().map(|(id, _)| id).collect();
-        for id in ids {
-            if level.entities.store.get(id).is_some()
-                && let Some(player) = level.entities.player_mut(id)
-            {
-                player.stats.discard_score_changes();
-            }
-        }
-        return;
-    }
-    let mut players = level.entities.lend_players();
-    let mut scores = Vec::new();
-    let mut fire = Vec::new();
-    for (id, player) in players.iter_mut() {
-        if let Some(entity) = level.entities.store.get(id) {
-            take_scores(&hooks, id, entity.uuid(), player, &mut scores, &mut fire);
-        }
-    }
-    level.entities.restore_players(players);
-    fire_scores(level, &hooks, &mut scores, fire);
-    apply_scores(global, scores);
-}
-
-/// Whether an objective counts a statistic ([`apply_scores`] changes nothing without one).
-fn has_stat_objectives(global: &Global) -> bool {
-    global
-        .systems
-        .game
-        .scoreboard()
-        .objectives()
-        .any(|o| matches!(o.criteria, CriteriaKind::Stat(_)))
-}
-
-/// `forAllObjectives(stat, player, ...)` for the statistic changes of the tick.
-pub(crate) fn apply_scores(global: &Global, scores: Vec<PlayerScores>) {
-    if scores.is_empty() {
-        return;
-    }
-    let mut board = global.systems.game.scoreboard();
-    let objectives: Vec<(String, String)> = board
-        .objectives()
-        .filter_map(|o| match &o.criteria {
-            CriteriaKind::Stat(name) => Some((name.clone(), o.name.clone())),
-            _ => None,
-        })
-        .collect();
-    if objectives.is_empty() {
-        return;
-    }
-    for (holder, uuid, changes) in scores {
-        let display = display_name(&holder, uuid);
-        for (stat, change) in changes {
-            let criteria = stat.name();
-            for (_, objective) in objectives.iter().filter(|(c, _)| *c == criteria) {
-                match change {
-                    ScoreChange::Add(n) => {
-                        let value = board.score(&holder, objective).map_or(0, |s| s.value);
-                        board.set_score(&holder, objective, value.wrapping_add(n), Some(&display));
-                    }
-                    // `ScoreAccess.reset` sets the score to 0; it does not remove it.
-                    ScoreChange::Reset => {
-                        board.set_score(&holder, objective, 0, Some(&display));
-                    }
-                    ScoreChange::Set(n) => {
-                        board.set_score(&holder, objective, n, Some(&display));
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -960,14 +860,10 @@ fn award_recipes(level: &mut Level, id: EntityId, recipes: &[String]) {
         return;
     }
     let ids: Vec<&str> = recipes.iter().map(String::as_str).collect();
-    with_player_hooks(
-        &mut level.entities,
-        id,
-        &[hybrid_game::hooks::EventKind::RecipeDiscover],
-        |player, events| {
-            player.unlock_recipes(level_data.as_deref(), events, &ids);
-        },
-    );
+    let data = level_data.as_deref();
+    with_recipe_events(level, id, data, &ids, |player, found| {
+        player.unlock_recipes(data, found, &ids);
+    });
 }
 
 /// `AdvancementRewards.grant` and the chat announcement of the advancements a player of this
@@ -981,11 +877,16 @@ fn announcement(
     uuid: u128,
 ) -> Option<Component> {
     let display = a.display.as_ref()?;
+    let world = global
+        .roster
+        .players
+        .world_of(crate::player_list::Uuid(uuid))
+        .unwrap_or_default();
     (display.announce_to_chat
         && global
             .world
-            .level
-            .rules()
+            .values(world)
+            .rules
             .bool(Rule::SHOW_ADVANCEMENT_MESSAGES))
     .then(|| {
         Component::translatable(
@@ -1000,16 +901,23 @@ fn announcement(
 fn done_announcement(
     global: &Global,
     a: &hybrid_game::advancements::Advancement,
-    name: &str,
-    uuid: u128,
+    (name, uuid): (&str, u128),
+    events: hybrid_game::advancements::AwardEvents<'_>,
 ) -> Option<Component> {
     let message = announcement(global, a, name, uuid);
     let json = message.as_ref().map(Component::to_json_string);
-    match global
-        .plugin
-        .plugins
-        .advancement_done(uuid, &a.id, json.as_deref().unwrap_or(""))
-    {
+    let json = json.as_deref().unwrap_or("");
+    let text = match events {
+        Some(events) => events.advancement_done(uuid, &a.id, json).map(|t| match t {
+            hybrid_game::hooks::NewText::Plain(s) => hybrid_plugin_host::NewText::Plain(s),
+            hybrid_game::hooks::NewText::Json(s) => hybrid_plugin_host::NewText::Json(s),
+        }),
+        None => global
+            .plugin
+            .plugins
+            .advancement_done(None, uuid, &a.id, json),
+    };
+    match text {
         None => message,
         Some(text) if crate::plugins::text_is_empty(&text) => None,
         Some(text) => Some(crate::plugins::new_component(&text)),
@@ -1024,9 +932,9 @@ pub(crate) fn done_gate(
     name: String,
     uuid: u128,
 ) -> hybrid_game::advancements::DoneGate {
-    hybrid_game::advancements::DoneGate(std::sync::Arc::new(move |a| {
+    hybrid_game::advancements::DoneGate(std::sync::Arc::new(move |events, a| {
         let global = global.upgrade()?;
-        done_announcement(&global, a, &name, uuid)
+        done_announcement(&global, a, (&name, uuid), events)
     }))
 }
 
@@ -1056,7 +964,8 @@ pub(crate) fn grant_rewards(global: &Global, env: &mut Env<'_>, id: EntityId) {
             continue;
         };
         // The announcement the completion decided ([`done_gate`]), else decided now.
-        let message = announced.unwrap_or_else(|| done_announcement(global, a, &name, uuid));
+        let message =
+            announced.unwrap_or_else(|| done_announcement(global, a, (&name, uuid), None));
         let rewards = &a.rewards;
         crate::commands::add_experience(env.level, id, rewards.experience, false);
         give_loot(env, id, &rewards.loot);
@@ -1080,6 +989,7 @@ pub(crate) fn grant_rewards(global: &Global, env: &mut Env<'_>, id: EntityId) {
             }
         }
         if let Some(message) = message {
+            log::info!("System chat: {}", global.edge.english(&message));
             global.roster.players.broadcast_system(message, false, None);
         }
     }
@@ -1132,20 +1042,13 @@ impl LootLevel<'_> {
         &self,
         id: EntityId,
         saved: bool,
-        test: impl FnOnce(&EntityView<'_>, &dyn World) -> bool,
+        test: impl FnOnce(&mut EntityView<'_>, &dyn World) -> bool,
     ) -> bool {
-        let level = self.world.level;
+        let data = self.world.level.game_data();
         if let (Some(p), Some(e)) = (self.entities.player(id), self.entities.store.get(id)) {
-            let team = self
-                .world
-                .global
-                .systems
-                .game
-                .scoreboard()
-                .team_of(&p.profile.name)
-                .map(|t| t.name.clone());
             let mut v = player_view(
-                level,
+                data,
+                self.entities,
                 id,
                 &e,
                 &p.inventory,
@@ -1154,35 +1057,20 @@ impl LootLevel<'_> {
                 &p.recipe_book,
                 p.connection.vehicle.input,
                 p.game_mode,
-                team,
+                &p.profile.name,
             );
             v.tags = self.entities.tags_of(id).to_vec();
             if saved {
-                v.nbt = hybrid_game::mob::nbt_save_full(
-                    self.world.level.game_data(),
-                    self.entities,
-                    id,
-                )
-                .map(Box::new);
-            }
-            if v.vehicle.is_none()
-                && let Some(vehicle) = self.entities.vehicle_of(id)
-            {
-                v.vehicle = advancements::snapshot_with(
-                    self.world.level.game_data(),
-                    self.entities,
-                    vehicle,
-                    saved,
-                );
+                v.nbt = hybrid_game::mob::nbt_save_full(data, self.entities, id).map(Box::new);
             }
             let world = hybrid_game::advancements::WithProgress {
                 world: &self.world,
                 progress: &p.advancements,
             };
-            return test(&v, &world);
+            return test(&mut v, &world);
         }
-        advancements::snapshot_with(self.world.level.game_data(), self.entities, id, saved)
-            .is_some_and(|v| test(&v, &self.world))
+        advancements::snapshot_with(data, self.entities, id, saved)
+            .is_some_and(|mut v| test(&mut v, &self.world))
     }
 }
 
@@ -1194,6 +1082,12 @@ impl hybrid_game::loot::LootWorld for LootLevel<'_> {
         origin: Option<hybrid_base::Vec3>,
     ) -> bool {
         self.matches(entity, predicate.reads_saved_data(), |v, world| {
+            use crate::commands::items::{entity_slot, slot_get};
+            let stack = |i| {
+                let slot = entity_slot(self.entities, entity, i)?;
+                Some((i, slot_get(self.entities, entity, slot)))
+            };
+            v.slots = predicate.slot_ids().filter_map(stack).collect();
             predicate.matches(self.world.level.game_data(), v, world, origin)
         })
     }
@@ -1215,7 +1109,7 @@ impl hybrid_game::loot::LootWorld for LootLevel<'_> {
     }
 
     fn clock_ticks(&self, clock: &str) -> Option<i64> {
-        let clocks = self.world.global.world.level.clocks();
+        let clocks = self.world.level.values.clocks();
         let i = clocks.index(clock)?;
         clocks.ticks(i)
     }
@@ -1292,7 +1186,7 @@ impl hybrid_game::loot::LootWorld for LootLevel<'_> {
                     if let Tag::Compound(c) = t {
                         for s in sources {
                             if let Tag::Compound(from) = s {
-                                merge_compound(c, from);
+                                c.merge(from);
                             }
                         }
                     }
@@ -1338,7 +1232,7 @@ impl hybrid_game::loot::LootWorld for LootLevel<'_> {
                 .climate()
                 .map(|c| c.biomes.get(level.biome(p)).name.clone())
         });
-        let clocks = global.world.level.clocks();
+        let clocks = level.values.clocks();
         let clock_ticks = |clock: usize| clocks.total_ticks(clock);
         Some(global.world.game().environment.discrete_value(
             attribute,
@@ -1349,18 +1243,6 @@ impl hybrid_game::loot::LootWorld for LootLevel<'_> {
                 weather,
             },
         ))
-    }
-}
-
-/// `CompoundTag.merge`: compounds merge, other values replace.
-fn merge_compound(into: &mut hybrid_nbt::Compound, from: &hybrid_nbt::Compound) {
-    for (k, v) in from.iter() {
-        match (into.get_mut(k), v) {
-            (Some(hybrid_nbt::Tag::Compound(a)), hybrid_nbt::Tag::Compound(b)) => {
-                merge_compound(a, b);
-            }
-            _ => into.insert(k, v.clone()),
-        }
     }
 }
 
@@ -1424,6 +1306,7 @@ pub(crate) fn with_loot_world<R>(
     let world = LootLevel {
         world: LevelWorld {
             level,
+            entities,
             dimension: &level.settings.dimension,
             tags: &tags,
             biomes,

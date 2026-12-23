@@ -12,6 +12,7 @@ use hybrid_data::entity::ids as entity_ids;
 use hybrid_data::registry::qualify;
 use hybrid_datapack::LoadedPacks;
 use hybrid_game::entities::Entities;
+use hybrid_game::gameplay_actions::remove_cause;
 use hybrid_game::item::{ItemStack, ToolTable};
 use hybrid_game::item_entity;
 use hybrid_game::level::Level;
@@ -58,7 +59,6 @@ fn game_data_of<'scope, 'env>(
         )
     });
     tools.set_block_tags(std::sync::Arc::clone(&tags.blocks));
-    let enchants = enchantments_of(packs);
     install_registry_info(packs);
     let block_transformers = block_transformers(packs);
     let trial_spawner_configs = trial_spawner_configs(packs);
@@ -110,6 +110,7 @@ fn game_data_of<'scope, 'env>(
     let mut loot = loot.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
     log::info!("Loaded {} loot tables", loot.len());
     loot.set_block_tags(std::sync::Arc::clone(&tags.blocks));
+    let enchants = enchantments_of(packs, &loot);
     let trades = trades(packs, &loot);
     log::info!(
         "Loaded {} villager trades in {} trade sets",
@@ -162,22 +163,24 @@ fn tag_map(packs: &LoadedPacks, registry: &str) -> HashMap<String, Vec<u16>> {
         .unwrap_or_default()
 }
 
-/// The parsed enchantments, in registry order.
-fn enchantments_of(packs: &LoadedPacks) -> hybrid_game::enchant::Enchantments {
-    hybrid_game::enchant::Enchantments {
-        list: packs
+/// The parsed enchantments, in registry order; `loot` has the predicates they refer to.
+fn enchantments_of(packs: &LoadedPacks, loot: &LootTables) -> hybrid_game::enchant::Enchantments {
+    hybrid_game::enchant::Enchantments::new(
+        packs
             .registry(names::registry::ENCHANTMENT)
             .map(|r| {
                 r.entries()
                     .iter()
                     .map(|e| {
                         let json = serde_json::from_str(e.json.get()).unwrap_or_default();
-                        hybrid_game::enchant::Enchantment::parse(&e.id, &json)
+                        hybrid_game::enchant::Enchantment::parse(&e.id, &json, &|id| {
+                            loot.predicate_json(id)
+                        })
                     })
                     .collect()
             })
             .unwrap_or_default(),
-    }
+    )
 }
 
 /// Installs the registry sizes, names and tags the protocol validates client item stacks with.
@@ -197,7 +200,19 @@ fn install_registry_info(packs: &LoadedPacks) {
             .unwrap_or_default();
         info.tags.insert(registry.to_owned(), tags);
     }
+    info.selector = Some(selector_parses);
     hybrid_protocol::item::install_registries(info);
+}
+
+/// Whether `pattern` is an entity selector, a name or a UUID and nothing else.
+fn selector_parses(pattern: &str) -> bool {
+    use hybrid_command::{Limits, reader::StringReader, selector::SelectorParser};
+    let limits = Limits::default();
+    let mut reader = StringReader::new(pattern);
+    SelectorParser::new(&mut reader, true, &limits)
+        .parse()
+        .is_ok()
+        && !reader.can_read()
 }
 
 /// The block transformers, with block state providers resolved from the registry.
@@ -564,6 +579,10 @@ impl PlayLevel for WorldLevel<'_> {
         hybrid_game::mob::use_end_crystal(self.level, uuid, on, placing)
     }
 
+    fn act_as(&mut self, id: EntityId) {
+        self.actor = self.level.entities.store.get(id).map(|e| (id, e.aabb()));
+    }
+
     fn actor_moved(&mut self, pos: Vec3) {
         // `makeBoundingBox` at the new position with the player's dimensions (the pose changes
         // in the tick, not with a packet).
@@ -664,13 +683,17 @@ pub struct ItemScratch {
     solid: Vec<hybrid_base::Aabb>,
     near: Vec<EntityId>,
     gone: Vec<EntityId>,
+    /// The item whose merge and ageing wait for [`finish_item`], with its merge rate.
+    tail: Option<(EntityId, u32)>,
 }
 
 /// `ItemEntity.tick` of one item entity: movement, fluids, fire and lava, merging with its
 /// neighbours, despawning. Draws from the item's own random. `level` is the item's level
 /// (its entities are `entities`). Returns what fire, lava and water did to it: unless that
 /// [`is_none`](item_entity::Burn::is_none), the caller passes it to
-/// [`item_entity::burn_effects`] (game events, sounds, a destroyed item's removal).
+/// [`item_entity::burn_effects`] (game events, sounds, a destroyed item's removal) and then
+/// calls [`finish_item`]: Vanilla merges and ages the item only after it landed and touched
+/// the blocks (`applyEffectsFromBlocks`), so a merge must not remove it before those effects.
 pub fn tick_item(
     entities: &mut Entities,
     level: &Level,
@@ -692,6 +715,7 @@ pub fn tick_item(
         hybrid_game::mob::fluid_currents(level, fire.facts, aabb, eye)
     };
     scratch.gone.clear();
+    scratch.tail = None;
     item_entity::solid_boxes(entities, id, &mut scratch.solid);
     let friction = entities.friction(id);
     let (store, kinds) = entities.split_kinds();
@@ -734,25 +758,24 @@ pub fn tick_item(
                 data.pickup_delay -= 1;
             }
             if item_entity::age_tick(data, lifetime) {
-                despawn_item(entities, id);
+                despawn_item(entities, level, id);
             }
             return burn;
         }
     }
-    let ticked = item_entity::tick(
-        data,
-        input,
-        &scratch.solid,
-        &view,
-        &fluids,
-        fire,
-        &mut scratch.boxes,
-        &mut burn,
-    );
+    let world = (&view as &dyn hybrid_game::mob::Blocks, &fluids as _, fire);
+    let Some(ticked) = tick_data(entities, level, (id, row), input, scratch, world, &mut burn)
+    else {
+        return burn;
+    };
     if ticked.discard {
-        entities.despawn(id);
+        entities.despawn_in(Some(level), id, remove_cause::DISCARD);
         return item_entity::Burn::default();
     }
+    let (store, kinds) = entities.split_kinds();
+    let Some(data) = kinds.items.get_mut(row) else {
+        return burn;
+    };
     let rate = if ticked.moved_block { 2 } else { 40 };
     let merge = data.tick_count.is_multiple_of(rate) && data.is_mergable(lifetime);
     let on_fire = data.fire_ticks > 0;
@@ -775,6 +798,44 @@ pub fn tick_item(
     if burn.destroyed {
         return burn;
     }
+    if burn.is_none() {
+        merge_and_age(entities, level, id, merge, settings, scratch);
+    } else {
+        scratch.tail = Some((id, rate));
+    }
+    burn
+}
+
+/// The end of [`tick_item`] for an item whose tick had effects, after
+/// [`item_entity::burn_effects`]: the merge with its neighbours, then `age++` and the lifetime.
+pub fn finish_item(
+    entities: &mut Entities,
+    level: &Level,
+    settings: ItemSettings,
+    scratch: &mut ItemScratch,
+) {
+    let Some((id, rate)) = scratch.tail.take() else {
+        return;
+    };
+    let Some(data) = entities.item(id) else {
+        return;
+    };
+    let merge = data.tick_count.is_multiple_of(rate) && data.is_mergable(settings.lifetime);
+    scratch.gone.clear();
+    merge_and_age(entities, level, id, merge, settings, scratch);
+}
+
+/// `ItemEntity.tick` after the move: `mergeWithNeighbours` when `merge`, then `age++` and the
+/// lifetime.
+fn merge_and_age(
+    entities: &mut Entities,
+    level: &Level,
+    id: EntityId,
+    merge: bool,
+    settings: ItemSettings,
+    scratch: &mut ItemScratch,
+) {
+    let lifetime = settings.lifetime;
     if merge {
         merge_with_neighbours(
             entities,
@@ -786,7 +847,7 @@ pub fn tick_item(
         );
     }
     for &gone in &scratch.gone {
-        entities.despawn_for(gone, hybrid_game::gameplay_actions::remove_cause::MERGE);
+        entities.despawn_in(Some(level), gone, remove_cause::MERGE);
     }
     // `age++` after the merge, then the lifetime.
     if !scratch.gone.contains(&id)
@@ -794,15 +855,77 @@ pub fn tick_item(
             .item_mut(id)
             .is_some_and(|d| item_entity::age_tick(d, lifetime))
     {
-        despawn_item(entities, id);
+        despawn_item(entities, level, id);
     }
-    burn
+}
+
+/// [`item_entity::tick`] of the item `id` (kind row `row`) in `world` (its blocks, fluids and
+/// fire); on a copy of its data where a plugin listens to its `EntityInsideBlockEvent`
+/// ([`inside_copy`]), written back after. `None` when it has no data.
+fn tick_data(
+    entities: &mut Entities,
+    level: &Level,
+    (id, row): (EntityId, u32),
+    input: item_entity::TickInput,
+    scratch: &mut ItemScratch,
+    (blocks, fluids, fire): ItemWorld<'_>,
+    burn: &mut item_entity::Burn,
+) -> Option<item_entity::Ticked> {
+    let Some(mut own) = inside_copy(entities, level, id) else {
+        let data = entities.split_kinds().1.items.get_mut(row)?;
+        let solid = &scratch.solid;
+        return Some(item_entity::tick(
+            data,
+            input,
+            solid,
+            blocks,
+            fluids,
+            fire,
+            &mut scratch.boxes,
+            burn,
+        ));
+    };
+    let ticked = {
+        let veto = hybrid_game::gameplay_actions::item_inside_veto(level, entities, id);
+        let fire = item_entity::FireWorld {
+            veto: veto.as_ref().map(|v| v as _),
+            ..*fire
+        };
+        let solid = &scratch.solid;
+        item_entity::tick(
+            &mut own,
+            input,
+            solid,
+            blocks,
+            fluids,
+            &fire,
+            &mut scratch.boxes,
+            burn,
+        )
+    };
+    *entities.item_mut(id)? = own;
+    Some(ticked)
+}
+
+/// What an item's tick reads of its world: blocks, fluids, fire.
+type ItemWorld<'a> = (
+    &'a dyn hybrid_game::mob::Blocks,
+    &'a dyn Fn(Aabb) -> item_entity::Fluids,
+    &'a item_entity::FireWorld<'a>,
+);
+
+/// A copy of the item `id`'s data for its tick where a plugin listens to its
+/// `EntityInsideBlockEvent`: the tick changes the copy, so the handlers read the whole entities
+/// ([`hybrid_game::gameplay_actions::item_inside_veto`]); the caller writes it back.
+fn inside_copy(entities: &Entities, level: &Level, id: EntityId) -> Option<item_entity::ItemData> {
+    let _veto = hybrid_game::gameplay_actions::item_inside_veto(level, entities, id)?;
+    entities.item(id).cloned()
 }
 
 /// An item reached its lifetime: Bukkit's `ItemDespawnEvent`, cancelled its age starts again.
-fn despawn_item(entities: &mut Entities, id: EntityId) {
+fn despawn_item(entities: &mut Entities, level: &Level, id: EntityId) {
     if hybrid_game::gameplay_events::item_despawn(entities, id) {
-        entities.despawn_for(id, hybrid_game::gameplay_actions::remove_cause::DESPAWN);
+        entities.despawn_in(Some(level), id, remove_cause::DESPAWN);
     } else if let Some(d) = entities.item_mut(id) {
         d.age = 0;
     }
@@ -824,7 +947,8 @@ fn idle(data: &item_entity::ItemData, input: &item_entity::TickInput) -> bool {
 
 /// `ItemEntity.teleport`: an item that arrived merges with its neighbours at once (when it
 /// can be merged).
-pub(crate) fn merge_after_teleport(entities: &mut Entities, id: EntityId, settings: ItemSettings) {
+pub(crate) fn merge_after_teleport(level: &mut Level, id: EntityId, settings: ItemSettings) {
+    let entities = &mut level.entities;
     if !entities
         .item(id)
         .is_some_and(|d| d.is_mergable(settings.lifetime))
@@ -842,7 +966,7 @@ pub(crate) fn merge_after_teleport(entities: &mut Entities, id: EntityId, settin
         &mut gone,
     );
     for g in gone {
-        entities.despawn_for(g, hybrid_game::gameplay_actions::remove_cause::MERGE);
+        level.despawn_for(g, remove_cause::MERGE);
     }
 }
 

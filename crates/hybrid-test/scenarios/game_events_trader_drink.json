@@ -1,0 +1,93 @@
+{
+  "tier": "fast",
+  "time": 14000,
+  "rules": {
+    "spawn_monsters": "false",
+    "spawn_mobs": "false"
+  },
+  "description": "A wandering trader drinks at night (UseItemGoal): the potion and the empty bottle in its hand post UNEQUIP, heard by a sensor. It is walled in.",
+  "region": [
+    [
+      0,
+      -61,
+      0
+    ],
+    [
+      9,
+      -57,
+      9
+    ]
+  ],
+  "ticks": 100,
+  "setup": [
+    {
+      "op": "set",
+      "pos": [
+        4,
+        -60,
+        2
+      ],
+      "block": "minecraft:sculk_sensor"
+    },
+    {
+      "op": "set",
+      "pos": [
+        5,
+        -60,
+        2
+      ],
+      "block": "minecraft:comparator[facing=west]"
+    },
+    {
+      "op": "set",
+      "pos": [
+        6,
+        -60,
+        2
+      ],
+      "block": "minecraft:redstone_wire"
+    },
+    {
+      "op": "fill",
+      "from": [
+        3,
+        -60,
+        4
+      ],
+      "to": [
+        5,
+        -57,
+        6
+      ],
+      "block": "minecraft:glass"
+    },
+    {
+      "op": "fill",
+      "from": [
+        4,
+        -60,
+        5
+      ],
+      "to": [
+        4,
+        -58,
+        5
+      ],
+      "block": "minecraft:air"
+    }
+  ],
+  "entities": [
+    {
+      "name": "trader",
+      "type": "minecraft:wandering_trader",
+      "pos": [
+        4.5,
+        -60.0,
+        5.5
+      ],
+      "seed": 31,
+      "finalize": false
+    }
+  ],
+  "actions": []
+}

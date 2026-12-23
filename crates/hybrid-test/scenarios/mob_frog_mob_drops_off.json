@@ -1,0 +1,148 @@
+{
+  "description": "A warm frog eats a small magma cube with mob_drops off: no froglight.",
+  "tier": "fast",
+  "time": 6000,
+  "difficulty": "normal",
+  "region": [
+    [
+      0,
+      -61,
+      0
+    ],
+    [
+      15,
+      -56,
+      15
+    ]
+  ],
+  "ticks": 110,
+  "setup": [
+    {
+      "op": "fill",
+      "from": [
+        0,
+        -60,
+        0
+      ],
+      "to": [
+        15,
+        -57,
+        0
+      ],
+      "block": "minecraft:stone"
+    },
+    {
+      "op": "fill",
+      "from": [
+        0,
+        -60,
+        7
+      ],
+      "to": [
+        15,
+        -57,
+        7
+      ],
+      "block": "minecraft:stone"
+    },
+    {
+      "op": "fill",
+      "from": [
+        0,
+        -60,
+        15
+      ],
+      "to": [
+        15,
+        -57,
+        15
+      ],
+      "block": "minecraft:stone"
+    },
+    {
+      "op": "fill",
+      "from": [
+        0,
+        -60,
+        0
+      ],
+      "to": [
+        0,
+        -57,
+        15
+      ],
+      "block": "minecraft:stone"
+    },
+    {
+      "op": "fill",
+      "from": [
+        15,
+        -60,
+        0
+      ],
+      "to": [
+        15,
+        -57,
+        15
+      ],
+      "block": "minecraft:stone"
+    },
+    {
+      "op": "fill",
+      "from": [
+        5,
+        -60,
+        0
+      ],
+      "to": [
+        5,
+        -57,
+        7
+      ],
+      "block": "minecraft:stone"
+    },
+    {
+      "op": "fill",
+      "from": [
+        10,
+        -60,
+        0
+      ],
+      "to": [
+        10,
+        -57,
+        7
+      ],
+      "block": "minecraft:stone"
+    }
+  ],
+  "entities": [
+    {
+      "name": "warm",
+      "type": "minecraft:frog",
+      "pos": [
+        12.5,
+        -60.0,
+        2.5
+      ],
+      "seed": 7,
+      "finalize": false
+    }
+  ],
+  "actions": [
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "data merge entity @e[type=minecraft:frog,x=12.5,y=-60,z=2.5,distance=..2,limit=1] {variant:\"minecraft:warm\"}"
+    },
+    {
+      "tick": 2,
+      "op": "command",
+      "command": "summon minecraft:magma_cube 12.5 -60.0 5.0 {Size:0,NoAI:1b,PersistenceRequired:1b}"
+    }
+  ],
+  "rules": {
+    "spawn_monsters": "false",
+    "mob_drops": "false"
+  }
+}

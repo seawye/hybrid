@@ -3,6 +3,12 @@
 #[allow(clippy::wildcard_imports, reason = "moved out of the parent module")]
 use super::*;
 
+/// Where a player stands at a saved spawn (the middle of its block), and its yaw.
+fn middle_of_spawn(spawn: &hybrid_storage::level_dat::Spawn) -> (hybrid_base::Vec3, f32) {
+    let [x, y, z] = spawn.pos.map(f64::from);
+    (hybrid_base::Vec3::new(x + 0.5, y, z + 0.5), spawn.yaw)
+}
+
 impl Server {
     /// Opens the extra worlds of `[extra-worlds]` (at the start).
     pub(super) fn open_extra_worlds(&mut self) {
@@ -100,7 +106,7 @@ impl Server {
         }
         crate::worlds::adopt_old_plugin_world(&self.dir, &self.dir.join(level_name), &key)
             .map_err(StartError::Io)?;
-        let place = crate::worlds::world_folder(&self.dir, level_name, name, &key)?;
+        let mut place = crate::worlds::world_folder(&self.dir, level_name, name, &key)?;
         let folder = place.path.clone();
         let packs = self.factory.packs.clone();
         let saved = crate::worlds::saved_world(&folder, &key, spec.environment)?;
@@ -110,7 +116,10 @@ impl Server {
             None if !create => {
                 return Err(StartError::Io(format!("there is no world in {name}/")));
             }
-            None => self.create_world_files(spec, &place, &key)?,
+            None => {
+                place.begin(self.global.world.level.writer())?;
+                self.create_world_files(spec, &place, &key)?
+            }
         };
         let id = dims
             .register(&key, &kind, Some(name), packs.as_deref(), world_gen.seed)
@@ -153,17 +162,19 @@ impl Server {
         if let Some(new) = prep.spawn.as_mut() {
             new.fixed = spec.spawn;
         }
+        self.announce_built(&mut world);
         if !background || !prep.has_work(&world) {
-            let prepared = prep.run(&mut world).map(|()| world);
+            let prepared = prep.run(&self.global, &mut world).map(|()| world);
             return self.finish_open(id, &key, lock, prepared);
         }
         world.set_off_tick(true);
         self.preparing.insert(key.clone(), id);
         let preparing = key.clone();
         let handle = self.handle();
+        let global = Arc::clone(&self.global);
         let spawned =
             hybrid_platform::thread::named(format!("Prepare world {name}")).spawn(move || {
-                let prepared = prep.run(&mut world).map(|()| {
+                let prepared = prep.run(&global, &mut world).map(|()| {
                     world.set_off_tick(false);
                     world
                 });
@@ -215,14 +226,17 @@ impl Server {
         } else {
             key
         };
-        let world_gen = crate::world_setup::WorldGen::create_single(
-            folder,
-            (stem, kind),
-            generator.as_ref(),
-            seed,
-            spec.generate_structures,
-        )?
-        .renamed(stem, key);
+        let world_gen = place
+            .write(|| {
+                crate::world_setup::WorldGen::create_single(
+                    folder,
+                    (stem, kind),
+                    generator.as_ref(),
+                    seed,
+                    spec.generate_structures,
+                )
+            })?
+            .renamed(stem, key);
         log::info!(
             "New world {name}: {}, generator {}, seed {seed}",
             spec.type_name(),
@@ -237,10 +251,11 @@ impl Server {
         &mut self,
         id: WorldId,
         key: &str,
-        lock: File,
+        lock: WorldLock,
         prepared: Result<ServerWorld, StartError>,
     ) -> Result<WorldId, StartError> {
         self.preparing.remove(key);
+        self.global.world.dimensions.set_building_spawn(id, None);
         let world = match prepared {
             Ok(world) => world,
             Err(e) => {
@@ -275,8 +290,34 @@ impl Server {
         Ok(id)
     }
 
+    /// Tells plugins that an extra world is built, before its first chunk
+    /// ([`hybrid_abi::events::event::WORLD_INIT`]). No thread has the world yet: this one
+    /// holds it for the handlers' calls.
+    fn announce_built(&self, world: &mut ServerWorld) {
+        let id = world.id();
+        let dims = &self.global.world.dimensions;
+        let (Some(key), Some(name)) = (dims.name(id), dims.folder(id)) else {
+            return;
+        };
+        let mut ev = hybrid_game::hooks::Event {
+            key: key.to_owned(),
+            text: name.to_owned(),
+            ..hybrid_game::hooks::Event::new(hybrid_game::hooks::EventKind::WorldInit)
+        };
+        crate::plugins::holding(&self.global, world, || {
+            crate::plugins::hooks_of_world(&self.global, id).event(&mut ev);
+        });
+        // The distances go through the world's queue, which it has once it is attached.
+        if let Some((view, simulation)) = dims.distances(id)
+            && (view, simulation) != world.rule_distances()
+        {
+            world.set_rule_view_distance(view);
+            world.set_rule_simulation_distance(simulation);
+        }
+    }
+
     /// Tells plugins that an extra world was loaded ([`hybrid_abi::events::event::WORLD_LOAD`]).
-    pub(crate) fn announce_world(&self, id: WorldId) {
+    pub(crate) fn announce_world(&mut self, id: WorldId) {
         let dims = &self.global.world.dimensions;
         let (Some(key), Some(name)) = (dims.name(id), dims.folder(id)) else {
             return;
@@ -286,7 +327,17 @@ impl Server {
             text: name.to_owned(),
             ..hybrid_game::hooks::Event::new(hybrid_game::hooks::EventKind::WorldLoad)
         };
-        crate::plugins::hooks_of_world(&self.global, id).event(&mut ev);
+        let global = Arc::clone(&self.global);
+        // Its callbacks reach the new world at once: this thread holds it while they run (H).
+        lent::LentWorlds::new(self).holding(id, &mut || {
+            crate::plugins::hooks_of_world(&global, id).event(&mut ev);
+        });
+    }
+
+    /// What Paper's level data of the new extra world `id` says beside its spawn.
+    fn paper_defaults(&self, id: WorldId) -> hybrid_nbt::Compound {
+        let world = &self.global.world;
+        crate::worlds::level_overrides_defaults(&world.level, world.values(id))
     }
 
     /// Builds the extra world `id` stored in `place` (chunks in the folder of the dimension
@@ -310,12 +361,14 @@ impl Server {
         let relative = place.relative(&self.dir);
         let packs = self.factory.packs.clone();
         let dir = place.dimension_dir(files);
-        let plan = crate::world_format::plan_in(
-            &self.config,
-            &self.dir,
-            &relative,
-            std::slice::from_ref(&dir),
-        )?;
+        let plan = place.write(|| {
+            crate::world_format::plan_in(
+                &self.config,
+                &self.dir,
+                &relative,
+                std::slice::from_ref(&dir),
+            )
+        })?;
         let format = if plan.convert_to.is_some() {
             let info = crate::world_setup::world_info(
                 packs.as_deref(),
@@ -341,8 +394,8 @@ impl Server {
             // still a world (Multiverse checks the folder).
             let mut level = hybrid_storage::level_dat::LevelData::new(&name);
             level.initialized = false;
-            level
-                .write(folder)
+            place
+                .write(|| level.write(folder))
                 .map_err(|e| StartError::io(folder, &e))?;
         }
         let upgrades = match format {
@@ -372,16 +425,7 @@ impl Server {
         let plugin_generator = crate::generator_choice::is_plugin(&generator);
         let spawn = saved_spawn
             .as_ref()
-            .map_or((hybrid_base::Vec3::ZERO, 0.0), |s| {
-                (
-                    hybrid_base::Vec3::new(
-                        f64::from(s.pos[0]) + 0.5,
-                        f64::from(s.pos[1]),
-                        f64::from(s.pos[2]) + 0.5,
-                    ),
-                    s.yaw,
-                )
-            });
+            .map_or((hybrid_base::Vec3::ZERO, 0.0), middle_of_spawn);
         let levels = self
             .global
             .world
@@ -402,6 +446,7 @@ impl Server {
             spawn,
         );
         let players = crate::players::WorldPlayers::new(level, self.player_store.clone());
+        self.settle_uid(id, key, &place, &dir, new_world)?;
         let build = crate::worlds::WorldPlace {
             dir,
             seed: world_gen.seed,
@@ -412,7 +457,17 @@ impl Server {
             generator,
             keep_without_generator: false,
         };
-        let mut world = self.factory.build(
+        // A plugin generator runs plugin code while the world is built (its `WorldInitEvent`):
+        // reads of the spawn get the level data's until the world is attached (finish_open).
+        let level_spawn = saved_spawn
+            .as_ref()
+            .map(hybrid_server_state::level::spawn_place);
+        let building = Some(level_spawn.unwrap_or_default());
+        self.global
+            .world
+            .dimensions
+            .set_building_spawn(id, building);
+        let world = self.factory.build(
             &self.global,
             &self.frame,
             &self.config,
@@ -421,9 +476,9 @@ impl Server {
             &build,
             players,
         )?;
-        world.level_mut().own_spawn = saved_spawn
-            .as_ref()
-            .map(hybrid_server_state::level::spawn_place);
+        world.level().own_spawn.set(level_spawn);
+        // Ahead of its first chunk record.
+        place.settle(&world.data.writes, self.global.world.level.writer(), false);
         // Commit the choice only after the generator loaded. A new world saves it with spawn.
         if store {
             let data =
@@ -435,18 +490,48 @@ impl Server {
         }
         let prep = WorldPrep {
             folder: place,
+            saved_spawn: level_spawn,
             spawn: saved_spawn.is_none().then(|| NewSpawn {
                 flat_height: world_gen.flat_spawn_height_of(key),
                 plugin_generator,
+                has_ceiling: crate::dimensions::facts_of(packs.as_deref(), kind).has_ceiling,
                 key: key.to_owned(),
                 level_data: level_data
                     .unwrap_or_else(|| hybrid_storage::level_dat::LevelData::new(&name)),
                 fixed: None,
-                paper_defaults: direct
-                    .then(|| crate::worlds::level_overrides_defaults(&self.global.world.level)),
+                paper_defaults: direct.then(|| self.paper_defaults(id)),
             }),
         };
         Ok((world, prep))
+    }
+
+    /// Gives the extra world `id` its UUID. Refuses one a loaded world has, as Paper does: a
+    /// copied folder that kept the file. Plugins could not tell the two apart.
+    fn settle_uid(
+        &self,
+        id: WorldId,
+        key: &str,
+        place: &crate::worlds::WorldFolder,
+        dimension: &std::path::Path,
+        new: bool,
+    ) -> Result<(), StartError> {
+        let dims = &self.global.world.dimensions;
+        let level_dir = self.dir.join(&self.config.properties.level_name);
+        let uid = crate::worlds::world_uid::of_extra_world(&level_dir, key, place, dimension, new)?;
+        dims.set_uid(id, uid);
+        let other = dims
+            .worlds()
+            .chain(self.preparing.values().copied())
+            .find(|&w| w != id && dims.uid(w) == uid);
+        match other {
+            None => Ok(()),
+            Some(other) => Err(StartError::Io(format!(
+                "{key} is a copy of the world {} with the same UUID: remove \
+                 data/paper/metadata.dat and uid.dat from the copy's folder to load it as a \
+                 world of its own",
+                dims.name_or_overworld(other)
+            ))),
+        }
     }
 
     /// Unloads the extra world `id`, its chunks saved first with `save` (Bukkit's

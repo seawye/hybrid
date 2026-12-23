@@ -342,6 +342,7 @@ fn run_one(ctx: &mut Ctx, scenario: &Scenario, server: &str) -> Result<Value> {
     let (target, profile) = target_of(server)?;
     match &scenario.kind {
         Kind::Startup => startup(ctx, server, target, profile),
+        Kind::FirstJoin => super::first_join::first_join(ctx, server, target, profile),
         Kind::Players {
             steps,
             settle,
@@ -479,6 +480,12 @@ pub(super) fn start_with(
         args.extend(env);
     }
     let started = bench_json(host, &args)?;
+    check_profile(host, target, profile)?;
+    Ok(started)
+}
+
+/// Whether Hybrid runs the rule profile asked for.
+fn check_profile(host: &str, target: Target, profile: Option<&str>) -> Result<()> {
     if let (Target::Hybrid, Some(want)) = (target, profile) {
         let used = used_profile(host)?;
         if used != want {
@@ -487,7 +494,22 @@ pub(super) fn start_with(
             ));
         }
     }
-    Ok(started)
+    Ok(())
+}
+
+/// The checks of [`start`] for a server that `hybrid-bench` started another way (`started`:
+/// what it printed).
+pub(super) fn check_start(
+    ctx: &mut Ctx,
+    target: Target,
+    profile: Option<&str>,
+    started: &Value,
+) -> Result<()> {
+    check_profile(&ctx.host, target, profile)?;
+    if matches!(target, Target::Paper | Target::Vanilla) {
+        check_java(&mut ctx.limits, started, &ctx.profile)?;
+    }
+    Ok(())
 }
 
 /// The rule profile the running hybrid@30901 logged at this start ("Using profile <name>",

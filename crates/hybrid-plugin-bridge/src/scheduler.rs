@@ -6,9 +6,9 @@ use hybrid_plugin_host::api::{Caller, Error, Result, SchedulerGlobal};
 use super::Services;
 
 impl SchedulerGlobal for Services {
-    /// The entity owner of `entity`: its world is known for online players; other entities
-    /// are found by the scheduler when their task runs (the server keeps no index of every
-    /// entity across worlds).
+    /// The entity owner of `entity`: its world is known for online players; for other entities
+    /// it names none, and the scheduler finds them when their task is due (the server keeps no
+    /// index of every entity across worlds).
     fn of_entity(&self, _caller: &Caller<'_>, entity: Uuid) -> Result<Owner> {
         let global = self.frame.upgrade().ok_or_else(Error::wrong_phase)?;
         let world = global

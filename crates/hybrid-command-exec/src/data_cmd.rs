@@ -130,19 +130,6 @@ impl<'a> Accessor<'a> {
     }
 }
 
-/// `CompoundTag.merge`: compounds merge recursively, other values replace.
-pub fn merge_compound(target: &mut Compound, other: &Compound) {
-    for (key, value) in other.iter() {
-        if let Tag::Compound(inner) = value
-            && let Some(Tag::Compound(existing)) = target.get_mut(key)
-        {
-            merge_compound(existing, inner);
-        } else {
-            target.insert(key, value.clone());
-        }
-    }
-}
-
 /// `Mth.floor` of a double into an int (saturating).
 fn floor_int(v: f64) -> i32 {
     v.floor() as i32
@@ -166,7 +153,7 @@ pub fn run_data(
             let mut nbt = nbt.clone();
             nbt.positive_zeros();
             let mut result = old.clone();
-            merge_compound(&mut result, &nbt);
+            result.merge(&nbt);
             if result == old {
                 return Err(error("commands.data.merge.failed", vec![]));
             }
@@ -479,7 +466,7 @@ fn merge_at(path: &NbtPath, root: &mut Tag, values: &[Tag]) -> Result<usize, Com
                 vec![tag_arg(value)],
             ));
         };
-        merge_compound(&mut combined, c);
+        combined.merge(c);
     }
     nbt_ops::modify_or_create(
         path,
@@ -493,7 +480,7 @@ fn merge_at(path: &NbtPath, root: &mut Tag, values: &[Tag]) -> Result<usize, Com
                 ));
             };
             let original = object.clone();
-            merge_compound(object, &combined);
+            object.merge(&combined);
             Ok(usize::from(original != *object))
         },
     )

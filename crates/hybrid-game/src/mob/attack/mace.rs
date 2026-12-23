@@ -8,7 +8,7 @@ use super::{
     combat_data, damage_context, ents_is_player, is_allied, knockback_resistance, player_sound,
 };
 use crate::item::{self, ItemStack};
-use crate::output::Effect;
+use crate::output::{Effect, play_sound};
 use crate::state::Entities;
 use crate::state::context::Env;
 use crate::state::damage::DamageSource;
@@ -21,7 +21,7 @@ use hybrid_protocol::types::LpVec3;
 use hybrid_world::entity::{EntityFlags, EntityId};
 
 /// `MaceItem.getAttackDamageBonus`: smash attacks add damage per fallen block.
-pub(super) fn mace_bonus(
+pub(crate) fn mace_bonus(
     ents: &Entities,
     env: &mut Env<'_>,
     attacker: EntityId,
@@ -43,7 +43,8 @@ pub(super) fn mace_bonus(
     };
     let combat = combat_data(env.data);
     let (enchants, tags): (&Enchantments, &dyn EntityTags) = (&combat.enchants, combat);
-    let ecx = damage_context(env.data, ents, env.types, tags, target, source);
+    let world = crate::loot::EnchantWorld::new(env.level, ents);
+    let ecx = damage_context(&world, env.data, env.types, tags, target, source);
     let per_block =
         enchants.modify_fall_based_damage(env.data, weapon, &ecx, env.random, 0.0) * f as f32;
 
@@ -69,7 +70,7 @@ pub fn can_smash_attack(ents: &Entities, attacker: EntityId, weapon: &ItemStack)
 /// `MaceItem.hurtEnemy` of a smash attack: the attacker stops falling (its later fall from the
 /// impact point does not hurt), the smash sound, and the living entities within 3.5 blocks of
 /// the target are knocked away.
-pub(super) fn mace_hurt_enemy(
+pub(crate) fn mace_hurt_enemy(
     ents: &mut Entities,
     env: &mut Env<'_>,
     cx: &mut MobContext,
@@ -98,7 +99,9 @@ pub(super) fn mace_hurt_enemy(
         s.impulse_grace = s.impulse_grace.max(40);
         s.impulse_impact = Some(impact);
     }
-    if let Some(v) = ents.store.get(attacker).map(|e| e.velocity()) {
+    if ents.player(attacker).is_some()
+        && let Some(v) = ents.store.get(attacker).map(|e| e.velocity())
+    {
         env.out.push(Effect::To {
             player: attacker,
             packet: SharedPacket::of(&SetEntityMotion {
@@ -132,7 +135,15 @@ pub(super) fn mace_hurt_enemy(
     } else {
         names::sound_event::ITEM_MACE_SMASH_AIR
     };
-    player_sound(env, apos, sound);
+    match ents.mob(attacker) {
+        Some(m) if m.silent => {}
+        Some(m) => {
+            let seed = crate::output::sound_seed(env.seeds);
+            let source = m.kind.sound_source();
+            play_sound(env.out, None, apos, sound, source, 1.0, 1.0, seed);
+        }
+        None => player_sound(env, apos, sound),
+    }
     // `knockback`: the dust (level event 2013) and the push.
     let on_pos = hybrid_base::BlockPos::new(
         hybrid_base::math::floor(tpos.x),

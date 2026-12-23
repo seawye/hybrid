@@ -58,6 +58,37 @@ impl Bucket {
     }
 }
 
+/// Messages held for a server at most; the oldest are dropped first.
+const MAX_HELD: usize = 64;
+/// Bytes of them at most.
+const MAX_HELD_BYTES: usize = 1 << 20;
+
+/// Messages for the player's server that wait until the player is in play there.
+#[derive(Debug, Default)]
+pub(super) struct Held {
+    messages: std::collections::VecDeque<Vec<u8>>,
+    bytes: usize,
+}
+
+impl Held {
+    pub(super) fn push(&mut self, message: Vec<u8>) {
+        self.bytes = self.bytes.saturating_add(message.len());
+        self.messages.push_back(message);
+        while self.messages.len() > MAX_HELD || self.bytes > MAX_HELD_BYTES {
+            let Some(old) = self.messages.pop_front() else {
+                return;
+            };
+            self.bytes = self.bytes.saturating_sub(old.len());
+        }
+    }
+
+    /// The messages in order; none are held afterwards.
+    pub(super) fn take(&mut self) -> std::collections::VecDeque<Vec<u8>> {
+        self.bytes = 0;
+        std::mem::take(&mut self.messages)
+    }
+}
+
 /// Decompressed bytes a client sent in the current window.
 #[derive(Debug)]
 pub(super) struct Inbound {

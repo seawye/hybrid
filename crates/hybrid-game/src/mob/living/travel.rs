@@ -23,6 +23,9 @@ pub fn modified_friction(friction: f32, modifier: f32) -> f32 {
 pub fn move_relative(t: &mut Tick<'_, '_>, speed: f32, input: Vec3) {
     let length = input.length_sqr();
     if length < 1.0e-7 {
+        // `addDeltaMovement(Vec3.ZERO)`: adding +0.0 turns a -0.0 component into +0.0.
+        let v = t.velocity();
+        t.set_velocity(v + Vec3::ZERO);
         return;
     }
     let movement = if length > 1.0 {
@@ -675,4 +678,22 @@ pub(crate) fn entity_bounciness(kind: super::super::Kind) -> f64 {
         .iter()
         .find(|(a, _)| usize::from(*a) == id)
         .map_or(ATTRIBUTES[id].default, |&(_, v)| v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mob::brain::tests::{level_with, with_tick};
+
+    #[test]
+    fn no_input_still_adds_zero_like_add_delta_movement() {
+        let (mut level, id) = level_with(crate::mob::Kind::Bee, 1);
+        with_tick(&mut level, id, 0, |t| {
+            t.set_velocity(Vec3::new(-0.0, -0.0, 0.1));
+            move_relative(t, 0.1, Vec3::ZERO);
+            let v = t.velocity();
+            assert!(v.x.is_sign_positive() && v.y.is_sign_positive(), "{v:?}");
+            assert_eq!(v.z, 0.1);
+        });
+    }
 }

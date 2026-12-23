@@ -1,4 +1,4 @@
-abi 1.19
+abi 1.21
 const world_prop::VOID_DAMAGE: u32 = 1
 const world_prop::VOID_DAMAGE_AMOUNT: u32 = 2
 const world_prop::VOID_DAMAGE_OFFSET: u32 = 3
@@ -45,6 +45,7 @@ const world_create_flag::AMPLIFIED_BASE: u32 = 32
 const world_create_flag::LARGE_BIOMES_BASE: u32 = 64
 const world_flag::LOADED: u32 = 1
 const world_flag::EXTRA: u32 = 2
+const world_flag::FLAT: u32 = 4
 const explode_flag::BREAK_BLOCKS: u32 = 1
 const explode_flag::FIRE: u32 = 2
 const raytrace_flag::BLOCKS: u32 = 1
@@ -80,7 +81,7 @@ struct WorldCreate size=112 align=8
   dimension_type: Str @64
   spawn: Vec3 @80
   spawn_yaw: f32 @104
-struct WorldInfo size=104 align=8
+struct WorldInfo size=120 align=8
   size: u32 @0
   world: WorldHandle @4
   environment: u32 @12
@@ -92,6 +93,7 @@ struct WorldInfo size=104 align=8
   height: u32 @68
   dimension_type: Str @72
   dimension_dir: Str @88
+  uid: Uuid @104
 struct WeatherInfo size=28 align=4
   size: u32 @0
   weather: u32 @4

@@ -9,7 +9,8 @@ use rustc_hash::FxHashMap;
 
 use super::Session;
 use crate::packets::{self as bp, id};
-use crate::skin::Skin;
+use crate::skin::{Skin, Texture};
+use crate::skin_cache::Lookup;
 
 /// Most heads shown at once per player.
 const MAX_HEADS: usize = 128;
@@ -23,7 +24,7 @@ pub(super) struct Head {
     runtime: u64,
     uuid: u128,
     state: u32,
-    url: String,
+    texture: Texture,
     shown: bool,
 }
 
@@ -68,12 +69,12 @@ impl Head {
 impl Session {
     /// A player head with the `textures` value of its profile at `pos`.
     pub(super) fn head_found(&mut self, pos: [i32; 3], state: u32, textures: &str) {
-        let Some((url, _)) = crate::skin::texture_of(textures) else {
+        let Some(texture) = crate::skin::texture_of(textures) else {
             self.head_gone(pos);
             return;
         };
         if let Some(h) = self.heads.get(&pos)
-            && h.url == url
+            && h.texture == texture
             && h.state == state
         {
             return;
@@ -92,11 +93,13 @@ impl Session {
                 runtime,
                 uuid,
                 state,
-                url: url.clone(),
+                texture: texture.clone(),
                 shown: false,
             },
         );
-        self.fetch_skin(uuid, url, false);
+        if let Lookup::Loaded(skin) = self.shared.java_skins.get(&texture, &self.events_tx) {
+            self.show_head(pos, &skin);
+        }
     }
 
     /// The head at `pos` is gone (another block, or no skin any more).
@@ -119,18 +122,27 @@ impl Session {
         }
     }
 
-    /// A loaded skin for a head entity: spawns it (`false`: not a head's skin).
-    pub(super) fn head_skin(&mut self, uuid: u128, skin: &Skin) -> bool {
-        let Some((&pos, head)) = self.heads.iter_mut().find(|(_, h)| h.uuid == uuid) else {
-            return false;
-        };
-        if head.shown {
-            return true;
+    /// A loaded skin: spawns the heads that wait for it.
+    pub(super) fn head_skins(&mut self, texture: &Texture, skin: &Skin) {
+        let waiting: Vec<[i32; 3]> = self
+            .heads
+            .iter()
+            .filter(|(_, h)| !h.shown && h.texture == *texture)
+            .map(|(&pos, _)| pos)
+            .collect();
+        for pos in waiting {
+            self.show_head(pos, skin);
         }
+    }
+
+    fn show_head(&mut self, pos: [i32; 3], skin: &Skin) {
+        let Some(head) = self.heads.get_mut(&pos) else {
+            return;
+        };
         head.shown = true;
-        let (runtime, state) = (head.runtime, head.state);
+        let (runtime, state, uuid) = (head.runtime, head.state, head.uuid);
         let Some((at, yaw)) = placement(pos, state) else {
-            return true;
+            return;
         };
         let skull = skin.skull();
         let entity_id = i64::try_from(runtime).unwrap_or(0);
@@ -162,7 +174,6 @@ impl Session {
         );
         self.send(id::ADD_PLAYER, &body);
         self.send(id::PLAYER_LIST, &bp::player_list_remove(&[uuid]));
-        true
     }
 }
 

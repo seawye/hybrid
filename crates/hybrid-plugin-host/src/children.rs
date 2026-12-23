@@ -14,7 +14,7 @@ use hybrid_abi::{self as abi, status};
 use crate::api::generate::str_arg;
 use crate::api::{Error, Result};
 use crate::loader::{Manifest, Threading};
-use crate::{Inner, Plugin, PluginEntry, crash, entry, hang_report, timing};
+use crate::{Inner, Plugin, crash, entry, timing};
 
 /// The longest name, version, group or website of a child.
 const MAX_SHORT: usize = 256;
@@ -41,6 +41,11 @@ fn manifest(spec: &ChildPlugin) -> Result<Manifest> {
         return Err(Error::invalid(
             "a child's id is 1 to 64 of a-z, 0-9, _ and -",
         ));
+    }
+    if crate::loader::reserved_child_id(&id) {
+        return Err(Error::invalid(format!(
+            "the id {id} is reserved: plugin packages and the system use folders of that name"
+        )));
     }
     let authors = text(spec.authors, MAX_LONG, "author list")?;
     Ok(Manifest {
@@ -114,6 +119,8 @@ impl Inner {
             tag,
             serialized: None,
             enabled: AtomicBool::new(true),
+            stopped: CheckedMutex::new("host.stopped", None),
+            panics: CheckedMutex::new("host.panics", Vec::new()),
             config: CheckedMutex::new("host.config", None),
             refused: CheckedMutex::new("host.refused", std::collections::HashSet::new()),
             timing: timing::Timing::default(),
@@ -122,7 +129,9 @@ impl Inner {
             child_loading: AtomicBool::new(true),
             removed: AtomicBool::new(false),
             writes: std::sync::atomic::AtomicU64::new(0),
+            gate: crate::api::route::Counts::default(),
             keeps_awake: AtomicBool::new(false),
+            new_keys: std::sync::atomic::AtomicU32::new(0),
             manifest,
         }));
         Ok((u32::from(self.index) << 16) | local)
@@ -154,12 +163,19 @@ impl Inner {
         state: u32,
     ) -> Result<()> {
         let child = self.child_of(parent, child)?;
-        let (loading, enabled) = match state {
-            child_state::LOADING => (true, true),
-            child_state::ENABLED => (false, true),
-            child_state::DISABLED => (false, false),
+        let (loading, enabled, why) = match state {
+            child_state::LOADING => (true, true, None),
+            child_state::ENABLED => (false, true, None),
+            // One that crashed before stays known as crashed.
+            child_state::DISABLED => (
+                false,
+                false,
+                child.stopped_by().or_else(|| Some("it is disabled".into())),
+            ),
+            child_state::CRASHED => (false, true, Some("it crashed".into())),
             _ => return Err(Error::invalid("unknown child state")),
         };
+        child.set_stopped(why);
         child.child_loading.store(loading, Ordering::Release);
         child.enabled.store(enabled, Ordering::Release);
         Ok(())
@@ -188,55 +204,13 @@ impl Inner {
         self.forget(child.local);
         self.commands.drop_plugin(child.local);
         self.commands.request_rebuild();
+        self.drop_permission_defaults(child.local);
         child.removed.store(true, Ordering::Release);
         // Again after the flag: a report set meanwhile got in before `set` saw it.
-        hang_report::remove_plugin(child.abi_id);
-    }
-
-    /// Replaces the plugins `local` hosts.
-    pub(crate) fn set_hosted(&self, local: u32, entries: Vec<PluginEntry>) {
-        let mut hosted = self.hosted.write().unwrap_or_else(PoisonError::into_inner);
-        hosted.retain(|(p, _)| *p != local);
-        if !entries.is_empty() {
-            hosted.push((local, entries));
-        }
-    }
-
-    /// Removes everything a plugin registered (after a failed load or enable).
-    pub(crate) fn forget(&self, local: u32) {
-        self.remove_children(local);
-        if let Some(plugin) = self.plugin(local) {
-            hang_report::remove_plugin(plugin.abi_id);
-            if let Some(server) = self.server() {
-                server.plugin_disabled(plugin.id());
-            }
-        }
-        self.populators
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|(p, _)| *p != local);
-        self.events.remove_plugin(self, local);
-        self.registry_modifiers.remove_plugin(local);
-        self.packets.remove(local, None);
-        self.packets.remove_transactions(local, None);
-        self.tasks.drop_plugin(self, local);
-        self.clicks.drop_plugin(local);
-        self.services
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|s| s.plugin != local);
-        self.contracts.remove_plugin(local);
-        self.channels
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|(p, _)| *p != local);
-        self.set_hosted(local, Vec::new());
-        let mut permission = self
-            .permission
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
-        if permission.as_ref().is_some_and(|p| p.plugin == local) {
-            *permission = None;
-        }
+        crate::hang_report::remove_plugin(child.abi_id);
     }
 }
+
+#[cfg(test)]
+#[path = "children_tests.rs"]
+mod tests;

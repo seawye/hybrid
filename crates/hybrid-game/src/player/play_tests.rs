@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use hybrid_base::slot_map::SlotKey;
 use hybrid_base::{BlockPos, Vec3};
 use hybrid_config::{GameMode, Profile};
 use hybrid_data::block::{BlockState, ids as blocks};
@@ -23,6 +24,7 @@ struct TestLevel {
     world: Option<Box<Level>>,
     changed: HashMap<BlockPos, BlockState>,
     sounds: Vec<u16>,
+    outside_border: bool,
     seeds: crate::seeds::Seeds,
 }
 
@@ -48,6 +50,9 @@ impl PlayLevel for TestLevel {
     }
     fn is_loaded(&self, _: BlockPos) -> bool {
         true
+    }
+    fn within_border(&self, _: BlockPos) -> bool {
+        !self.outside_border
     }
     fn min_y(&self) -> i32 {
         -64
@@ -181,6 +186,7 @@ fn with_hooks(
         stats: None,
         advancements: None,
         connection: None,
+        moved: Vec::new(),
     };
     f(&mut ctx);
     inventory
@@ -432,6 +438,138 @@ fn fast_break_check_accepts_dig_resumed_after_abort() {
     );
 }
 
+/// `anticheat.digging.delayed-break-check`: a delayed destroy breaks the block only in reach,
+/// inside the world border and outside the spawn protection. Vanilla breaks it anyway.
+#[test]
+fn delayed_break_checks_the_place_again() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Now {
+        Same,
+        Away,
+        Protected,
+        OutsideBorder,
+    }
+    for check in [false, true] {
+        for now in [Now::Same, Now::Away, Now::Protected, Now::OutsideBorder] {
+            let mut level = TestLevel::default();
+            let sink = Sink::default();
+            let mut digging = Digging::new();
+            digging.delayed_break_check = check;
+            let survival = GameMode::Survival;
+            with_ctx(None, &mut level, survival, ItemStack::EMPTY, |ctx| {
+                digging.handle_action(ctx, DigAction::StartDestroyBlock, FLOOR, 1, 1, &sink);
+                digging.handle_action(ctx, DigAction::StopDestroyBlock, FLOOR, 1, 2, &sink);
+            });
+            level.outside_border = now == Now::OutsideBorder;
+            let sent = sink.0.lock().unwrap().len();
+            for _ in 0..160 {
+                with_ctx(None, &mut level, survival, ItemStack::EMPTY, |ctx| {
+                    if now == Now::Away {
+                        ctx.actor.pos.x += 20.0;
+                    }
+                    if now == Now::Protected {
+                        ctx.spawn_protected = &|_| true;
+                    }
+                    digging.tick(ctx, &sink);
+                });
+            }
+            let stays = check && now != Now::Same;
+            assert_eq!(!level.block(FLOOR).is_air(), stays, "{check} {now:?}");
+            assert!(!digging.is_digging(), "{check} {now:?}");
+            if stays {
+                assert_eq!(sink.0.lock().unwrap().len(), sent + 1, "{now:?}");
+            }
+        }
+    }
+}
+
+/// With Anti-Xray, a click, a dig or a pick on a covered block is not answered, whatever the
+/// block is, and redstone ore there does not light up. An open side brings the answers back.
+#[test]
+fn covered_blocks_are_not_answered_with_anti_xray() {
+    let pos = BlockPos::new(1, -63, 0);
+    let above = BlockPos::new(1, -62, 0);
+    for block in [blocks::REDSTONE_ORE, blocks::STONE] {
+        for (hidden_below, open) in [(None, false), (Some(64), false), (Some(64), true)] {
+            let mut world = crate::level::tests::flat_level();
+            world.settings.hidden_below = hidden_below;
+            // Grass blocks lie on top: no side of the block below them is open.
+            for (x, z) in [(1, 0), (0, 0), (2, 0), (1, 1), (1, -1)] {
+                for y in -64..=-62 {
+                    world.set_block_and_update(
+                        BlockPos::new(x, y, z),
+                        blocks::STONE.default_state(),
+                    );
+                }
+            }
+            world.set_block_and_update(pos, block.default_state());
+            if open {
+                world.set_block_and_update(above, BlockState::AIR);
+            }
+            let mut level = TestLevel {
+                world: Some(Box::new(world)),
+                ..TestLevel::default()
+            };
+            let sink = Sink::default();
+            let mut digging = Digging::new();
+            let ore = ItemStack::new(hybrid_data::item::ids::REDSTONE_ORE.0, 1);
+            let mut selected = 0;
+            with_ctx(
+                None,
+                &mut level,
+                GameMode::Survival,
+                ItemStack::EMPTY,
+                |ctx| {
+                    ctx.actor.pos = Vec3::new(0.5, -61.0, 0.5);
+                    digging.use_item_on(ctx, &use_on(pos, 0.5), &sink);
+                    digging.handle_action(ctx, DigAction::StartDestroyBlock, pos, 1, 1, &sink);
+                    digging.fast_break_check = true;
+                    let below = BlockPos::new(1, -64, 0);
+                    digging.handle_action(ctx, DigAction::StopDestroyBlock, below, 1, 2, &sink);
+                    ctx.inventory.set(5, ore);
+                    crate::player::PlayerData::placeholder()
+                        .connection
+                        .pick_item_from_block(pos, false, ctx);
+                    selected = ctx.inventory.selected;
+                },
+            );
+            let what = format!("{} {hidden_below:?} {open}", block.name());
+            let shown = hidden_below.is_none() || open;
+            let updates = |at: BlockPos| {
+                let packet = hybrid_protocol::packets::play::clientbound::BlockUpdate {
+                    pos: at,
+                    state: i32::from(level.block(at).0),
+                };
+                let body = SharedPacket::of(&packet).body().to_vec();
+                sink.0
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|b| **b == body)
+                    .count()
+            };
+            assert_eq!(updates(pos) > 0, shown, "{what}");
+            assert_eq!(
+                updates(BlockPos::new(1, -64, 0)) > 0,
+                hidden_below.is_none(),
+                "{what}"
+            );
+            let is_ore = block == blocks::REDSTONE_ORE;
+            assert_eq!(selected == 5, is_ore && shown, "{what}");
+            if is_ore {
+                let world = level.world.as_mut().expect("world");
+                let state = world.block(pos);
+                let nobody = <hybrid_world::entity::EntityId as SlotKey>::from_raw(
+                    hybrid_base::slot_map::RawKey::from_bits(1 << 32).unwrap(),
+                );
+                crate::block::weather::redstone_ore_interact(world, state, pos, nobody);
+                let lit = world.block(pos).flag(hybrid_data::block::property::LIT);
+                assert_eq!(lit, shown, "{what}");
+            }
+        }
+    }
+}
+
 /// Reach hacks: blocks beyond the interaction range can be neither broken nor used.
 #[test]
 fn out_of_reach_blocks_are_untouched() {
@@ -531,9 +669,10 @@ fn bed_entry_syncs_the_head_immediately_for_both_players() {
     });
     let rules = WorldRules::for_profile(Profile::Balanced);
     let mut tracker = ChunkTracker::new(TrackerSettings::new(4, 100, &rules.tracking));
-    let mut track = |world: &Level| {
+    let mut track = |world: &mut Level| {
+        let (view, seen) = world.entities.tracking_parts();
         let input = TrackerInput {
-            entities: &world.entities.store,
+            entities: view.store,
             viewers: &viewers,
             chunk_pending: &|_, _| false,
             moved_viewers: &[],
@@ -543,11 +682,11 @@ fn bed_entry_syncs_the_head_immediately_for_both_players() {
             fork: &inline_fork,
         };
         let mut out = TrackerOutput::default();
-        tracker.update(&input, &mut out);
-        tracker.send_changes(&input, &mut out);
+        tracker.update(&input, seen, &mut out);
+        tracker.send_changes(&input, seen, &mut out);
         out
     };
-    track(&world);
+    track(&mut world);
     let mut sync = crate::player::DataSync::default();
     sync.packed(&world.entities, player);
     let mut level = TestLevel {
@@ -579,12 +718,16 @@ fn bed_entry_syncs_the_head_immediately_for_both_players() {
     );
     let entity = world.entities.store.get(player).expect("sleeper");
     assert_eq!(entity.pos(), target);
+    let network_id = entity.network_id().0;
     let out = track(world);
     let mut sent = out.messages().iter().filter(|m| m.entity == player);
     let movement = sent
         .find(|m| matches!(m.update, EntityUpdate::Pos { .. }))
         .expect("move");
-    assert_eq!(out.viewers_of(movement, &tracker), &[observer]);
+    assert_eq!(
+        out.viewers_of(movement, world.entities.seen_by()),
+        &[observer]
+    );
     assert!(matches!(
         movement.update,
         EntityUpdate::Pos {
@@ -602,10 +745,10 @@ fn bed_entry_syncs_the_head_immediately_for_both_players() {
         .find(|m| m.update == EntityUpdate::Data)
         .expect("sleep data");
     for id in [player, observer] {
-        assert!(out.viewers_of(data, &tracker).contains(&id));
+        assert!(out.viewers_of(data, world.entities.seen_by()).contains(&id));
     }
     let packet = sync
-        .changes(&world.entities, player, entity.network_id().0)
+        .changes(&world.entities, player, network_id)
         .expect("pose and bed");
     let mut items = vec![6, 20, 2, 14, 11, 1];
     items.extend_from_slice(&head.as_long().to_be_bytes());
@@ -1173,3 +1316,141 @@ fn denied_placements_keep_the_stack() {
     assert!(digging.take_plugin_denied());
     assert!(!digging.take_plugin_denied());
 }
+
+/// A plugin's write to the player waits for the end of its packets: the packets after it that
+/// change its stacks wait for the next tick, so they do not act on what the write replaces.
+#[test]
+fn packets_that_change_stacks_wait_for_a_queued_write_to_the_player() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+    use hybrid_protocol::packets::play::serverbound::{DigAction, PlayerActionPacket};
+    use hybrid_protocol::sets::ServerboundPlay;
+    use hybrid_protocol::{Inbound, inbound_queue};
+
+    use hybrid_data::item::ids::DIAMOND;
+
+    use crate::player::Body;
+    use crate::player::chat::ChatSettings;
+    use crate::player::connection::{ChatContext, Connection, PlayerState};
+    use crate::player::movement::MoveContext;
+
+    #[derive(Default)]
+    struct Queued(AtomicBool);
+    impl crate::hooks::GameHooks for Queued {
+        fn writes_wait(&self, _: u128) -> bool {
+            self.0.load(Relaxed)
+        }
+    }
+
+    let hooks = Queued::default();
+    let settings = ChatSettings::default();
+    let dropped = |waits: bool| {
+        hooks.0.store(waits, Relaxed);
+        let (tx, inbound) = inbound_queue(8);
+        let mut conn = Connection::new(
+            Arc::new(crate::player::NoSink),
+            inbound,
+            Vec3::ZERO,
+            true,
+            true,
+            &settings,
+            Arc::default(),
+        );
+        conn.movement.mark_client_loaded();
+        for seq in 0..3 {
+            let drop = PlayerActionPacket {
+                action: DigAction::DropItem,
+                pos: hybrid_protocol::types::BlockPos { x: 0, y: 0, z: 0 },
+                direction: 0,
+                sequence: 0,
+            };
+            assert!(tx.try_send(Inbound {
+                seq,
+                packet: ServerboundPlay::PlayerAction(drop),
+            }));
+        }
+        let mut state = PlayerState {
+            body: Body {
+                pos: Vec3::ZERO,
+                velocity: Vec3::ZERO,
+                y_rot: 0.0,
+                x_rot: 0.0,
+                on_ground: true,
+                horizontal_collision: false,
+                fall_flying: false,
+            },
+            shift_key_down: false,
+            sprinting: false,
+            client: None,
+            respawn: false,
+            flying: false,
+        };
+        let rules = <hybrid_config::WorldRules as hybrid_config::RuleSet>::for_profile(
+            hybrid_config::Profile::Vanilla,
+        )
+        .movement;
+        let mut level = TestLevel::default();
+        let held = ItemStack::new(DIAMOND.0, 5);
+        let left = with_hooks(None, &mut level, GameMode::Survival, held, &hooks, |play| {
+            let chat = ChatContext {
+                uuid: 1,
+                name: "Dropper",
+                settings: &settings,
+            };
+            let ctx = MoveContext::new(&rules);
+            conn.handle_packets(&mut state, ctx, chat, play, 8);
+        });
+        5 - left.items[0].count
+    };
+    assert_eq!(dropped(false), 3);
+    assert_eq!(dropped(true), 1, "the other two come in the next ticks");
+}
+
+/// A container whose loot needs a structure search opens once the map is there, for a player
+/// who could still open it then; until then its loot stays rolled up.
+#[test]
+fn a_container_opens_when_its_map_is_searched() {
+    use crate::block::chest_loot::has_loot;
+    use crate::map::search::tests::{map_barrel, world};
+    let pos = BlockPos::new(1, 0, 0);
+    for leaves in [false, true] {
+        let mut world = world(true);
+        map_barrel(&mut world, pos, 1);
+        let start = Vec3::new(0.5, 0.0, 0.5);
+        let player = crate::block::spawner_tests::add_player(&mut world, start, GameMode::Survival);
+        let mut level = TestLevel {
+            world: Some(Box::new(world)),
+            ..TestLevel::default()
+        };
+        let sink = Sink::default();
+        let mut digging = Digging::default();
+        with_ctx(
+            None,
+            &mut level,
+            GameMode::Survival,
+            ItemStack::EMPTY,
+            |ctx| {
+                ctx.actor.entity = Some(player);
+                digging.use_item_on(ctx, &use_on(pos, 1.0), &sink);
+                assert!(digging.is_digging(), "it does not wait");
+                assert!(ctx.inventory.container.is_none(), "it opened too early");
+                assert!(has_loot(ctx.level.level().unwrap(), pos));
+                if leaves {
+                    ctx.actor.pos.x += 100.0;
+                }
+                let started = std::time::Instant::now();
+                while digging.is_digging() {
+                    assert!(started.elapsed().as_secs() < 120, "it never opens");
+                    digging.tick(ctx, &sink);
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                assert_eq!(ctx.inventory.container.is_none(), leaves);
+                assert_eq!(has_loot(ctx.level.level().unwrap(), pos), leaves);
+            },
+        );
+    }
+}
+
+#[path = "flight_tests.rs"]
+mod flight_tests;

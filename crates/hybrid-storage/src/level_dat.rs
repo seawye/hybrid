@@ -221,6 +221,11 @@ impl LevelData {
         self.other.insert(HYBRID, own);
     }
 
+    /// Whether Hybrid was the last to save it: other servers drop `Data.hybrid`.
+    pub fn saved_by_hybrid(&self) -> bool {
+        self.other.get(HYBRID).is_some()
+    }
+
     /// Records that `brand` saved the world (`setModdedInfo`).
     pub fn add_brand(&mut self, brand: &str, modded: bool) {
         if !self.server_brands.iter().any(|b| b == brand) {

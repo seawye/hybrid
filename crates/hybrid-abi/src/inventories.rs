@@ -156,7 +156,7 @@ interface! {
     /// Items of entities and menus. Slots of entities are named as `/item` names them
     /// (`container.0`, `weapon.mainhand`, `armor.head`, `enderchest.3`, ...); slots of menus
     /// are numbered as click events report them.
-    pub interface Inventories = "hybrid.inventories" (1, 8), export hybrid_inventories {
+    pub interface Inventories = "hybrid.inventories" (1, 9), export hybrid_inventories {
         /// A copy of the stack in a slot of an entity (the empty stack for an empty slot).
         fn slot(ctx: Ctx, holder: Uuid, slot: Str) -> ItemStack [read(holder)];
         /// Puts a copy of a stack into a slot of an entity ([`item_stack::EMPTY`] clears it).
@@ -284,6 +284,14 @@ interface! {
         /// Since 1.8. Writes the slots from `first` on as [`set_slots`](Self::set_slots) does.
         /// [`status::INVALID_ARGUMENT`] for an unknown item.
         fn set_slot_contents(ctx: Ctx, holder: In<Holder>, first: u32, contents: Items<SlotContent>) [write(holder)];
+        /// Since 1.9. A stamp of each stack of a player, without copying one: equal stamps of a
+        /// slot are equal stacks, so a plugin that keeps a copy of them reads only the slots
+        /// whose stamp changed. `out[0..41]` are the slots of the inventory (`container.0` to
+        /// `35`, the armour from the feet up, the off hand), then the cursor, the 4 slots of the
+        /// crafting grid and the 27 of the ender chest; `out` may be shorter. 0 for a slot that
+        /// a queued write changes (read it with `slot`). [`status::INVALID_ARGUMENT`] for a
+        /// longer `out`.
+        fn player_stamps(ctx: Ctx, player: Uuid, out: ItemsMut<u64>) [read(player)];
     }
 }
 

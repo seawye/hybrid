@@ -28,9 +28,15 @@ impl Digging {
     }
 
     /// Whether [`Self::tick`] has more to do than [`Self::tick_counters`]: a dig or a delayed
-    /// break runs.
+    /// break runs, or a menu waits for its loot.
     pub fn is_digging(&self) -> bool {
-        self.is_destroying || self.has_delayed_destroy
+        self.is_destroying || self.has_delayed_destroy || self.waiting_menu.is_some()
+    }
+
+    /// Whether [`Self::tick`] may break a block (a delayed destroy; a running dig only shows
+    /// its progress).
+    pub fn may_break(&self) -> bool {
+        self.has_delayed_destroy
     }
 
     /// The counters of [`Self::tick`], all it does while [`Self::is_digging`] is false.
@@ -38,11 +44,15 @@ impl Digging {
         self.game_ticks = self.game_ticks.wrapping_add(1);
         // `dropSpamThrottler.tick()`: one less per tick.
         self.drop_spam = self.drop_spam.saturating_sub(1).max(0);
+        self.warnings.flush();
     }
 
     /// `ServerPlayerGameMode.tick`.
     pub fn tick(&mut self, ctx: &mut PlayContext<'_>, sink: &dyn PacketSink) {
         self.tick_counters();
+        if let Some(waiting) = self.waiting_menu.take() {
+            self.open_waiting(ctx, waiting, sink);
+        }
         if self.has_delayed_destroy {
             let pos = self.delayed_destroy_pos;
             let state = ctx.level.block(pos);
@@ -53,14 +63,20 @@ impl Digging {
                 // The ticks since the dig started.
                 let ticks = self.game_ticks.wrapping_sub(self.delayed_tick_start);
                 let progress = self.increment_progress(ctx, state, pos, ticks);
-                if progress >= 1.0 {
+                let refused = if progress >= 1.0 {
+                    self.delayed_break_check
+                        && (!ctx.actor.within_block_range(pos, 1.0)
+                            || !ctx.level.within_border(pos)
+                            || (ctx.spawn_protected)(pos))
+                } else {
+                    // Too fast: the client took the block as broken, it gets it back.
+                    self.fast_break_check && self.game_ticks.wrapping_sub(self.delayed_deadline) > 0
+                };
+                if progress >= 1.0 && !refused {
                     self.has_delayed_destroy = false;
                     ctx.destroy_block(pos, Some(sink));
                     self.dig_gone(pos);
-                } else if self.fast_break_check
-                    && self.game_ticks.wrapping_sub(self.delayed_deadline) > 0
-                {
-                    // Too fast: the client took the block as broken, it gets it back.
+                } else if refused {
                     self.has_delayed_destroy = false;
                     ctx.level.destroy_progress(ctx.actor.network_id, pos, -1);
                     self.last_sent_state = -1;
@@ -199,6 +215,10 @@ impl Digging {
                 if !state.is_air() && progress >= 1.0 {
                     Self::destroy_and_ack(ctx, pos, sink);
                 } else {
+                    // Its loot drops when it breaks, which waits for no search.
+                    if let Some(level) = ctx.level.level_mut() {
+                        crate::block::chest_loot::ready(level, pos, None);
+                    }
                     if self.is_destroying
                         && let Some(old) = self.destroy_pos
                     {
@@ -394,13 +414,34 @@ impl crate::hooks::LentPlay for PlayLoan<'_, '_> {
         self.ctx.survival.as_deref_mut()
     }
 
-    fn entities_and_survival(
+    fn add_effect(&mut self, new: crate::effect::EffectInstance) -> Option<bool> {
+        let ctx = &mut *self.ctx;
+        let (hooks, id) = (ctx.hooks, ctx.actor.entity?);
+        let level = ctx.level.level_mut()?;
+        if crate::player::acting::wanted(level, hooks)
+            && ctx.survival.is_some()
+            && ctx.connection.is_some()
+        {
+            return ctx.lend_level(|level| {
+                let level = level.level_mut()?;
+                Some(crate::player::acting::add_effect(level, id, new))
+            });
+        }
+        let survival = ctx.survival.as_deref_mut()?;
+        Some(crate::effect::add_lent(&level.entities, id, survival, new))
+    }
+
+    fn with_survival(
         &mut self,
-    ) -> Option<(&crate::state::Entities, &mut crate::survival::Survival)> {
-        Some((
-            &self.ctx.level.level()?.entities,
-            self.ctx.survival.as_deref_mut()?,
-        ))
+        f: &mut dyn FnMut(&crate::state::Entities, &mut crate::survival::Survival),
+    ) -> bool {
+        let (Some(level), Some(survival)) =
+            (self.ctx.level.level(), self.ctx.survival.as_deref_mut())
+        else {
+            return false;
+        };
+        f(&level.entities, survival);
+        true
     }
 
     fn teleport(&mut self, to: crate::hooks::Place) -> bool {
@@ -461,6 +502,56 @@ impl crate::hooks::LentPlay for PlayLoan<'_, '_> {
         true
     }
 
+    fn set_flight(&mut self, mayfly: bool, flying: bool) -> bool {
+        let ctx = &mut *self.ctx;
+        let (Some(survival), Some(connection)) =
+            (ctx.survival.as_deref_mut(), ctx.connection.as_mut())
+        else {
+            return false;
+        };
+        survival.abilities.mayfly = mayfly;
+        survival.flying = flying;
+        connection.flying = flying;
+        ctx.actor.abilities = survival.abilities;
+        true
+    }
+
+    /// Only for the events of a packet's own handler, which hands the mode on to the player.
+    fn sets_game_mode(&self) -> bool {
+        let ctx = &*self.ctx;
+        self.motion.is_some()
+            && ctx.entity_in_level().is_some()
+            && ctx.survival.is_some()
+            && ctx.connection.is_some()
+    }
+
+    fn set_game_mode(
+        &mut self,
+        mode: hybrid_config::GameMode,
+        sink: &dyn PacketSink,
+        broadcast: &mut dyn FnMut(),
+    ) -> bool {
+        if !self.sets_game_mode() {
+            return false;
+        }
+        let ctx = &mut *self.ctx;
+        let near_ground = mode != hybrid_config::GameMode::Spectator
+            && ctx
+                .entity_in_level()
+                .is_some_and(|(level, id)| crate::player::in_range_of_ground(level, id));
+        let (Some(survival), Some(connection)) =
+            (ctx.survival.as_deref_mut(), ctx.connection.as_mut())
+        else {
+            return false;
+        };
+        survival.flying = connection.flying;
+        crate::player::change_game_mode(survival, sink, mode, near_ground, broadcast);
+        connection.flying = survival.flying;
+        ctx.actor.game_mode = mode;
+        ctx.actor.abilities = survival.abilities;
+        true
+    }
+
     fn known_recipes(&self, out: &mut dyn FnMut(&str)) {
         if let Some(book) = &self.ctx.recipe_book {
             book.known().for_each(out);
@@ -470,6 +561,20 @@ impl crate::hooks::LentPlay for PlayLoan<'_, '_> {
     fn discover(&mut self, key: &str, unlock: bool) -> Option<bool> {
         let sink = self.motion.as_ref()?.sink;
         let ctx = &mut *self.ctx;
+        let found = if unlock && ctx.hooks.wants(crate::hooks::EventKind::RecipeDiscover) {
+            let known = ctx.recipe_book.as_deref()?;
+            let (hooks, uuid) = (ctx.hooks, ctx.actor.uuid);
+            Some(crate::player::recipe_discoveries(
+                hooks,
+                ctx.hook_world(),
+                uuid,
+                known,
+                ctx.data,
+                &[key],
+            ))
+        } else {
+            None
+        };
         let book = ctx.recipe_book.as_deref_mut()?;
         let advancements = ctx.advancements.as_deref_mut()?;
         let changed = if unlock {
@@ -478,7 +583,7 @@ impl crate::hooks::LentPlay for PlayLoan<'_, '_> {
                 advancements,
                 sink,
                 ctx.data,
-                Some((ctx.hooks, ctx.actor.uuid)),
+                found.as_ref(),
                 &[key],
             )
         } else {
@@ -487,16 +592,79 @@ impl crate::hooks::LentPlay for PlayLoan<'_, '_> {
         Some(changed > 0)
     }
 
-    fn break_block(&mut self, pos: BlockPos) -> bool {
-        self.destroy_block(pos, None)
+    fn break_block(&mut self, player: u128, pos: BlockPos) -> Option<bool> {
+        if player == self.ctx.actor.uuid {
+            return Some(self.destroy_block(pos, None));
+        }
+        self.destroy_as(player, pos)
     }
 }
 
+/// How often breaks of one block nest in each other's events: a listener that breaks its own
+/// block again without a guard ends here (on Paper with a stack overflow).
+const NESTED_BREAKS: usize = 8;
+
 impl PlayLoan<'_, '_> {
+    /// Breaks the block as another player, whose data leaves the level for it as the acting
+    /// player's does for its packets.
+    fn destroy_as(&mut self, player: u128, pos: BlockPos) -> Option<bool> {
+        let ctx = &mut *self.ctx;
+        let me = ctx.actor.entity?;
+        let entities = &mut ctx.level.level_mut()?.entities;
+        let id = entities.player_by_uuid(player)?;
+        let mut taken = entities.take_player(id)?;
+        let data = &mut taken.data;
+        let actor = entities.store.get(id).map(|entity| {
+            crate::player::player_actor(
+                Some(ctx.data),
+                &entity,
+                data.game_mode,
+                &data.survival,
+                &data.inventory,
+                0,
+            )
+        });
+        let broken = actor.map(|actor| {
+            ctx.level.act_as(id);
+            let connection =
+                crate::hooks::LentConnection::new(&data.connection, data.survival.flying);
+            let mut other = PlayContext {
+                level: &mut *ctx.level,
+                inventory: &mut data.inventory,
+                survival: Some(&mut data.survival),
+                recipe_book: Some(&mut data.recipe_book),
+                actor,
+                data: ctx.data,
+                spawn_protected: ctx.spawn_protected,
+                drops: &mut Vec::new(),
+                swings: &mut Vec::new(),
+                hooks: ctx.hooks,
+                stats: Some(std::cell::RefCell::new(&mut data.stats)),
+                advancements: Some(&mut data.advancements),
+                connection: Some(connection),
+                moved: Vec::new(),
+            };
+            let mut loan = PlayLoan {
+                ctx: &mut other,
+                active: std::mem::take(&mut self.active),
+                motion: None,
+            };
+            let broken = loan.destroy_block(pos, None);
+            self.active = loan.active;
+            ctx.level.act_as(me);
+            ctx.level.actor_moved(ctx.actor.pos);
+            broken
+        });
+        if let Some(level) = ctx.level.level_mut() {
+            level.entities.return_player(taken);
+        }
+        broken
+    }
+
     fn destroy_block(&mut self, pos: BlockPos, sink: Option<&dyn PacketSink>) -> bool {
         use crate::hooks::{Event, EventKind};
         let ctx = &mut *self.ctx;
-        if self.active.contains(&pos)
+        if self.active.iter().filter(|p| **p == pos).count() >= NESTED_BREAKS
             || !ctx.level.is_loaded(pos)
             || block_action_restricted(ctx, pos)
         {
@@ -605,19 +773,19 @@ fn remove_block(
             crate::block::beehive::creative_drop(&mut drops, level, pos, state);
         }
     }
-    ctx.level.game_event(
-        events_ids().block_destroy,
-        pos,
-        ctx.actor.entity,
-        Some(state),
-    );
+    let player = ctx.actor.entity;
     let replacement = state.fluid_state().block_state();
-    let changed = if let Some(level) = ctx.level.level_mut() {
-        level.remove_for_player(pos, replacement, &mut drops)
-    } else {
-        ctx.level.set_block(pos, replacement, update::ALL)
-    };
+    let changed = ctx.lend_level(|level| {
+        level.game_event(events_ids().block_destroy, pos, player, Some(state));
+        match level.level_mut() {
+            Some(level) => level.remove_for_player(pos, replacement, &mut drops),
+            None => level.set_block(pos, replacement, update::ALL),
+        }
+    });
     if !changed {
+        if let Some(level) = ctx.level.level_mut() {
+            drops.release(level);
+        }
         return false;
     }
     if state.block() == hybrid_data::block::ids::MOVING_PISTON
@@ -676,29 +844,28 @@ fn finish_drops(
         }
     });
     if drops.capturing() && !drops.suppressed {
-        let mut event = Event {
-            player: ctx.actor.uuid,
-            pos,
-            state: Some(state),
-            text: std::mem::take(&mut drops.snapshot),
-            item: crate::hooks::items_snbt(drops.stacks.iter()),
-            value: i64::from(xp),
-            ..Event::new(EventKind::BlockDrop)
+        let mut event = match ctx.level.level() {
+            Some(level) => drops.event(level, ctx.actor.uuid, pos, state, xp),
+            None => Event {
+                player: ctx.actor.uuid,
+                pos,
+                state: Some(state),
+                item: crate::hooks::items_snbt(drops.stacks.iter()),
+                value: i64::from(xp),
+                ..Event::new(EventKind::BlockDrop)
+            },
         };
         ctx.lend_event(&mut event);
-        if event.cancelled {
-            xp = 0;
+        xp = if event.cancelled {
+            0
         } else {
-            xp = crate::hooks::experience_value(event.value);
-            if let Some(stacks) = crate::hooks::drops_out(&event) {
-                drops.stacks = stacks;
-            }
-            if let Some(level) = ctx.level.level_mut() {
-                drops.release(level, pos);
-            } else {
-                for stack in drops.stacks {
-                    super::drops::pop_resource(ctx.level, pos, stack);
-                }
+            crate::hooks::experience_value(event.value)
+        };
+        if let Some(level) = ctx.level.level_mut() {
+            drops.finish(level, pos, &event);
+        } else if !event.cancelled {
+            for stack in crate::hooks::drops_out(&event).unwrap_or(drops.stacks) {
+                super::drops::pop_resource(ctx.level, pos, stack);
             }
         }
     }

@@ -87,6 +87,15 @@ fn acts(packet: &ServerboundPlay) -> bool {
             | ServerboundPlay::RenameItem(_)
             | ServerboundPlay::PickItemFromBlock(_)
             | ServerboundPlay::PickItemFromEntity(_)
+            | ServerboundPlay::Punch(_)
+            | ServerboundPlay::MoveVehicle(_)
+            | ServerboundPlay::SetCarriedItem(_)
+            | ServerboundPlay::SetCreativeModeSlot(_)
+            | ServerboundPlay::SelectBundleItem(_)
+            | ServerboundPlay::ContainerSlotStateChanged(_)
+            | ServerboundPlay::SetBeacon(_)
+            | ServerboundPlay::SignUpdate(_)
+            | ServerboundPlay::EditBook(_)
     )
 }
 
@@ -97,5 +106,33 @@ pub(super) fn sequence(packet: &ServerboundPlay) -> Option<i32> {
         ServerboundPlay::UseItemOn(p) => Some(p.sequence),
         ServerboundPlay::UseItem(p) => Some(p.sequence),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hybrid_protocol::packets::play::serverbound::{Punch, SetCarriedItem};
+
+    #[test]
+    fn a_dead_player_neither_swings_nor_changes_its_slot() {
+        let packets = [
+            ServerboundPlay::Punch(Punch),
+            ServerboundPlay::SetCarriedItem(SetCarriedItem { slot: 3 }),
+        ];
+        for packet in &packets {
+            for (immobile_check, dead, verdict) in [
+                (true, true, Verdict::Ignore),
+                (true, false, Verdict::Handle),
+                // The `vanilla` profile.
+                (false, true, Verdict::Handle),
+            ] {
+                let mut guard = InteractionGuard {
+                    immobile_check,
+                    ..InteractionGuard::default()
+                };
+                assert_eq!(guard.check(packet, dead), verdict);
+            }
+        }
     }
 }

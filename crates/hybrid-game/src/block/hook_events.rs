@@ -99,6 +99,45 @@ pub fn may_ignite(level: &Level, pos: BlockPos, cause: u32, entity: u128, player
     }
 }
 
+/// [`may_ignite`] of a fire the projectile `id` lights: the shooter causes it, the kind of the
+/// projectile gives the cause. `entities` are those of `level`, which a tick may have lent out.
+#[inline]
+pub fn may_projectile_ignite(
+    level: &Level,
+    entities: &crate::state::Entities,
+    pos: BlockPos,
+    id: hybrid_world::entity::EntityId,
+    shooter: Option<hybrid_world::entity::EntityId>,
+) -> bool {
+    use crate::hooks::codes::ignite_cause;
+    use hybrid_data::entity::ids;
+    let Some(hooks) = level.hooks_for(EventKind::BlockIgnite) else {
+        return true;
+    };
+    let cause = match entities.store.get(id).map(|e| e.kind()) {
+        Some(ids::SMALL_FIREBALL | ids::FIREBALL) => ignite_cause::FIREBALL,
+        Some(ids::ARROW) => ignite_cause::ARROW,
+        _ => ignite_cause::FLINT_AND_STEEL,
+    };
+    let igniter = shooter.and_then(|s| entities.store.get(s));
+    let player = igniter
+        .as_ref()
+        .filter(|e| e.kind() == ids::PLAYER)
+        .map_or(0, hybrid_world::entity::EntityRef::uuid);
+    let mut ev = Event {
+        pos,
+        cause,
+        entity: igniter
+            .or_else(|| entities.store.get(id))
+            .map_or(0, |e| e.uuid()),
+        player,
+        state: Some(level.block(pos)),
+        ..Event::new(EventKind::BlockIgnite)
+    };
+    hooks.event(crate::hooks::HookWorld::split(level, entities), &mut ev);
+    !ev.cancelled
+}
+
 /// Fires the event `build` makes of an empty event of `kind` (filling what the kind documents)
 /// when a plugin listens to `kind`: the event with the handlers' changes, `None` when no plugin
 /// listens.
@@ -138,8 +177,13 @@ pub fn redstone(level: &Level, pos: BlockPos, state: BlockState, old: i32, new: 
 /// The UUID of an entity for an event (0 for none or unknown).
 #[inline]
 pub fn uuid(level: &Level, id: Option<hybrid_world::entity::EntityId>) -> u128 {
-    id.and_then(|id| level.entities.store.get(id))
-        .map_or(0, |e| e.uuid())
+    let Some(id) = id else { return 0 };
+    if let Some(e) = level.entities.store.get(id) {
+        return e.uuid();
+    }
+    // The source of a game event that was removed meanwhile.
+    let gone = level.entities.event_source.filter(|&(s, _)| s == id);
+    gone.map_or(0, |(_, uuid)| uuid)
 }
 
 /// Whether plugins let the block at `pos` react to a neighbour update from a `source` block

@@ -33,20 +33,15 @@ impl Session {
                 return;
             }
         };
-        if let Link::Net(_) = self.link
-            && !self.udp_peer
+        if matches!(self.link, Link::Net(_))
+            && received.connected
+            && let Some(place) = self.shared.pending.admit(from.ip())
         {
-            // The player's address is where the game traffic comes from, not the signaling
-            // connection (which a proxy can make for it).
-            self.udp_peer = true;
-            if from != self.peer {
-                let before = self.shown();
-                self.peer = from;
-                log::debug!(
-                    "Bedrock NetherNet peer {before} plays from {}",
-                    self.shown()
-                );
-            }
+            // The client of a LAN discovery offer is there: it waits with the others now.
+            self.pending = Some(place);
+        }
+        if !received.game.is_empty() && !self.plays_from(from) {
+            return;
         }
         for game in received.game {
             let mut packets = std::mem::take(&mut self.scratch);
@@ -89,6 +84,31 @@ impl Session {
         }
     }
 
+    /// Takes the player's address from the datagrams that carry its login: not from the signaling
+    /// connection (which a proxy can make for it) nor from the first packets of the connection
+    /// (any address can send them). `false` if the address changed after the login packet.
+    pub(super) fn plays_from(&mut self, from: SocketAddr) -> bool {
+        if from == self.peer || matches!(self.link, Link::Rak(_)) {
+            return true;
+        }
+        match self.phase {
+            Phase::NetworkSettings | Phase::Login => {
+                let before = self.shown();
+                self.peer = from;
+                log::debug!(
+                    "Bedrock NetherNet peer {before} plays from {}",
+                    self.shown()
+                );
+                true
+            }
+            Phase::Handshake | Phase::Packs => {
+                self.kick("Login failed: the address changed during the login");
+                false
+            }
+            Phase::Joining | Phase::Playing => true,
+        }
+    }
+
     /// Plain bytes the client may still send: [`BedrockConfig::max_batch_size`] per second,
     /// before the login is done once for the whole login (a pre-login flood of small batches
     /// that inflate to the limit is cut off at once).
@@ -115,6 +135,7 @@ impl Session {
     /// [`RESYNC_INTERVAL`] (the next tick sends one that had to wait).
     pub(super) fn resync_inventory(&mut self, now: Instant) {
         if !self.inventory_resync
+            || self.backlogged()
             || self
                 .last_resync
                 .is_some_and(|t| now.saturating_duration_since(t) < RESYNC_INTERVAL)
@@ -355,9 +376,12 @@ impl Session {
             let severity = r.vari32().unwrap_or(-1);
             let packet = r.vari32().unwrap_or(-1);
             let context = r.string("context", 1024).unwrap_or_default();
-            log::warn!(
-                "Bedrock client {who} rejected packet {packet} (violation {kind}, severity {severity}): {context:?}; last sent {}",
-                self.sent_ids
+            self.warnings.warn(
+                "A Bedrock client rejected packets",
+                format_args!(
+                    "Bedrock client {who} rejected packet {packet} (violation {kind}, severity {severity}): {context:?}; last sent {}",
+                    self.sent_ids
+                ),
             );
         }
     }

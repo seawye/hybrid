@@ -218,7 +218,7 @@ pub(crate) fn create(
     plugins: &PluginHost,
     built_in: &dyn ChunkGeneratorProvider,
     info: &WorldInfo,
-    name: &str,
+    name: (&str, u128),
     record: &GeneratorRecord,
     keep: bool,
 ) -> Result<Arc<dyn ChunkGenerator>, String> {
@@ -244,7 +244,7 @@ fn create_strict(
     plugins: &PluginHost,
     built_in: &dyn ChunkGeneratorProvider,
     info: &WorldInfo,
-    name: &str,
+    name: (&str, u128),
     record: &GeneratorRecord,
 ) -> Result<Arc<dyn ChunkGenerator>, String> {
     match plugin_generator(&record.generator) {

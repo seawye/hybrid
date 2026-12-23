@@ -11,6 +11,7 @@ publish = false
 homepage.workspace = true
 
 [dependencies]
+arc-swap.workspace = true
 hybrid-gamedata.workspace = true
 hybrid-block.workspace = true
 hybrid-base.workspace = true
@@ -37,21 +38,20 @@ hybrid-storage.workspace = true
 hybrid-plugin-bridge.workspace = true
 hybrid-plugin-host.workspace = true
 hybrid-abi.workspace = true
+hybrid-handover.workspace = true
 hybrid-platform.workspace = true
 flate2.workspace = true
 jiff.workspace = true
 sha2.workspace = true
 tar.workspace = true
 zip.workspace = true
+lzma-rs.workspace = true
 
 [features]
 embedding = ["hybrid-game/embedding", "hybrid-chunk/embedding", "hybrid-protocol/embedding", "hybrid-platform/embedding", "hybrid-config/embedding", "hybrid-datapack/embedding"]
 # What the parity harness of hybrid-test drives (`Server::step`, `Server::world`, players
 # without a network, blocking chunk tickets).
 test-support = ["hybrid-command-exec/test-support"]
-[target.'cfg(target_os = "linux")'.dependencies]
-lzma-rs.workspace = true
-
 [target.'cfg(unix)'.dev-dependencies]
 # The thread CPU clock of the chunk benchmark (`examples/chunk_bench.rs`).
 nix = { workspace = true, features = ["time"] }

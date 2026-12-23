@@ -2,7 +2,9 @@
 //!
 //! Bedrock only shows a crafting result for recipes it knows, so the shaped and shapeless
 //! displays of the Java recipe book (`recipe_book_add`) are sent as Bedrock recipes. A Bedrock
-//! ingredient names one item: an ingredient with several items (a tag) becomes one recipe per
+//! ingredient names one item or a Bedrock item tag: an ingredient with the items of a vanilla
+//! Bedrock tag names that tag (as the vanilla Bedrock recipes do, whose recipe book only then
+//! shows every alternative as craftable), another one with several items becomes one recipe per
 //! item, with all slots of the same item set taking the same item. The Java server still decides
 //! what a grid crafts; a Bedrock recipe network id leads back to its Java `RecipeDisplayId` for
 //! the recipe book (`place_recipe`).
@@ -215,6 +217,123 @@ fn write_descriptor(out: &mut Vec<u8>, item: Option<(&str, u16)>) {
     }
 }
 
+/// Vanilla Bedrock item tags with the items of Java ingredients with alternatives, as the
+/// Bedrock release of the newest palette has them (`tools/bedrock-data/check_item_tags.py`
+/// compares them with a dump of Bedrock's item tags).
+const BEDROCK_TAGS: [(&str, &[&str]); 6] = [
+    ("minecraft:coals", &["minecraft:coal", "minecraft:charcoal"]),
+    (
+        "minecraft:planks",
+        &[
+            "minecraft:oak_planks",
+            "minecraft:spruce_planks",
+            "minecraft:birch_planks",
+            "minecraft:jungle_planks",
+            "minecraft:acacia_planks",
+            "minecraft:dark_oak_planks",
+            "minecraft:pale_oak_planks",
+            "minecraft:crimson_planks",
+            "minecraft:warped_planks",
+            "minecraft:mangrove_planks",
+            "minecraft:bamboo_planks",
+            "minecraft:cherry_planks",
+            "minecraft:poplar_planks",
+        ],
+    ),
+    (
+        "minecraft:wooden_slabs",
+        &[
+            "minecraft:oak_slab",
+            "minecraft:spruce_slab",
+            "minecraft:birch_slab",
+            "minecraft:jungle_slab",
+            "minecraft:acacia_slab",
+            "minecraft:dark_oak_slab",
+            "minecraft:pale_oak_slab",
+            "minecraft:crimson_slab",
+            "minecraft:warped_slab",
+            "minecraft:mangrove_slab",
+            "minecraft:bamboo_slab",
+            "minecraft:cherry_slab",
+            "minecraft:poplar_slab",
+        ],
+    ),
+    (
+        "minecraft:wool",
+        &[
+            "minecraft:white_wool",
+            "minecraft:orange_wool",
+            "minecraft:magenta_wool",
+            "minecraft:light_blue_wool",
+            "minecraft:yellow_wool",
+            "minecraft:lime_wool",
+            "minecraft:pink_wool",
+            "minecraft:gray_wool",
+            "minecraft:light_gray_wool",
+            "minecraft:cyan_wool",
+            "minecraft:purple_wool",
+            "minecraft:blue_wool",
+            "minecraft:brown_wool",
+            "minecraft:green_wool",
+            "minecraft:red_wool",
+            "minecraft:black_wool",
+        ],
+    ),
+    (
+        "minecraft:stone_crafting_materials",
+        &[
+            "minecraft:cobblestone",
+            "minecraft:blackstone",
+            "minecraft:cobbled_deepslate",
+        ],
+    ),
+    (
+        "minecraft:soul_fire_base_blocks",
+        &["minecraft:soul_sand", "minecraft:soul_soil"],
+    ),
+];
+
+/// The vanilla Bedrock item tag with exactly the Bedrock items of the alternatives `o`.
+fn bedrock_tag(items: &Items, o: &[u16]) -> Option<&'static str> {
+    if o.len() < 2 {
+        return None;
+    }
+    let mut names: Vec<&str> = o
+        .iter()
+        .filter_map(|&i| items.name(i).map(|(n, _)| n))
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    BEDROCK_TAGS
+        .iter()
+        .find(|(_, m)| m.len() == names.len() && m.iter().all(|n| names.binary_search(n).is_ok()))
+        .map(|(tag, _)| *tag)
+}
+
+/// One Bedrock ingredient: a vanilla Bedrock item tag, or one item (`None`: empty).
+#[derive(Debug, Clone, Copy)]
+enum Choice {
+    Tag(&'static str),
+    Item(Option<u16>),
+}
+
+impl Choice {
+    fn write(self, out: &mut Vec<u8>, items: &Items) {
+        match self {
+            Self::Tag(tag) => write_tag_descriptor(out, tag),
+            Self::Item(item) => write_descriptor(out, item.and_then(|i| items.ingredient(i))),
+        }
+    }
+}
+
+/// The ingredients a slot with the alternatives `o` can take in one Bedrock recipe each.
+fn choices(items: &Items, o: &[u16]) -> Vec<Choice> {
+    match bedrock_tag(items, o) {
+        Some(tag) => vec![Choice::Tag(tag)],
+        None => o.iter().map(|&i| Choice::Item(Some(i))).collect(),
+    }
+}
+
 /// The common tail of shaped and shapeless recipes after the inputs.
 fn write_tail(
     out: &mut Vec<u8>,
@@ -314,7 +433,7 @@ impl Recipes {
                 continue;
             };
             for &input in recipe.input.iter().take(MAX_VARIANTS) {
-                let Some(name) = items.name(input) else {
+                let Some(name) = items.ingredient(input) else {
                     continue;
                 };
                 if self.java.len() >= MAX_RECIPES {
@@ -363,7 +482,7 @@ impl Recipes {
             let mut o = Vec::new();
             options(d, &mut o);
             o.retain(|&i| items.name(i).is_some());
-            o
+            choices(items, &o)
         });
         let mut n = 0usize;
         for &t in &templates {
@@ -375,8 +494,8 @@ impl Recipes {
                     self.java.push(Entry::Book(java, result.clone()));
                     let net_id = u32::try_from(self.java.len()).unwrap_or(0);
                     io::write_str(out, &format!("hybrid:j{java}_{n}"));
-                    for i in [t, b, a] {
-                        write_descriptor(out, items.name(i));
+                    for c in [t, b, a] {
+                        c.write(out, items);
                     }
                     items.write_stack(out, result);
                     io::write_str(out, "smithing_table");
@@ -504,10 +623,13 @@ impl Recipes {
             if unknown {
                 continue;
             }
-            // Item sets with a choice vary together.
+            // Alternatives with a Bedrock tag name it; other item sets with a choice vary
+            // together.
+            let tagged: Vec<Option<&'static str>> =
+                slots.iter().map(|o| bedrock_tag(items, o)).collect();
             let mut groups: Vec<&Vec<u16>> = Vec::new();
-            for o in &slots {
-                if o.len() > 1 && !groups.contains(&o) {
+            for (o, tag) in slots.iter().zip(&tagged) {
+                if o.len() > 1 && tag.is_none() && !groups.contains(&o) {
                     groups.push(o);
                 }
             }
@@ -528,9 +650,9 @@ impl Recipes {
                     io::write_vari32(out, h);
                 }
                 io::write_len(out, slots.len());
-                for o in &slots {
-                    let item = variant_item(o, k, &groups);
-                    write_descriptor(out, item.and_then(|i| items.name(i)));
+                for (o, tag) in slots.iter().zip(&tagged) {
+                    tag.map_or_else(|| Choice::Item(variant_item(o, k, &groups)), Choice::Tag)
+                        .write(out, items);
                 }
                 write_tail(
                     out,
@@ -750,5 +872,83 @@ mod tests {
         assert_eq!(recipes.java(1), Some(9));
         assert_eq!(recipes.java(2), None);
         assert_eq!(*body.last().unwrap(), 1, "replaces the client's recipes");
+    }
+
+    #[test]
+    fn alternatives_with_a_bedrock_tag_stay_one_recipe() {
+        let shaped = |id: i32, x: Vec<u16>, result: &str| RecipeDisplayEntry {
+            id,
+            display: RecipeDisplay::Shaped {
+                width: 1,
+                height: 2,
+                ingredients: vec![
+                    SlotDisplay::Tag(ItemSet::direct(x)),
+                    SlotDisplay::Item(item("minecraft:stick")),
+                ],
+                result: SlotDisplay::ItemStack(ItemStack::new(item(result), 4)),
+                station: SlotDisplay::Item(item("minecraft:crafting_table")),
+            },
+            group: None,
+            category: 0,
+            requirements: None,
+        };
+        let planks: Vec<u16> = BEDROCK_TAGS[1].1.iter().map(|n| item(n)).collect();
+        let entries = [
+            (
+                shaped(
+                    1,
+                    vec![item("minecraft:coal"), item("minecraft:charcoal")],
+                    "minecraft:torch",
+                ),
+                0,
+            ),
+            (shaped(2, planks, "minecraft:stick"), 0),
+            (
+                shaped(
+                    3,
+                    vec![
+                        item("minecraft:quartz_block"),
+                        item("minecraft:quartz_pillar"),
+                    ],
+                    "minecraft:torch",
+                ),
+                0,
+            ),
+        ];
+        let items = crate::Version::latest().palette.items();
+        let mut recipes = Recipes::default();
+        let body = recipes.add(items, &entries, false).unwrap();
+        // Torch and stick one recipe each (the coal or charcoal of the recipe book), the quartz
+        // list without a Bedrock tag one per item.
+        assert_eq!(body[0], 4);
+        assert_eq!(
+            (1..=5).map(|n| recipes.java(n)).collect::<Vec<_>>(),
+            [Some(1), Some(2), Some(3), Some(3), None]
+        );
+        for tag in ["minecraft:coals", "minecraft:planks"] {
+            let mut d = Vec::new();
+            io::write_str(&mut d, "item_tag");
+            io::write_str(&mut d, tag);
+            assert!(body.windows(d.len()).any(|w| w == d), "{tag}");
+        }
+        let mut charcoal = Vec::new();
+        io::write_str(&mut charcoal, "minecraft:charcoal");
+        assert!(!body.windows(charcoal.len()).any(|w| w == charcoal));
+    }
+
+    #[test]
+    fn ingredients_match_bedrocks_own_items() {
+        let items = crate::Version::latest().palette.items();
+        for (tag, members) in BEDROCK_TAGS {
+            for name in members {
+                assert!(items.knows(name), "{tag}: {name}");
+            }
+        }
+        // Any metadata for a flattened item (the mappings' legacy 2 is not on Bedrock's own
+        // birch planks); beds share one Bedrock item and keep their colour.
+        let planks = items.ingredient(item("minecraft:birch_planks"));
+        assert_eq!(planks, Some(("minecraft:birch_planks", 32767)));
+        let (bed, colour) = items.ingredient(item("minecraft:black_bed")).unwrap();
+        assert_eq!((bed, colour), ("minecraft:bed", 15));
     }
 }

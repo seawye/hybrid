@@ -182,7 +182,7 @@ impl PluginHost {
         };
         if let Some(plugin) = self.inner.plugin(plugin) {
             let mut ctx = CallCtx::new(world, &plugin);
-            plugin.call("a click callback", || {
+            plugin.call_in(&mut ctx, "a click callback", |ctx| {
                 // SAFETY: the plugin's function with the data of its spec, alive while `user`
                 // is held; the string is valid for the call.
                 unsafe {

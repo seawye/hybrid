@@ -121,6 +121,11 @@ pub fn can_add_item(m: &Merchant, stack: &ItemStack) -> bool {
 
 /// The trade sets the merchant's offers come from (`updateTrades`).
 fn trade_sets(m: &MobData) -> Vec<String> {
+    trade_sets_at(m, state(m).villager.level)
+}
+
+/// [`trade_sets`] of a villager of the level `lvl`.
+fn trade_sets_at(m: &MobData, lvl: i32) -> Vec<String> {
     // `WanderingTrader.updateTrades`.
     if m.kind == Kind::WanderingTrader {
         return vec![
@@ -134,14 +139,16 @@ fn trade_sets(m: &MobData) -> Vec<String> {
         .name(v.profession)
         .unwrap_or(names::villager_profession::NONE);
     let path = profession.strip_prefix("minecraft:").unwrap_or(profession);
-    if matches!(path, "none" | "nitwit") || !(1..=5).contains(&v.level) {
+    if matches!(path, "none" | "nitwit") || !(1..=5).contains(&lvl) {
         Vec::new()
     } else {
-        vec![format!("minecraft:{path}/level_{}", v.level)]
+        vec![format!("minecraft:{path}/level_{lvl}")]
     }
 }
 
-/// `addOffersFromTradeSet(level, offers, set)` for the merchant `m` at `pos`.
+/// `addOffersFromTradeSet(level, offers, set)` for the merchant `m` at `pos`. With `ahead` no
+/// offer is made: the structure searches of all trades the set may give start.
+#[allow(clippy::too_many_arguments, reason = "split borrows of world state")]
 fn add_offers_from_set(
     level: &Level,
     m: &MobData,
@@ -150,6 +157,7 @@ fn add_offers_from_set(
     key: &str,
     offers: &mut MerchantOffers,
     random: &mut LegacyRandom,
+    ahead: bool,
 ) {
     static TYPES: std::sync::OnceLock<crate::state::damage::DamageTypes> =
         std::sync::OnceLock::new();
@@ -183,29 +191,14 @@ fn add_offers_from_set(
     let in_tag = |item: u16, tag: &str| data.item_in_tag(item, tag);
     let holder_set = |registry: &str, entry: &str| data.holder_set(registry, entry);
     // `exploration_map` of the cartographer's map trades, from the merchant's position.
-    let generation = level.generation.clone();
-    let maps = level.maps_shared();
-    let refs = std::sync::Arc::clone(level.structure_refs());
-    let (min_y, height) = (level.min_y(), level.max_y() - level.min_y() + 1);
-    let sea_level = generation.as_ref().map_or(63, |g| g.terrain().sea_level());
-    let searches = level.settings.structure_searches;
-    let hooks = level.hooks_for(crate::hooks::EventKind::StructuresLocate);
+    let search =
+        crate::map::search::MapSearch::of(level, Some(crate::map::search::Asker::Entity(id)), true);
     let explore = |request: &crate::loot::ExplorationMap, origin: Vec3| {
-        if !searches.treasure_maps {
+        if ahead {
+            search.prepared(request, origin);
             return None;
         }
-        crate::map::exploration_map(
-            generation.as_ref()?,
-            maps.as_deref()?,
-            min_y,
-            height,
-            sea_level,
-            request,
-            origin,
-            &refs,
-            searches.skip_known(request.skip_existing_chunks, true),
-            hooks.clone(),
-        )
+        search.map(request, origin)
     };
     let ctx = crate::loot::LootContext {
         origin: Some(pos),
@@ -218,6 +211,18 @@ fn add_offers_from_set(
         entity: Some(&entity),
         ..crate::loot::LootContext::empty()
     };
+    if ahead {
+        let mut eval = crate::loot::LootEval {
+            tables: &data.loot,
+            ctx: &ctx,
+            rng: &mut random.clone(),
+            additional_cost_allowed: true,
+        };
+        for trade in set.trades.iter().filter_map(|&t| data.trades.trade(t)) {
+            let _ = trade.offer(level.game_data(), &mut eval, &holder_set);
+        }
+        return;
+    }
     let mut add = |rng: &mut dyn crate::loot::LootRandom| {
         let mut eval = crate::loot::LootEval {
             tables: &data.loot,
@@ -250,8 +255,26 @@ fn add_trades(
     };
     for key in trade_sets(m) {
         let start = offers.0.len();
-        add_offers_from_set(level, m, id, pos, &key, offers, random);
+        add_offers_from_set(level, m, id, pos, &key, offers, random, false);
         acquire_trades(level, ents, id, offers, start);
+    }
+}
+
+/// Starts the structure searches of the maps the villager `id` may offer at its next level, so
+/// that they have ended when it gets there in the middle of a trade.
+fn search_next_level(level: &Level, ents: &Entities, id: EntityId, random: &mut LegacyRandom) {
+    if !crate::map::search::in_background(level) {
+        return;
+    }
+    let (Some(pos), Some(m)) = (ents.store.get(id).map(|e| e.pos()), ents.mob(id)) else {
+        return;
+    };
+    if m.kind != Kind::Villager {
+        return;
+    }
+    let mut none = MerchantOffers::default();
+    for key in trade_sets_at(m, state(m).villager.level.saturating_add(1)) {
+        add_offers_from_set(level, m, id, pos, &key, &mut none, random, true);
     }
 }
 
@@ -399,8 +422,8 @@ pub fn offers_in_level(level: &mut Level, id: EntityId) -> Option<&MerchantOffer
 
 /// The offers of a villager or wandering trader as it holds them (none before its first
 /// trade); `None` for another entity.
-pub fn offers_of(level: &Level, id: EntityId) -> Option<Option<&MerchantOffers>> {
-    let m = level.entities.mob(id)?;
+pub fn offers_of(entities: &Entities, id: EntityId) -> Option<Option<&MerchantOffers>> {
+    let m = entities.mob(id)?;
     matches!(m.kind, Kind::Villager | Kind::WanderingTrader)
         .then(|| state(m).merchant.offers.as_ref())
 }
@@ -778,6 +801,7 @@ pub fn notify_trade_in_level(
         let mut ents = std::mem::take(&mut level.entities);
         let mut random = level.lend_random();
         add_trades(level, &ents, id, pos, &mut offers, &mut random);
+        search_next_level(level, &ents, id, &mut random);
         level.restore_random(random);
         if let Some(m) = ents.mob_mut(id) {
             *state_mut(m).merchant.offers = Some(offers);
@@ -911,6 +935,7 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
     }
     update_special_prices(m);
     let title = title(m);
+    search_next_level(ix.level, ix.ents, target, ix.env.random);
     let pos = ix
         .ents
         .store

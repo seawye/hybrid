@@ -205,7 +205,7 @@ pub fn stack_from_nbt(c: &Compound) -> ItemStack {
         write_varint(&mut bytes, i32::from(id));
         bytes.extend(legacy.iter().map(|b| b.to_ne_bytes()[0]));
         let mut r = Reader::new(&bytes);
-        if let Ok(old) = ItemStack::decode_untrusted(&mut r, &InstalledRegistries)
+        if let Ok(old) = ItemStack::decode_stored(&mut r, &InstalledRegistries)
             && let Some(old) = old.patch
         {
             let patch = stack.patch_mut();
@@ -227,6 +227,7 @@ pub fn stack_from_nbt(c: &Compound) -> ItemStack {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hybrid_nbt::List;
     use hybrid_protocol::components::ids;
 
     fn text(s: &str) -> Box<[u8]> {
@@ -306,5 +307,59 @@ mod tests {
         c.insert("count", 2);
         c.insert(LEGACY_KEY, patch);
         assert_eq!(stack_from_nbt(&c), stack);
+    }
+
+    #[test]
+    fn values_above_the_packet_limits_are_kept() {
+        let data = Compound::new().with("data", Tag::ByteArray(vec![1; 3 << 20]));
+        let components = Compound::new().with("minecraft:custom_data", data);
+        let item = |components: Compound| {
+            Compound::new()
+                .with("id", "minecraft:stone")
+                .with("count", 1)
+                .with("components", components)
+        };
+        let nbt = item(components);
+        let stack = stack_from_nbt(&nbt);
+        assert!(stack.component(ids::CUSTOM_DATA).is_some());
+        let saved = stack_to_nbt(&stack);
+        assert!(saved == nbt, "the value is saved in its own form");
+
+        // The wire form that older versions saved such a value in.
+        let mut bytes = Vec::new();
+        stack.encode_untrusted(&mut bytes);
+        let mut r = Reader::new(&bytes);
+        r.varint().unwrap();
+        r.varint().unwrap();
+        let patch: Vec<i8> = r.take_rest().iter().map(|b| (*b).cast_signed()).collect();
+        let old = Compound::new()
+            .with("id", "minecraft:stone")
+            .with("count", 1)
+            .with(LEGACY_KEY, patch);
+        assert!(stack_from_nbt(&old) == stack, "read from the wire form");
+    }
+
+    /// Each bundle weighs 1/16 of the one around it: 17 fit into each other, in a shulker box.
+    #[test]
+    fn bundles_in_bundles_are_kept() {
+        // A stack in an item leaves out the default count, 1.
+        let mut nbt = Compound::new().with("id", "minecraft:bundle");
+        for _ in 0..16 {
+            let content = List(vec![Tag::Compound(nbt)]);
+            let components = Compound::new().with("minecraft:bundle_contents", content);
+            nbt = Compound::new()
+                .with("id", "minecraft:bundle")
+                .with("components", components);
+        }
+        let slot = Compound::new().with("slot", 0).with("item", nbt);
+        let content = List(vec![Tag::Compound(slot)]);
+        let components = Compound::new().with("minecraft:container", content);
+        let shulker = Compound::new()
+            .with("id", "minecraft:shulker_box")
+            .with("count", 1)
+            .with("components", components);
+        let stack = stack_from_nbt(&shulker);
+        assert!(stack.component(ids::CONTAINER).is_some());
+        assert_eq!(stack_to_nbt(&stack), shulker);
     }
 }

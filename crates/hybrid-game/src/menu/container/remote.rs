@@ -1,11 +1,13 @@
 //! Menus spanning two worlds. The viewer keeps the cursor and payments. Only the common
 //! phase, with both levels lent, installs the live target for a click or broadcast.
 use super::{ContainerView, MenuKind, MenuRequest, Storage};
+use crate::actions::{Game, PlayerActions};
+use crate::hooks::codes::menu_flag;
 use crate::inventory::Drop;
 use crate::menu::MenuSlots;
 use crate::mob::fam::village::{self, merchant};
 use crate::state::Level;
-use hybrid_base::{BlockPos, Vec3};
+use hybrid_base::BlockPos;
 use hybrid_protocol::sets::ServerboundPlay as Packet;
 use hybrid_protocol::text::Component;
 use hybrid_world::entity::EntityId;
@@ -21,6 +23,22 @@ pub enum Owner {
     Block(BlockPos, Option<BlockPos>, [Option<u32>; 2]),
     /// Workstation slots owned by the session.
     Station(BlockPos),
+    /// The live slots of a container entity (a chest or hopper minecart, a chest boat).
+    Entity(u128),
+}
+
+/// What a tick of a remote menu leaves to do ([`Binding::tick_input`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ticked {
+    /// The menu stays open.
+    Open,
+    /// The menu or its viewer is gone: nothing to close.
+    Ended,
+    /// The menu must close ([`Binding::close_in`]); `by_client` when its screen closed already.
+    Close {
+        /// The client closed the screen.
+        by_client: bool,
+    },
 }
 
 /// A binding in the global phase. It contains no copy of either inventory.
@@ -60,6 +78,12 @@ fn request(level: &mut Level, owner: Owner, name: &str, title: Component) -> Opt
         Owner::Station(pos) => {
             let request = super::plugin::bound_request(level, None, name, title, pos)?;
             return (request.storage == Storage::Local).then_some(request);
+        }
+        Owner::Entity(uuid) => {
+            let id = level.entities.store.by_uuid(uuid)?;
+            let mut request = crate::minecart::menu_request(&level.entities, id, None)?;
+            request.title = title;
+            return Some(request);
         }
         Owner::Trader(uuid) => {
             let id = level.entities.store.by_uuid(uuid)?;
@@ -104,7 +128,7 @@ pub fn open(
     let storage = request.storage;
     let facts = merchant::player_facts(&home.entities, player)?;
     super::with_player(home, player, |inv, home, who, _, drops, sink| {
-        super::close(inv, home, who, drops, Some(sink));
+        super::close_as(inv, home, who, drops, Some(sink), menu_flag::REPLACED);
         if let Storage::Merchant(id) = storage {
             let m = target.entities.mob_mut(id)?;
             let trade = &mut village::state_mut(m).merchant;
@@ -120,6 +144,7 @@ pub fn open(
             identities: super::opened_on(target, storage),
             spectator: who.spectator,
         };
+        inv.prepared = None;
         super::open_with(inv, target, request, who, drops, sink, None);
         let Some(menu) = inv.container.as_deref_mut() else {
             binding.release(target);
@@ -168,11 +193,23 @@ impl Binding {
 
     /// The home world lost the owner world. Return the viewer's own inputs once.
     pub fn end(&self, home: &mut Level) {
+        self.close_in(home, false);
+    }
+
+    /// Closes the viewer's menu of this session; `by_client` when its screen closed already:
+    /// no close packet back, and the close event names the player as the cause.
+    pub fn close_in(&self, home: &mut Level, by_client: bool) {
         if let Some(player) = home.entities.player_by_uuid(self.viewer)
             && super::open_container(home, player)
                 .is_some_and(|m| m.remote.is_some() && m.session == self.session)
         {
-            super::close_for(home, player);
+            if by_client {
+                super::with_player(home, player, |inv, level, who, _, drops, _| {
+                    super::close(inv, level, who, drops, None);
+                });
+            } else {
+                super::close_for_as(home, player, menu_flag::UNUSABLE);
+            }
         }
     }
 
@@ -192,22 +229,35 @@ impl Binding {
     /// Mark both owners before processing input, detaching storage or closing the menu.
     /// A broadcast alone does not move items between owners.
     pub fn tick_guarded(&self, home: &mut Level, target: &mut Level, link: impl FnOnce()) -> bool {
+        match self.tick_input(home, target, link) {
+            Ticked::Open => true,
+            Ticked::Ended => false,
+            Ticked::Close { by_client } => {
+                self.close_in(home, by_client);
+                false
+            }
+        }
+    }
+
+    /// [`Self::tick_guarded`] up to the close it leaves to the caller ([`Self::close_in`]),
+    /// which may lend `target` to the close event's plugin calls meanwhile.
+    pub fn tick_input(&self, home: &mut Level, target: &mut Level, link: impl FnOnce()) -> Ticked {
         let Some(player) = home.entities.player_by_uuid(self.viewer) else {
-            return false;
+            return Ticked::Ended;
         };
         let Some(pos) = home.entities.store.get(player).map(|p| p.pos()) else {
-            return false;
+            return Ticked::Ended;
         };
         let Some(p) = home.entities.player_mut(player) else {
-            return false;
+            return Ticked::Ended;
         };
         let sink = p.connection.sink.clone();
         let inv = &mut p.inventory;
         let Some(menu) = inv.container.as_mut().filter(|m| m.session == self.session) else {
-            return false;
+            return Ticked::Ended;
         };
         let Some(queue) = menu.remote.take() else {
-            return false;
+            return Ticked::Ended;
         };
         if menu.shared.is_none() && !(menu.kind == MenuKind::Beacon && menu.opened_on[0].is_none())
         {
@@ -217,6 +267,7 @@ impl Binding {
         let replaced = super::detached::changed(menu, target);
         let mut drops = Vec::new();
         let mut keep = self.valid(menu, target);
+        let mut by_client = false;
         if !queue.is_empty() || replaced || !keep {
             link();
         }
@@ -236,6 +287,7 @@ impl Binding {
                         if matches!(&packet, Packet::ContainerClose(c) if c.container_id == view.menu.state.container_id)
                         {
                             keep = false;
+                            by_client = true;
                             break;
                         }
                         if !replaced
@@ -275,12 +327,13 @@ impl Binding {
             menu.remote = Some(Vec::new());
         }
         for drop in drops {
-            crate::block::drops::spawn_item(home, pos, drop.stack, Vec3::default(), 40, None);
+            Game::drop_in_level(home, player, drop);
         }
-        if !keep {
-            self.end(home);
+        if keep {
+            Ticked::Open
+        } else {
+            Ticked::Close { by_client }
         }
-        keep
     }
 
     fn apply(

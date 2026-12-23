@@ -100,3 +100,31 @@ impl crate::WorldCreator<'_> {
         }
     }
 }
+
+/// `worlds.strike_lightning`, queued as [`super::entities::spawn_or_draft`]: the bolt's UUID is
+/// one the world draws now, which the bolt gets when the strike applies.
+pub(crate) fn strike_lightning_or_draft(
+    raw: Ctx,
+    world: WorldHandle,
+    pos: Vec3,
+    flags: u32,
+) -> super::Result<Uuid> {
+    super::write_behind::draft_or_queue(
+        raw,
+        super::Subject::World(world),
+        |w| WorldsWrite::strike_lightning(w, world, pos, flags),
+        |_, w| {
+            if flags & !lightning_flag::VISUAL_ONLY != 0
+                || ![pos.x, pos.y, pos.z].iter().all(|c| c.is_finite())
+            {
+                return Err(super::Error::invalid("invalid lightning strike"));
+            }
+            let bolt = w.new_uuid().ok_or_else(super::Error::wrong_owner)?;
+            let write: super::write_behind::QueuedWrite =
+                Box::new(move |w: &mut dyn super::World| {
+                    w.strike_lightning_as(pos, flags, bolt).map(drop)
+                });
+            Ok((bolt, None, write))
+        },
+    )
+}

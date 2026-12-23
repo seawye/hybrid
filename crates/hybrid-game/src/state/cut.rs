@@ -402,6 +402,9 @@ pub struct RecordCut {
     pub(crate) verify: bool,
     /// Chunks the running record round still writes back.
     pub(crate) round: Vec<hybrid_base::ChunkPos>,
+    /// The time a record of the record round took lately (with the threads it had), to
+    /// leave a chunk to the next step that would not fit this one's budget.
+    pub(crate) per_record: std::time::Duration,
 }
 
 #[cfg(test)]

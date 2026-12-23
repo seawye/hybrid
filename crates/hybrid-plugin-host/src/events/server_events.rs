@@ -20,6 +20,8 @@ pub struct PingStatus {
     pub address: String,
     /// The host name and port the client connected to.
     pub hostname: String,
+    /// `hostname` as the client sent it.
+    pub handshake_host: String,
     /// The client's protocol version.
     pub client_protocol: i32,
     /// The message of the day as JSON.
@@ -115,6 +117,7 @@ impl PluginHost {
                         version: abi::Str::new(&status.version),
                         version_out: version.out(),
                         protocol: out.3,
+                        handshake_host: abi::Str::new(&status.handshake_host),
                     }
                 );
                 out = (r.online, r.max, r.hide_players != 0, r.protocol);

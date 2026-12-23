@@ -5,7 +5,7 @@
 //! its packet id rewritten. The wire formats on both sides are this step's own knowledge: it
 //! never uses the typed packets of `hybrid-protocol`, which follow the current version.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use crate::chain::{ClientboundStep, ServerboundStep};
 use crate::chunk::{self, Kind};
@@ -15,7 +15,10 @@ use crate::generated::v26_2 as g;
 use crate::io;
 use crate::items::{self, Maps};
 use crate::legacy;
+use crate::looks;
+use crate::portable;
 use crate::table::{PacketTable, Remap};
+use crate::v26_3;
 use crate::{Result, State};
 use g::new_configuration_clientbound as ncc;
 use g::new_play_clientbound as npc;
@@ -94,9 +97,45 @@ impl Maps for StaticMaps {
     }
 
     fn convert(&self, t: u16, value: &[u8], out: &mut Vec<u8>) -> Option<Result<()>> {
-        (i32::from(t) == g::NEW_DATA_COMPONENT_TYPE_POT_DECORATIONS)
-            .then(|| pot_decorations(value, out))
+        // Values of the codecs that changed in 26.4 arrive in the server's form.
+        let c = changed();
+        let empty = g::OLD_SOUND_EVENT_INTENTIONALLY_EMPTY;
+        let ids = || items::remapped_value(t, value, self);
+        if i32::from(t) == g::NEW_DATA_COMPONENT_TYPE_POT_DECORATIONS {
+            Some(pot_decorations(value, out))
+        } else if t == c.item_model {
+            Some(looks::item_model_to_old(value, g::PROTOCOL, out))
+        } else if t == c.tooltip_display {
+            Some(looks::tooltip::to_old(value, out, false, &|t| {
+                let all = StaticMaps { deep: false };
+                all.component(u16::try_from(t).ok()?).map(i32::from)
+            }))
+        } else if t == c.consumable {
+            Some(ids().and_then(|v| v26_3::consumable(&v, out, empty)))
+        } else if t == c.equippable {
+            Some(ids().and_then(|v| v26_3::equippable(&v, out, empty)))
+        } else {
+            None
+        }
     }
+}
+
+/// 26.3 ids of the components [`StaticMaps::convert`] reshapes.
+struct Changed {
+    consumable: u16,
+    equippable: u16,
+    tooltip_display: u16,
+    item_model: u16,
+}
+
+fn changed() -> &'static Changed {
+    static IDS: OnceLock<Changed> = OnceLock::new();
+    IDS.get_or_init(|| Changed {
+        consumable: new_component("minecraft:consumable"),
+        equippable: new_component("minecraft:equippable"),
+        tooltip_display: new_component("minecraft:tooltip_display"),
+        item_model: new_component("minecraft:item_model"),
+    })
 }
 
 /// `pot_decorations`: 26.3 has four optional item stack templates (back, left, right, front),
@@ -162,7 +201,7 @@ fn block_entity_nbt(kind: i32, r: &mut Reader<'_>, out: &mut Vec<u8>) -> Result<
 }
 
 /// A component type of a 26.2 client in 26.3 numbering.
-fn component_to_new(t: i32) -> Option<i32> {
+pub(crate) fn component_to_new(t: i32) -> Option<i32> {
     if t == g::OLD_DATA_COMPONENT_TYPE_SWING_ANIMATION {
         return Some(g::NEW_DATA_COMPONENT_TYPE_ATTACK_ANIMATION);
     }
@@ -196,7 +235,7 @@ fn new_component(name: &str) -> u16 {
 fn tables(maps: &dyn Maps) -> Tables<'_> {
     Tables {
         maps,
-        block_state: &g::BLOCK_STATE,
+        block_state: g::BLOCK_STATE.to_old,
         particle_type: &g::PARTICLE_TYPE,
         particle_names: g::NEW_PARTICLE_TYPES,
         profile_component: new_component("minecraft:profile"),
@@ -1246,7 +1285,7 @@ impl Serverbound {
             }
             ops::SET_CREATIVE_MODE_SLOT => {
                 io::bytes(r, out, 2)?;
-                items::untrusted_stack_to_new(r, out, &g::ITEM, &component_to_new)?;
+                return Ok(portable::creative_stack(&g::TABLES, r, out));
             }
             _ => out.extend_from_slice(r.take_rest()),
         }

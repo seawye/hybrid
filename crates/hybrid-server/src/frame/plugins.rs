@@ -68,13 +68,12 @@ impl PluginFrame for Frame {
         true
     }
 
+    fn motd(&self) -> Arc<String> {
+        self.global.edge.motd.json()
+    }
+
     fn set_motd(&self, motd: Component) {
-        *self
-            .global
-            .edge
-            .motd
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(motd);
+        self.global.edge.motd.set(motd);
     }
 
     fn plugin_chat(
@@ -116,12 +115,14 @@ impl PluginFrame for Frame {
             log::warn!("Cannot load the world {}: {e}", spec.name);
             status::INVALID_ARGUMENT
         })?;
-        let saved = crate::worlds::world_folder(dir, level_name, &spec.name, &key)
-            .and_then(|folder| crate::worlds::saved_world(&folder.path, &key, spec.environment))
-            .map_err(|e| {
-                log::warn!("Cannot load the world {}: {e}", spec.name);
-                status::INVALID_ARGUMENT
-            })?;
+        let refused = |e| {
+            log::warn!("Cannot load the world {}: {e}", spec.name);
+            status::INVALID_ARGUMENT
+        };
+        let mut folder =
+            crate::worlds::world_folder(dir, level_name, &spec.name, &key).map_err(refused)?;
+        let saved =
+            crate::worlds::saved_world(&folder.path, &key, spec.environment).map_err(refused)?;
         let kind = match &saved {
             Some(saved) => saved.kind.clone(),
             None if !create => return Err(status::NOT_FOUND),
@@ -149,6 +150,20 @@ impl PluginFrame for Frame {
                 status::INVALID_ARGUMENT
             })?;
         let handle = self.handle.get().ok_or(status::WRONG_PHASE)?;
+        if saved.is_none() {
+            folder.begin(global.world.level.writer()).map_err(refused)?;
+        }
+        // Plugins ask for it before the world is built.
+        let files = saved.as_ref().map_or(key.as_str(), |s| s.files.as_str());
+        let uid = crate::worlds::world_uid::of_extra_world(
+            &dir.join(level_name),
+            &key,
+            &folder,
+            &folder.dimension_dir(files),
+            saved.is_none(),
+        )
+        .map_err(refused)?;
+        global.world.dimensions.set_uid(world, uid);
         handle.run_global(move |server| {
             if let Err(e) = server.open_world_in_background(&spec, create) {
                 log::error!("Cannot load the world {}: {e}", spec.name);
@@ -159,6 +174,51 @@ impl PluginFrame for Frame {
 
     fn plugin_key_dir(&self, level_dir: &Path, key: &str) -> Option<PathBuf> {
         crate::worlds::plugin_key_dir(level_dir, key)
+    }
+
+    fn with_idle_world(&self, world: WorldId, f: &mut dyn FnMut(&mut dyn PluginPorts)) -> bool {
+        let time = self.global.world.level.game_time();
+        crate::world::idle::with_idle_world(world.index(), |w| {
+            // All worlds read the overworld's time (`DerivedLevelData`), as in `in_world`.
+            w.level_mut().set_game_time(time);
+            f(w);
+        })
+        .is_some()
+    }
+
+    fn with_left_level(&self, world: WorldId, f: &mut dyn FnMut(&mut Level)) -> bool {
+        let time = self.global.world.level.game_time();
+        crate::world::idle::left_level(world.index(), |level| {
+            level.set_game_time(time);
+            f(level);
+        })
+        .is_some()
+    }
+
+    fn hold_idle_worlds(&self, generators: bool, f: &mut dyn FnMut()) {
+        let time = self.global.world.level.game_time();
+        let held = crate::world::idle::with_idle_worlds(|mut worlds| {
+            for w in &mut worlds {
+                w.level_mut().set_game_time(time);
+            }
+            crate::plugins::hold_worlds(&self.global, &mut worlds, generators, f);
+        });
+        if held.is_none() {
+            f();
+        }
+    }
+
+    fn open_idle_worlds(&self, f: &mut dyn FnMut()) {
+        let time = self.global.world.level.game_time();
+        let opened = crate::world::idle::with_idle_worlds(|mut worlds| {
+            for w in &mut worlds {
+                w.level_mut().set_game_time(time);
+            }
+            crate::plugins::open_worlds(&self.global, &mut worlds, f);
+        });
+        if opened.is_none() {
+            f();
+        }
     }
 
     fn player_die(&self, level: &mut Level, dimension: &str, id: EntityId) -> bool {
@@ -269,6 +329,18 @@ impl PluginPorts for ServerWorld {
         &mut self.plugin_tickets
     }
 
+    fn place_fake(
+        &mut self,
+        player: &hybrid_plugin_host::FakePlayer,
+        here: bool,
+    ) -> Result<Option<hybrid_abi::WorldHandle>, hybrid_abi::Status> {
+        ServerWorld::place_fake(self, player, here)
+    }
+
+    fn remove_fake(&mut self, player: u128) -> Result<(), hybrid_abi::Status> {
+        ServerWorld::remove_fake(self, player)
+    }
+
     fn saved_data(&self) -> &SavedDataStore {
         &self.data
     }
@@ -299,6 +371,10 @@ impl PluginPorts for ServerWorld {
 
     fn viewers_now(&self, entity: EntityId) -> Vec<EntityId> {
         ServerWorld::viewers_now(self, entity)
+    }
+
+    fn stop_showing(&mut self, viewer: EntityId, entity: EntityId) {
+        ServerWorld::stop_showing(self, viewer, entity);
     }
 
     fn join_weather(&self) -> Vec<GameEvent> {
@@ -347,7 +423,7 @@ impl PluginPorts for ServerWorld {
             return false;
         };
         if data.survival.is_dead_or_dying() {
-            self.players.request_respawn(id);
+            self.players.request_respawn(id, true);
         }
         true
     }
@@ -359,7 +435,7 @@ impl PluginPorts for ServerWorld {
 
     fn reload_player(&mut self, player: u128) -> std::io::Result<bool> {
         let frame = Arc::clone(ServerWorld::frame(self));
-        ServerWorld::reload_player(self, &frame.global, &frame, player)
+        ServerWorld::reload_player(self, &frame.global, player)
     }
 
     fn save_player_data(&mut self, player: u128) -> std::io::Result<bool> {

@@ -363,7 +363,7 @@ impl Level {
             for stack in contents {
                 crate::block::drops::spawn_item_moving(self, pos, stack, None, 0, None);
             }
-            self.entities.despawn(id);
+            self.despawn(id);
             return true;
         }
         false
@@ -396,7 +396,7 @@ impl Level {
             health <= 0
         });
         if destroyed {
-            self.entities.despawn(id);
+            self.despawn(id);
             return true;
         }
         false

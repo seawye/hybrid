@@ -21,6 +21,13 @@ failure-output = "immediate-final"
 filter = 'package(hybrid-plugin-host) & binary(examples)'
 slow-timeout = { period = "60s", terminate-after = 20 }
 
+# A world thread woken between ticks serves a read in tens of microseconds, but on a 4-core
+# runner busy with other test processes the woken thread waits a CPU slice (a millisecond or
+# more) for a core: the latency test runs with no other test, the bound stays 1 ms.
+[[profile.ci.overrides]]
+filter = 'test(=server::extra_worlds_tests::idle_worlds::a_read_of_a_world_waiting_between_ticks_is_served_within_a_millisecond)'
+threads-required = "num-cpus"
+
 [profile.ci.junit]
 path = "junit.xml"
 
@@ -36,4 +43,8 @@ failure-output = "immediate-final"
 # missed that deadline every night (alone it passes in seconds): here it runs with no other test.
 [[profile.nightly.overrides]]
 filter = 'test(=own_format_session_is_recorded_as_anvil_and_replays)'
+threads-required = "num-cpus"
+
+[[profile.nightly.overrides]]
+filter = 'test(=server::extra_worlds_tests::idle_worlds::a_read_of_a_world_waiting_between_ticks_is_served_within_a_millisecond)'
 threads-required = "num-cpus"

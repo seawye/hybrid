@@ -13,6 +13,8 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+serde_json = "1"
+hybrid-multiversion = { path = "../crates/hybrid-multiversion" }
 hybrid-nbt = { path = "../crates/hybrid-nbt" }
 hybrid-protocol = { path = "../crates/hybrid-protocol" }
 
@@ -21,6 +23,8 @@ hybrid-protocol = { path = "../crates/hybrid-protocol" }
 
 [profile.release]
 debug = 1
+# An overflow in a length or an index is a finding, not a silent wrong value.
+overflow-checks = true
 
 [[bin]]
 name = "nbt_read"
@@ -81,6 +85,34 @@ bench = false
 [[bin]]
 name = "packet_play"
 path = "fuzz_targets/packet_play.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "item_components"
+path = "fuzz_targets/item_components.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "text_json"
+path = "fuzz_targets/text_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "multiversion_serverbound"
+path = "fuzz_targets/multiversion_serverbound.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "multiversion_clientbound"
+path = "fuzz_targets/multiversion_clientbound.rs"
 test = false
 doc = false
 bench = false

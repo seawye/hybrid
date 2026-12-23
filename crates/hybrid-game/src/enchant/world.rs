@@ -15,6 +15,7 @@ use crate::level::explosion::{BlockInteraction, CustomExplosion, ExplosionStyle}
 use crate::state::Level;
 use hybrid_base::random::{LegacyRandom, RandomSource};
 use hybrid_base::{BlockPos, Direction, Vec3};
+use hybrid_chunk::HeightmapKind;
 use hybrid_data::block::BlockState;
 use hybrid_data::registry::HolderSetRef;
 use hybrid_world::entity::EntityId;
@@ -457,11 +458,20 @@ impl BlockTestExt for BlockTest {
                 entries,
                 level.block(offset(pos, *o)).block().0,
             ),
-            BlockTest::MatchingFluids(o, entries) => Entry::has_fluid(
-                level.game_data(),
-                entries,
-                level.block(offset(pos, *o)).fluid_state().info().fluid,
-            ),
+            BlockTest::MatchingFluids(o, entries, state) => {
+                let fluid = level.block(offset(pos, *o)).fluid_state();
+                Entry::has_fluid(level.game_data(), entries, fluid.info().fluid)
+                    && state.iter().all(|p| p.matches(fluid))
+            }
+            BlockTest::BelowHeightmap(kind) => {
+                // Live chunks keep no generation heightmaps; they count the same blocks.
+                let kind = match kind {
+                    HeightmapKind::WorldSurfaceWg => HeightmapKind::WorldSurface,
+                    HeightmapKind::OceanFloorWg => HeightmapKind::OceanFloor,
+                    kind => *kind,
+                };
+                pos.y < level.heightmap_y(kind, pos)
+            }
             BlockTest::HasSturdyFace(o, d) => {
                 crate::block_types::is_face_sturdy(level.block(offset(pos, *o)), *d)
             }

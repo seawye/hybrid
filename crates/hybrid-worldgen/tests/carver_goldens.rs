@@ -9,9 +9,11 @@ mod common;
 use hybrid_base::ChunkPos;
 use hybrid_base::jcast;
 use hybrid_base::random::LegacyRandom;
+use hybrid_chunk::slots::{CarverRule, FeatureFactors};
 use hybrid_worldgen::carver::providers::{FloatProvider, HeightProvider, IntProvider};
 use hybrid_worldgen::carver::{
-    CarverId, CarverPlans, CarverRandom, CarverRegistry, WorldGenerationContext, carve_chunk,
+    CarverId, CarverPlans, CarverRandom, CarverRegistry, CarverRules, CarvingMask,
+    WorldGenerationContext, carve_chunk,
 };
 use serde_json::Value;
 
@@ -203,4 +205,110 @@ fn worldgen_random_keeps_its_gaussian_cache() {
         Value::from(samples),
         golden["providers"]["worldgen_random_gaussian"]
     );
+}
+
+/// Per-chunk factors: `value` in every chunk, counting the calls.
+#[derive(Debug)]
+struct Factors {
+    value: f32,
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+impl FeatureFactors for Factors {
+    fn factors(&self, _: ChunkPos, out: &mut [f32]) {
+        self.calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        out.fill(self.value);
+    }
+}
+
+/// Carver rules scale the carvers' start probability: 1 keeps Vanilla's carving block for block,
+/// 0 carves nothing, 2 starts a superset of Vanilla's carvers, and a rule's factor is the one
+/// of the chunk a carver starts in.
+#[test]
+fn carver_rules_scale_the_starts() {
+    let golden = common::golden("carver");
+    let packs = common::packs();
+    let registry = CarverRegistry::load(packs).expect("carver registry");
+    let names: Vec<String> = golden["carver_sets"]["overworld"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n.as_str().unwrap().to_owned())
+        .collect();
+    let ids = registry.ids(&names).expect("carver ids");
+    let ctx = context(&golden["overworld"]);
+    let rules = |scale: f32, factor: Option<u32>, value: Option<f32>| {
+        let all: Vec<CarverRule> = names
+            .iter()
+            .map(|carver| CarverRule {
+                carver: carver.clone(),
+                scale,
+                factor,
+            })
+            .collect();
+        let factors = value.map(|value| {
+            std::sync::Arc::new(Factors {
+                value,
+                calls: std::sync::atomic::AtomicUsize::new(0),
+            }) as std::sync::Arc<dyn FeatureFactors>
+        });
+        CarverRules::new(&registry, packs, &all, factors).expect("carver rules")
+    };
+    let carve = |rules: &CarverRules, seed: i64, pos: ChunkPos| -> CarvingMask {
+        let lookup = |_: ChunkPos| ids.as_slice();
+        let mut plans = CarverPlans::default();
+        plans.set_rules(rules.clone());
+        carve_chunk(&registry, &lookup, seed, pos, &ctx, Some(&plans))
+    };
+    let (vanilla, same, none) = (
+        CarverRules::default(),
+        rules(1.0, None, None),
+        rules(0.0, None, None),
+    );
+    let (double, factor_one, factor_zero) = (
+        rules(2.0, None, None),
+        rules(1.0, Some(3), Some(1.0)),
+        rules(1.0, Some(3), Some(0.0)),
+    );
+    let mut carved = 0;
+    for run in golden["runs"].as_array().unwrap() {
+        if run["set"].as_str() != Some("overworld") {
+            continue;
+        }
+        let seed = int(&run["seed"]);
+        let pos = ChunkPos::new(jcast::l2i(int(&run["x"])), jcast::l2i(int(&run["z"])));
+        let expected = carve(&vanilla, seed, pos);
+        carved += expected.count();
+        assert_eq!(carve(&same, seed, pos), expected, "scale 1 at {pos:?}");
+        assert_eq!(
+            carve(&factor_one, seed, pos),
+            expected,
+            "factor 1 at {pos:?}"
+        );
+        assert_eq!(carve(&none, seed, pos).count(), 0, "scale 0 at {pos:?}");
+        assert_eq!(
+            carve(&factor_zero, seed, pos).count(),
+            0,
+            "factor 0 at {pos:?}"
+        );
+        let more = carve(&double, seed, pos);
+        let bits: std::collections::HashSet<_> = more.set_bits().collect();
+        assert!(
+            expected.set_bits().all(|bit| bits.contains(&bit)),
+            "scale 2 at {pos:?} keeps Vanilla's carving"
+        );
+    }
+    assert!(carved > 0, "the golden runs carve");
+    let error = CarverRules::new(
+        &registry,
+        packs,
+        &[CarverRule {
+            carver: "minecraft:no_such_carver".into(),
+            scale: 1.0,
+            factor: None,
+        }],
+        None,
+    );
+    assert!(error.is_err(), "an unknown carver is refused");
 }

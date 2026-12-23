@@ -3,52 +3,61 @@
 use super::{
     Bounds, DistancePredicate, EntityPart, EntityView, IdSet, ItemPredicate, LocationPredicate,
     MobEffectsPredicate, PlayerFacts, Res, SubPredicate, World, lenient_nbt, normalized_component,
-    object, string,
+    object, on_pos, string,
 };
 use crate::stats::{Stat, StatType};
 use hybrid_base::Vec3;
 use hybrid_config::GameMode;
 use hybrid_data::names;
 use hybrid_data::registry::qualify;
+use hybrid_item::item::ItemStack;
 use serde_json::{Map, Value};
 
 /// A slot of `SlotRange`s an entity has.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum SlotRef {
-    /// Index into [`EntityView::equipment`].
-    Equipment(usize),
-    /// Player inventory index.
-    Inventory(usize),
+    /// Index into [`EntityView::equipment`] and the slot id.
+    Equipment(usize, i32),
+    /// Slot 0-35: a player's inventory, else the entity's own ([`EntityView::slots`]).
+    Inventory(usize, i32),
+    /// Any other slot id, in [`EntityView::slots`].
+    Other(i32),
+}
+
+impl SlotRef {
+    /// The slot of a `SlotRanges` id.
+    fn of(id: i32) -> SlotRef {
+        match id {
+            0..=35 => SlotRef::Inventory(usize::try_from(id).unwrap_or(0), id),
+            98 => SlotRef::Equipment(5, id),
+            99 => SlotRef::Equipment(6, id),
+            100 => SlotRef::Equipment(3, id),
+            101 => SlotRef::Equipment(2, id),
+            102 => SlotRef::Equipment(1, id),
+            103 => SlotRef::Equipment(0, id),
+            105 => SlotRef::Equipment(4, id),
+            other => SlotRef::Other(other),
+        }
+    }
+
+    /// The stack in the slot; `None` when the entity has no such slot.
+    fn of_view<'e>(self, e: &'e EntityView<'_>) -> Option<&'e ItemStack> {
+        let other = |id: i32| e.slots.iter().find(|(s, _)| *s == id).map(|(_, s)| s);
+        match self {
+            SlotRef::Equipment(i, _) if e.living => e.equipment.get(i).map(|s| &**s),
+            SlotRef::Inventory(i, id) => match &e.inventory {
+                Some(inventory) => inventory.get(i),
+                None => other(id),
+            },
+            SlotRef::Equipment(_, id) | SlotRef::Other(id) => other(id),
+        }
+    }
 }
 
 /// `SlotRanges`: the slots of a slot range name.
 fn slot_range(name: &str) -> Option<Vec<SlotRef>> {
-    let eq = |i: usize| vec![SlotRef::Equipment(i)];
-    let inv = |r: std::ops::Range<usize>| r.map(SlotRef::Inventory).collect::<Vec<_>>();
-    Some(match name {
-        "weapon" | "weapon.mainhand" => eq(5),
-        "weapon.offhand" => eq(6),
-        "weapon.*" => vec![SlotRef::Equipment(5), SlotRef::Equipment(6)],
-        "armor.head" => eq(0),
-        "armor.chest" => eq(1),
-        "armor.legs" => eq(2),
-        "armor.feet" => eq(3),
-        "armor.body" => eq(4),
-        "armor.*" => (0..4).map(SlotRef::Equipment).collect(),
-        "hotbar.*" => inv(0..9),
-        "inventory.*" => inv(9..36),
-        "container.*" => inv(0..36),
-        _ => {
-            let (prefix, n) = name.rsplit_once('.')?;
-            let n: usize = n.parse().ok()?;
-            match prefix {
-                "hotbar" if n < 9 => vec![SlotRef::Inventory(n)],
-                "inventory" if n < 27 => vec![SlotRef::Inventory(n.checked_add(9)?)],
-                "container" if n < 36 => vec![SlotRef::Inventory(n)],
-                _ => return None,
-            }
-        }
-    })
+    let ids = hybrid_command::slot_range(name)?;
+    Some(ids.into_iter().map(SlotRef::of).collect())
 }
 
 /// `EntityPredicate`: all parts must match.
@@ -287,18 +296,12 @@ impl EntityPredicate {
                 }
                 names::entity_sub_predicate_type::SLOTS => {
                     let mut out = Vec::new();
-                    let mut known = true;
                     for (range, p) in object(value)? {
-                        match slot_range(range) {
-                            Some(slots) => out.push((slots, ItemPredicate::parse(p)?)),
-                            None => known = false,
-                        }
+                        let slots = slot_range(range)
+                            .ok_or_else(|| format!("unknown slot range {range}"))?;
+                        out.push((slots, ItemPredicate::parse(p)?));
                     }
-                    if known {
-                        EntityPart::Slots(out)
-                    } else {
-                        EntityPart::Unsupported
-                    }
+                    EntityPart::Slots(out)
                 }
                 names::entity_sub_predicate_type::TYPE_SPECIFIC_LIGHTNING => {
                     let o = object(value)?;
@@ -320,19 +323,13 @@ impl EntityPredicate {
         let mut out = Vec::new();
         for (k, v) in object(value)? {
             let name = qualify(k).into_owned();
-            let expected = match v {
-                // Registry holders (variants) by id.
-                Value::String(s) if name.contains('/') => {
-                    Some(hybrid_nbt::Tag::String(qualify(s).into_owned()))
+            let tag = match hybrid_protocol::components_nbt::type_by_name(&name) {
+                Some(t) if !name.contains('/') => {
+                    hybrid_item::item_nbt::component_json_to_nbt(t, v)
                 }
-                other => {
-                    let tag = match hybrid_protocol::components_nbt::type_by_name(&name) {
-                        Some(t) => hybrid_item::item_nbt::component_json_to_nbt(t, other),
-                        None => hybrid_item::item_nbt::json_to_nbt(other),
-                    };
-                    normalized_component(&name, &tag)
-                }
+                _ => hybrid_item::item_nbt::json_to_nbt(v),
             };
+            let expected = normalized_component(&name, &tag);
             out.push((name, expected));
         }
         Ok(EntityPart::Components(out))
@@ -357,7 +354,7 @@ impl EntityPredicate {
     }
 
     /// Whether every part is evaluated, also of the nested predicates.
-    pub(super) fn is_supported(&self) -> bool {
+    pub(crate) fn is_supported(&self) -> bool {
         self.0.iter().all(|part| match part {
             EntityPart::Unsupported => false,
             EntityPart::Location(l) | EntityPart::SteppingOn(l) => l.is_supported(),
@@ -375,6 +372,47 @@ impl EntityPredicate {
                 .as_ref()
                 .is_none_or(EntityPredicate::is_supported),
             _ => true,
+        })
+    }
+
+    /// The parts of the predicate `v` that are not valid or not evaluated, by name; empty when
+    /// it is no object.
+    pub(crate) fn unsupported_parts(v: &Value) -> Vec<String> {
+        let mut out = Vec::new();
+        for (k, part) in v.as_object().into_iter().flatten() {
+            let single = Value::Object(std::iter::once((k.clone(), part.clone())).collect());
+            if EntityPredicate::parse(&single).is_ok_and(|p| p.is_supported()) {
+                continue;
+            }
+            let inner = match &*qualify(k) {
+                names::entity_sub_predicate_type::LOCATION
+                | names::entity_sub_predicate_type::STEPPING_ON
+                | names::entity_sub_predicate_type::MOVEMENT_AFFECTED_BY => {
+                    LocationPredicate::unsupported_fields(part)
+                }
+                names::entity_sub_predicate_type::VEHICLE
+                | names::entity_sub_predicate_type::PASSENGER
+                | names::entity_sub_predicate_type::TARGETED_ENTITY => {
+                    EntityPredicate::unsupported_parts(part)
+                }
+                _ => Vec::new(),
+            };
+            if inner.is_empty() {
+                out.push(format!("`{k}` ({part})"));
+            }
+            out.extend(inner.iter().map(|f| format!("{f} of `{k}`")));
+        }
+        out
+    }
+
+    /// The ids of the slots its `slots` read, for [`EntityView::slots`].
+    pub fn slot_ids(&self) -> impl Iterator<Item = i32> {
+        let slots = self.0.iter().filter_map(|part| match part {
+            EntityPart::Slots(slots) => Some(slots),
+            _ => None,
+        });
+        slots.flatten().flat_map(|(refs, _)| refs).map(|r| match r {
+            SlotRef::Equipment(_, id) | SlotRef::Inventory(_, id) | SlotRef::Other(id) => *id,
         })
     }
 
@@ -523,7 +561,7 @@ impl EntityPredicate {
                 if !e.on_ground {
                     return false;
                 }
-                let below = hybrid_base::block_pos_of(Vec3::new(e.pos.x, e.pos.y - 0.2, e.pos.z));
+                let below = on_pos(world, e.pos, e.supporting, 1.0e-5);
                 let center = Vec3::new(
                     f64::from(below.x) + 0.5,
                     f64::from(below.y) + 0.5,
@@ -559,7 +597,9 @@ impl EntityPredicate {
                             .is_some_and(|stack| p.test(data, stack, world))
                     })
             }
-            EntityPart::Team(team) => e.team.as_deref() == Some(team.as_str()),
+            EntityPart::Team(team) => {
+                world.team_of(&e.score_holder()).as_deref() == Some(team.as_str())
+            }
             EntityPart::Player(part) => e
                 .player
                 .is_some_and(|p| part.matches(data, &p, e.pos, world)),
@@ -613,9 +653,8 @@ impl EntityPredicate {
             }
             EntityPart::PeriodicTick(n) => e.tick_count.checked_rem(*n) == Some(0),
             EntityPart::MovementAffectedBy(l) => {
-                // `getBlockPosBelowThatAffectsMyMovement`: 0.500001 below the feet.
-                let below =
-                    hybrid_base::block_pos_of(Vec3::new(e.pos.x, e.pos.y - 0.500_001, e.pos.z));
+                // `getBlockPosBelowThatAffectsMyMovement`.
+                let below = on_pos(world, e.pos, e.supporting, 0.500_001);
                 l.matches(
                     data,
                     world,
@@ -641,16 +680,8 @@ impl EntityPredicate {
                 open.is_none_or(|want| e.open_water.is_some_and(|o| o == want))
             }
             EntityPart::Slots(slots) => slots.iter().all(|(refs, p)| {
-                refs.iter().any(|r| match r {
-                    SlotRef::Equipment(i) => {
-                        e.equipment.get(*i).is_some_and(|s| p.test(data, s, world))
-                    }
-                    SlotRef::Inventory(i) => e
-                        .inventory
-                        .as_ref()
-                        .and_then(|inv| inv.get(*i))
-                        .is_some_and(|s| p.test(data, s, world)),
-                })
+                refs.iter()
+                    .any(|r| r.of_view(e).is_some_and(|s| p.test(data, s, world)))
             }),
             EntityPart::Unsupported => false,
         })

@@ -34,13 +34,17 @@ impl hybrid_game::presence::PlayersElsewhere for WorldElsewhere {
         presence.read(self.tick.load(std::sync::atomic::Ordering::Relaxed))
     }
 
-    fn values(&self, uuid: u128) -> Option<hybrid_game::presence::PlayerValues> {
+    fn values(&self, uuid: u128) -> Option<(hybrid_game::presence::PlayerValues, bool)> {
         let global = self.global.upgrade()?;
         let (world, presence) = global.roster.players.presence(Uuid(uuid))?;
-        if world == self.world {
+        // A player of this world reads live here; one on its way here is in no world yet.
+        let transit = presence.in_transit();
+        if world == self.world && !transit {
             return None;
         }
-        presence.read_values(self.tick.load(std::sync::atomic::Ordering::Relaxed))
+        presence
+            .read_values(self.tick.load(std::sync::atomic::Ordering::Relaxed))
+            .map(|values| (values, transit))
     }
 
     fn name(&self, uuid: u128) -> Option<String> {

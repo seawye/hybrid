@@ -11,7 +11,7 @@ use crate::item;
 /// and effects.
 #[allow(
     clippy::float_cmp,
-    reason = "Vanilla's exact checks for an unbreakable block (-1) and a neutral factor (1)"
+    reason = "Vanilla's exact check for a neutral factor (1)"
 )]
 pub fn destroy_progress(
     actor: &Actor,
@@ -19,13 +19,6 @@ pub fn destroy_progress(
     data: &GameData,
     state: BlockState,
 ) -> f32 {
-    let speed = state.misc().destroy_speed;
-    if speed == -1.0 {
-        return 0.0;
-    }
-    let tool = inventory.selected_item();
-    let correct = !state.has(block_flags::REQUIRES_CORRECT_TOOL)
-        || data.tools.is_correct_for_drops(tool, state);
     let attribute = |i: usize, base: f64| {
         let name = MINING_ATTRIBUTES.get(i).copied().unwrap_or_default();
         let value = match actor.own_mining.and_then(|o| o.get(i).copied()) {
@@ -61,15 +54,43 @@ pub fn destroy_progress(
         let value = value as f32;
         value
     };
+    progress_with(
+        actor,
+        inventory.selected_item(),
+        data,
+        state,
+        [attribute(0, 0.0), attribute(1, 1.0), attribute(2, 0.2)],
+    )
+}
+
+/// `getDestroyProgress` of `state` for a player that holds `tool`, with the values of its
+/// `mining_efficiency`, `block_break_speed` and `submerged_mining_speed`.
+#[allow(
+    clippy::float_cmp,
+    reason = "Vanilla's exact check for an unbreakable block (-1)"
+)]
+pub fn progress_with(
+    actor: &Actor,
+    tool: &item::ItemStack,
+    data: &GameData,
+    state: BlockState,
+    [efficiency, break_speed, submerged]: [f32; 3],
+) -> f32 {
+    let speed = state.misc().destroy_speed;
+    if speed == -1.0 {
+        return 0.0;
+    }
+    let correct = !state.has(block_flags::REQUIRES_CORRECT_TOOL)
+        || data.tools.is_correct_for_drops(tool, state);
     let player_speed = crate::inventory::destroy_speed(
         &data.tools,
         tool,
         state,
-        attribute(0, 0.0),
+        efficiency,
         actor.dig_speed,
         actor.mining_fatigue,
-        attribute(1, 1.0),
-        actor.eyes_in_water.then(|| attribute(2, 0.2)),
+        break_speed,
+        actor.eyes_in_water.then_some(submerged),
         actor.on_ground,
     );
     let modifier = if correct { 30.0 } else { 100.0 };

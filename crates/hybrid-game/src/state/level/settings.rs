@@ -33,6 +33,8 @@ pub struct StructureSearchSettings {
     pub loot_maps_find_discovered: Option<bool>,
     /// Fed dolphins search treasure.
     pub dolphin_treasure: bool,
+    /// Searches run beside the tick; what needs one waits for it.
+    pub in_background: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -48,6 +50,8 @@ pub struct WritingSettings {
 /// Rules and budgets of a world's simulation.
 #[derive(Clone, Debug)]
 pub struct LevelSettings {
+    /// The UUID plugins know the world by (Bukkit's `World.getUID`).
+    pub uid: u128,
     /// Scheduled block ticks run per tick (Vanilla: 65536).
     pub max_block_ticks: usize,
     /// Scheduled fluid ticks run per tick (Vanilla: 65536).
@@ -101,13 +105,19 @@ pub struct LevelSettings {
     /// The bottom of the dimension's clouds (`visual/cloud_height`) where its
     /// `visual/cloud_color` is not transparent (the Overworld), for `Entity.isInClouds`.
     pub cloud_height: Option<f32>,
-    /// Fire lights nether portals here (`BaseFireBlock.inPortalDimension`: the Overworld and
-    /// the Nether).
+    /// Fire lights nether portals here (`BaseFireBlock.inPortalDimension`: a world of the
+    /// Overworld's or the Nether's level stem, Bukkit's `getTypeKey`).
     pub portal_dimension: bool,
+    /// The world is of the End's level stem (Bukkit's `getTypeKey() == LevelStem.END`): End
+    /// gateways without an exit make one (`TheEndGatewayBlockEntity.getPortalPosition`).
+    pub end_stem: bool,
     /// Exploit switches (D1).
     pub exploits: ExploitSettings,
     /// What the world hides of the items other players see (`anticheat.obfuscation.items`).
     pub item_obfuscation: crate::item_obfuscation::ItemObfuscation,
+    /// Anti-Xray hides covered blocks below this height from clients
+    /// ([`Level::hides_block`](crate::level::Level::hides_block)); `None` without Anti-Xray.
+    pub hidden_below: Option<i32>,
     /// Book and sign limits.
     pub writing: WritingSettings,
     /// Switches of the structure searches in the tick.

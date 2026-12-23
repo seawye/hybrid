@@ -70,7 +70,7 @@ pub(super) fn fly(t: &mut MissileTick<'_, '_>) -> Flight {
     };
     let (owner, mut left, life) = (d.owner, d.left_owner, d.life);
     let kind = d.kind;
-    let (in_water, tracked) = (d.touching_water, d.fluid_tracked);
+    let in_water = d.fluids.in_water;
     let Some(core) = t.core() else {
         return Flight::Gone;
     };
@@ -101,7 +101,8 @@ pub(super) fn fly(t: &mut MissileTick<'_, '_>) -> Flight {
     v = v * inertia;
     // `getHitResultOnMoveVector`: blocks first, then entities up to that point.
     let mut to = pos + v;
-    let block_hit = physics::clip(t.level as &dyn Blocks, pos, to);
+    let falling = t.ents.missile(t.id).is_some_and(|d| d.fall_distance > 2.5);
+    let block_hit = physics::clip_projectile(t.level as &dyn Blocks, pos, to, falling);
     if let Some((_, at)) = block_hit {
         to = at;
     }
@@ -194,7 +195,7 @@ pub(super) fn fly(t: &mut MissileTick<'_, '_>) -> Flight {
     if Game::tick_portal(t.level, t.ents, t.id, in_end, &mut t.cx.travel) {
         return Flight::Away;
     }
-    update_fluids(t, tracked);
+    crate::mob::missile::update_fluids(t);
     if t.core()
         .is_some_and(|e| e.pos().y < f64::from(t.level.min_y() - 64))
     {
@@ -219,25 +220,6 @@ pub(super) fn fly(t: &mut MissileTick<'_, '_>) -> Flight {
         }
         (None, Some((block, at))) => Flight::Hit(None, Some(block), at),
         (None, None) => Flight::Miss,
-    }
-}
-
-fn update_fluids(t: &mut MissileTick<'_, '_>, tracked: bool) {
-    let Some(mut e) = t.ents.store.get_mut(t.id) else {
-        return;
-    };
-    let mut velocity = e.as_ref().velocity();
-    let fluids = crate::mob::projectile::flight_fluids(
-        t.level,
-        e.as_ref().aabb(),
-        e.as_ref().pos(),
-        &mut velocity,
-        tracked,
-        true,
-    );
-    e.set_velocity(velocity);
-    if let Some(d) = t.data() {
-        (d.touching_water, d.fluid_tracked) = fluids;
     }
 }
 
@@ -268,7 +250,7 @@ pub(crate) fn deflect(t: &mut MissileTick<'_, '_>, by: EntityId) {
 
 /// `damageSources().thrown(projectile, owner)` of the ticking projectile.
 pub(super) fn thrown_source(t: &MissileTick<'_, '_>, owner: Option<EntityId>) -> DamageSource {
-    let kind = t.env.types.named(names::damage_type::THROWN);
+    let kind = t.env.types.thrown;
     let mut source = DamageSource::of(kind);
     source.direct = Some(t.id);
     source.cause = owner.filter(|o| t.ents.store.get(*o).is_some());
@@ -352,6 +334,8 @@ fn ball_hit(
     if let Some(d) = t.data() {
         d.removed = true;
     }
+    t.cx.discard_causes
+        .insert(t.id, crate::gameplay_actions::remove_cause::HIT);
 }
 
 /// `getDamage`: a snowball hurts blazes by 3 and nothing else; an ice ball hurts by its speed
@@ -769,6 +753,7 @@ fn egg_throw_event(
         entities: Some(&*t.ents),
         player: None,
         attributes: None,
+        held: None,
     };
     let Some(e) = crate::gameplay_events::player_event(&*hooks, world, kind, player, |e| {
         e.other = egg;

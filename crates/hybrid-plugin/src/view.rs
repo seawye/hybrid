@@ -210,8 +210,9 @@ impl<'a> PlayerView<'a> {
         self.each(|viewer| raw::client::hide_effect(viewer, entity, effect.raw()))
     }
 
-    /// Hides an entity from the viewers (`hideEntity`), kept while they are online; a hidden
-    /// player also leaves their player list. `ctx` must own each viewer.
+    /// Hides an entity from the viewers (`hideEntity`), kept while they are online and until the
+    /// entity leaves its world (a player: the server); a hidden player also leaves their player
+    /// list. `ctx` must own each viewer.
     pub fn hide_entity(&self, ctx: &Ctx<'_>, entity: Uuid) -> Result<()> {
         self.each(|viewer| raw::players::set_entity_hidden(ctx, viewer, entity, true))
     }
@@ -314,6 +315,27 @@ impl Player {
     /// The view of this player only.
     pub fn view(&self) -> PlayerView<'static> {
         PlayerView::of(self.uuid())
+    }
+
+    /// The name chat messages show for the player (Bukkit's display name): what a plugin set
+    /// with [`set_display_name`](Self::set_display_name), else its name as plain text without
+    /// its team's format. From any thread, like [`info`](Self::info).
+    pub fn display_name(&self) -> Result<Text> {
+        raw::players::display_name(self.uuid()).map(Text::json)
+    }
+
+    /// Sets the name chat messages show for the player (Bukkit's `Player.displayName`) until it
+    /// leaves; an empty text shows its name again. The player list keeps its own name
+    /// ([`set_list_name`](Self::set_list_name)).
+    pub fn set_display_name(&self, name: &Text) -> Result<()> {
+        raw::players::set_display_name(self.uuid(), name)
+    }
+
+    /// The name everyone's player list shows for the player (`playerListName`): what a plugin
+    /// set with [`set_list_name`](Self::set_list_name), else its name as plain text without its
+    /// team's format. From any thread, like [`info`](Self::info).
+    pub fn list_name(&self) -> Result<Text> {
+        raw::players::list_name(self.uuid()).map(Text::json)
     }
 
     /// The name everyone's player list shows for the player, also for players that join

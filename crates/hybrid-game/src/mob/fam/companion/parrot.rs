@@ -71,8 +71,12 @@ pub fn register_goals(m: &mut MobData) {
 }
 
 /// `finalizeSpawn`: a random variant, never a baby.
-pub fn finalize_spawn(m: &mut MobData, _ctx: &mut SpawnContext<'_>) {
-    m.variant = m.random.next_int_bounded(5);
+pub fn finalize_spawn(
+    m: &mut MobData,
+    _ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
+) {
+    m.variant = random.next_int_bounded(5);
 }
 
 /// `MOB_SOUND_MAP`: the imitable mob kinds and their imitated sounds.

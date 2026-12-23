@@ -51,7 +51,7 @@ rules! {
             sign_line_max_length: u32 = "sign-line-max-length", Security, range = [0, 384],
                 vanilla = 0, balanced = 80, spigot = 80;
         }
-        /// Structure searches that run in the world tick, like Paper's treasure map switches.
+        /// Structure searches of maps and dolphins, like Paper's treasure map switches.
         structure_searches: StructureSearchRules = "performance.structure-searches" {
             /// Exploration maps of loot tables and cartographers search their structure; `false`
             /// skips the search and the maps stay as when no structure is found.
@@ -67,6 +67,12 @@ rules! {
                 Performance, vanilla = VanillaOr::Vanilla;
             /// Dolphins fed with fish search the nearest treasure structure; `false` skips it.
             dolphin_treasure: bool = "dolphin-treasure-search", Setting, vanilla = true;
+            /// The searches run beside the world tick, which they can otherwise stop for a
+            /// moment. Deviation: a container whose loot has a map opens, or gives items to a
+            /// hopper, once the search is done, and a fed dolphin sets off then. The structures
+            /// found are Vanilla's. `false` searches in the tick like Vanilla.
+            in_background: bool = "in-background", Performance, vanilla = false,
+                balanced = true, spigot = true;
         }
         /// View and simulation distance of this world.
         distances: DistanceRules = "performance.distances" {
@@ -186,7 +192,8 @@ rules! {
             /// loading or generating) are held where they are (teleported back) until it is
             /// there, so a fast flight (elytra, riptide) or a client that stopped waiting for
             /// its terrain never falls through the missing ground into the void or ends up
-            /// inside the terrain once it arrives. Spectators are not held. Off in the `vanilla`
+            /// inside the terrain once it arrives. A vehicle the player steers is held in the same
+            /// way. Spectators are not held. Off in the `vanilla`
             /// profile: Vanilla accepts such moves, and its client glides on
             /// through chunks it does not have.
             unsent_chunk_check: bool = "unsent-chunk-check", Fix,
@@ -815,12 +822,21 @@ rules! {
             /// creative and normal digging with lag are not affected. Off in every profile, as
             /// Paper and Spigot have no such check.
             fast_break_check: bool = "fast-break-check", Fix, vanilla = false;
+            /// A block whose digging stopped too early breaks later, once the dig time is over.
+            /// On, it breaks only if the player could still dig it then: in reach, inside the
+            /// world border and outside the spawn protection. Otherwise the block stays (it is
+            /// sent again, nothing drops), and a dig ends when the player changes the world.
+            /// Vanilla checks this only when the digging starts.
+            delayed_break_check: bool = "delayed-break-check", Fix, vanilla = false,
+                balanced = true, spigot = true, performance = true;
         }
         /// Server-side checks of what players do with blocks, items, entities and menus.
         interaction: InteractionRules = "anticheat.interaction" {
             /// Ignores digging, placing, using items, interacting with entities, dropping and
             /// menu clicks of a dead player on the death screen or a sleeping player, like
-            /// Paper. Vanilla handles them, so a client that does not respawn can still act.
+            /// Paper. The same goes for arm swings, steering a vehicle, changing the hotbar
+            /// slot, creative slots, bundle and crafter slots, beacons, signs and books.
+            /// Vanilla handles them, so a client that does not respawn can still act.
             immobile_check: bool = "immobile-check", Fix, vanilla = false, balanced = true,
                 spigot = true, performance = true;
             /// Ignores more than four item uses (placing blocks included) within 30 ms and
@@ -832,7 +848,8 @@ rules! {
         /// Anti-Xray: ores and other hidden blocks that touch no transparent block are kept from
         /// clients, so x-ray clients and texture packs cannot find them. Chunk packets stay
         /// shared by every player of the world; blocks around a changed block are sent with
-        /// their real state.
+        /// their real state. A player who clicks, digs or picks a covered block gets no answer
+        /// about it: the client keeps the block it was sent.
         anti_xray: AntiXrayRules = "anticheat.anti-xray" {
             /// "disabled" sends the real blocks (Vanilla). "hide" sends hidden blocks as the
             /// dimension's base stone (deepslate below y 0, netherrack, end stone). "obfuscate"

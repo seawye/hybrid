@@ -112,6 +112,25 @@ fn chunks_older_than_1_20_are_never_generated_or_saved() {
     assert!(!chunks.blocked_by_refusal(far));
     assert!(chunks.is_loaded_full(far));
     assert!(!chunks.is_loaded_full(neighbour));
+    // A refused load has no work left. It must not drain unrelated generation
+    // queued for the next tick, even when a dependency is the refused chunk.
+    let unrelated = ChunkPos::new(80, 0);
+    let queued = chunks.add_ticket_deferred(unrelated, FULL_LEVEL);
+    assert_eq!(chunks.load_batch_now(&[pos, neighbour, far], 3), 0);
+    let drained_batch = chunks.is_loaded_full(unrelated);
+    chunks.remove_ticket(queued);
+    let other = ChunkPos::new(120, 0);
+    let queued = chunks.add_ticket_deferred(other, FULL_LEVEL);
+    chunks.load_now(neighbour);
+    let drained_single = chunks.is_loaded_full(other);
+    chunks.remove_ticket(queued);
+    assert_eq!(
+        (drained_batch, drained_single),
+        (false, false),
+        "unrelated work drained"
+    );
+    chunks.purge_stale_tickets();
+    chunks.purge_stale_tickets();
     chunks.remove_ticket(nearby_ticket);
     chunks.remove_ticket(far_ticket);
     for _ in 0..50 {

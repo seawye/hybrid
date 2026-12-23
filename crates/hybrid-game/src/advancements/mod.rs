@@ -27,7 +27,7 @@ pub use tracking::tick as tracking_tick;
 pub use trigger::{Event, Snapshot, TriggerContext, TriggerKind, WithProgress};
 pub use view::{
     RemoteAward, RemoteKill, award_remote_kill, fire, killed_by_remote, listens, looked_at,
-    resolve_combat, snapshot, snapshot_with, take_remote_kills,
+    resolve_combat, snapshot, snapshot_with, snapshots, take_remote_kills,
 };
 
 use std::collections::BTreeMap;
@@ -35,7 +35,10 @@ use std::collections::BTreeMap;
 use hybrid_protocol::packets::play::clientbound::{AdvancementDisplay, AdvancementEntry};
 use hybrid_protocol::text::{Color, Component, HoverEvent, NamedColor};
 use hybrid_protocol::types::Identifier;
-pub use progress::{Completed, DoneFn, DoneGate, Grant, GrantFn, GrantGate, PlayerAdvancements};
+pub use progress::{
+    AwardEvents, AwardWorld, Completed, DoneFn, DoneGate, Grant, GrantFn, GrantGate,
+    PlayerAdvancements, SlotChange, fire_slot_changes,
+};
 use serde_json::Value;
 
 use hybrid_data::registry::qualify;
@@ -310,6 +313,10 @@ fn parse(id: &str, text: &str) -> Res<Advancement> {
     })
 }
 
+/// Most parents an advancement has: the layout walks the tree recursively, and a longer chain
+/// would exhaust the stack.
+const MAX_DEPTH: usize = 1000;
+
 impl Advancements {
     /// Parses the advancement files (id → JSON) in id order, builds the tree and lays out the
     /// tabs. Invalid files are left out and listed in [`Advancements::errors`].
@@ -386,7 +393,8 @@ impl Advancements {
         set
     }
 
-    /// `AdvancementTree.addAll`: passes over the advancements until no more fit.
+    /// `AdvancementTree.addAll`: passes over the advancements until no more fit. One deeper than
+    /// [`MAX_DEPTH`] does not fit either.
     fn build_tree(&mut self) {
         let mut pending: Vec<u32> = (0..self.list.len())
             .filter_map(|i| u32::try_from(i).ok())
@@ -398,7 +406,12 @@ impl Advancements {
                 let parent = match self.get(i).and_then(|a| a.parent_id.clone()) {
                     None => None,
                     Some(p) => match self.by_id.get(&p).copied() {
-                        Some(pi) if self.get(pi).is_some_and(|a| a.in_tree) => Some(pi),
+                        Some(pi)
+                            if self.get(pi).is_some_and(|a| a.in_tree)
+                                && self.parents(pi).len() < MAX_DEPTH =>
+                        {
+                            Some(pi)
+                        }
                         _ => {
                             left.push(i);
                             continue;
@@ -938,5 +951,26 @@ mod tests {
         let mut out = Vec::new();
         set.descendants(r, &mut out);
         assert_eq!(out, vec![a, c, b]);
+    }
+
+    /// A chain longer than [`MAX_DEPTH`] ends there instead of exhausting the stack.
+    #[test]
+    fn long_parent_chains_are_cut() {
+        let files = (0..3000)
+            .map(|i| {
+                let parent = (i > 0).then(|| format!("minecraft:c{:05}", i - 1));
+                (format!("minecraft:c{i:05}"), adv(parent.as_deref(), i == 0))
+            })
+            .collect();
+        let set = Advancements::load(&files);
+        let in_tree = |i: usize| {
+            let index = set.index(&format!("minecraft:c{i:05}")).unwrap();
+            set.get(index).unwrap().in_tree
+        };
+        assert!(in_tree(MAX_DEPTH));
+        assert!(!in_tree(MAX_DEPTH + 1));
+        let mut out = Vec::new();
+        set.descendants(set.index("minecraft:c00000").unwrap(), &mut out);
+        assert_eq!(out.len(), MAX_DEPTH);
     }
 }

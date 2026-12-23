@@ -730,7 +730,7 @@ fn set_moved_path(t: &mut Tick<'_, '_>, path: Option<Path>, speed: f64) -> bool 
     };
     let same = {
         let nav = &mut t.mob().nav;
-        let same = nav.path.as_ref().is_some_and(|p| new.same_nodes(p));
+        let same = nav.path.as_ref().is_some_and(|p| new.same_nodes(&p.nodes));
         if !same {
             nav.path = Some(new);
             t.ents.note_pathing(t.id);

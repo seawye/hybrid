@@ -122,6 +122,8 @@ impl ChunkSystem {
             return;
         }
         let codec = Arc::clone(&self.slots.codec);
+        // Their stored heightmaps may be wrong ([`ChunkGenerator::plugins_write_blocks`]).
+        let prime = self.slots.generator.plugins_write_blocks();
         let tx = self.done_tx.clone();
         let (priority, urgent) = self.protos.get(&pos).map_or(
             (job_priority(MAX_LEVEL + NOT_URGENT, MAX_LEVEL, 0), false),
@@ -132,7 +134,7 @@ impl ChunkSystem {
             },
         );
         super::step::spawn_step(
-            &*self.slots.executor,
+            &self.slots,
             urgent,
             priority,
             Box::new(move || {
@@ -140,9 +142,14 @@ impl ChunkSystem {
                     guard::decode(pos, || {
                         record
                             .map(|(meta, bytes)| {
-                                codec
-                                    .decode(pos, &meta, &bytes)
-                                    .map(|chunk| chunk.map(Box::new))
+                                codec.decode(pos, &meta, &bytes).map(|chunk| {
+                                    chunk.map(|mut chunk| {
+                                        if prime {
+                                            chunk.chunk.prime_live_heightmaps();
+                                        }
+                                        Box::new(chunk)
+                                    })
+                                })
                             })
                             .transpose()
                     })

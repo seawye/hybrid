@@ -314,9 +314,6 @@ impl DataHolder for PluginData<'_> {
 
     fn set_data(&self, key: &str, kind: u32, bytes: &[u8]) -> Result<()> {
         let key = full_key(key)?;
-        if bytes.len() > abi::data_limits::MAX_VALUE as usize {
-            return Err(Error::new(ErrorCode::Limit, "the value is too long"));
-        }
         let (id, payload) = nbt::from_value(kind, bytes)?;
         let mut entries = self.entries()?;
         match entries.iter_mut().find(|e| e.name == key) {

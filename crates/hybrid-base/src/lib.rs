@@ -13,6 +13,7 @@ pub mod java_int_map;
 pub mod java_long_set;
 pub mod jcast;
 pub mod jmath;
+pub mod log_limit;
 pub mod math;
 mod mth_tables;
 #[cfg(feature = "peak-alloc")]

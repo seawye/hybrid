@@ -156,16 +156,15 @@ pub(super) fn add_bare(
         return false;
     }
     let gate = bare::Gate::of(ents, id, source);
-    if gate.is_some()
-        && let Some(fx) = ents.effects_mut(id)
-    {
-        fx.set_cause(cause);
-    }
     if ents.mob(id).is_some() {
         let Some(m) = bare::Holder::of(ents, id, gate.as_ref()) else {
             return false;
         };
-        return active::add_from(&mut BareMobHost { m, kind, gate }, new, source);
+        let mut host = BareMobHost { m, kind, gate };
+        if host.wants_effect_changes() {
+            host.effects().set_cause(cause);
+        }
+        return active::add_from(&mut host, new, source);
     }
     let Some(at) = ents.store.get(id).map(|e| (e.network_id().0, e.pos())) else {
         return false;
@@ -174,6 +173,9 @@ pub(super) fn add_bare(
         return false;
     };
     let mut host = BareHost { player, gate };
+    if host.wants_effect_changes() {
+        host.effects().set_cause(cause);
+    }
     let changed = active::add_from(&mut host, new, source);
     if let Some(data) = ents.player_mut(id) {
         send_now(data, at);

@@ -114,14 +114,14 @@ fn nested_calls_need_the_flag_and_stop_at_the_depth_limit() {
 #[test]
 fn the_serial_lock_reenters_only_on_its_thread() {
     let lock = Arc::new(SerialLock::default());
-    let outer = lock.lock();
+    let outer = lock.lock(&mut ());
     // A nested call of the holding thread does not deadlock.
-    assert!(lock.lock().is_some());
+    assert!(lock.lock(&mut ()).is_some());
     let other = Arc::clone(&lock);
     let (tx, rx) = std::sync::mpsc::channel();
     #[allow(clippy::disallowed_methods, reason = "a test thread")]
     let thread = std::thread::spawn(move || {
-        let held = other.lock();
+        let held = other.lock(&mut ());
         let _ = tx.send(held.is_some());
     });
     assert!(
@@ -157,9 +157,9 @@ fn two_serialized_plugins_calling_each_other_on_two_threads_do_not_deadlock() {
         std::thread::Builder::new()
             .name(name.into())
             .spawn(move || {
-                let outer = own.lock();
+                let outer = own.lock(&mut ());
                 both_in.wait();
-                let inner = other.lock().is_some();
+                let inner = other.lock(&mut ()).is_some();
                 let _ = tx.send((outer.is_some(), inner));
             })
             .ok()
@@ -214,4 +214,121 @@ fn tick_events_without_listeners() {
     let per = start.elapsed().as_nanos() / u128::from(rounds);
     println!("tick start/end without listeners: {per} ns per tick");
     assert_eq!(fired, 0);
+}
+
+/// A world of the handover tests: a list of what was done to it.
+struct Log;
+
+impl hybrid_handover::Lend for Log {
+    type World<'a> = Vec<&'static str>;
+}
+
+/// What a callback holds while it waits for a plugin's lock: its world.
+struct Holding<'a>(&'a hybrid_handover::Slot<Log>, &'a mut Vec<&'static str>);
+
+impl crate::context::Held for Holding<'_> {
+    fn hold(&mut self, wait: &mut dyn FnMut()) {
+        self.0.hold(&mut *self.1, true, wait);
+    }
+}
+
+#[allow(clippy::disallowed_methods, reason = "test threads")]
+fn world_thread<R: Send + 'static>(
+    name: &str,
+    f: impl FnOnce() -> R + Send + 'static,
+) -> std::thread::JoinHandle<R> {
+    std::thread::Builder::new()
+        .name(name.into())
+        .spawn(f)
+        .expect("spawn")
+}
+
+/// Way H with a serialized plugin's lock: world A's thread holds the lock and asks for world B
+/// while B's thread waits for that lock. B's wait lends B, so A goes on and frees the lock.
+#[test]
+fn a_lock_wait_lends_its_world_to_the_lock_holder() {
+    use hybrid_handover::{Slot, end_leases};
+    let lock = Arc::new(SerialLock::default());
+    let (a, b) = (
+        Arc::new(Slot::<Log>::new("a")),
+        Arc::new(Slot::<Log>::new("b")),
+    );
+    let (locked, wait_locked) = std::sync::mpsc::channel();
+    let holder = {
+        let (lock, a, b) = (Arc::clone(&lock), Arc::clone(&a), Arc::clone(&b));
+        world_thread("world a", move || {
+            let mut world = Vec::new();
+            let guard = lock.lock(&mut Holding(&a, &mut world));
+            let _ = locked.send(());
+            // The gate holds the caller's own world while it waits for another one.
+            let result = a.hold(&mut world, false, || b.call(false, |w, _| w.push("from a")));
+            end_leases();
+            drop(guard);
+            result
+        })
+    };
+    wait_locked.recv().expect("locked");
+    let mut world = Vec::new();
+    let guard = lock.lock(&mut Holding(&b, &mut world));
+    assert!(guard.is_some());
+    drop(guard);
+    assert_eq!(holder.join().expect("world a"), Ok(()));
+    assert_eq!(world, ["from a"]);
+}
+
+/// The same through a ring of three worlds: A holds the lock and asks for B, B asks for C, and
+/// C waits for the lock. C's lock wait lends C to B, B's wait (or its next safe point) lends B
+/// to A, A frees the lock.
+#[test]
+fn a_ring_of_three_worlds_through_a_plugin_lock_does_not_hang() {
+    use hybrid_handover::{Slot, end_leases};
+    let lock = Arc::new(SerialLock::default());
+    let slots = ["a", "b", "c"].map(|name| Arc::new(Slot::<Log>::new(name)));
+    let (locked, wait_locked) = std::sync::mpsc::channel();
+    let a = {
+        let (lock, slots) = (Arc::clone(&lock), slots.clone());
+        world_thread("world a", move || {
+            let mut world = Vec::new();
+            let guard = lock.lock(&mut Holding(&slots[0], &mut world));
+            let _ = locked.send(());
+            let result = slots[0].hold(&mut world, false, || {
+                slots[1].call(false, |w, _| w.push("a"))
+            });
+            end_leases();
+            drop(guard);
+            result
+        })
+    };
+    wait_locked.recv().expect("locked");
+    while !slots[1].pending() {
+        std::thread::yield_now();
+    }
+    let b = {
+        let slots = slots.clone();
+        world_thread("world b", move || {
+            let mut world = Vec::new();
+            let result = slots[1].hold(&mut world, false, || {
+                slots[2].call(false, |w, _| w.push("b"))
+            });
+            end_leases();
+            // The world ticks on: its next safe points serve what still waits for it.
+            while world.is_empty() {
+                slots[1].serve(&mut world, true);
+                std::thread::yield_now();
+            }
+            (result, world)
+        })
+    };
+    let mut world = Vec::new();
+    let guard = lock.lock(&mut Holding(&slots[2], &mut world));
+    assert!(guard.is_some());
+    drop(guard);
+    // Got the lock without waiting (A was done): the next safe points serve B.
+    while world.is_empty() {
+        slots[2].serve(&mut world, true);
+        std::thread::yield_now();
+    }
+    assert_eq!(a.join().expect("world a"), Ok(()));
+    assert_eq!(b.join().expect("world b"), (Ok(()), vec!["a"]));
+    assert_eq!(world, ["b"]);
 }

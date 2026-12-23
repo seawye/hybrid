@@ -2,6 +2,7 @@
 //! plugin passes back belongs to a callback of this thread that still runs.
 
 use std::cell::RefCell;
+use std::sync::Arc;
 
 use hybrid_abi as abi;
 
@@ -15,8 +16,16 @@ pub(crate) struct CallCtx<'w, 'p> {
     pub(crate) worlds: Option<&'w mut dyn GlobalWorlds>,
     exclusive: bool,
     pub(crate) allow_transfer: bool,
+    /// The worlds this callback wrote into through a handover: its reads of their players then
+    /// go to their owners too, so it reads its own writes.
+    handed: Handed,
+    /// Whether this is a call through a thread's context outside every callback
+    /// ([`thread_ctx`]).
+    pub(crate) thread: bool,
     /// The plugin called.
     pub(crate) plugin: &'p Plugin,
+    /// The callback on this thread, for the writes it queues ([`calling_callback`]).
+    serial: u64,
 }
 
 impl<'w, 'p> CallCtx<'w, 'p> {
@@ -26,8 +35,29 @@ impl<'w, 'p> CallCtx<'w, 'p> {
             worlds: None,
             exclusive: false,
             allow_transfer: false,
+            handed: Handed(0),
+            thread: false,
             plugin,
+            serial: next_serial(),
         }
+    }
+
+    /// The context of one host call through a thread's context ([`thread_ctx`]): no world, so
+    /// the host gate hands every owner-bound call to the subject's owner.
+    pub(crate) fn thread(plugin: &'p Plugin) -> Self {
+        let mut ctx = CallCtx::new(None, plugin);
+        ctx.thread = true;
+        ctx
+    }
+
+    /// Records that this callback wrote into world `index` through a handover.
+    pub(crate) fn hand_into(&mut self, index: u32) {
+        self.handed.0 |= Handed::bit(index);
+    }
+
+    /// The worlds this callback wrote into through a handover.
+    pub(crate) fn handed_worlds(&self) -> Handed {
+        self.handed
     }
 
     /// A context of the global owner, with every loaded world.
@@ -37,7 +67,10 @@ impl<'w, 'p> CallCtx<'w, 'p> {
             worlds: Some(worlds),
             exclusive: true,
             allow_transfer: false,
+            handed: Handed(0),
+            thread: false,
             plugin,
+            serial: next_serial(),
         }
     }
 
@@ -47,13 +80,7 @@ impl<'w, 'p> CallCtx<'w, 'p> {
         if plugin.info.exclusive_lifecycle() {
             CallCtx::global(worlds, plugin)
         } else {
-            CallCtx {
-                world: None,
-                worlds: None,
-                exclusive: false,
-                allow_transfer: false,
-                plugin,
-            }
+            CallCtx::new(None, plugin)
         }
     }
 
@@ -76,7 +103,8 @@ impl<'w, 'p> CallCtx<'w, 'p> {
     /// check ([`ctx`]).
     pub(crate) fn as_raw(&mut self) -> *mut abi::Context {
         let raw = std::ptr::from_mut(self);
-        LIVE.with_borrow_mut(|live| live.push(raw.addr()));
+        let world = self.world.as_deref().map(crate::api::Owned::handle);
+        LIVE.with_borrow_mut(|live| live.push((raw.addr(), world)));
         raw.cast()
     }
 }
@@ -85,30 +113,204 @@ impl Drop for CallCtx<'_, '_> {
     fn drop(&mut self) {
         let addr = std::ptr::from_mut(self).addr();
         LIVE.with_borrow_mut(|live| {
-            if let Some(i) = live.iter().rposition(|&a| a == addr) {
+            if let Some(i) = live.iter().rposition(|&(a, _)| a == addr) {
                 live.swap_remove(i);
             }
         });
     }
 }
 
+/// Worlds a callback wrote into through a handover, one bit per world index (the last bit
+/// for every index from 63 on).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Handed(u64);
+
+impl Handed {
+    fn bit(index: u32) -> u64 {
+        1 << index.min(63)
+    }
+
+    /// Whether world `index` is one of them.
+    pub(crate) fn contains(self, index: u32) -> bool {
+        self.0 & Handed::bit(index) != 0
+    }
+}
+
+/// What a call into a plugin holds while it waits for the plugin's lock ([`Plugin::call_in`]):
+/// nothing, or the context the call gets, whose worlds the wait lends to the threads that wait
+/// for them.
+///
+/// [`Plugin::call_in`]: crate::Plugin::call_in
+pub(crate) trait Held {
+    /// Runs `wait` while this thread holds what `self` has.
+    fn hold(&mut self, wait: &mut dyn FnMut());
+
+    /// The address of the context, for [`forget_live`].
+    fn live(&self) -> Option<usize> {
+        None
+    }
+}
+
+/// Forgets the context at `addr` on this thread: a call handed to it (the holder of a
+/// plugin's lock) made it live here, and it ends on the thread that made it.
+pub(crate) fn forget_live(addr: Option<usize>) {
+    let Some(addr) = addr else {
+        return;
+    };
+    LIVE.with_borrow_mut(|live| {
+        if let Some(i) = live.iter().rposition(|&(a, _)| a == addr) {
+            live.swap_remove(i);
+        }
+    });
+}
+
+impl Held for () {
+    fn hold(&mut self, wait: &mut dyn FnMut()) {
+        wait();
+    }
+}
+
+impl Held for &mut CallCtx<'_, '_> {
+    fn hold(&mut self, wait: &mut dyn FnMut()) {
+        if let Some(worlds) = self.worlds.as_deref_mut() {
+            return worlds.hold(wait);
+        }
+        let inner = crate::Inner::resolve(self.plugin.abi_id).map(|(inner, _)| inner);
+        let handover = inner.as_ref().and_then(|i| i.server()?.handover());
+        match (self.world.as_deref_mut(), handover) {
+            (Some(world), Some(handover)) => handover.hold(world, wait),
+            _ => wait(),
+        }
+    }
+
+    fn live(&self) -> Option<usize> {
+        Some(std::ptr::from_ref::<CallCtx<'_, '_>>(&**self).addr())
+    }
+}
+
+/// A thread's context for plugin code outside every callback ([`thread_ctx`]): only the
+/// plugin it names. Each host call through it runs with a [`CallCtx::thread`] of its own.
+struct ThreadCtx {
+    plugin: Arc<Plugin>,
+}
+
+/// The context of plugin code that runs on this thread outside every callback
+/// ([`abi::scheduler::Scheduler::thread_ctx`]); it lives until the thread ends.
+pub(crate) fn thread_ctx(plugin: &Arc<Plugin>) -> *mut abi::Context {
+    THREAD_CTXS.with_borrow_mut(|ctxs| {
+        if !ctxs.iter().any(|c| c.plugin.abi_id == plugin.abi_id) {
+            ctxs.push(Box::new(ThreadCtx {
+                plugin: Arc::clone(plugin),
+            }));
+        }
+        let found = ctxs
+            .iter()
+            .find(|c| c.plugin.abi_id == plugin.abi_id)
+            .map_or(std::ptr::null(), |c| std::ptr::from_ref::<ThreadCtx>(c));
+        found.cast::<abi::Context>().cast_mut()
+    })
+}
+
+/// The plugin of a context [`thread_ctx`] gave this thread; `None` for any other pointer.
+pub(crate) fn thread_plugin(raw: *mut abi::Context) -> Option<Arc<Plugin>> {
+    THREAD_CTXS.with_borrow(|ctxs| {
+        ctxs.iter()
+            .find(|c| std::ptr::from_ref::<ThreadCtx>(c).addr() == raw.addr())
+            .map(|c| Arc::clone(&c.plugin))
+    })
+}
+
 thread_local! {
-    /// The contexts handed to callbacks of this thread that are still running ([`ctx`]).
-    static LIVE: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+    /// The contexts handed to callbacks of this thread that are still running ([`ctx`]), each
+    /// with its world.
+    static LIVE: RefCell<Vec<(usize, Option<abi::WorldHandle>)>> =
+        const { RefCell::new(Vec::new()) };
     /// The contexts host functions of this thread hold right now ([`ctx`]), with the plugin
-    /// each belongs to.
-    static IN_USE: RefCell<Vec<(usize, abi::PluginId)>> = const { RefCell::new(Vec::new()) };
+    /// and the callback each belongs to.
+    static IN_USE: RefCell<Vec<(usize, abi::PluginId, u64)>> = const { RefCell::new(Vec::new()) };
+    /// The caller of the host call this thread makes through its own context
+    /// ([`calling_from_thread`]), as `IN_USE` has a callback's.
+    static THREAD_CALLER: std::cell::Cell<Option<(abi::PluginId, u64)>> =
+        const { std::cell::Cell::new(None) };
+    /// The contexts of this thread outside every callback ([`thread_ctx`]), one per plugin.
+    #[allow(clippy::vec_box, reason = "plugins hold their addresses, which must not move")]
+    static THREAD_CTXS: RefCell<Vec<Box<ThreadCtx>>> = const { RefCell::new(Vec::new()) };
+    /// The serial of this thread's last callback context.
+    static SERIAL: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+fn next_serial() -> u64 {
+    SERIAL.with(|s| {
+        let next = s.get().wrapping_add(1);
+        s.set(next);
+        next
+    })
+}
+
+/// The world of the innermost callback running on this thread; `None` outside every callback
+/// and for one without a world of its own.
+pub(crate) fn callback_world() -> Option<abi::WorldHandle> {
+    LIVE.with_borrow(|live| live.last().and_then(|&(_, world)| world))
 }
 
 /// The plugin whose context the innermost host function of this thread holds: the caller of
 /// an owner-bound function.
 pub(crate) fn calling_plugin() -> Option<abi::PluginId> {
-    IN_USE.with_borrow(|held| held.last().map(|&(_, plugin)| plugin))
+    calling_callback().map(|(plugin, _)| plugin)
 }
 
-/// A context a host function holds; [`ctx`] refuses it to others until dropped.
+/// The plugin and the callback of the innermost host function of this thread: who made a
+/// write that waits for its world ([`crate::api::write_behind`]).
+pub(crate) fn calling_callback() -> Option<(abi::PluginId, u64)> {
+    IN_USE
+        .with_borrow(|held| held.last().map(|&(_, plugin, serial)| (plugin, serial)))
+        .or_else(|| THREAD_CALLER.get())
+}
+
+/// Runs `f`, a host call through a thread's context ([`thread_ctx`]), with its plugin as the
+/// caller: the persistent data it reads by key, or a write it queues, asks for it.
+pub(crate) fn calling_from_thread<R>(
+    plugin: &Plugin,
+    f: impl FnOnce(&mut CallCtx<'_, '_>) -> R,
+) -> R {
+    struct Restore(Option<(abi::PluginId, u64)>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            THREAD_CALLER.set(self.0);
+        }
+    }
+    let mut ctx = CallCtx::thread(plugin);
+    let _restore = Restore(THREAD_CALLER.replace(Some((plugin.abi_id, ctx.serial))));
+    f(&mut ctx)
+}
+
+/// A queued write runs for the plugin and callback that made it: the host functions it calls
+/// see them as their caller.
+pub(crate) struct Calling(());
+
+impl Calling {
+    pub(crate) fn new(plugin: abi::PluginId, callback: u64) -> Calling {
+        // Address 0 is no context, so `ctx` never takes it for one.
+        IN_USE.with_borrow_mut(|held| held.push((0, plugin, callback)));
+        Calling(())
+    }
+}
+
+impl Drop for Calling {
+    fn drop(&mut self) {
+        IN_USE.with_borrow_mut(|held| {
+            if let Some(i) = held.iter().rposition(|&(a, _, _)| a == 0) {
+                held.remove(i);
+            }
+        });
+    }
+}
+
+/// A context a host function holds; [`ctx`] refuses it to others until dropped. The worlds
+/// this thread opened for the callback are its own meanwhile ([`hybrid_handover::back`]).
 pub(crate) struct CtxRef<'a> {
     ctx: &'a mut CallCtx<'a, 'a>,
+    _back: hybrid_handover::Back,
 }
 
 impl<'a> std::ops::Deref for CtxRef<'a> {
@@ -129,7 +331,7 @@ impl Drop for CtxRef<'_> {
     fn drop(&mut self) {
         let addr = std::ptr::from_mut(&mut *self.ctx).addr();
         IN_USE.with_borrow_mut(|held| {
-            if let Some(i) = held.iter().rposition(|&(a, _)| a == addr) {
+            if let Some(i) = held.iter().rposition(|&(a, _, _)| a == addr) {
                 held.remove(i);
             }
         });
@@ -147,15 +349,54 @@ impl Drop for CtxRef<'_> {
 pub(crate) unsafe fn ctx<'a>(raw: *mut abi::Context) -> Option<CtxRef<'a>> {
     let addr = raw.addr();
     if raw.is_null()
-        || !LIVE.with_borrow(|live| live.contains(&addr))
-        || IN_USE.with_borrow(|held| held.iter().any(|&(a, _)| a == addr))
+        || !LIVE.with_borrow(|live| live.iter().any(|&(a, _)| a == addr))
+        || IN_USE.with_borrow(|held| held.iter().any(|&(a, _, _)| a == addr))
     {
         return None;
     }
     // SAFETY: guaranteed by the caller; no host function of this thread holds it.
     let ctx = unsafe { raw.cast::<CallCtx<'a, 'a>>().as_mut() }?;
-    IN_USE.with_borrow_mut(|held| held.push((addr, ctx.plugin.abi_id)));
-    Some(CtxRef { ctx })
+    IN_USE.with_borrow_mut(|held| held.push((addr, ctx.plugin.abi_id, ctx.serial)));
+    Some(CtxRef {
+        ctx,
+        _back: hybrid_handover::back(),
+    })
+}
+
+/// Runs a plugin's callback `call` with the context's pointer. A callback at a safe point of
+/// its worlds (a command, a scheduled task, a plugin's enable or disable) that runs at the top
+/// of this thread, not inside a host call, gets them open: while the plugin runs its own code
+/// outside host calls (a Java plugin waiting for its own threads to end), a thread that waits
+/// for one of these worlds takes it for its call instead of waiting for this one
+/// ([`hybrid_handover::away`]).
+pub(crate) fn open_call(
+    ctx: &mut CallCtx<'_, '_>,
+    call: impl FnOnce(*mut abi::Context) -> abi::Status,
+) -> abi::Status {
+    let raw = ctx.as_raw();
+    if IN_USE.with_borrow(|held| !held.is_empty()) {
+        return call(raw);
+    }
+    let mut call = Some(call);
+    let mut out = None;
+    let mut run = || {
+        if let Some(call) = call.take() {
+            out = Some(hybrid_handover::away(|| call(raw)));
+        }
+    };
+    let inner = crate::Inner::resolve(ctx.plugin.abi_id).map(|(inner, _)| inner);
+    let handover = inner.as_ref().and_then(|i| i.server()?.handover());
+    match (
+        ctx.worlds.as_deref_mut(),
+        ctx.world.as_deref_mut(),
+        handover,
+    ) {
+        (Some(worlds), _, _) => worlds.open(&mut run),
+        (None, Some(world), Some(handover)) => handover.open(world, &mut run),
+        _ => run(),
+    }
+    // `open` runs its callback once.
+    out.unwrap_or(abi::status::PANICKED)
 }
 
 /// Reborrows an optional world for one call.
@@ -170,12 +411,21 @@ pub(crate) fn reborrow<'s>(
 
 /// Access to the other, idle worlds during the server's input phase.
 pub trait PlayerWorlds {
-    /// Visits the idle world holding a player or serving a world read.
+    /// Visits the idle world holding a player or serving a world read. `write`: the visitor
+    /// changes that world. The visitor gets whether its call may fire events there (a write, or
+    /// a read of the whole world, which loads chunks): this thread then holds the other idle
+    /// worlds, so the plugin calls of those events reach them.
     fn visit(
         &mut self,
         subject: &crate::api::Subject,
-        visitor: &mut dyn FnMut(&mut dyn crate::api::World),
+        write: bool,
+        visitor: &mut dyn FnMut(&mut dyn crate::api::World, bool),
     );
+
+    /// Whether world `index` is one of these: [`Self::visit`] asked it already.
+    fn has(&self, _index: u32) -> bool {
+        false
+    }
 }
 
 thread_local! {
@@ -195,20 +445,32 @@ pub fn with_player_worlds<R>(mut peers: &mut dyn PlayerWorlds, f: impl FnOnce() 
     f()
 }
 
+/// Whether world `index` is one of the other worlds lent to this thread's input phase
+/// ([`with_player_worlds`]), which [`visit_peer`] asks.
+pub(crate) fn peer_has(index: u32) -> bool {
+    with_peers(|peers| peers.has(index)).unwrap_or(false)
+}
+
 pub(crate) fn visit_peer(
     subject: &crate::api::Subject,
-    visitor: &mut dyn FnMut(&mut dyn crate::api::World),
+    write: bool,
+    visitor: &mut dyn FnMut(&mut dyn crate::api::World, bool),
 ) {
+    with_peers(|peers| peers.visit(subject, write, visitor));
+}
+
+/// Runs `f` with the other worlds lent to this thread ([`with_player_worlds`]); None without
+/// them or while a call on them runs.
+fn with_peers<R>(f: impl FnOnce(&mut dyn PlayerWorlds) -> R) -> Option<R> {
     PEERS.with(|cell| {
-        let Ok(slot) = cell.try_borrow_mut() else {
-            return;
-        };
-        if !slot.is_null() {
-            // SAFETY: with_player_worlds installs the address of its live local
-            // reference on this thread only and restores it even on unwind.
-            // The mutable borrow of the slot excludes reentrant access.
-            let peers = unsafe { &mut *slot.cast::<&mut dyn PlayerWorlds>() };
-            peers.visit(subject, visitor);
+        let slot = cell.try_borrow_mut().ok()?;
+        if slot.is_null() {
+            return None;
         }
-    });
+        // SAFETY: with_player_worlds installs the address of its live local
+        // reference on this thread only and restores it even on unwind.
+        // The mutable borrow of the slot excludes reentrant access.
+        let peers = unsafe { &mut *slot.cast::<&mut dyn PlayerWorlds>() };
+        Some(f(&mut **peers))
+    })
 }

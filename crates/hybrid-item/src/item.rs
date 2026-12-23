@@ -7,7 +7,7 @@ pub use hybrid_protocol::item::{ComponentPatch, ItemStack};
 use hybrid_data::block::{BLOCK_COUNT, BlockState};
 use hybrid_data::item::{BlockSet, ItemId, TOOLS, ToolInfo};
 use hybrid_protocol::codec::Reader;
-use hybrid_protocol::components::ids;
+use hybrid_protocol::components::{STACK_SIZES, ids};
 
 use crate::tags::TagSource;
 
@@ -98,11 +98,12 @@ pub fn item_id(stack: &ItemStack) -> ItemId {
     ItemId(stack.item)
 }
 
-/// `getMaxStackSize`: the `max_stack_size` component, patched or default.
+/// `getMaxStackSize`: the `max_stack_size` component, patched or default. Always in Vanilla's
+/// range (1 to 99): code that moves items relies on at least one fitting a slot.
 pub fn max_stack_size(stack: &ItemStack) -> i32 {
     if let Some(p) = stack.patch() {
         if let Some(v) = p.get(ids::MAX_STACK_SIZE).and_then(varint_value) {
-            return v;
+            return v.clamp(*STACK_SIZES.start(), *STACK_SIZES.end());
         }
         if p.is_removed(ids::MAX_STACK_SIZE) {
             return 1;
@@ -747,7 +748,7 @@ pub fn read_attribute_modifiers(data: &[u8]) -> Option<Vec<PatchedModifier>> {
         if r.varint().ok()? == 2 {
             let mut rest = r.rest();
             let before = rest.len();
-            let mut budget = hybrid_nbt::read::Budget::new(2 * 1024 * 1024, 512);
+            let mut budget = hybrid_nbt::read::Budget::input(before);
             hybrid_nbt::read::read_network(&mut rest, &mut budget).ok()?;
             r.take(before.checked_sub(rest.len())?).ok()?;
         }
@@ -807,6 +808,17 @@ pub fn slot_group_matches(group: u8, slot: EquipmentSlot) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stack_sizes_stay_in_range() {
+        for (value, size) in [(0, 1), (-1, 1), (5, 5), (1000, 99)] {
+            let mut stack = ItemStack::new(hybrid_data::item::ids::STONE.0, 1);
+            let mut wire = Vec::new();
+            hybrid_protocol::codec::write_varint(&mut wire, value);
+            stack.set_component(ids::MAX_STACK_SIZE, wire.into_boxed_slice());
+            assert_eq!(max_stack_size(&stack), size);
+        }
+    }
 
     #[test]
     fn equippable_defaults_and_patches() {

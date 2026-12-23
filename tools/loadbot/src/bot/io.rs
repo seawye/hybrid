@@ -189,6 +189,7 @@ impl Conn {
             inflater: Inflater::default(),
             metrics,
             view: crate::views::ClientView::default(),
+            later: Vec::new(),
         }
     }
 

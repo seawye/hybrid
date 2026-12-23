@@ -1,0 +1,420 @@
+{
+  "description": "Enchantment requirements on the attacker when a player is hurt: protection and immunity from data pack enchantments on player armour that look at the causing entity, the direct entity, the entities of the damage source, `is_direct` and the distance, for hits by mobs, players, arrows and without an attacker; then the weapon of the direct attacker (Breach and a data pack enchantment on a mob's weapon, a bow and a trident) with its damage, knockback, armour effectiveness and post attack effects.",
+  "tier": "fast",
+  "dimensions": true,
+  "datapack": "enchant_attacker",
+  "player_state": true,
+  "rules": {
+    "spawn_monsters": "false",
+    "natural_health_regeneration": "false"
+  },
+  "region": [
+    [
+      0,
+      -62,
+      0
+    ],
+    [
+      15,
+      -55,
+      15
+    ]
+  ],
+  "ticks": 330,
+  "entities": [
+    {
+      "name": "steve",
+      "type": "minecraft:player",
+      "pos": [
+        3.5,
+        -60.0,
+        2.5
+      ],
+      "rot": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "alex",
+      "type": "minecraft:player",
+      "pos": [
+        7.5,
+        -60.0,
+        2.5
+      ],
+      "rot": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "herobrine",
+      "type": "minecraft:player",
+      "pos": [
+        11.5,
+        -60.0,
+        2.5
+      ],
+      "rot": [
+        0,
+        0
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "summon minecraft:zombie 3.5 -60 12.5 {NoAI:1b,PersistenceRequired:1b,Tags:[\"z\"],UUID:[I;1,2,3,4],equipment:{head:{id:\"minecraft:stone\"}}}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "summon minecraft:husk 7.5 -60 12.5 {NoAI:1b,PersistenceRequired:1b,Tags:[\"h\"]}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "summon minecraft:skeleton 11.5 -60 12.5 {NoAI:1b,PersistenceRequired:1b,Tags:[\"s\"],equipment:{head:{id:\"minecraft:stone\"}}}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "summon minecraft:arrow 13.5 -59.5 13.5 {NoGravity:1b,Tags:[\"a\"]}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "attribute steve minecraft:max_health base set 200"
+    },
+    {
+      "tick": 2,
+      "op": "command",
+      "command": "effect give steve minecraft:instant_health 1 10 true"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "attribute alex minecraft:max_health base set 200"
+    },
+    {
+      "tick": 2,
+      "op": "command",
+      "command": "effect give alex minecraft:instant_health 1 10 true"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "attribute herobrine minecraft:max_health base set 200"
+    },
+    {
+      "tick": 2,
+      "op": "command",
+      "command": "effect give herobrine minecraft:instant_health 1 10 true"
+    },
+    {
+      "tick": 3,
+      "op": "command",
+      "command": "item replace entity steve armor.chest with minecraft:leather_chestplate[minecraft:enchantments={\"hybrid_test:ward\":1}]"
+    },
+    {
+      "tick": 3,
+      "op": "command",
+      "command": "item replace entity alex armor.legs with minecraft:leather_leggings[minecraft:enchantments={\"hybrid_test:shell\":1}]"
+    },
+    {
+      "tick": 3,
+      "op": "command",
+      "command": "item replace entity herobrine armor.feet with minecraft:leather_boots[minecraft:enchantments={\"hybrid_test:stoic\":1}]"
+    },
+    {
+      "tick": 8,
+      "op": "command",
+      "command": "damage steve 10 minecraft:mob_attack by @e[tag=z,limit=1]"
+    },
+    {
+      "tick": 8,
+      "op": "command",
+      "command": "damage alex 10 minecraft:mob_attack by @e[tag=z,limit=1]"
+    },
+    {
+      "tick": 8,
+      "op": "command",
+      "command": "damage herobrine 10 minecraft:mob_attack by @e[tag=z,limit=1]"
+    },
+    {
+      "tick": 20,
+      "op": "command",
+      "command": "damage steve 10 minecraft:player_attack by alex"
+    },
+    {
+      "tick": 20,
+      "op": "command",
+      "command": "damage alex 10 minecraft:player_attack by steve"
+    },
+    {
+      "tick": 20,
+      "op": "command",
+      "command": "damage herobrine 10 minecraft:player_attack by steve"
+    },
+    {
+      "tick": 32,
+      "op": "command",
+      "command": "damage steve 10 minecraft:arrow by @e[tag=a,limit=1] from @e[tag=z,limit=1]"
+    },
+    {
+      "tick": 32,
+      "op": "command",
+      "command": "damage alex 10 minecraft:arrow by @e[tag=a,limit=1] from @e[tag=z,limit=1]"
+    },
+    {
+      "tick": 32,
+      "op": "command",
+      "command": "damage herobrine 10 minecraft:arrow by @e[tag=a,limit=1] from @e[tag=z,limit=1]"
+    },
+    {
+      "tick": 44,
+      "op": "command",
+      "command": "damage steve 10 minecraft:arrow by @e[tag=a,limit=1] from alex"
+    },
+    {
+      "tick": 44,
+      "op": "command",
+      "command": "damage alex 10 minecraft:arrow by @e[tag=a,limit=1] from steve"
+    },
+    {
+      "tick": 44,
+      "op": "command",
+      "command": "damage herobrine 10 minecraft:arrow by @e[tag=a,limit=1] from steve"
+    },
+    {
+      "tick": 56,
+      "op": "command",
+      "command": "damage steve 10 minecraft:arrow by @e[tag=a,limit=1] from @e[tag=s,limit=1]"
+    },
+    {
+      "tick": 56,
+      "op": "command",
+      "command": "damage alex 10 minecraft:arrow by @e[tag=a,limit=1] from @e[tag=s,limit=1]"
+    },
+    {
+      "tick": 56,
+      "op": "command",
+      "command": "damage herobrine 10 minecraft:arrow by @e[tag=a,limit=1] from @e[tag=s,limit=1]"
+    },
+    {
+      "tick": 68,
+      "op": "command",
+      "command": "damage steve 10 minecraft:mob_attack by @e[tag=h,limit=1]"
+    },
+    {
+      "tick": 68,
+      "op": "command",
+      "command": "damage alex 10 minecraft:mob_attack by @e[tag=h,limit=1]"
+    },
+    {
+      "tick": 68,
+      "op": "command",
+      "command": "damage herobrine 10 minecraft:mob_attack by @e[tag=h,limit=1]"
+    },
+    {
+      "tick": 80,
+      "op": "command",
+      "command": "damage steve 10 minecraft:magic"
+    },
+    {
+      "tick": 80,
+      "op": "command",
+      "command": "damage alex 10 minecraft:magic"
+    },
+    {
+      "tick": 80,
+      "op": "command",
+      "command": "damage herobrine 10 minecraft:magic"
+    },
+    {
+      "tick": 92,
+      "op": "command",
+      "command": "damage steve 10 minecraft:cactus"
+    },
+    {
+      "tick": 92,
+      "op": "command",
+      "command": "damage alex 10 minecraft:cactus"
+    },
+    {
+      "tick": 92,
+      "op": "command",
+      "command": "damage herobrine 10 minecraft:cactus"
+    },
+    {
+      "tick": 104,
+      "op": "attack_entity",
+      "entity": "alex",
+      "target": "steve"
+    },
+    {
+      "tick": 104,
+      "op": "attack_entity",
+      "entity": "steve",
+      "target": "alex"
+    },
+    {
+      "tick": 116,
+      "op": "attack_entity",
+      "entity": "alex",
+      "target": "herobrine"
+    },
+    {
+      "tick": 128,
+      "op": "command",
+      "command": "summon minecraft:arrow 3.5 -59 4.0 {Motion:[0.0,0.0,-1.0],Owner:[I;1,2,3,4]}"
+    },
+    {
+      "tick": 128,
+      "op": "command",
+      "command": "summon minecraft:arrow 7.5 -59 4.0 {Motion:[0.0,0.0,-1.0],Owner:[I;1,2,3,4]}"
+    },
+    {
+      "tick": 128,
+      "op": "command",
+      "command": "summon minecraft:arrow 11.5 -59 4.0 {Motion:[0.0,0.0,-1.0],Owner:[I;1,2,3,4]}"
+    },
+    {
+      "tick": 140,
+      "op": "command",
+      "command": "summon minecraft:arrow 3.5 -59 4.0 {Motion:[0.0,0.0,-1.0]}"
+    },
+    {
+      "tick": 140,
+      "op": "command",
+      "command": "summon minecraft:arrow 7.5 -59 4.0 {Motion:[0.0,0.0,-1.0]}"
+    },
+    {
+      "tick": 140,
+      "op": "command",
+      "command": "summon minecraft:arrow 11.5 -59 4.0 {Motion:[0.0,0.0,-1.0]}"
+    },
+    {
+      "tick": 152,
+      "op": "command",
+      "command": "item replace entity steve armor.chest with minecraft:diamond_chestplate"
+    },
+    {
+      "tick": 152,
+      "op": "command",
+      "command": "item replace entity steve armor.legs with minecraft:diamond_leggings"
+    },
+    {
+      "tick": 152,
+      "op": "command",
+      "command": "item replace entity alex armor.chest with minecraft:diamond_chestplate"
+    },
+    {
+      "tick": 152,
+      "op": "command",
+      "command": "item replace entity alex armor.legs with minecraft:diamond_leggings"
+    },
+    {
+      "tick": 152,
+      "op": "command",
+      "command": "item replace entity herobrine armor.chest with minecraft:diamond_chestplate"
+    },
+    {
+      "tick": 152,
+      "op": "command",
+      "command": "item replace entity herobrine armor.legs with minecraft:diamond_leggings"
+    },
+    {
+      "tick": 152,
+      "op": "command",
+      "command": "item replace entity @e[tag=z,limit=1] weapon.mainhand with minecraft:mace[minecraft:enchantments={\"minecraft:breach\":4}]"
+    },
+    {
+      "tick": 152,
+      "op": "command",
+      "command": "item replace entity @e[tag=h,limit=1] weapon.mainhand with minecraft:iron_sword[minecraft:enchantments={\"hybrid_test:venom\":1}]"
+    },
+    {
+      "tick": 156,
+      "op": "command",
+      "command": "damage steve 10 minecraft:mob_attack by @e[tag=z,limit=1]"
+    },
+    {
+      "tick": 156,
+      "op": "command",
+      "command": "damage alex 10 minecraft:mob_attack by @e[tag=h,limit=1]"
+    },
+    {
+      "tick": 168,
+      "op": "command",
+      "command": "item replace entity @e[tag=z,limit=1] weapon.mainhand with minecraft:iron_sword[minecraft:enchantments={\"hybrid_test:venom\":1}]"
+    },
+    {
+      "tick": 169,
+      "op": "command",
+      "command": "damage steve 10 minecraft:mob_attack by @e[tag=z,limit=1]"
+    },
+    {
+      "tick": 169,
+      "op": "command",
+      "command": "damage alex 10 minecraft:arrow by @e[tag=a,limit=1] from @e[tag=z,limit=1]"
+    },
+    {
+      "tick": 182,
+      "op": "command",
+      "command": "summon minecraft:arrow 3.5 -59 4.0 {Motion:[0.0,0.0,-1.0],Owner:[I;1,2,3,4],weapon:{id:\"minecraft:bow\",count:1,components:{\"minecraft:enchantments\":{\"hybrid_test:venom\":1}}}}"
+    },
+    {
+      "tick": 182,
+      "op": "command",
+      "command": "summon minecraft:arrow 7.5 -59 4.0 {Motion:[0.0,0.0,-1.0],Owner:[I;1,2,3,4],weapon:{id:\"minecraft:bow\",count:1,components:{\"minecraft:enchantments\":{\"hybrid_test:venom\":1}}}}"
+    },
+    {
+      "tick": 182,
+      "op": "command",
+      "command": "summon minecraft:arrow 11.5 -59 4.0 {Motion:[0.0,0.0,-1.0],Owner:[I;1,2,3,4],weapon:{id:\"minecraft:bow\",count:1,components:{\"minecraft:enchantments\":{\"hybrid_test:venom\":1}}}}"
+    },
+    {
+      "tick": 196,
+      "op": "command",
+      "command": "summon minecraft:arrow 3.5 -59 4.0 {Motion:[0.0,0.0,-1.0],weapon:{id:\"minecraft:bow\",count:1,components:{\"minecraft:enchantments\":{\"hybrid_test:venom\":1}}}}"
+    },
+    {
+      "tick": 196,
+      "op": "command",
+      "command": "summon minecraft:arrow 7.5 -59 4.0 {Motion:[0.0,0.0,-1.0],weapon:{id:\"minecraft:bow\",count:1,components:{\"minecraft:enchantments\":{\"hybrid_test:venom\":1}}}}"
+    },
+    {
+      "tick": 196,
+      "op": "command",
+      "command": "summon minecraft:arrow 11.5 -59 4.0 {Motion:[0.0,0.0,-1.0],weapon:{id:\"minecraft:bow\",count:1,components:{\"minecraft:enchantments\":{\"hybrid_test:venom\":1}}}}"
+    },
+    {
+      "tick": 210,
+      "op": "command",
+      "command": "summon minecraft:trident 3.5 -59 4.0 {Motion:[0.0,0.0,-1.0],Owner:[I;1,2,3,4],item:{id:\"minecraft:trident\",count:1,components:{\"minecraft:enchantments\":{\"hybrid_test:venom\":1}}}}"
+    },
+    {
+      "tick": 210,
+      "op": "command",
+      "command": "summon minecraft:trident 7.5 -59 4.0 {Motion:[0.0,0.0,-1.0],Owner:[I;1,2,3,4],item:{id:\"minecraft:trident\",count:1,components:{\"minecraft:enchantments\":{\"hybrid_test:venom\":1}}}}"
+    },
+    {
+      "tick": 210,
+      "op": "command",
+      "command": "summon minecraft:trident 11.5 -59 4.0 {Motion:[0.0,0.0,-1.0],Owner:[I;1,2,3,4],item:{id:\"minecraft:trident\",count:1,components:{\"minecraft:enchantments\":{\"hybrid_test:venom\":1}}}}"
+    },
+    {
+      "tick": 270,
+      "op": "command",
+      "command": "item replace entity steve armor.chest with minecraft:leather_chestplate[minecraft:enchantments={\"hybrid_test:ward\":1}]"
+    },
+    {
+      "tick": 270,
+      "op": "command",
+      "command": "summon minecraft:zombie 3.5 -60 3.4 {PersistenceRequired:1b,attributes:[{id:\"minecraft:movement_speed\",base:0.0},{id:\"minecraft:attack_damage\",base:10.0}],equipment:{head:{id:\"minecraft:stone\"}}}"
+    }
+  ]
+}

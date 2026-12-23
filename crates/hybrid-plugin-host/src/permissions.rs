@@ -2,10 +2,12 @@
 //! operators.
 
 use std::sync::PoisonError;
+use std::sync::atomic::Ordering;
 
 use hybrid_abi::{self as abi, status};
 
-use crate::{Inner, Location, PermissionCheck};
+use crate::api::{Error, Result};
+use crate::{Inner, Location, PermissionCheck, Plugin};
 
 /// The permission provider's answer, or the default (operators have every node).
 pub(crate) fn has_permission(
@@ -112,13 +114,85 @@ pub(crate) fn default_permission(inner: &Inner, node: &str, operator: bool) -> b
         .unwrap_or_else(|| DEFAULT_TRUE.contains(&node) || operator)
 }
 
+/// Who has a registered permission node when no provider decides.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct NodeDefault {
+    /// The plugin that registered it.
+    pub(crate) plugin: u32,
+    /// One of [`abi::commands::permission_default`].
+    pub(crate) fallback: u32,
+}
+
+/// The first parts of the nodes the server itself checks, as [`namespace`] writes them.
+const SERVER_NODES: [&str; 6] = [
+    "minecraft",
+    "bukkit",
+    "spigot",
+    "paper",
+    "hybrid",
+    "vanillite",
+];
+
+/// A plugin's name or a node's first part without what authors write in different ways:
+/// `My-Plugin`, `my_plugin` and `myplugin` are one.
+fn namespace(name: &str) -> String {
+    name.chars()
+        .filter(|c| c.is_alphanumeric() || *c == '*')
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Whether `plugin` may decide who has `node`: a child plugin (one that runs in a sandbox) may
+/// not for the server's nodes, wildcards and nodes named after another plugin.
+pub(crate) fn check_node(inner: &Inner, plugin: &Plugin, node: &str) -> Result<()> {
+    if plugin.parent.is_none() {
+        return Ok(());
+    }
+    let first = namespace(node.split('.').next().unwrap_or_default());
+    let denied = |whose: &str| {
+        Err(Error::new(
+            status::DENIED,
+            format!("the permission node {node} belongs to {whose}"),
+        ))
+    };
+    if first.is_empty() || first.contains('*') || SERVER_NODES.contains(&first.as_str()) {
+        return denied("the server");
+    }
+    let named = |name: &str| namespace(name) == first;
+    let other = inner
+        .plugins
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .filter(|p| p.local != plugin.local && !p.removed.load(Ordering::Acquire))
+        .any(|p| named(p.id()) || named(&p.manifest.name));
+    let hosted = || {
+        let hosted = inner.hosted.read().unwrap_or_else(PoisonError::into_inner);
+        hosted.iter().flat_map(|(_, h)| h).any(|p| named(&p.name))
+    };
+    if other || hosted() {
+        return denied("another plugin");
+    }
+    Ok(())
+}
+
+impl Inner {
+    /// Forgets the defaults plugin `local` registered.
+    pub(crate) fn drop_permission_defaults(&self, local: u32) {
+        self.permission_defaults
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|_, d| d.plugin != local);
+    }
+}
+
 /// The default a plugin registered for a node.
 pub(crate) fn registered_default(inner: &Inner, node: &str, operator: bool) -> Option<bool> {
     let defaults = inner
         .permission_defaults
         .read()
         .unwrap_or_else(PoisonError::into_inner);
-    match defaults.get(node).copied()? {
+    match defaults.get(node)?.fallback {
         abi::commands::permission_default::TRUE => Some(true),
         abi::commands::permission_default::FALSE => Some(false),
         abi::commands::permission_default::NOT_OP => Some(!operator),
@@ -177,6 +251,12 @@ impl Grants {
     fn changed(&self, list: &[Grant]) {
         self.any
             .store(!list.is_empty(), std::sync::atomic::Ordering::Release);
+    }
+
+    /// How many grants a plugin has.
+    pub(crate) fn count(&self, plugin: &str) -> usize {
+        let list = self.list.read().unwrap_or_else(PoisonError::into_inner);
+        list.iter().filter(|g| g.plugin == plugin).count()
     }
 
     /// Adds a grant; its handle.

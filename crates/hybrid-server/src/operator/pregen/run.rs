@@ -1,21 +1,17 @@
 //! A world's part of a pregeneration, kept with its chunk requests: the chunks of the area are
-//! looked up in their order ([`super::Order`]) in the world's chunk store
-//! ([`StoreOp::Meta`], answered from the region index without reading the chunk), and only the chunks that are missing or not finished get a ticket. A record
-//! whose status the store does not know (Anvil files keep none in their header) counts as
-//! there: Vanilla saves only chunks it generated.
+//! looked up in their order ([`super::Order`]) in the world's chunk store ([`StoredStatuses`]),
+//! and only the chunks that are missing or not finished get a ticket: a world also holds
+//! chunks saved during their generation, at the edges of what was loaded. A chunk whose record
+//! cannot be read gets a ticket too, so its load reports it ([`Run::give_up_refused`]).
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::sync::mpsc::Receiver;
 
 use hybrid_base::ChunkPos;
 use hybrid_base::hash::FxHashMap;
-use hybrid_chunk::slots::{
-    ChunkStatus, ChunkStore, Completion, CompletionTarget, DimensionId, Priority, RecordKey,
-    RecordMeta, StoreOp, StoreResult, Token,
-};
-use hybrid_world::chunks::{AdmissionKind, ChunkCapture, FULL_LEVEL, TicketId};
+use hybrid_chunk::slots::{ChunkStatus, Priority};
+use hybrid_world::chunks::{AdmissionKind, FULL_LEVEL, StoredStatuses, TicketId};
 
 use hybrid_platform::time::{Duration, Instant};
 
@@ -71,14 +67,6 @@ impl Ring {
     }
 }
 
-/// The world's chunk store and its inbox.
-struct Lookups {
-    store: Arc<dyn ChunkStore>,
-    dimension: DimensionId,
-    target: CompletionTarget,
-    results: Receiver<Completion>,
-}
-
 /// A world's part of a pregeneration.
 pub(crate) struct Run {
     job: Arc<Job>,
@@ -87,12 +75,10 @@ pub(crate) struct Run {
     order: Order,
     /// While the spiral part is open: the ring `next` is in.
     ring: Option<Ring>,
-    store: Option<Lookups>,
-    next_token: u64,
-    /// The lookups in flight by batch: position and chunk of each op, ops unanswered.
-    batches: FxHashMap<u64, (Vec<(u64, ChunkPos)>, usize)>,
-    /// Lookups unanswered.
-    looking: usize,
+    /// The lookups in the world's chunk store, each with its position.
+    statuses: Option<StoredStatuses>,
+    /// The chunks being looked up by position.
+    looking: BTreeMap<u64, ChunkPos>,
     /// Chunks to generate, waiting for a ticket: position, chunk.
     queue: VecDeque<(u64, ChunkPos)>,
     /// The chunks with a ticket: their position and ticket.
@@ -107,7 +93,7 @@ impl std::fmt::Debug for Run {
         f.debug_struct("Run")
             .field("job", &self.job)
             .field("next", &self.next)
-            .field("looking", &self.looking)
+            .field("looking", &self.looking.len())
             .field("queued", &self.queue.len())
             .field("admitted", &self.admitted.len())
             .finish_non_exhaustive()
@@ -122,10 +108,8 @@ impl Run {
             next,
             order,
             ring: open.then(|| Ring::at(next)),
-            store: None,
-            next_token: 0,
-            batches: FxHashMap::default(),
-            looking: 0,
+            statuses: None,
+            looking: BTreeMap::new(),
             queue: VecDeque::new(),
             admitted: FxHashMap::default(),
             room: false,
@@ -142,54 +126,29 @@ impl Run {
         self.job.skipped.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// Applies the answered lookups: chunks that exist are done, the others wait for a ticket.
+    /// Applies the answered lookups: finished chunks are done, the others wait for a ticket.
     fn apply_lookups(&mut self) {
-        let Some(store) = &self.store else {
+        let Some(mut statuses) = self.statuses.take() else {
             return;
         };
-        let mut answers = Vec::new();
-        while let Ok(completion) = store.results.try_recv() {
-            if let Completion::Op {
-                token,
-                index,
-                result,
-            } = completion
-            {
-                answers.push((token.0, index, result));
-            }
-        }
-        for (token, index, result) in answers {
-            let Some((chunks, left)) = self.batches.get_mut(&token) else {
-                continue;
+        statuses.poll(|index, status| {
+            let Some(pos) = self.looking.remove(&index) else {
+                return;
             };
-            let Some(&(i, pos)) = chunks.get(index) else {
-                continue;
-            };
-            *left = left.saturating_sub(1);
-            if *left == 0 {
-                self.batches.remove(&token);
-            }
-            self.looking = self.looking.saturating_sub(1);
-            let status = match &result {
-                StoreResult::Meta(meta) | StoreResult::Record(meta, _) => Some(meta.status),
-                _ => None,
-            };
-            if status
-                .is_some_and(|s| s == ChunkStatus::Full as u8 || s == RecordMeta::STATUS_UNKNOWN)
-            {
+            if matches!(status, Ok(Some(ChunkStatus::Full))) {
                 self.skip();
             } else {
-                self.queue.push_back((i, pos));
+                self.queue.push_back((index, pos));
             }
-        }
+        });
+        self.statuses = Some(statuses);
     }
 
     /// Looks up the next chunks of the order; chunks full in memory are done at once.
     fn look_up(&mut self, world: &ServerWorld) {
-        let mut ops = Vec::new();
         let mut chunks = Vec::new();
         let mut scanned = 0;
-        while self.looking + ops.len() + self.queue.len() < LOOKAHEAD
+        while self.looking.len() + self.queue.len() < LOOKAHEAD
             && self.next < self.order.len()
             && scanned < SCAN_PER_TICK
         {
@@ -204,41 +163,14 @@ impl Run {
                 self.skip();
                 continue;
             }
-            if self.store.is_none()
-                && let ChunkCapture::Stored {
-                    store, dimension, ..
-                } = world.chunks().capture_for_reader(pos)
-            {
-                // The answers wake the world, so its tickets follow between ticks.
-                let (target, results) = CompletionTarget::with_waker(world.chunks().inbox_waker());
-                self.store = Some(Lookups {
-                    store,
-                    dimension,
-                    target,
-                    results,
-                });
-            }
-            match &self.store {
-                Some(store) => {
-                    ops.push(StoreOp::Meta(RecordKey::chunk(store.dimension, pos)));
-                    chunks.push((index, pos));
-                }
-                None => self.queue.push_back((index, pos)),
-            }
+            self.looking.insert(index, pos);
+            chunks.push((index, pos));
         }
-        let Some(store) = &self.store else {
-            return;
-        };
-        if ops.is_empty() {
-            return;
+        if !chunks.is_empty() {
+            self.statuses
+                .get_or_insert_with(|| StoredStatuses::new(world.chunks(), Priority::Background))
+                .look_up(chunks);
         }
-        let token = self.next_token;
-        self.next_token = self.next_token.wrapping_add(1);
-        self.looking += ops.len();
-        self.batches.insert(token, (chunks, ops.len()));
-        store
-            .store
-            .submit(Token(token), ops, Priority::ReadAhead, store.target.clone());
     }
 
     /// At the end of a ring of the open spiral: the spiral goes on while the next ring takes,
@@ -398,10 +330,7 @@ impl Run {
     fn resume_at(&self) -> u64 {
         let admitted = self.admitted.values().map(|&(i, _)| i);
         let queued = self.queue.iter().map(|&(i, _)| i);
-        let looking = self
-            .batches
-            .values()
-            .filter_map(|(chunks, _)| chunks.first().map(|&(i, _)| i));
+        let looking = self.looking.keys().next().copied();
         admitted
             .chain(queued)
             .chain(looking)
@@ -412,7 +341,7 @@ impl Run {
 
     fn finished(&self) -> bool {
         self.next >= self.order.len()
-            && self.looking == 0
+            && self.looking.is_empty()
             && self.queue.is_empty()
             && self.admitted.is_empty()
     }
@@ -485,7 +414,10 @@ pub(crate) fn admit(world: &mut ServerWorld, global: &Global) {
     job.measure_disk(|| world.data.dir().join("region"));
     run.apply_lookups();
     let mem_ok = memory_has_room();
-    world.chunks_mut().admission_mut().set_memory_pressured(!mem_ok);
+    world
+        .chunks_mut()
+        .admission_mut()
+        .set_memory_pressured(!mem_ok);
     let throttle = if job.paused.load(Ordering::Relaxed) {
         THROTTLE_PAUSED
     } else if !ticks_have_room(global) {

@@ -75,6 +75,9 @@ pub enum GroupData {
     Zombie(bool),
 }
 
+/// The random `finalizeSpawn` draws from: the level's or a generation region's.
+pub type SpawnRandom = hybrid_worldgen::random::AnyRandom;
+
 /// What `finalizeSpawn` gets (`DifficultyInstance`, the spawn reason, the biome) and the mobs
 /// it adds.
 #[derive(Debug)]
@@ -97,15 +100,18 @@ pub struct SpawnContext<'a> {
     pub pos: BlockPos,
     /// The level when it can be read (natural spawning, commands); `None` in tests.
     pub level: Option<&'a Level>,
+    /// Where a structure of a new chunk places the mob: there is no level then.
+    pub site: Option<&'a hybrid_worldgen::feature::mobs::MobSite<'a>>,
+    /// The dimension of a new chunk; read it with [`SpawnContext::dimension`].
+    pub site_dimension: Option<&'a str>,
+    /// The game time at a new chunk; read it with [`SpawnContext::game_time`].
+    pub site_game_time: i64,
     /// The environment of the world (sky darkness, weather).
     pub env: Environment,
     /// Mobs to spawn with this one.
     pub extra: Vec<ExtraMob>,
     /// An existing entity the new mob rides (a free chicken for a baby zombie).
     pub ride: Option<EntityId>,
-    /// The state of the mob's own random while `finalizeSpawn` runs (`this.random`; the
-    /// mob's `random` is the level's meanwhile).
-    pub own_state: i64,
 }
 
 impl<'a> SpawnContext<'a> {
@@ -124,10 +130,12 @@ impl<'a> SpawnContext<'a> {
             biome: None,
             pos: BlockPos::new(0, 64, 0),
             level: None,
+            site: None,
+            site_dimension: None,
+            site_game_time: 0,
             env: Environment::default(),
             extra: Vec::new(),
             ride: None,
-            own_state: 0,
         }
     }
 
@@ -143,6 +151,18 @@ impl<'a> SpawnContext<'a> {
             level: Some(level),
             ..SpawnContext::simple(instance.base, reason)
         }
+    }
+
+    /// The dimension the mob spawns in, where it is known.
+    pub fn dimension(&self) -> Option<&'a str> {
+        self.level
+            .map(|l| &*l.chunks.info().dimension)
+            .or(self.site_dimension)
+    }
+
+    /// The game time the mob spawns at.
+    pub fn game_time(&self) -> i64 {
+        self.level.map_or(self.site_game_time, Level::game_time)
     }
 
     /// `biome.is(tag)`; `false` without a biome.
@@ -395,10 +415,10 @@ pub trait FamilyHooks {
         _data: Option<&hybrid_gamedata::GameData>,
         _m: &mut MobData,
         _ctx: &mut SpawnContext<'_>,
+        _random: &mut SpawnRandom,
     ) {
     }
-    /// The draws of the kind's `finalizeSpawn` from the mob's own random (`this.random`;
-    /// [`FamilyHooks::finalize_spawn`] gets the level's random as `m.random`).
+    /// The draws of the kind's `finalizeSpawn` from the mob's own random (`this.random`).
     fn finalize_spawn_own(_m: &mut MobData) {}
     /// Work before `LivingEntity.tick` (the kind's `tick` override before `super.tick()`).
     fn before_tick(_t: &mut Tick<'_, '_>) {}
@@ -467,6 +487,8 @@ pub trait FamilyHooks {
     fn actually_hurt(_h: &mut Hurt<'_, '_>) {}
     /// After `hurtServer` hurt the mob (calls for help, teleports).
     fn after_hurt(_h: &mut Hurt<'_, '_>, _amount: f32) {}
+    /// `die` before `LivingEntity.die`: also of a mob that a plugin lets live on.
+    fn on_dying(_h: &mut Hurt<'_, '_>) {}
     /// `die` before the loot (splitting, conversions, extra drops).
     fn on_die(_h: &mut Hurt<'_, '_>) {}
 
@@ -618,7 +640,7 @@ pub fn fall_damage_immune(kind: Kind) -> bool {
 }
 #[allow(
     dead_code,
-    reason = "the families keep Vanilla's peaceful rule; no spawn path asks for it yet"
+    reason = "a test holds the spawn rules' list of peaceful types against the families' rule"
 )]
 pub fn allowed_in_peaceful(kind: Kind) -> bool {
     by_family!(kind, true, allowed_in_peaceful(kind))
@@ -805,9 +827,10 @@ pub fn finalize_spawn(
     data: Option<&hybrid_gamedata::GameData>,
     m: &mut MobData,
     ctx: &mut SpawnContext<'_>,
+    random: &mut SpawnRandom,
 ) {
     let kind = m.kind;
-    by_family!(kind, (), finalize_spawn(data, m, ctx));
+    by_family!(kind, (), finalize_spawn(data, m, ctx, random));
 }
 pub fn finalize_spawn_own(m: &mut MobData) {
     let kind = m.kind;
@@ -905,6 +928,9 @@ pub fn actually_hurt(h: &mut Hurt<'_, '_>, kind: Kind) {
 }
 pub fn after_hurt(h: &mut Hurt<'_, '_>, kind: Kind, amount: f32) {
     by_family!(kind, (), after_hurt(h, amount));
+}
+pub fn on_dying(h: &mut Hurt<'_, '_>, kind: Kind) {
+    by_family!(kind, (), on_dying(h));
 }
 pub fn on_die(h: &mut Hurt<'_, '_>, kind: Kind) {
     by_family!(kind, (), on_die(h));

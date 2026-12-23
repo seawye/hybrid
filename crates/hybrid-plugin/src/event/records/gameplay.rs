@@ -731,3 +731,207 @@ impl<'a> ActionEvent<'a> {
         self.raw.flags = value;
     }
 }
+
+///  Since 1.50. `ENTITY_DYING`: before anything of the death happens. The handlers run with
+///  the entity still in the world and what it carries still on it; it loses that after the
+///  event, whatever they put there.
+///
+/// The record of [`EntityDying`](super::super::EntityDying).
+#[derive(Debug)]
+pub struct EntityDyingEvent<'a> {
+    raw: &'a mut abi::events::EntityDyingEvent,
+    lent: crate::event::Lent,
+}
+
+impl<'a> Event<'a> for EntityDyingEvent<'a> {
+    type Raw = abi::events::EntityDyingEvent;
+
+    fn wrap(raw: &'a mut abi::events::EntityDyingEvent, lent: crate::event::Lent) -> Self {
+        Self { raw, lent }
+    }
+
+    fn header(&self) -> &abi::EventHeader {
+        &self.raw.header
+    }
+
+    fn header_mut(&mut self) -> &mut abi::EventHeader {
+        &mut self.raw.header
+    }
+}
+
+impl<'a> EntityDyingEvent<'a> {
+    /// The record as the ABI passes it.
+    pub fn raw(&self) -> &abi::events::EntityDyingEvent {
+        self.raw
+    }
+
+    ///  The world.
+    pub fn world(&self) -> abi::WorldHandle {
+        self.raw.world
+    }
+
+    ///  The entity.
+    pub fn entity(&self) -> abi::Uuid {
+        self.raw.entity
+    }
+
+    ///  Its type.
+    pub fn kind(&self) -> abi::Key {
+        self.raw.kind
+    }
+
+    ///  The entity responsible (`Uuid::NIL` for none).
+    pub fn killer(&self) -> abi::Uuid {
+        self.raw.killer
+    }
+
+    ///  The damage type that kills it.
+    pub fn damage_type(&self) -> abi::Key {
+        self.raw.damage_type
+    }
+
+    ///  What it drops.
+    pub fn drops(&self) -> Vec<crate::event::ItemRef<'a>> {
+        self.lent.items(self.raw.drops).iter().map(|&h| crate::event::ItemRef::new(h)).collect()
+    }
+
+    ///  Replaces the drops (none for no drops).
+    pub fn set_drops(&mut self, items: &[abi::ItemStack]) {
+        self.lent.set_items(self.raw.drops_out, items);
+    }
+
+    ///  The experience it drops; changeable.
+    pub fn experience(&self) -> i32 {
+        self.raw.experience
+    }
+
+    /// Changes `experience`.
+    pub fn set_experience(&mut self, value: i32) {
+        self.raw.experience = value;
+    }
+
+    ///  The sound of the death; changeable, `key::NONE`
+    ///  for none.
+    pub fn sound(&self) -> abi::Key {
+        self.raw.sound
+    }
+
+    /// Changes `sound`.
+    pub fn set_sound(&mut self, value: abi::Key) {
+        self.raw.sound = value;
+    }
+
+    ///  Its category, one of
+    ///  `sound_source`; changeable.
+    pub fn sound_source(&self) -> u32 {
+        self.raw.sound_source
+    }
+
+    /// Changes `sound_source`.
+    pub fn set_sound_source(&mut self, value: u32) {
+        self.raw.sound_source = value;
+    }
+
+    ///  Its volume; changeable.
+    pub fn sound_volume(&self) -> f32 {
+        self.raw.sound_volume
+    }
+
+    /// Changes `sound_volume`.
+    pub fn set_sound_volume(&mut self, value: f32) {
+        self.raw.sound_volume = value;
+    }
+
+    ///  Its pitch; changeable.
+    pub fn sound_pitch(&self) -> f32 {
+        self.raw.sound_pitch
+    }
+
+    /// Changes `sound_pitch`.
+    pub fn set_sound_pitch(&mut self, value: f32) {
+        self.raw.sound_pitch = value;
+    }
+
+    ///  Whether it plays; changeable.
+    pub fn play_sound(&self) -> bool {
+        self.raw.play_sound != 0
+    }
+
+    /// Changes `play_sound`.
+    pub fn set_play_sound(&mut self, value: bool) {
+        self.raw.play_sound = abi::Bool::from(value);
+    }
+
+    ///  The health it lives on with when a handler cancels the event (its maximum health);
+    ///  changeable.
+    pub fn revive_health(&self) -> f64 {
+        self.raw.revive_health
+    }
+
+    /// Changes `revive_health`.
+    pub fn set_revive_health(&mut self, value: f64) {
+        self.raw.revive_health = value;
+    }
+}
+
+///  `ENTITY_LOAD_CROSSBOW`. Since 1.52.
+///
+/// The record of [`EntityLoadCrossbow`](super::super::EntityLoadCrossbow).
+#[derive(Debug)]
+pub struct LoadCrossbowEvent<'a> {
+    raw: &'a mut abi::events::LoadCrossbowEvent,
+}
+
+impl<'a> Event<'a> for LoadCrossbowEvent<'a> {
+    type Raw = abi::events::LoadCrossbowEvent;
+
+    fn wrap(raw: &'a mut abi::events::LoadCrossbowEvent, _lent: crate::event::Lent) -> Self {
+        Self { raw }
+    }
+
+    fn header(&self) -> &abi::EventHeader {
+        &self.raw.header
+    }
+
+    fn header_mut(&mut self) -> &mut abi::EventHeader {
+        &mut self.raw.header
+    }
+}
+
+impl<'a> LoadCrossbowEvent<'a> {
+    /// The record as the ABI passes it.
+    pub fn raw(&self) -> &abi::events::LoadCrossbowEvent {
+        self.raw
+    }
+
+    ///  Who loads it.
+    pub fn entity(&self) -> abi::Uuid {
+        self.raw.entity
+    }
+
+    ///  Its type.
+    pub fn kind(&self) -> abi::Key {
+        self.raw.kind
+    }
+
+    ///  The crossbow, not loaded yet.
+    pub fn crossbow(&self) -> crate::event::ItemRef<'a> {
+        crate::event::ItemRef::new(self.raw.crossbow)
+    }
+
+    ///  The hand holding it (`hand`).
+    pub fn hand(&self) -> u32 {
+        self.raw.hand
+    }
+
+    ///  Whether the load uses up the arrow or rocket; changeable. A projectile that cost
+    ///  nothing cannot be picked up, except in creative mode.
+    pub fn consume(&self) -> bool {
+        self.raw.consume != 0
+    }
+
+    /// Changes `consume`.
+    pub fn set_consume(&mut self, value: bool) {
+        self.raw.consume = abi::Bool::from(value);
+    }
+}

@@ -8,7 +8,7 @@
 use std::collections::VecDeque;
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use hybrid_base::ChunkPos;
 use hybrid_base::hash::FxHashMap;
@@ -21,6 +21,9 @@ use super::{
     ChunkSlots, Dead, Done, DoneSender, MAX_LEVEL, NOT_URGENT, SaveSettings, SavedCallback,
     Snapshot, job_priority,
 };
+
+/// The priority of encode jobs that run before generation.
+const FIRST: u32 = 0;
 
 /// The newest encode job (its token) whose record of each kind a chunk's pending snapshots
 /// submitted: a job that runs after a newer one skips the records that one already wrote.
@@ -39,10 +42,27 @@ struct Submitted {
 pub struct SaveFence {
     holding: AtomicBool,
     in_flight: AtomicUsize,
-    failed: AtomicBool,
+    /// The worlds with chunks left out of their saves, how many and why; told to the owner.
+    left_out: Mutex<FxHashMap<String, (usize, String)>>,
+    left_out_changed: AtomicBool,
 }
 
 impl SaveFence {
+    /// The worlds whose chunks left out of the saves changed since the last call: how many
+    /// they are now and the reason of one.
+    pub fn take_left_out(&self) -> Vec<(String, usize, String)> {
+        if !self.left_out_changed.swap(false, Ordering::AcqRel) {
+            return Vec::new();
+        }
+        let mut left_out = self.left_out.lock().unwrap_or_else(PoisonError::into_inner);
+        let told = left_out
+            .iter()
+            .map(|(world, (count, reason))| (world.clone(), *count, reason.clone()))
+            .collect();
+        left_out.retain(|_, (count, _)| *count > 0);
+        told
+    }
+
     /// Keeps new encode jobs back from now on.
     pub fn hold(&self) {
         self.holding.store(true, Ordering::Release);
@@ -62,11 +82,6 @@ impl SaveFence {
     pub fn drained(&self) -> bool {
         self.in_flight.load(Ordering::Acquire) == 0
     }
-
-    /// Whether an encode job failed since the last call: a point must not be published then.
-    pub fn take_failed(&self) -> bool {
-        self.failed.swap(false, Ordering::AcqRel)
-    }
 }
 
 /// A started encode job, counted until it ends (also when it is dropped unrun).
@@ -82,6 +97,21 @@ impl InFlight {
 impl Drop for InFlight {
     fn drop(&mut self) {
         self.0.in_flight.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// A started encode job until a worker takes it. The pool may hold it twice, at its own
+/// priority and at a save point's ([`SavePipeline::submit_group`]): it runs once.
+type Waiting = Mutex<Option<(EncodeJob, InFlight)>>;
+
+fn run_waiting(waiting: &Waiting) {
+    let job = waiting
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    if let Some((job, counted)) = job {
+        job.run();
+        drop(counted);
     }
 }
 
@@ -113,6 +143,8 @@ pub(super) struct SavePipeline {
     submit_order: Arc<Mutex<()>>,
     /// Encode jobs whose records are not submitted yet.
     encode_jobs: usize,
+    /// Those started behind all generation, for the next save point to bring forward.
+    behind: Vec<Weak<Waiting>>,
     /// Heap bytes of the unloaded chunks in `encoding` (their only copy).
     unloaded_bytes: usize,
     /// Unloaded chunks whose records could not be encoded: saved again with the next round.
@@ -127,8 +159,9 @@ pub(super) struct SavePipeline {
     commits: u64,
     pub(super) finished: u64,
     confirmed: u64,
-    encode_failed: bool,
-    failed_through: u64,
+    /// Chunks whose newest state no record could be made of, with the reason. Their stored
+    /// records stay the last good ones; every save leaves them out and tries them again.
+    left_out: FxHashMap<ChunkPos, String>,
     /// Callbacks waiting for a commit, by commit number.
     commit_waiters: Vec<(u64, SavedCallback)>,
     /// A commit is running.
@@ -162,6 +195,7 @@ impl SavePipeline {
             encoding: FxHashMap::default(),
             submit_order: Arc::default(),
             encode_jobs: 0,
+            behind: Vec::new(),
             unloaded_bytes: 0,
             unsaved_unloaded: Vec::new(),
             round_jobs: 0,
@@ -170,8 +204,7 @@ impl SavePipeline {
             commits: 0,
             finished: 0,
             confirmed: 0,
-            encode_failed: false,
-            failed_through: 0,
+            left_out: FxHashMap::default(),
             commit_waiters: Vec::new(),
             committing: false,
             uncommitted: false,
@@ -202,15 +235,28 @@ impl SavePipeline {
         }
     }
 
-    fn start(&self, priority: u32, job: EncodeJob) {
-        let counted = InFlight::new(&self.fence);
-        self.slots.executor.spawn(
-            priority,
-            Box::new(move || {
-                job.run();
-                drop(counted);
-            }),
-        );
+    fn start(&mut self, priority: u32, job: EncodeJob) {
+        let waiting = Arc::new(Mutex::new(Some((job, InFlight::new(&self.fence)))));
+        if priority != FIRST {
+            if self.behind.len() > 2 * self.encode_jobs + 64 {
+                self.behind.retain(|job| job.strong_count() > 0);
+            }
+            self.behind.push(Arc::downgrade(&waiting));
+        }
+        self.slots
+            .executor
+            .spawn(priority, Box::new(move || run_waiting(&waiting)));
+    }
+
+    /// Puts the started encode jobs no worker took yet ahead of generation.
+    fn bring_forward(&mut self) {
+        for waiting in std::mem::take(&mut self.behind) {
+            if let Some(waiting) = waiting.upgrade() {
+                self.slots
+                    .executor
+                    .spawn(FIRST, Box::new(move || run_waiting(&waiting)));
+            }
+        }
     }
 
     /// The version of a chunk being saved, which a load must take.
@@ -224,16 +270,18 @@ impl SavePipeline {
     }
 
     pub(super) fn outstanding(&self) -> bool {
-        self.round.is_some()
-            || !self.is_idle()
-            || self.unconfirmed().is_some()
-            || self.uncommitted
-            || self.encode_failed
-            || !self.unsaved_unloaded.is_empty()
+        self.under_way() || !self.left_out.is_empty() || !self.unsaved_unloaded.is_empty()
     }
 
-    pub(super) fn group_ready(&self) -> bool {
-        !self.encode_failed && self.unsaved_unloaded.is_empty()
+    /// Whether a save is under way or was not confirmed: unlike a chunk that is left out, it
+    /// ends by itself.
+    pub(super) fn under_way(&self) -> bool {
+        self.round.is_some() || !self.is_idle() || self.unconfirmed().is_some() || self.uncommitted
+    }
+
+    /// The chunks no save could store, with the reason.
+    pub(super) fn left_out(&self) -> &FxHashMap<ChunkPos, String> {
+        &self.left_out
     }
 
     /// Whether no encode job is running.
@@ -345,9 +393,6 @@ impl SavePipeline {
     fn commit(&mut self, waiters: Vec<SavedCallback>, tick: u64) {
         self.commits += 1;
         let round = self.commits;
-        if std::mem::take(&mut self.encode_failed) || !self.unsaved_unloaded.is_empty() {
-            self.failed_through = round;
-        }
         self.committing = true;
         self.uncommitted = false;
         self.last_commit = tick;
@@ -360,11 +405,13 @@ impl SavePipeline {
     pub(super) fn committed(&mut self, round: u64, result: io::Result<()>) {
         self.finished = self.finished.max(round);
         self.committing = self.finished < self.commits;
-        let saved = result.is_ok() && round > self.failed_through;
+        let stored = result.is_ok();
+        // A save that had to leave a chunk out is told as not complete.
+        let saved = stored && self.left_out.is_empty();
         if let Err(e) = result {
             log::error!("Couldn't commit saved chunks of {}: {e}", self.name);
             self.uncommitted |= self.confirmed < round;
-        } else if saved {
+        } else {
             self.confirmed = self.confirmed.max(round);
         }
         let mut index = 0;
@@ -390,14 +437,45 @@ impl SavePipeline {
         self.encode_jobs -= 1;
         self.round_jobs -= usize::from(round);
         self.uncommitted = true;
-        self.encode_failed |= !errors.is_empty();
+        let failed: Vec<ChunkPos> = errors.iter().map(|(pos, _)| *pos).collect();
+        let before = self.left_out.len();
         for (pos, e) in errors {
-            log::error!(
-                "Couldn't save chunk {}, {} in {}, it is kept in memory and saved again later: {e}",
-                pos.x,
-                pos.z,
-                self.name
-            );
+            let reason = e.to_string();
+            // Tried again with every save: told once.
+            if self.left_out.get(&pos) != Some(&reason) {
+                log::error!(
+                    "Couldn't save chunk {}, {} in {}, it is kept in memory and saved again \
+                     later; everything else is saved: {reason}",
+                    pos.x,
+                    pos.z,
+                    self.name
+                );
+                self.left_out.insert(pos, reason);
+            }
+        }
+        if !self.left_out.is_empty() {
+            for Snapshot { chunk, .. } in &chunks {
+                if !failed.contains(&chunk.pos) {
+                    self.left_out.remove(&chunk.pos);
+                }
+            }
+        }
+        if self.left_out.len() != before {
+            let (pos, reason) = self.left_out.iter().next().unzip();
+            let reason = pos.map_or_else(String::new, |pos| {
+                format!(
+                    "chunk {}, {}: {}",
+                    pos.x,
+                    pos.z,
+                    reason.map_or("", String::as_str)
+                )
+            });
+            self.fence
+                .left_out
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(self.name.clone(), (self.left_out.len(), reason));
+            self.fence.left_out_changed.store(true, Ordering::Release);
         }
         for Snapshot { chunk, .. } in chunks {
             if !round {
@@ -436,7 +514,11 @@ impl SavePipeline {
 
     /// [`SavePipeline::submit`] of a joint save point's last changes: before generation, in
     /// jobs of a fixed number of chunks (sizing them would read every chunk on the tick).
+    /// The point is published only once every earlier encode job submitted its records too
+    /// ([`SaveFence::drained`]), so they come forward with it: behind generation they waited
+    /// as long as players kept exploring, and no point was published meanwhile.
     pub(super) fn submit_group(&mut self, chunks: &[Snapshot]) {
+        self.bring_forward();
         self.encode(chunks, true, true, false);
     }
 
@@ -465,7 +547,7 @@ impl SavePipeline {
         let urgent = first || (!round && self.unloaded_bytes > self.settings.max_unsaved_unloaded);
         let per_job = self.slots.codec.chunks_per_job().max(1);
         let priority = if urgent {
-            job_priority(0, 0, 0)
+            FIRST
         } else {
             job_priority(MAX_LEVEL + 1 + NOT_URGENT, MAX_LEVEL + 1, 0)
         };
@@ -509,7 +591,6 @@ impl SavePipeline {
                 tx: self.done_tx.clone(),
                 inbox: self.inbox_tx.clone(),
                 token: Token(self.tokens.fetch_add(1, Ordering::Relaxed) + 1),
-                fence: Arc::clone(&self.fence),
             };
             self.encode_jobs += 1;
             self.round_jobs += usize::from(round);
@@ -534,7 +615,12 @@ struct EncodeJob {
     tx: DoneSender,
     inbox: CompletionTarget,
     token: Token,
-    fence: Arc<SaveFence>,
+}
+
+/// Runs an encoder; a panic in it is an error of its chunk, and the job goes on.
+fn attempt<T>(encode: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(encode))
+        .unwrap_or_else(|_| Err(io::Error::other("the chunk cannot be encoded")))
 }
 
 impl EncodeJob {
@@ -550,7 +636,6 @@ impl EncodeJob {
             tx,
             inbox,
             token,
-            fence,
         } = self;
         let seq = token.0;
         let newer = |written: &AtomicU64| written.load(Ordering::Relaxed) > seq;
@@ -566,7 +651,7 @@ impl EncodeJob {
                 poi: false,
             };
             if snapshot.blocks && !newer(&written.blocks) {
-                match codec.encode(&packed(chunk)) {
+                match attempt(|| codec.encode(&packed(chunk))) {
                     Ok((meta, bytes)) => ops.push((
                         &written.blocks,
                         StoreOp::Put {
@@ -587,7 +672,7 @@ impl EncodeJob {
                     // `EntityStorage.storeEntities`: no entities, no record.
                     ops.push((&written.entities, StoreOp::Delete(key)));
                 } else {
-                    match codec.encode_entities(chunk) {
+                    match attempt(|| codec.encode_entities(chunk)) {
                         Ok((meta, bytes)) => {
                             ops.push((&written.entities, StoreOp::Put { key, meta, bytes }));
                         }
@@ -603,7 +688,7 @@ impl EncodeJob {
                 if chunk.poi.is_none() {
                     ops.push((&written.poi, StoreOp::Delete(key)));
                 } else {
-                    match codec.encode_poi(chunk) {
+                    match attempt(|| codec.encode_poi(chunk)) {
                         Ok((meta, bytes)) => {
                             ops.push((&written.poi, StoreOp::Put { key, meta, bytes }));
                         }
@@ -633,9 +718,6 @@ impl EncodeJob {
             if !ops.is_empty() {
                 store.submit(token, ops, Priority::Background, inbox);
             }
-        }
-        if !errors.is_empty() {
-            fence.failed.store(true, Ordering::Release);
         }
         tx.send(Done::Encoded {
             round,

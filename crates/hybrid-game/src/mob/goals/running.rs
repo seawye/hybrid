@@ -456,6 +456,10 @@ fn melee_tick(t: &mut Tick<'_, '_>, g: &mut Goal) {
     *attack_in = (*attack_in - 1).max(0);
     if *attack_in <= 0 && within_melee_range(t, target) && has_line_of_sight(t, target) {
         *attack_in = *interval;
+        // The foxes' and polar bears' own `checkAndPerformAttack` does not swing.
+        if !matches!(t.mob_ref().kind, Kind::Fox | Kind::PolarBear) {
+            crate::mob::brain::behavior::swing_for_attack(t);
+        }
         combat::mob_attack(t.level.game_data(), t, target);
     }
     if !t.exists() {

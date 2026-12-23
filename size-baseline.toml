@@ -5,7 +5,7 @@
 # (`cargo xtask size --binary <file> --key <os-arch/file> --warn`).
 
 [release-fast]
-"x86_64-unknown-linux-gnu" = 71015160
+"x86_64-unknown-linux-gnu" = 76550264
 
 [release]
 "linux-aarch64/hybrid" = 41327640

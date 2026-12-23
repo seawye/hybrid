@@ -432,7 +432,7 @@ impl NewEntity {
 }
 
 /// An entity that left the store: what its kind store and the tracker still need.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Removed {
     /// The (now stale) id.
     pub id: EntityId,
@@ -442,6 +442,12 @@ pub struct Removed {
     pub kind: EntityTypeId,
     /// Its row in the kind store; the caller removes that row.
     pub kind_row: u32,
+    /// Its UUID.
+    pub uuid: u128,
+    /// Where it was last (the plugins' untrack event reads it).
+    pub pos: Vec3,
+    /// Its last rotation.
+    pub rot: Rotation,
 }
 
 /// An entity that entered or left the level (Vanilla's `ServerLevel.EntityCallbacks`

@@ -18,15 +18,26 @@ use crate::dimensions::Environment;
 const WAIT: Duration = Duration::from_secs(180);
 
 fn start(name: &str, toml: &str) -> (PathBuf, Server) {
+    let dir = new_dir(name);
+    (dir.clone(), start_in(&dir, toml))
+}
+
+/// An empty folder for the test `name`.
+fn new_dir(name: &str) -> PathBuf {
     let dir =
         std::env::temp_dir().join(format!("hybrid-extra-worlds-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    (dir.clone(), start_in(&dir, toml))
+    dir
 }
 
 /// Starts a server in the folder `dir`, keeping what is in it.
 fn start_in(dir: &Path, toml: &str) -> Server {
+    start_loading(dir, toml, true)
+}
+
+/// [`start_in`]; `at_once`: a chunk ticket loads its chunks before the tick goes on.
+fn start_loading(dir: &Path, toml: &str, at_once: bool) -> Server {
     fs::write(dir.join("eula.txt"), "eula=true\n").unwrap();
     // The watchdog's limit above `WAIT`: a synchronous world open under heavy parallel test
     // load can take longer than the default 60 s tick, and the watchdog would end the whole
@@ -44,10 +55,20 @@ fn start_in(dir: &Path, toml: &str) -> Server {
         format!("profile = \"vanilla\"\n{toml}"),
     )
     .unwrap();
+    start_with(dir, at_once, |_| {}).expect("server starts")
+}
+
+/// Starts the server of the prepared folder `dir`, its builder changed by `change`.
+fn start_with(
+    dir: &Path,
+    at_once: bool,
+    change: impl FnOnce(&mut ServerBuilder),
+) -> Result<Server, StartError> {
     let mut builder = ServerBuilder::new(dir);
     builder.vanilla_pack(VanillaPack::None).network(false);
-    builder.harness = true;
-    builder.start().expect("server starts")
+    builder.harness = at_once;
+    change(&mut builder);
+    builder.start()
 }
 
 impl Server {
@@ -251,7 +272,9 @@ fn extra_worlds_load_move_players_and_unload() {
     assert_eq!(dims.extra_environment(arena), Some(Environment::Nether));
     let (env, flags, seed, folder, dimension_dir) = info(&services, arena);
     assert_eq!(env, environment::NETHER);
-    assert_eq!(flags, world_flag::LOADED | world_flag::EXTRA);
+    // The void generator is a flat one without layers.
+    let flat_extra = world_flag::LOADED | world_flag::EXTRA | world_flag::FLAT;
+    assert_eq!((flags, info(&services, lobby).1), (flat_extra, flat_extra));
     // Paper's World.getWorldFolder and getWorldPath: the dimension folder (Multiverse deletes
     // it), also the default world's overworld.
     assert_eq!(
@@ -689,52 +712,60 @@ fn save_all_reports_level_dat_failure_and_recovery() {
 #[path = "extra_worlds_tests/world_save.rs"]
 mod world_save;
 
+#[path = "extra_worlds_tests/large_records.rs"]
+mod large_records;
+
+#[path = "extra_worlds_tests/new_world_files.rs"]
+mod new_world_files;
+#[path = "extra_worlds_tests/unload_writes.rs"]
+mod unload_writes;
+#[path = "extra_worlds_tests/world_uids.rs"]
+mod world_uids;
+
 #[path = "extra_worlds_tests/kills.rs"]
 mod kills;
 
+#[path = "extra_worlds_tests/nether_spawn.rs"]
+mod nether_spawn;
+
+/// An unload joins the world's thread while every world waits: the thread must end at once, not
+/// at the next poll of its wait for the world (a second later).
 #[test]
-fn failed_save_keeps_a_lent_world_and_its_generation() {
+fn unloading_a_world_ends_its_thread_at_once() {
     use hybrid_plugin_host::GlobalWorlds;
 
     let (dir, mut server) = start(
-        "save-failure",
-        "[performance.tick]\nparallel-dimensions = true\n\n[extra-worlds.lobby]\ngenerator = \"void\"\n",
+        "unload-thread",
+        "[performance.tick]\nparallel-dimensions = true\n",
     );
-    let dims = server.global.world.dimensions.clone();
-    let id = dims.world("minecraft:lobby").unwrap();
-    let generation = dims.generation(id).unwrap();
-    let handle = WorldHandle {
-        index: u32::from(id.0),
-        generation,
+    let creator = WorldCreator {
+        name: "Arena",
+        environment: environment::NORMAL,
+        generator: "void",
+        seed: Some(7),
+        structures: false,
+        dimension_type: "",
+        spawn: Some(([0.0, 80.0, 0.0], 0.0)),
+        base: "",
     };
-    let level = &server.global.world.level;
-    let path = level.data.dir().join("level.dat");
-    level.writer().flush();
-    if path.exists() {
-        fs::remove_file(&path).unwrap();
-    }
-    fs::create_dir_all(&path).unwrap();
-    {
+    let mut fastest = Duration::MAX;
+    for _ in 0..4 {
         let mut worlds = lent::LentWorlds::new(&mut server);
         worlds.lend();
-        assert_eq!(worlds.unload_now(handle, true), Err(status::ERROR));
-        assert!(dims.is_loaded(id));
-        assert_eq!(dims.generation(id), Some(generation));
-        assert!(worlds.unload_now(handle, false).is_err());
+        let index = worlds.open_world(&creator, true).unwrap();
+        let mut handle = None;
+        worlds.with_world(index, &mut |w| {
+            handle = Some(w.handle());
+            status::OK
+        });
+        // Saved before the clock starts: the disk's speed is not the thread's.
+        let handle = handle.unwrap();
+        worlds.save_now(handle, true).unwrap();
+        let started = Instant::now();
+        worlds.unload_now(handle, false).unwrap();
+        fastest = fastest.min(started.elapsed());
     }
-    assert!(server.handle().run_in_world(id, |_| {}));
-    fs::remove_dir(&path).unwrap();
-    {
-        let mut worlds = lent::LentWorlds::new(&mut server);
-        worlds.lend();
-        worlds.save_players_now().unwrap();
-        worlds.save_now(handle, false).unwrap();
-        assert!(worlds.unload_now(handle, false).is_err());
-        worlds.unload_now(handle, true).unwrap();
-        assert!(!dims.is_loaded(id));
-        assert_ne!(dims.generation(id), Some(generation));
-        assert_eq!(worlds.save_now(handle, true), Err(status::NOT_FOUND));
-    }
+    assert!(fastest < Duration::from_millis(700), "{fastest:?}");
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }
@@ -1013,8 +1044,43 @@ fn event_views_read_the_current_spawn_of_each_world() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// Worlds of one seed draw their own randoms ([`hybrid_game::level::Level`]'s
+/// `use_unique_randoms`): what clients see of them says nothing about the seed.
+#[test]
+fn worlds_of_one_seed_draw_different_randoms() {
+    let (dir, server) = start(
+        "own-randoms",
+        "[extra-worlds.a]\ngenerator = \"void\"\nseed = \"5\"\n\
+         [extra-worlds.b]\ngenerator = \"void\"\nseed = \"5\"\n",
+    );
+    let Worlds::Sequential(worlds) = &server.worlds else {
+        unreachable!("sequential test server")
+    };
+    let states: Vec<_> = worlds
+        .iter()
+        .flatten()
+        .filter(|w| w.level().seed() == 5)
+        .map(|w| w.level().random_ref().state())
+        .collect();
+    let [a, b] = states[..] else {
+        panic!("two worlds of seed 5, got {}", states.len())
+    };
+    assert_ne!(a, b);
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[path = "extra_worlds_tests/plugin_transfers.rs"]
 mod plugin_transfers;
+
+#[path = "extra_worlds_tests/idle_worlds.rs"]
+mod idle_worlds;
+
+#[path = "extra_worlds_tests/building_spawn.rs"]
+mod building_spawn;
+
+#[path = "extra_worlds_tests/fake_players.rs"]
+mod fake_players;
 
 #[test]
 fn exclusive_player_move_finishes_before_returning() {
@@ -1062,77 +1128,6 @@ fn exclusive_player_move_finishes_before_returning() {
     }
 }
 
-/// #473: RCON gets the output of commands that find a player in another dimension or run
-/// there (`execute in`, `execute as ... at @s`), in both tick modes: like Vanilla, console
-/// input runs between the ticks with every level at hand.
-#[test]
-fn rcon_sees_commands_in_other_dimensions() {
-    for (name, toml) in [
-        ("rcon-sequential", ""),
-        (
-            "rcon-parallel",
-            "[performance.tick]\nparallel-dimensions = true\n",
-        ),
-    ] {
-        let (dir, mut server) = start(name, toml);
-        let rcon = |server: &mut Server, line: &str| {
-            let out = Arc::new(Mutex::new(None));
-            let sink = Arc::clone(&out);
-            server.run_rcon_command(
-                line.to_owned(),
-                "127.0.0.1:25575".to_owned(),
-                Box::new(move |text| *sink.lock().unwrap() = Some(text)),
-            );
-            let text = out.lock().unwrap().take();
-            text.unwrap_or_else(|| panic!("{name}: `{line}` answered at once"))
-        };
-        let uuid = 0x4730;
-        let _inbound = server.join_unread("Traveller", uuid, None, 2);
-        for _ in 0..3 {
-            server.step_once();
-        }
-        let tp = rcon(
-            &mut server,
-            "execute in minecraft:the_nether run tp Traveller 0 100 0",
-        );
-        assert!(tp.contains("commands.teleport.success"), "{name}: {tp}");
-        let nether = WorldId(1);
-        let deadline = Instant::now() + WAIT;
-        let mut got = String::new();
-        while Instant::now() < deadline {
-            server.step_once();
-            got = rcon(&mut server, "data get entity Traveller Pos");
-            if server.world_of(uuid) == Some(nether) && got.contains("commands.data.entity.query") {
-                break;
-            }
-        }
-        assert!(got.contains("commands.data.entity.query"), "{name}: {got}");
-        let found = rcon(
-            &mut server,
-            "execute in minecraft:the_nether if entity @a[name=Traveller,distance=0..]",
-        );
-        assert!(
-            found.contains("commands.execute.conditional.pass"),
-            "{name}: {found}"
-        );
-        let missing = rcon(
-            &mut server,
-            "execute in minecraft:overworld if entity @a[name=Traveller,distance=0..]",
-        );
-        assert!(
-            missing.contains("commands.execute.conditional.fail"),
-            "{name}: {missing}"
-        );
-        let at = rcon(
-            &mut server,
-            "execute as Traveller at @s run data get entity @s Pos",
-        );
-        assert!(at.contains("commands.data.entity.query"), "{name}: {at}");
-        server.shutdown();
-        let _ = fs::remove_dir_all(&dir);
-    }
-}
-
 #[test]
 fn load_test_can_read_each_tick_before_the_next_one() {
     let (dir, mut server) = start("tick-log", "");
@@ -1150,6 +1145,45 @@ fn load_test_can_read_each_tick_before_the_next_one() {
 
 #[path = "extra_worlds_tests/console.rs"]
 mod console;
+
+#[path = "extra_worlds_tests/own_values.rs"]
+mod own_values;
+
+#[path = "extra_worlds_tests/tracking.rs"]
+mod tracking;
+
+#[path = "extra_worlds_tests/respawn.rs"]
+mod respawn;
+
+#[path = "extra_worlds_tests/world_init.rs"]
+mod world_init;
+
+#[path = "extra_worlds_tests/shoot_bow.rs"]
+mod shoot_bow;
+
+#[path = "extra_worlds_tests/crashes.rs"]
+mod crashes;
+
+#[path = "extra_worlds_tests/travel.rs"]
+mod travel;
+
+#[path = "extra_worlds_tests/refused_portals.rs"]
+mod refused_portals;
+
+#[path = "extra_worlds_tests/player_ping.rs"]
+mod player_ping;
+
+#[path = "extra_worlds_tests/hidden_players.rs"]
+mod hidden_players;
+
+#[path = "extra_worlds_tests/player_drops.rs"]
+mod player_drops;
+
+#[path = "extra_worlds_tests/plugin_reads.rs"]
+mod plugin_reads;
+
+#[path = "extra_worlds_tests/join_placement.rs"]
+mod join_placement;
 
 /// With the worlds ticking in parallel, another world can get to its tick before the overworld
 /// advanced the shared game time: it still runs on the advanced time, like after the overworld in
@@ -1184,74 +1218,6 @@ fn other_worlds_run_on_the_advanced_time_before_the_overworld_ticks() {
     );
     assert_eq!(nether.level().game_time(), time + 1);
     assert_eq!(nether.survival.tick_time, Some(time + 1));
-    server.shutdown();
-    let _ = fs::remove_dir_all(&dir);
-}
-
-/// A new player placed away from the world spawn (a plugin's spawn location, the parity
-/// harness's scenario player) has its spawn chunks prepared where it will stand, not around
-/// the world spawn (`PrepareSpawnTask`): it is placed only once the chunk under it is there.
-/// Chunks prepared at the world spawn instead would go live (and run their generation's
-/// post-processing) for a player that is never there, and the player would stand above
-/// chunks that are not loaded yet.
-#[test]
-fn a_new_player_placed_elsewhere_waits_for_its_own_chunks() {
-    let (dir, mut server) = start("join-new-at", "");
-    let here = hybrid_base::ChunkPos::new(250, 250);
-    let loaded = |server: &Server| match &server.worlds {
-        Worlds::Sequential(worlds) => worlds[0]
-            .as_ref()
-            .is_some_and(|w| w.level().chunks.chunk(here).is_some()),
-        Worlds::Parallel(_) => unreachable!("sequential test server"),
-    };
-    assert!(!loaded(&server), "the player's chunk is new terrain");
-    let uuid = 0x5a7e;
-    let _inbound = server.join_new_at(
-        "Walker",
-        uuid,
-        None,
-        2,
-        ("minecraft:overworld", [4000.5, 100.0, 4000.5], [0.0, 0.0]),
-    );
-    let deadline = Instant::now() + WAIT;
-    while !server.holds_player(WorldId(0), uuid) && Instant::now() < deadline {
-        server.step_once();
-    }
-    assert!(
-        server.holds_player(WorldId(0), uuid),
-        "the player is placed"
-    );
-    assert!(loaded(&server), "placed only above its own loaded chunk");
-    server.shutdown();
-
-    // A restart and a server list ping must not pin the spawn, even with old settings.
-    let mut server = start_in(
-        &dir,
-        r#"
-[performance.chunks]
-warm-spawn = true
-[worlds."minecraft:overworld".performance.chunks]
-warm-spawn = true
-"#,
-    );
-    let config = fs::read_to_string(dir.join(HYBRID_FILE)).unwrap();
-    assert!(!config.contains("warm-spawn"));
-    server.warm_up();
-    server.step_once();
-    server.warm_up();
-    server.run_in_world(
-        WorldId(0),
-        Box::new(|world| {
-            let at = world.players.level.spawn.0;
-            let spawn = hybrid_base::BlockPos::containing(at.x, at.y, at.z).chunk();
-            for dx in -4..=4 {
-                for dz in -4..=4 {
-                    let pos = hybrid_base::ChunkPos::new(spawn.x + dx, spawn.z + dz);
-                    assert!(world.chunks().level(pos) > hybrid_world::chunks::MAX_TICKET_LEVEL);
-                }
-            }
-        }),
-    );
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }
@@ -1293,7 +1259,7 @@ fn damage_and_death_read_live_player_distances() {
             _: &str,
             _: &str,
             amount: f32,
-            _: f32,
+            _: &hybrid_game::hooks::DamageReductions,
             _: Option<u128>,
             _: Option<u128>,
         ) -> Option<f32> {
@@ -1308,13 +1274,13 @@ fn damage_and_death_read_live_player_distances() {
 
         fn player_death(
             &self,
-            world: HookWorld<'_>,
+            world: hybrid_game::hooks::DamageWorld<'_>,
             player: u128,
             _: &str,
             _: Option<u128>,
             _: &mut Death,
         ) {
-            self.read(world, player, EventKind::PlayerDeath);
+            self.read(world.read(), player, EventKind::PlayerDeath);
         }
     }
 

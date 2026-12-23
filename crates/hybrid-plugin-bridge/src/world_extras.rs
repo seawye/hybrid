@@ -99,20 +99,27 @@ pub(super) fn locate_structure(
     radius: i32,
     skip_known: bool,
 ) -> Result<StructureHit> {
+    let tags = w.1.parts().systems.game.tags();
+    locate_structure_in(w.0.level(), &tags, from, structure, radius, skip_known)
+}
+
+/// [`locate_structure`] in `level` with the registry tags `tags`: a read, which a hook view
+/// serves.
+pub(super) fn locate_structure_in(
+    level: &hybrid_game::level::Level,
+    tags: &hybrid_command_exec::systems::RegistryTags,
+    from: AbiPos,
+    structure: &str,
+    radius: i32,
+    skip_known: bool,
+) -> Result<StructureHit> {
     if radius < 0 || from.x.unsigned_abs() >= 30_000_000 || from.z.unsigned_abs() >= 30_000_000 {
         return Err(Error::invalid("invalid search"));
     }
-    let tags = w.1.parts().systems.game.tags();
     let origin = hybrid_base::BlockPos::new(from.x, from.y, from.z);
-    let (pos, name) = hybrid_command_exec::plugin_locate(
-        w.0.level(),
-        &tags,
-        structure,
-        origin,
-        radius,
-        skip_known,
-    )
-    .ok_or_else(|| Error::not_found("no such structure nearby"))?;
+    let (pos, name) =
+        hybrid_command_exec::plugin_locate(level, tags, structure, origin, radius, skip_known)
+            .ok_or_else(|| Error::not_found("no such structure nearby"))?;
     Ok(StructureHit {
         size: hybrid_abi::size_of::<StructureHit>(),
         pos: AbiPos {
@@ -126,6 +133,19 @@ pub(super) fn locate_structure(
 
 /// `locateNearestBiome`.
 pub(super) fn locate_biome(w: &PluginWorld<'_>, search: &BiomeSearch) -> Result<BiomeHit> {
+    let level = w.0.level();
+    let tags = w.1.parts().systems.game.tags();
+    let heights = (level.min_y(), level.max_y());
+    locate_biome_in(level.generation.as_ref(), heights, &tags, search)
+}
+
+/// [`locate_biome`] on a world's generator and build heights, without the world.
+pub(crate) fn locate_biome_in(
+    generation: Option<&hybrid_game::level::Generation>,
+    heights: (i32, i32),
+    tags: &hybrid_command_exec::systems::RegistryTags,
+    search: &BiomeSearch,
+) -> Result<BiomeHit> {
     let from = search.from;
     if (search.size as usize) < std::mem::size_of::<BiomeSearch>()
         || from.x.unsigned_abs() >= 30_000_000
@@ -137,12 +157,12 @@ pub(super) fn locate_biome(w: &PluginWorld<'_>, search: &BiomeSearch) -> Result<
     let biomes = unsafe { super::worlds::str_of(search.biomes) }
         .ok_or_else(|| Error::invalid("the biomes are not UTF-8"))?;
     let biomes: Vec<&str> = biomes.split_ascii_whitespace().collect();
-    let tags = w.1.parts().systems.game.tags();
     let origin = hybrid_base::BlockPos::new(from.x, from.y, from.z);
     let steps = (search.radius, search.horizontal_step, search.vertical_step);
-    let (pos, name) =
-        hybrid_command_exec::plugin_locate_biome(w.0.level(), &tags, &biomes, origin, steps)
-            .ok_or_else(|| Error::not_found("no such biome nearby"))?;
+    let (pos, name) = hybrid_command_exec::plugin_locate_biome_in(
+        generation, heights, tags, &biomes, origin, steps,
+    )
+    .ok_or_else(|| Error::not_found("no such biome nearby"))?;
     Ok(BiomeHit {
         size: hybrid_abi::size_of::<BiomeHit>(),
         pos: AbiPos {

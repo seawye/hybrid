@@ -1,24 +1,17 @@
 //! `ChunkGeneratorStructureState`: the seed-dependent view of the structure sets a generator
-//! places (possible sets, ring positions of concentric placements, the dimension origin).
+//! places (possible sets, the dimension origin; ring positions are in [`super::rings`]).
 
 use hybrid_base::ChunkPos;
-use hybrid_base::jcast;
-use hybrid_base::random::{LegacyRandom, RandomSource};
 
 use super::StructureSetId;
-use super::placement::{ConcentricRings, java_round};
 use crate::generator::TerrainGenerator;
-
-/// How much the nice value of background ring searches is raised: under full load they get
-/// about a tenth of a core each next to a generation worker.
-const BACKGROUND_NICE: i32 = 10;
 
 /// `ChunkGeneratorStructureState` of a [`TerrainGenerator`] (`createForNormal` with the world
 /// seed as level seed and concentric rings seed).
 ///
-/// The possible structure sets are fixed when the generator is built; ring positions are
-/// computed once per placement on first use (Vanilla computes all of them on the first query,
-/// each from its own generator, so the result is the same).
+/// The possible structure sets are fixed when the generator is built; each ring position is
+/// searched once, on first use (Vanilla computes all of them on the first query, each from its
+/// own generator, so the result is the same; [`super::rings`]).
 #[derive(Clone, Copy, Debug)]
 pub struct StructureState<'g> {
     generator: &'g TerrainGenerator,
@@ -51,29 +44,6 @@ impl<'g> StructureState<'g> {
         self.generator.structures().possible_sets()
     }
 
-    /// `getRingPositionsFor(placement)`: `None` for placements of sets that cannot generate.
-    pub fn ring_positions_for(&self, rings: &'g ConcentricRings) -> Option<&'g [ChunkPos]> {
-        if !rings.placeable {
-            return None;
-        }
-        Some(
-            rings
-                .positions
-                .get_or_init(|| self.generate_ring_positions(rings, false)),
-        )
-    }
-
-    /// [`Self::ring_positions_for`] ahead of need (`ensureStructuresGenerated` when a level
-    /// loads): the searches run at a lower OS priority, so they take only the cores the first
-    /// chunks of a start leave idle. Nothing near the world's centre waits for them.
-    pub fn prepare_ring_positions(&self, rings: &'g ConcentricRings) {
-        if rings.placeable {
-            rings
-                .positions
-                .get_or_init(|| self.generate_ring_positions(rings, true));
-        }
-    }
-
     /// `hasStructureChunkInRange(set, sourceX, sourceZ, range)`.
     pub fn has_structure_chunk_in_range(
         &self,
@@ -91,127 +61,5 @@ impl<'g> StructureState<'g> {
             }
         }
         false
-    }
-
-    /// `generateRingPositions(set, placement)`; with `background` on threads of lower priority.
-    fn generate_ring_positions(self, rings: &ConcentricRings, background: bool) -> Vec<ChunkPos> {
-        if rings.count == 0 {
-            return Vec::new();
-        }
-        let distance = rings.distance;
-        let count = rings.count;
-        let mut spread = rings.spread;
-        // `RandomSource.create()` then `setSeed(concentricRingsSeed)`.
-        let mut random = LegacyRandom::new(0);
-        random.set_seed(self.generator.concentric_rings_seed());
-        let mut angle = random.next_double() * std::f64::consts::PI * 2.0;
-        let mut position_in_circle = 0;
-        let mut circle = 0;
-        // The searches, each with its own fork of the random, in ring order.
-        let mut searches = Vec::with_capacity(jcast::index(count));
-        for i in 0..count {
-            let dist = f64::from(4 * distance + distance * circle * 6)
-                + (random.next_double() - 0.5) * (f64::from(distance) * 2.5);
-            let initial_x = java_round(hybrid_base::jmath::cos(angle) * dist);
-            let initial_z = java_round(hybrid_base::jmath::sin(angle) * dist);
-            searches.push((initial_x, initial_z, random.fork()));
-            angle += (std::f64::consts::PI * 2.0) / f64::from(spread);
-            position_in_circle += 1;
-            if position_in_circle == spread {
-                circle += 1;
-                position_in_circle = 0;
-                spread += 2 * spread / (circle + 1);
-                spread = spread.min(count - i);
-                angle += random.next_double() * std::f64::consts::PI * 2.0;
-            }
-        }
-        // Vanilla runs every search as its own task on the worker pool; they share nothing, so
-        // they run on all cores here too (#325).
-        let search = |(x, z, mut random): (i32, i32, LegacyRandom)| {
-            self.find_ring_biome(rings, x, z, &mut random)
-                .unwrap_or(ChunkPos::new(x, z))
-        };
-        let threads = hybrid_platform::thread::cores()
-            .map_or(1, std::num::NonZeroUsize::get)
-            .min(searches.len());
-        if threads <= 1 && !background {
-            return searches.into_iter().map(search).collect();
-        }
-        let per_thread = searches.len().div_ceil(threads);
-        let mut parts: Vec<Vec<(i32, i32, LegacyRandom)>> = Vec::with_capacity(threads);
-        let mut rest = searches.into_iter();
-        for _ in 0..threads {
-            parts.push(rest.by_ref().take(per_thread).collect());
-        }
-        std::thread::scope(|scope| {
-            let handles: Vec<_> = parts
-                .into_iter()
-                .map(|part| {
-                    scope.spawn(move || {
-                        if background {
-                            let nice = hybrid_platform::thread::nice() + BACKGROUND_NICE;
-                            let class = hybrid_platform::thread::ThreadClass::Nice(nice);
-                            if let Err(e) = hybrid_platform::thread::set_class(class) {
-                                log::debug!("ring search priority unchanged: {e}");
-                            }
-                        }
-                        part.into_iter().map(search).collect::<Vec<_>>()
-                    })
-                })
-                .collect();
-            handles
-                .into_iter()
-                .flat_map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
-                .collect()
-        })
-    }
-
-    /// `biomeSource.findBiomeHorizontal(sectionToBlockCoord(x, 8), 0, sectionToBlockCoord(z, 8),
-    /// 112, preferredBiomes::contains, random, randomState)`, as a chunk position.
-    fn find_ring_biome(
-        self,
-        rings: &ConcentricRings,
-        chunk_x: i32,
-        chunk_z: i32,
-        random: &mut LegacyRandom,
-    ) -> Option<ChunkPos> {
-        let generator = self.generator;
-        let (origin_x, origin_z) = ((chunk_x << 4) + 8, (chunk_z << 4) + 8);
-        let (center_x, center_z) = (origin_x >> 2, origin_z >> 2);
-        let radius = 112 >> 2;
-        let noise_y = 0;
-        let mut result = None;
-        let mut found = 0;
-        // `findClosest == false`: only the outermost radius, scanned row by row, all from
-        // one caching resolver.
-        let side = 2 * radius + 1;
-        let square = (-radius..=radius).flat_map(|z| (-radius..=radius).map(move |x| (x, z)));
-        let biomes = match generator.custom_biomes() {
-            Some(plugin) => {
-                let quarts: Vec<[i32; 3]> = square
-                    .clone()
-                    .map(|(x, z)| [center_x + x, noise_y, center_z + z])
-                    .collect();
-                let mut out = vec![Default::default(); quarts.len()];
-                plugin.biomes(&quarts, &mut out);
-                out
-            }
-            None => generator.biome_source().noise_biomes_square(
-                generator.program(),
-                generator.climate(),
-                (center_x - radius, noise_y, center_z - radius),
-                side,
-            ),
-        };
-        for ((x, z), &biome) in square.zip(&biomes) {
-            let (noise_x, noise_z) = (center_x + x, center_z + z);
-            if rings.preferred_biomes.contains(biome) {
-                if result.is_none() || random.next_int_bounded(found + 1) == 0 {
-                    result = Some((noise_x << 2, noise_z << 2));
-                }
-                found += 1;
-            }
-        }
-        result.map(|(x, z)| ChunkPos::new(x >> 4, z >> 4))
     }
 }

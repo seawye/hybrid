@@ -147,6 +147,13 @@ impl<'a> LoginEvent<'a> {
     pub fn set_profile(&mut self, text: &crate::Text) {
         self.lent.set_text(self.raw.profile_out, text);
     }
+
+    ///  Since 1.46. `hostname` with the host exactly as the client sent it, up to a NUL:
+    ///  clients since 26.4 append what the player typed when it leads elsewhere
+    ///  (`mc.example.org.?_o=example.org%3A25565:25565`, Paper's `getHostname`).
+    pub fn handshake_host(&self) -> &'a str {
+        self.lent.str(self.raw.handshake_host)
+    }
 }
 
 ///  `PLAYER_CHAT` and `PLAYER_COMMAND`.
@@ -1159,6 +1166,142 @@ impl<'a> PlayerDeathEvent<'a> {
     /// Changes `keep_inventory`.
     pub fn set_keep_inventory(&mut self, value: bool) {
         self.raw.keep_inventory = abi::Bool::from(value);
+    }
+
+    ///  Since 1.50. One of `level_fate`; changeable.
+    pub fn level_fate(&self) -> u32 {
+        self.raw.level_fate
+    }
+
+    /// Changes `level_fate`.
+    pub fn set_level_fate(&mut self, value: u32) {
+        self.raw.level_fate = value;
+    }
+
+    ///  Since 1.50. The stacks that drop: the inventory without what vanishes, none when
+    ///  the player keeps it.
+    pub fn drops(&self) -> Vec<crate::event::ItemRef<'a>> {
+        self.lent.items(self.raw.drops).iter().map(|&h| crate::event::ItemRef::new(h)).collect()
+    }
+
+    ///  Since 1.50. Replaces the drops (none for no drops), also of a player that keeps its
+    ///  inventory.
+    pub fn set_drops(&mut self, items: &[abi::ItemStack]) {
+        self.lent.set_items(self.raw.drops_out, items);
+    }
+
+    ///  Since 1.50. The experience it drops; changeable.
+    pub fn experience(&self) -> i32 {
+        self.raw.experience
+    }
+
+    /// Changes `experience`.
+    pub fn set_experience(&mut self, value: i32) {
+        self.raw.experience = value;
+    }
+
+    ///  Since 1.50. The level after the respawn (`level_fate::RESET`); changeable.
+    pub fn new_level(&self) -> i32 {
+        self.raw.new_level
+    }
+
+    /// Changes `new_level`.
+    pub fn set_new_level(&mut self, value: i32) {
+        self.raw.new_level = value;
+    }
+
+    ///  Since 1.50. The total experience after the respawn; changeable.
+    pub fn new_total_experience(&self) -> i32 {
+        self.raw.new_total_experience
+    }
+
+    /// Changes `new_total_experience`.
+    pub fn set_new_total_experience(&mut self, value: i32) {
+        self.raw.new_total_experience = value;
+    }
+
+    ///  Since 1.50. Experience points given at the respawn, on top of both; changeable.
+    pub fn new_experience(&self) -> i32 {
+        self.raw.new_experience
+    }
+
+    /// Changes `new_experience`.
+    pub fn set_new_experience(&mut self, value: i32) {
+        self.raw.new_experience = value;
+    }
+
+    ///  Since 1.50. The sound of the death; changeable, `key::NONE`
+    ///  for none.
+    pub fn sound(&self) -> abi::Key {
+        self.raw.sound
+    }
+
+    /// Changes `sound`.
+    pub fn set_sound(&mut self, value: abi::Key) {
+        self.raw.sound = value;
+    }
+
+    ///  Since 1.50. Its category, one of
+    ///  `sound_source`; changeable.
+    pub fn sound_source(&self) -> u32 {
+        self.raw.sound_source
+    }
+
+    /// Changes `sound_source`.
+    pub fn set_sound_source(&mut self, value: u32) {
+        self.raw.sound_source = value;
+    }
+
+    ///  Since 1.50. Its volume; changeable.
+    pub fn sound_volume(&self) -> f32 {
+        self.raw.sound_volume
+    }
+
+    /// Changes `sound_volume`.
+    pub fn set_sound_volume(&mut self, value: f32) {
+        self.raw.sound_volume = value;
+    }
+
+    ///  Since 1.50. Its pitch; changeable.
+    pub fn sound_pitch(&self) -> f32 {
+        self.raw.sound_pitch
+    }
+
+    /// Changes `sound_pitch`.
+    pub fn set_sound_pitch(&mut self, value: f32) {
+        self.raw.sound_pitch = value;
+    }
+
+    ///  Since 1.50. Whether it plays; changeable.
+    pub fn play_sound(&self) -> bool {
+        self.raw.play_sound != 0
+    }
+
+    /// Changes `play_sound`.
+    pub fn set_play_sound(&mut self, value: bool) {
+        self.raw.play_sound = abi::Bool::from(value);
+    }
+
+    ///  Since 1.50. The health the player lives on with when a handler cancels the event
+    ///  (its maximum health); changeable.
+    pub fn revive_health(&self) -> f64 {
+        self.raw.revive_health
+    }
+
+    /// Changes `revive_health`.
+    pub fn set_revive_health(&mut self, value: f64) {
+        self.raw.revive_health = value;
+    }
+
+    ///  Since 1.50. The death message as a JSON text component, also when none is shown.
+    pub fn full_message(&self) -> &'a str {
+        self.lent.str(self.raw.full_message)
+    }
+
+    ///  Since 1.50. Replaces the text of the death screen, which is the death message
+    ///  otherwise.
+    pub fn set_screen_message(&mut self, text: &crate::Text) {
+        self.lent.set_text(self.raw.screen_message_out, text);
     }
 }
 

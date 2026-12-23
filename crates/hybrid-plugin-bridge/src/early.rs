@@ -146,3 +146,43 @@ impl ServerGlobal for EarlyServices {}
 impl StructuresGlobal for EarlyServices {}
 impl TrimGlobal for EarlyServices {}
 impl WorldsGlobal for EarlyServices {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn brewery_campfire_block_data_is_available_before_worlds() {
+        // BreweryX.onLoad -> createBlockData(CAMPFIRE) -> blocks.parse_state.
+        // No world, PluginFrame or live Services may be necessary for this lookup.
+        let early = EarlyServices;
+        let caller = Caller::server();
+        let state = early.parse_state(&caller, "minecraft:campfire").unwrap();
+        assert_eq!(
+            state,
+            u32::from(hybrid_data::block::ids::CAMPFIRE.default_state().0)
+        );
+        let changed = early
+            .parse_state(&caller, "minecraft:campfire[lit=false]")
+            .unwrap();
+        assert_ne!(state, changed);
+        assert_eq!(
+            early.state_type(&caller, changed).unwrap(),
+            keys::intern("minecraft:campfire").unwrap()
+        );
+        let text = early.state_text(&caller, changed).unwrap();
+        assert_eq!(early.parse_state(&caller, &text).unwrap(), changed);
+        assert!(
+            early
+                .parse_state(&caller, "minecraft:campfire[lit=invalid]")
+                .is_err()
+        );
+        assert!(early.parse_state(&caller, "minecraft:not_a_block").is_err());
+        assert!(early.current_handle(0).is_none());
+        // Opening static block queries does not grant stateful APIs in onLoad.
+        assert_eq!(
+            early.server_rule(&caller, "profile").unwrap_err().code,
+            hybrid_abi::status::UNSUPPORTED
+        );
+    }
+}

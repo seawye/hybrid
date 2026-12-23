@@ -216,11 +216,11 @@ jobs:
         if: matrix.zig
         with:
           version: 0.14.1
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         if: matrix.zig
         with:
           tool: cargo-zigbuild
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-about
       - name: Install 32-bit runtime for the smoke test
@@ -231,12 +231,18 @@ jobs:
       # aws-lc-sys ships preassembled Windows objects only for x86_64.
       - name: Provide NASM for Windows x86
         if: matrix.target == 'i686-pc-windows-msvc'
-        shell: pwsh
+        env:
+          NASM: nasm-2.16.03
+          NASM_SHA256: 3ee4782247bcb874378d02f7eab4e294a84d3d15f3f6ee2de2f47a46aa7226e6
+        # Always this one, also where the runner's image has another.
         run: |
-          if (!(Get-Command nasm -ErrorAction SilentlyContinue)) {
-            choco install nasm -y --no-progress
-            "$env:ProgramFiles\NASM" >> $env:GITHUB_PATH
-          }
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 5 -o nasm.zip \
+              "https://www.nasm.us/pub/nasm/releasebuilds/${NASM#nasm-}/win64/$NASM-win64.zip"
+          echo "$NASM_SHA256 *nasm.zip" | sha256sum -c
+          7z x -y nasm.zip > /dev/null
+          "$NASM/nasm.exe" -v
+          cygpath -w "$PWD/$NASM" >> "$GITHUB_PATH"
       # The third-party licences of the platform's targets: into the archive and embedded in the
       # binaries (crates/hybrid/build.rs). Fails on a dependency without an allowed licence.
       - name: Third-party licences
@@ -330,7 +336,7 @@ jobs:
         with:
           key: release-web
           save-if: ${{ github.ref == 'refs/heads/dev' }}
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-about
       - name: WASI SDK
@@ -871,10 +877,14 @@ jobs:
         if: needs.meta.outputs.publish == 'true'
         run: |
           for wait in 15 45 120 0; do
-            cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS && exit 0
-            [[ "$wait" == 0 ]] || { echo "trying again in $wait s"; sleep "$wait"; }
+            cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS && break
+            [[ "$wait" == 0 ]] && exit 1
+            echo "trying again in $wait s"; sleep "$wait"
           done
-          exit 1
+          # As servers and the installer check it: a release they refuse is not published.
+          cosign verify-blob --bundle dist/SHA256SUMS.sigstore.json \
+              --certificate-identity "$GITHUB_SERVER_URL/$GITHUB_WORKFLOW_REF" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com dist/SHA256SUMS
       # Both images, each version tag first; the channel tags follow.
       - name: Push the images
         if: steps.registry.outputs.prefix != ''

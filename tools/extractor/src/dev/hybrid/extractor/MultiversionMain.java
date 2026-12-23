@@ -6,6 +6,11 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.mojang.serialization.Codec;
+import com.mojang.serialization.DataResult;
+import com.mojang.serialization.DynamicOps;
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.Writer;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
@@ -16,16 +21,24 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Locale;
 import java.util.function.Function;
 import net.minecraft.SharedConstants;
+import net.minecraft.core.Holder;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.data.registries.VanillaRegistries;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializer;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.resources.RegistryDataLoader;
+import net.minecraft.resources.RegistryOps;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.entity.EntityType;
 
@@ -58,6 +71,7 @@ public final class MultiversionMain {
     write(out.resolve("packet_fields.json"), Packets.extract());
     write(out.resolve("packets.json"), packetIds());
     write(out.resolve("entity_data.json"), entityData());
+    write(out.resolve("network_data.json"), networkData());
     System.out.println("extractor: wrote " + out.toAbsolutePath());
   }
 
@@ -126,18 +140,75 @@ public final class MultiversionMain {
       keys.addAll(((Map<Object, Object>) f.get(null)).keySet());
     }
     for (Object key : keys) {
-      // `location()` until 1.21.10, `identifier()` from 1.21.11.
-      Method m;
-      try {
-        m = key.getClass().getMethod("identifier");
-      } catch (NoSuchMethodException e) {
-        m = key.getClass().getMethod("location");
-      }
-      a.add(m.invoke(key).toString());
+      a.add(name(key));
     }
     JsonObject root = new JsonObject();
     root.add("synchronized", a);
     return root;
+  }
+
+  /**
+   * What the server sends for each built-in entry of the synchronised registries to a client
+   * that does not confirm the core pack: {@code {registry: {entry: network NBT as hex}}}, encoded
+   * with the registries' network codecs. Empty before 1.20.5 (no known packs).
+   */
+  @SuppressWarnings({"unchecked", "rawtypes"})
+  private static JsonObject networkData() throws Exception {
+    JsonObject root = new JsonObject();
+    List<Object> registries;
+    try {
+      registries = (List<Object>) RegistryDataLoader.class.getField("SYNCHRONIZED_REGISTRIES").get(null);
+    } catch (NoSuchFieldException e) {
+      return root;
+    }
+    // `createLookup()` until 26.3, `createWorldLookup()` since.
+    Method create;
+    try {
+      create = VanillaRegistries.class.getMethod("createWorldLookup");
+    } catch (NoSuchMethodException e) {
+      create = VanillaRegistries.class.getMethod("createLookup");
+    }
+    HolderLookup.Provider lookup = (HolderLookup.Provider) create.invoke(null);
+    // Its own context knows that sounds and the like belong to the built-in registries.
+    // Called by name: this source also compiles against versions before 1.20.5, which lack it.
+    RegistryOps<Tag> ops =
+        (RegistryOps<Tag>)
+            HolderLookup.Provider.class
+                .getMethod("createSerializationContext", DynamicOps.class)
+                .invoke(lookup, NbtOps.INSTANCE);
+    for (Object d : registries) {
+      ResourceKey key = (ResourceKey) member(d, "key");
+      Codec codec = (Codec) member(d, "elementCodec");
+      java.util.TreeMap<String, String> entries = new java.util.TreeMap<>();
+      HolderLookup<?> elements = (HolderLookup<?>) lookup.lookupOrThrow(key);
+      for (Holder.Reference<?> entry : elements.listElements().toList()) {
+        DataResult<?> encoded = codec.encodeStart(ops, entry.value());
+        Tag tag = (Tag) encoded.result().orElse(null);
+        if (tag == null) {
+          throw new IllegalStateException("cannot encode " + entry.key() + ": " + encoded);
+        }
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        DataOutputStream data = new DataOutputStream(bytes);
+        data.writeByte(tag.getId());
+        tag.write(data);
+        entries.put(name(entry.key()), HexFormat.of().formatHex(bytes.toByteArray()));
+      }
+      JsonObject o = new JsonObject();
+      entries.forEach(o::addProperty);
+      root.add(name(key), o);
+    }
+    return root;
+  }
+
+  /** The name of a resource key: {@code location()} until 1.21.10, {@code identifier()} since. */
+  private static String name(Object key) throws Exception {
+    Method m;
+    try {
+      m = key.getClass().getMethod("identifier");
+    } catch (NoSuchMethodException e) {
+      m = key.getClass().getMethod("location");
+    }
+    return m.invoke(key).toString();
   }
 
   /**

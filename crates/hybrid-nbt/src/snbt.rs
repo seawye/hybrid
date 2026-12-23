@@ -216,7 +216,7 @@ impl Parser<'_> {
         let (items, end, message) = match open {
             Open::Compound { compound, key } => {
                 if let Some(value) = value {
-                    compound.insert(std::mem::take(key), value);
+                    compound.push_unchecked(std::mem::take(key), value);
                     if !self.eat(',') {
                         self.expect('}', "expected '}'")?;
                         return Ok(false);
@@ -253,8 +253,9 @@ impl Parser<'_> {
     /// Turns a closed container into its value.
     fn close(&mut self, open: Open) -> Result<Tag> {
         match open {
-            Open::Compound { compound, .. } => {
+            Open::Compound { mut compound, .. } => {
                 self.depth = self.depth.saturating_sub(1);
+                compound.settle();
                 Ok(Tag::Compound(compound))
             }
             Open::List(items) => {

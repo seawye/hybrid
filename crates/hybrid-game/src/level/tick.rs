@@ -33,11 +33,10 @@ impl Level {
         self.game_time = game_time;
         self.chunks.set_game_time(game_time);
         self.entities.game_time = game_time;
-        // NearestLivingEntitySensor refreshes its list every 20 ticks.
         if game_time % 20 == 0 && !self.entities.removed_mobs.is_empty() {
-            self.entities
-                .removed_mobs
-                .retain(|_, (_, _, at)| game_time.wrapping_sub(*at) < 20);
+            self.entities.removed_mobs.retain(|_, (_, _, at)| {
+                game_time.wrapping_sub(*at) < crate::state::entities::REMOVED_MOB_TICKS
+            });
         }
     }
 
@@ -54,6 +53,7 @@ impl Level {
     }
 
     fn run_scheduled_ticks_with<T: Timer>(&mut self, timer: &mut T) {
+        crate::block::chest_loot::unpack_waiting(self);
         self.chunks
             .collect_block_ticks(self.settings.max_block_ticks);
         while let Some((pos, kind)) = self.chunks.next_block_tick() {
@@ -65,6 +65,7 @@ impl Level {
                 let mark = timer.start();
                 tick(self, state, pos);
                 timer.record(pos, mark, || BlockCost::BlockTick(kind));
+                self.plugin_safe_point();
             }
         }
         self.chunks
@@ -77,6 +78,7 @@ impl Level {
                 let mark = timer.start();
                 fluid::tick(self, pos, state, fluid);
                 timer.record(pos, mark, || BlockCost::FluidTick(kind));
+                self.plugin_safe_point();
             }
         }
     }
@@ -183,6 +185,7 @@ impl Level {
             if self.random.next_int_bounded(48) == 0 {
                 let pos = self.block_random_pos(min_x, 0, min_z, 15);
                 self.tick_precipitation_at(pos);
+                self.plugin_safe_point();
             }
         }
         if speed <= 0 {
@@ -236,6 +239,7 @@ impl Level {
             }
             if let Some((pos, state)) = hit {
                 self.random_tick_state(pos, state);
+                self.plugin_safe_point();
             }
         }
     }
@@ -397,6 +401,7 @@ impl Level {
             let mark = timer.start();
             let ran = trigger(self, state, event.pos, event.a, event.b);
             timer.record(event.pos, mark, || BlockCost::BlockEvent(state.block().0));
+            self.plugin_safe_point();
             if ran {
                 self.output.block_events.push(event);
                 self.output.order.push(super::EventKind::Block);

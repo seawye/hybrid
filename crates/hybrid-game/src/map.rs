@@ -28,6 +28,7 @@ use hybrid_protocol::codec::Reader;
 use hybrid_protocol::components::ids as components;
 
 mod data;
+pub(crate) mod search;
 
 use hybrid_protocol::text::Component;
 
@@ -384,14 +385,21 @@ pub fn create(
     unlimited_tracking: bool,
     dimension: String,
 ) -> ItemStack {
-    let data = MapData::fresh(
-        f64::from(origin_x),
-        f64::from(origin_z),
-        scale,
-        tracking_position,
-        unlimited_tracking,
-        dimension,
-    );
+    stored(
+        maps,
+        MapData::fresh(
+            f64::from(origin_x),
+            f64::from(origin_z),
+            scale,
+            tracking_position,
+            unlimited_tracking,
+            dimension,
+        ),
+    )
+}
+
+/// A `filled_map` of `data` under a new id.
+fn stored(maps: &Maps, data: MapData) -> ItemStack {
     let id = maps.free_id();
     maps.set(id, data);
     let mut stack = ItemStack::new(hybrid_data::item::ids::FILLED_MAP.0, 1);
@@ -815,27 +823,45 @@ pub fn exploration_map(
     let (found, _) = crate::locate::search_with_event(
         hooks,
         crate::hooks::HookWorld::NONE,
-        &terrain,
+        generation,
         search,
         level,
         refs,
-    )?;
-    let mut map = create(
-        maps,
-        found.x,
-        found.z,
+    )
+    .ok()
+    .flatten()?;
+    let mut data = explorer_map(found, request, generation);
+    let mut watery = explorer.water_on_map_outlines(&terrain);
+    render_biome_preview(&mut data, sea_level, &mut *watery);
+    Some(finished(maps, data, found, request))
+}
+
+/// The empty map around the structure at `found`.
+fn explorer_map(
+    found: BlockPos,
+    request: &hybrid_gamedata::loot::ExplorationMap,
+    generation: &crate::state::level::generation::Generation,
+) -> MapData {
+    MapData::fresh(
+        f64::from(found.x),
+        f64::from(found.z),
         request.zoom,
         true,
         true,
         generation.dimension.clone(),
-    );
-    let id = map_id(&map)?;
-    let mut watery = explorer.water_on_map_outlines(&terrain);
-    maps.with(id, |data| {
-        render_biome_preview(data, sea_level, &mut *watery);
-    });
+    )
+}
+
+/// The item of the drawn map `data` that leads to `found`.
+fn finished(
+    maps: &Maps,
+    data: MapData,
+    found: BlockPos,
+    request: &hybrid_gamedata::loot::ExplorationMap,
+) -> ItemStack {
+    let mut map = stored(maps, data);
     add_target_decoration(&mut map, found, "+", &request.decoration);
-    Some(map)
+    map
 }
 
 /// Retire the loaded packs after the server and its workers have stopped.

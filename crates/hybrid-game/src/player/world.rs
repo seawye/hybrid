@@ -72,6 +72,9 @@ pub trait PlayLevel {
     /// handles each packet where the moves before it put the player, so a block placed below a
     /// jumping player is unobstructed once a move took it above the block.
     fn actor_moved(&mut self, _pos: Vec3) {}
+    /// The player `id` acts from here on (a plugin breaks a block as another player inside an
+    /// event of the acting one).
+    fn act_as(&mut self, _id: hybrid_world::entity::EntityId) {}
     /// A uniform random float in `[0, 1)` from the world's random source.
     fn random_float(&mut self) -> f32;
     /// A uniform random double in `[0, 1)` from the world's random source.

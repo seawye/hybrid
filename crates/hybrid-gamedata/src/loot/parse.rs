@@ -1,9 +1,10 @@
 //! Parsing of loot tables, pools, entries and conditions from their JSON.
 
 use super::{
-    BlockPredicate, BlockSet, Bounds, COMPONENT_PREDICATE_TYPES, Cond, EnchantmentPredicate,
-    EntityTarget, Entry, EntryKind, FloatProvider, Func, FuncKind, ItemPredicate, ItemSet, Pool,
-    Table, TableRef, ValueMatcher, block_entity_parts, full_item_predicate, holder_entries,
+    BlockPredicate, BlockSet, Bounds, COMPONENT_PREDICATE_TYPES, Cond, DamageSourceCheck,
+    EnchantmentPredicate, EntityTarget, Entry, EntryKind, FloatProvider, Func, FuncKind,
+    ItemPredicate, ItemSet, Pool, Table, TableRef, ValueMatcher, block_entity_parts,
+    full_item_predicate, holder_entries,
 };
 use hybrid_base::hash::FxHashMap;
 use hybrid_data::block::BlockId;
@@ -528,19 +529,29 @@ impl Parser<'_> {
                 Cond::Scores(target, scores)
             }
             names::loot_condition_type::DAMAGE_SOURCE_PROPERTIES => {
-                let p = crate::predicate::DamageSourcePredicate::parse(
-                    o.get("predicate").unwrap_or(&Value::Null),
-                );
-                if p.unsupported {
-                    self.unsupported("damage_source_properties predicate part (false)".into());
-                }
-                Cond::DamageSource(Box::new(p))
+                self.cond_damage_source(o.get("predicate").unwrap_or(&Value::Null))
             }
             other => {
                 self.unsupported(format!("condition {other} (false)"));
                 Cond::Const(false)
             }
         })
+    }
+
+    /// `minecraft:damage_source_properties` of [`Self::cond_typed`].
+    fn cond_damage_source(&mut self, v: &Value) -> Cond {
+        let mut light = crate::predicate::DamageSourcePredicate::parse(v);
+        let direct = full_source_entity(&mut light.direct_entity, v.get("direct_entity"));
+        let cause = full_source_entity(&mut light.source_entity, v.get("source_entity"));
+        // Loot tests the light one without the level.
+        if !light.is_supported() || light.needs_level() {
+            self.unsupported("damage_source_properties predicate part (false)".into());
+        }
+        Cond::DamageSource(Box::new(DamageSourceCheck {
+            light,
+            direct,
+            cause,
+        }))
     }
 
     /// `minecraft:entity_properties` of [`Self::cond_typed`].
@@ -567,7 +578,7 @@ impl Parser<'_> {
                         | EntityTarget::AttackingPlayer
                 );
                 let full = crate::advancements::predicate::EntityPredicate::parse(p).ok();
-                if (predicate.unsupported || !light)
+                if (predicate.unsupported || predicate.needs_level() || !light)
                     && let Some(full) = full
                 {
                     return Ok(Cond::EntityFull(target, Box::new(full)));
@@ -812,4 +823,23 @@ impl Parser<'_> {
             })
             .collect()
     }
+}
+
+/// The full predicate `v` of a damage source's entity where `light` does not cover all its
+/// parts; `light` then keeps the type, which decides most tests without the full view.
+fn full_source_entity(
+    light: &mut Option<crate::predicate::EntityPredicate>,
+    v: Option<&Value>,
+) -> Option<crate::advancements::predicate::EntityPredicate> {
+    let light = light
+        .as_mut()
+        .filter(|p| p.unsupported || p.needs_level())?;
+    let full = crate::advancements::predicate::EntityPredicate::parse(v?)
+        .ok()
+        .filter(crate::advancements::predicate::EntityPredicate::is_supported)?;
+    *light = crate::predicate::EntityPredicate {
+        types: light.types.take(),
+        ..Default::default()
+    };
+    Some(full)
 }

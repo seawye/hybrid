@@ -31,8 +31,9 @@ ticks in Vanilla's serial order with the code path it always had.
   region. A tile is busy when it has chunks the phase works on; other tiles cost nothing.
 - **Propose, in parallel.** The busy tiles are worked out on the compute pool. The tiles share
   the level read-only (`&Level`; nothing writes meanwhile) and return what they want to
-  change. Each has its own random stream, seeded from the world seed, the game time, the tile
-  and the phase (`tiles::tile_seed`).
+  change. Each has its own random stream, seeded from a key of the level, the game time, the
+  tile and the phase (`tiles::tile_seed`). The key is random and new at every start; only
+  scenarios take the world seed instead, so that they repeat.
 - **Adaptive jobs.** Each round plans its jobs from the tiles' cost, a moving average of how
   long each busy tile took in earlier rounds of the phase (`tiles::TileCosts`, kept only for busy
   tiles). A hot tile (at least a quarter of one thread's share of the round) runs alone, and
@@ -112,7 +113,7 @@ The contract is already the one a remote owner needs:
   mobs), with no references into the level.
 - Tiles share nothing with each other and never call each other. Everything that crosses a
   tile border goes through the world's owner, which applies the replies in tile order.
-- The random stream of a tile depends only on world seed, game time, tile and phase, so the
+- The random stream of a tile depends only on the level's key, game time, tile and phase, so the
   result is the same wherever the tile is worked out.
 
 Not there yet for tiles on other servers: the jobs read the shared `&Level`, so a remote owner

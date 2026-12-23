@@ -120,3 +120,61 @@ fn block_spread_lends_chunk_data() {
 fn chunk_of(pos: BlockPos) -> ChunkPos {
     ChunkPos::new(pos.x >> 4, pos.z >> 4)
 }
+
+/// A plugin listening to `CHUNK_LOAD` that sets a block of the loaded chunk where it was lent
+/// the world (as `BlockState.update(true, false)` does) and records what it was lent.
+struct OnChunkLoad(Mutex<Vec<LentWrites>>);
+
+impl GameHooks for OnChunkLoad {
+    fn wants(&self, kind: EventKind) -> bool {
+        kind == EventKind::ChunkLoad
+    }
+
+    fn event_level(&self, lent: &mut LentLevel<'_>, event: &mut Event) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(lent.writes);
+        if lent.writes == LentWrites::World {
+            // The chunk's middle: no neighbour in another chunk to load.
+            let pos = BlockPos::new(event.pos.x * 16 + 8, -60, event.pos.z * 16 + 8);
+            lent.level
+                .set_block(pos, ids::GOLD_BLOCK.default_state(), update::CLIENTS);
+        }
+    }
+}
+
+/// `ChunkLoadEvent` handlers write blocks at once, as on Paper, when a plugin loads the chunk
+/// (or the chunk runtime does, outside any action); a synchronous load inside a running game
+/// action lends the chunk plugin data only, as the action does not re-validate.
+#[test]
+fn chunk_load_lends_the_world_outside_game_actions() {
+    let mut level = flat_level();
+    let hooks = Arc::new(OnChunkLoad(Mutex::new(Vec::new())));
+    level.set_hooks(hooks.clone());
+    let lent = |hooks: &OnChunkLoad| {
+        std::mem::take(
+            &mut *hooks
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    };
+    let gold = ids::GOLD_BLOCK.default_state();
+    level.load_chunk_for_plugin(ChunkPos::new(40, 40));
+    let by_plugin = lent(&hooks);
+    assert!(!by_plugin.is_empty(), "the event fired");
+    assert!(
+        by_plugin.iter().all(|w| *w == LentWrites::World),
+        "{by_plugin:?}"
+    );
+    assert_eq!(level.block(BlockPos::new(648, -60, 648)), gold);
+    level.load_chunk(ChunkPos::new(-40, 40));
+    let in_action = lent(&hooks);
+    assert!(!in_action.is_empty(), "the event fired");
+    assert!(
+        in_action.iter().all(|w| *w == LentWrites::PluginData),
+        "{in_action:?}"
+    );
+    assert_ne!(level.block(BlockPos::new(-632, -60, 648)), gold);
+}

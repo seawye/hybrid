@@ -830,7 +830,10 @@ public final class ScenarioRecorder {
           actionsAt.computeIfAbsent(action.get("tick").getAsInt(), t -> new ArrayList<>()).add(action);
         }
       }
-      if (stream != null && warmUp) {
+      // `fresh_spawners`: a scenario of the custom spawners starts them fresh like a soak run.
+      boolean freshSpawners =
+          scenario.has("fresh_spawners") && scenario.get("fresh_spawners").getAsBoolean();
+      if ((stream != null || freshSpawners) && warmUp) {
         freshCustomSpawners(server);
       }
       // Chunks the ticks load get their entities in the tick that asks for them.

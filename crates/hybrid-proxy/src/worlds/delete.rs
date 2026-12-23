@@ -102,11 +102,25 @@ impl Worlds {
 
     async fn delete(self: Arc<Self>, shared: Arc<Shared>, owner: Uuid, name: String) {
         let server = server_name(owner);
-        if !self.stop_for_delete(&shared, &server, owner).await {
+        // Nobody starts it from here on, also not a connection that is already on its way.
+        shared.on_demand.allow_start(&server, false);
+        self.delete_stopped(&shared, &server, owner, &name).await;
+        shared.on_demand.allow_start(&server, true);
+    }
+
+    async fn delete_stopped(
+        self: &Arc<Self>,
+        shared: &Arc<Shared>,
+        server: &str,
+        owner: Uuid,
+        name: &str,
+    ) {
+        self.settle_folder(owner).await;
+        if !self.stop_for_delete(shared, server, owner).await {
             self.lock().deleting.remove(&owner);
             log::warn!("Could not delete the world of {name}: its server did not stop");
             shared.control_by_name(
-                &name,
+                name,
                 Control::Chat(bad(&[
                     "Your world could not be stopped, so it was not deleted. Please try again later.",
                 ])),
@@ -120,7 +134,7 @@ impl Worlds {
         if !discarded {
             self.lock().deleting.remove(&owner);
             shared.control_by_name(
-                &name,
+                name,
                 Control::Chat(bad(&[
                     "Your world's folder could not be deleted. Please try again later.",
                 ])),
@@ -137,13 +151,22 @@ impl Worlds {
         }
         log::info!("Deleted the world of {name}");
         shared.control_by_name(
-            &name,
+            name,
             Control::Chat(good(&[
                 "Your world has been deleted. ",
                 "/world",
                 " creates a new one.",
             ])),
         );
+    }
+
+    /// Waits until the folder of `owner`'s world is made if a connection is making it, and
+    /// keeps others from making it: the world is being deleted.
+    pub(super) async fn settle_folder(&self, owner: Uuid) {
+        let making = self.lock().making.get(&owner).cloned();
+        if let Some(making) = making {
+            making.get_or_init(|| async { false }).await;
+        }
     }
 
     /// Sends the players on `server` to the lobby, stops it and waits until its process has

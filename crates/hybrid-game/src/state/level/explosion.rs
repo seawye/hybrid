@@ -13,6 +13,10 @@ pub(crate) struct PendingBlast {
     pub(crate) radius: f32,
     pub(crate) center: Vec3,
     pub(crate) fire: bool,
+    /// The source leaves the level once this explosion is over ([`Level::despawn_exploded`]).
+    ///
+    /// [`Level::despawn_exploded`]: crate::state::Level::despawn_exploded
+    pub(crate) source_leaves: bool,
 }
 
 /// Reused buffers of a level's explosions and the per-tick exposure cache.

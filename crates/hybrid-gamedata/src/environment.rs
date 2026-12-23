@@ -17,6 +17,9 @@ use std::collections::HashMap;
 use hybrid_data::registry::{HolderSetRef, qualify};
 use serde_json::Value;
 
+mod period;
+pub use period::timeline_period;
+
 /// A float attribute of `EnvironmentAttributes` (types `float` and `angle_degrees`, the ones
 /// `AttributeType.toFloat` converts; no attribute of type `integer` exists).
 #[derive(Debug)]
@@ -1090,10 +1093,9 @@ impl EnvironmentAttributes {
         let mut ids = HashMap::new();
         let mut compiled = Vec::new();
         for (id, json, clock) in timelines {
-            let period = json
-                .get("period_ticks")
-                .and_then(Value::as_i64)
-                .and_then(|p| i32::try_from(p).ok());
+            let Ok(period) = timeline_period(json) else {
+                continue;
+            };
             let mut tracks: Vec<(u16, Track)> = json
                 .get("tracks")
                 .and_then(Value::as_object)

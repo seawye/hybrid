@@ -3,6 +3,27 @@
 #[allow(clippy::wildcard_imports, reason = "moved out of the parent module")]
 use super::*;
 
+/// `HurtByTargetGoal.alertOther`: the mob `id`, which has no target, takes `by` as its target
+/// unless `asValidTarget` refuses it or a plugin cancels it.
+pub(crate) fn alert_other(t: &mut Tick<'_, '_>, id: EntityId, by: EntityId) {
+    let valid = t
+        .ents
+        .mob(id)
+        .is_some_and(|m| mob_can_attack(t.ents, t.env.difficulty, (id, m), by, None));
+    if valid
+        && target_event(
+            t.ents,
+            id,
+            None,
+            Some(by),
+            crate::hooks::codes::target_reason::RETALIATE,
+        )
+        && let Some(m) = t.ents.mob_mut(id)
+    {
+        assign_target(m, false, Some(by));
+    }
+}
+
 /// `HurtByTargetGoal.alertOthers` for mobs of the same class.
 pub(super) fn alert_others(t: &mut Tick<'_, '_>, by: EntityId) {
     let range = t.mob_ref().attrs.follow_range;
@@ -24,7 +45,8 @@ pub(super) fn alert_others(t: &mut Tick<'_, '_>, by: EntityId) {
         let alerted = t
             .ents
             .mob(id)
-            .is_some_and(|m| alerts_kind(kind, m.kind) && m.target.is_none() && m.is_alive())
+            .is_some_and(|m| alerts_kind(kind, m.kind))
+            && !has_target(t.ents, t.env.difficulty, id)
             // `alertOthers` of a pet: only the pets of the same owner.
             && (!tamable || t.ents.mob(id).is_some_and(|o| o.owner == owner))
             // `PandaHurtByTargetGoal.alertOther`: only aggressive pandas join in.
@@ -35,17 +57,8 @@ pub(super) fn alert_others(t: &mut Tick<'_, '_>, by: EntityId) {
             && !crate::mob::attack::is_allied(t.ents, t.env, id, by)
             // `BeeHurtByOtherGoal.alertOther`: only while the hurt bee sees the attacker.
             && (kind != Kind::Bee || *bee_sees.get_or_insert_with(|| has_line_of_sight(t, by)));
-        if alerted
-            && target_event(
-                t.ents,
-                id,
-                None,
-                Some(by),
-                crate::hooks::codes::target_reason::RETALIATE,
-            )
-            && let Some(m) = t.ents.mob_mut(id)
-        {
-            assign_target(m, Some(by));
+        if alerted {
+            alert_other(t, id, by);
         }
     }
     t.cx.ids = ids;

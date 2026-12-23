@@ -11,6 +11,7 @@
 //! index, so placing a feature never touches JSON, strings or hash maps.
 
 pub mod kinds;
+pub mod mobs;
 pub mod placement;
 pub mod predicate;
 pub mod region;

@@ -17,17 +17,23 @@ use hybrid_base::random::{LegacyRandom, RandomSource};
 use hybrid_base::{Aabb, BlockPos, Vec3};
 use hybrid_data::block::BlockState;
 use hybrid_protocol::packets::play::clientbound::SoundSource;
-use hybrid_world::entity::{EntityFlags, EntityMut};
+use hybrid_world::entity::EntityMut;
 
-use super::{EnchantContext, Enchantment, Enchantments, EntityEffect};
+use super::{
+    ContextEntities, EnchantContext, Enchantment, Enchantments, EntityEffect, LocationWorld,
+    Requirement,
+};
 use crate::effect::Operation;
 use crate::effect::attribute::Attribute;
+use crate::hooks::DamageWorld;
 use crate::item::{EquipmentSlot, ItemStack};
+use crate::loot::EnchantWorld;
+use crate::mob::attack::entity_context;
 use crate::state::Level;
 use crate::state::PlayerData;
 use crate::state::context::Env;
+use crate::survival::player::lend::{is_lent, lend_world};
 use hybrid_gamedata::enchant::slot_name;
-use hybrid_gamedata::predicate::EntityFacts;
 
 pub use crate::state::enchant::location::{Active, LocationState};
 
@@ -101,15 +107,11 @@ fn in_slot<'a>(
 trait Living {
     fn stack(&self, slot: EquipmentSlot) -> &ItemStack;
     fn state(&mut self) -> &mut LocationState;
-    /// `this` of the loot context.
-    fn facts(&self) -> Option<EntityFacts>;
     fn pos(&self) -> Vec3;
-    fn level_random(&mut self) -> &mut LegacyRandom;
-    fn context<'a>(
-        &'a self,
-        tags: &'a dyn hybrid_gamedata::predicate::EntityTags,
-        this: Option<EntityFacts>,
-    ) -> EnchantContext<'a>;
+    /// Whether requirement `r` of an enchantment of this level holds for the entity
+    /// (`Enchantment.entityContext`, with `active` `locationContext`), drawing from the level
+    /// random.
+    fn holds(&mut self, r: &Requirement, level: i32, active: Option<bool>) -> bool;
     /// `EnchantmentEntityEffect.apply` (or `onChangedBlock`) of an effect at the position.
     fn run(&mut self, effect: &EntityEffect, level: i32, slot: EquipmentSlot, pos: Vec3);
 }
@@ -123,15 +125,10 @@ fn tick_effects(game_data: Option<&hybrid_gamedata::GameData>, l: &mut dyn Livin
         for (_, e, level) in list {
             for c in &e.tick {
                 let pos = l.pos();
-                let this = l.facts();
-                let holds = c.requirements.as_ref().is_none_or(|r| {
-                    // The loot context's random is the level's.
-                    let mut random = l.level_random().clone();
-                    let holds = r.test(game_data, &l.context(&*data, this), level, &mut random);
-                    *l.level_random() = random;
-                    holds
-                });
-                if holds {
+                if c.requirements
+                    .as_ref()
+                    .is_none_or(|r| l.holds(r, level, None))
+                {
                     l.run(&c.effect, level, slot, pos);
                 }
             }
@@ -155,17 +152,10 @@ fn location_changed_slot(
                 .iter()
                 .any(|a| a.slot == slot && a.enchantment == id && a.effect == i);
             let pos = l.pos();
-            let this = l.facts();
-            let holds = c.requirements.as_ref().is_none_or(|r| {
-                let mut random = l.level_random().clone();
-                let holds = {
-                    let mut cx = l.context(&*data, this);
-                    cx.enchantment_active = Some(was);
-                    r.test(game_data, &cx, level, &mut random)
-                };
-                *l.level_random() = random;
-                holds
-            });
+            let holds = c
+                .requirements
+                .as_ref()
+                .is_none_or(|r| l.holds(r, level, Some(was)));
             if holds {
                 if !was {
                     l.state().active.push(Active {
@@ -236,15 +226,6 @@ fn equipment_changes(game_data: Option<&hybrid_gamedata::GameData>, l: &mut dyn 
     changed
 }
 
-/// The movement block of `getBlockPosBelowThatAffectsMyMovement` (0.500001 below the feet).
-fn below_movement(pos: Vec3) -> BlockPos {
-    BlockPos::new(
-        hybrid_base::math::floor(pos.x),
-        hybrid_base::math::floor(pos.y - 0.500_001),
-        hybrid_base::math::floor(pos.z),
-    )
-}
-
 fn block_pos(pos: Vec3) -> BlockPos {
     BlockPos::new(
         hybrid_base::math::floor(pos.x),
@@ -271,64 +252,47 @@ impl Living for PlayerLiving<'_, '_, '_> {
         &mut self.player.survival.location
     }
 
-    fn facts(&self) -> Option<EntityFacts> {
-        let e = self.entity.as_ref();
-        let flags = e.flags();
-        let s = &self.player.survival;
-        Some(EntityFacts {
-            kind: Some(e.kind()),
-            on_fire: s.fire_ticks > 0,
-            sneaking: flags.contains(EntityFlags::CROUCHING),
-            sprinting: flags.contains(EntityFlags::SPRINTING),
-            swimming: flags.contains(EntityFlags::SWIMMING),
-            on_ground: flags.contains(EntityFlags::ON_GROUND),
-            flying: s.flying || flags.contains(EntityFlags::FALL_FLYING),
-            fall_flying: flags.contains(EntityFlags::FALL_FLYING),
-            fall_distance: s.fall_distance,
-            in_water: s.fluids.in_water(),
-            // The type of the vehicle is not known here: riding at all is.
-            vehicle: flags.contains(EntityFlags::PASSENGER).then(|| e.kind()),
-            player: Some((
-                crate::mob::attack::game_mode_id(self.player.game_mode),
-                s.food.food_level,
-            )),
-            tick_count: s.tick_count,
-            movement: self.player.connection.movement.known_movement,
-            movement_block: self.env.blocks.block_state(below_movement(e.pos())),
-            ..Default::default()
-        })
-    }
-
     fn pos(&self) -> Vec3 {
         self.entity.as_ref().pos()
     }
 
-    fn level_random(&mut self) -> &mut LegacyRandom {
-        self.env.random
-    }
-
-    fn context<'a>(
-        &'a self,
-        tags: &'a dyn hybrid_gamedata::predicate::EntityTags,
-        this: Option<EntityFacts>,
-    ) -> EnchantContext<'a> {
-        let pos = self.pos();
-        let at = block_pos(pos);
-        EnchantContext {
-            types: self.env.types,
-            tags,
-            this,
+    fn holds(&mut self, r: &Requirement, level: i32, active: Option<bool>) -> bool {
+        let data = self.env.data;
+        let combat = crate::mob::attack::combat_data(data);
+        let types = self.env.types;
+        if r.reads_world() && is_lent(self.env) {
+            let own = self.entity.as_ref().id();
+            let mut random = self.env.random.clone();
+            let holds = lend_world(self.env, self.entity, self.player, |world| {
+                let Some(DamageWorld::Split(at, ents)) = world else {
+                    return false;
+                };
+                let world = EnchantWorld::new(at, ents);
+                let mut cx = entity_context(&world, data, types, combat, own);
+                cx.enchantment_active = active;
+                r.test(data, &cx, level, &mut random)
+            });
+            *self.env.random = random;
+            return holds;
+        }
+        let at = self.env.level;
+        let this = crate::state::player::facts::player_facts(self.entity, self.player);
+        let cx = EnchantContext {
+            types,
+            tags: combat,
+            this: Some(this),
             attacker: None,
             direct_attacker: None,
             attacking_player: None,
             source: None,
-            // The level's weather is not known here; rain at the position stands in.
-            raining: (self.env.raining_at)(at),
-            thundering: false,
-            location: self.env.blocks.block_state(at).map(|s| (s, false)),
-            enchantment_active: None,
+            raining: at.is_some_and(Level::is_raining),
+            thundering: at.is_some_and(Level::is_thundering),
+            location: at.map(|l| (self.pos(), l as &dyn LocationWorld)),
+            entities: ContextEntities::default(),
+            enchantment_active: active,
             block_state: None,
-        }
+        };
+        r.test(data, &cx, level, self.env.random)
     }
 
     fn run(&mut self, effect: &EntityEffect, level: i32, slot: EquipmentSlot, pos: Vec3) {
@@ -379,6 +343,7 @@ fn player_apply_mob_effect(
         env: l.env,
         players: &[],
         names: &[],
+        attackers: None,
     };
     crate::effect::consume::add_effect(data, entity_kind, instance, &mut host);
 }
@@ -627,13 +592,6 @@ impl Living for MobLiving<'_, '_, '_> {
         m.location.get_or_insert_with(Box::default)
     }
 
-    fn facts(&self) -> Option<EntityFacts> {
-        let mut f = crate::mob::attack::facts(self.t.level.game_data(), self.t.ents, self.t.id)?;
-        let below = below_movement(self.pos());
-        f.movement_block = Some(self.t.level.block(below));
-        Some(f)
-    }
-
     fn pos(&self) -> Vec3 {
         self.t
             .ents
@@ -642,31 +600,14 @@ impl Living for MobLiving<'_, '_, '_> {
             .map_or(Vec3::ZERO, |e| e.pos())
     }
 
-    fn level_random(&mut self) -> &mut LegacyRandom {
-        self.t.env.random
-    }
-
-    fn context<'a>(
-        &'a self,
-        tags: &'a dyn hybrid_gamedata::predicate::EntityTags,
-        this: Option<EntityFacts>,
-    ) -> EnchantContext<'a> {
-        let at = block_pos(self.pos());
-        let level = self.t.level;
-        EnchantContext {
-            types: self.t.env.types,
-            tags,
-            this,
-            attacker: None,
-            direct_attacker: None,
-            attacking_player: None,
-            source: None,
-            raining: level.is_raining(),
-            thundering: level.is_thundering(),
-            location: Some((level.block(at), crate::mob::can_see_sky(level, at))),
-            enchantment_active: None,
-            block_state: None,
-        }
+    fn holds(&mut self, r: &Requirement, level: i32, active: Option<bool>) -> bool {
+        let t = &mut *self.t;
+        let data = t.level.game_data();
+        let world = EnchantWorld::new(Some(t.level), t.ents);
+        let combat = crate::mob::attack::combat_data(data);
+        let mut cx = entity_context(&world, data, t.env.types, combat, t.id);
+        cx.enchantment_active = active;
+        r.test(data, &cx, level, t.env.random)
     }
 
     fn run(&mut self, effect: &EntityEffect, level: i32, slot: EquipmentSlot, pos: Vec3) {

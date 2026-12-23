@@ -266,8 +266,8 @@ pub fn send_scoreboard(global: &dyn PluginFrame, sink: &dyn PacketSink, player: 
     hybrid_command_exec::scoreboard::send_all(&global.parts(), sink, player);
 }
 
-/// A player joined (also after a reconfiguration), after the level info: its bars, tab list
-/// entries and listings, its own border; its fake entities spawn again with the next tick.
+/// A player joined (also after a reconfiguration), after the level info: its bars, the tab list
+/// entries of plugins, its own border; its fake entities spawn again with the next tick.
 pub fn joined(global: &dyn PluginFrame, sink: &dyn PacketSink, player: u128) {
     let views = &global.plugin().client_views;
     if !views.used() {
@@ -275,9 +275,17 @@ pub fn joined(global: &dyn PluginFrame, sink: &dyn PacketSink, player: u128) {
     }
     let mut state = views.lock();
     bars::joined(&state, sink, player);
-    tab::joined(&mut state.tab, global, sink, player);
+    tab::joined(&state.tab, sink, player);
     borders::send(&state, global, sink, player);
     state.fakes.forget_spawned(player);
+}
+
+/// A joining player's client and the others' know its tab list entry: who is unlisted.
+pub fn listed(global: &dyn PluginFrame, sink: &dyn PacketSink, player: u128) {
+    let views = &global.plugin().client_views;
+    if views.used() {
+        tab::unlisted(&views.lock().tab, global, sink, player);
+    }
 }
 
 /// A player arrived in a world after a respawn or a world change (the client dropped its

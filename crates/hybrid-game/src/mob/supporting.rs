@@ -5,6 +5,9 @@
 use hybrid_base::math::floor;
 use hybrid_base::{Aabb, BlockPos, Vec3};
 
+use crate::state::Level;
+use hybrid_world::entity::{EntityFlags, EntityId};
+
 use super::physics::{Blocks, SnowCollision, supporting_block_in_context};
 
 pub use crate::state::motion::SupportingBlock;
@@ -53,6 +56,47 @@ impl SupportingBlock {
     /// `getOnPos(offset)` of an entity at `pos`: see [`on_pos`].
     pub fn on_pos(&self, blocks: &dyn Blocks, pos: Vec3, offset: f32) -> BlockPos {
         on_pos(blocks, pos, self.pos, offset)
+    }
+}
+
+/// `Entity.setOnGround(true)` of a mob or player where it is now (after a teleport): the flag
+/// and the supporting block.
+pub fn set_on_ground(level: &mut Level, id: EntityId) {
+    let ents = &level.entities;
+    let Some(e) = ents.store.get(id) else {
+        return;
+    };
+    let at = e.pos();
+    let aabb = e.dims().bounding_box(at);
+    let known = ents.mob(id).map_or_else(
+        || {
+            ents.player(id)
+                .map(|p| (p.survival.supporting, p.survival.fall_distance))
+        },
+        |m| {
+            let supporting = SupportingBlock {
+                pos: m.supporting,
+                no_blocks: m.ground_no_blocks,
+            };
+            Some((supporting, m.fall_distance))
+        },
+    );
+    if let Some((mut supporting, fall_distance)) = known {
+        let snow = if fall_distance > 2.5 {
+            SnowCollision::Falling
+        } else {
+            SnowCollision::None
+        };
+        supporting.check(&*level, true, &aabb, at, None, snow);
+        if let Some(m) = level.entities.mob_mut(id) {
+            m.supporting = supporting.pos;
+            m.ground_no_blocks = supporting.no_blocks;
+        } else if let Some(p) = level.entities.player_mut(id) {
+            p.survival.supporting = supporting;
+        }
+    }
+    if let Some(mut e) = level.entities.store.get_mut(id) {
+        e.set_flags(EntityFlags::ON_GROUND, true);
     }
 }
 

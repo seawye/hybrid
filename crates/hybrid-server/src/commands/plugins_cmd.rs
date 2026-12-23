@@ -19,6 +19,8 @@ const BUKKIT_HEADER: Color = Color::Rgb(0xED_81_06);
 pub(super) const THANKS: &str = "Thanks to everyone in the community who helped build Hybrid!";
 pub(super) const WEBSITE: &str = env!("CARGO_PKG_HOMEPAGE");
 pub(super) const LICENSE: &str = env!("CARGO_PKG_LICENSE");
+/// The permission level that sees why a plugin failed.
+const REASON_LEVEL: u8 = 3;
 /// Plugin names per line of `/plugins`.
 const PER_LINE: usize = 10;
 
@@ -28,16 +30,16 @@ fn named(text: impl Into<String>, color: NamedColor) -> Component {
 
 /// `/plugins`: `ℹ Server Plugins (N):`, then a section per group with the names sorted, green
 /// when enabled and red when not or when a part of it failed (its world generator); a name shows its version and description on hover and runs
-/// `/version <name>` on click.
+/// `/version <name>` on click. Why a plugin failed is for operators that run the server.
 pub(crate) fn plugins(source: &CommandSource, global: &Global) -> i32 {
     let list = global.plugin.plugins.list();
-    for line in plugins_lines(&list) {
+    for line in plugins_lines(&list, source.level >= REASON_LEVEL) {
         source.send_system(&global.parts(), line);
     }
     i32::try_from(list.len()).unwrap_or(i32::MAX)
 }
 
-fn plugins_lines(list: &[PluginEntry]) -> Vec<Component> {
+fn plugins_lines(list: &[PluginEntry], reasons: bool) -> Vec<Component> {
     let mut groups: Vec<(Option<&str>, Vec<&PluginEntry>)> = vec![(None, Vec::new())];
     for entry in list {
         let group = entry.group.as_deref();
@@ -78,7 +80,7 @@ fn plugins_lines(list: &[PluginEntry]) -> Vec<Component> {
                 if j > 0 {
                     line = line.append(named(", ", NamedColor::White));
                 }
-                line = line.append(name(entry));
+                line = line.append(name(entry, reasons));
             }
             lines.push(line);
         }
@@ -86,18 +88,20 @@ fn plugins_lines(list: &[PluginEntry]) -> Vec<Component> {
     lines
 }
 
-/// A plugin's name in `/plugins`.
-fn name(entry: &PluginEntry) -> Component {
+/// A plugin's name in `/plugins`, with the reason it failed for when `reasons`.
+fn name(entry: &PluginEntry, reasons: bool) -> Component {
     let mut hover = Component::text(format!("Version: {}", entry.version));
     if !entry.description.is_empty() {
         hover = hover.append(Component::text(format!("\n{}", entry.description)));
     }
     if !entry.reason.is_empty() {
         let label = if entry.enabled { "Failed" } else { "Disabled" };
-        hover = hover.append(named(
-            format!("\n{label}: {}", entry.reason),
-            NamedColor::Red,
-        ));
+        let text = if reasons {
+            format!("\n{label}: {}", entry.reason)
+        } else {
+            format!("\n{label}")
+        };
+        hover = hover.append(named(text, NamedColor::Red));
     }
     named(
         entry.name.clone(),
@@ -242,7 +246,7 @@ mod tests {
             entry(Some("Bukkit"), "Vault", true),
             entry(Some("Bukkit"), "Essentials", true),
         ];
-        let lines = plugins_lines(&list);
+        let lines = plugins_lines(&list, true);
         assert_eq!(
             plain(&lines),
             [
@@ -274,9 +278,15 @@ mod tests {
     fn a_failed_generator_shows_its_plugin_red() {
         let mut iris = entry(Some("Bukkit"), "Iris", true);
         iris.reason = "its world generator failed in iris:a".into();
-        let json = name(&iris).to_json_string();
+        let json = name(&iris, true).to_json_string();
         assert!(json.contains(r#""text":"Iris","color":"red""#), "{json}");
         assert!(json.contains("Failed: its world generator"), "{json}");
+        let json = name(&iris, false).to_json_string();
+        assert!(json.contains(r#""text":"Iris","color":"red""#), "{json}");
+        assert!(
+            json.contains("Failed") && !json.contains("generator"),
+            "{json}"
+        );
     }
 
     #[test]
@@ -284,14 +294,14 @@ mod tests {
         let list: Vec<PluginEntry> = (0..12)
             .map(|i| entry(None, &format!("p{i:02}"), true))
             .collect();
-        let lines = plain(&plugins_lines(&list));
+        let lines = plain(&plugins_lines(&list, true));
         assert_eq!(lines.len(), 4);
         assert_eq!(
             lines.get(3).map(String::as_str),
             Some("   p10, p11"),
             "{lines:?}"
         );
-        assert_eq!(plain(&plugins_lines(&[])), ["ℹ Server Plugins (0):"]);
+        assert_eq!(plain(&plugins_lines(&[], true)), ["ℹ Server Plugins (0):"]);
     }
 
     #[test]

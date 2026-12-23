@@ -75,6 +75,14 @@ key = "tags *: members the current version lacks"
 cause = "A recreated tag holds the members of the later older version it was recreated for (overworld_carver_replaceables with powder_snow, trim_templates with the 1.21 templates); the extra members only concern server-side rules."
 owner = "edge developer (by design)"
 
+# --- Vanilla changed it since that version: world behaviour ---
+
+[[difference]]
+versions = ["1.20.1"]
+key = "play: missing minecraft:set_passengers"
+cause = "Vanilla 1.20.1 builds the nether exit portal of the portal step (x=0) at x=1..2, z=4, the current version (and Hybrid like it) at x=-16..-15, z=4. The strider jockey of seed 462 at 58 31 30 is about 62 blocks from the 1.20.1 exit (inside the 64-block tracking range at view distance 4) but 77 blocks from the current one, so only Mojang's 1.20.1 server pairs it in that step."
+owner = "network developer (Vanilla version difference)"
+
 # --- Open bugs ---
 
 [[difference]]

@@ -7,9 +7,9 @@ use hybrid_abi as abi;
 
 use crate::event::Event;
 
-///  Since 1.5. `PREPARE_RESULT`.
+///  Since 1.5. `PREPARE_RESULT`, since 1.39 `TRADE_RESULT_UPDATE`.
 ///
-/// The record of [`PrepareResult`](super::super::PrepareResult).
+/// The record of [`PrepareResult`](super::super::PrepareResult), [`TradeResultUpdate`](super::super::TradeResultUpdate).
 #[derive(Debug)]
 pub struct ResultPrepareEvent<'a> {
     raw: &'a mut abi::events::ResultPrepareEvent,
@@ -1052,5 +1052,73 @@ impl<'a> LecternEvent<'a> {
     /// Changes `new_page`.
     pub fn set_new_page(&mut self, value: i32) {
         self.raw.new_page = value;
+    }
+}
+
+///  Since 1.43. `MENU_LOCK`.
+///
+/// The record of [`MenuLock`](super::super::MenuLock).
+#[derive(Debug)]
+pub struct MenuLockEvent<'a> {
+    raw: &'a mut abi::events::MenuLockEvent,
+}
+
+impl<'a> Event<'a> for MenuLockEvent<'a> {
+    type Raw = abi::events::MenuLockEvent;
+
+    fn wrap(raw: &'a mut abi::events::MenuLockEvent, _lent: crate::event::Lent) -> Self {
+        Self { raw }
+    }
+
+    fn header(&self) -> &abi::EventHeader {
+        &self.raw.header
+    }
+
+    fn header_mut(&mut self) -> &mut abi::EventHeader {
+        &mut self.raw.header
+    }
+}
+
+impl<'a> MenuLockEvent<'a> {
+    /// The record as the ABI passes it.
+    pub fn raw(&self) -> &abi::events::MenuLockEvent {
+        self.raw
+    }
+
+    ///  The player.
+    pub fn player(&self) -> abi::Uuid {
+        self.raw.player
+    }
+
+    ///  The world.
+    pub fn world(&self) -> abi::WorldHandle {
+        self.raw.world
+    }
+
+    ///  The block.
+    pub fn pos(&self) -> abi::BlockPos {
+        self.raw.pos
+    }
+
+    ///  Whether the menu opens: the block has no lock, the main-hand item unlocks it or
+    ///  the player is a spectator; changeable.
+    pub fn allowed(&self) -> bool {
+        self.raw.allowed != 0
+    }
+
+    /// Changes `allowed`.
+    pub fn set_allowed(&mut self, value: bool) {
+        self.raw.allowed = abi::Bool::from(value);
+    }
+
+    ///  Whether a menu that stays shut sends the player the locked message and sound;
+    ///  changeable, for handlers that tell the player themselves.
+    pub fn notify(&self) -> bool {
+        self.raw.notify != 0
+    }
+
+    /// Changes `notify`.
+    pub fn set_notify(&mut self, value: bool) {
+        self.raw.notify = abi::Bool::from(value);
     }
 }

@@ -445,17 +445,23 @@ pub fn update_effects(
     true
 }
 
-/// `BeaconBlockEntity.setRemoved`: the deactivation sound.
+/// `BeaconBlockEntity.setRemoved`: the deactivation event, also of a beacon that never shone
+/// (as Paper), with the block that took its place; then the sound.
 pub fn removed(level: &mut Level, pos: BlockPos) {
-    if matches!(level.block_entity(pos), Some(BlockEntity::Beacon(b)) if b.levels > 0) {
-        super::hook_events::fire(level, crate::hooks::EventKind::BeaconDeactivate, |base| {
-            crate::hooks::Event {
-                pos,
-                state: Some(level.block(pos)),
-                ..base
-            }
-        });
+    if level
+        .hooks_for(crate::hooks::EventKind::BeaconDeactivate)
+        .is_some()
+    {
+        // The handlers may read the new block's data, which comes later otherwise.
+        level.block_entity_placed(level.block(pos), pos);
     }
+    super::hook_events::fire(level, crate::hooks::EventKind::BeaconDeactivate, |base| {
+        crate::hooks::Event {
+            pos,
+            state: Some(level.block(pos)),
+            ..base
+        }
+    });
     play(level, pos, names::sound_event::BLOCK_BEACON_DEACTIVATE);
 }
 

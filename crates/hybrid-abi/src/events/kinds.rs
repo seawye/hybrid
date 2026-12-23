@@ -73,7 +73,8 @@ decl! {
             /// A bed or respawn anchor is about to become a player's respawn point
             /// ([`PlayerBlockEvent`](crate::events::PlayerBlockEvent)); cancellable.
             PLAYER_SPAWN_CHANGE = 0x11B,
-            /// A player died ([`PlayerDeathEvent`](crate::events::PlayerDeathEvent)).
+            /// A player died ([`PlayerDeathEvent`](crate::events::PlayerDeathEvent)); since 1.50
+            /// cancellable: it lives on and nothing of the death happens.
             PLAYER_DEATH = 0x11C,
             /// A player respawned ([`PlayerWorldEvent`](crate::events::PlayerWorldEvent)).
             PLAYER_RESPAWN = 0x11D,
@@ -89,12 +90,36 @@ decl! {
             /// Since 1.1. A player clicked a dialog button or link with a custom action
             /// ([`CustomClickEvent`](crate::events::CustomClickEvent)).
             PLAYER_CUSTOM_CLICK = 0x122,
+            /// Since 1.44. A client is in its configuration: logged in, not in the world yet
+            /// ([`PlayerConfigureEvent`](crate::events::PlayerConfigureEvent), Paper's
+            /// `AsyncPlayerConnectionConfigureEvent`). Handlers offer resource packs it loads
+            /// before it sees the world. Runs on a thread of its own, not on an owner: handlers
+            /// may wait (a database, a lookup) up to 10 seconds in all, after which the player
+            /// joins without their packs; they touch no world, and the player is not online.
+            /// Not for Bedrock players, who cannot load Java packs.
+            PLAYER_CONFIGURE = 0x140,
             /// Since 1.7. A criterion of an advancement was revoked from a player
             /// ([`AdvancementCriterionEvent`](crate::events::AdvancementCriterionEvent)).
             PLAYER_ADVANCEMENT_CRITERION_REVOKE = 0x141,
             /// Since 1.7. A done advancement was revoked from a player, after its last
             /// criterion ([`AdvancementEvent`](crate::events::AdvancementEvent)).
             PLAYER_ADVANCEMENT_REVOKE = 0x142,
+            /// Since 1.37. The tracker is about to show an entity to a player, before its spawn
+            /// goes out ([`TrackEntityEvent`](crate::events::TrackEntityEvent)); cancellable: the
+            /// player is not sent the spawn, the tracker counts it as shown all the same.
+            PLAYER_TRACK_ENTITY = 0x143,
+            /// Since 1.37. The tracker stopped showing an entity to a player: out of range, the
+            /// entity left its world (removed, unloaded) or the player its view
+            /// ([`TrackEntityEvent`](crate::events::TrackEntityEvent)).
+            PLAYER_UNTRACK_ENTITY = 0x144,
+            /// Since 1.39. A command block or command block minecart is about to run its command
+            /// ([`BlockCommandEvent`](crate::events::BlockCommandEvent)); cancellable.
+            BLOCK_COMMAND = 0x145,
+            /// Since 1.45. Where a player respawns is decided: after its death, or on its way out
+            /// of the End ([`RespawnLocationEvent`](crate::events::RespawnLocationEvent)). The
+            /// player is still where it died, nothing is sent and nobody sees it at the new place
+            /// yet; `PLAYER_RESPAWN` reports where it ended up.
+            PLAYER_RESPAWN_LOCATION = 0x146,
             /// Since 1.3. A player's food level is about to change: eating, exhaustion, the
             /// Saturation effect, cake ([`FoodLevelEvent`](crate::events::FoodLevelEvent)); cancellable.
             PLAYER_FOOD_LEVEL_CHANGE = 0x123,
@@ -335,6 +360,14 @@ decl! {
             /// [`gameplay_action::PLAYER_NATURAL_SPAWN`](crate::events::gameplay_action::PLAYER_NATURAL_SPAWN));
             /// cancellable. Its own kind: it comes every tick for every player while mobs spawn.
             PLAYER_NATURAL_SPAWN = 0x22B,
+            /// Since 1.50. A mob or armor stand is about to die
+            /// ([`EntityDyingEvent`](crate::events::EntityDyingEvent)); cancellable: it lives on,
+            /// keeps what it carries and neither `ENTITY_DEATH` nor `ENTITY_DROPS` follows.
+            ENTITY_DYING = 0x22C,
+            /// Since 1.52. A player or mob drew its crossbow fully and is about to load it
+            /// ([`LoadCrossbowEvent`](crate::events::LoadCrossbowEvent)); cancellable: it stays
+            /// empty and nothing is used up. Asked again every tick while it stays drawn.
+            ENTITY_LOAD_CROSSBOW = 0x22D,
             /// A projectile is launched ([`ProjectileLaunchEvent`](crate::events::ProjectileLaunchEvent)); cancellable: it is removed.
             PROJECTILE_LAUNCH = 0x301,
             /// A projectile hits something ([`ProjectileHitEvent`](crate::events::ProjectileHitEvent)); cancellable.
@@ -508,8 +541,9 @@ decl! {
             /// Since 1.7. A block is about to be destroyed by the world: it lost its support or
             /// was removed with drops ([`BlockDestroyEvent`](crate::events::BlockDestroyEvent)); cancellable.
             BLOCK_DESTROY = 0x530,
-            /// Since 1.7. An item is about to be composted by a hopper or a villager
-            /// ([`CompostEvent`](crate::events::CompostEvent)); cancellable.
+            /// Since 1.7. An item is about to be composted by a hopper, since 1.52 also by a
+            /// villager or player ([`CompostEvent`](crate::events::CompostEvent)); cancellable:
+            /// an entity keeps the item.
             COMPOST_ITEM = 0x531,
             /// Since 1.29. The record kind of a [`PhysicsBatchEvent`](crate::events::PhysicsBatchEvent): the
             /// `BLOCK_PHYSICS` events of one block change's neighbours in one call, for handlers
@@ -593,7 +627,9 @@ decl! {
             /// ([`TradeEvent`](crate::events::TradeEvent)); cancellable.
             VILLAGER_REPLENISH_TRADE = 0x61C,
             /// Since 1.5. A slot of a player's inventory changed
-            /// ([`SlotChangeEvent`](crate::events::SlotChangeEvent)).
+            /// ([`SlotChangeEvent`](crate::events::SlotChangeEvent)). A menu that opens reports
+            /// every filled slot of the inventory it shows, with an empty old stack; one a
+            /// plugin opened does with `broadcast_changes` or the player's next tick.
             INVENTORY_SLOT_CHANGE = 0x61D,
             /// Since 1.5. A player's armour changed ([`SlotChangeEvent`](crate::events::SlotChangeEvent)).
             ARMOR_CHANGE = 0x61E,
@@ -621,6 +657,15 @@ decl! {
             /// Since 1.5. A player turns a lectern's page
             /// ([`LecternEvent`](crate::events::LecternEvent)); cancellable.
             LECTERN_PAGE = 0x627,
+            /// Since 1.39. A merchant menu computed its result
+            /// ([`ResultPrepareEvent`](crate::events::ResultPrepareEvent), `menu_type`
+            /// `minecraft:merchant`; the result is only to read).
+            TRADE_RESULT_UPDATE = 0x628,
+            /// Since 1.43. A player is about to open the menu of a block that can be locked,
+            /// or a plugin opens it for them
+            /// ([`MenuLockEvent`](crate::events::MenuLockEvent)): once for each half of a
+            /// chest, the second only when the first may open.
+            MENU_LOCK = 0x629,
             /// A chunk was loaded ([`ChunkEvent`](crate::events::ChunkEvent)).
             CHUNK_LOAD = 0x701,
             /// A chunk is about to be unloaded ([`ChunkEvent`](crate::events::ChunkEvent)).
@@ -691,6 +736,13 @@ decl! {
             /// nothing is found. A handler may change what is searched or give the result. Runs
             /// on the world's owner, read-only.
             STRUCTURES_LOCATE = 0x717,
+            /// Since 1.47. An extra world is built and has no chunk yet
+            /// ([`WorldLoadEvent`](crate::events::WorldLoadEvent)): before a new one's spawn is
+            /// searched and the chunks of its saved tickets load. The handlers run with the
+            /// world, for the settings that must hold from its first chunk on (spawn limits and
+            /// flags, distances, border). A new world's spawn set here is replaced by the
+            /// searched one. `WORLD_LOAD` follows once it is loaded.
+            WORLD_INIT = 0x71A,
             /// Since 1.7. A raid is about to start ([`RaidEvent`](crate::events::RaidEvent)); cancellable.
             RAID_TRIGGER = 0x801,
             /// Since 1.7. A raid's wave spawned ([`RaidEvent`](crate::events::RaidEvent)).
@@ -785,7 +837,8 @@ decl! {
             /// Since 1.10. For a `serialized` plugin: the handler of an event that runs on no
             /// owner ([`event::PLAYER_PRE_LOGIN`]; since 1.13 also [`event::VOICE_CONNECTED`],
             /// [`event::VOICE_DISCONNECTED`] and [`event::VOICE_SPEAK`]; since 1.24 also
-            /// [`event::STRUCTURE_GENERATE`]) runs without the
+            /// [`event::STRUCTURE_GENERATE`]; since 1.44 also [`event::PLAYER_CONFIGURE`]) runs
+            /// without the
             /// plugin's lock, at the same time as its other calls; it and what it touches must
             /// be thread-safe. No effect on other kinds.
             CONCURRENT = 4,
@@ -801,6 +854,16 @@ decl! {
             /// only, which delivers each entry to all the plugin's stages; its later handlers get
             /// no batch, as if the first had taken the rest (`events.take_stages`).
             BATCH_ONCE = 16,
+            /// Since 1.42. The handler runs only where it may take the rest of its dispatch (no
+            /// other plugin's handler comes after it, as for `events.take_stages`) and takes it
+            /// at once: no handler after it runs, without a call to `take_stages`. Elsewhere the
+            /// host skips it. For a plugin subscribed once per priority: with a [`NOT_SOLE`]
+            /// handler at its first priority, exactly one of the two runs, and this one knows
+            /// that it runs every stage. Not with [`IGNORE_CANCELLED`], [`NOT_SOLE`] or [`BATCH`].
+            SOLE = 32,
+            /// Since 1.42. The handler runs only where a [`SOLE`] one would not: another plugin's
+            /// handler comes after it. Not with [`SOLE`].
+            NOT_SOLE = 64,
         }
     }
     structs {

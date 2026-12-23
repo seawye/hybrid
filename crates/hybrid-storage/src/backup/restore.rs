@@ -19,6 +19,10 @@ use super::{BEFORE_RESTORE, BackupSettings, Format, Root, format_of};
 /// The file in the server folder naming the backup restored at the next start.
 pub const PENDING_RESTORE: &str = "restore-pending.txt";
 
+/// The file in a folder that a restore has emptied and not filled again yet: such a folder is
+/// no world. It names the backup.
+pub const UNFINISHED_RESTORE: &str = "restore-unfinished.txt";
+
 /// What a restore wrote.
 #[derive(Clone, Debug, Default)]
 pub struct RestoreStats {
@@ -54,19 +58,35 @@ fn targets(backup: &Path, base: &Path) -> io::Result<BTreeMap<String, PathBuf>> 
         Format::Incremental => store::read(backup)?.roots,
         Format::Zip => {
             let zip = zip::ZipArchive::new(File::open(backup)?).map_err(io::Error::other)?;
-            let mut tops: Vec<String> = zip
-                .file_names()
-                .filter_map(|n| n.ok()?.split('/').next().map(str::to_owned))
-                .filter(|t| !t.is_empty())
-                .collect();
-            tops.sort();
-            tops.dedup();
-            tops.into_iter()
-                .map(|top| Root {
-                    rel: top.clone(),
-                    top,
-                })
-                .collect()
+            let comment = String::from_utf8_lossy(zip.comment()).into_owned();
+            let mut lines = comment.lines();
+            if lines.next() == Some(super::ZIP_ROOTS) {
+                lines
+                    .map(|line| {
+                        let (top, rel) = line
+                            .split_once('\t')
+                            .ok_or_else(|| invalid("bad list of folders in the backup"))?;
+                        Ok(Root {
+                            top: top.to_owned(),
+                            rel: rel.to_owned(),
+                        })
+                    })
+                    .collect::<io::Result<_>>()?
+            } else {
+                let mut tops: Vec<String> = zip
+                    .file_names()
+                    .filter_map(|n| n.ok()?.split('/').next().map(str::to_owned))
+                    .filter(|t| !t.is_empty())
+                    .collect();
+                tops.sort();
+                tops.dedup();
+                tops.into_iter()
+                    .map(|top| Root {
+                        rel: top.clone(),
+                        top,
+                    })
+                    .collect()
+            }
         }
     };
     roots
@@ -83,8 +103,75 @@ pub fn folders(backup: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(targets(backup, Path::new(""))?.into_values().collect())
 }
 
-/// Empties `dir` except its `session.lock` and the backup folder `keep` (or a folder holding
-/// it).
+/// The target of the file `path` of a backup with these `targets`.
+fn target(targets: &BTreeMap<String, PathBuf>, path: &str) -> io::Result<PathBuf> {
+    targets
+        .iter()
+        .filter_map(|(top, dir)| Some((top, dir, path.strip_prefix(top)?.strip_prefix('/')?)))
+        .max_by_key(|(top, ..)| top.len())
+        .ok_or_else(|| invalid(format!("file {path:?} outside the backup's folders")))
+        .and_then(|(_, dir, rest)| Ok(dir.join(safe_rel(rest)?)))
+}
+
+/// Reads the whole backup without writing anything: every file is there and undamaged, belongs
+/// into one of `targets`, and all of them fit on the disk of `base` once the targets are
+/// emptied.
+fn verify(backup: &Path, base: &Path, targets: &BTreeMap<String, PathBuf>) -> io::Result<()> {
+    let mut size = 0_u64;
+    match format_of(&backup.to_string_lossy()) {
+        Format::Incremental => {
+            let dir = backup.parent().unwrap_or(Path::new("."));
+            let mut buf = vec![0u8; 256 * 1024];
+            let mut checked = std::collections::HashSet::new();
+            for file in store::read(backup)?.files {
+                target(targets, &file.path)?;
+                size = size.saturating_add(file.size);
+                if checked.contains(&file.hash) {
+                    continue;
+                }
+                let damaged = |e: String| invalid(format!("{} is damaged: {e}", file.path));
+                let mut content = store::open_object(dir, &file.hash)
+                    .map_err(|e| damaged(e.to_string()))?
+                    .take(file.size.saturating_add(1));
+                let hash = store::hash_reader(&mut content, &mut buf)
+                    .map_err(|e| damaged(e.to_string()))?;
+                if hash != file.hash {
+                    return Err(damaged("its content has changed".to_owned()));
+                }
+                checked.insert(file.hash);
+            }
+        }
+        Format::Zip => {
+            let mut zip = zip::ZipArchive::new(File::open(backup)?).map_err(io::Error::other)?;
+            for i in 0..zip.len() {
+                let mut entry = zip.by_index(i).map_err(io::Error::other)?;
+                if entry.is_dir() {
+                    continue;
+                }
+                let name = entry.name().map_err(io::Error::other)?.into_owned();
+                target(targets, &name)?;
+                // The end of the entry checks its checksum.
+                let len = io::copy(&mut entry, &mut io::sink())
+                    .map_err(|e| invalid(format!("{name} is damaged: {e}")))?;
+                size = size.saturating_add(len);
+            }
+        }
+    }
+    let replaced = targets.values().map(|dir| super::folder_size(dir)).sum();
+    if let Some(free) = fs::free_space(base)
+        && size > free.saturating_add(replaced)
+    {
+        let missing = size.saturating_sub(free.saturating_add(replaced));
+        return Err(io::Error::new(
+            io::ErrorKind::StorageFull,
+            format!("{} MiB more disk space are needed", (missing >> 20) + 1),
+        ));
+    }
+    Ok(())
+}
+
+/// Empties `dir` except its `session.lock`, the mark of the unfinished restore and the backup
+/// folder `keep` (or a folder holding it).
 fn clear(dir: &Path, keep: Option<&Path>) -> io::Result<()> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -94,7 +181,7 @@ fn clear(dir: &Path, keep: Option<&Path>) -> io::Result<()> {
     for entry in entries {
         let entry = entry?;
         let path = entry.path();
-        if entry.file_name() == "session.lock" {
+        if entry.file_name() == "session.lock" || entry.file_name() == UNFINISHED_RESTORE {
             continue;
         }
         if keep.is_some_and(|k| fs::canonicalize(&path).is_ok_and(|p| k.starts_with(p))) {
@@ -149,13 +236,35 @@ fn write_file(path: &Path, content: &mut dyn Read, buf: &mut [u8]) -> io::Result
 
 /// Restores the backup `backup` (a manifest or zip archive in the backup folder) below `base`:
 /// every folder of the backup to its place relative to `base`. With `replace` the folders are
-/// emptied first (their `session.lock` stays); without, they must not exist or be empty.
-/// Incremental backups are checked against their hashes while written.
+/// emptied first (their `session.lock` stays), once the whole backup was read without an
+/// error; without, they must not exist or be empty. Incremental backups are checked against
+/// their hashes while written.
 pub fn restore(backup: &Path, base: &Path, replace: bool) -> io::Result<RestoreStats> {
     let targets = targets(backup, base)?;
+    if replace {
+        verify(backup, base, &targets)?;
+    }
+    write_out(backup, &targets, replace)
+}
+
+/// [`restore`] into `targets`, without reading the backup first.
+fn write_out(
+    backup: &Path,
+    targets: &BTreeMap<String, PathBuf>,
+    replace: bool,
+) -> io::Result<RestoreStats> {
     let backup_dir = backup.parent().and_then(|d| fs::canonicalize(d).ok());
     for dir in targets.values() {
         if replace {
+            fs::create_dir_all(dir)?;
+            fs::write(
+                dir.join(UNFINISHED_RESTORE),
+                backup
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .as_bytes(),
+            )?;
             clear(dir, backup_dir.as_deref())?;
         } else if fs::read_dir(dir).is_ok_and(|mut e| e.next().is_some()) {
             return Err(io::Error::new(
@@ -165,15 +274,6 @@ pub fn restore(backup: &Path, base: &Path, replace: bool) -> io::Result<RestoreS
         }
         fs::create_dir_all(dir)?;
     }
-    let target = |path: &str| -> io::Result<PathBuf> {
-        let (top, rest) = path
-            .split_once('/')
-            .ok_or_else(|| invalid(format!("file {path:?} outside a folder")))?;
-        let dir = targets
-            .get(top)
-            .ok_or_else(|| invalid(format!("file {path:?} outside the backup's folders")))?;
-        Ok(dir.join(safe_rel(rest)?))
-    };
     let mut stats = RestoreStats {
         folders: targets.values().cloned().collect(),
         ..RestoreStats::default()
@@ -183,7 +283,7 @@ pub fn restore(backup: &Path, base: &Path, replace: bool) -> io::Result<RestoreS
         Format::Incremental => {
             let dir = backup.parent().unwrap_or(Path::new("."));
             for file in store::read(backup)?.files {
-                let path = target(&file.path)?;
+                let path = target(targets, &file.path)?;
                 let mut content = store::open_object(dir, &file.hash)?;
                 let (len, hash) = write_file(&path, &mut content, &mut buf)?;
                 if hash != file.hash || len != file.size {
@@ -200,11 +300,16 @@ pub fn restore(backup: &Path, base: &Path, replace: bool) -> io::Result<RestoreS
                 if entry.is_dir() {
                     continue;
                 }
-                let path = target(&entry.name().map_err(io::Error::other)?)?;
+                let path = target(targets, &entry.name().map_err(io::Error::other)?)?;
                 let (len, _) = write_file(&path, &mut entry, &mut buf)?;
                 stats.files += 1;
                 stats.bytes += len;
             }
+        }
+    }
+    if replace {
+        for dir in targets.values() {
+            fs::remove_file(dir.join(UNFINISHED_RESTORE))?;
         }
     }
     Ok(stats)
@@ -234,6 +339,9 @@ pub fn export(backup: &Path, out: &Path, level: u8) -> io::Result<u64> {
             zip.start_file(file.path.as_str(), options)
                 .map_err(io::Error::other)?;
             io::copy(&mut store::open_object(dir, &file.hash)?, &mut zip)?;
+        }
+        if let Some(comment) = super::zip_comment(manifest.roots.iter()) {
+            zip.set_comment(comment).map_err(io::Error::other)?;
         }
         let mut out = zip.finish().map_err(io::Error::other)?;
         out.flush()?;
@@ -280,9 +388,10 @@ pub fn cancel_pending(base: &Path) -> io::Result<bool> {
 }
 
 /// Applies the restore scheduled in the server folder `base` (the worlds must be locked and not
-/// loaded): backs the folders it replaces up as a named backup ([`BEFORE_RESTORE`]) of `name`,
-/// empties them and restores the backup. The schedule is removed when done; an interrupted
-/// restore is done again at the next call, without a second backup. `None` without a schedule.
+/// loaded): reads the whole backup, and only if nothing of it is damaged backs the folders it
+/// replaces up as a named backup ([`BEFORE_RESTORE`]) of `name`, empties them and restores the
+/// backup. The schedule is removed when done; an interrupted restore is done again at the next
+/// call, without a second backup. `None` without a schedule.
 pub fn apply_pending(
     base: &Path,
     name: &str,
@@ -317,10 +426,35 @@ pub fn apply_pending(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| settings.directory.join(s));
+    let kept = |saved: &Option<PathBuf>| match saved {
+        Some(saved) => format!(
+            ". The worlds as they were before are in the backup {}",
+            saved.display()
+        ),
+        None => String::new(),
+    };
+    let targets = targets(&backup, base)?;
+    if let Err(e) = verify(&backup, base, &targets) {
+        // A restore that was interrupted before has emptied folders already.
+        let text = if targets
+            .values()
+            .any(|d| d.join(UNFINISHED_RESTORE).exists())
+        {
+            format!("{e}. Restore another backup{}", kept(&saved))
+        } else {
+            format!(
+                "{e}. Nothing was changed. Delete {} to start without restoring, or restore \
+                 another backup",
+                marker.display()
+            )
+        };
+        return Err(io::Error::new(e.kind(), text));
+    }
     if !text.lines().any(|l| l.starts_with("saved")) {
-        let folders: Vec<PathBuf> = targets(&backup, base)?
-            .into_values()
+        let folders: Vec<PathBuf> = targets
+            .values()
             .filter(|d| fs::read_dir(d).is_ok_and(|mut e| e.next().is_some()))
+            .cloned()
             .collect();
         if !folders.is_empty() {
             let path = super::write_backup(name, Some(BEFORE_RESTORE), base, &folders, settings)?;
@@ -336,7 +470,15 @@ pub fn apply_pending(
         fs::write(&tmp, format!("{text}saved {line}\n"))?;
         fs::rename(&tmp, &marker)?;
     }
-    let mut stats = restore(&backup, base, true)?;
+    let mut stats = write_out(&backup, &targets, true).map_err(|e| {
+        io::Error::new(
+            e.kind(),
+            format!(
+                "{e}. The restore is not finished and starts again at the next start{}",
+                kept(&saved)
+            ),
+        )
+    })?;
     stats.saved = saved;
     fs::remove_file(&marker)?;
     Ok(Some(stats))

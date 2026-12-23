@@ -509,10 +509,7 @@ impl StructurePiece for OceanRuinPiece {
                         }
                     }
                     "drowned" => {
-                        // `setPersistenceRequired`; `finalizeSpawn` (which draws from the
-                        // level's random) is not run, the drowned is recorded with its type and
-                        // position.
-                        ctx.level.add_fresh_entity(
+                        ctx.level.add_entity(
                             entity_tag(
                                 names::entity_type::DROWNED,
                                 f64::from(pos.x) + 0.5,
@@ -520,6 +517,7 @@ impl StructurePiece for OceanRuinPiece {
                                 f64::from(pos.z) + 0.5,
                             )
                             .with("PersistenceRequired", true),
+                            true,
                         );
                         let state = if pos.y > ctx.level.sea_level() {
                             hybrid_data::block::BlockState::AIR

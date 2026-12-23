@@ -120,25 +120,29 @@ impl StructureHook {
         let outer = ADDED.with(|added| added.borrow_mut().replace(Vec::new()));
         let (min, max) = part.bounds;
         let world = self.world;
-        let cancelled = self.inner.fire_kind(
-            hybrid_abi::events::event::STRUCTURE_GENERATE,
-            None,
-            false,
-            &mut |c: &mut bool, conv: &mut Conv, h: bus::Handlers<'_>| {
-                record!(
-                    h,
-                    c,
-                    ev::event::STRUCTURE_GENERATE,
-                    ev::StructureGenerateEvent {
-                        world: conv.world(world),
-                        structure: Conv::key(part.structure),
-                        chunk_x: part.chunk[0],
-                        chunk_z: part.chunk[1],
-                        bounds: BlockBox { min, max }
-                    }
-                );
-            },
-        );
+        // A generation job runs it, which a synchronous chunk load of the world's owner may
+        // wait for: its listeners' calls on that world are generator calls.
+        let cancelled = hybrid_handover::as_generator(|| {
+            self.inner.fire_kind(
+                hybrid_abi::events::event::STRUCTURE_GENERATE,
+                None,
+                false,
+                &mut |c: &mut bool, conv: &mut Conv, h: bus::Handlers<'_>| {
+                    record!(
+                        h,
+                        c,
+                        ev::event::STRUCTURE_GENERATE,
+                        ev::StructureGenerateEvent {
+                            world: conv.world(world),
+                            structure: Conv::key(part.structure),
+                            chunk_x: part.chunk[0],
+                            chunk_z: part.chunk[1],
+                            bounds: BlockBox { min, max }
+                        }
+                    );
+                },
+            )
+        });
         let added = ADDED
             .with(|a| std::mem::replace(&mut *a.borrow_mut(), outer))
             .unwrap_or_default();
@@ -175,7 +179,7 @@ impl StructureTransformers {
                 continue;
             };
             let (user, mut out) = (added.user.ptr(), current);
-            let s = added.plugin.call_provider(|| {
+            let s = crate::generator::generating(&added.plugin, || {
                 // SAFETY: the plugin's transformer and its data, valid until `drop`; `out`
                 // lives through the call.
                 unsafe { f(user, at, current, world, &raw mut out) }
@@ -197,7 +201,7 @@ impl StructureTransformers {
             let user = added.user.ptr();
             let mut keep: Bool = 1;
             let slot = crate::events::TextSlot::new();
-            let s = added.plugin.call_provider(|| {
+            let s = crate::generator::generating(&added.plugin, || {
                 // SAFETY: the plugin's transformer and its data, valid until `drop`; the text
                 // and the out records live through the call.
                 unsafe { f(user, Str::new(data.as_str()), slot.out(), &raw mut keep) }

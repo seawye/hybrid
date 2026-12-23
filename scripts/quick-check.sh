@@ -5,8 +5,10 @@
 # goldens, the ABI snapshots with the C header and the plugin SDK's event views) and clippy with
 # the clean-code rules over the packages the change can affect (`cargo xtask lints --since`,
 # see `cargo xtask affected`): what the change since its merge base with origin/dev touches and
-# every package depending on it, the CI configuration lint (scripts/ci-lint.py: actionlint,
-# rustup installs that skip components, keys Cargo ignores) and the smoke run of every micro
+# every package depending on it (linted as part of the workspace, so the features match the
+# pre-warmed slots and cargo re-checks only those packages), the CI configuration lint
+# (scripts/ci-lint.py: actionlint, rustup installs that skip components, keys Cargo ignores)
+# and the smoke run of every micro
 # benchmark whose file the change touches (scripts/bench-smoke.sh). Keep in sync with ci.yml,
 # which lints the whole workspace and smoke-runs every benchmark.
 # The tests run only where a change touches the pinned Minecraft version, the data fixes or data
@@ -27,7 +29,10 @@
 # says which step was slow and what it waited on (a busy slot, a cold target directory, the
 # machine's load). QUICK_CHECK_DEADLINE=<unix time> time-boxes the run: a step still running then
 # is stopped, the steps after it do not run, and the check ends as an infrastructure failure
-# (exit 75) that names the step, instead of being killed without a word by its caller.
+# (exit 75) that names the step, instead of being killed without a word by its caller. Only the
+# benchmarks' smoke run does not hold a change back that way: when the time runs out in it and
+# everything else passed, the check passes and says that ci.yml, which smoke-runs every benchmark
+# after landing, does the rest. A benchmark that fails on its own fails the check.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 QUICK_CHECK_T0=${QUICK_CHECK_T0:-$(date +%s)}
@@ -176,10 +181,14 @@ slot_check() {
     # A process working in the target directory while the check runs: a disk cleanup counts a
     # folder with one as busy and leaves it alone (it deleted the slots' target directories
     # under running checks, which then failed on missing dep-info files or rebuilt cold). It
-    # ends at the latest 5 s after this script.
+    # ends at the latest 5 s after this script, also when this script is left a zombie (here no
+    # process reaps orphans, and `kill -0` counts a zombie as alive), and holds neither the
+    # slot's lock (fd 9) nor the init lock (fd 8): it kept a dead check's slot busy for hours.
     mkdir -p "$target" || return 76
-    (cd "$target" && exec -a hybrid-check-busy bash -c 'while kill -0 "$1" 2>/dev/null; do sleep 5; done' hold $$) \
-        </dev/null >/dev/null 2>&1 &
+    # shellcheck disable=SC2016
+    (cd "$target" && exec -a hybrid-check-busy bash -c \
+        'while ps -o stat= -p "$1" | grep -qv "^Z"; do sleep 5; done' hold $$) \
+        </dev/null >/dev/null 2>&1 8>&- 9>&- &
     git -C "$root/repo.git" fetch -q --no-tags "$src" "+HEAD:refs/slots/$i" || return 76
     merge_onto_dev "$root/repo.git" "$src" "$i" || return $?
     # A slot whose worktree entry in repo.git is gone (pruned, cleaned up) is made anew.
@@ -255,7 +264,7 @@ fi
 # once instead of failing the check (#519).
 . scripts/mem-guard.sh
 
-status=0 infra=0 late=0 step_secs=0
+status=0 infra=0 late=0 left_to_ci=0 step_secs=0
 # One line per step: seconds, outcome, command. Read by report() at the end.
 times=$(mktemp)
 # Runs a step within the time left: 0 when it ran through, 124 when the deadline stopped it or
@@ -268,14 +277,20 @@ timed() {
         printf '%s\t%s\t%s\n' 0 "not run (deadline)" "$*" >>"$times"
         return 124
     fi
+    # In the background and waited for, so that a stop from outside is handled at once (stopped).
+    step_now=$* step_t0=$SECONDS
     if [ "$left" -lt 999999 ]; then
-        timeout -k 15 "$left" "$@"
+        timeout -k 15 "$left" "$@" &
     else
-        "$@"
+        "$@" &
     fi
+    step_pid=$!
+    wait "$step_pid"
     rc=$?
+    step_pid=''
     step_secs=$((SECONDS - start))
-    if [ "$rc" != 0 ] && [ "$(time_left)" -le 0 ]; then
+    # 124 and 137 are timeout's own: a step that failed by itself at the last moment did fail.
+    if { [ "$rc" = 124 ] || [ "$rc" = 137 ]; } && [ "$(time_left)" -le 0 ]; then
         echo "!! QUICK CHECK TIME BOX: stopped after $((SECONDS - start)) s at the deadline: $*"
         printf '%s\t%s\t%s\n' $((SECONDS - start)) "stopped (deadline)" "$*" >>"$times"
         return 124
@@ -298,8 +313,29 @@ report() {
     fi
     rm -f "$times"
 }
+# Stopped from outside (a signal: hybrid-check's time box, PlainBoard's limit of 10 minutes):
+# the step it stopped in, the output of the checks beside the build and the time of every step
+# still show, instead of a log that ends without a word.
+stopped() {
+    trap '' TERM INT HUP
+    [ -n "${step_pid:-}" ] && kill -TERM "$step_pid" 2>/dev/null
+    echo "!! QUICK CHECK STOPPED from outside after $(($(date +%s) - QUICK_CHECK_T0)) s, during: ${step_now:-the start}"
+    [ -n "${step_pid:-}" ] && printf '%s\t%s\t%s\n' $((SECONDS - step_t0)) "stopped (signal)" "$step_now" >>"$times"
+    if [ -n "${fmt:-}" ]; then
+        pkill -TERM -P "$fmt" 2>/dev/null
+        kill -TERM "$fmt" 2>/dev/null
+        cat "$fmt_log"
+        rm -f "$fmt_log"
+    fi
+    report
+    echo "!! INFRASTRUCTURE FAILURE: the quick check was stopped before it ended, this says nothing about the code"
+    exit 75
+}
+trap stopped TERM INT HUP
 # Prune this checkout's stale build data first (#391); cheap when nothing is due.
 timed cargo xtask clean-stale --auto || true
+# Runs a step and notes its outcome. With ci_covers=1, a step the deadline stopped or left out is
+# only noted as left to ci.yml.
 step() {
     local rc
     echo "== $*"
@@ -313,7 +349,7 @@ step() {
     case $rc in
     0) ;;
     75) infra=1 ;;
-    124) infra=1 late=1 ;;
+    124) if [ "${ci_covers:-0}" = 1 ]; then left_to_ci=1; else infra=1 late=1; fi ;;
     76)
         # The checkout lost files: nothing more can run in it.
         [ -n "${fmt:-}" ] && { kill "$fmt" 2>/dev/null; rm -f "$fmt_log"; }
@@ -366,7 +402,12 @@ else
     step cargo xtask lints
 fi
 # The micro benchmarks the change touches, each routine once; nothing when no bench file changed.
-step bash scripts/bench-smoke.sh "${QUICK_CHECK_BASE:-}"
+# A step each, so that the failure of one counts also when the deadline stops the next.
+benches=$(bash scripts/bench-smoke.sh --list "${QUICK_CHECK_BASE:-}") \
+    || step bash scripts/bench-smoke.sh --list "${QUICK_CHECK_BASE:-}"
+for bench in $benches; do
+    ci_covers=1 step bash scripts/bench-smoke.sh --file "$bench"
+done
 wait "$fmt"
 case $? in
 0) ;;
@@ -381,6 +422,9 @@ report
 if [ $late = 1 ]; then
     echo "!! QUICK CHECK TIME BOX: the check did not finish before its deadline (see the steps stopped or not run above):"
     echo "!! an infrastructure failure (a busy machine or a cold build), not a check failure"
+fi
+if [ $left_to_ci = 1 ] && [ $status = 0 ] && [ $infra = 0 ]; then
+    echo "!! quick check: no time left for the benchmark smoke run, left to ci.yml (it runs every benchmark after landing); this does not fail the check"
 fi
 # Check failures come first; a run that failed only through the infrastructure exits with 75.
 if [ $infra = 1 ]; then

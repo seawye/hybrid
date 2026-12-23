@@ -168,6 +168,20 @@ decl! {
             /// for none or damage that bypasses enchantments. Chance conditions of an
             /// enchantment's effect count as met.
             pub protection: f32,
+            /// Since 1.41. The entity's armour (`getArmorValue`) when the event fires: what
+            /// the server reduces the damage with after the event unless the damage type
+            /// bypasses armour. 0 for an entity without armour.
+            pub armor: f32,
+            /// Since 1.41. Its armour toughness (`ARMOR_TOUGHNESS`) when the event fires.
+            pub toughness: f32,
+            /// Since 1.41. The amplifier of its Resistance effect, -1 for none.
+            pub resistance: i32,
+            /// Since 1.41. Its absorption (`getAbsorptionAmount`), which takes the damage left
+            /// before its health.
+            pub absorption: f32,
+            /// Since 1.41. It wears something on its head: damage of `#damages_helmet` is cut
+            /// to three quarters (Bukkit's `HARD_HAT` modifier).
+            pub helmet: Bool,
         }
         /// `ENTITY_DEATH`.
         pub struct EntityDeathEvent {
@@ -183,6 +197,44 @@ decl! {
             pub damage_type: Key,
             /// The entity responsible ([`Uuid::NIL`] for none).
             pub killer: Uuid,
+        }
+        /// Since 1.50. `ENTITY_DYING`: before anything of the death happens. The handlers run with
+        /// the entity still in the world and what it carries still on it; it loses that after the
+        /// event, whatever they put there.
+        pub struct EntityDyingEvent {
+            /// Header; cancellable: it lives on with `revive_health`.
+            pub header: EventHeader,
+            /// The world.
+            pub world: WorldHandle,
+            /// The entity.
+            pub entity: Uuid,
+            /// Its type.
+            pub kind: Key,
+            /// The entity responsible ([`Uuid::NIL`] for none).
+            pub killer: Uuid,
+            /// The damage type that kills it.
+            pub damage_type: Key,
+            /// What it drops.
+            pub drops: Items<ItemStack>,
+            /// Replaces the drops (none for no drops).
+            pub drops_out: *const ItemsOut,
+            /// The experience it drops; changeable.
+            pub experience: i32,
+            /// The sound of the death; changeable, [`key::NONE`](crate::key::NONE)
+            /// for none.
+            pub sound: Key,
+            /// Its category, one of
+            /// [`sound_source`](crate::players::sound_source); changeable.
+            pub sound_source: u32,
+            /// Its volume; changeable.
+            pub sound_volume: f32,
+            /// Its pitch; changeable.
+            pub sound_pitch: f32,
+            /// Whether it plays; changeable.
+            pub play_sound: Bool,
+            /// The health it lives on with when a handler cancels the event (its maximum health);
+            /// changeable.
+            pub revive_health: f64,
         }
         /// `ENTITY_SPAWN`.
         pub struct EntitySpawnEvent {
@@ -445,7 +497,8 @@ decl! {
         }
         /// `ENTITY_SHOOT_BOW`. Since 1.3.
         pub struct ShootBowEvent {
-            /// Header; cancellable: no projectile, the ammunition stays.
+            /// Header; cancellable: no projectile and no wear of the weapon, the ammunition is used
+            /// up (a crossbow with all it had loaded). Before 1.49 it stayed.
             pub header: EventHeader,
             /// The shooter.
             pub shooter: Uuid,
@@ -455,14 +508,34 @@ decl! {
             pub bow: ItemStack,
             /// The ammunition shot.
             pub consumable: ItemStack,
-            /// The projectile (not in the world yet).
+            /// The projectile (not in the world yet). Since 1.49 handlers read and write it like
+            /// any entity, and it is changeable: another entity's UUID (or [`Uuid::NIL`]) takes
+            /// its place. It does not fly then, but the shot counts: the ammunition is used up
+            /// and the weapon wears.
             pub projectile: Uuid,
             /// Its type.
             pub projectile_kind: Key,
             /// The hand holding the bow ([`hand`]).
             pub hand: u32,
-            /// The force: a bow's draw (0 to 1), a crossbow's projectile speed.
+            /// The force: a bow's draw (0 to 1), a crossbow's projectile speed. Before 1.48 a
+            /// bow's was the arrow's speed: three times the draw of a player, 1.6 of a mob.
             pub force: f32,
+        }
+        /// `ENTITY_LOAD_CROSSBOW`. Since 1.52.
+        pub struct LoadCrossbowEvent {
+            /// Header; cancellable: the crossbow stays empty and nothing is used up.
+            pub header: EventHeader,
+            /// Who loads it.
+            pub entity: Uuid,
+            /// Its type.
+            pub kind: Key,
+            /// The crossbow, not loaded yet.
+            pub crossbow: ItemStack,
+            /// The hand holding it ([`hand`]).
+            pub hand: u32,
+            /// Whether the load uses up the arrow or rocket; changeable. A projectile that cost
+            /// nothing cannot be picked up, except in creative mode.
+            pub consume: Bool,
         }
         /// `ENTITY_CHANGE_BLOCK`. Since 1.3.
         pub struct ChangeBlockEvent {

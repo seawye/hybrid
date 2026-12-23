@@ -87,7 +87,7 @@ pub(super) fn open_bound(
         .entities
         .player_by_uuid(uuid)
         .ok_or_else(|| Error::not_found("no such player in this world"))?;
-    let container = menu::open_bound(level, id, menu_type, title, at)
+    let container = menu::open_bound(level, id, menu_type, title, at, 0)
         .ok_or_else(|| Error::not_found("the menu did not open"))?;
     u32::try_from(container).map_err(|_| Error::invalid("no container id"))
 }

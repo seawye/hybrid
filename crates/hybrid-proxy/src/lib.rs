@@ -57,6 +57,8 @@ const THROTTLE_TRACKED: usize = 16_384;
 pub(crate) struct Online {
     pub(crate) name: String,
     pub(crate) server: Option<Arc<str>>,
+    /// In play there (not configuring).
+    pub(crate) playing: bool,
     pub(crate) address: SocketAddr,
     /// Orders to the player's session (commands, plugin messages of other players).
     pub(crate) control: tokio::sync::mpsc::Sender<Control>,
@@ -387,6 +389,16 @@ impl Shared {
             && let Some(p) = players.get_mut(&id)
         {
             p.server = server;
+            p.playing = false;
+        }
+    }
+
+    /// Records whether a player is in play on their server or configuring.
+    pub(crate) fn set_playing(&self, id: Uuid, playing: bool) {
+        if let Ok(mut players) = self.players.lock()
+            && let Some(p) = players.get_mut(&id)
+        {
+            p.playing = playing;
         }
     }
 }
@@ -729,6 +741,9 @@ fn start_bedrock(
     Ok(())
 }
 
+/// Packet bytes that wait for a Bedrock player before its server is read no further.
+const VIRTUAL_CLIENT_BYTES: usize = 8 << 20;
+
 fn bedrock_frontend(
     shared: &Arc<Shared>,
     runtime: tokio::runtime::Handle,
@@ -752,7 +767,7 @@ fn bedrock_frontend(
     let owner = Arc::clone(shared);
     let connector: hybrid_bedrock::Connector = Arc::new(move |profile, address| {
         let (to_server, from_client) = tokio::sync::mpsc::channel(256);
-        let (to_client, from_server) = tokio::sync::mpsc::channel(1024);
+        let (to_client, from_server) = hybrid_net::body_channel(1024, VIRTUAL_CLIENT_BYTES);
         // The proxy's connection limits apply (SEC-18); a refused player sees its connection
         // close at once.
         if let Some(guard) = owner.limiter.admit(address.ip()) {

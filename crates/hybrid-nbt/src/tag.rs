@@ -1,3 +1,5 @@
+use std::collections::{HashMap, HashSet};
+
 /// Binary type id of a tag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
@@ -246,6 +248,9 @@ impl List {
     }
 }
 
+/// Up to this many entries are compared by name; more go through an index.
+const SCANNED: usize = 16;
+
 /// A compound: named values in insertion order. Lookups take the last entry of a name, so
 /// duplicate names in input behave like Java's map (last one wins) without quadratic checks while
 /// reading.
@@ -343,10 +348,95 @@ impl Compound {
 
     /// `CompoundTag.merge`: compounds merge, other values replace.
     pub fn merge(&mut self, from: &Compound) {
-        for (k, v) in from.iter() {
-            match (self.get_mut(k), v) {
-                (Some(Tag::Compound(a)), Tag::Compound(b)) => a.merge(b),
-                _ => self.insert(k, v.clone()),
+        self.take_over(from, true);
+    }
+
+    /// [`Self::insert`] of every entry of `from`: compounds are replaced too.
+    pub fn insert_all(&mut self, from: &Compound) {
+        self.take_over(from, false);
+    }
+
+    /// The entries `keep` chooses.
+    #[must_use]
+    pub fn filtered(&self, keep: impl Fn(&str, &Tag) -> bool) -> Compound {
+        let mut entries = self.distinct();
+        entries.retain(|(name, value)| keep(name, value));
+        Compound(entries.into_iter().cloned().collect())
+    }
+
+    fn take_over(&mut self, from: &Compound, deep: bool) {
+        let from = from.distinct();
+        // All looked up before the first new entry: the names are distinct.
+        let places: Vec<Option<usize>> = if from.len() <= SCANNED {
+            let place = |name: &String| self.0.iter().rposition(|(n, _)| n == name);
+            from.iter().map(|(name, _)| place(name)).collect()
+        } else {
+            let index: HashMap<&str, usize> = self
+                .0
+                .iter()
+                .enumerate()
+                .map(|(i, (n, _))| (n.as_str(), i))
+                .collect();
+            from.iter()
+                .map(|(name, _)| index.get(name.as_str()).copied())
+                .collect()
+        };
+        for ((name, value), place) in from.into_iter().zip(places) {
+            match (place.and_then(|i| self.0.get_mut(i)), value) {
+                (Some((_, Tag::Compound(a))), Tag::Compound(b)) if deep => a.merge(b),
+                (Some((_, old)), _) => *old = value.clone(),
+                (None, _) => self.0.push((name.clone(), value.clone())),
+            }
+        }
+    }
+
+    /// The entries without those a later one of the same name replaces.
+    fn distinct(&self) -> Vec<&(String, Tag)> {
+        if self.0.len() <= SCANNED {
+            let replaced = |i: usize, name: &String| {
+                self.0
+                    .iter()
+                    .skip(i.saturating_add(1))
+                    .any(|(n, _)| n == name)
+            };
+            return self
+                .0
+                .iter()
+                .enumerate()
+                .filter(|(i, (name, _))| !replaced(*i, name))
+                .map(|(_, entry)| entry)
+                .collect();
+        }
+        let mut seen = HashSet::with_capacity(self.0.len());
+        let mut entries: Vec<_> = self
+            .0
+            .iter()
+            .rev()
+            .filter(|(name, _)| seen.insert(name.as_str()))
+            .collect();
+        entries.reverse();
+        entries
+    }
+
+    /// Leaves each name once, at its first place with its last value, as
+    /// [`Self::insert`] of every entry would.
+    pub(crate) fn settle(&mut self) {
+        let mut index = HashMap::with_capacity(self.0.len());
+        let places: Vec<usize> = self
+            .0
+            .iter()
+            .map(|(name, _)| {
+                let next = index.len();
+                *index.entry(name.as_str()).or_insert(next)
+            })
+            .collect();
+        if index.len() == self.0.len() {
+            return;
+        }
+        for ((name, value), place) in std::mem::take(&mut self.0).into_iter().zip(places) {
+            match self.0.get_mut(place) {
+                Some((_, old)) => *old = value,
+                None => self.0.push((name, value)),
             }
         }
     }
@@ -501,6 +591,68 @@ fn java_spread_hash(s: &str) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn numbered(range: std::ops::Range<i32>, value: i32) -> Compound {
+        range.fold(Compound::new(), |mut c, i| {
+            c.push_unchecked(format!("k{i}"), Tag::Int(value));
+            c
+        })
+    }
+
+    #[test]
+    fn merge_replaces_adds_and_goes_into_compounds() {
+        // Below and above the number of entries that go through an index.
+        for n in [4, 400] {
+            let mut into = numbered(0..n, 1).with("in", numbered(0..n, 1));
+            let mut from = numbered(n / 2..n * 2, 2).with("in", numbered(n / 2..n * 2, 2));
+            // Of two entries of one name the last counts.
+            from.push_unchecked("k0".to_owned(), Tag::Int(7));
+            from.push_unchecked("k0".to_owned(), Tag::Int(8));
+            into.merge(&from);
+            for c in [&into, into.get("in").and_then(Tag::as_compound).unwrap()] {
+                assert_eq!(c.get("k1"), Some(&Tag::Int(1)));
+                assert_eq!(c.get(&format!("k{}", n - 1)), Some(&Tag::Int(2)));
+                assert_eq!(c.get(&format!("k{}", n * 2 - 1)), Some(&Tag::Int(2)));
+            }
+            assert_eq!(into.get("k0"), Some(&Tag::Int(8)));
+            assert_eq!(into.len(), usize::try_from(n * 2 + 1).unwrap());
+        }
+    }
+
+    #[test]
+    fn insert_all_replaces_compounds_and_filtered_keeps_the_last_of_a_name() {
+        let mut into = numbered(0..2, 1).with("in", numbered(0..2, 1));
+        into.insert_all(&numbered(1..3, 2).with("in", numbered(5..6, 2)));
+        let expected = Compound::new()
+            .with("k0", 1)
+            .with("k1", 2)
+            .with("in", numbered(5..6, 2))
+            .with("k2", 2);
+        assert_eq!(into, expected);
+        into.push_unchecked("k0".to_owned(), Tag::Int(9));
+        let kept = into.filtered(|name, _| name != "in" && name != "k2");
+        assert_eq!(kept, numbered(1..2, 2).with("k0", 9));
+    }
+
+    #[test]
+    fn merging_many_entries_takes_no_time() {
+        let mut into = numbered(0..200_000, 1);
+        let start = std::time::Instant::now();
+        into.merge(&numbered(100_000..300_000, 2));
+        assert_eq!(into.len(), 300_000);
+        // Entry by entry this takes minutes.
+        assert!(start.elapsed() < std::time::Duration::from_secs(20));
+    }
+
+    #[test]
+    fn settle_keeps_first_places_and_last_values() {
+        let mut c = numbered(0..3, 1);
+        c.push_unchecked("k1".to_owned(), Tag::Int(5));
+        c.push_unchecked("k3".to_owned(), Tag::Int(6));
+        c.settle();
+        let expected = numbered(0..3, 1).with("k1", 5).with("k3", 6);
+        assert_eq!(c, expected);
+    }
 
     /// Key sets put into a `java.util.HashMap` in this order, and the order the map lists them
     /// in (taken from Java 25).

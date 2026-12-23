@@ -3,6 +3,7 @@
 use hybrid_command::error::{Arg as ErrArg, CommandError};
 use hybrid_data::names;
 use hybrid_data::registry::qualify;
+use hybrid_game::level::{Level, WorldValues};
 use hybrid_game::survival::{
     MoveResult, RAIN_DELAY, RAIN_DURATION, Rule, RuleType, THUNDER_DURATION,
     weather_sample as sample,
@@ -13,7 +14,7 @@ use super::Env;
 use super::select::Target;
 use super::source::CommandSource;
 use crate::Parts;
-use crate::world_sync::{broadcast_all, clock_update, full_time_sync};
+use crate::world_sync::{clock_update, full_time_sync};
 
 fn error(key: &'static str, args: Vec<ErrArg>) -> CommandError {
     CommandError::new(key, args)
@@ -31,10 +32,10 @@ pub fn clock(
     global: &Parts<'_>,
     named: Option<&str>,
 ) -> Result<(usize, String), CommandError> {
-    let level = &global.world.level;
+    let values = global.world.values(source.world);
     if let Some(name) = named {
         let id = qualify(name).into_owned();
-        level
+        values
             .clocks()
             .index(&id)
             .map(|i| (i, id.clone()))
@@ -52,7 +53,7 @@ pub fn clock(
         let clock = global.world.dimensions.default_clock(source.world);
         match clock {
             Some(i) => {
-                let id = level
+                let id = values
                     .clocks()
                     .clocks
                     .get(i)
@@ -68,14 +69,14 @@ pub fn clock(
     }
 }
 
-/// Sends the changed clock to all players (`modifyClock`).
-pub fn clock_changed(global: &Parts<'_>, clock: usize) {
-    crate::world_sync::broadcast_time(global, &clock_update(&global.world.level, clock));
+/// Sends the changed clock of `world` to the players on it (`modifyClock`).
+pub fn clock_changed(global: &Parts<'_>, world: crate::WorldId, clock: usize) {
+    crate::world_sync::broadcast_time(global, world, &clock_update(global.world, world, clock));
 }
 
 /// `TIME_SKIP` (Bukkit's `TimeSkipEvent`, reason `COMMAND`) of `ticks`: the ticks to skip
 /// (`None` when a plugin cancelled it).
-fn time_skip_event(source: &CommandSource, ticks: i64) -> Option<i64> {
+fn time_skip_event(source: &CommandSource, level: Option<&Level>, ticks: i64) -> Option<i64> {
     if !source
         .frame
         .wants_event(hybrid_abi::events::event::TIME_SKIP)
@@ -87,19 +88,19 @@ fn time_skip_event(source: &CommandSource, ticks: i64) -> Option<i64> {
         cause: hybrid_abi::events::time_skip_reason::COMMAND,
         ..hybrid_game::hooks::Event::new(hybrid_game::hooks::EventKind::TimeSkip)
     };
-    source.frame.fire_event(source.world, &mut ev);
+    source.frame.fire_event(source.world, level, &mut ev);
     (!ev.cancelled).then_some(ev.value)
 }
 
 /// `time set <time>`.
 pub fn time_set(
     source: &CommandSource,
-    global: &Parts<'_>,
+    (global, level): (&Parts<'_>, Option<&Level>),
     (clock, name): (usize, String),
     ticks: i32,
 ) -> Result<i32, CommandError> {
     {
-        let clocks = global.world.level.clocks();
+        let clocks = global.world.values(source.world).clocks();
         let current = clocks.total_ticks(clock);
         if current == i64::from(ticks) {
             return Err(error(
@@ -108,16 +109,16 @@ pub fn time_set(
             ));
         }
         drop(clocks);
-        let Some(skip) = time_skip_event(source, i64::from(ticks) - current) else {
+        let Some(skip) = time_skip_event(source, level, i64::from(ticks) - current) else {
             return Ok(0);
         };
         global
             .world
-            .level
+            .values(source.world)
             .clocks()
             .set_total_ticks(clock, current.saturating_add(skip));
     }
-    clock_changed(global, clock);
+    clock_changed(global, source.world, clock);
     source.send_success(
         global,
         Component::translatable_args(
@@ -132,20 +133,20 @@ pub fn time_set(
 /// `time add <time>`.
 pub fn time_add(
     source: &CommandSource,
-    global: &Parts<'_>,
+    (global, level): (&Parts<'_>, Option<&Level>),
     (clock, name): (usize, String),
     ticks: i32,
 ) -> i32 {
-    let Some(skip) = time_skip_event(source, i64::from(ticks)) else {
+    let Some(skip) = time_skip_event(source, level, i64::from(ticks)) else {
         return 0;
     };
     let ticks = i32::try_from(skip).unwrap_or(ticks);
     let total = {
-        let mut clocks = global.world.level.clocks();
+        let mut clocks = global.world.values(source.world).clocks();
         clocks.add_ticks(clock, ticks);
         clocks.total_ticks(clock)
     };
-    clock_changed(global, clock);
+    clock_changed(global, source.world, clock);
     source.send_success(
         global,
         Component::translatable_args(
@@ -160,13 +161,13 @@ pub fn time_add(
 /// `time set <timemarker>`.
 pub fn time_set_marker(
     source: &CommandSource,
-    global: &Parts<'_>,
+    (global, level): (&Parts<'_>, Option<&Level>),
     (clock, name): (usize, String),
     marker: &str,
 ) -> Result<i32, CommandError> {
     let marker = qualify(marker).into_owned();
     let (result, before, mut total) = {
-        let mut clocks = global.world.level.clocks();
+        let mut clocks = global.world.values(source.world).clocks();
         let before = clocks.total_ticks(clock);
         let result = clocks.move_to_marker(clock, &marker);
         (result, before, clocks.total_ticks(clock))
@@ -175,14 +176,18 @@ pub fn time_set_marker(
     // plugin's amount.
     if matches!(result, MoveResult::Moved) {
         let moved = total.saturating_sub(before);
-        let skip = time_skip_event(source, moved).unwrap_or(0);
+        let skip = time_skip_event(source, level, moved).unwrap_or(0);
         if skip != moved {
             total = before.saturating_add(skip);
-            global.world.level.clocks().set_total_ticks(clock, total);
+            global
+                .world
+                .values(source.world)
+                .clocks()
+                .set_total_ticks(clock, total);
         }
     }
     // `ServerClockManager.modifyClock` sends the clock whatever the marker did.
-    clock_changed(global, clock);
+    clock_changed(global, source.world, clock);
     match result {
         MoveResult::NoTimeMarkerFound => Err(error(
             "commands.time.no_time_marker_found",
@@ -214,7 +219,7 @@ pub fn time_pause(
     paused: bool,
 ) -> Result<i32, CommandError> {
     {
-        let mut clocks = global.world.level.clocks();
+        let mut clocks = global.world.values(source.world).clocks();
         let Some(c) = clocks.clocks.get_mut(clock) else {
             return Ok(0);
         };
@@ -228,7 +233,7 @@ pub fn time_pause(
         }
         c.paused = paused;
     }
-    clock_changed(global, clock);
+    clock_changed(global, source.world, clock);
     let key = if paused {
         "commands.time.pause"
     } else {
@@ -250,7 +255,7 @@ pub fn time_rate(
     rate: f32,
 ) -> Result<i32, CommandError> {
     {
-        let mut clocks = global.world.level.clocks();
+        let mut clocks = global.world.values(source.world).clocks();
         let Some(c) = clocks.clocks.get_mut(clock) else {
             return Ok(0);
         };
@@ -262,7 +267,7 @@ pub fn time_rate(
         }
         c.rate = rate;
     }
-    clock_changed(global, clock);
+    clock_changed(global, source.world, clock);
     source.send_success(
         global,
         Component::translatable_args(
@@ -280,7 +285,11 @@ pub fn time_query(
     global: &Parts<'_>,
     (clock, name): (usize, String),
 ) -> i32 {
-    let total = global.world.level.clocks().total_ticks(clock);
+    let total = global
+        .world
+        .values(source.world)
+        .clocks()
+        .total_ticks(clock);
     source.send_success(
         global,
         Component::translatable_args(
@@ -302,7 +311,7 @@ pub fn time_timeline(
 ) -> Result<i32, CommandError> {
     let timeline = qualify(timeline).into_owned();
     let value = {
-        let clocks = global.world.level.clocks();
+        let clocks = global.world.values(source.world).clocks();
         let Some(info) = clocks.timeline(&timeline) else {
             return Err(error(
                 "argument.resource.not_found",
@@ -367,9 +376,13 @@ pub fn weather(
     };
     let ticks =
         duration.or_else(|| (source.world == env.world).then(|| sample(range, env.level.random())));
-    let before = global.world.level.weather().clone();
-    set_weather(global, kind, ticks);
-    weather_command_event(source, global, &before);
+    let before = global.world.values(source.world).weather().clone();
+    set_weather(global, source.world, kind, ticks);
+    weather_command_event(
+        source,
+        (global, env.level_ref(source.world).as_deref()),
+        &before,
+    );
     source.send_success(global, Component::translatable(key, vec![]), true);
     duration.unwrap_or(-1)
 }
@@ -379,7 +392,7 @@ pub fn weather(
 /// weather comes back.
 fn weather_command_event(
     source: &CommandSource,
-    global: &Parts<'_>,
+    (global, level): (&Parts<'_>, Option<&Level>),
     before: &hybrid_game::survival::WeatherData,
 ) {
     if !source
@@ -389,7 +402,7 @@ fn weather_command_event(
         return;
     }
     let (raining, thundering) = {
-        let now = global.world.level.weather();
+        let now = global.world.values(source.world).weather();
         (now.raining, now.thundering)
     };
     if (raining, thundering) == (before.raining, before.thundering) {
@@ -405,18 +418,23 @@ fn weather_command_event(
         flags: crate::world_sync::thunder_bits(before.thundering, thundering),
         ..hybrid_game::hooks::Event::new(hybrid_game::hooks::EventKind::WeatherChange)
     };
-    source.frame.fire_event(source.world, &mut ev);
+    source.frame.fire_event(source.world, level, &mut ev);
     if ev.cancelled {
-        *global.world.level.weather() = before.clone();
+        *global.world.values(source.world).weather() = before.clone();
     }
 }
 
-/// `setWeatherParameters` as `/weather` sets them: `None` samples Vanilla's duration.
-pub fn set_weather(global: &Parts<'_>, kind: Weather, duration: Option<i32>) {
+/// `setWeatherParameters` of `world` as `/weather` sets them: `None` samples Vanilla's duration.
+pub fn set_weather(
+    global: &Parts<'_>,
+    world: crate::WorldId,
+    kind: Weather,
+    duration: Option<i32>,
+) {
     let mut random =
         hybrid_base::random::LegacyRandom::new(global.world.level.game_time() ^ 0x5DEE_CE66);
     let mut sampled = |range| duration.unwrap_or_else(|| sample(range, &mut random));
-    let mut data = global.world.level.weather();
+    let mut data = global.world.values(world).weather();
     match kind {
         Weather::Clear => data.set(sampled(RAIN_DELAY), 0, false, false),
         Weather::Rain => data.set(0, sampled(RAIN_DURATION), true, false),
@@ -426,7 +444,7 @@ pub fn set_weather(global: &Parts<'_>, kind: Weather, duration: Option<i32>) {
 
 /// `gamerule <rule>`.
 pub fn game_rule_query(source: &CommandSource, global: &Parts<'_>, rule: Rule) -> i32 {
-    let value = global.world.level.rules().get(rule);
+    let value = global.world.values(source.world).rules.get(rule);
     let info = rule.info();
     source.send_success(
         global,
@@ -445,7 +463,7 @@ pub fn game_rule_query(source: &CommandSource, global: &Parts<'_>, rule: Rule) -
 /// `gamerule <rule> <value>` and the rule's side effects (`onGameRuleChanged`).
 pub fn game_rule_set(
     source: &CommandSource,
-    global: &Parts<'_>,
+    (global, level): (&Parts<'_>, Option<&Level>),
     frame: &dyn crate::CommandFrame,
     rule: Rule,
     value: i32,
@@ -472,7 +490,7 @@ pub fn game_rule_set(
             text: rule.serialize(value),
             ..hybrid_game::hooks::Event::new(hybrid_game::hooks::EventKind::GameRuleChange)
         };
-        source.frame.fire_event(source.world, &mut ev);
+        source.frame.fire_event(source.world, level, &mut ev);
         if ev.cancelled {
             return Ok(0);
         }
@@ -485,7 +503,7 @@ pub fn game_rule_set(
         }
     }
     {
-        let mut rules = global.world.level.rules_mut();
+        let rules = &global.world.values(source.world).rules;
         if rules.get(rule) == value {
             return Err(error(
                 "commands.gamerule.not_set",
@@ -497,7 +515,7 @@ pub fn game_rule_set(
         }
         rules.set(rule, value);
     }
-    on_game_rule_changed(global, frame, rule, value);
+    on_game_rule_changed(global, frame, source.world, rule, value);
     source.send_success(
         global,
         Component::translatable_args(
@@ -512,18 +530,21 @@ pub fn game_rule_set(
     Ok(value)
 }
 
-/// `MinecraftServer.onGameRuleChanged`: what the clients learn of a changed rule.
+/// `MinecraftServer.onGameRuleChanged`: what the clients in the worlds with `world`'s rules
+/// learn of a changed rule.
 pub fn on_game_rule_changed(
     global: &Parts<'_>,
     frame: &dyn crate::CommandFrame,
+    world: crate::WorldId,
     rule: Rule,
     value: i32,
 ) {
+    let reached = crate::world_sync::sharing(global.world, world, WorldValues::same_rules);
     if rule == Rule::REDUCED_DEBUG_INFO {
         // Entity event 22 or 23 to every player about itself.
         let event: i8 = if value != 0 { 22 } else { 23 };
-        for index in global.world.dimensions.worlds().map(|w| w.0) {
-            frame.run_in_world(crate::WorldId(index), move |w| {
+        for world in global.world.dimensions.worlds().filter(|w| reached(*w)) {
+            frame.run_in_world(world, move |w| {
                 let entities = w.entities();
                 for (id, player) in entities.all_players() {
                     if let Some(e) = entities.store.get(id) {
@@ -543,15 +564,15 @@ pub fn on_game_rule_changed(
         } else {
             hybrid_game::survival::IMMEDIATE_RESPAWN
         };
-        broadcast_all(
-            global,
+        global.roster.players.broadcast_in(
             &hybrid_protocol::packets::play::clientbound::GameEvent {
                 event,
                 param: if value != 0 { 1.0 } else { 0.0 },
             },
+            reached,
         );
     } else if rule == Rule::ADVANCE_TIME {
-        crate::world_sync::broadcast_time(global, &full_time_sync(&global.world.level));
+        crate::world_sync::broadcast_time(global, world, &full_time_sync(global.world, world));
     }
 }
 

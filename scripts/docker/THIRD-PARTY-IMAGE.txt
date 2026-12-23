@@ -5,9 +5,14 @@ Besides the server binaries (their third-party licences: THIRD-PARTY-LICENSES in
 also printed by `hybrid license --third-party`), the image holds these programs and
 libraries, unchanged:
 
-- BusyBox (/bin/busybox, for the entrypoint script), from the official busybox:stable-musl
-  image. Licensed under the GNU General Public License, version 2. Source code:
-  https://busybox.net/downloads/ (the version is shown by `busybox --help`).
+- dash (/bin/sh, for the entrypoint script), from Debian 12 (bookworm), package dash. Licensed
+  under the BSD licence (3 clauses), parts under the GNU General Public License, version 2 or
+  later; see debian/dash/copyright. Source code: https://sources.debian.org/src/dash/
+  (Debian 12 version).
+
+- env (/bin/env), from Debian 12 (bookworm), package coreutils. Licensed under the GNU General
+  Public License, version 3 or later; see debian/coreutils/copyright. Source code:
+  https://sources.debian.org/src/coreutils/ (Debian 12 version).
 
 - The GNU C Library (glibc: ld-linux, libc, libm, libdl, libpthread, librt), for hybrid-gnu
   and a Java runtime of the Open Bukkit Layer, from Debian 12 (bookworm), package libc6. Licensed

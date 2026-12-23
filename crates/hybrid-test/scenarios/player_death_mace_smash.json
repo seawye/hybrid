@@ -1,0 +1,49 @@
+{
+  "description": "A mace smash is `mace_smash` damage: Projectile Protection does not lessen it, a player it kills reads `death.attack.mace_smash`, with a named mace `.item`, and a smash of more than 100 damage grants adventure/overoverkill (`#mace_smash`). An armor stand takes two hits (`#can_break_armor_stand`), not one (`#always_kills_armor_stands`).",
+  "tier": "fast",
+  "dimensions": true,
+  "client_view": true,
+  "client_combat": true,
+  "client_effects": true,
+  "client_classes": [
+    "death"
+  ],
+  "progress_state": true,
+  "player_state": true,
+  "time": 6000,
+  "rules": {
+    "spawn_monsters": "false",
+    "mob_griefing": "false",
+    "natural_health_regeneration": "false"
+  },
+  "region": [
+    [
+      -16,
+      -62,
+      -16
+    ],
+    [
+      31,
+      -55,
+      31
+    ]
+  ],
+  "ticks": 110,
+  "entities": [
+    {"name": "steve", "type": "minecraft:player", "client": true, "pos": [4.5, -60.0, 4.5], "rot": [0, 0]},
+    {"name": "alex", "type": "minecraft:player", "client": true, "pos": [4.5, -60.0, 6.5], "rot": [0, 0]},
+    {"name": "bob", "type": "minecraft:player", "client": true, "pos": [6.5, -60.0, 4.5], "rot": [0, 0]},
+    {"name": "pig", "type": "minecraft:pig", "pos": [2.5, -60.0, 4.5], "seed": 3, "finalize": false},
+    {"name": "stand", "type": "minecraft:armor_stand", "pos": [4.5, -60.0, 2.5], "seed": 4, "finalize": false}
+  ],
+  "actions": [
+    {"tick": 1, "op": "command", "command": "item replace entity alex armor.chest with minecraft:diamond_chestplate[enchantments={\"minecraft:projectile_protection\":4}]"},
+    {"tick": 1, "op": "command", "command": "item replace entity alex armor.legs with minecraft:diamond_leggings[enchantments={\"minecraft:projectile_protection\":4}]"},
+    {"tick": 1, "op": "command", "command": "data merge entity @e[type=minecraft:pig,limit=1] {NoAI:1b}"},
+    {"tick": 20, "op": "attack_entity", "entity": "steve", "item": "minecraft:mace", "target": "alex", "fall_distance": 2.5},
+    {"tick": 32, "op": "attack_entity", "entity": "steve", "target": "stand", "fall_distance": 2.5},
+    {"tick": 45, "op": "attack_entity", "entity": "steve", "target": "alex", "fall_distance": 40.0},
+    {"tick": 70, "op": "attack_entity", "entity": "steve", "item": "minecraft:mace", "components": "{\"minecraft:custom_name\":\"Thumper\"}", "target": "bob", "fall_distance": 30.0},
+    {"tick": 95, "op": "attack_entity", "entity": "steve", "item": "minecraft:mace", "target": "pig", "fall_distance": 120.0}
+  ]
+}

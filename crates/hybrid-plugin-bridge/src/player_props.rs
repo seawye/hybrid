@@ -78,7 +78,7 @@ pub(super) fn env<'a>(
         world,
         level,
         global,
-        others: Vec::new(),
+        others: hybrid_command_exec::OtherLevels::none(),
     }
 }
 
@@ -290,20 +290,13 @@ pub(super) fn set_live_player(
         | prop::PLAYER_XP_TOTAL => {
             data_changed = set_survival(s, key, value)?;
         }
-        prop::PLAYER_FLYING => {
-            let flying = whole(value, 0..=1)? == 1;
-            if flying && !s.abilities.mayfly {
-                return Err(status::INVALID_ARGUMENT);
+        prop::PLAYER_FLYING | prop::PLAYER_MAY_FLY => {
+            if let Some((mayfly, flying)) = flight_change(key, value, s.abilities.mayfly, s.flying)?
+            {
+                s.abilities.mayfly = mayfly;
+                s.flying = flying;
+                hybrid_game::player::send_abilities(p.connection.sink.as_ref(), s);
             }
-            s.flying = flying;
-            hybrid_game::player::send_abilities(p.connection.sink.as_ref(), s);
-        }
-        prop::PLAYER_MAY_FLY => {
-            // CraftBukkit's `setAllowFlight`: taking flight away lands the player.
-            let mayfly = whole(value, 0..=1)? == 1;
-            s.abilities.mayfly = mayfly;
-            s.flying &= mayfly;
-            hybrid_game::player::send_abilities(p.connection.sink.as_ref(), s);
         }
         prop::PLAYER_FLY_SPEED => {
             s.abilities.flying_speed = float(value, -1.0..=1.0)?;
@@ -347,6 +340,22 @@ pub(super) fn set_live_player(
 
 /// Updates shared by whole-world and synchronous play callbacks. Returns whether the
 /// entity tracker must send updated metadata. Death needs the whole player's death path.
+/// Whether [`set_survival`] sets `key`.
+pub(super) fn survival_key(key: u32) -> bool {
+    matches!(
+        key,
+        prop::HEALTH
+            | prop::PLAYER_FOOD
+            | prop::PLAYER_SATURATION
+            | prop::PLAYER_EXHAUSTION
+            | prop::PLAYER_XP_LEVEL
+            | prop::PLAYER_XP_PROGRESS
+            | prop::PLAYER_XP_TOTAL
+            | prop::PLAYER_DEATH_SCORE
+            | prop::PLAYER_EXP_COOLDOWN
+    )
+}
+
 pub(super) fn set_survival(
     s: &mut hybrid_game::survival::Survival,
     key: u32,
@@ -377,21 +386,116 @@ pub(super) fn set_survival(
         }
         // CraftBukkit's `setTotalExperience`: the total alone (the score on the death screen).
         prop::PLAYER_XP_TOTAL => s.xp.total = whole(value, 0..=i32::MAX)?,
+        prop::PLAYER_DEATH_SCORE => s.score = whole(value, i32::MIN..=i32::MAX)?,
+        prop::PLAYER_EXP_COOLDOWN => s.take_xp_delay = whole(value, 0..=i32::MAX)?,
         _ => return Err(status::WRONG_OWNER),
     }
     Ok(false)
 }
 
-/// `/gamemode` on one player of this world, with the plugins' change event: `ERROR` when a
-/// plugin refused the change.
-fn set_game_mode(w: &mut PluginWorld<'_>, id: EntityId, value: f64) -> Result<()> {
-    let mode = match u32::try_from(whole(value, 0..=3)?) {
+fn game_mode_of(value: f64) -> Result<GameMode> {
+    Ok(match u32::try_from(whole(value, 0..=3)?) {
         Ok(game_mode::SURVIVAL) => GameMode::Survival,
         Ok(game_mode::CREATIVE) => GameMode::Creative,
         Ok(game_mode::ADVENTURE) => GameMode::Adventure,
         Ok(game_mode::SPECTATOR) => GameMode::Spectator,
         _ => return Err(status::INVALID_ARGUMENT),
+    })
+}
+
+/// `CraftPlayer.setAllowFlight` always updates abilities and revoking it lands the
+/// player. `setFlying` only sends a packet when the state actually changed.
+fn flight_change(key: u32, value: f64, mayfly: bool, flying: bool) -> Result<Option<(bool, bool)>> {
+    let on = whole(value, 0..=1)? == 1;
+    match key {
+        prop::PLAYER_MAY_FLY => Ok(Some((on, on && flying))),
+        prop::PLAYER_FLYING if !on || mayfly => Ok((on != flying).then_some((mayfly, on))),
+        _ => Err(status::INVALID_ARGUMENT),
+    }
+}
+
+/// The connection is the authority during a packet batch, not the previous tick's save.
+pub(super) fn set_acting_flight(
+    w: &mut super::LevelView<'_>,
+    player: u128,
+    key: u32,
+    value: f64,
+) -> Result<()> {
+    let frame = w.packet_frame.ok_or(status::WRONG_OWNER)?;
+    let lent = w.lent_attributes(player).ok_or(status::WRONG_OWNER)?;
+    let Some((mayfly, flying)) = flight_change(
+        key,
+        value,
+        lent.survival.abilities.mayfly,
+        lent.connection.flying,
+    )?
+    else {
+        return Ok(());
     };
+    let (sink, _) = frame
+        .parts()
+        .roster
+        .players
+        .connection(crate::player_list::Uuid(player))
+        .ok_or(status::WRONG_OWNER)?;
+    let play = w.play_mut().ok_or(status::WRONG_OWNER)?;
+    if !play.set_flight(mayfly, flying) {
+        return Err(status::WRONG_OWNER);
+    }
+    let survival = play.survival_mut().ok_or(status::WRONG_OWNER)?;
+    hybrid_game::player::send_abilities(&*sink, survival);
+    Ok(())
+}
+
+/// [`set_game_mode`] of the player whose own event `w` is, at once on its lent data.
+/// `WRONG_OWNER` for what needs the player in its world: other events, and a spectator that
+/// leaves its vehicle or stops using an item.
+pub(super) fn set_acting_game_mode(
+    w: &mut super::LevelView<'_>,
+    player: u128,
+    value: f64,
+) -> Result<()> {
+    let mode = game_mode_of(value)?;
+    let frame = w
+        .packet_frame
+        .filter(|_| {
+            w.play()
+                .is_some_and(hybrid_game::hooks::LentPlay::sets_game_mode)
+        })
+        .ok_or(status::WRONG_OWNER)?;
+    let lent = w.lent_attributes(player).ok_or(status::WRONG_OWNER)?;
+    let from = lent.game_mode;
+    if from == mode {
+        return Ok(());
+    }
+    let using = lent.survival.using_item.is_some();
+    let entities = w.entities()?;
+    let id = player_id(entities, player)?;
+    if mode == GameMode::Spectator && (using || entities.vehicle_of(id).is_some()) {
+        return Err(status::WRONG_OWNER);
+    }
+    if !super::game_mode_change(frame, Some(w), player, from, mode) {
+        return Err(status::ERROR);
+    }
+    let parts = frame.parts();
+    let (sink, _) = parts
+        .roster
+        .players
+        .connection(crate::player_list::Uuid(player))
+        .ok_or(status::NOT_FOUND)?;
+    let broadcast = &mut || exec::broadcast_game_mode(&parts, player, mode);
+    let play = w.play_mut().ok_or(status::WRONG_OWNER)?;
+    if play.set_game_mode(mode, &*sink, broadcast) {
+        Ok(())
+    } else {
+        Err(status::WRONG_OWNER)
+    }
+}
+
+/// `/gamemode` on one player of this world, with the plugins' change event: `ERROR` when a
+/// plugin refused the change.
+fn set_game_mode(w: &mut PluginWorld<'_>, id: EntityId, value: f64) -> Result<()> {
+    let mode = game_mode_of(value)?;
     let target =
         hybrid_command_exec::local_target(w.0.entities(), w.0.id(), id).ok_or(status::NOT_FOUND)?;
     if target.game_mode == mode {

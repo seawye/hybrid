@@ -150,6 +150,86 @@ pub(crate) fn sections(
     Ok(())
 }
 
+/// Calls `found(section, index)` (index `y << 8 | z << 4 | x`) for every block whose state
+/// `wanted` accepts in section data (block and fluid counts when `fluids`, block states,
+/// biomes) whose containers have a long count in front when `len`. Only the containers whose
+/// palette holds a wanted state are unpacked.
+pub(crate) fn find_blocks(
+    data: &[u8],
+    fluids: bool,
+    len: bool,
+    wanted: &dyn Fn(i32) -> bool,
+    found: &mut dyn FnMut(usize, usize),
+) -> Result<()> {
+    let format = Format {
+        len_in: len,
+        len_out: len,
+    };
+    let mut r = Reader::new(data);
+    let mut section = 0usize;
+    while r.remaining() > 0 {
+        r.skip(if fluids { 4 } else { 2 })?;
+        let bits = r.u8()?;
+        let mut palette = Vec::new();
+        if bits == 0 {
+            let all = wanted(r.varint()?);
+            data_len(&mut r, format, 0)?;
+            if all {
+                (0..4096).for_each(|i| found(section, i));
+            }
+        } else {
+            if bits <= 8 {
+                let n = io::len(&mut r, 1 << bits, 1)?;
+                for _ in 0..n {
+                    palette.push(wanted(r.varint()?));
+                }
+            }
+            let count = longs(4096, bits);
+            data_len(&mut r, format, count)?;
+            let data = r.take(count.saturating_mul(8))?;
+            if bits > 8 || palette.contains(&true) {
+                let per = 64usize.checked_div(usize::from(bits)).unwrap_or(1).max(1);
+                let mask = (1u64 << bits).saturating_sub(1);
+                let mut index = 0usize;
+                for word in data.as_chunks::<8>().0 {
+                    let mut word = u64::from_be_bytes(*word);
+                    for _ in 0..per.min(4096usize.saturating_sub(index)) {
+                        let value = usize::try_from(word & mask).unwrap_or(usize::MAX);
+                        let hit = if bits > 8 {
+                            wanted(i32::try_from(value).unwrap_or(-1))
+                        } else {
+                            palette.get(value).copied().unwrap_or(false)
+                        };
+                        if hit {
+                            found(section, index);
+                        }
+                        word >>= bits;
+                        index = index.saturating_add(1);
+                    }
+                }
+            }
+        }
+        // Biomes: single value, an indirect palette (up to 3 bits) or direct.
+        let bits = r.u8()?;
+        if bits == 0 {
+            r.varint()?;
+            data_len(&mut r, format, 0)?;
+        } else {
+            if bits <= 3 {
+                let n = io::len(&mut r, 1 << bits, 1)?;
+                for _ in 0..n {
+                    r.varint()?;
+                }
+            }
+            let count = longs(64, bits);
+            data_len(&mut r, format, count)?;
+            r.skip(count.saturating_mul(8))?;
+        }
+        section = section.saturating_add(1);
+    }
+    Ok(())
+}
+
 /// Rewrites only the biome containers of sections (`chunks_biomes` data).
 pub(crate) fn biome_sections(
     data: &[u8],

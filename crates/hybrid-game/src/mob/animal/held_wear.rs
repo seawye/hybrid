@@ -38,9 +38,9 @@ pub fn hurt_held(
         return;
     };
     let damage = item::damage(s) + n;
-    let broke = crate::gameplay_events::apply_damage(owner, s, |stack| {
-        crate::advancements::view::apply_damage(Some(advancements), Some(stats), stack, damage)
-    });
+    let before = crate::gameplay_events::before_break(env.hooks, s);
+    let broke = crate::advancements::view::apply_damage(Some(advancements), Some(stats), s, damage);
+    crate::gameplay_events::broke_in(ents, env.hooks, env.hook_world, player, before, broke);
     if broke {
         let slot = match hand {
             Hand::MainHand => item::EquipmentSlot::MainHand,

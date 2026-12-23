@@ -143,16 +143,6 @@ fn container_value(items: &[ItemStack]) -> Box<[u8]> {
     hybrid_protocol::item::encode_container_contents(items).unwrap_or_else(|| Box::new([0]))
 }
 
-/// `CompoundTag.merge`: compounds merge key by key, everything else is replaced.
-fn merge_compound(target: &mut Compound, other: &Compound) {
-    for (key, value) in other.iter() {
-        match (target.get_mut(key), value) {
-            (Some(Tag::Compound(old)), Tag::Compound(new)) => merge_compound(old, new),
-            _ => target.insert(key, value.clone()),
-        }
-    }
-}
-
 /// Whether the stack's `block_entity_data` holds `key` (`TypedEntityData.contains`).
 pub fn block_entity_data_contains(stack: &ItemStack, key: &str) -> bool {
     let Some(wire) = stack.component(components::BLOCK_ENTITY_DATA) else {
@@ -163,7 +153,7 @@ pub fn block_entity_data_contains(stack: &ItemStack, key: &str) -> bool {
         return false;
     }
     let mut rest = reader.rest();
-    let mut budget = hybrid_nbt::Budget::file();
+    let mut budget = hybrid_nbt::Budget::input(rest.len());
     matches!(
         hybrid_nbt::read::read_network(&mut rest, &mut budget),
         Ok(Some(Tag::Compound(data))) if data.get(key).is_some()
@@ -189,7 +179,7 @@ pub fn apply_block_entity_data(
         return false;
     };
     let mut rest = reader.rest();
-    let mut budget = hybrid_nbt::Budget::file();
+    let mut budget = hybrid_nbt::Budget::input(rest.len());
     let Ok(Some(Tag::Compound(data))) = hybrid_nbt::read::read_network(&mut rest, &mut budget)
     else {
         return false;
@@ -214,7 +204,7 @@ pub fn apply_block_entity_data(
         tag.remove(key);
     }
     let old = tag.clone();
-    merge_compound(&mut tag, &data);
+    tag.merge(&data);
     tag != old && level.load_block_entity_nbt(pos, &tag)
 }
 

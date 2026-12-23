@@ -108,12 +108,13 @@ fn read(ents: &Entities, entity: u128, p: u32) -> Result<Value> {
     })
 }
 
-/// Sets one of this module's properties, `None` for the others.
-pub(super) fn set(w: &mut PluginWorld<'_>, entity: u128, p: u32, v: &Value) -> Option<Result<()>> {
-    ours(p).then(|| write(w, entity, p, v))
+/// Sets one of this module's properties, `None` for the others: all of them are the entity
+/// store's.
+pub(super) fn set(ents: &mut Entities, entity: u128, p: u32, v: &Value) -> Option<Result<()>> {
+    ours(p).then(|| write(ents, entity, p, v))
 }
 
-fn write(w: &mut PluginWorld<'_>, entity: u128, p: u32, v: &Value) -> Result<()> {
+fn write(ents: &mut Entities, entity: u128, p: u32, v: &Value) -> Result<()> {
     if matches!(
         p,
         prop::PHANTOM_SPAWNER
@@ -125,7 +126,6 @@ fn write(w: &mut PluginWorld<'_>, entity: u128, p: u32, v: &Value) -> Result<()>
     ) {
         return Err(status::INVALID_ARGUMENT);
     }
-    let ents = w.0.entities_mut();
     let id = entity_of(ents, entity, p)?;
     match p {
         prop::HOOK_MAX_DISTANCE => {

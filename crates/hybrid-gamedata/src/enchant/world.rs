@@ -15,11 +15,14 @@ use std::sync::Arc;
 
 use hybrid_base::random::{LegacyRandom, RandomSource};
 use hybrid_base::{BlockPos, Direction, Vec3};
+use hybrid_chunk::HeightmapKind;
 use hybrid_data::block::{BlockId, BlockState};
 use hybrid_data::registry::{HolderSetRef, qualify, qualify_entry};
 use hybrid_world::entity::EntityId;
 use hybrid_worldgen::anchor::VerticalAnchor;
 use hybrid_worldgen::carver::providers::IntProvider;
+use hybrid_worldgen::feature::placement::parse_heightmap;
+use hybrid_worldgen::feature::predicate::FluidProperty;
 use hybrid_worldgen::feature::state_provider::BlockStateProvider as NoiseProvider;
 use serde_json::Value;
 
@@ -173,7 +176,10 @@ impl Entry {
 pub enum BlockTest {
     True,
     MatchingBlocks([i32; 3], Vec<Entry>),
-    MatchingFluids([i32; 3], Vec<Entry>),
+    /// `matching_fluids`: the fluid type and every property of its state.
+    MatchingFluids([i32; 3], Vec<Entry>, Vec<FluidProperty>),
+    /// `below_heightmap`: `y < getHeight(heightmap, x, z)`.
+    BelowHeightmap(HeightmapKind),
     HasSturdyFace([i32; 3], Direction),
     Solid([i32; 3]),
     Replaceable([i32; 3]),
@@ -191,7 +197,7 @@ pub enum BlockTest {
     MatchingBiomes(Vec<String>),
     /// `height_range`: the Y lies within the anchors resolved against the level.
     HeightRange(VerticalAnchor, VerticalAnchor),
-    /// Unknown types: never true.
+    /// A definition that is not understood: never true.
     Unsupported,
 }
 
@@ -208,17 +214,24 @@ fn direction(name: &str) -> Option<Direction> {
 }
 
 impl BlockTest {
-    /// Parses `BlockPredicate.CODEC`.
-    #[inline]
+    /// Parses `BlockPredicate.CODEC`. A predicate with any part that is not understood is
+    /// [`BlockTest::Unsupported`] as a whole (inside a `not` the part would hold).
     pub fn parse(v: &Value) -> BlockTest {
-        Self::try_parse(v).unwrap_or(BlockTest::Unsupported)
+        Self::try_parse(v).unwrap_or_else(|| {
+            log::warn!("enchantment block predicate is not valid, it never matches: {v}");
+            BlockTest::Unsupported
+        })
     }
 
     fn try_parse(v: &Value) -> Option<BlockTest> {
         let o = v.as_object()?;
         let off = || vec3i(o.get("offset"));
         let list = |k: &str| -> Option<Vec<BlockTest>> {
-            Some(o.get(k)?.as_array()?.iter().map(BlockTest::parse).collect())
+            o.get(k)?
+                .as_array()?
+                .iter()
+                .map(BlockTest::try_parse)
+                .collect()
         };
         Some(match kind_of(o) {
             "true" => BlockTest::True,
@@ -230,7 +243,14 @@ impl BlockTest {
                 vec![Entry::Tag(qualify(o.get("tag")?.as_str()?).into_owned())],
             ),
             "matching_fluids" => {
-                BlockTest::MatchingFluids(off()?, Entry::parse_fluids(o.get("fluids")?)?)
+                let state = match o.get("state") {
+                    None => Vec::new(),
+                    Some(state) => FluidProperty::parse_all(state).ok()?,
+                };
+                BlockTest::MatchingFluids(off()?, Entry::parse_fluids(o.get("fluids")?)?, state)
+            }
+            "below_heightmap" => {
+                BlockTest::BelowHeightmap(parse_heightmap(o.get("heightmap")?).ok()?)
             }
             "has_sturdy_face" => {
                 BlockTest::HasSturdyFace(off()?, direction(o.get("direction")?.as_str()?)?)
@@ -249,14 +269,14 @@ impl BlockTest {
             ),
             "any_of" => BlockTest::AnyOf(list("predicates")?),
             "all_of" => BlockTest::AllOf(list("predicates")?),
-            "not" => BlockTest::Not(Box::new(BlockTest::parse(o.get("predicate")?))),
+            "not" => BlockTest::Not(Box::new(BlockTest::try_parse(o.get("predicate")?)?)),
             "unobstructed" => BlockTest::Unobstructed,
             "volume_match" => BlockTest::VolumeMatch(
-                vec3i(o.get("min"))?,
-                vec3i(o.get("max"))?,
-                Box::new(BlockTest::parse(o.get("match")?)),
+                vec3i(Some(o.get("min")?))?,
+                vec3i(Some(o.get("max")?))?,
+                Box::new(BlockTest::try_parse(o.get("match")?)?),
             ),
-            _ => BlockTest::Unsupported,
+            _ => return None,
         })
     }
 }
@@ -376,13 +396,15 @@ impl StateProvider {
         parsed.unwrap_or(StateProvider::Unsupported)
     }
 
-    /// Whether the provider gives states.
+    /// Whether the provider and the predicates of its rules are understood.
     fn supported(&self) -> bool {
         match self {
             StateProvider::Unsupported => false,
             StateProvider::RuleBased(fallback, rules) => {
                 fallback.as_ref().is_none_or(|f| f.supported())
-                    && rules.iter().all(|(_, then)| then.supported())
+                    && rules
+                        .iter()
+                        .all(|(test, then)| *test != BlockTest::Unsupported && then.supported())
             }
             StateProvider::RandomizedInt(source, ..)
             | StateProvider::Rotated(source, _)

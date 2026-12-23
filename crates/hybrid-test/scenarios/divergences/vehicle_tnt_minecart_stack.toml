@@ -1,3 +1,0 @@
-tick = 2
-cause = "chain of TNT minecart explosions in one tick: the carts' states before the explosions, the first explosion (the cart at 9.5 hitting the stacked carts) and the pushes it causes match Vanilla, but the second cart (knocked off the rail by it, then hitting the next cart) explodes about 0.012 further along x and slower: fitted from Vanilla's knockback, power 4.41 at x 10.617 against Hybrid's 4.51 at x 10.606 (squared speed about 0.087 against 0.131). Suspected: the move of a minecart lifted off its rail by an explosion against a neighbouring minecart (entity collision shapes or OldMinecartBehavior's move with an upward motion); not the minecart randoms, seeds or the explosion resistance of a primed cart"
-owner = "gameplay-developer #1118 (minecart physics)"

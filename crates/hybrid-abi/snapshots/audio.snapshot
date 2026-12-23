@@ -1,0 +1,77 @@
+abi 1.0
+type AudioOpenFn = unsafeextern"C"fn(user:*mutc_void,spec:*constAudioChannelSpec,out:*mutu64,)->Status
+type AudioUpdateFn = unsafeextern"C"fn(user:*mutc_void,channel:u64,spec:*constAudioChannelSpec,)->Status
+type AudioTargetFn = unsafeextern"C"fn(user:*mutc_void,channel:u64,player:Uuid,add:Bool,)->Status
+type AudioFrameFn = unsafeextern"C"fn(user:*mutc_void,channel:u64,format:u32,data:Bytes,flags:u32,)->Status
+type AudioCloseFn = unsafeextern"C"fn(user:*mutc_void,handle:u64)
+type AudioCodecOpenFn = unsafeextern"C"fn(user:*mutc_void,kind:u32,mode:u32,out:*mutu64,)->Status
+type AudioCodecFn = unsafeextern"C"fn(user:*mutc_void,codec:u64,data:Bytes,out:*constByteSink,)->Status
+type AudioCategoryFn = unsafeextern"C"fn(user:*mutc_void,spec:*constAudioCategorySpec)->Status
+type AudioCategoryRemoveFn = unsafeextern"C"fn(user:*mutc_void,id:Str)->Status
+type AudioStateFn = unsafeextern"C"fn(user:*mutc_void,player:Uuid,out:*mutAudioVoiceState,)->Status
+const audio_channel::LOCATIONAL: u32 = 1
+const audio_channel::ENTITY: u32 = 2
+const audio_channel::STATIC: u32 = 3
+const audio_channel_flag::WHISPER: u32 = 1
+const audio_format::OPUS: u32 = 1
+const audio_format::PCM16: u32 = 2
+const audio_frame_flag::QUEUE: u32 = 1
+const audio_codec::ENCODER: u32 = 1
+const audio_codec::DECODER: u32 = 2
+const audio_mode::VOIP: u32 = 0
+const audio_mode::AUDIO: u32 = 1
+const audio_mode::RESTRICTED_LOWDELAY: u32 = 2
+const audio_state::HAS_MOD: u32 = 1
+const audio_state::CONNECTED: u32 = 2
+const audio_state::DISABLED: u32 = 4
+const audio_state::PLASMO: u32 = 8
+struct AudioSpec size=112 align=8
+  size: u32 @0
+  priority: u32 @4
+  distance: f64 @8
+  user: *mutc_void @16
+  drop: Option<DropFn> @24
+  open: AudioOpenFn @32
+  update: AudioUpdateFn @40
+  target: AudioTargetFn @48
+  frame: AudioFrameFn @56
+  close: AudioCloseFn @64
+  codec_open: AudioCodecOpenFn @72
+  codec: AudioCodecFn @80
+  category: AudioCategoryFn @88
+  category_remove: AudioCategoryRemoveFn @96
+  state: AudioStateFn @104
+struct AudioChannelSpec size=96 align=8
+  size: u32 @0
+  kind: u32 @4
+  id: Uuid @8
+  world: WorldHandle @24
+  pos: Vec3 @32
+  entity: Uuid @56
+  distance: f32 @72
+  flags: u32 @76
+  category: Str @80
+struct AudioCategorySpec size=72 align=8
+  size: u32 @0
+  id: Str @8
+  name: Str @24
+  description: Str @40
+  icon: Bytes @56
+struct AudioVoiceState size=24 align=8
+  size: u32 @0
+  flags: u32 @4
+  group: Uuid @8
+struct Audio size=112 align=8
+  provider_register(plugin:PluginId,spec:In<AudioSpec>) [host] @8
+  provider_unregister(plugin:PluginId) [host] @16
+  distance(plugin:PluginId)->f64 [host] @24
+  open(plugin:PluginId,spec:In<AudioChannelSpec>)->u64 [host] @32
+  update(plugin:PluginId,channel:u64,spec:In<AudioChannelSpec>) [host] @40
+  target(plugin:PluginId,channel:u64,player:Uuid,add:Bool) [host] @48
+  frame(plugin:PluginId,channel:u64,format:u32,data:Bytes,flags:u32) [host] @56
+  close(plugin:PluginId,handle:u64) [host] @64
+  codec_open(plugin:PluginId,kind:u32,mode:u32)->u64 [host] @72
+  codec(plugin:PluginId,codec:u64,data:Bytes)->Bytes [host] @80
+  category(plugin:PluginId,spec:In<AudioCategorySpec>) [host] @88
+  category_remove(plugin:PluginId,id:Str) [host] @96
+  voice_state(plugin:PluginId,player:Uuid)->AudioVoiceState [host] @104

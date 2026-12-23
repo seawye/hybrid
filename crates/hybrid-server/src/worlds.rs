@@ -10,9 +10,9 @@
 //! CraftBukkit) stays there: `<name>/level.dat`, `<name>/data/` and chunks in
 //! `<name>/dimensions/minecraft/<name>/` ([`world_folder`]). Chunks are in the world format they
 //! were found in (new ones in `storage.world-format`). Its dimension key is
-//! `minecraft:<name in lower case>` and its dimension type that of its [`Environment`]. Time,
-//! weather, game rules, difficulty and the player data are those of the server, as in Vanilla
-//! for all dimensions.
+//! `minecraft:<name in lower case>` and its dimension type that of its [`Environment`]. The
+//! player data is the server's, as in Vanilla for all dimensions; so are the time, weather, game
+//! rules and difficulty unless each world has its own (`worlds.separate-values`).
 
 use hybrid_data::names;
 use hybrid_data::names::dimension::OVERWORLD;
@@ -25,6 +25,7 @@ use hybrid_chunk::slots::{
 use hybrid_config::{Config, WorldRules};
 use hybrid_datapack::LoadedPacks;
 use hybrid_game::level::Level;
+use hybrid_server_state::world_values::OwnValues;
 use hybrid_storage::saved_data::SavedDataStore;
 use hybrid_storage::upgrade::Upgrades;
 use hybrid_storage::writer::FileWriter;
@@ -44,6 +45,7 @@ use crate::world_setup::WorldGen;
 
 mod hidden_folders;
 mod old_plugin_folders;
+pub(crate) mod world_uid;
 
 pub(crate) use hidden_folders::uncover_own_folder_worlds;
 pub(crate) use old_plugin_folders::adopt_old_plugin_world;
@@ -251,6 +253,29 @@ impl WorldSpec {
     }
 }
 
+/// The level settings of `world` (of `dimension` and the dimension type `kind`). Its level
+/// stem (Bukkit's `getTypeKey`) is an extra world's environment's, other worlds' their own.
+fn level_settings(
+    global: &Global,
+    world: WorldId,
+    packs: Option<&LoadedPacks>,
+    info: &hybrid_chunk::slots::WorldInfo,
+    (dimension, kind): (&str, &str),
+    rules: &WorldRules,
+    config: &Config,
+) -> hybrid_game::level::LevelSettings {
+    let stem = match global.world.dimensions.extra_environment(world) {
+        Some(Environment::Normal) => names::dimension::OVERWORLD,
+        Some(Environment::Nether) => names::dimension::THE_NETHER,
+        Some(Environment::TheEnd) => names::dimension::THE_END,
+        None => dimension,
+    };
+    hybrid_game::level::LevelSettings {
+        uid: global.world.dimensions.uid(world),
+        ..crate::world_setup::level_settings(packs, info, (kind, stem), rules, &config.properties)
+    }
+}
+
 /// Where a world's files are and what it was generated with.
 pub(crate) struct WorldPlace<'a> {
     /// The dimension folder (`region/`, `entities/`, `poi/`, `data/`).
@@ -267,6 +292,14 @@ pub(crate) struct WorldPlace<'a> {
     /// Whether it loads without its plugin generator when that is missing (an existing plugin
     /// world at the start, #763) instead of failing.
     pub(crate) keep_without_generator: bool,
+}
+
+impl WorldPlace<'_> {
+    /// Records what plugins learn of the place of the world `id` when it is built.
+    fn record(&self, dims: &crate::dimensions::Dimensions, id: WorldId, dimension: &str) {
+        dims.set_dir(id, &self.dir);
+        dims.set_flat(id, self.world_gen.has_flat_generator(dimension));
+    }
 }
 
 /// The slots and shared parts every world is built from, kept for worlds that load later.
@@ -321,12 +354,14 @@ impl WorldFactory {
         place: &WorldPlace<'_>,
         dimension: &str,
         rules: &WorldRules,
+        (level, global): (&mut Level, &Global),
     ) -> crate::mobs::WorldMobs {
         let world_gen = place.world_gen;
         let legacy_random = world_gen.legacy_random_source_of(self.packs.as_deref(), dimension);
         let table = self.spawn_table.clone();
         let mut mobs = crate::mobs::WorldMobs::new(table, (place.seed, legacy_random), rules);
         mobs.plugin.bonus_chest = world_gen.bonus_chest;
+        mobs.structure_mobs = structure_mobs(level, global, dimension);
         mobs
     }
 
@@ -359,7 +394,7 @@ impl WorldFactory {
         .with_crowd(CrowdSettings::new(&rules.crowd));
         let tracker = self.tracker.create(&tracker_settings);
         let info = crate::world_setup::world_info(packs, place.dir.clone(), dimension, kind, seed)?;
-        global.world.dimensions.set_dir(id, &place.dir);
+        place.record(&global.world.dimensions, id, dimension);
         let (store, codec) = if let Some((pool, settings)) = &self.built_in_storage {
             RegionStoreProvider {
                 format: place.format,
@@ -398,7 +433,7 @@ impl WorldFactory {
             &global.plugin.plugins,
             self.generator.as_ref(),
             &info,
-            place.name,
+            (place.name, global.world.dimensions.uid(id)),
             &place.generator,
             place.keep_without_generator,
         )
@@ -420,7 +455,7 @@ impl WorldFactory {
         };
         let settings = self.chunk_settings(config, &rules, view_distance, id.0);
         let level_settings =
-            crate::world_setup::level_settings(packs, &info, kind, &rules, &config.properties);
+            level_settings(global, id, packs, &info, (dimension, kind), &rules, config);
         let climate =
             crate::world_setup::climate(packs, self.biomes.as_ref(), place.world_gen, dimension);
         let bounds = (info.min_y, info.height);
@@ -435,13 +470,20 @@ impl WorldFactory {
         level.set_game_data(Some(global.world.game()));
         if let Some(parity) = &self.parity_seeds {
             level.seeds.share_parity(Arc::clone(parity));
+        } else {
+            level.use_unique_randoms();
         }
+        let own_values = open_values(global, id, &data);
+        level.values = Arc::clone(global.world.values(id));
         self.restore_level(&mut level, global, config, &data, dimension, seed);
         let lent_levels = self.attach_level(&mut level, global, frame, id);
         let survival = crate::survival::WorldSurvival::new(
             dimension,
-            global.world.dimensions.can_have_weather(id),
-            &global.world.level,
+            (
+                global.world.dimensions.can_have_weather(id),
+                own_values.is_some() || global.world.dimensions.folder(id).is_none(),
+            ),
+            &level.values,
             bounds,
             global
                 .world
@@ -452,17 +494,8 @@ impl WorldFactory {
             climate,
         );
         let saved_tickets = crate::chunk_tickets::load(&data, &mut level);
-        match data.read(hybrid_game::level::STRUCTURE_REFS_SAVED_DATA) {
-            Ok(Some(tag)) => {
-                level.set_structure_refs(hybrid_game::level::StructureReferences::load(&tag));
-            }
-            Ok(None) => {}
-            Err(e) => log::error!(
-                "Cannot read {}: {e}",
-                hybrid_game::level::STRUCTURE_REFS_SAVED_DATA
-            ),
-        }
-        let mobs = self.world_mobs(place, dimension, &rules);
+        restore_structure_refs(&mut level, &data);
+        let mobs = self.world_mobs(place, dimension, &rules, (&mut level, global));
         let mut world = ServerWorld::new(
             id,
             dimension.to_owned(),
@@ -480,11 +513,13 @@ impl WorldFactory {
             Arc::clone(frame),
         );
         if dimension != OVERWORLD && global.world.dimensions.folder(id).is_none() {
-            world.level_mut().own_spawn =
+            world.level().own_spawn.set(
                 crate::plugins::block_spawn::own_spawn(&world.data, global.world.extra_data)
                     .as_ref()
-                    .map(hybrid_server_state::level::spawn_place);
+                    .map(hybrid_server_state::level::spawn_place),
+            );
         }
+        world.set_own_values(own_values);
         world.set_lent_levels(lent_levels);
         world.set_memory_limit(self.memory_limit, &self.memory_plan);
         let (view, simulation) = world.rule_distances();
@@ -609,7 +644,11 @@ impl WorldFactory {
         level.set_command_runner(Arc::new(block_commands));
         level.set_loot_access(Arc::new(crate::progress::ServerLootAccess::new(global)));
         if !global.plugin.plugins.plugins().is_empty() {
-            level.set_hooks(Arc::new(crate::plugins::world_hooks(global, id)));
+            level.set_hooks(Arc::new(
+                crate::plugins::world_hooks(global, id)
+                    .with_own_spawn(level.own_spawn.clone())
+                    .with_terrain(level.generation.clone(), (level.min_y(), level.max_y())),
+            ));
         }
         level.set_structure_templates(Arc::clone(&global.world.templates));
         if let Some(packs) = &self.packs {
@@ -617,6 +656,37 @@ impl WorldFactory {
         }
         lent_levels
     }
+}
+
+/// Gives `level` the structure references saved in `data`.
+fn restore_structure_refs(level: &mut Level, data: &SavedDataStore) {
+    let id = hybrid_game::level::STRUCTURE_REFS_SAVED_DATA;
+    match data.read(id) {
+        Ok(Some(tag)) => {
+            level.set_structure_refs(hybrid_game::level::StructureReferences::load(&tag));
+        }
+        Ok(None) => {}
+        Err(e) => log::error!("Cannot read {id}: {e}"),
+    }
+}
+
+/// Opens the game rules, weather, clocks and difficulty world `id` has of its own, if each
+/// world has its own (`worlds.separate-values`). The main world's are the server's.
+fn open_values(global: &Global, id: WorldId, data: &SavedDataStore) -> Option<OwnValues> {
+    let level = &global.world.level;
+    if id == WorldId(0) {
+        return None;
+    }
+    // The world folder of a world in a folder of its own: other servers keep its values there.
+    let root = data
+        .dir()
+        .ancestors()
+        .find(|dir| dir.file_name().is_some_and(|name| name == "dimensions"))
+        .and_then(Path::parent)
+        .filter(|root| *root != level.data.dir());
+    let mut own = level.open_values(data, root)?;
+    own.values = global.world.dimensions.set_own_values(id, own.values);
+    Some(own)
 }
 
 /// An extra world found in its folder.
@@ -638,6 +708,8 @@ pub(crate) struct WorldFolder {
     /// The folder itself holds the dimension. A complete save can also live inside
     /// the default world's dimensions tree, with its own dimensions below it.
     pub(crate) direct: bool,
+    /// Its files may not be on the disk yet ([`hybrid_storage::new_world`]).
+    pub(crate) unfinished: bool,
 }
 
 impl WorldFolder {
@@ -650,6 +722,51 @@ impl WorldFolder {
         }
     }
 
+    /// Marks the world as one that is created now, before its first file. Without the journal
+    /// its chunks could reach the disk ahead of its files, so these are synced at once then.
+    pub(crate) fn begin(&mut self, writer: &FileWriter) -> Result<(), StartError> {
+        if self.direct && writer.journal().is_some() {
+            hybrid_storage::new_world::begin(&self.path)
+                .map_err(|e| StartError::io(&self.path, &e))?;
+            self.unfinished = true;
+        }
+        Ok(())
+    }
+
+    /// Runs `f`, which writes files of the world; those of an unfinished one are synced by
+    /// [`WorldFolder::settle`].
+    pub(crate) fn write<T>(&self, f: impl FnOnce() -> T) -> T {
+        if self.unfinished {
+            hybrid_storage::new_world::write(&self.path, f)
+        } else {
+            f()
+        }
+    }
+
+    /// Has `writer` sync what [`WorldFolder::write`] wrote, ahead of every later save of the
+    /// world; `last` once all its files are written.
+    pub(crate) fn settle(
+        &self,
+        writes: &hybrid_storage::writer::WriteGroup,
+        writer: &FileWriter,
+        last: bool,
+    ) {
+        if !self.unfinished {
+            return;
+        }
+        let folder = self.path.clone();
+        let mut again = false;
+        writes.submit(
+            writer,
+            format!("new world {}", folder.display()),
+            move || {
+                let settled = hybrid_storage::new_world::settle(&folder, last, again);
+                again = true;
+                settled
+            },
+        );
+    }
+
     /// The folder relative to the server folder (for the format plan and the log).
     pub(crate) fn relative(&self, server_dir: &Path) -> String {
         self.path
@@ -658,6 +775,20 @@ impl WorldFolder {
             .to_string_lossy()
             .into_owned()
     }
+}
+
+/// Gives the generator of a new world the start values of its structures' mobs, before the first
+/// chunk.
+fn structure_mobs(
+    level: &mut Level,
+    global: &Global,
+    dimension: &str,
+) -> Option<Arc<hybrid_game::mob::GeneratedMobs>> {
+    crate::mobs::update_level_facts(level, global, dimension);
+    let mobs = hybrid_game::mob::GeneratedMobs::new(level, dimension);
+    let shared = &level.generation.as_ref()?.shared;
+    shared.set_structure_mobs(Arc::clone(&mobs) as _);
+    Some(mobs)
 }
 
 /// The folder of a world of a plugin's namespaced key (another namespace than `minecraft`,
@@ -681,6 +812,7 @@ pub(crate) fn world_folder(
     key: &str,
 ) -> Result<WorldFolder, StartError> {
     let dimension = hybrid_storage::dimension_dir(&server_dir.join(level_name), key);
+    hybrid_storage::new_world::recover(&dimension).map_err(|e| StartError::io(&dimension, &e))?;
     let own = server_dir.join(name);
     let separate = key.starts_with("minecraft:")
         && (own.join("level.dat").is_file() || holds_world_settings(&own));
@@ -705,7 +837,12 @@ pub(crate) fn world_folder(
                 .join("dimensions")
                 .try_exists()
                 .map_err(|e| StartError::io(&path, &e))?);
-    Ok(WorldFolder { path, direct })
+    let unfinished = hybrid_storage::new_world::unfinished(&path);
+    Ok(WorldFolder {
+        path,
+        direct,
+        unfinished,
+    })
 }
 
 fn conflicting_worlds(first: &Path, second: &Path) -> StartError {
@@ -773,11 +910,14 @@ pub(crate) fn read_level_data(
 /// What Paper 26 gives a world it creates in `level_overrides.dat` besides the spawn
 /// (`PaperLevelOverrides.createFromLiveLevelData`): the server's game time, default game mode
 /// and difficulty, not hardcore, initialized.
-pub(crate) fn level_overrides_defaults(level: &crate::level::LevelState) -> hybrid_nbt::Compound {
+pub(crate) fn level_overrides_defaults(
+    level: &crate::level::LevelState,
+    values: &hybrid_game::level::WorldValues,
+) -> hybrid_nbt::Compound {
     let difficulty = hybrid_nbt::Compound::new()
         .with(
             "difficulty",
-            crate::level::difficulty_name(level.difficulty()),
+            crate::level::difficulty_name(values.difficulty()),
         )
         .with("hardcore", false)
         .with("locked", level.difficulty_locked());
@@ -801,6 +941,7 @@ impl ExtraSpawn {
         dimension: &str,
         data: &SavedDataStore,
         level: &crate::level::LevelState,
+        values: &hybrid_game::level::WorldValues,
     ) {
         let spawn = hybrid_storage::level_dat::Spawn {
             dimension: dimension.to_owned(),
@@ -809,7 +950,10 @@ impl ExtraSpawn {
             pitch: at.pitch,
         };
         let folder = self.folder.path.clone();
-        let defaults = self.folder.direct.then(|| level_overrides_defaults(level));
+        let defaults = self
+            .folder
+            .direct
+            .then(|| level_overrides_defaults(level, values));
         // Both files belong to this world's save barrier. A failed write keeps it loaded.
         data.writes.submit(
             level.writer(),

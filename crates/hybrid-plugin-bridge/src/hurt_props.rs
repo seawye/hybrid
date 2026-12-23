@@ -121,21 +121,32 @@ fn set_visible_by_default(w: &mut PluginWorld<'_>, id: EntityId, value: f64) -> 
     if e.as_ref().flags().contains(EntityFlags::HIDDEN_BY_DEFAULT) == hidden {
         return Ok(());
     }
-    if e.as_ref().kind() == hybrid_data::entity::ids::PLAYER {
-        // PlayerData may be lent to an event. The roster holds the same connection.
-        let uuid = crate::player_list::Uuid(e.as_ref().uuid());
-        let (_, presence) =
-            w.1.parts()
-                .roster
-                .players
-                .presence(uuid)
-                .ok_or(status::NOT_FOUND)?;
-        presence.set_hidden_by_default(hidden);
-    }
     e.set_flags(EntityFlags::HIDDEN_BY_DEFAULT, hidden);
+    let uuid = e.as_ref().uuid();
     for (_, player) in entities.all_players_mut() {
         player.connection.movement.chunk_move = true;
     }
+    // PlayerData may be lent to an event. The roster holds the same connection. What the
+    // players were told about it goes, as `resetAndHideEntity` and `resetAndShowEntity` do.
+    let players = &w.1.parts().roster.players;
+    let own = players.presence(crate::player_list::Uuid(uuid));
+    let tab = players.change_sight(uuid, |players| {
+        if let Some((_, presence)) = &own {
+            presence.set_hidden_by_default(hidden);
+        }
+        for p in players {
+            p.presence.tell(uuid, None);
+        }
+    });
+    if hidden {
+        for viewer in w.0.viewers_now(id) {
+            w.0.stop_showing(viewer, id);
+        }
+        for viewer in w.0.seen_by(id).to_vec() {
+            w.0.stop_showing(viewer, id);
+        }
+    }
+    tab.send();
     Ok(())
 }
 
@@ -244,14 +255,10 @@ pub(super) fn damage(
         cause_name: cause_kind.map(hybrid_game::mob::Kind::translation_key),
         ..hybrid_game::survival::DamageSource::of(kind)
     };
-    let dimension = global
-        .parts()
-        .world
-        .dimensions
-        .name_or_overworld(w.0.id())
-        .to_owned();
+    let world = global.parts().world;
+    let dimension = world.dimensions.name_or_overworld(w.0.id());
     let (w_level, w_frame) = w.0.level_and_frame();
     Ok(hybrid_command_exec::hurt_any(
-        w_level, w_frame, &dimension, target, source, amount,
+        w_level, w_frame, dimension, target, source, amount,
     ))
 }

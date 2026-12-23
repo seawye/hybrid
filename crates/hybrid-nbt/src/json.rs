@@ -43,11 +43,8 @@ fn structure(json: &Value, number: fn(&Value) -> Tag) -> Tag {
         Value::String(s) => Tag::String(s.clone()),
         Value::Array(items) => Tag::List(List(items.iter().map(number).collect())),
         Value::Object(map) => {
-            let mut c = Compound::with_capacity(map.len());
-            for (k, v) in map {
-                c.insert(k.as_str(), number(v));
-            }
-            Tag::Compound(c)
+            let entries = map.iter().map(|(k, v)| (k.clone(), number(v)));
+            Tag::Compound(Compound::from_unique(entries.collect()))
         }
         Value::Number(_) => number(json),
     }

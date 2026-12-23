@@ -7,7 +7,7 @@
     reason = "Vanilla's numeric casts: `as` truncates, saturates and rounds like Java's primitive conversions"
 )]
 
-use hybrid_base::random::{LegacyRandom, RandomSource};
+use hybrid_base::random::RandomSource;
 use hybrid_base::{BlockPos, Vec3};
 use hybrid_data::names;
 use hybrid_nbt::Compound;
@@ -144,13 +144,16 @@ pub fn register_goals(m: &mut MobData) {
 pub fn variant_for(
     data: Option<&hybrid_gamedata::GameData>,
     ctx: &SpawnContext<'_>,
-    random: &mut LegacyRandom,
+    random: &mut impl RandomSource,
 ) -> i32 {
     variants::pick(data, variants::Variant::Wolf, ctx, random).unwrap_or(VARIANT_PALE)
 }
 
 /// `WolfSoundVariants.pickRandomSoundVariant`.
-pub fn random_sound_variant(data: Option<&hybrid_gamedata::GameData>, r: &mut LegacyRandom) -> u8 {
+pub fn random_sound_variant(
+    data: Option<&hybrid_gamedata::GameData>,
+    r: &mut impl RandomSource,
+) -> u8 {
     variants::random_sound(data, variants::SoundVariant::Wolf, r, SOUND_NAMES.len())
 }
 
@@ -160,15 +163,16 @@ pub fn finalize_spawn(
     data: Option<&hybrid_gamedata::GameData>,
     m: &mut MobData,
     ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
 ) {
     m.variant = if let GroupData::Wolf(v) = ctx.group {
         v
     } else {
-        let v = variant_for(data, ctx, &mut m.random);
+        let v = variant_for(data, ctx, random);
         ctx.group = GroupData::Wolf(v);
         v
     };
-    st_mut(m).sound_variant = random_sound_variant(data, &mut m.random);
+    st_mut(m).sound_variant = random_sound_variant(data, random);
 }
 
 /// `applyTamingSideEffects`: 40 health when tame, 8 wild. `setBaseValue` marks the max health
@@ -290,6 +294,8 @@ pub fn after_tick(t: &mut Tick<'_, '_>) {
                 (r.next_float() - r.next_float()) * 0.2 + 1.0
             };
             crate::mob::kinds::play_sound(t, names::sound_event::ENTITY_WOLF_SHAKE, 0.4, pitch);
+            let (event, at) = (crate::game_events::events().entity_action, t.pos());
+            crate::mob::living::post_game_event(t, event, at, None);
         }
         let s = st_mut(t.mob());
         let old = s.shake_anim;
@@ -434,12 +440,7 @@ pub fn interact(ix: &mut Interact<'_, '_>) -> Interaction {
         if item_name(ix.stack) == names::item::WOLF_ARMOR && !wearing && owned && !baby {
             let one = ix.stack.with_count(1);
             consume(ix);
-            if let Some(m) = ix.ents.mob_mut(ix.target) {
-                m.equipment.set(EquipmentSlot::Body, one);
-                m.equipment.set_guaranteed_drop(EquipmentSlot::Body);
-            }
-            super::horse::send_equipment(ix);
-            sound(ix, names::sound_event::ITEM_ARMOR_EQUIP_WOLF, 1.0, 1.0);
+            super::horse::equip(ix, EquipmentSlot::Body, one);
             return Interaction::Success;
         }
         let m = ix.ents.mob(ix.target).map(|m| {

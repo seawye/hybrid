@@ -72,6 +72,7 @@ impl KindData {
             registered_attributes: _,
             equipment_seen: _,
             pathing: _,
+            wanted_items: _,
             // The kind stores, scanned above.
             players: _,
             items: _,

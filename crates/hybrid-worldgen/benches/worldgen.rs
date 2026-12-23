@@ -144,10 +144,34 @@ fn vanilla_density(packs: &LoadedPacks, vanilla: &TerrainGenerator, id: &str) ->
         min: function.range().min().max(-1e6),
         max: function.range().max().min(1e6),
         axes: function.domain_axes(),
+        wraps: false,
+        key: None,
         source: Arc::new(Vanilla {
             program,
             function: compiled,
         }),
+    }
+}
+
+/// A plugin density function that wraps what it replaces and returns its input unchanged.
+#[derive(Debug)]
+struct PassThrough;
+
+impl DensitySource for PassThrough {
+    fn sample(&self, _: [i32; 3], _: [i32; 3], _: [i32; 3], _: &mut [f32]) {}
+}
+
+/// The plugin density function wrapping the Vanilla entry `id` and passing it through.
+fn pass_through(id: &str) -> PluginDensity {
+    PluginDensity {
+        target: id.to_owned(),
+        function: format!("bench:wrap_{}", id.replace([':', '/'], "_")),
+        min: 0.0,
+        max: 0.0,
+        axes: 0,
+        wraps: true,
+        key: None,
+        source: Arc::new(PassThrough),
     }
 }
 
@@ -182,6 +206,14 @@ fn worldgen(c: &mut Bench) {
     ]
     .map(|id| vanilla_density(&packs, &generator, id));
     let plugin = overworld_with(&packs, &densities);
+    let caves = [
+        "minecraft:overworld/caves/entrances",
+        "minecraft:overworld/caves/pillars",
+        "minecraft:overworld/caves/noodle",
+        "minecraft:overworld/caves/spaghetti_2d",
+    ]
+    .map(pass_through);
+    let wrapped = overworld_with(&packs, &caves);
     // Chunks three apart share no border; every iteration takes the next one.
     let mut next = 0;
     let mut fresh = || {
@@ -219,6 +251,13 @@ fn worldgen(c: &mut Bench) {
         b.iter_batched_ref(
             || [job(&plugin, fresh())],
             |jobs| plugin.generate_terrain_steps(jobs, steps, &mut |_, _| {}),
+            BatchSize::SmallInput,
+        );
+    });
+    group.bench_function("terrain_wrapped_cave_densities", |b| {
+        b.iter_batched_ref(
+            || [job(&wrapped, fresh())],
+            |jobs| wrapped.generate_terrain_steps(jobs, steps, &mut |_, _| {}),
             BatchSize::SmallInput,
         );
     });

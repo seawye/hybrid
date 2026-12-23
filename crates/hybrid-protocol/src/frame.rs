@@ -245,7 +245,22 @@ impl FrameDecoder {
 
     /// Takes the next complete frame off the buffer and checks its limits.
     fn split(&mut self) -> Result<Option<Split>> {
-        let avail = self.buf.get(self.pos..self.end).unwrap_or_default();
+        Self::split_from(
+            self.buf.get(..self.end).unwrap_or_default(),
+            &mut self.pos,
+            self.threshold,
+            self.limits,
+        )
+    }
+
+    /// Common framing checks for a socket buffer and an already framed batch.
+    fn split_from(
+        buf: &[u8],
+        pos: &mut usize,
+        threshold: Option<usize>,
+        limits: Limits,
+    ) -> Result<Option<Split>> {
+        let avail = buf.get(*pos..).unwrap_or_default();
         // Frame length: VarInt of at most 3 bytes.
         let mut len: usize = 0;
         let mut header = 0usize;
@@ -269,20 +284,20 @@ impl FrameDecoder {
         if len == 0 {
             return Err(Error::BadFrame("empty frame"));
         }
-        if len > self.limits.max_frame {
+        if len > limits.max_frame {
             return Err(Error::TooLong {
                 what: "frame",
                 len,
-                max: self.limits.max_frame,
+                max: limits.max_frame,
             });
         }
         let end = header.saturating_add(len);
         let Some(frame) = avail.get(header..end) else {
             return Ok(None);
         };
-        let frame_start = self.pos.saturating_add(header);
-        self.pos = self.pos.saturating_add(end);
-        let Some(threshold) = self.threshold else {
+        let frame_start = pos.saturating_add(header);
+        *pos = pos.saturating_add(end);
+        let Some(threshold) = threshold else {
             return Ok(Some(Split::Plain {
                 start: frame_start,
                 len,
@@ -294,11 +309,11 @@ impl FrameDecoder {
         let start = frame_start.saturating_add(frame.len().saturating_sub(body.len()));
         let body_len = body.len();
         if data_len == 0 {
-            if body_len > self.limits.max_uncompressed {
+            if body_len > limits.max_uncompressed {
                 return Err(Error::TooLong {
                     what: "packet",
                     len: body_len,
-                    max: self.limits.max_uncompressed,
+                    max: limits.max_uncompressed,
                 });
             }
             return Ok(Some(Split::Plain {
@@ -309,11 +324,11 @@ impl FrameDecoder {
         if data_len < threshold {
             return Err(Error::BadFrame("compressed packet below threshold"));
         }
-        if data_len > self.limits.max_uncompressed {
+        if data_len > limits.max_uncompressed {
             return Err(Error::TooLong {
                 what: "packet",
                 len: data_len,
-                max: self.limits.max_uncompressed,
+                max: limits.max_uncompressed,
             });
         }
         Ok(Some(Split::Compressed {
@@ -524,12 +539,37 @@ pub fn for_each_body(
     threshold: Option<usize>,
     mut f: impl FnMut(&[u8]) -> Result<bool>,
 ) -> Result<()> {
-    let mut decoder = FrameDecoder::new();
-    decoder.set_limits(Limits::PLAY);
-    decoder.set_compression(threshold.and_then(|t| i32::try_from(t).ok()).unwrap_or(-1));
-    decoder.push(frames);
-    while let Some(body) = decoder.next_frame()? {
-        if !f(body)? {
+    for_each_framed_body(frames, threshold, |_, body| f(body))
+}
+
+/// Like [`for_each_body`], also passing the original frame including its length
+/// prefix. Unmodified packets can be forwarded without compressing them again.
+/// A batch (unlike a socket read) must end on a complete frame.
+pub fn for_each_framed_body(
+    frames: &[u8],
+    threshold: Option<usize>,
+    mut f: impl FnMut(&[u8], &[u8]) -> Result<bool>,
+) -> Result<()> {
+    let mut pos = 0;
+    let mut codec = Codec::default();
+    let mut inflated = Vec::new();
+    while pos < frames.len() {
+        let offset = pos;
+        let incomplete = || Error::BadFrame("incomplete batch frame");
+        let split = FrameDecoder::split_from(frames, &mut pos, threshold, Limits::PLAY)?
+            .ok_or_else(incomplete)?;
+        let body = match split {
+            Split::Plain { start, .. } => frames.get(start..pos).ok_or_else(incomplete)?,
+            Split::Compressed { body, data_len, .. } => {
+                codec.decompress(
+                    frames.get(body).ok_or_else(incomplete)?,
+                    data_len,
+                    &mut inflated,
+                )?;
+                &inflated
+            }
+        };
+        if !f(frames.get(offset..pos).ok_or_else(incomplete)?, body)? {
             break;
         }
     }
@@ -665,5 +705,24 @@ mod tests {
         d.push(&[2, 0, 9]);
         assert_eq!(d.next_frame().unwrap(), Some(&[9u8][..]));
         assert!(d.buf.len() <= KEEP_BUFFER, "{}", d.buf.len());
+    }
+
+    #[test]
+    fn batch_walk_borrows_plain_bodies_and_detects_incomplete_tails() {
+        for threshold in [None, Some(256)] {
+            let mut frames = Vec::new();
+            let mut codec = Codec::default();
+            encode_frame(&[1, 2], threshold, &mut codec, &mut frames).unwrap();
+            let mut borrowed = false;
+            for_each_body(&frames, threshold, |body| {
+                borrowed = frames.as_ptr_range().contains(&body.as_ptr());
+                Ok(true)
+            })
+            .unwrap();
+            frames.push(3);
+            assert!(for_each_body(&frames, threshold, |_| Ok(false)).is_ok());
+            assert!(for_each_body(&frames, threshold, |_| Ok(true)).is_err());
+            assert!(borrowed);
+        }
     }
 }

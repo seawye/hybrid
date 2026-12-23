@@ -3,6 +3,7 @@
 
 use super::{ClickContext, ContainerView, Level, with_player, with_view};
 use crate::hooks::{Event, GameHooks, HookWorld, codes};
+use crate::item::ItemStack;
 use crate::menu::{MenuEventInfo, MenuSlots};
 use crate::state::menu::container::{PendingAction, PendingClick};
 use hybrid_protocol::packets::play::serverbound::ContainerInput;
@@ -36,7 +37,10 @@ pub(crate) fn park(
         flags: codes::menu_flag::PLUGIN,
         world: HookWorld::NONE,
     };
-    let Some(event) = crate::slots::click_record(view, hooks, info, slot, button, input) else {
+    let data = view.level.game_data_arc().cloned();
+    let data = data.as_deref();
+    let Some(event) = crate::slots::click_record(data, view, hooks, info, slot, button, input)
+    else {
         return false;
     };
     if !hooks.queue_menu_click(player) {
@@ -116,8 +120,9 @@ pub fn take(level: &mut Level, player: u128) -> Option<Event> {
 
 /// Consume the action even on rejection. As Paper, an allowed click runs on the live view
 /// as its handlers left it (their writes stay, the click reads the slots live); no cached
-/// stack is ever written back.
-pub fn finish(level: &mut Level, player: u128, allowed: bool) {
+/// stack is ever written back. `cursor` is what the handlers of a drag put on the cursor in place
+/// of its rest.
+pub fn finish(level: &mut Level, player: u128, allowed: bool, cursor: Option<ItemStack>) {
     let Some(id) = level.entities.player_by_uuid(player) else {
         return;
     };
@@ -138,6 +143,9 @@ pub fn finish(level: &mut Level, player: u128, allowed: bool) {
             };
             if run && click.event.is_none() {
                 let data = view.level.game_data_arc().cloned();
+                if click.input == ContainerInput::QuickCraft {
+                    view.menu.state.quickcraft_cursor = cursor;
+                }
                 super::click(
                     data.as_deref(),
                     view,

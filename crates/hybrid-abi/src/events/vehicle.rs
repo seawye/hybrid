@@ -24,8 +24,12 @@ decl! {
             pub attacker: Uuid,
             /// The damage type, e.g. `minecraft:player_attack`.
             pub damage_type: Key,
-            /// The damage; changeable for `VEHICLE_DAMAGE`.
+            /// The damage; changeable for `VEHICLE_DAMAGE`. Before 1.48 always 0 for
+            /// `VEHICLE_DESTROY`.
             pub damage: f64,
+            /// Since 1.49. The entity that hit it: the arrow of a shot, the attacker itself of a
+            /// blow ([`Uuid::NIL`] for none).
+            pub direct: Uuid,
         }
         /// Since 1.5. `VEHICLE_MOVE`.
         pub struct VehicleMoveEvent {

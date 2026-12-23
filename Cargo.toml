@@ -16,7 +16,7 @@ exclude = ["examples/c-plugin"]
 default-members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.0-beta.35"
+version = "0.1.0-beta.36"
 edition = "2024"
 rust-version = "1.99"
 license = "Apache-2.0"
@@ -27,39 +27,40 @@ homepage = "https://hybrid.local"
 [workspace.dependencies]
 # Internal crates.
 microbench = { path = "tools/microbench" }
-hybrid-abi = { path = "crates/hybrid-abi", version = "0.1.0-beta.35" }
-hybrid-base = { path = "crates/hybrid-base", version = "0.1.0-beta.35" }
-hybrid-bedrock = { path = "crates/hybrid-bedrock", version = "0.1.0-beta.35" }
-hybrid-block = { path = "crates/hybrid-block", version = "0.1.0-beta.35" }
-hybrid-chunk = { path = "crates/hybrid-chunk", version = "0.1.0-beta.35" }
-hybrid-command = { path = "crates/hybrid-command", version = "0.1.0-beta.35" }
-hybrid-command-exec = { path = "crates/hybrid-command-exec", version = "0.1.0-beta.35" }
-hybrid-config = { path = "crates/hybrid-config", version = "0.1.0-beta.35" }
-hybrid-data = { path = "crates/hybrid-data", version = "0.1.0-beta.35" }
-hybrid-datafix = { path = "crates/hybrid-datafix", version = "0.1.0-beta.35" }
-hybrid-datagen = { path = "crates/hybrid-datagen", version = "0.1.0-beta.35" }
-hybrid-datapack = { path = "crates/hybrid-datapack", version = "0.1.0-beta.35" }
-hybrid-game = { path = "crates/hybrid-game", version = "0.1.0-beta.35" }
-hybrid-gamedata = { path = "crates/hybrid-gamedata", version = "0.1.0-beta.35" }
-hybrid-item = { path = "crates/hybrid-item", version = "0.1.0-beta.35" }
-hybrid-light = { path = "crates/hybrid-light", version = "0.1.0-beta.35" }
-hybrid-macros = { path = "crates/hybrid-macros", version = "0.1.0-beta.35" }
-hybrid-multiversion = { path = "crates/hybrid-multiversion", version = "0.1.0-beta.35" }
-hybrid-nbt = { path = "crates/hybrid-nbt", version = "0.1.0-beta.35" }
-hybrid-platform = { path = "crates/hybrid-platform", version = "0.1.0-beta.35" }
-hybrid-net = { path = "crates/hybrid-net", version = "0.1.0-beta.35" }
+hybrid-abi = { path = "crates/hybrid-abi", version = "0.1.0-beta.36" }
+hybrid-base = { path = "crates/hybrid-base", version = "0.1.0-beta.36" }
+hybrid-bedrock = { path = "crates/hybrid-bedrock", version = "0.1.0-beta.36" }
+hybrid-block = { path = "crates/hybrid-block", version = "0.1.0-beta.36" }
+hybrid-chunk = { path = "crates/hybrid-chunk", version = "0.1.0-beta.36" }
+hybrid-command = { path = "crates/hybrid-command", version = "0.1.0-beta.36" }
+hybrid-command-exec = { path = "crates/hybrid-command-exec", version = "0.1.0-beta.36" }
+hybrid-config = { path = "crates/hybrid-config", version = "0.1.0-beta.36" }
+hybrid-data = { path = "crates/hybrid-data", version = "0.1.0-beta.36" }
+hybrid-datafix = { path = "crates/hybrid-datafix", version = "0.1.0-beta.36" }
+hybrid-datagen = { path = "crates/hybrid-datagen", version = "0.1.0-beta.36" }
+hybrid-datapack = { path = "crates/hybrid-datapack", version = "0.1.0-beta.36" }
+hybrid-game = { path = "crates/hybrid-game", version = "0.1.0-beta.36" }
+hybrid-gamedata = { path = "crates/hybrid-gamedata", version = "0.1.0-beta.36" }
+hybrid-handover = { path = "crates/hybrid-handover", version = "0.1.0-beta.36" }
+hybrid-item = { path = "crates/hybrid-item", version = "0.1.0-beta.36" }
+hybrid-light = { path = "crates/hybrid-light", version = "0.1.0-beta.36" }
+hybrid-macros = { path = "crates/hybrid-macros", version = "0.1.0-beta.36" }
+hybrid-multiversion = { path = "crates/hybrid-multiversion", version = "0.1.0-beta.36" }
+hybrid-nbt = { path = "crates/hybrid-nbt", version = "0.1.0-beta.36" }
+hybrid-platform = { path = "crates/hybrid-platform", version = "0.1.0-beta.36" }
+hybrid-net = { path = "crates/hybrid-net", version = "0.1.0-beta.36" }
 hybrid-keys = { path = "crates/hybrid-keys", version = "1.0.0" }
 hybrid-plugin = { path = "crates/hybrid-plugin", version = "1.0.1" }
-hybrid-plugin-host = { path = "crates/hybrid-plugin-host", version = "0.1.0-beta.35" }
-hybrid-plugin-bridge = { path = "crates/hybrid-plugin-bridge", version = "0.1.0-beta.35" }
-hybrid-protocol = { path = "crates/hybrid-protocol", version = "0.1.0-beta.35" }
-hybrid-proxy = { path = "crates/hybrid-proxy", version = "0.1.0-beta.35" }
-hybrid-server = { path = "crates/hybrid-server", version = "0.1.0-beta.35" }
-hybrid-server-state = { path = "crates/hybrid-server-state", version = "0.1.0-beta.35" }
-hybrid-storage = { path = "crates/hybrid-storage", version = "0.1.0-beta.35" }
-hybrid-test = { path = "crates/hybrid-test", version = "0.1.0-beta.35" }
-hybrid-world = { path = "crates/hybrid-world", version = "0.1.0-beta.35" }
-hybrid-worldgen = { path = "crates/hybrid-worldgen", version = "0.1.0-beta.35" }
+hybrid-plugin-host = { path = "crates/hybrid-plugin-host", version = "0.1.0-beta.36" }
+hybrid-plugin-bridge = { path = "crates/hybrid-plugin-bridge", version = "0.1.0-beta.36" }
+hybrid-protocol = { path = "crates/hybrid-protocol", version = "0.1.0-beta.36" }
+hybrid-proxy = { path = "crates/hybrid-proxy", version = "0.1.0-beta.36" }
+hybrid-server = { path = "crates/hybrid-server", version = "0.1.0-beta.36" }
+hybrid-server-state = { path = "crates/hybrid-server-state", version = "0.1.0-beta.36" }
+hybrid-storage = { path = "crates/hybrid-storage", version = "0.1.0-beta.36" }
+hybrid-test = { path = "crates/hybrid-test", version = "0.1.0-beta.36" }
+hybrid-world = { path = "crates/hybrid-world", version = "0.1.0-beta.36" }
+hybrid-worldgen = { path = "crates/hybrid-worldgen", version = "0.1.0-beta.36" }
 
 # External crates.
 arc-swap = "1.7"

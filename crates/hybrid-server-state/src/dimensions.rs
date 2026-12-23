@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use hybrid_data::registry::{HolderSetRef, qualify};
 use hybrid_datapack::LoadedPacks;
+use hybrid_game::level::WorldValues;
 use serde_json::Value;
 
 use crate::WorldId;
@@ -41,6 +42,10 @@ struct Dimension {
     folder: Option<String>,
     /// The folder of its chunks (`region/`, `entities/`, `poi/`, `data/`), once it was built.
     dir: OnceLock<PathBuf>,
+    /// The UUID plugins know its world by, 0 before it was first built.
+    uid: Mutex<u128>,
+    /// Whether its built-in generator is the flat one, once it was built.
+    flat: AtomicBool,
     loaded: AtomicBool,
     /// How often the world was unloaded (plugins' world handles).
     generation: AtomicU32,
@@ -50,6 +55,11 @@ struct Dimension {
     simulation_distance: AtomicU8,
     /// Where its players are, for range checks of plugin broadcasts ([`Dimensions::players`]).
     players: PlayersAt,
+    /// The spawn its level data gives while it is built ([`Dimensions::building_spawn`]).
+    building_spawn: arc_swap::ArcSwapOption<hybrid_game::hooks::Place>,
+    /// Its own game rules, weather, clocks and difficulty once it was loaded, when each world
+    /// has its own.
+    own_values: OnceLock<Arc<WorldValues>>,
 }
 
 /// Players of a world (UUIDs) and where their feet are.
@@ -213,11 +223,15 @@ impl Dimensions {
             seed: AtomicI64::new(seed),
             folder: folder.map(str::to_owned),
             dir: OnceLock::new(),
+            uid: Mutex::new(0),
+            flat: AtomicBool::new(false),
             loaded: AtomicBool::new(folder.is_none()),
             generation: AtomicU32::new(0),
             view_distance: AtomicU8::new(0),
             simulation_distance: AtomicU8::new(0),
             players: PlayersAt::default(),
+            building_spawn: arc_swap::ArcSwapOption::empty(),
+            own_values: OnceLock::new(),
         });
         self.0.len.store(len + 1, Ordering::Release);
         Ok(world)
@@ -262,6 +276,38 @@ impl Dimensions {
             d.players.wanted.store(true, Ordering::Relaxed);
         }
         at
+    }
+
+    /// The spawn the level data of world `world` gives while the world is built and cannot be
+    /// lent yet ([`Dimensions::set_building_spawn`]): its saved spawn, or Vanilla's default
+    /// for a new world. A plugin generator's code runs then (Paper fires `WorldInitEvent`
+    /// before it searches the initial spawn). `None` outside that window.
+    pub fn building_spawn(&self, world: WorldId) -> Option<hybrid_game::hooks::Place> {
+        self.get(world)?.building_spawn.load_full().map(|p| *p)
+    }
+
+    /// Sets (`None`: ends) the spawn [`Dimensions::building_spawn`] answers for world `world`.
+    pub fn set_building_spawn(&self, world: WorldId, spawn: Option<hybrid_game::hooks::Place>) {
+        if let Some(d) = self.get(world) {
+            d.building_spawn.store(spawn.map(Arc::new));
+        }
+    }
+
+    /// The own game rules, weather, clocks and difficulty of world `world`; `None` when it
+    /// shares the main world's.
+    pub fn own_values(&self, world: WorldId) -> Option<&Arc<WorldValues>> {
+        self.get(world)?.own_values.get()
+    }
+
+    /// Records the own values of world `world` as it is built and returns them. A world that
+    /// loads again takes the new values over into the ones it had: who holds those sees them.
+    pub fn set_own_values(&self, world: WorldId, values: Arc<WorldValues>) -> Arc<WorldValues> {
+        let Some(d) = self.get(world) else {
+            return values;
+        };
+        let kept = d.own_values.get_or_init(|| Arc::clone(&values));
+        kept.assign(&values);
+        Arc::clone(kept)
     }
 
     /// The generation of a world slot: it grows each time a loaded world is unloaded, so
@@ -321,8 +367,7 @@ impl Dimensions {
     }
 
     /// `Level.canHaveWeather`: the dimension type has sky light and no ceiling, and the world
-    /// is not the End. All such worlds share the server's weather timers and each of them
-    /// advances them once per tick.
+    /// is not the End.
     pub fn can_have_weather(&self, world: WorldId) -> bool {
         self.get(world).is_some_and(|d| {
             d.facts.has_sky_light && !d.facts.has_ceiling && d.id != names::dimension::THE_END
@@ -379,6 +424,33 @@ impl Dimensions {
         }
     }
 
+    /// The UUID plugins know a world by (Bukkit's `World.getUID`); 0 before it was first built.
+    pub fn uid(&self, world: WorldId) -> u128 {
+        self.get(world)
+            .map_or(0, |d| *d.uid.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Records the UUID of a world when it is built.
+    pub fn set_uid(&self, world: WorldId, uid: u128) {
+        if let Some(d) = self.get(world) {
+            *d.uid.lock().unwrap_or_else(PoisonError::into_inner) = uid;
+        }
+    }
+
+    /// Whether the built-in generator of a world is the flat one (Bukkit's `World.getWorldType`);
+    /// `false` before it was first built.
+    pub fn is_flat(&self, world: WorldId) -> bool {
+        self.get(world)
+            .is_some_and(|d| d.flat.load(Ordering::Relaxed))
+    }
+
+    /// Records whether the built-in generator of a world is the flat one when it is built.
+    pub fn set_flat(&self, world: WorldId, flat: bool) {
+        if let Some(d) = self.get(world) {
+            d.flat.store(flat, Ordering::Relaxed);
+        }
+    }
+
     /// The environment of an extra world (Bukkit portals and respawns go by it); `None` for
     /// the default world's dimensions.
     pub fn extra_environment(&self, world: WorldId) -> Option<Environment> {
@@ -404,6 +476,11 @@ impl Dimensions {
     /// The loaded worlds in tick order.
     pub fn worlds(&self) -> impl Iterator<Item = WorldId> + '_ {
         self.all().filter(|&w| self.is_loaded(w))
+    }
+
+    /// The worlds that were loaded before and are not now.
+    pub fn unloaded(&self) -> impl Iterator<Item = WorldId> + '_ {
+        self.all().filter(|&w| !self.is_loaded(w))
     }
 
     /// The dimension keys of the loaded worlds in tick order.
@@ -439,7 +516,10 @@ fn type_facts(packs: Option<&LoadedPacks>, kind: &str) -> (DimensionFacts, Optio
                 names::dimension::THE_END => 256,
                 _ => 384,
             }),
-        has_ceiling: flag("has_ceiling"),
+        // Without the registry: the Vanilla Nether's roof.
+        has_ceiling: field("has_ceiling")
+            .and_then(Value::as_bool)
+            .unwrap_or(json.is_none() && kind == names::dimension::THE_NETHER),
         has_ender_dragon_fight: flag("has_ender_dragon_fight"),
         ..environment_facts(packs, kind, json.as_ref())
     };

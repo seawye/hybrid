@@ -32,7 +32,8 @@ pub(super) fn entity_location(w: &impl ReadWorld, entity: u128) -> Result<Locati
         .store
         .get(any_entity(entities, entity)?)
         .ok_or(status::NOT_FOUND)?;
-    let (pos, rot) = (e.pos(), e.rot());
+    let pos = w.held(entity).map_or_else(|| e.pos(), |h| h.pos);
+    let rot = e.rot();
     Ok(Location {
         world: w.world_id(),
         pos: [pos.x, pos.y, pos.z],
@@ -47,7 +48,7 @@ pub(super) fn entity_velocity(w: &impl ReadWorld, entity: u128) -> Result<[f64; 
         .store
         .get(any_entity(entities, entity)?)
         .ok_or(status::NOT_FOUND)?;
-    let v = e.velocity();
+    let v = w.held(entity).map_or_else(|| e.velocity(), |h| h.velocity);
     Ok([v.x, v.y, v.z])
 }
 
@@ -60,9 +61,16 @@ pub(super) fn entity_type(w: &impl ReadWorld, entity: u128) -> Result<String> {
     Ok(e.kind().name().to_owned())
 }
 
-/// `/tp`: within this world at once; players to another world between ticks, as `/tp` moves
-/// targets of another world (like through a portal).
-pub(super) fn teleport(w: &mut PluginWorld<'_>, entity: u128, to: Location) -> Result<()> {
+/// `Entity.teleport`: within this world at once, with the packet's relative bits `relatives`,
+/// off its vehicle unless `keep_vehicle`;
+/// players to another world between ticks, as `/tp` moves targets of another world (like
+/// through a portal).
+pub(super) fn teleport(
+    w: &mut PluginWorld<'_>,
+    entity: u128,
+    to: Location,
+    (relatives, keep_vehicle): (i32, bool),
+) -> Result<()> {
     let pos = position(to.pos)?;
     if !to.yaw.is_finite() || !to.pitch.is_finite() || !exec::in_spawnable_bounds(pos) {
         return Err(status::INVALID_ARGUMENT);
@@ -72,24 +80,13 @@ pub(super) fn teleport(w: &mut PluginWorld<'_>, entity: u128, to: Location) -> R
     let target =
         hybrid_command_exec::local_target(w.0.entities(), world, id).ok_or(status::NOT_FOUND)?;
     if to.world == u32::from(world.0) {
-        let (w_level, w_frame) = w.0.level_and_frame();
-        if target.is_player() {
-            return exec::teleport_local_player(w_level, id, pos, to.yaw, to.pitch)
-                .then_some(())
-                .ok_or(status::ERROR);
-        }
-        return exec::teleport_local(
-            w_level,
-            &w.1.parts(),
-            w_frame,
-            &target,
-            pos,
-            0,
-            to.yaw,
-            to.pitch,
-            hybrid_abi::events::teleport_cause::PLUGIN,
-        )
-        .map_err(|_| status::INVALID_ARGUMENT);
+        let level = w.0.level_mut();
+        let moved = if target.is_player() {
+            exec::teleport_local_player(level, id, pos, to.yaw, to.pitch, relatives, keep_vehicle)
+        } else {
+            exec::teleport_entity(level, id, pos, to.yaw, to.pitch, relatives, keep_vehicle)
+        };
+        return moved.then_some(()).ok_or(status::ERROR);
     }
     let destination = exec::plugin_world(&w.1.parts(), to.world).ok_or(status::INVALID_ARGUMENT)?;
     if !target.is_player() {
@@ -153,13 +150,23 @@ pub(super) fn spawn_entity(
 }
 
 /// `Entity.discard`; players cannot be removed.
-pub(super) fn remove_entity(
+pub(super) fn remove_entity(level: &mut hybrid_game::level::Level, entity: u128) -> Result<()> {
+    let id = any_entity(&level.entities, entity)?;
+    level
+        .remove_by_plugin(id)
+        .then_some(())
+        .ok_or(status::INVALID_ARGUMENT)
+}
+
+/// [`remove_entity`] in an event that lends the world's entities and the blocks of `level`.
+pub(super) fn remove_in_event(
     entities: &mut hybrid_game::entities::Entities,
+    level: Option<&hybrid_game::level::Level>,
     entity: u128,
 ) -> Result<()> {
     let id = any_entity(entities, entity)?;
     entities
-        .remove_by_plugin(id)
+        .remove_by_plugin_in(level, id)
         .then_some(())
         .ok_or(status::INVALID_ARGUMENT)
 }
@@ -196,6 +203,7 @@ pub(super) fn all_entities(
         if let Some(e) = store.get(id)
             && kind.is_none_or(|k| e.kind() == k)
             && store.by_uuid(e.uuid()) == Some(id)
+            && !entities.unadded.contains(&id)
         {
             found(entity_info(e));
         }
@@ -221,6 +229,7 @@ pub(super) fn entities_in_box(
     let area = hybrid_base::Aabb::new(min[0], min[1], min[2], max[0], max[1], max[2]);
     store.for_each_in(&area, false, |id| {
         if !store.detached(id)
+            && !entities.unadded.contains(&id)
             && let Some(e) = store.get(id)
             && kind.is_none_or(|k| e.kind() == k)
         {
@@ -262,6 +271,7 @@ pub(super) fn entities_near(
     let mut found = Vec::new();
     store.for_each_in(&area, false, |id| {
         if !store.detached(id)
+            && !entities.unadded.contains(&id)
             && let Some(e) = store.get(id)
             && kind.is_none_or(|k| e.kind() == k)
         {
@@ -339,17 +349,60 @@ pub(super) fn merge_entity_nbt(
     if entities.player(id).is_some() {
         return merge_player_data(entities, id, nbt);
     }
+    merge_nbt_into(entities, id, &seeds, w_data.as_deref(), nbt)
+}
+
+/// [`merge_entity_nbt`] of the entity `id`, not a player.
+pub(super) fn merge_nbt_into(
+    entities: &mut hybrid_game::entities::Entities,
+    id: hybrid_world::entity::EntityId,
+    seeds: &hybrid_game::seeds::Seeds,
+    data: Option<&hybrid_gamedata::GameData>,
+    nbt: &Compound,
+) -> Result<()> {
     if empties_item(entities, id, nbt) {
         return Ok(());
     }
-    let old = hybrid_command_exec::entity_nbt(w_data.as_deref(), entities, id)
-        .ok_or(status::NOT_FOUND)?;
+    let old = hybrid_command_exec::entity_nbt(data, entities, id).ok_or(status::NOT_FOUND)?;
     let mut merged = old.clone();
-    hybrid_command_exec::merge_compound(&mut merged, nbt);
+    merged.merge(nbt);
     if merged == old {
         return Ok(());
     }
-    hybrid_command_exec::apply_entity_nbt(&seeds, w_data.as_deref(), entities, id, &merged)
+    hybrid_command_exec::apply_entity_nbt(seeds, data, entities, id, &merged)
+        .map_err(|_| status::INVALID_ARGUMENT)
+}
+
+/// `Entity.load` of a plugin's whole data for a live entity (not a player): the entity keeps its
+/// UUID and riders, a position outside Vanilla's limits is clamped to them.
+pub(super) fn load_entity_nbt(
+    seeds: &hybrid_game::seeds::Seeds,
+    data: Option<&hybrid_gamedata::GameData>,
+    entities: &mut hybrid_game::entities::Entities,
+    entity: u128,
+    nbt: &Compound,
+) -> Result<()> {
+    let id = any_entity(entities, entity)?;
+    let kind = entities.store.get(id).ok_or(status::NOT_FOUND)?.kind();
+    let named = nbt.get("id").and_then(hybrid_nbt::Tag::as_str);
+    if named.is_some_and(|n| hybrid_data::entity::EntityTypeId::by_name(n) != Some(kind)) {
+        return Err(status::INVALID_ARGUMENT);
+    }
+    let clamped = hybrid_game::mob::nbt_vec3(nbt.get("Pos")).map(|p| {
+        // `Entity.load`: 30000512 blocks sideways, 20 million up and down.
+        let (side, up) = (3.000_051_2e7, 2.0e7);
+        [
+            p.x.clamp(-side, side),
+            p.y.clamp(-up, up),
+            p.z.clamp(-side, side),
+        ]
+    });
+    let mut nbt = nbt.clone();
+    if let Some(pos) = clamped {
+        let list = pos.map(hybrid_nbt::Tag::Double).into();
+        nbt.insert("Pos", hybrid_nbt::Tag::List(hybrid_nbt::List(list)));
+    }
+    hybrid_command_exec::apply_entity_nbt(seeds, data, entities, id, &nbt)
         .map_err(|_| status::INVALID_ARGUMENT)
 }
 

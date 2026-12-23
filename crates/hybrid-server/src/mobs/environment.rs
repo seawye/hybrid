@@ -37,7 +37,7 @@ pub(super) fn environment_with(
 ) -> Environment {
     let facts = dimension_facts(global, dimension);
     let (day, day_count) = {
-        let clocks = global.world.level.clocks();
+        let clocks = level.values.clocks();
         let inputs = &mut level.attribute_inputs;
         inputs.set_clocks(clocks.clocks.iter().map(|c| c.total_ticks));
         let day = clocks.timeline(names::timeline::DAY).and_then(|t| {

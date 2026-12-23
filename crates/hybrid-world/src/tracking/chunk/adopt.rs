@@ -2,8 +2,8 @@
 //! (`ChunkMap.addEntity`) joins the tracker with the viewers that got its spawn.
 
 use super::{
-    ChunkTracker, EntityUpdate, SlotSet, SyncState, Tracked, TrackerInput, TrackerOutput, forget,
-    index, viewer_of,
+    ChunkTracker, EntityUpdate, SeenBy, SlotSet, SyncState, Tracked, TrackerInput, TrackerOutput,
+    forget, index, viewer_of,
 };
 use crate::entity::{EntityFlags, EntityId};
 
@@ -15,6 +15,7 @@ impl ChunkTracker {
     pub(super) fn adopt_entity(
         &mut self,
         input: &TrackerInput<'_>,
+        seen: &mut SeenBy,
         (id, seen_by, spawn): (EntityId, &[EntityId], &EntityUpdate),
         out: &mut TrackerOutput,
     ) {
@@ -52,6 +53,7 @@ impl ChunkTracker {
                 &self.viewer_slot,
                 &mut self.viewers,
                 self.crowd.as_deref_mut(),
+                seen,
                 out,
             );
         }
@@ -67,7 +69,6 @@ impl ChunkTracker {
             kind: core.kind[row],
             section: Some(section),
             chunk: Some(chunk),
-            seen_by: Vec::with_capacity(seen_by.len()),
             seen_slots: SlotSet::default(),
             sync: SyncState {
                 base: pos,
@@ -79,6 +80,7 @@ impl ChunkTracker {
                 ..SyncState::new(core, row)
             },
         };
+        seen.start(id, seen_by.len());
         let mut strangers = Vec::new();
         for &viewer in seen_by {
             let state = viewer_of(&self.viewer_slot, &self.viewers, viewer)
@@ -92,7 +94,9 @@ impl ChunkTracker {
             }
             state.viewing.insert(i);
             entry.seen_slots.insert(slot);
-            entry.seen_by.push(viewer);
+            if let Some(list) = seen.list_mut(id) {
+                list.push(viewer);
+            }
             if let Some(crowd) = self.crowd.as_deref_mut() {
                 crowd.pair_changed(i, slot, entry.kind, true);
             }

@@ -16,9 +16,16 @@ use crate::volume::DensityVolume;
 /// A density function the engine samples through a call (a plugin's).
 pub trait ExternalDensity: Send + Sync + fmt::Debug {
     /// Writes the values at the points of `volume` to `out` (`volume.len()` entries, in the
-    /// volume's order). Each value is a pure function of its position. Called from many
-    /// threads at once.
+    /// volume's order). Each value is a pure function of its position (and, for a function
+    /// that wraps another ([`super::DensityFunction::wrapping`]), of the wrapped function's
+    /// value there, which `out` holds on entry; points outside a sampling mask may hold
+    /// anything and their results are not used). Called from many threads at once.
     fn sample_volume(&self, out: &mut [f32], volume: &DensityVolume);
+
+    /// Whether a call failed so far: what was computed since may be wrong.
+    fn failed(&self) -> bool {
+        false
+    }
 }
 
 /// An external density function with what the compiler needs to know of it: compared and

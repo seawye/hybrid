@@ -136,6 +136,7 @@ impl ContainerView<'_> {
         if a.is_empty() {
             self.m_set_local(RESULT, ItemStack::EMPTY);
             self.menu.merchant.future_xp = 0;
+            self.trade_result_update();
             return;
         }
         let hint = self.menu.merchant.selection_hint;
@@ -163,10 +164,25 @@ impl ContainerView<'_> {
             self.m_set_local(RESULT, result);
             self.menu.merchant.future_xp = xp;
         }
+        self.trade_result_update();
         let result = self.m_local(RESULT);
         if let Some(id) = id {
             merchant::notify_trade_updated_in_level(self.level, id, &result);
         }
+    }
+
+    /// Paper's `TradeResultUpdateEvent` at the end of `updateSellItem` (`PREPARE_RESULT` of
+    /// the merchant menu): the handlers read the menu with its active offer and result.
+    fn trade_result_update(&mut self) {
+        if !self.fires_result_events() {
+            return;
+        }
+        let Some(hooks) = self.level.hooks_for(EventKind::TradeResultUpdate) else {
+            return;
+        };
+        let result = self.m_local(RESULT);
+        let kind = self.menu.kind.name();
+        inventory_events::trade_result_update(&*hooks, (self.menu.player, self), kind, &result);
     }
 
     /// `MerchantContainer.removeItem` and `MerchantResultSlot.remove`: the result goes as a

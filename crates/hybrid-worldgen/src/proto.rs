@@ -21,6 +21,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::structure::start::ChunkStarts;
 use crate::structure::{LongOpenHashSet, StructureId, StructureStart};
 
+mod plugin_writes;
+
 /// A world generation heightmap (`Heightmap.Types.*_WG`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WgHeightmap {
@@ -192,6 +194,13 @@ impl ColumnBlocks {
 }
 
 impl ProtoChunk {
+    /// The blocks of [`Self::begin_dense`] while the terrain stage builds them: the states
+    /// column after column (`x + z * 16`), each bottom up, and the blocks per column. `None`
+    /// outside the terrain stage.
+    pub fn terrain_columns(&self) -> Option<(&[u16], usize)> {
+        self.columns.as_ref().map(|c| (&c.states[..], c.height))
+    }
+
     /// Moves the blocks into a dense buffer until [`Self::end_dense`]: block reads and writes
     /// are much cheaper there. [`Self::sections`] must not be read for blocks meanwhile.
     /// `spare` is a reused allocation for the buffer (taken; [`Self::end_dense`] gives it back).
@@ -836,13 +845,7 @@ impl ProtoChunk {
         self.terrain_done = true;
         self.prime(&FINAL);
         self.final_heightmaps_exact = true;
-        // `Heightmap.copyHeightmap` into the world generation heightmaps.
-        for (from, to) in [
-            (HeightmapKind::WorldSurface, HeightmapKind::WorldSurfaceWg),
-            (HeightmapKind::OceanFloor, HeightmapKind::OceanFloorWg),
-        ] {
-            self.heightmaps[to.id() as usize] = self.heightmaps[from.id() as usize];
-        }
+        self.copy_wg_heightmaps();
     }
 
     /// Forgets the post-processing marks (to record them again in another order).

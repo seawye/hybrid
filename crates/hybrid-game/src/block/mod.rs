@@ -22,6 +22,8 @@ pub(crate) mod brushable;
 pub(crate) mod bubble;
 pub(crate) mod cake;
 pub(crate) mod campfire;
+#[cfg(test)]
+mod cancelled_change_tests;
 pub(crate) mod cauldron;
 pub(crate) mod chest_loot;
 pub(crate) mod composter;
@@ -103,6 +105,7 @@ pub use fire::{Infiniburn, ignite_odds};
 pub use furnace::COOK_SPEED_KEY;
 pub use hook_events::fire as hook_events_fire;
 pub use jukebox::{JukeboxSong, eject as jukebox_eject, start_playing, stop_playing};
+pub use lock::can_open as unlocks;
 pub use piston::collision_boxes_at;
 pub use plate::{PlatesAhead, check_inside_blocks, count_entities, is_living, plates_ahead};
 pub use portal::{

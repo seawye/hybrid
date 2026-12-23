@@ -185,6 +185,7 @@ pub fn tick(t: &mut MissileTick<'_, '_>) {
     }
     crate::mob::missile::shoot_after_move(t);
     update_left_owner(t, owner, velocity);
+    crate::mob::missile::update_fluids(t);
     if let Some(d) = t.data()
         && d.ints[NO_DEFLECT] > 0
     {
@@ -345,7 +346,7 @@ fn on_hit_entity(t: &mut MissileTick<'_, '_>, target: EntityId, owner: Option<En
             p.survival.last_hurt_mob = living.then_some((target, p.survival.tick_count));
         }
     }
-    let kind = t.env.types.named(names::entity_type::WIND_CHARGE);
+    let kind = t.env.types.wind_charge;
     let mut source = DamageSource::of(kind);
     source.direct = Some(t.id);
     source.cause = owner;

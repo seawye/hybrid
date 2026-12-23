@@ -213,7 +213,7 @@ fn finish_curing(t: &mut Tick<'_, '_>) {
     // dropped; Curse of Binding items go into the villager's inventory slot of the slot's
     // index (`getIndex() + 300`) instead.
     let mut kept: Vec<(usize, ItemStack)> = Vec::new();
-    let mut dropped: Vec<ItemStack> = Vec::new();
+    let mut dropped: Vec<EquipmentSlot> = Vec::new();
     {
         let m = t.mob();
         for slot in equipment::SLOTS {
@@ -232,7 +232,7 @@ fn finish_curing(t: &mut Tick<'_, '_>) {
                 };
                 kept.push((index, stack.clone()));
             } else if m.equipment.drop_chances[i] > 1.0 {
-                dropped.push(stack.clone());
+                dropped.push(slot);
             }
         }
     }
@@ -279,8 +279,11 @@ fn finish_curing(t: &mut Tick<'_, '_>) {
     ) else {
         return;
     };
-    // The dropped equipment (`spawnAtLocation`, created after the villager).
-    for stack in dropped {
+    // The dropped equipment (`setItemSlot(slot, EMPTY)` and `spawnAtLocation`), only once no
+    // plugin refused the conversion and the villager is there.
+    for slot in dropped {
+        let (stack, equipped) = crate::equip::mob_swap_slot(t.mob(), slot, ItemStack::default());
+        equipped.emit_to(t.ents, t.env.out, t.id);
         let (uuid, y_rot, velocity, item_random) = crate::seeds::new_item_entity(&t.level.seeds);
         t.env.out.push(crate::output::Effect::DropItem {
             dropper: None,

@@ -10,6 +10,7 @@ use crate::chunk::{self, Kind};
 use crate::io;
 use crate::step::V1_21_2;
 use crate::table::{OldTag, OldTagSource, Remap, Tables, similar};
+use hybrid_nbt::Tag;
 use hybrid_protocol::Error;
 use hybrid_protocol::codec::{Reader, write_str, write_varint};
 
@@ -38,6 +39,10 @@ pub(crate) struct Registries {
     /// The item tags (newer ids) of the step 1.21.1 ↔ 1.21.2: its old recipes list the items
     /// of the tags the displays name.
     pub item_tags: std::collections::HashMap<String, Vec<i32>>,
+    /// The lowest block of each dimension type (newer ids) and of the client's current one
+    /// (the overworld's until known): chunk packets only count sections from there.
+    pub dimension_min_y: Vec<i32>,
+    pub min_y: Option<i32>,
 }
 
 impl Registries {
@@ -89,7 +94,8 @@ impl Registries {
     }
 
     /// `registry_data`: registries the older version does not synchronise are dropped; entries
-    /// it does not have built in are left out unless they come with their data. Later ids follow.
+    /// it does not have built in are left out unless they come with data it can read
+    /// ([`crate::entry`]). Later ids follow.
     pub(crate) fn registry_data(
         &mut self,
         t: &Tables,
@@ -99,6 +105,10 @@ impl Registries {
         let registry = r.string(io::MAX_STRING)?.to_owned();
         let n = io::len(r, 1 << 16, 2)?;
         let known = t.synchronized.iter().find(|(n, _)| *n == registry);
+        let dimensions = registry == "minecraft:dimension_type";
+        if dimensions {
+            self.dimension_min_y.clear();
+        }
         let mut entries = Vec::new();
         let mut names = Vec::with_capacity(n);
         let mut kept = Vec::with_capacity(n);
@@ -106,16 +116,48 @@ impl Registries {
             let name = r.string(io::MAX_STRING)?.to_owned();
             let start = r.rest();
             let has_data = r.u8()? != 0;
-            if has_data {
+            // The data in the older format where it changed; `None` where the older version
+            // cannot read it (then by name if it has the entry built in).
+            let mut data = Some(None);
+            let mut min_y = None;
+            if has_data && known.is_some() {
+                if let Some(mut tag) = crate::legacy::read_tag(r)? {
+                    if let Tag::Compound(c) = &tag
+                        && let Some(Tag::Int(y)) = c.get("min_y")
+                    {
+                        min_y = Some(*y);
+                    }
+                    let before = tag.clone();
+                    data = crate::entry::to_old(t, &registry, &mut tag)
+                        .then(|| (tag != before).then_some(tag));
+                }
+            } else if has_data {
                 let mut skip = Vec::new();
                 io::nbt(r, &mut skip)?;
             }
+            if dimensions {
+                // Built in: the Vanilla heights.
+                let vanilla = match name.as_str() {
+                    "minecraft:the_nether" | "minecraft:the_end" => 0,
+                    _ => -64,
+                };
+                self.dimension_min_y.push(min_y.unwrap_or(vanilla));
+            }
             let len = start.len().saturating_sub(r.remaining());
-            let keep =
-                known.is_some_and(|(_, k)| has_data || k.binary_search(&name.as_str()).is_ok());
+            let built_in = known.is_some_and(|(_, k)| k.binary_search(&name.as_str()).is_ok());
+            let keep = known.is_some() && (has_data && data.is_some() || built_in);
             if keep {
                 write_str(&mut entries, &name);
-                entries.extend_from_slice(start.get(..len).ok_or(Error::UnexpectedEnd)?);
+                match data {
+                    Some(None) => {
+                        entries.extend_from_slice(start.get(..len).ok_or(Error::UnexpectedEnd)?);
+                    }
+                    Some(Some(tag)) => {
+                        entries.push(1);
+                        hybrid_nbt::write::write_network(&tag, &mut entries)?;
+                    }
+                    None => entries.push(0),
+                }
             }
             kept.push(keep);
             names.push(name);
@@ -373,18 +415,28 @@ pub(crate) fn is_fallback(remap: Option<&Remap>, dynamic: Option<&Dynamic>, id: 
     }
 }
 
+/// The packs of a `select_known_packs`: namespace, id, version.
+pub(crate) fn packs<'a>(r: &mut Reader<'a>) -> Result<Vec<(&'a str, &'a str, &'a str)>> {
+    let n = io::len(r, 64, 3)?;
+    (0..n)
+        .map(|_| {
+            Ok((
+                r.string(io::MAX_STRING)?,
+                r.string(io::MAX_STRING)?,
+                r.string(io::MAX_STRING)?,
+            ))
+        })
+        .collect()
+}
+
 /// `select_known_packs`: `minecraft:core` of a release of protocol `from` becomes the core
 /// pack of every release of protocol `to` (a client answers with the one it is; releases of one
 /// protocol share their data).
 pub(crate) fn known_packs(r: &mut Reader<'_>, out: &mut Vec<u8>, from: i32, to: i32) -> Result<()> {
-    let n = io::len(r, 64, 3)?;
     let mut body = Vec::new();
     let mut count = 0usize;
     let mut core_done = false;
-    for _ in 0..n {
-        let namespace = r.string(io::MAX_STRING)?;
-        let id = r.string(io::MAX_STRING)?;
-        let version = r.string(io::MAX_STRING)?;
+    for (namespace, id, version) in packs(r)? {
         let core =
             namespace == "minecraft" && id == "core" && crate::names(from).contains(&version);
         if !core {

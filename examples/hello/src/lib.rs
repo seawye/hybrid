@@ -1,7 +1,9 @@
-//! The smallest useful plugin: a configurable join message and a `/hello` command.
+//! The smallest useful plugin: a configurable join message and a `/hello` command that answers
+//! in the player's language (`lang/<locale>.json`, translated by the server).
 
 #![forbid(unsafe_code)]
 
+use hybrid_plugin::TextColor;
 use hybrid_plugin::prelude::*;
 
 struct Hello {
@@ -23,7 +25,8 @@ impl Plugin for Hello {
                 .requires("hello.use")
                 .executes(|_, _ctx, inv| {
                     let name = inv.player()?.name()?;
-                    inv.reply(&text!("<green>Hello, {name}!"))?;
+                    let reply = Component::translatable("hello.reply").args([name]);
+                    inv.reply(&reply.color(TextColor::GREEN).into())?;
                     Ok(1)
                 }),
         )?;

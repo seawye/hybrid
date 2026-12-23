@@ -99,7 +99,8 @@ impl Inner {
 
 impl NetworkHost for HostCall<'_> {
     fn subscribe(&self, spec: &PacketSpec) -> Result<u64> {
-        if (spec.size as usize) < size_of::<PacketSpec>() {
+        // Before 1.6 the record ends before `filter`.
+        if (spec.size as usize) < std::mem::offset_of!(PacketSpec, filter) {
             Err(Error::invalid("the packet spec is too small"))
         } else {
             self.inner
@@ -206,5 +207,45 @@ impl NetworkHost for HostCall<'_> {
 
     fn send_transaction(&self, player: Uuid) -> Result<i32> {
         self.inner.send_transaction(self.plugin, player.to_u128())
+    }
+
+    fn subscribe_http(&self, spec: &HttpSpec) -> Result<u64> {
+        if (spec.size as usize) < size_of::<HttpSpec>() {
+            Err(Error::invalid("the HTTP spec is too small"))
+        } else {
+            self.inner
+                .packets
+                .http
+                .add(self.plugin, spec)
+                .map_err(Error::from)
+        }
+    }
+
+    fn unsubscribe_http(&self, handler: u64) -> Result<()> {
+        match self
+            .inner
+            .packets
+            .http
+            .remove(self.plugin.local, Some(handler))
+        {
+            status::OK => Ok(()),
+            s => Err(Error::code(s)),
+        }
+    }
+
+    fn http_write(&self, connection: u64, data: &[u8]) -> Result<()> {
+        let port = self.inner.packets.http.port().map_err(Error::code)?;
+        match port.write(self.plugin.local, connection, data) {
+            status::OK => Ok(()),
+            s => Err(Error::code(s)),
+        }
+    }
+
+    fn http_close(&self, connection: u64) -> Result<()> {
+        let port = self.inner.packets.http.port().map_err(Error::code)?;
+        match port.close(self.plugin.local, connection) {
+            status::OK => Ok(()),
+            s => Err(Error::code(s)),
+        }
     }
 }

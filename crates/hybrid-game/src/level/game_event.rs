@@ -28,6 +28,7 @@ use hybrid_data::registry::GAME_EVENT;
 use hybrid_world::entity::EntityId;
 
 use super::Level;
+use crate::state::entities::LeftBehind;
 
 pub use crate::output::GameEventContext;
 
@@ -116,28 +117,101 @@ impl Level {
         self.game_event(event, center(pos), context);
     }
 
+    /// `Entity.kill` of an entity that is not living: removed, a container with its contents
+    /// dropped, then `gameEvent(ENTITY_DIE)`.
+    pub fn remove_killed(&mut self, id: EntityId) {
+        let Some(at) = self.entities.store.get(id).map(|e| e.pos()) else {
+            return;
+        };
+        self.entities.spill_contents(id);
+        self.post_dismounts();
+        self.despawn_for(id, crate::gameplay_actions::remove_cause::DEATH);
+        self.game_event(events().entity_die, at, GameEventContext::of(Some(id)));
+    }
+
+    /// Posts the `entity_dismount` events and plays the sounds of passengers that got off while
+    /// only the entities were at hand: they or their vehicle were removed
+    /// ([`crate::riding::leave_removed`]); so the `entity_die` of a killed vehicle, after them.
+    /// Drops the contents of the container entities plugins removed meanwhile.
+    pub fn post_dismounts(&mut self) {
+        if self.entities.left_behind.is_empty() {
+            return;
+        }
+        for left in std::mem::take(&mut self.entities.left_behind) {
+            match left {
+                LeftBehind::Event {
+                    event,
+                    source,
+                    uuid,
+                    at,
+                    radius,
+                } => {
+                    self.entities.event_source = Some((source, uuid));
+                    let context = GameEventContext::of(Some(source));
+                    match radius {
+                        Some(radius) => self.game_event_within(radius, event, at, context),
+                        None => self.game_event(event, at, context),
+                    }
+                }
+                LeftBehind::Contents { at, items, loot } => {
+                    crate::block::chest_loot::drop_removed(self, at, items, loot);
+                }
+                LeftBehind::Sound { sound, at } => {
+                    let source = crate::output::SOUND_NEUTRAL;
+                    self.play_sound(None, at.x, at.y, at.z, sound, source, 1.0, 1.0);
+                }
+            }
+        }
+        self.entities.event_source = None;
+    }
+
     /// `ServerLevel.gameEvent(event, position, context)` (`GameEventDispatcher.post`).
     pub fn game_event(&mut self, event: u16, position: Vec3, context: GameEventContext) {
-        let mut radius = notification_radius(event);
-        // `GENERIC_GAME_EVENT` (Bukkit's `GenericGameEvent`): cancelled, nothing hears it; a
-        // plugin may change how far it reaches.
-        if let Some(ev) = crate::block::hook_events::fire(
-            self,
-            crate::hooks::EventKind::GenericGameEvent,
-            |base| crate::hooks::Event {
-                key: GAME_EVENT.name(event).unwrap_or_default().to_owned(),
-                to: crate::hooks::Place::at(position),
-                pos: containing(position),
-                entity: crate::block::hook_events::uuid(self, context.source),
-                value: i64::from(radius),
-                ..base
-            },
-        ) {
-            if ev.cancelled {
-                return;
-            }
-            radius = i32::try_from(ev.value.clamp(0, 256)).unwrap_or(radius);
+        let source = crate::block::hook_events::uuid(self, context.source);
+        if let Some(radius) = self.game_event_radius(None, event, position, source) {
+            self.game_event_within(radius, event, position, context);
         }
+    }
+
+    /// `GENERIC_GAME_EVENT` (Bukkit's `GenericGameEvent`) of the entity `source`: how far the
+    /// event reaches, which a plugin may change, `None` when one cancelled it: nothing hears it.
+    /// `entities`: the level's, where they are lent out.
+    pub(crate) fn game_event_radius(
+        &self,
+        entities: Option<&crate::state::Entities>,
+        event: u16,
+        position: Vec3,
+        source: u128,
+    ) -> Option<i32> {
+        let radius = notification_radius(event);
+        let kind = crate::hooks::EventKind::GenericGameEvent;
+        let hooks = entities.map_or_else(|| self.hooks_for(kind), |ents| ents.hooks_for(kind));
+        let Some(hooks) = hooks else {
+            return Some(radius);
+        };
+        let mut ev = crate::hooks::Event {
+            key: GAME_EVENT.name(event).unwrap_or_default().to_owned(),
+            to: crate::hooks::Place::at(position),
+            pos: containing(position),
+            entity: source,
+            value: i64::from(radius),
+            ..crate::hooks::Event::new(kind)
+        };
+        let world = entities.map_or(crate::hooks::HookWorld::of(self), |ents| {
+            crate::hooks::HookWorld::split(self, ents)
+        });
+        hooks.event(world, &mut ev);
+        (!ev.cancelled).then(|| i32::try_from(ev.value.clamp(0, 256)).unwrap_or(radius))
+    }
+
+    /// [`Level::game_event`] after the plugins heard it, heard within `radius` blocks.
+    fn game_event_within(
+        &mut self,
+        radius: i32,
+        event: u16,
+        position: Vec3,
+        context: GameEventContext,
+    ) {
         self.register_entered_listeners();
         if self.block_entities.listeners.is_empty() {
             return;
@@ -237,10 +311,7 @@ impl Level {
         let Some(hooks) = self.hooks_for(kind) else {
             return false;
         };
-        let source = context
-            .source
-            .and_then(|s| self.entities.store.get(s))
-            .map_or(0, |e| e.uuid());
+        let source = crate::block::hook_events::uuid(self, context.source);
         let mut e = crate::hooks::Event {
             pos,
             key: GAME_EVENT.name(event).unwrap_or_default().to_owned(),

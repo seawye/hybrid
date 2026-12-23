@@ -17,7 +17,7 @@ use hybrid_plugin_host::api::{Error, Result};
 use hybrid_world::entity::EntityId;
 
 use super::items::Stacks;
-use super::{PluginWorld, inventories};
+use super::{PluginWorld, ReadWorld, inventories};
 use hybrid_command_exec::items::{self as slot_items, EntitySlot};
 
 /// A player's inventory as Vanilla's `Inventory` numbers it: 36 items, 4 armour, the offhand.
@@ -289,18 +289,23 @@ pub(super) fn write_block(
     Ok(())
 }
 
-/// The offers of a merchant holder (`ENTITY`, `MENU`).
-pub(super) fn offers(level: &Level, h: &Holder) -> Result<MerchantOffers> {
+/// The offers of a merchant holder (`ENTITY`, `MENU`). A merchant entity is read from the
+/// world's entities, which an event lends apart from its level (a dying villager).
+pub(super) fn offers(w: &impl ReadWorld, h: &Holder) -> Result<MerchantOffers> {
     match h.kind {
         holder::ENTITY => {
-            let id = inventories::entity(&level.entities, h.entity.to_u128())?;
-            let offers = hybrid_game::mob::offers_of(level, id)
+            let entities = w.entities()?;
+            let id = inventories::entity(entities, h.entity.to_u128())?;
+            let offers = hybrid_game::mob::offers_of(entities, id)
                 .ok_or_else(|| Error::not_found("the entity is no merchant"))?;
             Ok(offers.cloned().unwrap_or_default())
         }
-        holder::MENU => hybrid_game::menu::open_offers(level, player(level, h.entity)?)
-            .cloned()
-            .ok_or_else(|| Error::not_found("the player has no open merchant menu")),
+        holder::MENU => {
+            let level = w.level()?;
+            hybrid_game::menu::open_offers(level, player(level, h.entity)?)
+                .cloned()
+                .ok_or_else(|| Error::not_found("the player has no open merchant menu"))
+        }
         _ => Err(Error::invalid("only entities and menus trade")),
     }
 }

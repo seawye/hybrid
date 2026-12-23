@@ -1,0 +1,353 @@
+{
+  "anvil_cost": 4,
+  "description": "Test",
+  "max_cost": {
+    "base": 25,
+    "per_level_above_first": 10
+  },
+  "max_level": 1,
+  "min_cost": {
+    "base": 10,
+    "per_level_above_first": 10
+  },
+  "slots": [
+    "feet"
+  ],
+  "supported_items": "#minecraft:enchantable/foot_armor",
+  "weight": 2,
+  "effects": {
+    "minecraft:location_changed": [
+      {
+        "effect": {
+          "type": "minecraft:replace_block",
+          "offset": [
+            2,
+            0,
+            0
+          ],
+          "block_state": {
+            "id": "minecraft:gold_block"
+          }
+        },
+        "requirements": {
+          "type": "minecraft:entity_properties",
+          "entity": "this",
+          "predicate": {
+            "minecraft:location": {
+              "position": {
+                "y": {
+                  "min": -60,
+                  "max": -59.2
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "effect": {
+          "type": "minecraft:replace_block",
+          "offset": [
+            2,
+            1,
+            0
+          ],
+          "block_state": {
+            "id": "minecraft:gold_block"
+          }
+        },
+        "requirements": {
+          "type": "minecraft:entity_properties",
+          "entity": "this",
+          "predicate": {
+            "minecraft:location": {
+              "biomes": "#minecraft:has_structure/village_plains",
+              "dimension": "minecraft:overworld"
+            }
+          }
+        }
+      },
+      {
+        "effect": {
+          "type": "minecraft:replace_block",
+          "offset": [
+            2,
+            2,
+            0
+          ],
+          "block_state": {
+            "id": "minecraft:gold_block"
+          }
+        },
+        "requirements": {
+          "type": "minecraft:inverted",
+          "term": {
+            "type": "minecraft:entity_properties",
+            "entity": "this",
+            "predicate": {
+              "minecraft:location": {
+                "structures": "#minecraft:village"
+              }
+            }
+          }
+        }
+      },
+      {
+        "effect": {
+          "type": "minecraft:replace_block",
+          "offset": [
+            2,
+            3,
+            0
+          ],
+          "block_state": {
+            "id": "minecraft:gold_block"
+          }
+        },
+        "requirements": {
+          "type": "minecraft:entity_properties",
+          "entity": "this",
+          "predicate": {
+            "minecraft:location": {
+              "smokey": true
+            }
+          }
+        }
+      },
+      {
+        "effect": {
+          "type": "minecraft:replace_block",
+          "offset": [
+            2,
+            4,
+            0
+          ],
+          "block_state": {
+            "id": "minecraft:gold_block"
+          }
+        },
+        "requirements": {
+          "type": "minecraft:entity_properties",
+          "entity": "this",
+          "predicate": {
+            "minecraft:location": {
+              "light": {
+                "light": {
+                  "max": 7
+                }
+              },
+              "can_see_sky": false
+            }
+          }
+        }
+      },
+      {
+        "effect": {
+          "type": "minecraft:replace_block",
+          "offset": [
+            2,
+            5,
+            0
+          ],
+          "block_state": {
+            "id": "minecraft:gold_block"
+          }
+        },
+        "requirements": {
+          "type": "minecraft:entity_properties",
+          "entity": "this",
+          "predicate": {
+            "minecraft:location": {
+              "fluid": {
+                "fluids": "minecraft:water",
+                "state": {
+                  "source": "true"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "effect": {
+          "type": "minecraft:replace_block",
+          "offset": [
+            2,
+            6,
+            0
+          ],
+          "block_state": {
+            "id": "minecraft:gold_block"
+          }
+        },
+        "requirements": {
+          "type": "minecraft:entity_properties",
+          "entity": "this",
+          "predicate": {
+            "minecraft:stepping_on": {
+              "block": {
+                "blocks": "minecraft:stone"
+              }
+            }
+          }
+        }
+      },
+      {
+        "effect": {
+          "type": "minecraft:replace_block",
+          "offset": [
+            2,
+            7,
+            0
+          ],
+          "block_state": {
+            "id": "minecraft:gold_block"
+          }
+        },
+        "requirements": {
+          "type": "minecraft:entity_properties",
+          "entity": "this",
+          "predicate": {
+            "minecraft:stepping_on": {
+              "position": {
+                "x": {
+                  "max": 3.5
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "effect": {
+          "type": "minecraft:replace_block",
+          "offset": [
+            2,
+            8,
+            0
+          ],
+          "block_state": {
+            "id": "minecraft:gold_block"
+          }
+        },
+        "requirements": {
+          "type": "minecraft:inverted",
+          "term": {
+            "type": "minecraft:entity_properties",
+            "entity": "this",
+            "predicate": {
+              "minecraft:stepping_on": {
+                "block": {
+                  "blocks": [
+                    "minecraft:grass_block",
+                    "minecraft:stone"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "effect": {
+          "type": "minecraft:replace_block",
+          "offset": [
+            2,
+            9,
+            0
+          ],
+          "block_state": {
+            "id": "minecraft:gold_block"
+          }
+        },
+        "requirements": {
+          "type": "minecraft:entity_properties",
+          "entity": "this",
+          "predicate": {
+            "minecraft:stepping_on": {
+              "block": {
+                "blocks": "minecraft:chest",
+                "nbt": "{CustomName:\"box\"}"
+              }
+            }
+          }
+        }
+      },
+      {
+        "effect": {
+          "type": "minecraft:replace_block",
+          "offset": [
+            2,
+            10,
+            0
+          ],
+          "block_state": {
+            "id": "minecraft:gold_block"
+          }
+        },
+        "requirements": {
+          "type": "minecraft:entity_properties",
+          "entity": "this",
+          "predicate": {
+            "minecraft:movement_affected_by": {
+              "block": {
+                "blocks": "minecraft:oak_fence"
+              }
+            }
+          }
+        }
+      },
+      {
+        "effect": {
+          "type": "minecraft:replace_block",
+          "offset": [
+            2,
+            11,
+            0
+          ],
+          "block_state": {
+            "id": "minecraft:gold_block"
+          }
+        },
+        "requirements": {
+          "type": "minecraft:entity_properties",
+          "entity": "this",
+          "predicate": {
+            "minecraft:movement_affected_by": {
+              "block": {
+                "blocks": "minecraft:campfire",
+                "state": {
+                  "lit": "true"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "effect": {
+          "type": "minecraft:replace_block",
+          "offset": [
+            2,
+            12,
+            0
+          ],
+          "block_state": {
+            "id": "minecraft:gold_block"
+          }
+        },
+        "requirements": {
+          "type": "minecraft:entity_properties",
+          "entity": "this",
+          "predicate": {
+            "minecraft:distance": {
+              "absolute": {
+                "max": 0.01
+              }
+            }
+          }
+        }
+      }
+    ]
+  }
+}

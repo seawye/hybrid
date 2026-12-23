@@ -1,0 +1,96 @@
+{
+  "description": "Random parity scenario (#132), seed 39822: a villager pushed off by a player who jumped off a honey block; the honey's speed factor slows the player's server-side motion, so it pushes from closer (Entity.move, getBlockSpeedFactor).",
+  "tier": "fast",
+  "time": 1000,
+  "difficulty": "easy",
+  "region": [
+    [
+      0,
+      -62,
+      0
+    ],
+    [
+      15,
+      -36,
+      15
+    ]
+  ],
+  "ticks": 16,
+  "setup": [
+    {
+      "op": "set",
+      "pos": [
+        1,
+        -60,
+        1
+      ],
+      "block": "minecraft:honey_block"
+    }
+  ],
+  "entities": [
+    {
+      "name": "p",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        1.5,
+        -59.0,
+        1.5
+      ],
+      "rot": [
+        135.0,
+        0.0
+      ],
+      "inventory": [
+        [
+          0,
+          "minecraft:bucket",
+          1
+        ],
+        [
+          1,
+          "minecraft:leather_boots",
+          1
+        ],
+        [
+          2,
+          "minecraft:iron_sword",
+          1
+        ]
+      ]
+    },
+    {
+      "name": "m1",
+      "type": "minecraft:villager",
+      "pos": [
+        0.5,
+        -60,
+        0.5
+      ],
+      "rot": [
+        180.0,
+        0.0
+      ],
+      "seed": 302234,
+      "finalize": false
+    }
+  ],
+  "actions": [
+    {
+      "tick": 13,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "3ff161a8b5383960c04d7e5fd115556f3ff161a8b538396000",
+      "what": "MovePlayerPos { x: 1.086342533005869, y: -58.98729909459768, z: 1.086342533005869, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    },
+    {
+      "tick": 16,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "3fee59c1e3409902c04d5d59b3d07c853fee59c1e340990200",
+      "what": "MovePlayerPos { x: 0.9484567106744921, y: -58.7293, z: 0.9484567106744921, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    }
+  ]
+}

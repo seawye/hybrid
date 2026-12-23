@@ -1,0 +1,317 @@
+{
+  "description": "Every field of a location_check requirement of data pack enchantments (position, biomes, structures, dimension, smokey, light, block with state, nbt and components, fluid, can_see_sky and the offset): the probe boots of a player and a zombie put a gold block at the height of each check that holds, on grass, over a campfire, in still water in a dark hut and in flowing water on a named chest; the ward chestplate protects only over a chest. /tp with absolute coordinates takes the zombie's knockback.",
+  "tier": "fast",
+  "dimensions": true,
+  "datapack": "enchant_location_check",
+  "player_state": true,
+  "rules": {
+    "spawn_monsters": "false"
+  },
+  "region": [
+    [
+      0,
+      -62,
+      0
+    ],
+    [
+      15,
+      -46,
+      16
+    ]
+  ],
+  "ticks": 36,
+  "entities": [
+    {
+      "name": "steve",
+      "type": "minecraft:player",
+      "pos": [
+        3.5,
+        -60.0,
+        2.5
+      ],
+      "rot": [
+        0,
+        0
+      ]
+    }
+  ],
+  "setup": [
+    {
+      "op": "set",
+      "pos": [
+        3,
+        -61,
+        6
+      ],
+      "block": "minecraft:campfire[lit=true]"
+    },
+    {
+      "op": "fill",
+      "from": [
+        2,
+        -60,
+        9
+      ],
+      "to": [
+        4,
+        -57,
+        11
+      ],
+      "block": "minecraft:stone"
+    },
+    {
+      "op": "set",
+      "pos": [
+        3,
+        -60,
+        10
+      ],
+      "block": "minecraft:water"
+    },
+    {
+      "op": "set",
+      "pos": [
+        3,
+        -59,
+        10
+      ],
+      "block": "minecraft:air"
+    },
+    {
+      "op": "set",
+      "pos": [
+        3,
+        -58,
+        10
+      ],
+      "block": "minecraft:air"
+    },
+    {
+      "op": "set",
+      "pos": [
+        2,
+        -60,
+        14
+      ],
+      "block": "minecraft:stone"
+    },
+    {
+      "op": "set",
+      "pos": [
+        4,
+        -60,
+        14
+      ],
+      "block": "minecraft:stone"
+    },
+    {
+      "op": "set",
+      "pos": [
+        3,
+        -60,
+        13
+      ],
+      "block": "minecraft:stone"
+    },
+    {
+      "op": "set",
+      "pos": [
+        3,
+        -60,
+        15
+      ],
+      "block": "minecraft:stone"
+    },
+    {
+      "op": "set",
+      "pos": [
+        3,
+        -60,
+        14
+      ],
+      "block": "minecraft:water[level=2]"
+    },
+    {
+      "op": "set",
+      "pos": [
+        11,
+        -61,
+        6
+      ],
+      "block": "minecraft:campfire[lit=true]"
+    },
+    {
+      "op": "fill",
+      "from": [
+        10,
+        -60,
+        9
+      ],
+      "to": [
+        12,
+        -57,
+        11
+      ],
+      "block": "minecraft:stone"
+    },
+    {
+      "op": "set",
+      "pos": [
+        11,
+        -60,
+        10
+      ],
+      "block": "minecraft:water"
+    },
+    {
+      "op": "set",
+      "pos": [
+        11,
+        -59,
+        10
+      ],
+      "block": "minecraft:air"
+    },
+    {
+      "op": "set",
+      "pos": [
+        11,
+        -58,
+        10
+      ],
+      "block": "minecraft:air"
+    },
+    {
+      "op": "set",
+      "pos": [
+        10,
+        -60,
+        14
+      ],
+      "block": "minecraft:stone"
+    },
+    {
+      "op": "set",
+      "pos": [
+        12,
+        -60,
+        14
+      ],
+      "block": "minecraft:stone"
+    },
+    {
+      "op": "set",
+      "pos": [
+        11,
+        -60,
+        13
+      ],
+      "block": "minecraft:stone"
+    },
+    {
+      "op": "set",
+      "pos": [
+        11,
+        -60,
+        15
+      ],
+      "block": "minecraft:stone"
+    },
+    {
+      "op": "set",
+      "pos": [
+        11,
+        -60,
+        14
+      ],
+      "block": "minecraft:water[level=2]"
+    }
+  ],
+  "actions": [
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "setblock 3 -61 14 minecraft:chest{CustomName:\"box\",Items:[{Slot:0b,id:\"minecraft:stick\",count:1}]}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "setblock 11 -61 14 minecraft:chest{CustomName:\"box\",Items:[{Slot:0b,id:\"minecraft:stick\",count:1}]}"
+    },
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "summon minecraft:zombie 11.5 -60 2.5 {NoAI:1b,PersistenceRequired:1b}"
+    },
+    {
+      "tick": 2,
+      "op": "command",
+      "command": "item replace entity steve armor.feet with minecraft:diamond_boots[minecraft:enchantments={\"hybrid_test:probe\":1}]"
+    },
+    {
+      "tick": 2,
+      "op": "command",
+      "command": "item replace entity steve armor.chest with minecraft:leather_chestplate[minecraft:enchantments={\"hybrid_test:ward\":1}]"
+    },
+    {
+      "tick": 2,
+      "op": "command",
+      "command": "item replace entity @e[type=minecraft:zombie,limit=1] armor.feet with minecraft:diamond_boots[minecraft:enchantments={\"hybrid_test:probe\":1}]"
+    },
+    {
+      "tick": 2,
+      "op": "command",
+      "command": "item replace entity @e[type=minecraft:zombie,limit=1] armor.chest with minecraft:leather_chestplate[minecraft:enchantments={\"hybrid_test:ward\":1}]"
+    },
+    {
+      "tick": 4,
+      "op": "command",
+      "command": "damage steve 6 minecraft:mob_attack"
+    },
+    {
+      "tick": 4,
+      "op": "command",
+      "command": "damage @e[type=minecraft:zombie,limit=1] 6 minecraft:mob_attack"
+    },
+    {
+      "tick": 8,
+      "op": "command",
+      "command": "tp steve 3.5 -60 6.5"
+    },
+    {
+      "tick": 8,
+      "op": "command",
+      "command": "tp @e[type=minecraft:zombie,limit=1] 11.5 -60 6.5"
+    },
+    {
+      "tick": 14,
+      "op": "command",
+      "command": "tp steve 3.5 -60 10.5"
+    },
+    {
+      "tick": 14,
+      "op": "command",
+      "command": "tp @e[type=minecraft:zombie,limit=1] 11.5 -60 10.5"
+    },
+    {
+      "tick": 20,
+      "op": "command",
+      "command": "tp steve 3.5 -60 14.5"
+    },
+    {
+      "tick": 20,
+      "op": "command",
+      "command": "tp @e[type=minecraft:zombie,limit=1] 11.5 -60 14.5"
+    },
+    {
+      "tick": 30,
+      "op": "command",
+      "command": "damage steve 6 minecraft:mob_attack"
+    },
+    {
+      "tick": 30,
+      "op": "command",
+      "command": "damage @e[type=minecraft:zombie,limit=1] 6 minecraft:mob_attack"
+    }
+  ]
+}

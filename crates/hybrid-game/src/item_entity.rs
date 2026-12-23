@@ -66,6 +66,8 @@ impl ItemData {
 
     /// Transfer an eligible stack after the pickup event. Vanilla only reports a pickup
     /// when `Inventory.add` consumed the stack, even if it filled some slots on the way.
+    /// Without `slot_hooks` the caller checks the changed inventory itself (where plugins
+    /// listen to its slot changes, after the pickup).
     pub fn pick_up(
         &mut self,
         player: &mut crate::state::PlayerData,
@@ -148,10 +150,13 @@ pub struct FireWorld<'a> {
     /// Whether a block has an `entityInside` behaviour of its own (pressure plates, tripwire,
     /// big dripleaves, ...): [`burn_effects`] runs it.
     pub reacts: &'a dyn Fn(BlockState) -> bool,
-    /// Paper's `EntityInsideBlockEvent` of the item, where a plugin listens
-    /// ([`crate::gameplay_actions::item_inside_veto`]).
-    pub veto: Option<&'a dyn Fn(&crate::survival::inside::Cell) -> bool>,
+    /// Paper's `EntityInsideBlockEvent` of the item at its current place and motion, where a
+    /// plugin listens ([`crate::gameplay_actions::item_inside_veto`]).
+    pub veto: Option<&'a InsideVeto<'a>>,
 }
+
+/// Whether plugins let the item at `pos` moving by `motion` into `cell` ([`FireWorld::veto`]).
+pub type InsideVeto<'a> = dyn Fn(Vec3, Vec3, &crate::survival::inside::Cell) -> bool + 'a;
 
 impl std::fmt::Debug for FireWorld<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -316,13 +321,18 @@ fn inside_blocks_fire(
     };
     let mut cacti = 0_u8;
     let mut reacting = 0;
+    let motion = *v;
+    let veto = world
+        .veto
+        .map(|veto| move |cell: &crate::survival::inside::Cell| veto(pos, motion, cell));
     let inside = crate::survival::blocks::inside_walk(
         world.blocks,
         world.facts,
         (dims, data.fall_distance > 2.5),
         &[movement],
         None,
-        world.veto,
+        veto.as_ref()
+            .map(|v| v as &dyn Fn(&crate::survival::inside::Cell) -> bool),
         |cell| {
             if cell.state.block() == hybrid_data::block::ids::CACTUS {
                 cacti = cacti.saturating_add(1);
@@ -468,7 +478,7 @@ fn splash_effects(level: &mut crate::state::Level, id: EntityId, splash: Splash)
         pos.y,
         pos.z,
         crate::block::sound_id(names::sound_event::ENTITY_GENERIC_SPLASH),
-        crate::output::SOUND_NEUTRAL,
+        crate::output::SOUND_AMBIENT,
         splash.volume,
         splash.pitch,
     );
@@ -506,6 +516,7 @@ pub fn burn_effects(level: &mut crate::state::Level, id: EntityId, burn: &Burn) 
     snow_particles(level, pos, &burn.snowflakes);
     if let Some(snow) = burn.melt_snow
         && level.settings.mob_griefing
+        && crate::hook_events::change_block_in(level, id, snow, BlockState::AIR)
     {
         level.destroy_block(snow, false, None);
     }
@@ -599,9 +610,7 @@ pub fn burn_effects(level: &mut crate::state::Level, id: EntityId, burn: &Burn) 
         for stack in contents {
             crate::block::drops::spawn_item_moving(level, pos, stack, None, 0, None);
         }
-        level
-            .entities
-            .despawn_for(id, crate::gameplay_actions::remove_cause::DEATH);
+        level.despawn_for(id, crate::gameplay_actions::remove_cause::DEATH);
     }
 }
 

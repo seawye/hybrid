@@ -38,6 +38,8 @@ pub struct GeneratorWorld<'a> {
     pub biomes: &'a [String],
     /// The world's name (the folder).
     pub name: &'a str,
+    /// The UUID plugins know the world by; 0 where `name` is empty.
+    pub uid: u128,
     /// The id the world chose the generator with (`<generator>:<id>`), empty for the slot's.
     pub id: &'a str,
 }
@@ -53,6 +55,7 @@ fn gen_world(world: &GeneratorWorld<'_>, biomes: &[abi::Str]) -> GenWorld {
         name: abi::Str::new(world.name),
         generator_id: abi::Str::new(world.id),
         biomes: Items::new(biomes),
+        uid: abi::Uuid::from_u128(world.uid),
     }
 }
 
@@ -129,7 +132,7 @@ impl GeneratorProvider {
         let info = gen_world(world, &biomes);
         let spec = self.spec;
         let mut instance = std::ptr::null_mut();
-        let s = self.plugin.call_provider(|| {
+        let s = generating(&self.plugin, || {
             // SAFETY: the plugin's function and user data live as long as its library; the
             // record and output are valid for the call.
             unsafe { (spec.create)(spec.user, &raw const info, &raw mut instance) }
@@ -148,7 +151,7 @@ impl GeneratorProvider {
             built_in: 0,
             plugin: 0,
         };
-        let s = self.plugin.call_provider(|| {
+        let s = generating(&self.plugin, || {
             // SAFETY: the instance comes from `create`; the record is valid for the call.
             unsafe { (spec.steps)(instance, &raw mut mask) }
         });
@@ -340,7 +343,7 @@ impl GeneratorInstance {
                 }
             }
         };
-        let s = self.plugin.call_provider(|| match marks {
+        let s = generating(&self.plugin, || match marks {
             Some(marks) => {
                 let (s, marked) = marking(records, || call(records));
                 if s == status::OK {
@@ -422,7 +425,7 @@ impl GeneratorInstance {
             state: std::ptr::from_mut(&mut rules).cast(),
             push: push_feature_rule,
         };
-        let s = self.plugin.call_provider(|| {
+        let s = generating(&self.plugin, || {
             // SAFETY: the instance comes from `create`; the sink and its state are valid for
             // the call.
             unsafe { features(self.instance.0, &raw const sink) }
@@ -446,6 +449,43 @@ impl GeneratorInstance {
             .collect()
     }
 
+    /// The rules for the carvers of the built-in carvers step ([`slots::GenCarverRule`]) as
+    /// (carver key or `#tag`, scale, per-chunk factor index) triples, in order; empty when the
+    /// plugin has none. An error when the plugin fails or reports an invalid record.
+    pub fn carver_rules(&self) -> Result<Vec<(String, f32, Option<u32>)>, String> {
+        let Some(carvers) = self.spec.carvers else {
+            return Ok(Vec::new());
+        };
+        let mut rules: Vec<Option<(String, f32, Option<u32>)>> = Vec::new();
+        let sink = abi::ListSink::<slots::GenCarverRule> {
+            size: abi::size_of::<abi::ListSink<slots::GenCarverRule>>(),
+            state: std::ptr::from_mut(&mut rules).cast(),
+            push: push_carver_rule,
+        };
+        let s = self.plugin.call_provider(|| {
+            // SAFETY: the instance comes from `create`; the sink and its state are valid for
+            // the call.
+            unsafe { carvers(self.instance.0, &raw const sink) }
+        });
+        if s != status::OK {
+            return Err(format!(
+                "plugin {} could not report its generator's carver rules (status {s})",
+                self.plugin.id()
+            ));
+        }
+        rules
+            .into_iter()
+            .map(|rule| {
+                rule.ok_or_else(|| {
+                    format!(
+                        "plugin {} reported an invalid carver rule record",
+                        self.plugin.id()
+                    )
+                })
+            })
+            .collect()
+    }
+
     /// Whether the plugin computes per-chunk factors of feature rules.
     pub fn has_feature_factors(&self) -> bool {
         self.spec.feature_factors.is_some()
@@ -461,7 +501,7 @@ impl GeneratorInstance {
         if self.broken.load(Ordering::Acquire) {
             return false;
         }
-        let s = self.plugin.call_provider(|| {
+        let s = generating(&self.plugin, || {
             // SAFETY: the instance comes from `create`; the array is valid for the call.
             unsafe {
                 factors(
@@ -499,7 +539,7 @@ impl GeneratorInstance {
             state: std::ptr::from_mut(&mut wanted).cast(),
             push: crate::density::push_density,
         };
-        let s = self.plugin.call_provider(|| {
+        let s = generating(&self.plugin, || {
             // SAFETY: the instance comes from `create`; the sink and its state are valid for
             // the call.
             unsafe { densities(self.instance.0, &raw const sink) }
@@ -542,7 +582,7 @@ impl GeneratorInstance {
             return None;
         }
         let mut pos = abi::BlockPos { x: 0, y: 0, z: 0 };
-        let s = self.plugin.call_provider(|| {
+        let s = generating(&self.plugin, || {
             // SAFETY: the instance comes from `create`; `pos` is valid for the call.
             unsafe { spawn(self.instance.0, &raw mut pos) }
         });
@@ -581,7 +621,7 @@ impl GeneratorInstance {
             return false;
         }
         let len = positions.len().min(out.len());
-        let s = self.plugin.call_provider(|| {
+        let s = generating(&self.plugin, || {
             // SAFETY: the instance comes from `create`; the arrays are valid for the call.
             unsafe {
                 biomes(
@@ -614,7 +654,7 @@ impl Drop for GeneratorInstance {
                 .retain(|f| f.world != *world);
         }
         let destroy = self.spec.destroy;
-        self.plugin.call_provider(|| {
+        generating(&self.plugin, || {
             // SAFETY: the instance comes from `create` and is destroyed once.
             unsafe { destroy(self.instance.0) };
             status::OK
@@ -807,6 +847,33 @@ unsafe extern "C" fn push_feature_rule(
     });
 }
 
+/// The push function of the sink a generator's `carvers` callback writes to: copies each
+/// record into the `Vec` behind `state` (`None` for a record too small or not UTF-8).
+unsafe extern "C" fn push_carver_rule(
+    state: *mut std::ffi::c_void,
+    item: *const slots::GenCarverRule,
+) {
+    let _ = std::panic::catch_unwind(|| {
+        // SAFETY: the host passes its own `Vec` as state for the call.
+        let Some(out) = (unsafe {
+            state
+                .cast::<Vec<Option<(String, f32, Option<u32>)>>>()
+                .as_mut()
+        }) else {
+            return;
+        };
+        // SAFETY: the plugin passes a record valid for the call, or null.
+        let rule = unsafe { item.as_ref() }
+            .filter(|r| r.size as usize >= size_of::<slots::GenCarverRule>())
+            .and_then(|r| {
+                // SAFETY: the record's string is valid for the call.
+                let carver = unsafe { r.carver.to_str()? };
+                Some((carver.to_owned(), r.scale, r.factor.checked_sub(1)))
+            });
+        out.push(rule);
+    });
+}
+
 /// The generator call running on a thread that takes post-processing marks
 /// ([`mark_post_processing`]).
 struct MarkingCall {
@@ -837,6 +904,13 @@ fn marking(
     let s = call();
     let marked = MARKING.replace(outer).map(|c| c.marked).unwrap_or_default();
     (s, marked)
+}
+
+/// Calls a plugin's generation code as a generator thread: a synchronous chunk load of the
+/// world it generates for declines its calls on that world instead of waiting for it
+/// ([`hybrid_handover::as_generator`]).
+pub(crate) fn generating(plugin: &Plugin, f: impl FnOnce() -> abi::Status) -> abi::Status {
+    hybrid_handover::as_generator(|| plugin.call_provider(f))
 }
 
 /// `hybrid.slots.mark_post_processing`: adds the `positions` inside the area of `chunk`, a

@@ -35,6 +35,9 @@ pub struct PortalState {
     pub won_game: bool,
     /// `enteredNetherPosition`: where the player left the overworld for the Nether.
     pub entered_nether_pos: Option<Vec3>,
+    /// The player's world hands it over to another place as soon as that is ready, during
+    /// this tick only. Vanilla teleports at once, so the player enters no portal meanwhile.
+    pub departing: bool,
 }
 
 // --- Entities besides players -----------------------------------------------------------

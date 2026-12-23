@@ -424,6 +424,10 @@ pub(crate) struct NetState {
     pub(crate) updates: Option<crate::updates::Updates>,
     /// The embedder's status events, for the tunnel's states.
     pub(crate) events: crate::events::Events,
+    /// The server owner's stand-in blocks for older clients (`multiversion-blocks.toml`).
+    pub(crate) stand_ins: hybrid_multiversion::StandIns,
+    /// The resource packs of single client versions (`multiversion-resource-packs.toml`).
+    pub(crate) resource_packs: hybrid_net::ResourcePacks,
 }
 
 impl NetState {
@@ -437,12 +441,12 @@ impl NetState {
         (listen, inherited): (bool, Option<hybrid_net::Inherited>),
         enforces_secure_chat: bool,
         language: Arc<hybrid_protocol::text::Language>,
-        tap: Arc<hybrid_protocol::tap::PacketTap>,
-        (io_threads, auto_level): (usize, i32),
-        (on_idle, status_hook): (
-            Option<hybrid_net::IdleHook>,
-            Option<Arc<dyn hybrid_net::StatusHook>>,
+        (tap, http_plugins): (
+            Arc<hybrid_protocol::tap::PacketTap>,
+            Arc<hybrid_net::http::HttpPlugins>,
         ),
+        (io_threads, auto_level): (usize, i32),
+        (on_idle, hooks): (Option<hybrid_net::IdleHook>, hybrid_net::Hooks),
         tick_gate: Option<Arc<hybrid_net::TickGate>>,
         handed: Option<hybrid_net::handover::Package>,
     ) -> Result<NetState, StartError> {
@@ -460,6 +464,10 @@ impl NetState {
             std::net::SocketAddr::from(([127, 0, 0, 1], 0))
         };
         let security = &config.server.security;
+        let stand_ins = hybrid_multiversion::StandIns::default();
+        load_stand_ins(dir, &stand_ins);
+        let resource_packs = hybrid_net::ResourcePacks::default();
+        crate::admin::load_resource_packs(dir, p, &resource_packs);
         // `network.compression-level`: `auto` (from `auto_level`) needs a second network
         // thread, so a slower level holds up no other connection.
         let (compression_level, auto_compression) = match config.server.network.compression_level {
@@ -508,7 +516,8 @@ impl NetState {
             multiversion: hybrid_multiversion::Accepted::parse(
                 &config.server.multiversion.versions,
             )
-            .map_err(|e| StartError::Io(format!("hybrid.toml multiversion.versions: {e}")))?,
+            .map_err(|e| StartError::Io(format!("hybrid.toml multiversion.versions: {e}")))?
+            .with_stand_ins(stand_ins.clone()),
             enable_status: p.enable_status,
             rate_limit: u32::try_from(p.rate_limit).unwrap_or(0),
             rate_limits: hybrid_net::RateLimit::buckets(
@@ -524,6 +533,7 @@ impl NetState {
             write_timeout: std::time::Duration::from_secs(u64::from(security.write_timeout)),
             log_ips: p.log_ips,
             resource_pack: crate::admin::resource_pack(p),
+            resource_packs: resource_packs.clone(),
             server_links: crate::admin::server_links(p),
             code_of_conduct: if p.enable_code_of_conduct {
                 crate::admin::codes_of_conduct(dir).map_err(StartError::Io)?
@@ -531,13 +541,15 @@ impl NetState {
                 std::collections::BTreeMap::new()
             },
             tap,
+            http_plugins: Some(http_plugins),
             on_idle,
-            status_hook,
+            status_hook: hooks.status,
+            configure_hook: hooks.configure,
             tick_gate,
             ..NetConfig::default()
         };
         warn_unprotected_bungee(&net);
-        if net.forwarding_secret.is_some() && net.allow_direct_connections && !net.online_mode {
+        if direct_players_unverified(&net) {
             log::warn!(
                 "proxy.allow-direct-connections is on while online-mode=false: players who \
                  connect directly can join under any name"
@@ -587,6 +599,8 @@ impl NetState {
             tunnel: None,
             updates: None,
             events: crate::events::Events::default(),
+            stand_ins,
+            resource_packs,
         };
         Ok(state)
     }
@@ -714,6 +728,12 @@ fn start_bedrock(
         identity_file: Some("bedrock-identity.key".into()),
         language,
         log_ips: p.log_ips,
+        lan_discovery: lan_discovery(b.lan_discovery, &b.lan_discovery_bind),
+        attack_indicator: match b.attack_indicator {
+            hybrid_config::AttackIndicator::ActionBar => hybrid_bedrock::AttackIndicator::ActionBar,
+            hybrid_config::AttackIndicator::Title => hybrid_bedrock::AttackIndicator::Title,
+            hybrid_config::AttackIndicator::Off => hybrid_bedrock::AttackIndicator::Off,
+        },
         ..hybrid_bedrock::BedrockConfig::default()
     };
     let frontend = hybrid_bedrock::Frontend::start_inherited(
@@ -726,6 +746,25 @@ fn start_bedrock(
     )
     .map_err(|e| StartError::Io(format!("cannot listen on UDP {bind} for Bedrock: {e}")))?;
     Ok((frontend, status))
+}
+
+/// `bedrock.lan-discovery-bind` when `bedrock.lan-discovery` is on (an address alone means port
+/// 7551); a warning and off for an invalid one.
+fn lan_discovery(on: bool, bind: &str) -> Option<std::net::SocketAddr> {
+    if !on {
+        return None;
+    }
+    let bind = bind.trim();
+    let parsed = bind.parse().ok().or_else(|| {
+        let ip: std::net::IpAddr = bind.trim_matches(['[', ']']).parse().ok()?;
+        Some(std::net::SocketAddr::new(ip, 7551))
+    });
+    if parsed.is_none() {
+        log::warn!(
+            "hybrid.toml bedrock.lan-discovery-bind: {bind:?} is not an address; LAN discovery is off"
+        );
+    }
+    parsed
 }
 
 /// `proxy.trusted-proxies`: the valid entries; a warning for each invalid one.
@@ -742,6 +781,14 @@ fn trusted_proxies(list: &[String]) -> Vec<hybrid_net::IpNet> {
             net
         })
         .collect()
+}
+
+/// Whether players who bypass the proxy can join under any name: forwarding is on, direct
+/// connections are allowed and `online-mode` does not check them.
+fn direct_players_unverified(net: &NetConfig) -> bool {
+    (net.forwarding_secret.is_some() || net.bungee_forwarding)
+        && net.allow_direct_connections
+        && !net.online_mode
 }
 
 /// `BungeeCord` forwarding without a token or a trusted-proxy list takes any player's identity
@@ -766,6 +813,26 @@ fn warn_unprotected_bungee(net: &NetConfig) {
     );
 }
 
+/// `loadGameTypes`: the saved game mode, else (or with `force-gamemode`) the default one.
+pub(crate) fn join_game_mode(
+    saved: Option<&hybrid_storage::player_data::PlayerData>,
+    default_mode: hybrid_config::GameMode,
+    force: bool,
+) -> hybrid_config::GameMode {
+    let saved_mode = saved.and_then(|s| match s.game_mode {
+        0 => Some(hybrid_config::GameMode::Survival),
+        1 => Some(hybrid_config::GameMode::Creative),
+        2 => Some(hybrid_config::GameMode::Adventure),
+        3 => Some(hybrid_config::GameMode::Spectator),
+        _ => None,
+    });
+    if force {
+        default_mode
+    } else {
+        saved_mode.unwrap_or(default_mode)
+    }
+}
+
 /// Turns a joined connection into an arrival for a world.
 pub(crate) fn arrival(
     joined: Joined,
@@ -773,24 +840,12 @@ pub(crate) fn arrival(
     default_mode: hybrid_config::GameMode,
     properties: &hybrid_config::ServerProperties,
 ) -> (Arrival, Arc<dyn PacketSink>) {
-    let force_game_mode = properties.force_gamemode;
     let sink: Arc<dyn PacketSink> = Arc::new(NetSink::new(
         joined.outbound,
         joined.latency,
         joined.injector,
     ));
-    let saved_mode = saved.as_ref().and_then(|s| match s.game_mode {
-        0 => Some(hybrid_config::GameMode::Survival),
-        1 => Some(hybrid_config::GameMode::Creative),
-        2 => Some(hybrid_config::GameMode::Adventure),
-        3 => Some(hybrid_config::GameMode::Spectator),
-        _ => None,
-    });
-    let game_mode = if force_game_mode {
-        default_mode
-    } else {
-        saved_mode.unwrap_or(default_mode)
-    };
+    let game_mode = join_game_mode(saved.as_ref(), default_mode, properties.force_gamemode);
     let profile = GameProfile {
         name: joined.profile.name.clone(),
         properties: joined
@@ -834,4 +889,29 @@ impl crate::server::Server {
     pub fn connections(&self) -> Option<hybrid_net::Connections> {
         self.network().map(Network::connections)
     }
+}
+
+/// Reads the server owner's stand-in blocks for older clients (`multiversion-blocks.toml` next
+/// to `hybrid.toml`; without it only the built-in ones apply) into `stand_ins`, for the
+/// clients that join from now on. Returns the warnings about skipped entries, also logged.
+pub(crate) fn load_stand_ins(dir: &Path, stand_ins: &hybrid_multiversion::StandIns) -> Vec<String> {
+    let path = dir.join(hybrid_multiversion::STAND_INS_FILE);
+    let warnings = match hybrid_platform::fs::read_to_string(&path) {
+        Ok(text) => stand_ins.load(&text),
+        Err(e) => {
+            stand_ins.clear();
+            if e.kind() == std::io::ErrorKind::NotFound {
+                Vec::new()
+            } else {
+                vec![format!(
+                    "{} cannot be read, only the built-in stand-ins apply: {e}",
+                    path.display()
+                )]
+            }
+        }
+    };
+    for w in &warnings {
+        log::warn!("{w}");
+    }
+    warnings
 }

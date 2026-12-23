@@ -270,6 +270,20 @@ pub fn entity_component(ents: &Entities, id: EntityId, cid: u16) -> Option<Box<[
     get(m, name)
 }
 
+/// The components of the entity's class with their persistent values, as the entity predicates
+/// compare them.
+pub fn class_components(ents: &Entities, id: EntityId) -> Vec<(&'static str, Tag)> {
+    let Some(m) = ents.mob(id) else {
+        return Vec::new();
+    };
+    let value = |name: &'static str| {
+        let cid = hybrid_data::registry::DATA_COMPONENT_TYPE.id(name)?;
+        let tag = hybrid_item::item_nbt::component_to_nbt(cid, &get(m, name)?)?;
+        Some((name, tag))
+    };
+    components(m.kind).iter().filter_map(|n| value(n)).collect()
+}
+
 /// The getter of a component of [`components`] (the inverse of [`set`]) as its wire value.
 fn get(m: &MobData, name: &str) -> Option<Box<[u8]>> {
     use super::fam::{brainy, classic, companion, illager, mount, undead, village, wildlife};

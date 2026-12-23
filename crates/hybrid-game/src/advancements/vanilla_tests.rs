@@ -259,14 +259,18 @@ fn mob_interaction_events(data: Option<&hybrid_gamedata::GameData>, run: &mut Ru
     assert!(bred.contains(&"minecraft:husbandry/breed_an_animal#bred".to_owned()));
     assert!(bred.contains(&"minecraft:husbandry/bred_all_animals#minecraft:cow".to_owned()));
     let mut cat = entity("minecraft:cat", at);
-    cat.components
-        .push(("minecraft:cat/variant", "minecraft:black".to_owned()));
+    cat.components.push((
+        "minecraft:cat/variant",
+        hybrid_nbt::Tag::String("minecraft:black".to_owned()),
+    ));
     let tamed = run.fire(data, at, None, Event::Entity(TriggerKind::TAME_ANIMAL, cat));
     assert!(tamed.contains(&"minecraft:husbandry/tame_an_animal#tamed_animal".to_owned()));
     assert!(tamed.contains(&"minecraft:husbandry/complete_catalogue#minecraft:black".to_owned()));
     let mut frog = entity("minecraft:frog", at);
-    frog.components
-        .push(("minecraft:frog/variant", "minecraft:cold".to_owned()));
+    frog.components.push((
+        "minecraft:frog/variant",
+        hybrid_nbt::Tag::String("minecraft:cold".to_owned()),
+    ));
     let leashed = run.fire(
         data,
         at,

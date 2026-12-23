@@ -1,0 +1,87 @@
+{
+  "tier": "fast",
+  "time": 6000,
+  "rules": {
+    "spawn_monsters": "false",
+    "spawn_mobs": "false"
+  },
+  "description": "A sulfur cube swallows a block: SulfurCube.mobInteract posts ENTITY_INTERACT with the cube as the source, before the player's own; a sensor hears it.",
+  "region": [
+    [
+      0,
+      -61,
+      0
+    ],
+    [
+      15,
+      -57,
+      15
+    ]
+  ],
+  "ticks": 20,
+  "setup": [
+    {
+      "op": "set",
+      "pos": [
+        6,
+        -60,
+        4
+      ],
+      "block": "minecraft:sculk_sensor"
+    },
+    {
+      "op": "set",
+      "pos": [
+        7,
+        -60,
+        4
+      ],
+      "block": "minecraft:comparator[facing=west]"
+    },
+    {
+      "op": "set",
+      "pos": [
+        8,
+        -60,
+        4
+      ],
+      "block": "minecraft:redstone_wire"
+    }
+  ],
+  "entities": [
+    {
+      "name": "alex",
+      "type": "minecraft:player",
+      "pos": [
+        9.5,
+        -60.0,
+        8.5
+      ]
+    },
+    {
+      "name": "cube",
+      "type": "minecraft:sulfur_cube",
+      "pos": [
+        6.5,
+        -60.0,
+        8.5
+      ],
+      "seed": 5,
+      "finalize": false
+    }
+  ],
+  "actions": [
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "data merge entity @e[type=minecraft:sulfur_cube,limit=1] {NoAI:1b}"
+    },
+    {
+      "tick": 6,
+      "op": "interact",
+      "entity": "alex",
+      "target": "cube",
+      "item": "minecraft:oak_planks"
+    }
+  ]
+}

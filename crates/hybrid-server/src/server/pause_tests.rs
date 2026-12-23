@@ -206,3 +206,44 @@ fn paused_server_releases_memory_after_ping_hold() {
     drop(server);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_ping_before_the_pause_holds_the_memory_release_back_only_for_a_while() {
+    let dir = std::env::temp_dir().join(format!("hybrid-pause-ping-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("eula.txt"), "eula=true\n").unwrap();
+    fs::write(
+        dir.join("server.properties"),
+        "view-distance=2\nsimulation-distance=2\npause-when-empty-seconds=1\n",
+    )
+    .unwrap();
+    fs::write(dir.join(HYBRID_FILE), "profile = \"vanilla\"\n").unwrap();
+    let mut builder = ServerBuilder::new(&dir);
+    builder.vanilla_pack(VanillaPack::None).network(false);
+    builder.harness = true;
+    let mut server = builder.start().expect("server starts");
+
+    for _ in 0..30 {
+        server.pause_test_step();
+    }
+    let paused_at = server.tick_count;
+    // A server-list ping (the client of the player who just left) right at the pause.
+    server.last_join_hint = Some(server.empty_ticks);
+    server.memory_settle_ticks = 0;
+    let mut released = false;
+    for _ in 0..(super::HINT_HOLD_TICKS + 2 * 1200) {
+        server.pause_test_step();
+        if server.memory_settle_ticks > 0 {
+            released = true;
+            break;
+        }
+    }
+    assert_eq!(server.tick_count, paused_at, "the server stays paused");
+    assert!(
+        released,
+        "the paused server releases its memory after the hold"
+    );
+    drop(server);
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -12,9 +12,12 @@ use crate::urgent::Urgent;
 
 mod session;
 mod tick_gate;
+use hybrid_base::log_limit::LogLimit;
 use hybrid_multiversion::ClientboundHalf;
 use hybrid_protocol::compress::Codec;
-use hybrid_protocol::frame::{FrameEncoder, encode_body, encode_frame, for_each_body, for_each_id};
+use hybrid_protocol::frame::{
+    FrameEncoder, encode_body, encode_frame, for_each_body, for_each_framed_body, for_each_id,
+};
 use hybrid_protocol::tap::{Around, BatchMark, PacketTap, Peer, Stage, Verdict};
 use hybrid_protocol::{Direction, Packet, SharedPacket, State};
 pub(crate) use session::Session;
@@ -114,6 +117,8 @@ pub struct Outbound {
     session: Option<Arc<Session>>,
     queued: Arc<AtomicUsize>,
     max_bytes: usize,
+    /// [`crate::NetConfig::degrade_oversized_packets`].
+    degrade: bool,
     closed: Arc<AtomicBool>,
     /// The last compression threshold queued ([`NO_COMPRESSION`] = off).
     threshold: Arc<AtomicUsize>,
@@ -178,6 +183,7 @@ impl Outbound {
         max_bytes: usize,
         connection: u64,
         gate: Option<Arc<TickGate>>,
+        degrade: bool,
     ) -> (Self, OutReceiver, Arc<AtomicUsize>) {
         let (tx, rx) = mpsc::unbounded_channel();
         let queued = Arc::new(AtomicUsize::new(0));
@@ -207,6 +213,7 @@ impl Outbound {
                 session: None,
                 queued: Arc::clone(&queued),
                 max_bytes,
+                degrade,
                 closed,
                 threshold: Arc::new(AtomicUsize::new(NO_COMPRESSION)),
                 buffers,
@@ -236,6 +243,14 @@ impl Outbound {
             Out::Batch(..) => bytes,
             _ => charge(bytes),
         };
+        let (msg, bytes) = if self.degrade && bytes >= oversized::LARGE {
+            match self.fit(msg, bytes) {
+                Some(fitting) => fitting,
+                None => return true,
+            }
+        } else {
+            (msg, bytes)
+        };
         let total = self
             .queued
             .fetch_add(bytes, Ordering::Relaxed)
@@ -256,6 +271,36 @@ impl Outbound {
             self.flushes.wake();
         }
         sent
+    }
+
+    /// `msg` of `bytes` without the large item data of entities that would fill more than half
+    /// of the outbound limit: many of them shown at once are no client that reads too slowly.
+    /// `None`: nothing is left of it.
+    fn fit(&self, msg: Out, bytes: usize) -> Option<(Out, usize)> {
+        let queued = self.queued.load(Ordering::Relaxed);
+        let room = (self.max_bytes / 2).saturating_sub(queued);
+        if bytes <= room {
+            return Some((msg, bytes));
+        }
+        let (msg, left_out) = match msg {
+            Out::Body(body) if oversized::large_items(&body) => (None, 1),
+            Out::Shared(packet) if oversized::large_items(packet.body()) => (None, 1),
+            Out::Batch(frames, threshold, mark) => {
+                match oversized::without_large(&frames, threshold, room) {
+                    Some((kept, n)) => {
+                        let bytes = kept.len();
+                        let kept = Out::Batch(kept, threshold, mark);
+                        ((bytes > 0).then_some((kept, bytes)), n)
+                    }
+                    None => (Some((Out::Batch(frames, threshold, mark), bytes)), 0),
+                }
+            }
+            msg => (Some((msg, bytes)), 0),
+        };
+        if left_out > 0 {
+            log::debug!("Left out the items of {left_out} entities: too large to send at once");
+        }
+        msg
     }
 
     /// Writes what is queued; from the first call on, the connection writes only on these
@@ -629,29 +674,41 @@ impl OutTap {
         if walked.is_err() || !wanted {
             return Some(Out::Batch(frames, threshold, mark));
         }
-        let mut out = Vec::with_capacity(frames.len());
-        let rebuilt = for_each_body(&frames, threshold, |body| {
+        // A compressed frame hid its id, not necessarily a change. Keep the original
+        // buffer until the first edit; even after that, copy passing frames verbatim.
+        let mut edited = None;
+        let mut offset = 0usize;
+        let rebuilt = for_each_framed_body(&frames, threshold, |raw, body| {
             let mut around = Around::default();
             let verdict =
                 self.tap
                     .clientbound_around(self.peer, self.state, body, false, &mut around);
+            if edited.is_none() && matches!(verdict, Verdict::Pass) && around.is_empty() {
+                offset = offset.saturating_add(raw.len());
+                return Ok(true);
+            }
+            let out = edited.get_or_insert_with(|| {
+                let mut prefix = Vec::with_capacity(frames.len());
+                prefix.extend_from_slice(frames.get(..offset).unwrap_or_default());
+                prefix
+            });
             for before in &around.before {
-                encode_frame(before, threshold, codec, &mut out)?;
+                append_listener_frame(before, threshold, codec, out);
             }
             match verdict {
-                Verdict::Pass => encode_frame(body, threshold, codec, &mut out)?,
+                Verdict::Pass => out.extend_from_slice(raw),
                 Verdict::Drop => {}
-                Verdict::Replace(body) => encode_frame(&body, threshold, codec, &mut out)?,
+                Verdict::Replace(body) => append_listener_frame(&body, threshold, codec, out),
             }
             for after in &around.after {
-                encode_frame(after, threshold, codec, &mut out)?;
+                append_listener_frame(after, threshold, codec, out);
             }
             Ok(true)
         });
-        match rebuilt {
-            Ok(()) if out.is_empty() => None,
-            Ok(()) => Some(Out::Batch(out, threshold, BatchMark::UNKNOWN)),
-            Err(_) => Some(Out::Batch(frames, threshold, mark)),
+        match (rebuilt, edited) {
+            (Ok(()), Some(out)) if out.is_empty() => None,
+            (Ok(()), Some(out)) => Some(Out::Batch(out, threshold, BatchMark::UNKNOWN)),
+            _ => Some(Out::Batch(frames, threshold, mark)),
         }
     }
 }
@@ -672,6 +729,20 @@ fn ordered(
     (urgent.take(), msg)
 }
 
+/// A listener's unencodable packet is omitted individually. Never undo other
+/// listeners' cancellations or replacements by replaying the original batch.
+fn append_listener_frame(
+    body: &[u8],
+    threshold: Option<usize>,
+    codec: &mut Codec,
+    out: &mut Vec<u8>,
+) {
+    let start = out.len();
+    if encode_frame(body, threshold, codec, out).is_err() {
+        out.truncate(start);
+    }
+}
+
 /// A packet (`None`: cancelled) with the packets listeners sent around it, as one batch of
 /// uncompressed frames that passes no listener again.
 fn framed(around: &Around, body: Option<&[u8]>, codec: &mut Codec) -> Option<Out> {
@@ -683,10 +754,7 @@ fn framed(around: &Around, body: Option<&[u8]>, codec: &mut Codec) -> Option<Out
         .chain(body)
         .chain(around.after.iter().map(Vec::as_slice));
     for body in bodies {
-        let start = out.len();
-        if encode_frame(body, None, codec, &mut out).is_err() {
-            out.truncate(start);
-        }
+        append_listener_frame(body, None, codec, &mut out);
     }
     (!out.is_empty()).then_some(Out::Batch(out, None, BatchMark::UNKNOWN))
 }
@@ -704,6 +772,8 @@ struct Wire {
     play: bool,
     /// [`crate::NetConfig::degrade_oversized_packets`].
     degrade: bool,
+    /// The warnings about packets this client was not sent.
+    warnings: LogLimit,
 }
 
 /// Writes `body`, or handles it as [`oversized`] when it cannot be framed. Returns false when
@@ -714,17 +784,21 @@ fn write_body(
     body: &[u8],
     play: bool,
     degrade: bool,
+    warnings: &mut LogLimit,
 ) -> bool {
     if encoder.body(body, buf).is_ok() {
         return true;
     }
-    match oversized::decide(body, play, degrade) {
+    match oversized::decide(body, play, degrade, warnings) {
         Oversized::Skip => true,
         Oversized::Close => false,
         Oversized::Split(parts) => {
             for part in &parts {
                 if encoder.body(part, buf).is_err() {
-                    log::warn!("Left out a slot of {} bytes: too large to send", part.len());
+                    warnings.warn(
+                        "Left out slots: too large to send",
+                        format_args!("Left out a slot of {} bytes: too large to send", part.len()),
+                    );
                 }
             }
             true
@@ -733,8 +807,11 @@ fn write_body(
 }
 
 /// Whether the connection stays open after a translated packet of `body` could not be framed.
-fn translated_oversized(body: &[u8], play: bool, degrade: bool) -> bool {
-    !matches!(oversized::decide(body, play, degrade), Oversized::Close)
+fn translated_oversized(body: &[u8], play: bool, degrade: bool, warnings: &mut LogLimit) -> bool {
+    !matches!(
+        oversized::decide(body, play, degrade, warnings),
+        Oversized::Close
+    )
 }
 
 /// Logs a packet the multi-version layer could not translate for the client (it is dropped).
@@ -770,6 +847,41 @@ impl Wire {
             .saturating_add(self.encoder.heap_bytes())
     }
 
+    /// A batch that needs translation or a new threshold follows the same
+    /// per-packet size policy as a single send, including skippable play packets.
+    fn write_packet(&mut self, body: &[u8]) -> bool {
+        let Self {
+            encoder,
+            buf,
+            adapter,
+            play,
+            degrade,
+            warnings,
+            ..
+        } = self;
+        let (play, degrade) = (*play, *degrade);
+        match adapter.as_mut() {
+            Some(a) => {
+                let mut open = match a.translate(body) {
+                    Ok(Some(t)) => {
+                        encoder.body(t, buf).is_ok()
+                            || translated_oversized(body, play, degrade, warnings)
+                    }
+                    Ok(None) => true,
+                    Err(e) => {
+                        untranslatable(a.version(), body, &e);
+                        true
+                    }
+                };
+                while let Some(t) = a.pending() {
+                    open &= encoder.body(t, buf).is_ok() || degrade;
+                }
+                open
+            }
+            None => write_body(encoder, buf, body, play, degrade, warnings),
+        }
+    }
+
     /// Appends a message to the write buffer. Returns false when the connection is to close.
     fn write(&mut self, msg: Out) -> bool {
         // A batch into an empty buffer is taken over; anything else gets the usual room.
@@ -784,35 +896,18 @@ impl Wire {
             adapter,
             play,
             degrade,
+            warnings,
         } = self;
         let (play, degrade) = (*play, *degrade);
+        warnings.flush();
         match msg {
-            Out::Body(body) | Out::Untapped(body) => match adapter.as_mut() {
-                Some(a) => {
-                    let mut open = match a.translate(&body) {
-                        Ok(Some(t)) => {
-                            encoder.body(t, buf).is_ok()
-                                || translated_oversized(&body, play, degrade)
-                        }
-                        Ok(None) => true,
-                        Err(e) => {
-                            untranslatable(a.version(), &body, &e);
-                            true
-                        }
-                    };
-                    while let Some(t) = a.pending() {
-                        open &= encoder.body(t, buf).is_ok() || degrade;
-                    }
-                    open
-                }
-                None => write_body(encoder, buf, &body, play, degrade),
-            },
+            Out::Body(body) | Out::Untapped(body) => self.write_packet(&body),
             Out::Shared(p) => {
                 if let Some(a) = adapter.as_mut() {
                     let mut open = match a.translate_shared(&p) {
                         Some(t) => {
                             encoder.body(t, buf).is_ok()
-                                || translated_oversized(p.body(), play, degrade)
+                                || translated_oversized(p.body(), play, degrade, warnings)
                         }
                         None => true,
                     };
@@ -860,25 +955,22 @@ impl Wire {
                             encoder.frame(frame, buf);
                             true
                         }
-                        _ => write_body(encoder, buf, p.body(), play, degrade),
+                        _ => write_body(encoder, buf, p.body(), play, degrade, warnings),
                     }
                 }
             }
-            Out::Batch(frames, threshold, _) => match adapter.as_mut() {
-                Some(a) => for_each_body(&frames, threshold, |body| {
-                    match a.translate(body) {
-                        Ok(Some(t)) => encoder.body(t, buf)?,
-                        Ok(None) => {}
-                        Err(e) => untranslatable(a.version(), body, &e),
-                    }
-                    while let Some(t) = a.pending() {
-                        encoder.body(t, buf)?;
-                    }
-                    Ok(true)
+            Out::Batch(frames, threshold, _) => {
+                if adapter.is_none() && encoder.threshold() == threshold {
+                    return encoder.batch_owned(frames, threshold, buf).is_ok();
+                }
+                let mut open = true;
+                for_each_body(&frames, threshold, |body| {
+                    open = self.write_packet(body);
+                    Ok(open)
                 })
-                .is_ok(),
-                None => encoder.batch_owned(frames, threshold, buf).is_ok(),
-            },
+                .is_ok()
+                    && open
+            }
             Out::Compression(t) => {
                 encoder.set_compression(t);
                 true
@@ -1039,6 +1131,7 @@ pub(crate) async fn tcp_writer(
         adapter: None,
         play: false,
         degrade: hold.degrade,
+        warnings: LogLimit::default(),
     };
     let congested = Arc::clone(&rx.congested);
     let mut closing = Closing {
@@ -1181,7 +1274,7 @@ pub(crate) async fn tcp_writer(
 
 /// Forwards to a virtual connection: plain packet bodies, no framing, compression or cipher.
 pub(crate) async fn virtual_writer(
-    tx: mpsc::Sender<Vec<u8>>,
+    mut tx: crate::BodySender,
     mut rx: OutReceiver,
     queued: Arc<AtomicUsize>,
     sent: Arc<SentLog>,

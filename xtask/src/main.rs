@@ -89,6 +89,7 @@ mod loadtest;
 mod merge;
 mod microbench;
 mod names_check;
+mod owner_waits;
 mod parity;
 mod parity_farms;
 mod parity_fluids;
@@ -415,7 +416,9 @@ pub const USAGE: &str = "usage:
       must not decrease): random (walk around the spawn) or straight:<speed>[:<turn s>],
       straight flight at y 300 in a random direction per bot at <speed> blocks/s or a preset
       (walk 4.317, sprint 5.612, elytra 33.5, boat 72.7), optionally turning every <turn s>;
-      spread:<radius> (fly to a random point within the radius and stay) or still. Flying
+      spread:<radius> (fly to a random point within the radius and stay), still, or
+      worlds:<s> (a change of world between the overworld and the Nether every <s> seconds by
+      command, the load of portal travel; the bots are made op) or any other loadbot movement. Flying
       bots, like the game client, do not move into chunks they have not received.
       E.g. --steps 50,50@straight:boat:30. Steps also report chunks/s received by the bots,
       holes (missing chunks within 2 chunks of a bot), teleports (rejected moves), the
@@ -504,7 +507,8 @@ pub const USAGE: &str = "usage:
                  [--b-rule <k=v>]... [--a-layer <dir>] [--b-layer <dir>] [--host <host>]
                  -- loadtest <args> | bench <scenario>... <args>
                  | pregen [--workers <n,...>] [--radius <blocks,...>] [--cpus <list>|auto] [--chunky]
-                   [--chunky-working <n,...>] [--b-layer <dir>] [--trace]
+                   [--chunky-working <n,...>] [--b-layer <dir>] [--generator <name>=<file.soul>]
+                   [--trace]
                  | micro -p <package> --bench <name> [<filter>] [--rounds <n>]
       Before/after comparison of two server builds on the first free A/B machine
       (HYBRID_AB_HOST, HYBRID_NIGHTLY_HOST outside its reserved window,
@@ -551,7 +555,8 @@ pub const USAGE: &str = "usage:
       requests through the Open Bukkit Layer the server sets up itself, so the machine needs
       internet; its peak RSS includes the JVM); --chunky-working <n,...> adds Chunky runs with
       that many chunks in flight (Chunky's chunky.maxWorkingCount, default 64 here);
-      --b-layer <dir> installs that layer build (the files of plugins/openbukkit/) for side B's
+      --generator <name>=<file.soul> generates both sides' overworld with that native plugin's
+      generator plugin:<name>; --b-layer <dir> installs that layer build (the files of plugins/openbukkit/) for side B's
       Chunky runs instead of the released layer; --trace adds each run's memory over time
       (a sample a second: RSS, memory parts, loaded chunks, entities, chunk work, JVM heap).
       `micro` runs one micro bench binary (tools/microbench) of both revisions (release-fast,
@@ -689,8 +694,9 @@ pub const USAGE: &str = "usage:
       6) or beyond N GiB (default 2), and run outputs (parity-*, loadtest*, *-sweep) not written
       for N hours (default 72). Nothing written in the last 30 minutes goes. Safe while other
       builds run. --every repeats it every MIN minutes. --auto: this checkout's target directory
-      only, at most every 30 minutes, as a detached low-priority background process (result in
-      target/.clean-stale-stamp); every other xtask command starts it first
+      only, at most every 30 minutes, as a detached low-priority background process that waits
+      up to 20 minutes for a gap between builds (result in target/.clean-stale-stamp; still busy:
+      the next command tries again); every other xtask command starts it first
       (HYBRID_NO_AUTO_CLEAN=1 turns that off).";
 
 fn main() -> ExitCode {

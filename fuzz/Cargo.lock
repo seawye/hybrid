@@ -277,6 +277,49 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
+name = "jiff"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec"
+dependencies = [
+ "jiff-core",
+ "jiff-static",
+ "jiff-tzdb",
+ "log",
+ "portable-atomic",
+ "portable-atomic-util",
+ "serde_core",
+ "windows-link",
+]
+
+[[package]]
+name = "jiff-core"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b1f918f02a7e79250969f68b51dd20caaf737427f9d48d66067690338cbce62c"
+dependencies = [
+ "log",
+]
+
+[[package]]
+name = "jiff-static"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b59343d353d716f83000dd6cb7aad197cdb44001e4ada78d71f93d4e57bb851b"
+dependencies = [
+ "jiff-core",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "jiff-tzdb"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "12e71a1b68a875a44a33bb7a1dd84392cb77145a3367a552a3cfe6a4f5cf3afc"
+
+[[package]]
 name = "jobserver"
 version = "0.1.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -408,6 +451,21 @@ name = "pin-project-lite"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
+
+[[package]]
+name = "portable-atomic"
+version = "1.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85"
+
+[[package]]
+name = "portable-atomic-util"
+version = "0.2.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "10ab3eb7f3becc3a1cbc4f2c6f20267996cfc1a6467a873763411b136a122715"
+dependencies = [
+ "portable-atomic",
+]
 
 [[package]]
 name = "proc-macro2"
@@ -605,7 +663,7 @@ dependencies = [
 
 [[package]]
 name = "hybrid-base"
-version = "0.1.0-beta.35"
+version = "0.1.0-beta.36"
 dependencies = [
  "bumpalo",
  "libm",
@@ -618,7 +676,7 @@ dependencies = [
 
 [[package]]
 name = "hybrid-data"
-version = "0.1.0-beta.35"
+version = "0.1.0-beta.36"
 dependencies = [
  "hybrid-base",
  "hybrid-datagen",
@@ -626,8 +684,9 @@ dependencies = [
 
 [[package]]
 name = "hybrid-datagen"
-version = "0.1.0-beta.35"
+version = "0.1.0-beta.36"
 dependencies = [
+ "flate2",
  "serde_json",
  "sha1",
  "sha2",
@@ -640,13 +699,15 @@ name = "hybrid-fuzz"
 version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
+ "serde_json",
+ "hybrid-multiversion",
  "hybrid-nbt",
  "hybrid-protocol",
 ]
 
 [[package]]
 name = "hybrid-macros"
-version = "0.1.0-beta.35"
+version = "0.1.0-beta.36"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -654,17 +715,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "hybrid-multiversion"
+version = "0.1.0-beta.36"
+dependencies = [
+ "flate2",
+ "log",
+ "memchr",
+ "serde_json",
+ "hybrid-base",
+ "hybrid-data",
+ "hybrid-datagen",
+ "hybrid-nbt",
+ "hybrid-protocol",
+ "toml",
+]
+
+[[package]]
 name = "hybrid-nbt"
-version = "0.1.0-beta.35"
+version = "0.1.0-beta.36"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "hybrid-platform"
-version = "0.1.0-beta.35"
+version = "0.1.0-beta.36"
 dependencies = [
  "getrandom 0.4.3",
+ "jiff",
  "libc",
  "libloading",
  "log",
@@ -678,7 +756,7 @@ dependencies = [
 
 [[package]]
 name = "hybrid-protocol"
-version = "0.1.0-beta.35"
+version = "0.1.0-beta.36"
 dependencies = [
  "aes",
  "libdeflater",

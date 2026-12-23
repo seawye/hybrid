@@ -306,30 +306,43 @@ impl CustomBossEvent {
         self.saved.clear();
     }
 
-    /// `Packed.CODEC`.
+    /// `Packed.CODEC`: every field but the name is `optionalFieldOf` with a default, so a field
+    /// with its default value is not written.
     fn pack(&self) -> Compound {
         let mut c = Compound::new();
         c.insert("Name", self.name.to_nbt());
-        c.insert("Visible", self.visible);
-        c.insert("Value", self.value);
-        c.insert("Max", self.max);
-        let color = COLORS
-            .iter()
-            .find(|x| x.0 == self.color)
-            .map_or("white", |x| x.1);
-        c.insert("Color", color);
-        let overlay = OVERLAYS
-            .iter()
-            .find(|x| x.0 == self.overlay)
-            .map_or("progress", |x| x.1);
-        c.insert("Overlay", overlay);
-        c.insert("DarkenScreen", self.flags.darken_screen);
-        c.insert("PlayBossMusic", self.flags.play_music);
-        c.insert("CreateWorldFog", self.flags.create_fog);
-        c.insert(
-            "Players",
-            Tag::List(List(self.saved.iter().map(|&u| Tag::uuid(u)).collect())),
-        );
+        let color = COLORS.iter().find(|x| x.0 == self.color);
+        let overlay = OVERLAYS.iter().find(|x| x.0 == self.overlay);
+        if self.visible {
+            c.insert("Visible", true);
+        }
+        if self.value != 0 {
+            c.insert("Value", self.value);
+        }
+        if self.max != 100 {
+            c.insert("Max", self.max);
+        }
+        if let Some(x) = color.filter(|x| x.0 != BossBarColor::White) {
+            c.insert("Color", x.1);
+        }
+        if let Some(x) = overlay.filter(|x| x.0 != BossBarOverlay::Progress) {
+            c.insert("Overlay", x.1);
+        }
+        for (key, value) in [
+            ("DarkenScreen", self.flags.darken_screen),
+            ("PlayBossMusic", self.flags.play_music),
+            ("CreateWorldFog", self.flags.create_fog),
+        ] {
+            if value {
+                c.insert(key, true);
+            }
+        }
+        if !self.saved.is_empty() {
+            c.insert(
+                "Players",
+                Tag::List(List(self.saved.iter().map(|&u| Tag::uuid(u)).collect())),
+            );
+        }
         c
     }
 
@@ -434,7 +447,8 @@ impl CustomBossEvents {
         Some(c)
     }
 
-    /// Loads the saved data; `new_uuid` gives each bar its random UUID.
+    /// Loads the saved data; `new_uuid` gives each bar its random UUID. Loaded bars mark the data
+    /// dirty (`CustomBossEvent.load` calls `setValue`), so the next save writes it in today's form.
     pub fn load(c: &Compound, new_uuid: &mut dyn FnMut() -> u128) -> CustomBossEvents {
         let mut events = BTreeMap::new();
         for (id, tag) in c.iter() {
@@ -445,8 +459,8 @@ impl CustomBossEvents {
             }
         }
         CustomBossEvents {
+            dirty: !events.is_empty(),
             events,
-            dirty: false,
         }
     }
 }
@@ -487,6 +501,23 @@ mod tests {
         assert!(out.is_empty());
         assert!(bar.set_players(&[2], &mut out));
         assert_eq!(bar.shown(), &[2]);
+        // Like `optionalFieldOf` with a default: default values (an empty player set) are not
+        // written.
+        bars.create(8, "test:b".to_owned(), Component::text("B"));
+        let packed = bars.get("test:b").expect("b").pack();
+        assert!(packed.get_bool_or("Visible", false));
+        assert!(
+            [
+                "Value",
+                "Max",
+                "Color",
+                "Overlay",
+                "DarkenScreen",
+                "Players"
+            ]
+            .iter()
+            .all(|k| packed.get(k).is_none())
+        );
         let saved = bars.take_dirty().expect("dirty");
         assert!(bars.take_dirty().is_none());
         let mut next = 0u128;
@@ -499,5 +530,32 @@ mod tests {
         assert_eq!(bar.shown(), []);
         loaded.player_connected(2, &mut out);
         assert_eq!(loaded.get("test:bar").expect("bar").shown(), &[2]);
+    }
+
+    /// A bar from an old world (every field written, an empty player list) is written again
+    /// without the default values at the next save, like Vanilla's upgrade.
+    #[test]
+    fn old_bar_is_saved_without_defaults() {
+        let mut old = Compound::new();
+        old.insert("Name", Component::text("Boss").to_nbt());
+        old.insert("Visible", true);
+        old.insert("Value", 20);
+        old.insert("Max", 50);
+        old.insert("Color", "white");
+        old.insert("Overlay", "progress");
+        old.insert("DarkenScreen", false);
+        old.insert("PlayBossMusic", false);
+        old.insert("CreateWorldFog", false);
+        old.insert("Players", Tag::List(List(Vec::new())));
+        let mut data = Compound::new();
+        data.insert("test:b", Tag::Compound(old));
+        let mut bars = CustomBossEvents::load(&data, &mut || 1);
+        let saved = bars.take_dirty().expect("loaded bars are dirty");
+        let Some(Tag::Compound(bar)) = saved.get("test:b") else {
+            panic!("test:b is saved");
+        };
+        let mut keys: Vec<_> = bar.iter().map(|(k, _)| k.to_string()).collect();
+        keys.sort();
+        assert_eq!(keys, ["Max", "Name", "Value", "Visible"]);
     }
 }

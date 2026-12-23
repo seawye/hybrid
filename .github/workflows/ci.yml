@@ -174,17 +174,25 @@ jobs:
       # such as the website (which shows versions by itself); under 1 s.
       - run: bash scripts/release-guard.sh
       # No commit undoes commits that already landed without `git revert` (a commit made on a
-      # stale working tree); about 1 s. Compares the pushed commits or the pull request.
+      # stale working tree); about 1 s. Compares the pushed commits or the pull request. main and
+      # release branches take over commits that were compared when they landed on dev: there it
+      # compares the commits dev does not have (a release's own commits, scripts/release/publish.sh
+      # checks the same before the release), not days of dev history as one change.
       - name: Silent reverts
         if: github.event_name != 'workflow_dispatch'
         env:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
+          REF: ${{ github.ref }}
         run: |
           base=HEAD^1
           if [ "$EVENT" = push ]; then
             base=$BEFORE
             [[ -n "$base" && ! "$base" =~ ^0+$ ]] && git cat-file -e "$base^{commit}" 2>/dev/null || base=HEAD^1
+            if [[ "$REF" == refs/heads/main || "$REF" == refs/heads/release/* ]]; then
+              git fetch -q --no-tags --depth=400 origin +refs/heads/dev:refs/remotes/origin/dev
+              base=$(git merge-base HEAD origin/dev) || { echo "::error::no merge base with dev"; exit 1; }
+            fi
           fi
           python3 scripts/revert-guard.py "$(git rev-parse "$base")" HEAD
 
@@ -262,7 +270,7 @@ jobs:
         with:
           path: target/vanilla-cache
           key: vanilla-pack-${{ hashFiles('data/vanilla/version.toml') }}
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-nextest
       # The tools the steps below rely on (scripts/ci-tools.sh): one that an install step
@@ -275,9 +283,9 @@ jobs:
       # they keep compiling and working; the same flags as the tests, so nothing builds twice.
       - name: Micro benchmarks (smoke run)
         run: cargo test --bench '*' --workspace --exclude hybrid-worldgen --exclude hybrid-game --exclude hybrid-world --exclude hybrid-test --all-features --locked
-      # The light engine against the light the pinned Vanilla server stored in four worlds of one
-      # seed (ignored by default; the nightly runs it too). The worlds come from the cache and are
-      # generated from Mojang's server jar only when the version or the script changed.
+      # The light engine against the light the pinned Vanilla server computed from the finished
+      # blocks of a world (ignored by default; the nightly runs it too). The world comes from the
+      # cache and is generated from Mojang's server jar only when the version or the script changed.
       - id: light-worlds
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -288,10 +296,10 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
-      - name: Light against the Vanilla worlds
+      - name: Light against the Vanilla world
         run: |
           mkdir -p target/reference-worlds
-          scripts/reference-worlds.sh target/reference-worlds generated > target/reference-worlds/env
+          scripts/reference-worlds.sh target/reference-worlds light > target/reference-worlds/env
           set -a; . target/reference-worlds/env; set +a
           cargo nextest run --workspace --exclude hybrid-worldgen --exclude hybrid-game --exclude hybrid-world --exclude hybrid-test --all-features --locked --profile ci --run-ignored only -E 'binary_id(hybrid-light::vanilla_world_light)'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -342,7 +350,7 @@ jobs:
         with:
           path: target/vanilla-cache
           key: vanilla-pack-${{ hashFiles('data/vanilla/version.toml') }}
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-nextest
       # The tools the steps below rely on (scripts/ci-tools.sh): one that an install step
@@ -415,7 +423,7 @@ jobs:
         with:
           path: target/vanilla-cache
           key: vanilla-pack-${{ hashFiles('data/vanilla/version.toml') }}
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-nextest
       # The tools the steps below rely on (scripts/ci-tools.sh): one that an install step
@@ -539,7 +547,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/dev' || github.event_name == 'workflow_dispatch' }}
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-xwin
       # The C compilers of the two targets: the WASI SDK (clang with the WASI sysroot, for
@@ -621,7 +629,7 @@ jobs:
         with:
           path: target/vanilla-cache
           key: vanilla-pack-${{ hashFiles('data/vanilla/version.toml') }}
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-nextest
       # The tools the steps below rely on (scripts/ci-tools.sh): one that an install step
@@ -844,7 +852,7 @@ jobs:
       - run: rustup toolchain install --profile minimal
       # Prebuilt binary instead of the action's container build; same command as the action's
       # defaults.
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-deny,cargo-about
       # The tools the steps below rely on (scripts/ci-tools.sh): one that an install step

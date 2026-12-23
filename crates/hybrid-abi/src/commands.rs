@@ -256,6 +256,13 @@ decl! {
             pub world: WorldHandle,
             /// The sender's position.
             pub pos: Vec3,
+            /// Since 1.9 (a smaller record has none). Where the output for this sender goes when
+            /// the command came from a remote console: the id of the RCON connection (or of the
+            /// control socket's command) for [`Commands::answer`]; 0 for none. `kind` is
+            /// `CONSOLE`, or `ENTITY` after `execute as`. Given to [`Commands::run`] with
+            /// `CONSOLE`, the line runs as that remote console and its feedback joins the
+            /// answer. Ids are never used again while the server runs.
+            pub answer: u64,
         }
         /// A parsed command argument. In an array the arguments are `size` bytes apart.
         pub struct CommandArg {
@@ -347,7 +354,7 @@ output_by_pointer!(CommandResult);
 
 interface! {
     /// Command trees, running commands and permissions.
-    pub interface Commands = "hybrid.commands" (1, 8), export hybrid_commands {
+    pub interface Commands = "hybrid.commands" (1, 9), export hybrid_commands {
         /// Adds a command tree, also after `load`: the server adds the trees registered during
         /// a tick at its next tick and sends every player its command tree again. A top-level
         /// name of a server command replaces it (the server's stays as `minecraft:<name>`), one
@@ -410,6 +417,23 @@ interface! {
         /// Since 1.5. The ids of the command storage that hold a compound
         /// (`CommandStorage.keys`).
         fn storage_keys(plugin: PluginId) -> Each<Str> [global];
+        /// Since 1.9. Appends `text` to the answer ([`Sender::answer`]) of the remote command
+        /// that runs there now, from any thread. End each message with a line break; colours
+        /// are `§` codes, which RCON clients get as they are. [`status::NOT_FOUND`] once the
+        /// answer went out: such output is lost, as on Paper, unless the same connection runs
+        /// its next command by then. It never reaches another client.
+        /// [`status::LIMIT`] when the answer is longer than 1 MiB.
+        fn answer(plugin: PluginId, answer: u64, text: Str) [global];
+        /// Since 1.9. Lets the answer of the remote command that runs there now wait until
+        /// [`Commands::release_answer`], for a command that continues after its callback (in a
+        /// later tick); writes the hold's handle. No tick waits, only the remote client, and at
+        /// most 5 seconds: then the answer goes out as it is. A disabled plugin's holds end.
+        /// [`status::NOT_FOUND`] when no command runs there, [`status::LIMIT`] when the plugin
+        /// holds the answer 16 times.
+        fn hold_answer(plugin: PluginId, answer: u64) -> u64 [global];
+        /// Since 1.9. Ends a hold of the plugin; [`status::NOT_FOUND`] for one that ended
+        /// already.
+        fn release_answer(plugin: PluginId, hold: u64) [global];
     }
 }
 

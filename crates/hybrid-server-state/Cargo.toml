@@ -11,6 +11,7 @@ publish = false
 homepage.workspace = true
 
 [dependencies]
+arc-swap.workspace = true
 hybrid-gamedata.workspace = true
 hybrid-base.workspace = true
 hybrid-config.workspace = true

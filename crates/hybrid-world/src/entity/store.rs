@@ -340,6 +340,9 @@ impl EntityStore {
             network_id: core.network_id[row],
             kind: core.kind[row],
             kind_row: core.kind_row[row],
+            uuid,
+            pos: core.pos[row],
+            rot: core.rot[row],
         };
         self.sections
             .remove(core.section[row], class_of(removed.kind), id);

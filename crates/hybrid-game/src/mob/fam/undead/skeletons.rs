@@ -209,6 +209,7 @@ pub fn finalize_spawn(
     data: Option<&hybrid_gamedata::GameData>,
     m: &mut MobData,
     ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
 ) {
     let special = ctx.special_multiplier;
     if m.kind == Kind::WitherSkeleton {
@@ -218,14 +219,14 @@ pub fn finalize_spawn(
             equipment::stack(names::item::STONE_SWORD),
         );
     } else {
-        equipment::populate_default_armor(m, ctx.difficulty, special);
+        equipment::populate_default_armor(m, ctx.difficulty, special, random);
         m.equipment
             .set(EquipmentSlot::MainHand, equipment::stack(names::item::BOW));
-        equipment::populate_default_enchantments(data, m, special);
+        equipment::populate_default_enchantments(data, m, special, random);
     }
     reassess_weapon_goal(m, ctx.difficulty);
-    m.can_pick_up_loot = m.random.next_float() < 0.55 * special;
-    kinds::halloween_head(m);
+    m.can_pick_up_loot = random.next_float() < 0.55 * special;
+    kinds::halloween_head(m, random);
     if m.kind == Kind::WitherSkeleton {
         m.attrs.attack_damage = 4.0;
         reassess_weapon_goal(m, ctx.difficulty);

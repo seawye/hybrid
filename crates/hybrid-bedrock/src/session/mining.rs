@@ -221,8 +221,6 @@ struct Dig {
     pos: [i32; 3],
     /// Ticks since the start.
     ticks: i32,
-    /// The crack speed the client has (65535 is a whole crack per tick).
-    rate: i32,
 }
 
 /// Another player's crack: its last stage, when it came, the progress shown then and the
@@ -234,6 +232,20 @@ struct Crack {
     at: i32,
     shown: f32,
     rate: i32,
+}
+
+impl Crack {
+    /// The progress the client shows at tick `clock`.
+    fn shown_at(&self, clock: i32) -> f32 {
+        let elapsed = clock.wrapping_sub(self.at).max(1);
+        #[allow(
+            clippy::cast_precision_loss,
+            clippy::as_conversions,
+            reason = "ticks and rates are small"
+        )]
+        let gained = self.rate as f32 * elapsed as f32 / 65_535.0;
+        (self.shown + gained).clamp(0.0, 1.0)
+    }
 }
 
 /// The crack speed of a progress per tick.
@@ -272,8 +284,9 @@ fn dig_effects(speed: f32, dig: Option<i32>, fatigue: Option<i32>) -> f32 {
     speed
 }
 
-fn center(pos: [i32; 3]) -> [f32; 3] {
-    pos.map(|v| f32_of(f64::from(v) + 0.5))
+/// The position of a crack event: the block's own coordinates, like Bedrock's server.
+fn corner(pos: [i32; 3]) -> [f32; 3] {
+    pos.map(|v| f32_of(f64::from(v)))
 }
 
 /// Whether a block state holds water (`FluidTags.WATER`).
@@ -379,13 +392,9 @@ impl Session {
         let rate = rate_of(progress);
         self.send(
             id::LEVEL_EVENT,
-            &bp::level_event(level_event::START_BLOCK_CRACKING, center(pos), rate),
+            &bp::level_event(level_event::START_BLOCK_CRACKING, corner(pos), rate),
         );
-        self.mining.dig = Some(Dig {
-            pos,
-            ticks: 0,
-            rate,
-        });
+        self.mining.dig = Some(Dig { pos, ticks: 0 });
     }
 
     /// The own dig ends (aborted, or another block).
@@ -393,7 +402,7 @@ impl Session {
         if let Some(d) = self.mining.dig.take() {
             self.send(
                 id::LEVEL_EVENT,
-                &bp::level_event(level_event::STOP_BLOCK_CRACKING, center(d.pos), 0),
+                &bp::level_event(level_event::STOP_BLOCK_CRACKING, corner(d.pos), 0),
             );
         }
     }
@@ -424,11 +433,20 @@ impl Session {
         Some(left.saturating_add(LATE_GRACE))
     }
 
-    /// One client tick: the own dig goes on; its speed follows effects, attributes, water,
+    /// One client tick: the cracks go on; the own dig's speed follows effects, attributes, water,
     /// the ground and the held item.
     pub(super) fn mining_tick(&mut self) {
         self.mining.clock = self.mining.clock.wrapping_add(1);
         self.predictions_overdue();
+        let others: Vec<_> = self
+            .mining
+            .others
+            .values()
+            .map(|c| (c.pos, c.rate))
+            .collect();
+        for (pos, rate) in others {
+            self.send_crack_speed(pos, rate);
+        }
         let Some(mut dig) = self.mining.dig else {
             return;
         };
@@ -438,15 +456,16 @@ impl Session {
             self.dig_stopped();
             return;
         }
-        let rate = rate_of(progress);
-        if rate != dig.rate {
-            dig.rate = rate;
-            self.send(
-                id::LEVEL_EVENT,
-                &bp::level_event(level_event::UPDATE_BLOCK_CRACKING, center(dig.pos), rate),
-            );
-        }
+        self.send_crack_speed(dig.pos, rate_of(progress));
         self.mining.dig = Some(dig);
+    }
+
+    /// The speed of a crack. Bedrock's server repeats it every tick of a dig.
+    fn send_crack_speed(&mut self, pos: [i32; 3], rate: i32) {
+        self.send(
+            id::LEVEL_EVENT,
+            &bp::level_event(level_event::UPDATE_BLOCK_CRACKING, corner(pos), rate),
+        );
     }
 
     /// The own player's effects that change its dig speed (`None`: removed).
@@ -507,14 +526,25 @@ impl Session {
         }
         let event = match old {
             Some(c) if c.pos == pos && d.progress == c.stage => return,
+            // Slower than before (a tool change, haste ended): Java's stage falls back. Bedrock
+            // cannot take a crack back, so it waits until the dig has caught up.
+            Some(c) if c.pos == pos && d.progress < c.stage && (d.progress > 0 || c.stage == 1) => {
+                let shown = c.shown_at(clock);
+                self.mining.others.insert(
+                    d.id,
+                    Crack {
+                        pos,
+                        stage: d.progress,
+                        at: clock,
+                        shown,
+                        rate: 0,
+                    },
+                );
+                (level_event::UPDATE_BLOCK_CRACKING, 0)
+            }
             Some(c) if c.pos == pos && d.progress > c.stage => {
                 let elapsed = clock.wrapping_sub(c.at).max(1);
-                #[allow(
-                    clippy::cast_precision_loss,
-                    clippy::as_conversions,
-                    reason = "ticks and rates are small"
-                )]
-                let shown = (c.shown + c.rate as f32 * elapsed as f32 / 65_535.0).clamp(0.0, 1.0);
+                let shown = c.shown_at(clock);
                 #[allow(
                     clippy::cast_precision_loss,
                     clippy::as_conversions,
@@ -565,14 +595,14 @@ impl Session {
         };
         self.send(
             id::LEVEL_EVENT,
-            &bp::level_event(event.0, center(pos), event.1),
+            &bp::level_event(event.0, corner(pos), event.1),
         );
     }
 
     fn stop_crack(&mut self, pos: [i32; 3]) {
         self.send(
             id::LEVEL_EVENT,
-            &bp::level_event(level_event::STOP_BLOCK_CRACKING, center(pos), 0),
+            &bp::level_event(level_event::STOP_BLOCK_CRACKING, corner(pos), 0),
         );
     }
 

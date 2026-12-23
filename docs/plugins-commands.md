@@ -60,6 +60,11 @@ command the plugin registered, at any time; every player gets its command tree a
 server command it replaced comes back. Registering the name again afterwards replaces the
 command.
 
+A plugin another plugin hosts in a sandbox (a WebAssembly plugin) registers and grants only nodes
+that do not belong to somebody else: the server's (`minecraft.…`, `bukkit.…`, `hybrid.…`),
+those of another loaded plugin and wildcards answer `DENIED`. It has at most 4096 nodes with a
+default, 4096 grants at once and 1024 commands (removed ones included) until it is loaded again.
+
 The command storage (what `/data ... storage` reads and writes) is open to plugins too:
 `raw::commands::storage(id)` returns the compound of an id as NBT, `set_storage(id, nbt)`
 replaces it (an empty compound removes it) and `storage_keys()` lists the ids. The server

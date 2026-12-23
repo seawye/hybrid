@@ -5,10 +5,13 @@
 //! an immutable snapshot ([`ArcSwap`]): a dispatch takes no lock. A dispatch lets the event
 //! build its record once ([`Fire`]), runs the handlers on it in priority order and takes the
 //! changes back.
+//!
+//! A handler is armed or rests (`events.set_armed`): a built-in kind is wanted while one of its
+//! handlers is armed. The bus owns that state; a dispatch still calls every handler of its kind.
 
 use crate::lockcheck::{CheckedMutex, CheckedRwLock};
 use std::cell::Cell;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError};
 
 use arc_swap::ArcSwap;
@@ -38,6 +41,8 @@ pub(crate) struct Subscriber {
     pub(crate) user: Arc<UserData>,
     /// The handler's id for `events.unsubscribe`.
     pub(crate) id: u64,
+    /// Whether the handler makes its kind wanted (`events.set_armed`); shared by the snapshots.
+    armed: Arc<AtomicBool>,
 }
 
 /// Where a subscription is kept.
@@ -104,7 +109,10 @@ impl Default for Mask {
 
 #[derive(Debug, Default)]
 pub(crate) struct Events {
+    /// The kinds with handlers.
     mask: Mask,
+    /// The kinds with an armed handler: [`Events::wants`]. Written under `writer`.
+    armed: Mask,
     /// The subscriptions; writers replace the snapshot under `writer`.
     table: ArcSwap<Table>,
     writer: CheckedMutex<()>,
@@ -112,18 +120,22 @@ pub(crate) struct Events {
     custom: CheckedRwLock<Vec<String>>,
     /// The last handler id handed out.
     next_id: AtomicU64,
+    /// Entities whose removal event plugins want while no handler is armed.
+    pub(crate) removal_watch: super::removal_watch::RemovalWatch,
 }
 
 impl Events {
+    /// Whether a handler of the built-in `kind` is armed: hook points build the event only then.
     #[inline]
     pub(crate) fn wants(&self, kind: u32) -> bool {
-        self.mask
+        self.armed
             .0
             .get((kind / 64) as usize)
-            .is_some_and(|m| m.load(Ordering::Relaxed) & (1 << (kind % 64)) != 0)
+            .is_some_and(|m| m.load(Ordering::Acquire) & (1 << (kind % 64)) != 0)
     }
 
-    /// Whether any plugin listens to any event.
+    /// Whether any plugin listens to any event (armed or not: a resting handler may be armed
+    /// at any time).
     pub(crate) fn any(&self) -> bool {
         self.mask.0.iter().any(|m| m.load(Ordering::Relaxed) != 0)
     }
@@ -213,9 +225,39 @@ impl Events {
                     "dropping an event handler's data",
                 )),
                 id,
+                armed: Arc::new(AtomicBool::new(true)),
             },
         );
         Ok(id)
+    }
+
+    /// `events.set_armed`: arms or rests a handler of a plugin; whether it exists. The kind's
+    /// wanted bit is set again under the writer lock, so the last call wins.
+    pub(crate) fn set_armed(&self, plugin: u32, id: u64, on: bool) -> bool {
+        let _writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
+        let table = self.table.load();
+        let kinds = table
+            .kinds
+            .iter()
+            .enumerate()
+            .map(|(i, l)| (Slot::Kind(i), l));
+        let custom = table
+            .custom
+            .iter()
+            .enumerate()
+            .map(|(i, l)| (Slot::Custom(i), l));
+        for (slot, list) in kinds.chain(custom) {
+            let Some(handler) = list.iter().find(|s| s.plugin == plugin && s.id == id) else {
+                continue;
+            };
+            handler.armed.store(on, Ordering::Relaxed);
+            if let Some(bit) = slot.mask_bit() {
+                let armed = list.iter().any(|s| s.armed.load(Ordering::Relaxed));
+                self.armed.set(bit, armed);
+            }
+            return true;
+        }
+        false
     }
 
     fn insert(&self, slot: Slot, subscriber: Subscriber) {
@@ -234,13 +276,15 @@ impl Events {
         *list = subscribers.into();
         self.table.store(Arc::new(table));
         if let Some(bit) = slot.mask_bit() {
-            self.set_mask(bit);
+            self.mask.set(bit, true);
+            self.armed.set(bit, true);
         }
     }
 
     /// Removes a plugin's subscriptions (failed load, development reload).
     pub(crate) fn remove_plugin(&self, _inner: &Inner, plugin: u32) {
         self.retain(|_, s| s.plugin != plugin);
+        self.removal_watch.drop_plugin(plugin);
     }
 
     /// Removes a handler of a plugin; whether it existed.
@@ -267,28 +311,29 @@ impl Events {
                 }
             }
         }
-        // The new mask is built aside and each word stored once: a reader never sees a kind
-        // that keeps subscribers cleared.
+        // The new masks are built aside and each word stored once: a reader never sees a kind
+        // that keeps (armed) subscribers cleared.
         let mut mask = [0u64; (MASK_BITS / 64) as usize];
-        let kinds = table
-            .kinds
-            .iter()
-            .enumerate()
-            .map(|(i, l)| (Slot::Kind(i), l));
-        let custom = table
-            .custom
-            .iter()
-            .enumerate()
-            .map(|(i, l)| (Slot::Custom(i), l));
-        for (slot, _) in kinds.chain(custom).filter(|(_, l)| !l.is_empty()) {
-            if let Some(bit) = slot.mask_bit()
-                && let Some(word) = mask.get_mut((bit / 64) as usize)
+        let mut armed = mask;
+        for (i, list) in table.kinds.iter().enumerate() {
+            let Ok(bit) = u32::try_from(i) else { continue };
+            let word = (bit / 64) as usize;
+            if !list.is_empty()
+                && let Some(w) = mask.get_mut(word)
             {
-                *word |= 1 << (bit % 64);
+                *w |= 1 << (bit % 64);
+            }
+            if list.iter().any(|s| s.armed.load(Ordering::Relaxed))
+                && let Some(w) = armed.get_mut(word)
+            {
+                *w |= 1 << (bit % 64);
             }
         }
         for (m, word) in self.mask.0.iter().zip(mask) {
             m.store(word, Ordering::Relaxed);
+        }
+        for (m, word) in self.armed.0.iter().zip(armed) {
+            m.store(word, Ordering::Release);
         }
         let old = self.table.swap(Arc::new(table));
         drop(writer);
@@ -296,10 +341,18 @@ impl Events {
         // plugin's drop may unsubscribe).
         drop(old);
     }
+}
 
-    fn set_mask(&self, kind: u32) {
-        if let Some(m) = self.mask.0.get((kind / 64) as usize) {
-            m.fetch_or(1 << (kind % 64), Ordering::Relaxed);
+impl Mask {
+    /// Sets or clears the bit of a built-in kind.
+    fn set(&self, kind: u32, on: bool) {
+        if let Some(m) = self.0.get((kind / 64) as usize) {
+            let bit = 1 << (kind % 64);
+            if on {
+                m.fetch_or(bit, Ordering::Release);
+            } else {
+                m.fetch_and(!bit, Ordering::Release);
+            }
         }
     }
 }
@@ -314,13 +367,24 @@ impl Table {
 }
 
 fn valid_flags(flags: u32) -> bool {
-    flags
-        & !(ev::subscribe_flag::IGNORE_CANCELLED
-            | ev::subscribe_flag::NESTED
-            | ev::subscribe_flag::CONCURRENT
-            | ev::subscribe_flag::BATCH
-            | ev::subscribe_flag::BATCH_ONCE)
-        == 0
+    use ev::subscribe_flag::{
+        BATCH, BATCH_ONCE, CONCURRENT, IGNORE_CANCELLED, NESTED, NOT_SOLE, SOLE,
+    };
+    let known = IGNORE_CANCELLED | NESTED | CONCURRENT | BATCH | BATCH_ONCE | SOLE | NOT_SOLE;
+    let sole_conflicts = IGNORE_CANCELLED | NOT_SOLE | BATCH;
+    flags & !known == 0 && (flags & SOLE == 0 || flags & sole_conflicts == 0)
+}
+
+/// Whether a handler with `flags` runs where it `may_take` the rest of its dispatch or not
+/// ([`ev::subscribe_flag::SOLE`], [`ev::subscribe_flag::NOT_SOLE`]).
+fn runs_here(flags: u32, may_take: bool) -> bool {
+    if flags & ev::subscribe_flag::SOLE != 0 {
+        may_take
+    } else if flags & ev::subscribe_flag::NOT_SOLE != 0 {
+        !may_take
+    } else {
+        true
+    }
 }
 
 /// The handlers of one run: called with the run's record.
@@ -354,13 +418,15 @@ macro_rules! record {
             },
             $($field $(: $value)?),*
         };
-        let mut slot = std::mem::MaybeUninit::<$($ty)::+>::zeroed();
+        let mut slot = std::mem::MaybeUninit::<$($ty)::+>::uninit();
         let ptr = slot.as_mut_ptr();
-        // SAFETY: `ptr` points to the zeroed slot; every field is written before the bytes are
-        // read or the handlers run, so all of them (padding too) are initialised, and the
-        // record is plain data: its bitwise copy `before` is initialised as well. The byte
-        // views do not outlive the comparison.
+        // SAFETY: `ptr` points to the slot, zeroed where it lies (`MaybeUninit::zeroed` returns
+        // it by value, which loses the padding); every field is written before the bytes are
+        // read or the handlers run and no field type has padding of its own, so all bytes are
+        // initialised, and the record is plain data: its bitwise copy `before` is initialised
+        // as well. The byte views do not outlive the comparison.
         let record = unsafe {
+            ptr.write_bytes(0, 1);
             (&raw mut (*ptr).header).write(init.header);
             $((&raw mut (*ptr).$field).write(init.$field);)*
             let mut before = std::mem::MaybeUninit::<$($ty)::+>::uninit();
@@ -456,8 +522,12 @@ impl Inner {
             let outer = TAKE.replace(Take::Closed);
             let sole = sole_from(list, except);
             for (i, subscriber) in list.iter().enumerate() {
-                if Some(subscriber.plugin) != except
-                    && self.call_handler(kind, subscriber, &mut scope, header, i >= sole)
+                let may_take = i >= sole;
+                if Some(subscriber.plugin) == except || !runs_here(subscriber.flags, may_take) {
+                    continue;
+                }
+                if self.call_handler(kind, subscriber, &mut scope, header, may_take)
+                    || subscriber.flags & ev::subscribe_flag::SOLE != 0
                 {
                     break;
                 }
@@ -519,19 +589,25 @@ impl Inner {
         let ownerless = matches!(
             kind,
             event::PLAYER_PRE_LOGIN
+                | event::PLAYER_CONFIGURE
                 | event::STRUCTURE_GENERATE
                 | event::VOICE_CONNECTED
                 | event::VOICE_DISCONNECTED
                 | event::VOICE_SPEAK
         );
         let locked = !ownerless || subscriber.flags & ev::subscribe_flag::CONCURRENT == 0;
-        plugin.call_event(kind, nested, locked, || {
+        let result = plugin.call_event(kind, nested, locked, &mut ctx, |ctx| {
             // SAFETY: the plugin's handler and user data live as long as its library (the data
             // as long as this snapshot); the record and context are valid for the call.
             unsafe { (subscriber.callback)(subscriber.user.ptr(), ctx.as_raw(), header) }
         });
-        if subscriber.priority >= abi::priority::MONITOR {
+        let outcome = if subscriber.priority >= abi::priority::MONITOR {
             // Monitors observe the outcome; they cannot change it.
+            Some(cancelled)
+        } else {
+            plugin.fails_closed(result, kind).then_some(1)
+        };
+        if let Some(cancelled) = outcome {
             // SAFETY: as above.
             unsafe { (*header).cancelled = cancelled };
         }
@@ -605,6 +681,44 @@ thread_local! {
     static OUT_WRITES: Cell<u64> = const { Cell::new(0) };
 }
 
+/// A handler's event state on its thread ([`take_stages`], the changes it made), which a call
+/// handed to the holder of the plugin's lock takes along (`Plugin::enter`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CallState {
+    take: Take,
+    writes: u64,
+}
+
+impl CallState {
+    /// This thread's state, for a call it hands to another thread.
+    pub(crate) fn current() -> CallState {
+        CallState {
+            take: TAKE.get(),
+            writes: 0,
+        }
+    }
+
+    /// Takes over the state the call left on the other thread.
+    pub(crate) fn resume(self) {
+        TAKE.set(self.take);
+        OUT_WRITES.with(|w| w.set(w.get().wrapping_add(self.writes)));
+    }
+}
+
+/// Runs `f` with `state` as this thread's (a call another thread handed to it), and gives back
+/// the state `f` left; this thread's own state stays as it was.
+pub(crate) fn with_call_state<R>(state: CallState, f: impl FnOnce() -> R) -> (R, CallState) {
+    let take = TAKE.replace(state.take);
+    let writes = OUT_WRITES.get();
+    let result = f();
+    let after = CallState {
+        take: TAKE.replace(take),
+        writes: OUT_WRITES.get().wrapping_sub(writes),
+    };
+    OUT_WRITES.set(writes);
+    (result, after)
+}
+
 /// Notes a handler's change of an event record or write into an out record that changes the
 /// simulation.
 pub(crate) fn note_out_write() {
@@ -638,6 +752,22 @@ impl crate::PluginHost {
 mod tests {
     /// A batch goes to every handler of its one plugin, or to the first only with `BATCH_ONCE`;
     /// to none with a handler of another plugin or one without `BATCH`.
+    /// Of a plugin's `SOLE` and `NOT_SOLE` handlers exactly one runs: the `SOLE` one where no
+    /// other plugin's handler comes after it; `SOLE` takes no flag it contradicts.
+    #[test]
+    fn sole_and_not_sole_handlers_split_the_dispatches() {
+        use hybrid_abi::events::subscribe_flag::{BATCH, IGNORE_CANCELLED, NESTED, NOT_SOLE, SOLE};
+        for may_take in [false, true] {
+            assert_eq!(super::runs_here(NESTED | SOLE, may_take), may_take);
+            assert_eq!(super::runs_here(NESTED | NOT_SOLE, may_take), !may_take);
+            assert!(super::runs_here(NESTED, may_take));
+        }
+        assert!(super::valid_flags(NESTED | SOLE) && super::valid_flags(NESTED | NOT_SOLE));
+        for conflict in [IGNORE_CANCELLED, NOT_SOLE, BATCH] {
+            assert!(!super::valid_flags(SOLE | conflict));
+        }
+    }
+
     #[test]
     fn batches_go_to_the_first_handler_with_batch_once() {
         use hybrid_abi::events::subscribe_flag::{BATCH, BATCH_ONCE, NESTED};
@@ -649,6 +779,62 @@ mod tests {
         assert_eq!(takers(&[(1, once), (2, once)]), None);
         assert_eq!(takers(&[(1, once), (1, NESTED)]), None);
         assert_eq!(takers(&[(1, NESTED), (1, once)]), None);
+    }
+
+    /// A kind is wanted while one of its handlers is armed; a resting handler keeps it
+    /// subscribed (`any`), and an unknown handle or another plugin's changes nothing.
+    #[test]
+    fn a_kind_is_wanted_while_one_of_its_handlers_is_armed() {
+        use super::{Events, Slot, Subscriber};
+        use hybrid_abi::events::event::{ENTITY_DAMAGE, ENTITY_TARGET};
+        extern "C" fn run(
+            _: *mut std::ffi::c_void,
+            _: hybrid_abi::Ctx,
+            _: *mut hybrid_abi::EventHeader,
+        ) -> hybrid_abi::Status {
+            hybrid_abi::status::OK
+        }
+        let events = Events::default();
+        let add = |plugin, id, kind| {
+            let slot = Slot::of(kind).expect("a built-in kind");
+            events.insert(
+                slot,
+                Subscriber {
+                    plugin,
+                    priority: 0,
+                    flags: 0,
+                    callback: run,
+                    user: std::sync::Arc::new(crate::user::UserData::none()),
+                    id,
+                    armed: std::sync::Arc::new(true.into()),
+                },
+            );
+        };
+        add(1, 1, ENTITY_DAMAGE);
+        add(1, 2, ENTITY_DAMAGE);
+        add(2, 3, ENTITY_TARGET);
+        assert!(events.wants(ENTITY_DAMAGE) && events.wants(ENTITY_TARGET));
+        assert!(events.set_armed(1, 1, false));
+        assert!(events.wants(ENTITY_DAMAGE), "handler 2 is armed");
+        assert!(!events.set_armed(2, 2, false), "another plugin's handle");
+        assert!(!events.set_armed(1, 9, false), "no such handle");
+        assert!(events.set_armed(1, 2, false));
+        assert!(!events.wants(ENTITY_DAMAGE));
+        assert!(events.wants(ENTITY_TARGET) && events.any());
+        assert!(events.set_armed(2, 3, false));
+        assert!(!events.wants(ENTITY_TARGET));
+        assert!(events.any(), "resting handlers are still subscribed");
+        // Removing a resting handler keeps the others resting; a new handler is armed.
+        assert!(events.remove_id(1, 1));
+        assert!(!events.wants(ENTITY_DAMAGE));
+        add(3, 4, ENTITY_DAMAGE);
+        assert!(events.wants(ENTITY_DAMAGE));
+        assert!(events.remove_id(3, 4));
+        assert!(!events.wants(ENTITY_DAMAGE));
+        assert!(events.set_armed(1, 2, true));
+        assert!(events.wants(ENTITY_DAMAGE));
+        assert!(events.remove_id(1, 2) && events.remove_id(2, 3));
+        assert!(!events.any());
     }
 
     /// Every built-in event kind has a bit in the subscription mask.

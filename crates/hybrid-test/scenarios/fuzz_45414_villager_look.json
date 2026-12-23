@@ -1,0 +1,141 @@
+{
+  "description": "Random parity scenario (#132), seed 45414: a player picks up the wheat a villager walks to; the villager keeps looking at where it was (EntityTracker of a removed item).",
+  "tier": "fast",
+  "time": 1000,
+  "difficulty": "normal",
+  "region": [
+    [
+      0,
+      -62,
+      0
+    ],
+    [
+      15,
+      -36,
+      15
+    ]
+  ],
+  "ticks": 75,
+  "setup": [],
+  "entities": [
+    {
+      "name": "p",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        9.5,
+        -60.0,
+        11.5
+      ],
+      "rot": [
+        90.0,
+        0.0
+      ],
+      "inventory": [
+        [
+          0,
+          "minecraft:sand",
+          16
+        ],
+        [
+          1,
+          "minecraft:wheat",
+          8
+        ],
+        [
+          22,
+          "minecraft:golden_apple",
+          2
+        ],
+        [
+          31,
+          "minecraft:ender_pearl",
+          4
+        ]
+      ]
+    },
+    {
+      "name": "m0",
+      "type": "minecraft:villager",
+      "pos": [
+        5.5,
+        -60,
+        15.5
+      ],
+      "rot": [
+        0.0,
+        0.0
+      ],
+      "seed": 623046,
+      "finalize": false
+    }
+  ],
+  "actions": [
+    {
+      "tick": 1,
+      "op": "packet",
+      "entity": "p",
+      "packet": "player_command",
+      "data": "000100",
+      "what": "PlayerCommand { entity_id: 0, action: StartSprinting, data: 0 }",
+      "target": "p"
+    },
+    {
+      "tick": 3,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "4023e92724c3f81ac04dd559b3d07c854027e92724c3f81a00",
+      "what": "MovePlayerPos { x: 9.955376767084136, y: -59.6668, z: 11.955376767084136, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    },
+    {
+      "tick": 11,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "4027b354c97afe39c04df65fd115556f402bb354c97afe3800",
+      "what": "MovePlayerPos { x: 11.850256248725701, y: -59.92479909459768, z: 13.8502562487257, flags: MoveFlags { on_ground: false, horizontal_collision: false } }"
+    },
+    {
+      "tick": 12,
+      "op": "packet",
+      "entity": "p",
+      "packet": "player_command",
+      "data": "000200",
+      "what": "PlayerCommand { entity_id: 0, action: StopSprinting, data: 0 }",
+      "target": "p"
+    },
+    {
+      "tick": 12,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos_rot",
+      "data": "4027fd367300d66dc04e000000000000402bfd367300d66c4296e0004117c00001",
+      "what": "MovePlayerPosRot { x: 11.994556039669272, y: -60.0, z: 13.99455603966927, y_rot: 75.4375, x_rot: 9.484375, flags: MoveFlags { on_ground: true, horizontal_collision: false } }"
+    },
+    {
+      "tick": 13,
+      "op": "packet",
+      "entity": "p",
+      "packet": "set_carried_item",
+      "data": "0001",
+      "what": "SetCarriedItem { slot: 1 }"
+    },
+    {
+      "tick": 35,
+      "op": "packet",
+      "entity": "p",
+      "packet": "player_action",
+      "data": "0500000000000000000000",
+      "what": "PlayerActionPacket { action: DropItem, pos: BlockPos { x: 0, y: 0, z: 0 }, direction: 0, sequence: 0 }"
+    },
+    {
+      "tick": 74,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "4024095089e5f8b4c04e000000000000402f33333333333303",
+      "what": "MovePlayerPos { x: 10.018192586252873, y: -60.0, z: 15.6, flags: MoveFlags { on_ground: true, horizontal_collision: true } }"
+    }
+  ]
+}

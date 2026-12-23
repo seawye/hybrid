@@ -83,9 +83,7 @@ pub(super) fn load(
             h.lock = crate::block::lock::load(nbt);
             h.custom_name = crate::block::container::load_name(nbt);
             (h.loot_table, h.loot_seed) = crate::block::chest_loot::load(nbt);
-            if h.loot_table.is_none() {
-                crate::block::container::load_items(nbt, &mut h.items);
-            }
+            crate::block::container::load_items(nbt, &mut h.items);
             h.cooldown_time = int("TransferCooldown").unwrap_or(-1);
         }
         BlockEntity::EndGateway(gateway) => *gateway = crate::block::portal::Gateway::load(nbt),
@@ -198,7 +196,9 @@ pub(super) fn save(entity: &BlockEntity, state: BlockState, pos: BlockPos) -> Co
         BlockEntity::Hopper(h) => {
             crate::block::lock::save(&h.lock, &mut nbt);
             crate::block::container::save_name(&h.custom_name, &mut nbt);
-            if !crate::block::chest_loot::save(h.loot_table.as_deref(), h.loot_seed, &mut nbt) {
+            if crate::block::chest_loot::save(h.loot_table.as_deref(), h.loot_seed, &mut nbt) {
+                crate::block::container::save_items(&h.items, &mut nbt);
+            } else {
                 crate::block::container::save_items_always(&h.items, &mut nbt);
             }
             nbt.insert("TransferCooldown", Tag::Int(h.cooldown_time));

@@ -88,6 +88,14 @@ decl! {
             pub experience: i32,
             /// Since 1.34. The block entity before a player removed it, as SNBT, or empty.
             pub block_entity: Str,
+            /// Since 1.48. The item entity of each entry of `drops`, made but not yet in the
+            /// world: a handler reads and changes them (their stacks too) with the entity
+            /// functions, and one it removes does not drop. Entity queries leave them out. What
+            /// is left joins the world after the event.
+            pub entities: Items<Uuid>,
+            /// Since 1.48. One byte per entry of `entities`, 1 at the start: a handler sets an
+            /// entry to 0 so that item does not drop.
+            pub add: ItemsMut<u8>,
         }
         /// `BLOCK_GROW`, `BLOCK_FORM`, `BLOCK_SPREAD`, `BLOCK_FADE`, `LEAVES_DECAY` and
         /// `BLOCK_BURN`.
@@ -605,12 +613,14 @@ decl! {
             pub world: WorldHandle,
             /// The composter.
             pub pos: BlockPos,
-            /// The villager ([`Uuid::NIL`] for a hopper).
+            /// The villager or player ([`Uuid::NIL`] for a hopper).
             pub entity: Uuid,
             /// The item.
             pub item: ItemStack,
-            /// Whether the level rises; changeable.
+            /// Whether the level rises; changeable. Before 1.52 it was set for every item.
             pub raise: Bool,
+            /// Since 1.52. By how many levels it rises, 0 for none; changeable.
+            pub levels: i32,
         }
         /// `BLOCK_RECEIVE_GAME_EVENT`. Since 1.3.
         pub struct BlockGameEvent {

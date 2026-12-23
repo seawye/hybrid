@@ -28,9 +28,18 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use bundle::{Bundle, Item};
 
 /// The mounted pack folders and their bundles.
-static MOUNTS: RwLock<Vec<(PathBuf, Arc<Bundle>)>> = RwLock::new(Vec::new());
+static MOUNTS: RwLock<Vec<Mount>> = RwLock::new(Vec::new());
 /// Held while a bundle is opened or built, so one process builds it once.
 static MOUNTING: Mutex<()> = Mutex::new(());
+
+/// A mounted pack folder.
+struct Mount {
+    dir: PathBuf,
+    /// Its bundle file with links resolved: folders that reach one cache through links (a
+    /// server folder per test world) share one opened bundle instead of an index each.
+    file: PathBuf,
+    bundle: Arc<Bundle>,
+}
 
 /// The bundle file of the pack folder `dir`.
 pub fn bundle_path(dir: &Path) -> PathBuf {
@@ -48,7 +57,7 @@ fn resolve(path: &Path) -> Option<(Arc<Bundle>, Option<Item>)> {
     }
     let (rel, bundle) = mounts
         .iter()
-        .find_map(|(dir, bundle)| Some((path.strip_prefix(dir).ok()?, bundle)))?;
+        .find_map(|m| Some((path.strip_prefix(&m.dir).ok()?, &m.bundle)))?;
     let bundle = Arc::clone(bundle);
     drop(mounts);
     let mut item = Bundle::root();
@@ -194,7 +203,7 @@ pub(crate) fn mount_pack(dir: &Path, fresh: bool) {
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
-            .any(|(d, _)| d == dir)
+            .any(|m| m.dir == dir)
     };
     if !fresh && mounted() {
         return;
@@ -202,10 +211,21 @@ pub(crate) fn mount_pack(dir: &Path, fresh: bool) {
     let file = bundle_path(dir);
     let source = dir.file_name().and_then(|n| n.to_str()).unwrap_or_default();
     if !fresh {
+        let real = hybrid_platform::fs::canonicalize(&file).unwrap_or_else(|_| file.clone());
+        let open = MOUNTS
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|m| m.file == real)
+            .map(|m| Arc::clone(&m.bundle));
+        if let Some(bundle) = open {
+            put(dir, real, bundle);
+            return;
+        }
         match Bundle::open(&file, source) {
             Ok(bundle) => {
                 log::debug!("Reading the pack {} from {}", dir.display(), file.display());
-                put(dir, bundle);
+                put(dir, real, Arc::new(bundle));
                 return;
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -221,7 +241,8 @@ pub(crate) fn mount_pack(dir: &Path, fresh: bool) {
                 file.display(),
                 started.elapsed().as_secs_f64()
             );
-            put(dir, bundle);
+            let real = hybrid_platform::fs::canonicalize(&file).unwrap_or(file);
+            put(dir, real, Arc::new(bundle));
         }
         Err(e) => {
             log::warn!(
@@ -233,10 +254,19 @@ pub(crate) fn mount_pack(dir: &Path, fresh: bool) {
     }
 }
 
-fn put(dir: &Path, bundle: Bundle) {
+/// Mounts `bundle` (the file `real`) for `dir`. Folders whose bundle file is gone (a removed
+/// test server folder) are dropped with their bundle; folders on the same file get this one.
+fn put(dir: &Path, real: PathBuf, bundle: Arc<Bundle>) {
     let mut mounts = MOUNTS.write().unwrap_or_else(PoisonError::into_inner);
-    mounts.retain(|(d, _)| d != dir);
-    mounts.push((dir.to_path_buf(), Arc::new(bundle)));
+    mounts.retain(|m| m.dir != dir && bundle_path(&m.dir).exists());
+    for m in mounts.iter_mut().filter(|m| m.file == real) {
+        m.bundle = Arc::clone(&bundle);
+    }
+    mounts.push(Mount {
+        dir: dir.to_path_buf(),
+        file: real,
+        bundle,
+    });
 }
 
 /// Serves `dir` from the file system again and removes its bundle (its folder changed; the next
@@ -245,7 +275,7 @@ pub(crate) fn unmount_pack(dir: &Path) {
     MOUNTS
         .write()
         .unwrap_or_else(PoisonError::into_inner)
-        .retain(|(d, _)| d != dir);
+        .retain(|m| m.dir != dir);
     let _ = hybrid_platform::fs::remove_file(bundle_path(dir));
 }
 
@@ -340,11 +370,11 @@ mod tests {
     }
 
     fn mounted(dir: &Path) -> bool {
-        MOUNTS.read().unwrap().iter().any(|(d, _)| d == dir)
+        MOUNTS.read().unwrap().iter().any(|m| m.dir == dir)
     }
 
     fn forget(dir: &Path) {
-        MOUNTS.write().unwrap().retain(|(d, _)| d != dir);
+        MOUNTS.write().unwrap().retain(|m| m.dir != dir);
     }
 
     #[test]
@@ -374,6 +404,47 @@ mod tests {
         unmount_pack(&dir);
         assert!(!bundle_path(&dir).exists());
         let _ = hybrid_platform::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    /// Server folders that link one cache share its bundle, and a removed one lets it go: a
+    /// test run starting a server per scenario kept an index per server (#1990).
+    #[cfg(unix)]
+    #[test]
+    fn linked_folders_share_one_bundle() {
+        let dir = pack("linked");
+        let cache = dir.parent().unwrap();
+        mount_pack(&dir, false);
+        let links: Vec<PathBuf> = (0..2)
+            .map(|i| {
+                let server = cache.with_extension(format!("server{i}"));
+                let _ = hybrid_platform::fs::remove_dir_all(&server);
+                hybrid_platform::fs::create_dir_all(&server).unwrap();
+                std::os::unix::fs::symlink(cache, server.join("cache")).unwrap();
+                let linked = server.join("cache").join(dir.file_name().unwrap());
+                mount_pack(&linked, false);
+                assert_eq!(snapshot(&linked).0.len(), snapshot(&dir).0.len());
+                linked
+            })
+            .collect();
+        let shared = |linked: &Path| {
+            let mounts = MOUNTS.read().unwrap();
+            let of = |d: &Path| {
+                mounts
+                    .iter()
+                    .find(|m| m.dir == d)
+                    .map(|m| Arc::clone(&m.bundle))
+            };
+            Arc::ptr_eq(&of(&dir).unwrap(), &of(linked).unwrap())
+        };
+        assert!(links.iter().all(|l| shared(l)));
+        let gone = links[0].parent().unwrap().parent().unwrap();
+        hybrid_platform::fs::remove_dir_all(gone).unwrap();
+        mount_pack(&links[1], true);
+        assert!(!mounted(&links[0]) && mounted(&links[1]) && shared(&links[1]));
+        forget(&links[1]);
+        unmount_pack(&dir);
+        let _ = hybrid_platform::fs::remove_dir_all(links[1].parent().unwrap().parent().unwrap());
+        let _ = hybrid_platform::fs::remove_dir_all(cache);
     }
 
     #[test]

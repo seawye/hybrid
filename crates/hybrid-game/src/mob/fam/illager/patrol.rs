@@ -137,6 +137,10 @@ fn spawn_member(level: &mut Level, input: &PatrolInput<'_>, pos: BlockPos, leade
     }) {
         return false;
     }
+    // `EntityType.create`: `canSpawn` refuses pillagers in peaceful.
+    if input.difficulty == Difficulty::Peaceful && !Kind::Pillager.allowed_in_peaceful() {
+        return false;
+    }
     let seed = crate::seeds::new_entity_seed(&level.seeds);
     let mut mob = MobData::new(Kind::Pillager, seed);
     if leader {

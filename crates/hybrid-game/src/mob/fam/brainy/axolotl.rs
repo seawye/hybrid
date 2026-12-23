@@ -292,7 +292,11 @@ pub fn attackables_sensor(t: &mut Tick<'_, '_>) {
 
 /// `finalizeSpawn`: a common variant (bucket spawns keep theirs); the third of a group is a
 /// baby.
-pub fn finalize_spawn(m: &mut MobData, ctx: &mut SpawnContext<'_>) {
+pub fn finalize_spawn(
+    m: &mut MobData,
+    ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
+) {
     if ctx.reason == super::SpawnReason::Bucket {
         return;
     }
@@ -300,12 +304,12 @@ pub fn finalize_spawn(m: &mut MobData, ctx: &mut SpawnContext<'_>) {
     let (a, b) = if let crate::mob::fam::GroupData::Axolotl(a, b) = ctx.group {
         (a, b)
     } else {
-        let a = m.random.next_int_bounded(4);
-        let b = m.random.next_int_bounded(4);
+        let a = random.next_int_bounded(4);
+        let b = random.next_int_bounded(4);
         ctx.group = crate::mob::fam::GroupData::Axolotl(a, b);
         (a, b)
     };
-    state_mut(m).variant = if m.random.next_int_bounded(2) == 0 {
+    state_mut(m).variant = if random.next_int_bounded(2) == 0 {
         a
     } else {
         b
@@ -372,7 +376,7 @@ fn dry_out(t: &mut Tick<'_, '_>) {
         t.mob().air = pre - 1;
         if t.mob_ref().air <= -20 {
             t.mob().air = 0;
-            let kind = t.env.types.named(names::damage_type::DRY_OUT);
+            let kind = t.env.types.dry_out;
             let id = t.id;
             crate::mob::combat::hurt(
                 t.level,

@@ -114,10 +114,15 @@ pub enum EntityAction {
 pub struct HeldAt {
     /// The hotbar slot selected when the packet came.
     pub slot: usize,
-    /// A later packet of the tick swapped this hotbar slot with the offhand
-    /// (`SWAP_ITEM_WITH_OFFHAND`); a second swap of the same slot undoes it. With swaps of
-    /// two different slots only the last one is undone.
-    pub swapped: Option<usize>,
+    /// Where the stacks of the hotbar slots (0 to 8) and of the offhand ([`Self::OFFHAND`])
+    /// are now: later packets of the tick swapped hotbar slots with the offhand
+    /// (`SWAP_ITEM_WITH_OFFHAND`).
+    pub now: [u8; 10],
+}
+
+impl HeldAt {
+    /// The place of the offhand in [`Self::now`], after the hotbar.
+    pub const OFFHAND: u8 = 9;
 }
 
 /// What a player sends to steer its vehicle.
@@ -129,6 +134,9 @@ pub struct VehicleInput {
     pub paddles: (bool, bool),
     /// The last `move_vehicle` since the world took it: position, yaw, pitch, on ground.
     pub moved: Option<(Vec3, f32, f32, bool)>,
+    /// The last `move_vehicle` leads into a chunk the client has no terrain of
+    /// (`movement.unsent-chunk-check`): the vehicle stays.
+    pub held: bool,
     /// The player is in `movement.too-fast-exempt`: no "vehicle moved too quickly" check.
     pub too_fast_exempt: bool,
     /// `player_command` `START_RIDING_JUMP` with its strength, taken by the world.

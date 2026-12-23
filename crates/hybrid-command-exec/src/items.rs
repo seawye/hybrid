@@ -88,8 +88,8 @@ pub fn on_player(
     target: &Target,
     f: impl FnOnce(&mut Level, EntityId) + Send + 'static,
 ) -> bool {
-    if let Some((level, id)) = env.target_level(target) {
-        f(level, id);
+    if let Some((mut level, id)) = env.target_level(target) {
+        f(&mut level, id);
         return true;
     }
     let uuid = target.uuid;
@@ -401,9 +401,14 @@ pub fn drop_for(level: &mut Level, id: EntityId, stack: ItemStack) {
     let Some(uuid) = level.entities.store.get(id).map(|e| e.uuid()) else {
         return;
     };
-    if let Some(item) = spawn_drop(level, id, stack)
+    let drop = hybrid_game::inventory::Drop {
+        stack,
+        thrown: false,
+    };
+    if let Some(item) = hybrid_game::player::drop_in_level(level, id, drop)
         && let Some(data) = level.entities.item_mut(item)
     {
+        data.pickup_delay = 0;
         data.target = Some(uuid);
     }
 }

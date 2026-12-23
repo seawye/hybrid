@@ -230,11 +230,6 @@ pub fn food_nutrition(stack: &ItemStack) -> Option<f32> {
     item::item_id(stack).info().food.map(|f| f.nutrition as f32)
 }
 
-/// Whether the stack is food (`DataComponents.FOOD`).
-pub fn is_food_item(stack: &ItemStack) -> bool {
-    food_nutrition(stack).is_some()
-}
-
 /// `TamableAnimal.tame(player)`: owner, tame flag and persistence.
 pub fn tame_by(m: &mut MobData, owner: u128) {
     crate::mob::tame::tame(m, owner);
@@ -242,8 +237,14 @@ pub fn tame_by(m: &mut MobData, owner: u128) {
 
 /// `AgeableMob.finalizeSpawn` with `AgeableMobGroupData(shouldSpawnBaby, chance)`: later
 /// members of a spawn group may be babies.
-pub fn ageable_group(m: &mut MobData, ctx: &SpawnContext<'_>, spawn_baby: bool, chance: f32) {
-    if spawn_baby && ctx.group_index > 0 && m.random.next_float() <= chance {
+pub fn ageable_group(
+    m: &mut MobData,
+    ctx: &SpawnContext<'_>,
+    spawn_baby: bool,
+    chance: f32,
+    random: &mut crate::mob::fam::SpawnRandom,
+) {
+    if spawn_baby && ctx.group_index > 0 && random.next_float() <= chance {
         m.age = crate::mob::age_lock::baby_start_age(m.kind);
         m.baby = true;
     }
@@ -612,20 +613,21 @@ impl FamilyHooks for Hooks {
         game_data: Option<&hybrid_gamedata::GameData>,
         m: &mut MobData,
         ctx: &mut SpawnContext<'_>,
+        random: &mut crate::mob::fam::SpawnRandom,
     ) {
         match m.kind {
             k if is_horse(k) && !matches!(k, Kind::Llama | Kind::TraderLlama) => {
-                horse::finalize_spawn(game_data, m, ctx);
+                horse::finalize_spawn(game_data, m, ctx, random);
             }
-            Kind::Llama | Kind::TraderLlama => llama::finalize_spawn(m, ctx),
-            Kind::Wolf => wolf::finalize_spawn(game_data, m, ctx),
-            Kind::Cat | Kind::Ocelot => feline::finalize_spawn(game_data, m, ctx),
-            Kind::Parrot => parrot::finalize_spawn(m, ctx),
-            Kind::Fox => fox::finalize_spawn(m, ctx),
-            Kind::Panda => panda::finalize_spawn(m, ctx),
-            Kind::PolarBear => polar_bear::finalize_spawn(m, ctx),
-            Kind::Rabbit => rabbit::finalize_spawn(m, ctx),
-            _ => ageable_group(m, ctx, true, 0.05),
+            Kind::Llama | Kind::TraderLlama => llama::finalize_spawn(m, ctx, random),
+            Kind::Wolf => wolf::finalize_spawn(game_data, m, ctx, random),
+            Kind::Cat | Kind::Ocelot => feline::finalize_spawn(game_data, m, ctx, random),
+            Kind::Parrot => parrot::finalize_spawn(m, ctx, random),
+            Kind::Fox => fox::finalize_spawn(m, ctx, random),
+            Kind::Panda => panda::finalize_spawn(m, ctx, random),
+            Kind::PolarBear => polar_bear::finalize_spawn(m, ctx, random),
+            Kind::Rabbit => rabbit::finalize_spawn(m, ctx, random),
+            _ => ageable_group(m, ctx, true, 0.05, random),
         }
     }
 
@@ -656,6 +658,7 @@ impl FamilyHooks for Hooks {
         match t.mob_ref().kind {
             k if is_horse(k) => horse::ai_step_start(t),
             Kind::Parrot => parrot::ai_step_start(t),
+            Kind::Fox => fox::ai_step_start(t),
             _ => {}
         }
     }
@@ -751,9 +754,7 @@ impl FamilyHooks for Hooks {
         let Some(kind) = h.ents.mob(h.target).map(|m| m.kind) else {
             return;
         };
-        if is_horse(kind) {
-            horse::on_die(h);
-        } else if kind == Kind::Fox {
+        if kind == Kind::Fox {
             fox::on_die(h);
         }
     }

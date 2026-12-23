@@ -98,6 +98,16 @@ impl std::fmt::Debug for Replies {
     }
 }
 
+/// The known packs of the configuration, shared by both halves.
+#[derive(Debug, Default)]
+struct KnownPacks {
+    /// The packs the server offered last (fields of its `select_known_packs`), if all of them
+    /// are Vanilla's.
+    offered: Option<Vec<u8>>,
+    /// The client did not confirm its version's core pack: it needs every entry with its data.
+    unconfirmed: bool,
+}
+
 /// Most replies that may wait (each answers a server packet; the server sends few of them).
 const MAX_REPLIES: usize = 256;
 
@@ -110,7 +120,9 @@ pub struct Adapter {
 
 impl Adapter {
     /// Steps from `version` up to the current version, starting in `state`.
-    pub(crate) fn new(version: Version, state: State) -> Self {
+    /// `blocks`: the block state table of the step 26.4 → 26.3 with the server owner's
+    /// stand-ins, if any apply to the version.
+    pub(crate) fn new(version: Version, state: State, blocks: Option<Arc<[u16]>>) -> Self {
         let mut cbs = Vec::new();
         let mut sbs = Vec::new();
         for t in crate::LEGACY_STEPS.iter().chain(crate::STEPS) {
@@ -128,7 +140,7 @@ impl Adapter {
             sbs.push(sb);
         }
         if version.protocol <= crate::generated::v26_3::PROTOCOL {
-            let (cb, sb) = crate::v26_3::open(!cbs.is_empty());
+            let (cb, sb) = crate::v26_3::open(!cbs.is_empty(), blocks);
             cbs.push(cb);
             sbs.push(sb);
         }
@@ -136,11 +148,13 @@ impl Adapter {
         cbs.push(cb);
         sbs.push(sb);
         let replies = Arc::new(Replies::default());
+        let packs = Arc::new(Mutex::new(KnownPacks::default()));
         Self {
             serverbound: ServerboundHalf {
                 version,
                 state,
                 replies: Arc::clone(&replies),
+                packs: Arc::clone(&packs),
                 steps: sbs,
                 bufs: [Vec::new(), Vec::new()],
                 last: 0,
@@ -157,6 +171,7 @@ impl Adapter {
                 entities: HashMap::new(),
                 extra: std::cell::RefCell::new(Vec::new()),
                 replies,
+                packs,
                 replied: std::cell::RefCell::new(Vec::new()),
                 pending: std::collections::VecDeque::new(),
                 held: Vec::new(),
@@ -181,6 +196,7 @@ pub struct ServerboundHalf {
     state: State,
     /// What the clientbound half answered in the client's place.
     replies: Arc<Replies>,
+    packs: Arc<Mutex<KnownPacks>>,
     /// Oldest step first.
     steps: Vec<Box<dyn ServerboundStep>>,
     bufs: [Vec<u8>; 2],
@@ -203,7 +219,11 @@ impl ServerboundHalf {
     /// Translates one packet body from the client into the server's version. `None` drops it.
     /// Packets the translation adds come from [`pending`](Self::pending) afterwards.
     pub fn translate<'s>(&'s mut self, body: &[u8]) -> Result<Option<&'s [u8]>> {
+        let configuration = self.state == State::Configuration;
         let ok = self.run(0, body)?;
+        if configuration && ok {
+            self.known_packs(body)?;
+        }
         if self.deferred.is_empty() {
             return Ok(ok.then(|| self.translated()));
         }
@@ -223,6 +243,32 @@ impl ServerboundHalf {
             }
             None => Ok(self.pending()),
         }
+    }
+
+    /// Follows the client's answer `body` to `select_known_packs`. For a client that does not
+    /// confirm its core pack the server gets the answer of one that does: it then names its
+    /// built-in entries, and the clientbound half adds the data of the client's own version
+    /// ([`crate::builtin`]) instead of translating the newer version's.
+    fn known_packs(&mut self, body: &[u8]) -> Result<()> {
+        use ids::configuration::serverbound::SELECT_KNOWN_PACKS;
+        if packet_id(self.translated())? != SELECT_KNOWN_PACKS {
+            return Ok(());
+        }
+        let mut r = Reader::new(body);
+        r.varint()?;
+        let names = self.version.names;
+        let confirmed = crate::common::packs(&mut r)?
+            .iter()
+            .any(|p| p.0 == "minecraft" && p.1 == "core" && names.contains(&p.2));
+        let mut packs = self.packs.lock().unwrap_or_else(PoisonError::into_inner);
+        packs.unconfirmed = !confirmed;
+        if !confirmed && let Some(offered) = &packs.offered {
+            self.held.clear();
+            hybrid_protocol::codec::write_varint(&mut self.held, SELECT_KNOWN_PACKS);
+            self.held.extend_from_slice(offered);
+            self.last = HELD;
+        }
+        Ok(())
     }
 
     /// The next packet a translation added or the clientbound half answered in the client's
@@ -355,6 +401,7 @@ pub struct ClientboundHalf {
     extra: std::cell::RefCell<Vec<Vec<u8>>>,
     /// Shared with the serverbound half.
     replies: Arc<Replies>,
+    packs: Arc<Mutex<KnownPacks>>,
     /// Replies of the step being run.
     replied: std::cell::RefCell<Vec<Vec<u8>>>,
     /// Translated additional packets not yet taken ([`Self::pending`]).
@@ -477,6 +524,8 @@ impl ClientboundHalf {
 
     fn run<'s>(&'s mut self, body: &[u8]) -> Result<Option<&'s [u8]>> {
         let state = self.state;
+        // The client needs the data of the entries that come by name.
+        let fill = state == State::Configuration && self.known_packs(body)?;
         if let Ok(id) = packet_id(body) {
             self.state = match (state, id) {
                 (State::Login, ids::login::clientbound::LOGIN_FINISHED)
@@ -498,7 +547,7 @@ impl ClientboundHalf {
             let [a, b] = &mut self.bufs;
             let (mut input, mut output) = (a, b);
             input.clear();
-            input.extend_from_slice(body);
+            crate::hover::to_old(self.version.protocol, body, input)?;
             for k in (0..self.steps.len()).rev() {
                 let (lower, newer) = self.steps.split_at_mut(k.saturating_add(1));
                 let Some(step) = lower.last_mut() else { break };
@@ -524,11 +573,34 @@ impl ClientboundHalf {
         if !extra.is_empty() {
             self.run_extra(state, extra)?;
         }
-        let out = self
-            .bufs
-            .get(usize::from(!in_a))
-            .map_or(&[][..], Vec::as_slice);
+        let [a, b] = &mut self.bufs;
+        let (out, spare) = if in_a { (a, b) } else { (b, a) };
+        if fill && kept && crate::builtin::fill(self.version.protocol, out, spare)? {
+            return Ok(Some(spare));
+        }
         Ok(kept.then_some(out))
+    }
+
+    /// Follows the packs the server offers (`body`: a configuration packet). Returns whether it
+    /// is the `registry_data` of a client that did not confirm its core pack.
+    fn known_packs(&self, body: &[u8]) -> Result<bool> {
+        use ids::configuration::clientbound as cb;
+        let mut r = Reader::new(body);
+        let id = r.varint()?;
+        if id != cb::SELECT_KNOWN_PACKS && id != cb::REGISTRY_DATA {
+            return Ok(false);
+        }
+        let mut packs = self.packs.lock().unwrap_or_else(PoisonError::into_inner);
+        if id == cb::REGISTRY_DATA {
+            return Ok(packs.unconfirmed);
+        }
+        let fields = r.rest().to_vec();
+        let vanilla = crate::common::packs(&mut r)?
+            .iter()
+            .all(|p| p.0 == "minecraft");
+        packs.offered = vanilla.then_some(fields);
+        packs.unconfirmed = false;
+        Ok(false)
     }
 
     /// Translates a shared packet: once for all receivers of this version when the translation

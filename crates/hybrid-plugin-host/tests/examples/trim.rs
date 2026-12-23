@@ -363,15 +363,14 @@ fn trim_plugin_trims_through_the_server() {
     let dir = std::env::temp_dir().join(format!("hybrid-plugin-trim-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let plugins = dir.join("plugins");
-    let library = super::target()
-        .join("debug")
-        .join(loader::library_file(&super::library_name(&folder)));
+    let library = super::built().join(loader::library_file(&super::library_name(&folder)));
     let id = super::install(&plugins, &folder, &library);
     let host = PluginHost::load(
         &plugins,
         Settings {
             enabled: true,
             skip_crashed: false,
+            required: Vec::new(),
             data_version: 1,
             ..Settings::default()
         },

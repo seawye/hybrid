@@ -139,7 +139,9 @@ impl LoadRates {
             .or_else(|| (self.divisor > 1).then_some(OVERLOAD_LOAD_RATE));
         self.rate = limit.map(|limit| limit / divisor);
         if self.rate.is_none() {
-            self.budgets.clear();
+            // A player can stop sending moves while its tickets are catching up.
+            // Keep just those moves until the next ticket update.
+            self.budgets.retain(|_, (_, pending)| *pending);
         }
     }
 
@@ -159,11 +161,13 @@ impl LoadRates {
     ) -> Option<ChunkPos> {
         let unlimited = moved.then_some(center);
         let Some(rate) = self.rate else {
-            return unlimited;
+            let pending = !self.budgets.is_empty() && self.budgets.remove(&id).is_some();
+            return (moved || pending).then_some(center);
         };
         let entry = self.budgets.entry(id).or_insert((rate, false));
         entry.0 = (entry.0 + rate / 20.0).min(rate);
         let Some(old) = old else {
+            entry.1 = false;
             return unlimited;
         };
         if old == center || !moved && !entry.1 {
@@ -207,11 +211,10 @@ impl LoadRates {
 }
 
 /// The `spectatorsGenerateChunks` rule (`ChunkMap.skipPlayer`).
-pub(super) fn spectators_generate_chunks(global: &crate::global::Global) -> bool {
-    global
-        .world
-        .level
-        .rules()
+pub(super) fn spectators_generate_chunks(level: &hybrid_game::level::Level) -> bool {
+    level
+        .values
+        .rules
         .bool(hybrid_game::survival::Rule::SPECTATORS_GENERATE_CHUNKS)
 }
 
@@ -221,11 +224,11 @@ impl super::ServerWorld {
     /// entered another chunk has its tickets there before the next tick, and the chunks that
     /// start ticking with them run their due ticks in it (#774). Throttled tickets follow in
     /// [`super::ServerWorld::update_player_tickets`].
-    pub(super) fn move_tickets_after_packets(&mut self, global: &crate::global::Global) {
+    pub(super) fn move_tickets_after_packets(&mut self) {
         if self.load_rates.rate.is_some() {
             return;
         }
-        let spectators_generate_chunks = spectators_generate_chunks(global);
+        let spectators_generate_chunks = spectators_generate_chunks(&self.level);
         let mut moved = false;
         for (id, player) in self.level.entities.all_players() {
             let center = player.chunk_view.center;
@@ -269,5 +272,26 @@ impl Focus {
                 .take(MAX_FOCUS),
         );
         chunks.set_focus(&self.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ticket_regression_lifting_overload_finishes_only_deferred_moves() {
+        let mut rates = LoadRates::default();
+        rates.set_divisor(2);
+        use hybrid_base::slot_map::{RawKey, SlotKey};
+        let id = EntityId::from_raw(RawKey::from_bits(1 << 32 | 1).expect("live key"));
+        let from = ChunkPos::new(0, 0);
+        let to = ChunkPos::new(3, 0);
+        let step = rates.target(id, Some(from), to, 16, true);
+        assert_eq!(step, Some(ChunkPos::new(1, 0)));
+        assert_eq!(rates.target(id, step, to, 16, false), None);
+        rates.set_divisor(1);
+        assert_eq!(rates.target(id, step, to, 16, false), Some(to));
+        assert_eq!(rates.target(id, Some(to), from, 16, false), None);
     }
 }

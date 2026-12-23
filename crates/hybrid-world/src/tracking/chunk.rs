@@ -24,7 +24,7 @@ use hybrid_data::entity::EntityTypeId;
 use rustc_hash::FxHashMap;
 
 use super::{
-    EntityTracker, EntityTrackerProvider, EntityUpdate, TrackerInput, TrackerOutput,
+    EntityTracker, EntityTrackerProvider, EntityUpdate, SeenBy, TrackerInput, TrackerOutput,
     TrackerSettings, Viewer, ViewerSpan,
 };
 use crate::entity::push_grown;
@@ -100,9 +100,8 @@ struct Tracked {
     section: Option<SectionPos>,
     /// Chunk it is registered under in `by_chunk`.
     chunk: Option<ChunkPos>,
-    /// Viewers that see it.
-    seen_by: Vec<EntityId>,
-    /// The slots of the viewers that see it: the pair checks of an entity that moved test
+    /// The slots of the viewers that see it (the viewers themselves are the level's,
+    /// [`SeenBy`]): the pair checks of an entity that moved test
     /// one bit set instead of each viewer's.
     seen_slots: SlotSet,
     sync: SyncState,
@@ -291,7 +290,7 @@ impl ChunkTracker {
 
     /// Starts tracking the entities this update sees for the first time (`ChunkMap.addEntity`
     /// puts them into `entityMap`); their pairing follows as a section change.
-    fn admit_new(&mut self, input: &TrackerInput<'_>, out: &mut TrackerOutput) {
+    fn admit_new(&mut self, input: &TrackerInput<'_>, seen: &mut SeenBy, out: &mut TrackerOutput) {
         let core = input.entities.columns();
         for row in 0..core.id.len() {
             let id = core.id[row];
@@ -314,10 +313,12 @@ impl ChunkTracker {
                     &self.viewer_slot,
                     &mut self.viewers,
                     self.crowd.as_deref_mut(),
+                    seen,
                     out,
                 );
             }
             self.entity_map.insert(core.network_id[row].0, i);
+            seen.start(id, 0);
             self.tracked[i as usize] = Some(Tracked {
                 id,
                 row: 0,
@@ -326,7 +327,6 @@ impl ChunkTracker {
                 kind: core.kind[row],
                 section: None,
                 chunk: None,
-                seen_by: Vec::new(),
                 seen_slots: SlotSet::default(),
                 sync: SyncState::new(core, row),
             });
@@ -334,7 +334,7 @@ impl ChunkTracker {
     }
 
     /// Sends `Remove` for despawned entities and forgets them.
-    fn forget_removed(&mut self, store: &EntityStore, out: &mut TrackerOutput) {
+    fn forget_removed(&mut self, store: &EntityStore, seen: &mut SeenBy, out: &mut TrackerOutput) {
         for change in store.changes() {
             // An entity that entered and left since the last call was never tracked: nothing.
             let LevelChange::Left(removed) = change else {
@@ -355,6 +355,7 @@ impl ChunkTracker {
                 &self.viewer_slot,
                 &mut self.viewers,
                 self.crowd.as_deref_mut(),
+                seen,
                 out,
             );
         }
@@ -363,7 +364,7 @@ impl ChunkTracker {
     /// Takes over the current viewers: registers squares, notes new viewers and view changes
     /// in `moved`, and drops viewers that left (without packets: their client is gone, changes
     /// dimension, which clears its entities, or got its removals through [`ChunkTracker::seen_of`]).
-    fn sync_viewers(&mut self, input: &TrackerInput<'_>) {
+    fn sync_viewers(&mut self, input: &TrackerInput<'_>, seen: &mut SeenBy) {
         let core = input.entities.columns();
         for state in self.viewers.iter_mut().flatten() {
             state.present = false;
@@ -458,7 +459,9 @@ impl ChunkTracker {
             move_square(&mut self.nearby, slot, state.square, None, self.radius);
             for i in state.viewing.iter() {
                 if let Some(Some(tracked)) = self.tracked.get_mut(i as usize) {
-                    remove_unordered(&mut tracked.seen_by, state.entity);
+                    if let Some(list) = seen.list_mut(tracked.id) {
+                        remove_unordered(list, state.entity);
+                    }
                     tracked.seen_slots.remove(slot);
                 }
             }
@@ -564,6 +567,7 @@ fn fill_order(
     }));
 }
 
+#[allow(clippy::too_many_arguments, reason = "the tracker's parts it changes")]
 fn forget(
     tracked: &Tracked,
     entity_map: &mut JavaIntMap<u32>,
@@ -571,6 +575,7 @@ fn forget(
     viewer_slot: &[u32],
     viewers: &mut [Option<ViewerState>],
     mut crowd: Option<&mut Crowd>,
+    seen: &mut SeenBy,
     out: &mut TrackerOutput,
 ) {
     let i = index(tracked.id);
@@ -580,7 +585,8 @@ fn forget(
     if let Some(chunk) = tracked.chunk {
         remove_from(by_chunk, chunk.as_long(), i);
     }
-    for &viewer in &tracked.seen_by {
+    let seen_by = seen.end(tracked.id);
+    for &viewer in &seen_by {
         if let Some(slot) = viewer_of(viewer_slot, viewers, viewer)
             && let Some(Some(state)) = viewers.get_mut(slot as usize)
         {
@@ -590,7 +596,7 @@ fn forget(
             }
         }
     }
-    let span = out.push_viewers(tracked.seen_by.iter().copied());
+    let span = out.push_viewers(seen_by);
     out.push(tracked.id, tracked.network_id, EntityUpdate::Remove, span);
 }
 
@@ -619,14 +625,6 @@ impl EntityTracker for ChunkTracker {
         self.adopted = Vec::new();
     }
 
-    fn seen_by(&self, entity: EntityId) -> &[EntityId] {
-        self.tracked
-            .get(index(entity) as usize)
-            .and_then(Option::as_ref)
-            .filter(|t| t.id == entity)
-            .map_or(&[], |t| &t.seen_by)
-    }
-
     fn pairs_at_once(&self) -> bool {
         true
     }
@@ -634,10 +632,11 @@ impl EntityTracker for ChunkTracker {
     fn adopt(
         &mut self,
         input: &TrackerInput<'_>,
+        seen: &mut SeenBy,
         pairing: (EntityId, &[EntityId], &EntityUpdate),
         out: &mut TrackerOutput,
     ) {
-        self.adopt_entity(input, pairing, out);
+        self.adopt_entity(input, seen, pairing, out);
     }
 
     fn tracked_count(&self) -> Option<usize> {
@@ -672,7 +671,30 @@ impl EntityTracker for ChunkTracker {
         );
     }
 
-    fn send_changes(&mut self, input: &TrackerInput<'_>, out: &mut TrackerOutput) {
+    fn unpair(
+        &mut self,
+        seen: &mut SeenBy,
+        entity: EntityId,
+        viewer: EntityId,
+    ) -> Option<NetworkId> {
+        let i = index(entity);
+        let slot = viewer_of(&self.viewer_slot, &self.viewers, viewer)?;
+        let entry = self.tracked.get_mut(i as usize)?.as_mut();
+        let entry = entry.filter(|t| t.id == entity && t.seen_slots.contains(slot))?;
+        entry.seen_slots.remove(slot);
+        if let Some(Some(state)) = self.viewers.get_mut(slot as usize) {
+            state.viewing.remove(i);
+        }
+        if let Some(list) = seen.list_mut(entity) {
+            remove_unordered(list, viewer);
+        }
+        if let Some(crowd) = self.crowd.as_deref_mut() {
+            crowd.pair_changed(i, slot, entry.kind, false);
+        }
+        Some(entry.network_id)
+    }
+
+    fn send_changes(&mut self, input: &TrackerInput<'_>, seen: &SeenBy, out: &mut TrackerOutput) {
         let core = input.entities.columns();
         let scale = input.update_scale;
         fill_order(&self.entity_map, &self.tracked, input, &mut self.order);
@@ -696,8 +718,9 @@ impl EntityTracker for ChunkTracker {
             }
             entry.row = u32::try_from(row).unwrap_or(u32::MAX);
             let is_viewer = viewer_of(viewer_slot, viewers, id).is_some();
+            let seen_by = seen.get(id);
             match crowd.as_deref_mut().filter(|c| c.tiers(entry.kind)) {
-                None => send::send_changes(entry, None, core, row, is_viewer, scale, out),
+                None => send::send_changes(entry, seen_by, None, core, row, is_viewer, scale, out),
                 Some(crowd) => {
                     let far_due = crowd.far_due(entry.sync.tick_count, scale);
                     if far_due || sends(entry, core, row, scale) {
@@ -705,16 +728,22 @@ impl EntityTracker for ChunkTracker {
                     } else {
                         crowd.clear_tiers();
                     }
-                    send::send_changes(entry, Some(&crowd.near), core, row, is_viewer, scale, out);
+                    let movers = Some(crowd.near.as_slice());
+                    send::send_changes(entry, seen_by, movers, core, row, is_viewer, scale, out);
                     crowd.send_far(entry, core, row, out);
                 }
             }
         }
     }
 
-    fn pair_changes(&mut self, input: &TrackerInput<'_>, out: &mut TrackerOutput) {
+    fn pair_changes(
+        &mut self,
+        input: &TrackerInput<'_>,
+        seen: &mut SeenBy,
+        out: &mut TrackerOutput,
+    ) {
         let core = input.entities.columns();
-        self.forget_removed(input.entities, out);
+        self.forget_removed(input.entities, seen, out);
         // The viewers where they are now; their sections and views stay as the last update
         // saw them, for its re-checks.
         for state in self.viewers.iter_mut().flatten() {
@@ -752,6 +781,7 @@ impl EntityTracker for ChunkTracker {
             settings,
             viewers,
             crowd: crowd.as_deref_mut(),
+            seen,
             added,
             gone,
         };
@@ -786,11 +816,13 @@ impl EntityTracker for ChunkTracker {
                         viewer_slot,
                         pairing.viewers,
                         crowd,
+                        pairing.seen,
                         out,
                     );
                 }
                 by_chunk.entry(chunk.as_long()).or_default().push(i);
                 entity_map.insert(core.network_id[row].0, i);
+                pairing.seen.start(id, 0);
                 *slot = Some(Tracked {
                     id,
                     row: u32::try_from(row).unwrap_or(u32::MAX),
@@ -799,7 +831,6 @@ impl EntityTracker for ChunkTracker {
                     kind: core.kind[row],
                     section: Some(core.section[row]),
                     chunk: Some(chunk),
-                    seen_by: Vec::new(),
                     seen_slots: SlotSet::default(),
                     sync: SyncState::new(core, row),
                 });
@@ -824,13 +855,13 @@ impl EntityTracker for ChunkTracker {
         adopted.clear();
     }
 
-    fn update(&mut self, input: &TrackerInput<'_>, out: &mut TrackerOutput) {
+    fn update(&mut self, input: &TrackerInput<'_>, seen: &mut SeenBy, out: &mut TrackerOutput) {
         let store = input.entities;
         let core = input.entities.columns();
         self.stamp = self.stamp.wrapping_add(1);
         self.moved.clear();
-        self.forget_removed(store, out);
-        self.sync_viewers(input);
+        self.forget_removed(store, seen, out);
+        self.sync_viewers(input, seen);
         // Viewers the server moved for their client: check them again.
         for &viewer in input.moved_viewers {
             if let Some(slot) = viewer_of(&self.viewer_slot, &self.viewers, viewer)
@@ -840,7 +871,7 @@ impl EntityTracker for ChunkTracker {
                 queue(&mut self.moved, state, slot, self.stamp);
             }
         }
-        self.admit_new(input, out);
+        self.admit_new(input, seen, out);
         fill_order(&self.entity_map, &self.tracked, input, &mut self.order);
         self.find_section_changes(input);
 
@@ -874,6 +905,7 @@ impl EntityTracker for ChunkTracker {
             settings,
             viewers,
             crowd: crowd.as_deref_mut(),
+            seen,
             added,
             gone,
         };
@@ -898,20 +930,23 @@ impl EntityTracker for ChunkTracker {
                     viewer_slot,
                     pairing.viewers,
                     pairing.crowd.as_deref_mut(),
+                    pairing.seen,
                     out,
                 );
             }
-            let entry = slot.get_or_insert_with(|| Tracked {
-                id,
-                row: 0,
-                stamp: 0,
-                network_id: core.network_id[row],
-                kind: core.kind[row],
-                section: None,
-                chunk: None,
-                seen_by: Vec::new(),
-                seen_slots: SlotSet::default(),
-                sync: SyncState::new(core, row),
+            let entry = slot.get_or_insert_with(|| {
+                pairing.seen.start(id, 0);
+                Tracked {
+                    id,
+                    row: 0,
+                    stamp: 0,
+                    network_id: core.network_id[row],
+                    kind: core.kind[row],
+                    section: None,
+                    chunk: None,
+                    seen_slots: SlotSet::default(),
+                    sync: SyncState::new(core, row),
+                }
             });
             entry.row = u32::try_from(row).unwrap_or(u32::MAX);
             entry.stamp = stamp;
@@ -1270,6 +1305,8 @@ struct Pairing<'a, 'i> {
     settings: &'a TrackerSettings,
     viewers: &'a mut Vec<Option<ViewerState>>,
     crowd: Option<&'a mut Crowd>,
+    /// The level's viewer lists ([`SeenBy`]).
+    seen: &'a mut SeenBy,
     added: &'a mut Vec<EntityId>,
     gone: &'a mut Vec<EntityId>,
 }
@@ -1324,15 +1361,20 @@ impl Pairing<'_, '_> {
             if visible == seen {
                 continue;
             }
+            let seen_by = self.seen.list_mut(id);
             if visible {
                 state.viewing.insert(i);
                 entry.seen_slots.insert(slot);
-                push_grown(&mut entry.seen_by, state.entity);
+                if let Some(seen_by) = seen_by {
+                    push_grown(seen_by, state.entity);
+                }
                 self.added.push(state.entity);
             } else {
                 state.viewing.remove(i);
                 entry.seen_slots.remove(slot);
-                remove_unordered(&mut entry.seen_by, state.entity);
+                if let Some(seen_by) = seen_by {
+                    remove_unordered(seen_by, state.entity);
+                }
                 self.gone.push(state.entity);
             }
             if let Some(crowd) = self.crowd.as_deref_mut() {

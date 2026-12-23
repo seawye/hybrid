@@ -574,20 +574,18 @@ fn apply_ominous(level: &mut Level, pos: BlockPos) {
             let at = e.pos();
             level.level_event(None, 3012, BlockPos::containing(at.x, at.y, at.z), 0);
             // `Mob.dropPreservedEquipment`: what the mob picked up drops.
-            let mut preserved = Vec::new();
-            if let Some(m) = level.entities.mob_mut(id) {
-                for slot in crate::equip::SLOTS {
-                    if m.equipment.drop_chance(slot) > 1.0 && !m.equipment.get(slot).is_empty() {
-                        preserved.push(std::mem::take(
-                            &mut m.equipment.items[usize::from(slot.ordinal())],
-                        ));
-                    }
+            for slot in crate::equip::SLOTS {
+                let Some(m) = level.entities.mob_mut(id) else {
+                    break;
+                };
+                if m.equipment.drop_chance(slot) <= 1.0 || m.equipment.get(slot).is_empty() {
+                    continue;
                 }
-            }
-            for stack in preserved {
+                let (stack, equipped) = crate::equip::mob_swap_slot(m, slot, ItemStack::default());
+                equipped.emit(level, id);
                 super::drops::spawn_item_moving(level, at, stack, None, 10, None);
             }
-            level.entities.despawn(id);
+            level.despawn(id);
         }
     }
     mark_updated(level, pos);
@@ -673,6 +671,8 @@ fn spawn_mob(level: &mut Level, pos: BlockPos) -> Option<(u128, EntityId)> {
     let (mut mob, at) = create_mob(level, &data, spawn_pos)?;
     let y_rot = level.random().next_float() * 360.0;
     if !mob_spawn_checks(level, &mob, at, false) {
+        // The rejected mob was created all the same: its entity id is taken.
+        let _ = level.network_ids().next();
         return None;
     }
     let extra = if data.has_no_configuration() {

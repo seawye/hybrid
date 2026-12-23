@@ -5,6 +5,8 @@ use super::{
     new_block_entity, save, saved_components,
 };
 use crate::level::update;
+use hybrid_item::item_nbt::{component_from_nbt, stack_from_nbt};
+use hybrid_protocol::components_nbt::type_by_name;
 
 impl Level {
     /// Apply top-level replacements and deletions to the target block as one change.
@@ -130,7 +132,7 @@ impl Level {
         }
         let mut bytes = Vec::new();
         hybrid_nbt::write::write_named("", &nbt, &mut bytes).ok()?;
-        let mut budget = hybrid_nbt::Budget::network();
+        let mut budget = hybrid_nbt::Budget::input(bytes.len());
         hybrid_nbt::read::read_named(&mut bytes.as_slice(), &mut budget).ok()?;
         Some((entity, nbt))
     }
@@ -196,9 +198,10 @@ fn omitted_default(key: &str, value: &Tag) -> bool {
 fn equivalent(a: &Tag, b: &Tag) -> bool {
     match (a, b) {
         (Tag::Compound(x), Tag::Compound(y)) => {
-            x.len() == y.len()
+            let equal = x.len() == y.len()
                 && x.iter()
-                    .all(|(k, v)| y.get(k).is_some_and(|other| equivalent(v, other)))
+                    .all(|(k, v)| y.get(k).is_some_and(|other| equivalent(v, other)));
+            equal || same_item(x, y)
         }
         (Tag::List(x), Tag::List(y)) => {
             x.0.len() == y.0.len()
@@ -209,4 +212,32 @@ fn equivalent(a: &Tag, b: &Tag) -> bool {
         }
         _ => a == b,
     }
+}
+
+/// Whether an item reads back whole though its saved form spells it differently: a count of 1
+/// or a component's default written out, components in another order.
+fn same_item(given: &Compound, saved: &Compound) -> bool {
+    let number =
+        |c: &Compound, key: &str, default: Option<i64>| c.get(key).map_or(default, Tag::as_i64);
+    let known = |key: &str| matches!(key, "id" | "count" | "components" | "Slot");
+    let whole = match given.get("components") {
+        None => true,
+        Some(Tag::Compound(components)) => {
+            components
+                .iter()
+                .all(|(key, value)| match key.strip_prefix('!') {
+                    Some(name) => type_by_name(name).is_some(),
+                    None => {
+                        type_by_name(key).is_some_and(|t| component_from_nbt(t, value).is_some())
+                    }
+                })
+        }
+        Some(_) => false,
+    };
+    whole
+        && given.iter().all(|(key, _)| known(key))
+        && number(given, "count", Some(1)) == number(saved, "count", Some(1))
+        && number(given, "Slot", None) == number(saved, "Slot", None)
+        && !stack_from_nbt(saved).is_empty()
+        && stack_from_nbt(given) == stack_from_nbt(saved)
 }

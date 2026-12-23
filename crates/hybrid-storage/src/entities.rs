@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use hybrid_base::ChunkPos;
 use hybrid_base::hash::FxHashMap;
 use hybrid_data::version::DATA_VERSION;
-use hybrid_nbt::{Budget, Compound, List, Tag};
+use hybrid_nbt::{Compound, List, Tag};
 
 use crate::compression::Compression;
 use crate::region::RegionFile;
@@ -63,14 +63,16 @@ impl EntityStorage {
             return Ok(Vec::new());
         };
         let bytes = compression.decompress(&data)?;
-        let mut root =
-            hybrid_nbt::read::read_named(&mut bytes.as_slice(), &mut Budget::record(bytes.len()))
-                .map_err(|e| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("entities {pos:?}: {e:?}"),
-                )
-            })?;
+        let mut root = hybrid_nbt::read::read_named(
+            &mut bytes.as_slice(),
+            &mut crate::compression::record_budget(&bytes)?,
+        )
+        .map_err(|e| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("entities {pos:?}: {e:?}"),
+            )
+        })?;
         if crate::datafix::is_old(crate::datafix::data_version(&root)) {
             crate::datafix::upgrade_entity_chunk(&mut root);
         }

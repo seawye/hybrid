@@ -101,6 +101,8 @@ pub struct SnapshotWorld {
     pub folder: String,
     /// The folder of its chunks, relative to the server folder.
     pub dimension_dir: String,
+    /// The UUID plugins know it by.
+    pub uid: u128,
     /// Its dimension type key.
     pub dimension_type: String,
     /// Lowest block Y.
@@ -502,6 +504,7 @@ impl api::WorldsGlobal for GlobalSnapshot {
             height: w.height,
             dimension_type: Str::new(&w.dimension_type),
             dimension_dir: Str::new(&w.dimension_dir),
+            uid: Uuid::from_u128(w.uid),
         });
         Ok(())
     }

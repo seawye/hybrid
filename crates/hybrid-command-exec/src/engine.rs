@@ -1290,7 +1290,7 @@ fn forward_remote(
         env.frame.run_in_world(world, move |w| {
             let (level, server_frame) = w.level_and_frame();
             let global = server_frame.parts();
-            let mut engine = super::functions::new_engine(&global);
+            let mut engine = super::functions::new_engine(&global, world);
             let frame = engine.top_frame(Callback::Empty);
             engine.queue_next(Entry {
                 frame,
@@ -1308,7 +1308,7 @@ fn forward_remote(
                 level,
                 global: &global,
                 world,
-                others: Vec::new(),
+                others: crate::OtherLevels::none(),
             };
             engine.run(&mut env);
         });

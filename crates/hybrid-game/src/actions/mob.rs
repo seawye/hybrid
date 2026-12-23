@@ -7,8 +7,9 @@ use crate::rules::Difficulty;
 use crate::seeds::Seeds;
 use crate::spawn_data::{ExtraMob, SpawnReason, SpawnTable};
 use crate::state::callback::Tick;
-use crate::state::context::{Env, MobContext};
-use crate::state::damage::DamageSource;
+use crate::state::context::{EnchantWorld, Env, MobContext};
+use crate::state::damage::Attackers;
+use crate::state::damage::{DamageSource, DamageTypes};
 use crate::state::effect::cloud::CloudData;
 use crate::state::environment::Environment;
 use crate::state::experience_orb::ExperienceOrbData;
@@ -31,12 +32,22 @@ use hybrid_data::entity::EntityTypeId;
 use hybrid_data::fluid::FluidState;
 use hybrid_data::tags::BlockTag;
 use hybrid_gamedata::GameData;
+use hybrid_gamedata::enchant::EnchantContext;
+use hybrid_gamedata::predicate::EntityTags;
 use hybrid_nbt::{Compound, Tag};
 use hybrid_protocol::packets::play::clientbound::SoundSource;
 use hybrid_protocol::text::Component;
 use hybrid_world::entity::{Dimensions, EntityId, EntityRef, NetworkIds, Rotation};
 
 pub(crate) trait MobActions {
+    fn damage_context<'a>(
+        world: &'a EnchantWorld<'a>,
+        data: Option<&GameData>,
+        types: &'a DamageTypes,
+        tags: &'a dyn EntityTags,
+        victim: EntityId,
+        source: &DamageSource,
+    ) -> EnchantContext<'a>;
     fn baby_start_age(kind: Kind) -> i32;
     fn atan2_deg(y: f64, x: f64) -> f64;
     fn aim_deflect(
@@ -69,6 +80,7 @@ pub(crate) trait MobActions {
     ) -> f64;
     fn eye_height(mob: &MobData) -> f64;
     fn valid_for_others(ents: &Entities, id: EntityId) -> bool;
+    fn mob_has_target(ents: &Entities, difficulty: Difficulty, id: EntityId) -> bool;
     fn can_spawn_golem(level: &Level, top: BlockPos) -> bool;
     fn pumpkin_on_place(
         level: &mut Level,
@@ -78,6 +90,7 @@ pub(crate) trait MobActions {
         moved_by_piston: bool,
     );
     fn entity_component(ents: &Entities, id: EntityId, cid: u16) -> Option<Box<[u8]>>;
+    fn class_components(ents: &Entities, id: EntityId) -> Vec<(&'static str, Tag)>;
     fn block_shape_changed(level: &mut Level, pos: BlockPos);
     fn shear_off_all_leash_connections(
         ents: &mut Entities,
@@ -177,6 +190,12 @@ pub(crate) trait MobCombat {
         random: &mut LegacyRandom,
     ) -> Option<Vec3>;
     fn attacker_name(ents: &Entities, env: &Env<'_>, id: EntityId) -> Option<AttackerName>;
+    fn attackers(
+        data: Option<&GameData>,
+        ents: &Entities,
+        target: EntityId,
+        source: &DamageSource,
+    ) -> Option<Box<Attackers>>;
     fn custom_named_item(stack: &ItemStack) -> Option<Component>;
 }
 
@@ -318,6 +337,7 @@ pub(crate) trait MobNbt {
 }
 
 pub(crate) trait MobProjectile {
+    fn update_special_fluids(t: &mut crate::state::context::SpecialTick<'_, '_>);
     fn arrow_of(ammo: &ItemStack) -> (EntityTypeId, ItemStack);
     fn bubble_columns(
         level: &Level,
@@ -357,7 +377,7 @@ pub(crate) trait MobProjectile {
         dir: Vec3,
         launch: (f32, f32, Vec3),
         owner: Option<EntityId>,
-        weapon: Option<&ItemStack>,
+        weapon: Option<(&ItemStack, f32)>,
         ammo: &ItemStack,
         crit: bool,
         pickup: u8,
@@ -432,6 +452,14 @@ pub(crate) trait Spawn {
         extra: Vec<ExtraMob>,
         reason: SpawnReason,
     ) -> EntityId;
+    fn add_extra_mobs(
+        level: &mut Level,
+        id: EntityId,
+        pos: Vec3,
+        y_rot: f32,
+        extra: Vec<ExtraMob>,
+        reason: SpawnReason,
+    );
     #[allow(
         clippy::too_many_arguments,
         reason = "mirror the split borrows of world state in the gameplay function"

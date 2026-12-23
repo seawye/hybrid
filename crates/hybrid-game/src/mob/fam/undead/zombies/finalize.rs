@@ -16,6 +16,7 @@ pub fn finalize_spawn(
     data: Option<&hybrid_gamedata::GameData>,
     m: &mut MobData,
     ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
 ) {
     if m.kind == Kind::Giant {
         return;
@@ -23,10 +24,10 @@ pub fn finalize_spawn(
     if m.kind == Kind::ZombieVillager {
         finalize_villager_type(m, ctx);
     }
-    zombie_finalize(data, m, ctx);
+    zombie_finalize(data, m, ctx, random);
     match m.kind {
-        Kind::Husk => husk_finalize(data, m, ctx),
-        Kind::Drowned => drowned_finalize(data, m, ctx),
+        Kind::Husk => husk_finalize(data, m, ctx, random),
+        Kind::Drowned => drowned_finalize(data, m, ctx, random),
         _ => {}
     }
 }
@@ -36,8 +37,9 @@ pub fn zombie_finalize(
     data: Option<&hybrid_gamedata::GameData>,
     m: &mut MobData,
     ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
 ) {
-    zombie_finalize_with(data, m, ctx, true);
+    zombie_finalize_with(data, m, ctx, true, random);
 }
 
 /// `Zombie.finalizeSpawn`; `roll_baby` false for a given `ZombieGroupData(false, true)`.
@@ -46,18 +48,19 @@ fn zombie_finalize_with(
     m: &mut MobData,
     ctx: &mut SpawnContext<'_>,
     roll_baby: bool,
+    random: &mut crate::mob::fam::SpawnRandom,
 ) {
     let special = ctx.special_multiplier;
     let conversion = ctx.reason == SpawnReason::Conversion;
     if !conversion {
-        m.can_pick_up_loot = m.random.next_float() < 0.55 * special;
+        m.can_pick_up_loot = random.next_float() < 0.55 * special;
     }
     // `ZombieGroupData(getSpawnAsBabyOdds(random), true)` once per spawn group: the later
     // members take the first one's baby status; other group data skips the zombie part.
     let baby = if roll_baby {
         match ctx.group {
             GroupData::None => {
-                let baby = m.random.next_float() < 0.05;
+                let baby = random.next_float() < 0.05;
                 ctx.group = GroupData::Zombie(baby);
                 Some(baby)
             }
@@ -70,20 +73,20 @@ fn zombie_finalize_with(
     if let Some(baby) = baby {
         if baby {
             super::super::set_baby(m, true);
-            kinds::zombie_chicken_jockey(game_data, m, ctx);
+            kinds::zombie_chicken_jockey(game_data, ctx, random);
         }
-        let doors = m.random.next_float() < special * 0.1;
+        let doors = random.next_float() < special * 0.1;
         set_can_break_doors(m, doors);
         if !conversion {
-            populate_equipment(m, ctx.difficulty, special);
-            equipment::populate_default_enchantments(game_data, m, special);
+            populate_equipment(m, ctx.difficulty, special, random);
+            equipment::populate_default_enchantments(game_data, m, special, random);
         }
     }
-    kinds::halloween_head(m);
+    kinds::halloween_head(m, random);
     // `handleAttributes` draws from the zombie's own random (`this.random`).
-    let mut own = LegacyRandom::from_state(ctx.own_state);
+    let mut own = m.random.clone();
     handle_attributes(m, special, ctx.reason, &mut own);
-    ctx.own_state = own.state();
+    m.random = own;
 }
 
 /// `finalizeSpawn(CONVERSION, new ZombieGroupData(false, true))` of a zombie villager made
@@ -95,18 +98,18 @@ pub fn finalize_converted(
     ctx: &mut SpawnContext<'_>,
     random: &mut LegacyRandom,
 ) {
-    std::mem::swap(&mut m.random, random);
-    ctx.own_state = random.state();
-    let bonus = m.random.triangle(0.0, 0.114_850_000_000_000_01);
+    let mut lent = crate::mob::fam::SpawnRandom::Legacy(random.clone());
+    let bonus = lent.triangle(0.0, 0.114_850_000_000_000_01);
     m.attrs.follow_range *= 1.0 + bonus;
     m.nav.update_max_visited_nodes(m.attrs.follow_range);
-    m.left_handed = m.random.next_float() < 0.05;
+    m.left_handed = lent.next_float() < 0.05;
     if m.kind == Kind::ZombieVillager {
         finalize_villager_type(m, ctx);
     }
-    zombie_finalize_with(data, m, ctx, false);
-    *random = LegacyRandom::from_state(ctx.own_state);
-    std::mem::swap(&mut m.random, random);
+    zombie_finalize_with(data, m, ctx, false, &mut lent);
+    if let crate::mob::fam::SpawnRandom::Legacy(back) = lent {
+        *random = back;
+    }
 }
 
 /// `setVillagerData` and `setVillagerDataFinalized` of a zombie villager.
@@ -137,12 +140,17 @@ pub(super) fn set_can_break_doors(m: &mut MobData, on: bool) {
 }
 
 /// `populateDefaultEquipmentSlots` of each zombie kind.
-fn populate_equipment(m: &mut MobData, difficulty: Difficulty, special: f32) {
+fn populate_equipment(
+    m: &mut MobData,
+    difficulty: Difficulty,
+    special: f32,
+    random: &mut crate::mob::fam::SpawnRandom,
+) {
     match m.kind {
-        Kind::Frostbite => super::frostbite::populate_equipment(m),
+        Kind::Frostbite => super::frostbite::populate_equipment(m, random),
         Kind::Drowned => {
-            if m.random.next_float() > 0.9 {
-                let item = if m.random.next_int_bounded(16) < 10 {
+            if random.next_float() > 0.9 {
+                let item = if random.next_int_bounded(16) < 10 {
                     names::item::TRIDENT
                 } else {
                     names::item::FISHING_ROD
@@ -152,7 +160,7 @@ fn populate_equipment(m: &mut MobData, difficulty: Difficulty, special: f32) {
             }
         }
         Kind::ZombifiedPiglin => {
-            let item = if m.random.next_int_bounded(20) == 0 {
+            let item = if random.next_int_bounded(20) == 0 {
                 names::item::GOLDEN_SPEAR
             } else {
                 names::item::GOLDEN_SWORD
@@ -161,14 +169,14 @@ fn populate_equipment(m: &mut MobData, difficulty: Difficulty, special: f32) {
                 .set(EquipmentSlot::MainHand, equipment::stack(item));
         }
         _ => {
-            equipment::populate_default_armor(m, difficulty, special);
+            equipment::populate_default_armor(m, difficulty, special, random);
             let chance = if difficulty == Difficulty::Hard {
                 0.05
             } else {
                 0.01
             };
-            if m.random.next_float() < chance {
-                let weapon = match m.random.next_int_bounded(6) {
+            if random.next_float() < chance {
+                let weapon = match random.next_int_bounded(6) {
                     0 => names::item::IRON_SWORD,
                     1 => names::item::IRON_SPEAR,
                     _ => names::item::IRON_SHOVEL,
@@ -266,9 +274,10 @@ fn husk_finalize(
     data: Option<&hybrid_gamedata::GameData>,
     m: &mut MobData,
     ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
 ) {
     if ctx.reason != SpawnReason::Conversion {
-        m.can_pick_up_loot = m.random.next_float() < 0.55 * ctx.special_multiplier;
+        m.can_pick_up_loot = random.next_float() < 0.55 * ctx.special_multiplier;
     }
     if ctx.reason != SpawnReason::Natural {
         return;
@@ -281,7 +290,7 @@ fn husk_finalize(
     if !super::super::box_free(level, Kind::CamelHusk, at, true) {
         return;
     }
-    if m.random.next_float() >= 0.1 {
+    if random.next_float() >= 0.1 {
         return;
     }
     m.equipment.set(
@@ -297,7 +306,7 @@ fn husk_finalize(
             ride: None,
             ..*ctx
         };
-        kinds::finalize_spawn(data, mob, &mut inner, &mut m.random);
+        kinds::finalize_spawn_with(data, mob, &mut inner, random);
     }
     let base = ctx.extra.len();
     ctx.extra.push(ExtraMob {
@@ -317,8 +326,9 @@ fn drowned_finalize(
     data: Option<&hybrid_gamedata::GameData>,
     m: &mut MobData,
     ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
 ) {
-    if m.equipment.get(EquipmentSlot::OffHand).is_empty() && m.random.next_float() < 0.03 {
+    if m.equipment.get(EquipmentSlot::OffHand).is_empty() && random.next_float() < 0.03 {
         m.equipment.set(
             EquipmentSlot::OffHand,
             equipment::stack(names::item::NAUTILUS_SHELL),
@@ -328,7 +338,7 @@ fn drowned_finalize(
     let natural = matches!(ctx.reason, SpawnReason::Natural | SpawnReason::Structure);
     if natural
         && m.equipment.holds(items::TRIDENT.0)
-        && m.random.next_float() < 0.5
+        && random.next_float() < 0.5
         && !m.baby
         && !ctx.biome_is(hybrid_data::tags::biome::MORE_FREQUENT_DROWNED_SPAWNS)
     {
@@ -345,7 +355,7 @@ fn drowned_finalize(
             ride: None,
             ..*ctx
         };
-        kinds::finalize_spawn(data, &mut nautilus, &mut inner, &mut m.random);
+        kinds::finalize_spawn_with(data, &mut nautilus, &mut inner, random);
         ctx.extra.push(ExtraMob {
             mob: nautilus,
             offset: Vec3::ZERO,

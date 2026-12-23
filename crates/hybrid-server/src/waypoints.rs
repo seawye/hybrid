@@ -24,7 +24,7 @@ use hybrid_game::item::EquipmentSlot;
 use hybrid_game::player::{ChunkView, PacketSink};
 use hybrid_protocol::packets::play::clientbound::{Waypoint, WaypointOperation, WaypointTarget};
 use hybrid_protocol::types::{Identifier, Uuid};
-use hybrid_world::entity::{EntityId, Pose};
+use hybrid_world::entity::{EntityFlags, EntityId, Pose};
 
 use hybrid_protocol::compress::Codec;
 use hybrid_protocol::frame::encode_frame;
@@ -72,6 +72,9 @@ struct Snapshot {
     spectator: bool,
     /// The vehicles it rides, innermost first (`hasIndirectPassenger`).
     vehicles: Vec<EntityId>,
+    /// The transmitters plugins hide from it (`Player.canSee`), ascending; empty for nearly
+    /// every player.
+    unseen: Vec<EntityId>,
     icon: Icon,
     /// The icon `/waypoint modify` gave it (`locatorBarIcon`, without the team colour): a
     /// change untracks and tracks it again (`mutateIcon`).
@@ -84,6 +87,11 @@ struct Snapshot {
 }
 
 impl Snapshot {
+    /// Whether a plugin hides the transmitter `source` from this receiver.
+    fn hides(&self, source: EntityId) -> bool {
+        !self.unseen.is_empty() && self.unseen.binary_search(&source).is_ok()
+    }
+
     fn transmitting(&self) -> bool {
         self.transmit_range > 0.0
     }
@@ -95,6 +103,7 @@ impl Snapshot {
             || self.transmit_range.to_bits() != before.transmit_range.to_bits()
             || self.spectator != before.spectator
             || self.vehicles != before.vehicles
+            || self.unseen != before.unseen
             || self.icon != before.icon
             || self.own != before.own
             || self.team_changes != before.team_changes
@@ -113,6 +122,7 @@ impl Snapshot {
             && self.transmit_range.to_bits() == before.transmit_range.to_bits()
             && self.spectator == before.spectator
             && self.vehicles == before.vehicles
+            && self.unseen == before.unseen
             && self.icon == before.icon
             && self.own == before.own
             && self.team_changes == before.team_changes
@@ -280,6 +290,10 @@ impl Framing<'_> {
 
 /// `WaypointTransmitter.doesSourceIgnoreReceiver`.
 fn ignores(source_id: EntityId, source: &Snapshot, receiver: &Snapshot) -> bool {
+    // Paper asks `canSee` before anything else.
+    if receiver.hides(source_id) {
+        return true;
+    }
     if receiver.spectator {
         return false;
     }
@@ -425,7 +439,7 @@ struct Source {
 impl Source {
     /// [`ignores`] (with `isTransmittingWaypoint`) on the columns: the same comparisons.
     fn ignores(&self, receiver: &Snapshot) -> bool {
-        if self.transmit_range <= 0.0 {
+        if self.transmit_range <= 0.0 || receiver.hides(self.id) {
             return true;
         }
         if receiver.spectator {
@@ -543,13 +557,14 @@ impl Fast {
         fast
     }
 
-    /// Whether no fast source is ignored by `receiver`: it is no spectator, rides nothing and
+    /// Whether no fast source is ignored by `receiver`: it is no spectator, rides nothing, sees
+    /// everybody and
     /// the farthest corner of the box is (with a margin for rounding) within both ranges.
     fn covers(&self, receiver: &Snapshot) -> bool {
         let Some((lo, hi, range)) = self.bounds else {
             return true;
         };
-        if receiver.spectator || !receiver.vehicles.is_empty() {
+        if receiver.spectator || !receiver.vehicles.is_empty() || !receiver.unseen.is_empty() {
             return false;
         }
         let p = receiver.pos;
@@ -596,7 +611,7 @@ impl Waypoints {
     pub(crate) fn tick(
         &mut self,
         entities: &mut Entities,
-        global: &Global,
+        (global, world): (&Global, crate::world::WorldId),
         compute: &Compute,
         tap: &PacketTap,
         tick: u64,
@@ -605,8 +620,8 @@ impl Waypoints {
         let retrack = std::mem::take(&mut entities.waypoint_retrack);
         let enabled = global
             .world
-            .level
-            .rules()
+            .values(world)
+            .rules
             .bool(hybrid_game::survival::Rule::LOCATOR_BAR);
         if !enabled {
             // `breakAllConnections`.
@@ -850,6 +865,7 @@ impl PairCtx<'_> {
         let moved_only = before.view == receiver.view
             && before.spectator == receiver.spectator
             && before.vehicles == receiver.vehicles
+            && before.unseen == receiver.unseen
             && before.receive_range.to_bits() == receiver.receive_range.to_bits();
         let unchanged = !self.changed[r as usize];
         if (unchanged || moved_only) && self.fast.covers(receiver) {
@@ -1103,6 +1119,7 @@ fn snapshots(entities: &Entities, global: &Global) -> Vec<(EntityId, Snapshot)> 
     let icons = global.systems.game.waypoints().clone();
     let board = global.systems.game.scoreboard();
     let receive = Attribute::WAYPOINT_RECEIVE_RANGE.base_of(PLAYER);
+    let hidden = hidden_by_default(entities);
     let mut out = Vec::with_capacity(entities.player_count());
     for (id, player) in entities.all_players() {
         let Some(entity) = entities.store.get(id) else {
@@ -1148,6 +1165,7 @@ fn snapshots(entities: &Entities, global: &Global) -> Vec<(EntityId, Snapshot)> 
                 receive_range: receive,
                 spectator: player.game_mode == GameMode::Spectator,
                 vehicles,
+                unseen: unseen(entities, id, player, &hidden),
                 icon: Icon {
                     style: own.and_then(|i| i.style.clone()),
                     color,
@@ -1161,6 +1179,41 @@ fn snapshots(entities: &Entities, global: &Global) -> Vec<(EntityId, Snapshot)> 
             },
         ));
     }
+    out
+}
+
+/// The players and transmitting mobs hidden by default (`setVisibleByDefault`).
+fn hidden_by_default(entities: &Entities) -> Vec<EntityId> {
+    let hidden = |id: &EntityId| {
+        (entities.store.get(*id))
+            .is_some_and(|e| e.flags().contains(EntityFlags::HIDDEN_BY_DEFAULT))
+    };
+    let players = entities.all_players().map(|(id, _)| id);
+    (players.chain(entities.waypoint_mobs.iter().copied()))
+        .filter(hidden)
+        .collect()
+}
+
+/// [`Snapshot::unseen`] of the player `id`, with the transmitters `hidden` by default.
+fn unseen(
+    entities: &Entities,
+    id: EntityId,
+    player: &hybrid_game::player::PlayerData,
+    hidden: &[EntityId],
+) -> Vec<EntityId> {
+    let presence = &player.connection.presence;
+    if hidden.is_empty() && !presence.has_told() {
+        return Vec::new();
+    }
+    let told = presence.all_told();
+    let told = told
+        .iter()
+        .filter_map(|(uuid, _)| entities.store.by_uuid(*uuid));
+    let mut out: Vec<EntityId> = (hidden.iter().copied().chain(told))
+        .filter(|&source| !entities.may_see(id, source))
+        .collect();
+    out.sort_unstable();
+    out.dedup();
     out
 }
 
@@ -1237,6 +1290,7 @@ fn mob_snapshots(
                 receive_range: 0.0,
                 spectator: false,
                 vehicles: Vec::new(),
+                unseen: Vec::new(),
                 icon: Icon {
                     style: own.and_then(|i| i.style.clone()),
                     color,

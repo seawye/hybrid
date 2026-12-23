@@ -1,0 +1,129 @@
+{
+  "tier": "fast",
+  "time": 6000,
+  "rules": {
+    "spawn_monsters": "false",
+    "spawn_mobs": "false"
+  },
+  "description": "A pregnant frog lays its spawn at a pond: TryLaySpawnOnFluidNearLand posts BLOCK_PLACE (frequency 13), heard by the sculk sensor next to the pond.",
+  "region": [
+    [
+      0,
+      -61,
+      0
+    ],
+    [
+      15,
+      -56,
+      15
+    ]
+  ],
+  "ticks": 80,
+  "setup": [
+    {
+      "op": "fill",
+      "from": [
+        0,
+        -60,
+        0
+      ],
+      "to": [
+        15,
+        -56,
+        0
+      ],
+      "block": "minecraft:stone"
+    },
+    {
+      "op": "fill",
+      "from": [
+        0,
+        -60,
+        15
+      ],
+      "to": [
+        15,
+        -56,
+        15
+      ],
+      "block": "minecraft:stone"
+    },
+    {
+      "op": "fill",
+      "from": [
+        0,
+        -60,
+        0
+      ],
+      "to": [
+        0,
+        -56,
+        15
+      ],
+      "block": "minecraft:stone"
+    },
+    {
+      "op": "fill",
+      "from": [
+        15,
+        -60,
+        0
+      ],
+      "to": [
+        15,
+        -56,
+        15
+      ],
+      "block": "minecraft:stone"
+    },
+    {
+      "op": "fill",
+      "from": [
+        4,
+        -61,
+        8
+      ],
+      "to": [
+        11,
+        -61,
+        11
+      ],
+      "block": "minecraft:water"
+    },
+    {
+      "op": "set",
+      "pos": [
+        7,
+        -60,
+        5
+      ],
+      "block": "minecraft:sculk_sensor"
+    },
+    {
+      "op": "set",
+      "pos": [
+        8,
+        -60,
+        5
+      ],
+      "block": "minecraft:comparator[facing=west]"
+    },
+    {
+      "op": "set",
+      "pos": [
+        9,
+        -60,
+        5
+      ],
+      "block": "minecraft:redstone_wire"
+    }
+  ],
+  "entities": [],
+  "actions": [
+    {
+      "tick": 1,
+      "op": "command",
+      "command": "summon minecraft:frog 7.5 -60 7.5 {UUID:[I;1,2,3,1],Brain:{memories:{\"minecraft:is_pregnant\":{value:{}}}}}"
+    }
+  ]
+}

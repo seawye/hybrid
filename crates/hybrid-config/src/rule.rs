@@ -651,6 +651,89 @@ impl RuleValue for BackupFormat {
     }
 }
 
+/// Which builds the update check offers (`updates.channel`), ordered from the most stable: each
+/// channel also gets everything of the more stable ones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+pub enum UpdateChannel {
+    /// Stable releases only (tags `v<version>+mc<minecraft>` without a pre-release part).
+    Release,
+    /// Also the pre-releases (`v0.1.0-beta.37+mc26.4`, `-rc.1`): every release so far is one.
+    #[default]
+    Beta,
+    /// Also the development builds of `dev` (pre-releases tagged `dev-YYYYMMDD-HHMM`).
+    Dev,
+}
+
+impl UpdateChannel {
+    const NAMES: [(UpdateChannel, &'static str); 3] = [
+        (UpdateChannel::Release, "release"),
+        (UpdateChannel::Beta, "beta"),
+        (UpdateChannel::Dev, "dev"),
+    ];
+}
+
+impl RuleValue for UpdateChannel {
+    const SHAPE: ValueShape = ValueShape::one_of(&["release", "beta", "dev"]);
+    /// An unknown channel (one of a later version, say) is `beta` with a warning.
+    fn from_toml(value: &toml::Value) -> Result<Self, String> {
+        let text = value.as_str().map(str::trim).unwrap_or_default();
+        Ok(Self::NAMES
+            .iter()
+            .find(|(_, name)| text.eq_ignore_ascii_case(name))
+            .map_or_else(
+                || {
+                    log::warn!(
+                        "updates.channel = {value} is no channel (\"release\", \"beta\" or \
+                         \"dev\"): \"beta\" is used"
+                    );
+                    UpdateChannel::Beta
+                },
+                |(channel, _)| *channel,
+            ))
+    }
+    fn to_toml(&self) -> toml::Value {
+        let name = Self::NAMES
+            .iter()
+            .find(|(channel, _)| channel == self)
+            .map_or("beta", |(_, name)| name);
+        toml::Value::String(name.to_owned())
+    }
+}
+
+/// Where Bedrock players see the attack cooldown (`bedrock.attack-indicator`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum AttackIndicator {
+    /// In the action bar above the hotbar.
+    #[default]
+    ActionBar,
+    /// As a title above the crosshair.
+    Title,
+    /// Not at all.
+    Off,
+}
+
+impl RuleValue for AttackIndicator {
+    const SHAPE: ValueShape = ValueShape::one_of(&["actionbar", "title", "off"]);
+    fn from_toml(value: &toml::Value) -> Result<Self, String> {
+        match value.as_str().map(str::trim) {
+            Some(s) if s.eq_ignore_ascii_case("actionbar") => Ok(AttackIndicator::ActionBar),
+            Some(s) if s.eq_ignore_ascii_case("title") => Ok(AttackIndicator::Title),
+            Some(s) if s.eq_ignore_ascii_case("off") => Ok(AttackIndicator::Off),
+            _ => Err(format!(
+                "expected \"actionbar\", \"title\" or \"off\", found {value}"
+            )),
+        }
+    }
+    fn to_toml(&self) -> toml::Value {
+        let name = match self {
+            AttackIndicator::ActionBar => "actionbar",
+            AttackIndicator::Title => "title",
+            AttackIndicator::Off => "off",
+        };
+        toml::Value::String(name.to_owned())
+    }
+}
+
 /// How the built-in generator computes new chunks (`generation.engine`). Room for a faster
 /// engine that is not bit-exact; only Vanilla's exact one exists so far.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]

@@ -1,7 +1,10 @@
 //! Game rules (Vanilla's `GameRules` of 26.3) and the difficulty.
 //!
-//! The rules are server-wide like Vanilla's global game rules: one value per rule, saved in
-//! `data/minecraft/game_rules.dat`. Worlds read a [`GameRules`] copy once per tick.
+//! A world reads the [`GameRules`] of its [`WorldValues`](crate::level::WorldValues): the
+//! server's, shared by all worlds as in Vanilla, or its own as on Paper. Each value is one
+//! atomic number, so the tick reads a rule without a lock and sees a change at once.
+
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 use hybrid_nbt::{Compound, Tag};
 
@@ -181,26 +184,45 @@ impl Rule {
 }
 
 /// The values of all rules (booleans as `0`/`1`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct GameRules {
-    values: [i32; RULES.len()],
+    values: [AtomicI32; RULES.len()],
+    /// Other worlds have rules of their own: a death in this world settles `keep_inventory`
+    /// for the respawn, which may be in a world with another value.
+    one_world: AtomicBool,
 }
 
 impl Default for GameRules {
     fn default() -> Self {
-        let mut values = [0; RULES.len()];
-        for (v, r) in values.iter_mut().zip(RULES.iter()) {
-            *v = r.default;
+        GameRules {
+            values: std::array::from_fn(|i| AtomicI32::new(RULES[i].default)),
+            one_world: AtomicBool::new(false),
         }
-        GameRules { values }
     }
 }
+
+impl Clone for GameRules {
+    fn clone(&self) -> Self {
+        GameRules {
+            values: std::array::from_fn(|i| AtomicI32::new(self.get(Rule(i)))),
+            one_world: AtomicBool::new(self.of_one_world()),
+        }
+    }
+}
+
+impl PartialEq for GameRules {
+    fn eq(&self, other: &Self) -> bool {
+        (0..RULES.len()).all(|i| self.get(Rule(i)) == other.get(Rule(i)))
+    }
+}
+
+impl Eq for GameRules {}
 
 impl GameRules {
     /// The value of a rule.
     #[inline]
     pub fn get(&self, rule: Rule) -> i32 {
-        self.values[rule.0]
+        self.values[rule.0].load(Ordering::Relaxed)
     }
 
     /// A boolean rule.
@@ -210,17 +232,35 @@ impl GameRules {
     }
 
     /// Sets a rule (clamped to its bounds).
-    pub fn set(&mut self, rule: Rule, value: i32) {
-        self.values[rule.0] = match rule.info().kind {
+    pub fn set(&self, rule: Rule, value: i32) {
+        let value = match rule.info().kind {
             RuleType::Bool => i32::from(value != 0),
             RuleType::Int { min, max } => value.clamp(min, max),
         };
+        self.values[rule.0].store(value, Ordering::Relaxed);
+    }
+
+    /// Takes over every value of `from`.
+    pub fn assign(&self, from: &GameRules) {
+        for (i, value) in self.values.iter().enumerate() {
+            value.store(from.get(Rule(i)), Ordering::Relaxed);
+        }
+    }
+
+    /// Whether these are the rules of one world only (see [`GameRules::set_of_one_world`]).
+    pub fn of_one_world(&self) -> bool {
+        self.one_world.load(Ordering::Relaxed)
+    }
+
+    /// Marks the rules as those of one world: a death there settles `keep_inventory`.
+    pub fn set_of_one_world(&self, on: bool) {
+        self.one_world.store(on, Ordering::Relaxed);
     }
 
     /// `GameRuleMap.CODEC`: reads `minecraft:<rule>` entries (bytes for booleans, ints for
     /// numbers); unknown or invalid entries keep their default.
     pub fn from_nbt(data: &Compound) -> GameRules {
-        let mut rules = GameRules::default();
+        let rules = GameRules::default();
         for (key, tag) in data.iter() {
             let Some(rule) = Rule::by_name(key) else {
                 continue;
@@ -235,7 +275,8 @@ impl GameRules {
     /// The `data` compound of `game_rules.dat`.
     pub fn to_nbt(&self) -> Compound {
         let mut out = Compound::with_capacity(RULES.len());
-        for (info, &v) in RULES.iter().zip(&self.values) {
+        for (i, info) in RULES.iter().enumerate() {
+            let v = self.get(Rule(i));
             let key = hybrid_data::registry::qualify(info.name).into_owned();
             match info.kind {
                 RuleType::Bool => out.insert(key, Tag::Byte(i8::from(v != 0))),
@@ -338,7 +379,7 @@ mod tests {
 
     #[test]
     fn nbt_round_trip() {
-        let mut rules = GameRules::default();
+        let rules = GameRules::default();
         rules.set(Rule::KEEP_INVENTORY, 1);
         rules.set(Rule::RESPAWN_RADIUS, 3);
         assert_eq!(GameRules::from_nbt(&rules.to_nbt()), rules);

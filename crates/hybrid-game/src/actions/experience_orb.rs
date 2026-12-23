@@ -37,6 +37,5 @@ pub(crate) trait ExperienceOrbActions {
         direction: Vec3,
         value: i32,
     ) -> EntityId;
-    fn touching_water(level: &Level, b: &Aabb) -> bool;
     fn with_entity_random<R>(seeds: &Seeds, f: impl FnOnce(&mut LegacyRandom) -> R) -> R;
 }

@@ -17,6 +17,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 use std::{fmt, io};
 
+use hybrid_handover::Wait;
 use hybrid_platform::thread::Event;
 
 /// A unit of work.
@@ -304,7 +305,9 @@ impl Compute {
             _invariant: PhantomData,
             _env: PhantomData,
         };
-        let result = panic::catch_unwind(AssertUnwindSafe(|| f(&scope)));
+        // The calling thread runs a part itself (H: a part never waits for a world).
+        let result =
+            panic::catch_unwind(AssertUnwindSafe(|| hybrid_handover::as_part(|| f(&scope))));
         scope.wait();
         let job_panic = scope
             .state
@@ -356,7 +359,9 @@ impl<'scope> Scope<'scope, '_> {
         self.state.pending.fetch_add(1, Ordering::AcqRel);
         let state = Arc::clone(&self.state);
         let job: Box<dyn FnOnce() + Send + 'scope> = Box::new(move || {
-            if let Err(payload) = panic::catch_unwind(AssertUnwindSafe(job)) {
+            if let Err(payload) =
+                panic::catch_unwind(AssertUnwindSafe(|| hybrid_handover::as_part(job)))
+            {
                 let mut slot = state.panic.lock().unwrap_or_else(PoisonError::into_inner);
                 slot.get_or_insert(payload);
             }
@@ -371,6 +376,7 @@ impl<'scope> Scope<'scope, '_> {
     }
 
     fn wait(&self) {
+        let mut waiting = None;
         while self.state.pending.load(Ordering::Acquire) != 0 {
             if self.compute.scheduler.help() {
                 continue;
@@ -379,6 +385,10 @@ impl<'scope> Scope<'scope, '_> {
             if self.state.pending.load(Ordering::Acquire) == 0 {
                 break;
             }
+            // An owner's wait serves the worlds it holds (H).
+            waiting
+                .get_or_insert_with(|| hybrid_handover::PollingWait::new(Wait::Join))
+                .serve();
             // Short timeout: new urgent jobs we could help with do not signal this event.
             listener.wait(Some(Duration::from_micros(200)));
         }

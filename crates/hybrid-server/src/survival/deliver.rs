@@ -15,7 +15,7 @@ use hybrid_game::entities::Entities;
 use hybrid_game::player::PacketSink;
 use hybrid_game::survival::Effect;
 use hybrid_protocol::tap::BatchMark;
-use hybrid_world::entity::{EntityFlags, EntityId};
+use hybrid_world::entity::EntityId;
 use std::sync::Arc;
 
 impl WorldSurvival {
@@ -71,7 +71,9 @@ impl WorldSurvival {
         let later = &mut self.later;
         fresh.retain(|effect| {
             let entity = match effect {
-                Effect::Tracking { entity, .. } | Effect::TrackingAt { entity, .. } => *entity,
+                Effect::Tracking { entity, .. }
+                | Effect::Damage { entity, .. }
+                | Effect::TrackingAt { entity, .. } => *entity,
                 _ => return true,
             };
             // One paired at entry goes to the players it was paired with (`pair_now`).
@@ -165,9 +167,10 @@ impl WorldSurvival {
         let mut reaches: Vec<(Reach, usize, usize)> = Vec::new();
         let (mut rows, mut near) = (Vec::new(), Vec::new());
         out.arena.clear();
+        let mut built = None;
         for effect in effects {
             let (reach, packet) = match effect {
-                Effect::Tracking { packet, .. } | Effect::TrackingAt { packet, .. } => {
+                Effect::Tracking { .. } | Effect::Damage { .. } | Effect::TrackingAt { .. } => {
                     let Some((entity, pos, with_self)) = tracking(entities, effect) else {
                         continue;
                     };
@@ -183,10 +186,16 @@ impl WorldSurvival {
                     {
                         rows.push(row);
                     }
+                    if rows.len() == start {
+                        continue;
+                    }
                     rows[start..].sort_unstable();
                     let reach = Reach::Tracking {
                         start,
                         end: rows.len(),
+                    };
+                    let Some(packet) = tracked_packet(effect, &mut built) else {
+                        continue;
                     };
                     (reach, packet)
                 }
@@ -344,9 +353,9 @@ impl WorldSurvival {
             let mut later = std::mem::take(&mut self.later);
             let tracker = &*self.tracker;
             later.retain(|effect| match effect {
-                Effect::Tracking { entity, .. } | Effect::TrackingAt { entity, .. } => {
-                    tracker.tracks(*entity)
-                }
+                Effect::Tracking { entity, .. }
+                | Effect::Damage { entity, .. }
+                | Effect::TrackingAt { entity, .. } => tracker.tracks(*entity),
                 _ => false,
             });
             // They were settled when they started to wait.
@@ -363,8 +372,9 @@ impl WorldSurvival {
     /// tracking range whose view holds its chunk.
     fn tracking_rows(&self, entities: &Entities, entity: EntityId, pos: Vec3, out: &mut Vec<u32>) {
         out.clear();
-        let paired = if self.tracker.tracks(entity) {
-            Some(self.tracker.seen_by(entity))
+        let seen = entities.seen_by();
+        let paired = if seen.tracks(entity) {
+            Some(seen.get(entity))
         } else {
             entities.pair_now(entity)
         };
@@ -378,7 +388,6 @@ impl WorldSurvival {
             return;
         }
         let range = match entities.store.get(entity) {
-            Some(e) if e.flags().contains(EntityFlags::HIDDEN_BY_DEFAULT) => return,
             Some(e) => self.tracker.range(e.kind()),
             None => self.player_range,
         };
@@ -395,6 +404,7 @@ impl WorldSurvival {
                 let d = at - pos;
                 r.view.entity != entity
                     && r.view.sees_chunk(chunk)
+                    && entities.may_see(r.view.entity, entity)
                     && d.x * d.x + d.z * d.z <= range * range
             })
         });
@@ -409,13 +419,20 @@ impl WorldSurvival {
         out: &mut Outgoing,
     ) {
         let mut receivers = Vec::new();
+        let mut built = None;
         for effect in effects {
             match effect {
-                Effect::Tracking { packet, .. } | Effect::TrackingAt { packet, .. } => {
+                Effect::Tracking { .. } | Effect::Damage { .. } | Effect::TrackingAt { .. } => {
                     let Some((entity, pos, with_self)) = tracking(entities, effect) else {
                         continue;
                     };
                     self.tracking_rows(entities, entity, pos, &mut receivers);
+                    if receivers.is_empty() && !with_self {
+                        continue;
+                    }
+                    let Some(packet) = tracked_packet(effect, &mut built) else {
+                        continue;
+                    };
                     out.packet(packet);
                     for &row in &receivers {
                         out.send_row(entities, row, packet);
@@ -460,7 +477,7 @@ impl WorldSurvival {
                     global
                         .roster
                         .players
-                        .broadcast_system(message.clone(), false, None);
+                        .broadcast_system((**message).clone(), false, None);
                 }
                 Effect::Died {
                     victim,
@@ -478,7 +495,7 @@ impl WorldSurvival {
                         *victim,
                         *removed_victim,
                         (*killer, *killer_kind),
-                        message.as_ref(),
+                        message.as_deref(),
                     );
                     if let Some(killed) = killed {
                         crate::scoreboard::award_killed(entities, killed);
@@ -539,11 +556,28 @@ fn tracking(entities: &Entities, effect: &Effect) -> Option<(EntityId, Vec3, boo
     match effect {
         Effect::Tracking {
             entity, with_self, ..
+        }
+        | Effect::Damage {
+            entity, with_self, ..
         } => entities
             .store
             .get(*entity)
             .map(|source| (*entity, source.pos(), *with_self)),
         Effect::TrackingAt { entity, pos, .. } => Some((*entity, *pos, false)),
+        _ => None,
+    }
+}
+
+/// The packet of a tracking effect, a hit's `damage_event` encoded into `built` now.
+fn tracked_packet<'a>(
+    effect: &'a Effect,
+    built: &'a mut Option<Arc<hybrid_protocol::SharedPacket>>,
+) -> Option<&'a Arc<hybrid_protocol::SharedPacket>> {
+    match effect {
+        Effect::Tracking { packet, .. } | Effect::TrackingAt { packet, .. } => Some(packet),
+        Effect::Damage { packet, .. } => {
+            Some(built.insert(hybrid_protocol::SharedPacket::of(packet)))
+        }
         _ => None,
     }
 }
@@ -561,21 +595,35 @@ pub(super) fn deliver_simple(
     global: &Global,
     frame: &std::sync::Arc<crate::frame::Frame>,
 ) {
+    let mut built = None;
     for effect in effects {
         match effect {
-            Effect::Tracking { packet, .. } | Effect::TrackingAt { packet, .. } => {
+            Effect::Tracking { .. } | Effect::Damage { .. } | Effect::TrackingAt { .. } => {
                 let Some((entity, pos, with_self)) = tracking(entities, effect) else {
                     continue;
                 };
+                let Some(packet) = tracked_packet(effect, &mut built) else {
+                    continue;
+                };
                 let chunk = chunk_of(pos);
+                // Those the tracker paired it with, else those whose view holds its chunk.
+                let seen = entities.seen_by();
+                let paired = if seen.tracks(entity) {
+                    Some(seen.get(entity))
+                } else {
+                    entities.pair_now(entity)
+                };
                 for (id, p) in entities.all_players() {
-                    let sees = hybrid_world::tracking::Viewer {
-                        entity: id,
-                        view_center: p.chunk_view.center,
-                        view_distance: p.chunk_view.view_distance,
-                        sent_radius: 0,
-                    }
-                    .sees_chunk(chunk);
+                    let sees = paired.map(|viewers| viewers.contains(&id));
+                    let sees = sees.unwrap_or_else(|| {
+                        hybrid_world::tracking::Viewer {
+                            entity: id,
+                            view_center: p.chunk_view.center,
+                            view_distance: p.chunk_view.view_distance,
+                            sent_radius: 0,
+                        }
+                        .sees_chunk(chunk)
+                    });
                     if (id == entity && with_self) || (id != entity && sees) {
                         p.connection.sink.send_shared(packet);
                     }
@@ -603,7 +651,7 @@ pub(super) fn deliver_simple(
                 global
                     .roster
                     .players
-                    .broadcast_system(message.clone(), false, None);
+                    .broadcast_system((**message).clone(), false, None);
             }
             Effect::Died {
                 victim,
@@ -619,7 +667,7 @@ pub(super) fn deliver_simple(
                     *victim,
                     *removed_victim,
                     (*killer, *killer_kind),
-                    message.as_ref(),
+                    message.as_deref(),
                 );
                 if let Some(killed) = killed {
                     crate::scoreboard::award_killed(entities, killed);
@@ -654,4 +702,33 @@ pub(super) fn deliver_simple(
         global,
         frame,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use hybrid_base::slot_map::{RawKey, SlotKey};
+    use hybrid_protocol::packets::play::clientbound::DamageEvent;
+    use hybrid_protocol::sets::ClientboundPlay;
+
+    /// A hit's `damage_event` kept unencoded until the delivery goes out byte for byte as
+    /// Vanilla's (`cargo xtask vectors`), with the fields of the hit.
+    #[test]
+    fn a_damage_effect_is_delivered_as_vanillas_packet() {
+        let vanilla: &[u8] =
+            include_bytes!("../../../hybrid-protocol/tests/vectors/play/damage_event.bin");
+        let Ok(ClientboundPlay::DamageEvent(packet)) = ClientboundPlay::decode(vanilla) else {
+            panic!("vector is no damage_event");
+        };
+        let entity = hybrid_world::entity::EntityId::from_raw(
+            RawKey::from_bits(1 << 32 | 1).expect("live key"),
+        );
+        let effect = super::Effect::Damage {
+            entity,
+            with_self: false,
+            packet: DamageEvent { ..packet },
+        };
+        let mut built = None;
+        let sent = super::tracked_packet(&effect, &mut built).expect("a tracking effect");
+        assert_eq!(sent.body(), vanilla);
+    }
 }

@@ -166,15 +166,19 @@ pub fn init(m: &mut MobData) {
 
 /// `finalizeSpawn`: 20 % babies; a hoglin then goes through `AgeableMob.finalizeSpawn`
 /// (`AgeableMobGroupData(true)`: later members of a group are babies at 5 %).
-pub fn finalize_spawn(m: &mut MobData, ctx: &mut SpawnContext<'_>) {
-    if m.random.next_float() < 0.2 {
+pub fn finalize_spawn(
+    m: &mut MobData,
+    ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
+) {
+    if random.next_float() < 0.2 {
         m.baby = true;
         if m.kind == Kind::Hoglin {
             m.age = crate::mob::age_lock::baby_start_age(m.kind);
         }
     }
     if m.kind == Kind::Hoglin {
-        crate::mob::fam::companion::ageable_group(m, ctx, true, 0.05);
+        crate::mob::fam::companion::ageable_group(m, ctx, true, 0.05, random);
     }
     age_boundary(m);
 }

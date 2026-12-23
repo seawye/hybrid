@@ -360,7 +360,17 @@ pub fn use_item_on(
     op: bool,
 ) {
     let mut stack = take_held(ents, player, hand);
-    if is_on_cooldown(ents, player, &stack) {
+    // Checked when the packet came too, but an earlier action of the tick can have changed the
+    // stack since.
+    let adventure = ents
+        .player(player)
+        .is_some_and(|p| p.game_mode == GameMode::Adventure);
+    let refused = adventure
+        && env.data.is_some_and(|data| {
+            let can_place_on = stack.component(hybrid_protocol::components::ids::CAN_PLACE_ON);
+            !super::play::item_use::adventure_allows(data, Some(level), can_place_on, pos)
+        });
+    if refused || is_on_cooldown(ents, player, &stack) {
         put_back(ents, player, hand, stack);
         return;
     }

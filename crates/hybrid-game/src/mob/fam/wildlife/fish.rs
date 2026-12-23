@@ -140,7 +140,11 @@ pub(super) fn finalize_spawn_own(m: &mut MobData) {
 /// `AbstractSchoolingFish.finalizeSpawn`: the first member of a spawn group leads it (its
 /// group data names it), the later ones follow it ([`school_leader`]); then the variant of
 /// tropical fish.
-pub(super) fn finalize_spawn(m: &mut MobData, ctx: &mut SpawnContext<'_>) {
+pub(super) fn finalize_spawn(
+    m: &mut MobData,
+    ctx: &mut SpawnContext<'_>,
+    random: &mut crate::mob::fam::SpawnRandom,
+) {
     use crate::mob::fam::GroupData;
     if !is_schooling(m.kind) {
         return;
@@ -159,8 +163,8 @@ pub(super) fn finalize_spawn(m: &mut MobData, ctx: &mut SpawnContext<'_>) {
     } = ctx.group
     {
         v
-    } else if m.random.next_float() < 0.9 {
-        let i = usize::try_from(m.random.next_int_bounded(22)).unwrap_or(0);
+    } else if random.next_float() < 0.9 {
+        let i = usize::try_from(random.next_int_bounded(22)).unwrap_or(0);
         let v = common_variant(i);
         // `new TropicalFishGroupData(this, variant)`: this fish leads the next ones.
         ctx.group = GroupData::School {
@@ -170,9 +174,9 @@ pub(super) fn finalize_spawn(m: &mut MobData, ctx: &mut SpawnContext<'_>) {
         v
     } else {
         st_mut(m).is_school = false;
-        let p = usize::try_from(m.random.next_int_bounded(12)).unwrap_or(0);
-        let base = m.random.next_int_bounded(16);
-        let color = m.random.next_int_bounded(16);
+        let p = usize::try_from(random.next_int_bounded(12)).unwrap_or(0);
+        let base = random.next_int_bounded(16);
+        let color = random.next_int_bounded(16);
         pack_variant(PATTERNS[p], base, color)
     };
     st_mut(m).variant = variant;
@@ -815,9 +819,11 @@ mod school_tests {
     #[test]
     fn spawn_group_follows_its_first_member() {
         let mut ctx = SpawnContext::simple(Difficulty::Normal, SpawnReason::Natural);
+        let mut random =
+            crate::mob::fam::SpawnRandom::Legacy(hybrid_base::random::LegacyRandom::new(1));
         let mut first = MobData::new(Kind::Cod, 1);
         let before = ctx.group;
-        finalize_spawn(&mut first, &mut ctx);
+        finalize_spawn(&mut first, &mut ctx, &mut random);
         assert_eq!(school_leader(Kind::Cod, before), None);
         assert_eq!(
             ctx.group,
@@ -829,7 +835,7 @@ mod school_tests {
         ctx.group_index = 1;
         let mut second = MobData::new(Kind::Cod, 2);
         let before = ctx.group;
-        finalize_spawn(&mut second, &mut ctx);
+        finalize_spawn(&mut second, &mut ctx, &mut random);
         assert_eq!(school_leader(Kind::Cod, before), Some(0));
         assert_eq!(school_leader(Kind::Pufferfish, before), None);
         let mut ents = crate::state::Entities::default();

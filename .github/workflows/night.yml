@@ -1,0 +1,55 @@
+name: Night
+
+# Starts the night's runs of the Nightly and Windows plugins workflows on dev. A schedule always
+# runs on the default branch (main, the release branch), so scheduled runs of those workflows
+# were listed under main although they check dev, and could not restore dev's caches: a red
+# night showed as a red main. Started here, they run as manual runs on dev, where their result
+# belongs (a red nightly is a red dev). The dev build (dev-build.yml) comes at 00:00 and 12:00
+# Berlin time: cron is UTC, so both UTC hours that can be that time (summer and winter time) are
+# scheduled, and the one that is not is skipped.
+on:
+  schedule:
+    - cron: "0 2 * * *"
+    - cron: "30 3 * * *"
+    - cron: "0 10 * * *"
+    - cron: "0 11 * * *"
+    - cron: "0 22 * * *"
+    - cron: "0 23 * * *"
+
+permissions:
+  actions: write
+
+jobs:
+  start:
+    name: Start the night's runs on dev
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SCHEDULE: ${{ github.event.schedule }}
+    steps:
+      - run: |
+          inputs=()
+          case "$SCHEDULE" in
+            "0 2 * * *") workflow=nightly.yml ;;
+            "30 3 * * *") workflow=windows-plugins.yml ;;
+            "0 10 * * *" | "0 11 * * *" | "0 22 * * *" | "0 23 * * *")
+              workflow=dev-build.yml
+              # The scheduled time (the run may start late, even after midnight UTC) in Berlin.
+              hour="$(cut -d' ' -f2 <<< "$SCHEDULE")"
+              at="$(date -u -d "today $hour:00" +%s)"
+              (( at <= $(date -u +%s) )) || at=$((at - 86400))
+              slot="$(TZ=Europe/Berlin date -d "@$at" +%Y%m%d-%H%M)"
+              case "${slot#*-}" in
+                0000 | 1200) inputs=(-f "slot=$slot") ;;
+                *) echo "$SCHEDULE is $slot in Berlin, not a dev build time"; exit 0 ;;
+              esac ;;
+            *) echo "::error::no workflow for the schedule '$SCHEDULE'"; exit 1 ;;
+          esac
+          # A short outage of the GitHub API must not drop the night.
+          for wait in 30 120 300 0; do
+            gh workflow run "$workflow" -R "$GITHUB_REPOSITORY" --ref dev ${inputs[@]+"${inputs[@]}"} && exit 0
+            [ "$wait" = 0 ] || sleep "$wait"
+          done
+          echo "::error::could not start $workflow on dev"
+          exit 1

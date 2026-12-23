@@ -21,6 +21,9 @@ use crate::packets::{self as bp, SlotRef, StackAction, StackRequest, container, 
 pub(super) const MENU: usize = 46;
 /// Java clicks one request may become.
 const MAX_CLICKS: usize = 256;
+/// Clicks and actions of all requests at once and per second: far more than hands can do (a
+/// whole stack spread one by one is 65), and more than that is refused.
+pub(super) const WORK: (usize, usize) = (1024, 512);
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct Slot {
@@ -250,6 +253,20 @@ impl Inventory {
         }
     }
 
+    fn slot_mut(&mut self, t: Target) -> Option<&mut Slot> {
+        match t {
+            Target::Menu(i) => self.slots.get_mut(i),
+            Target::Open(i) => self.open.as_mut()?.slots.get_mut(i),
+            Target::Cursor => Some(&mut self.cursor),
+            Target::Created => None,
+        }
+    }
+
+    /// Whether the open menu is shown as a form.
+    pub(super) fn menu_form_open(&self) -> bool {
+        self.open.as_ref().is_some_and(|o| o.form)
+    }
+
     /// Sets a slot; a changed stack gets a new stack id. Returns whether it changed.
     pub(super) fn put(&mut self, t: Target, stack: ItemStack) -> bool {
         let stack = if stack.is_empty() {
@@ -258,17 +275,8 @@ impl Inventory {
             stack
         };
         let net = self.fresh();
-        let slot = match t {
-            Target::Menu(i) => match self.slots.get_mut(i) {
-                Some(s) => s,
-                None => return false,
-            },
-            Target::Open(i) => match self.open.as_mut().and_then(|o| o.slots.get_mut(i)) {
-                Some(s) => s,
-                None => return false,
-            },
-            Target::Cursor => &mut self.cursor,
-            Target::Created => return false,
+        let Some(slot) = self.slot_mut(t) else {
+            return false;
         };
         if slot.stack == stack {
             return false;
@@ -280,70 +288,108 @@ impl Inventory {
         true
     }
 
-    /// Applies a Java click to the mirror (`AbstractContainerMenu.doClick` for plain slots).
+    /// Applies a Java click to the mirror (`AbstractContainerMenu.doClick` for plain slots). The
+    /// stacks move and are copied only where a click splits one.
     fn simulate_click(&mut self, t: Option<Target>, button: i8, input: ContainerInput) {
-        let mut c = self.cursor.stack.clone();
         let Some(t) = t else {
-            if input == ContainerInput::Pickup && !c.is_empty() {
+            if input == ContainerInput::Pickup && !self.cursor.stack.is_empty() {
                 if button == 0 {
-                    c = ItemStack::EMPTY;
+                    self.cursor.stack = ItemStack::EMPTY;
                 } else {
-                    c.shrink(1);
+                    self.cursor.stack.shrink(1);
                 }
-                self.put(Target::Cursor, c);
+                self.renew(Target::Cursor);
             }
             return;
         };
         if matches!(t, Target::Cursor | Target::Created | Target::Menu(0)) {
             return;
         }
-        let mut s = self.get(t);
-        match (input, button) {
-            (ContainerInput::Throw, b) => {
-                if c.is_empty() && !s.is_empty() {
-                    if b == 0 {
-                        s.shrink(1);
-                    } else {
-                        s = ItemStack::EMPTY;
-                    }
-                }
+        let mut c = std::mem::take(&mut self.cursor.stack);
+        let changed = self
+            .slot_mut(t)
+            .is_some_and(|slot| click_stacks(&mut slot.stack, &mut c, button, input));
+        self.cursor.stack = c;
+        if changed {
+            self.renew(t);
+            // Throwing leaves the cursor alone.
+            if input == ContainerInput::Pickup {
+                self.renew(Target::Cursor);
             }
-            (ContainerInput::Pickup, 0) => {
-                if s.is_empty() && !c.is_empty() {
-                    let n = c.count.min(max_stack(&c));
-                    s = c.with_count(n);
-                    c.shrink(n);
-                } else if c.is_empty() {
-                    c = std::mem::take(&mut s);
-                } else if same(&s, &c) {
-                    let n = c.count.min(max_stack(&s).saturating_sub(s.count)).max(0);
-                    s.grow(n);
-                    c.shrink(n);
-                } else {
-                    std::mem::swap(&mut s, &mut c);
-                }
-            }
-            (ContainerInput::Pickup, _) => {
-                if c.is_empty() && !s.is_empty() {
-                    let n = s.count.saturating_add(1) / 2;
-                    c = s.with_count(n);
-                    s.shrink(n);
-                } else if s.is_empty() && !c.is_empty() {
-                    s = c.with_count(1);
-                    c.shrink(1);
-                } else if same(&s, &c) {
-                    if s.count < max_stack(&s) {
-                        s.grow(1);
-                        c.shrink(1);
-                    }
-                } else {
-                    std::mem::swap(&mut s, &mut c);
-                }
-            }
-            _ => {}
         }
-        self.put(t, s);
-        self.put(Target::Cursor, c);
+    }
+
+    /// The stack of `t` changed in place: it gets a new stack id.
+    fn renew(&mut self, t: Target) {
+        let net = self.fresh();
+        if let Some(slot) = self.slot_mut(t) {
+            if slot.stack.is_empty() {
+                *slot = Slot::default();
+            } else {
+                slot.net = net;
+            }
+        }
+    }
+}
+
+/// One click with the stacks of the slot and the cursor. Returns whether they changed.
+fn click_stacks(s: &mut ItemStack, c: &mut ItemStack, button: i8, input: ContainerInput) -> bool {
+    match (input, button) {
+        (ContainerInput::Throw, _) if !c.is_empty() || s.is_empty() => false,
+        (ContainerInput::Throw, 0) => {
+            s.shrink(1);
+            true
+        }
+        (ContainerInput::Throw, _) => {
+            *s = ItemStack::EMPTY;
+            true
+        }
+        (ContainerInput::Pickup, _) if s.is_empty() && c.is_empty() => false,
+        (ContainerInput::Pickup, 0) if s.is_empty() => {
+            let max = max_stack(c);
+            if c.count > max {
+                *s = c.with_count(max);
+                c.shrink(max);
+            } else {
+                *s = std::mem::take(c);
+            }
+            true
+        }
+        (ContainerInput::Pickup, 0) if c.is_empty() => {
+            *c = std::mem::take(s);
+            true
+        }
+        (ContainerInput::Pickup, _) if c.is_empty() => {
+            let n = s.count.saturating_add(1) / 2;
+            if n == s.count {
+                *c = std::mem::take(s);
+            } else {
+                *c = s.with_count(n);
+                s.shrink(n);
+            }
+            true
+        }
+        (ContainerInput::Pickup, _) if s.is_empty() => {
+            if c.count == 1 {
+                *s = std::mem::take(c);
+            } else {
+                *s = c.with_count(1);
+                c.shrink(1);
+            }
+            true
+        }
+        (ContainerInput::Pickup, b) if same(s, c) => {
+            let most = if b == 0 { c.count } else { 1 };
+            let n = most.min(max_stack(s).saturating_sub(s.count)).max(0);
+            s.grow(n);
+            c.shrink(n);
+            n > 0
+        }
+        (ContainerInput::Pickup, _) => {
+            std::mem::swap(s, c);
+            true
+        }
+        _ => false,
     }
 }
 
@@ -365,6 +411,16 @@ impl Session {
         Ok(())
     }
 
+    /// Counts one click or action of a request: refused beyond [`WORK`] and once the connection
+    /// closes.
+    fn work(&mut self) -> Result<(), Refused> {
+        if self.closing.is_none() && self.inventory_work.take(1) {
+            Ok(())
+        } else {
+            Err(Refused)
+        }
+    }
+
     /// Sends one Java click without changing the mirror.
     pub(super) fn send_click(
         &mut self,
@@ -376,6 +432,7 @@ impl Session {
         if self.inv.clicks > MAX_CLICKS {
             return Err(Refused);
         }
+        self.work()?;
         let (container_id, state_id) = self
             .inv
             .open
@@ -406,14 +463,12 @@ impl Session {
         }
         let java = self.inv.java_slot(Some(Target::Created))?;
         while self.inv.crafted < n {
-            let c = self.inv.cursor.stack.clone();
-            let grown = if c.is_empty() {
-                result.clone()
-            } else if same(&c, &result) && c.count.saturating_add(result.count) <= max_stack(&c) {
-                c.with_count(c.count.saturating_add(result.count))
-            } else {
+            let c = &self.inv.cursor.stack;
+            let empty = c.is_empty();
+            if !empty && !(same(c, &result) && c.count.saturating_add(result.count) <= max_stack(c))
+            {
                 return Err(Refused);
-            };
+            }
             if let Some(recipe) = self.inv.auto {
                 let container_id = self.inv.open.as_ref().map_or(0, |o| o.container);
                 self.java_send(&psb::PlaceRecipe {
@@ -423,7 +478,12 @@ impl Session {
                 });
             }
             self.send_click(java, 0, ContainerInput::Pickup)?;
-            self.inv.put(Target::Cursor, grown);
+            if empty {
+                self.inv.cursor.stack = result.clone();
+            } else {
+                self.inv.cursor.stack.grow(result.count);
+            }
+            self.inv.renew(Target::Cursor);
             self.inv.crafted = self.inv.crafted.saturating_add(result.count.max(1));
         }
         self.inv.crafted = self.inv.crafted.saturating_sub(n);
@@ -437,25 +497,26 @@ impl Session {
     fn take_to_cursor(&mut self, t: Target, n: i32) -> Result<(), Refused> {
         let slot = Some(t);
         self.inv.java_slot(slot)?;
-        let s = self.inv.get(t);
-        let c = self.inv.cursor.stack.clone();
-        if n <= 0 || s.count < n {
+        let s = &self.inv.slot(t).ok_or(Refused)?.stack;
+        let c = &self.inv.cursor.stack;
+        let have = s.count;
+        if n <= 0 || have < n {
             return Err(Refused);
         }
         if c.is_empty() {
             self.click(slot, 0, ContainerInput::Pickup)?;
-            for _ in 0..s.count.saturating_sub(n) {
+            for _ in 0..have.saturating_sub(n) {
                 self.click(slot, 1, ContainerInput::Pickup)?;
             }
             return Ok(());
         }
-        if !same(&s, &c) || s.count.saturating_add(c.count) > max_stack(&s) {
+        if !same(s, c) || have.saturating_add(c.count) > max_stack(s) {
             return Err(Refused);
         }
         // Put the cursor down, pick everything up and give back what stays.
         self.click(slot, 0, ContainerInput::Pickup)?;
         self.click(slot, 0, ContainerInput::Pickup)?;
-        for _ in 0..s.count.saturating_sub(n) {
+        for _ in 0..have.saturating_sub(n) {
             self.click(slot, 1, ContainerInput::Pickup)?;
         }
         Ok(())
@@ -465,12 +526,12 @@ impl Session {
     fn place_from_cursor(&mut self, t: Target, n: i32) -> Result<(), Refused> {
         let slot = Some(t);
         self.inv.java_slot(slot)?;
-        let c = self.inv.cursor.stack.clone();
-        let d = self.inv.get(t);
-        if n <= 0 || c.count < n || (!d.is_empty() && !same(&d, &c)) {
+        let c = &self.inv.cursor.stack;
+        let d = &self.inv.slot(t).ok_or(Refused)?.stack;
+        if n <= 0 || c.count < n || (!d.is_empty() && !same(d, c)) {
             return Err(Refused);
         }
-        if n == c.count && d.count.saturating_add(n) <= max_stack(&c) {
+        if n == c.count && d.count.saturating_add(n) <= max_stack(c) {
             return self.click(slot, 0, ContainerInput::Pickup);
         }
         for _ in 0..n {
@@ -547,7 +608,7 @@ impl Session {
                     }
                     s @ (Target::Menu(_) | Target::Open(_)) => {
                         let slot = Some(s);
-                        let have = self.inv.get(s).count;
+                        let have = self.inv.slot(s).map_or(0, |s| s.stack.count);
                         if n >= have {
                             return self.click(slot, 1, ContainerInput::Throw);
                         }
@@ -835,11 +896,13 @@ impl Session {
         self.inv.filters.clone_from(&req.filters);
         let mut ok = true;
         for a in &req.actions {
-            let r = if creative {
-                self.creative_action(a)
-            } else {
-                self.survival_action(a)
-            };
+            let r = self.work().and_then(|()| {
+                if creative {
+                    self.creative_action(a)
+                } else {
+                    self.survival_action(a)
+                }
+            });
             if r.is_err() {
                 log::debug!(
                     "Bedrock {}: item stack request {} refused at {a:?}",
@@ -896,8 +959,13 @@ impl Session {
     /// Answers the requests of an `item_stack_request` packet.
     pub(super) fn stack_requests(&mut self, body: &[u8]) -> crate::io::Result<()> {
         let requests = bp::read_stack_requests(body, self.version)?;
-        let responses: Vec<bp::StackResponse> =
-            requests.iter().map(|r| self.stack_request(r)).collect();
+        let mut responses = Vec::with_capacity(requests.len());
+        for r in &requests {
+            if self.closing.is_some() {
+                return Ok(());
+            }
+            responses.push(self.stack_request(r));
+        }
         self.send(
             id::ITEM_STACK_RESPONSE,
             &bp::item_stack_response(&responses, self.version),
@@ -999,7 +1067,7 @@ impl Session {
             self.inv.put(Target::Menu(i), stack);
         }
         self.inv.put(Target::Cursor, c.carried);
-        self.send_inventory();
+        self.inventory_due = true;
     }
 
     pub(super) fn java_container_slot(&mut self, c: pcb::ContainerSetSlot) {
@@ -1017,6 +1085,7 @@ impl Session {
         if let Ok(i) = usize::try_from(c.slot)
             && self.inv.put(Target::Menu(i), c.item)
         {
+            self.crossbow_loaded(i);
             self.send_slot(i);
         }
     }
@@ -1047,6 +1116,7 @@ impl Session {
         if let Some(menu) = menu_of_inventory(slot)
             && self.inv.put(Target::Menu(menu), item)
         {
+            self.crossbow_loaded(menu);
             self.send_slot(menu);
         }
     }
@@ -1059,6 +1129,7 @@ impl Session {
                 self.reset_attack_strength();
             }
             self.inv.selected = s;
+            self.main_hand_changed();
             self.send(id::PLAYER_HOTBAR, &bp::player_hotbar(u32::from(s)));
         }
     }
@@ -1068,6 +1139,7 @@ impl Session {
         if slot < 9 && slot != self.inv.selected {
             self.reset_attack_strength();
             self.inv.selected = slot;
+            self.main_hand_changed();
             self.java_send(&psb::SetCarriedItem {
                 slot: i16::from(slot),
             });
@@ -1120,5 +1192,49 @@ mod tests {
         inv.simulate_click(Some(Target::Menu(36)), 0, ContainerInput::Pickup);
         assert_eq!(inv.get(Target::Menu(36)).count, 9);
         assert!(inv.cursor.stack.is_empty());
+    }
+
+    /// One packet of 64 requests with more clicks than hands can do.
+    fn many_requests() -> Vec<u8> {
+        use crate::client::RequestAction::{Place, Take};
+        let (slot, cursor) = ((container::HOTBAR, 0), (container::CURSOR, 0));
+        let moves = [Take(1, slot, cursor), Place(1, cursor, slot)].repeat(8);
+        let mut body = vec![64];
+        for id in 0..64 {
+            let one = crate::client::stack_request(id, &moves);
+            body.extend_from_slice(one.get(1..).unwrap_or_default());
+        }
+        body
+    }
+
+    #[test]
+    fn requests_have_a_fixed_amount_of_clicks() {
+        let mut s = super::super::skins::tests::session();
+        let stone = ItemId::by_name("minecraft:stone").map_or(1, |i| i.0);
+        s.inv.put(Target::Menu(36), ItemStack::new(stone, 64));
+        let (tx, mut clicks) = tokio::sync::mpsc::channel(1 << 15);
+        s.java_tx = Some(tx);
+        let body = many_requests();
+        s.stack_requests(&body).unwrap();
+        assert!((256..=WORK.0).contains(&clicks.len()), "{}", clicks.len());
+        assert!(s.closing.is_none(), "refused, not kicked");
+        // The next second allows some again.
+        while clicks.try_recv().is_ok() {}
+        s.stack_requests(&body).unwrap();
+        assert_eq!(clicks.len(), 0);
+        let now = hybrid_platform::time::now();
+        s.inventory_work
+            .refill(now.checked_add(std::time::Duration::from_secs(1)).unwrap());
+        s.stack_requests(&body).unwrap();
+        assert!((1..=WORK.0).contains(&clicks.len()), "{}", clicks.len());
+
+        // Nothing is worked off once the connection closes.
+        let mut s = super::super::skins::tests::session();
+        let (tx, clicks) = tokio::sync::mpsc::channel(1 << 15);
+        s.java_tx = Some(tx);
+        s.inv.put(Target::Menu(36), ItemStack::new(stone, 64));
+        s.closing = Some(now);
+        s.stack_requests(&body).unwrap();
+        assert_eq!(clicks.len(), 0);
     }
 }

@@ -207,9 +207,14 @@ impl ChunkPackets {
         let blocks = &mut self.changes;
         blocks.clear();
         chunks.take_block_changes(blocks);
-        for pos in blocks.iter() {
-            cache.remove(&pos.chunk());
-            pre.drop_chunk(pos.chunk());
+        // A batch changes many blocks of a chunk one after the other.
+        let mut last = None;
+        for chunk in blocks.iter().map(|pos| pos.chunk()) {
+            if last != Some(chunk) {
+                last = Some(chunk);
+                cache.remove(&chunk);
+                pre.drop_chunk(chunk);
+            }
         }
         if let Some(anti_xray) = &self.anti_xray {
             for pos in blocks.iter() {

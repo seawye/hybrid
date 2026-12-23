@@ -202,7 +202,7 @@ fn handle_inner(shared: &Shared, me: &Me<'_>, data: &[u8]) -> Option<Reply> {
             let target = r.utf()?;
             let message = forwarded(&mut r)?;
             // One player per server carries the message; ALL and ONLINE skip the sender's.
-            let mut carriers = BTreeMap::new();
+            let mut carriers: BTreeMap<String, Vec<Carrier>> = BTreeMap::new();
             if let Ok(players) = shared.players.lock() {
                 for p in players.values() {
                     let Some(server) = p.server.as_deref() else {
@@ -215,12 +215,15 @@ fn handle_inner(shared: &Shared, me: &Me<'_>, data: &[u8]) -> Option<Reply> {
                     if wanted {
                         carriers
                             .entry(server.to_owned())
-                            .or_insert_with(|| p.control.clone());
+                            .or_default()
+                            .push((p.playing, p.control.clone()));
                     }
                 }
             }
-            for control in carriers.values() {
-                let _ = control.try_send(Control::Payload(message.clone()));
+            for (server, carriers) in carriers {
+                if !carry(carriers, &message) {
+                    log::debug!("No player on {server} could carry a plugin message");
+                }
             }
             Some(Reply::Nothing)
         }
@@ -232,6 +235,20 @@ fn handle_inner(shared: &Shared, me: &Me<'_>, data: &[u8]) -> Option<Reply> {
         }
         _ => None,
     }
+}
+
+/// A player who can carry a message to their server: whether they are in play there, and their
+/// session's orders.
+type Carrier = (bool, tokio::sync::mpsc::Sender<Control>);
+
+/// Gives `message` to one of `carriers`: one in play before one that is configuring (whose
+/// session holds it until then), and one with few waiting orders before one whose client does
+/// not read. Whether one took it.
+fn carry(mut carriers: Vec<Carrier>, message: &[u8]) -> bool {
+    carriers.sort_by_key(|(playing, control)| (!playing, std::cmp::Reverse(control.capacity())));
+    carriers
+        .iter()
+        .any(|(_, control)| control.try_send(Control::Payload(message.to_vec())).is_ok())
 }
 
 /// The channel and data of a `Forward` request, as the receiving server gets them.
@@ -256,6 +273,38 @@ fn find<T>(shared: &Shared, name: &str, f: impl Fn(&crate::Online) -> T) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A forwarded message goes to a player in play whose session keeps up; one that is still
+    /// configuring gets it only when there is nobody else.
+    #[test]
+    fn the_best_player_carries_a_message() {
+        let session = || tokio::sync::mpsc::channel::<Control>(2);
+        let (configuring, mut configuring_rx) = session();
+        let (stuck, mut stuck_rx) = session();
+        let (playing, mut playing_rx) = session();
+        stuck.try_send(Control::Payload(vec![0])).unwrap();
+        let all = || {
+            vec![
+                (false, configuring.clone()),
+                (true, stuck.clone()),
+                (true, playing.clone()),
+            ]
+        };
+        let got = |rx: &mut tokio::sync::mpsc::Receiver<Control>| {
+            std::iter::from_fn(|| rx.try_recv().ok()).count()
+        };
+        assert!(carry(all(), b"m"));
+        assert_eq!((got(&mut playing_rx), got(&mut stuck_rx)), (1, 1));
+        // A full or ended session is passed over.
+        drop(playing_rx);
+        assert!(carry(all(), b"m"));
+        assert_eq!(got(&mut stuck_rx), 1);
+        drop(stuck_rx);
+        assert!(carry(all(), b"m"));
+        assert_eq!(got(&mut configuring_rx), 1);
+        drop(configuring_rx);
+        assert!(!carry(all(), b"m"));
+    }
 
     #[test]
     fn data_io() {

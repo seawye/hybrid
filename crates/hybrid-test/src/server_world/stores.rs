@@ -32,18 +32,16 @@ pub(super) fn fresh_nether(dir: Option<&std::path::Path>) -> Result<bool, String
     Ok(true)
 }
 
-/// Dimension keys with their flat layers (block, height), bottom first.
-pub(super) type PackDimensions = Vec<(String, Vec<(String, u32)>)>;
-
-/// The flat layers of each dimension: the scenario's overworld, the recorder's Nether and End
-/// (`ParityServer.NETHER_LAYERS`, `END_LAYERS`), the data pack's own.
+/// The generator of each dimension: flat layers for the scenario's overworld and the recorder's
+/// Nether and End (`ParityServer.NETHER_LAYERS`, `END_LAYERS`), the server's own for the data
+/// pack's dimensions.
 pub(super) struct ScenarioGenerators {
     pub(super) overworld: Vec<(String, u32)>,
     /// The biome of the flat overworld (`world.biome`).
     pub(super) overworld_biome: String,
-    /// The flat layers of the scenario data pack's dimensions, by dimension key.
-    pub(super) pack_dimensions: PackDimensions,
-    /// The server's own generators, for the End of `"end": "normal"` and recorded dimensions.
+    /// The keys of the scenario data pack's dimensions.
+    pub(super) pack_dimensions: Vec<String>,
+    /// The server's own generators, for the data pack's dimensions, the End of `"end": "normal"` and recorded dimensions.
     pub(super) built_in: Option<Box<dyn ChunkGeneratorProvider>>,
     pub(super) normal_end: bool,
     pub(super) normal_nether: bool,
@@ -66,7 +64,8 @@ impl ChunkGeneratorProvider for ScenarioGenerators {
         if let Some(normal) = &self.built_in
             && ((self.normal_end && world.dimension == END)
                 || (self.normal_nether && world.dimension == NETHER)
-                || (self.normal_overworld && world.dimension == OVERWORLD))
+                || (self.normal_overworld && world.dimension == OVERWORLD)
+                || self.pack_dimensions.contains(&world.dimension))
         {
             return normal.create(world);
         }
@@ -75,12 +74,6 @@ impl ChunkGeneratorProvider for ScenarioGenerators {
         let layers: Vec<(&str, u32)> = match world.dimension.as_str() {
             NETHER => nether.to_vec(),
             END => end.to_vec(),
-            other if self.pack_dimensions.iter().any(|(d, _)| d == other) => self
-                .pack_dimensions
-                .iter()
-                .filter(|(d, _)| d == other)
-                .flat_map(|(_, layers)| layers.iter().map(|(b, h)| (b.as_str(), *h)))
-                .collect(),
             _ => self
                 .overworld
                 .iter()

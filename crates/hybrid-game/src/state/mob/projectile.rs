@@ -27,10 +27,8 @@ pub struct ArrowData {
     /// `remainingFireTicks`: a burning arrow (Flame, wither skeletons, lava, fire) sets what
     /// it hits on fire for 5 seconds.
     pub fire: i32,
-    /// `wasTouchingWater`: the water contact `baseTick` found at the end of the last flying
-    /// tick (`isInWater`).
-    pub touching_water: bool,
-    pub fluid_tracked: bool,
+    /// The fluid contact `baseTick` found at the end of the last flying tick.
+    pub fluids: crate::state::motion::FluidTracking,
     /// The item it is picked up as (`pickupItemStack`): an arrow, a tipped arrow with its
     /// `potion_contents`, or a spectral arrow.
     pub item: crate::state::cut::Tracked<crate::item::ItemStack>,

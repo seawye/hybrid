@@ -176,3 +176,19 @@ a ship), [86, -15] and [106, -98] (74, with a ship). 16 chunks per monument, 29�
 4–28 per end city; bastion remnants at [-21, 47] (units), [-25, -43] (hoglin stable), [37, 45]
 (treasure) and [59, -49] (bridge), 15–21 chunks each; entities: shulkers, the ships' elytra item frames, elder guardians, evokers,
 vindicators (and mineshaft chest minecarts).
+
+## structure_mobs.json
+
+What `ProtoChunk.addEntity` saves of the mobs the structures place, checked by
+`crates/hybrid-test/tests/structure_mobs.rs` (`HYBRID_STRUCTURE` selects one structure id).
+
+- `areas`, one per line: the areas of `structure_decoration` with mobs and the starts of
+  `structure_large` (without the end cities: shulkers get no start values), each decorated again on
+  fresh chunks on `easy` at time 0 and on `hard` at a late clock (the difficulty then gives
+  equipment and enchantments): `dimension`, `seed`, `min_y`, `height`, `structure`, `difficulty`,
+  `clock` (the overworld's), `decorated` (`[chunk x, z]` in order) and `mobs` `[[index into
+  decorated, NBT], ...]` in `addFreshEntity` order.
+- `Mob.finalizeSpawn` draws from the region's random, so the values follow from the seed. What an
+  entity draws from its own random differs between runs and is left out: `UUID`, `EggLayTime`, and of
+  zombies `Health`, `CanBreakDoors`, the attributes `knockback_resistance`, `spawn_reinforcements`
+  and `max_health` and all follow range modifiers but `random_spawn_bonus`.

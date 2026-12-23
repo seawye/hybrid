@@ -206,6 +206,50 @@ async fn delete_confirmation_and_limit() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A world deleted while its first connection makes its folder: the deletion waits for the
+/// folder, and the connection does not go on to start a server.
+#[tokio::test]
+async fn deleting_a_world_that_is_being_made() {
+    let dir = std::env::temp_dir().join(format!("hybrid-worlds-m-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let worlds = Arc::new(Worlds::open(&settings(&dir), &dir).unwrap());
+    let folder = dir.join("worlds").join(Uuid(1).simple());
+    let now = Instant::now();
+    // The folder is made first: the connection is refused all the same.
+    worlds.home(me(1, "One"));
+    let mut connection = std::pin::pin!(Arc::clone(&worlds).prepare(Uuid(1)));
+    assert!(futures_poll(connection.as_mut()).await.is_none());
+    worlds.ask_delete(me(1, "One"), now);
+    assert!(worlds.begin_delete(me(1, "One"), now).is_ok());
+    let ((), made) = tokio::join!(worlds.settle_folder(Uuid(1)), connection);
+    assert!(made.is_err());
+    assert!(folder.exists(), "the deletion finds the whole folder");
+    // The deletion comes first: nobody makes the folder any more.
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert!(Arc::clone(&worlds).prepare(Uuid(1)).await.is_err());
+    {
+        let mut state = worlds.lock();
+        state.deleting.clear();
+        state.worlds.clear();
+        state.making.clear();
+    }
+    assert!(Arc::clone(&worlds).prepare(Uuid(1)).await.is_err());
+    assert!(!folder.exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Polls `future` once.
+async fn futures_poll<F: Future + Unpin>(mut future: F) -> Option<F::Output> {
+    std::future::poll_fn(|cx| {
+        std::task::Poll::Ready(match std::pin::Pin::new(&mut future).poll(cx) {
+            std::task::Poll::Ready(out) => Some(out),
+            std::task::Poll::Pending => None,
+        })
+    })
+    .await
+}
+
 #[test]
 fn old_name_invites_are_bound_on_load() {
     use super::store::{Friend, World, bind_names, known_id};

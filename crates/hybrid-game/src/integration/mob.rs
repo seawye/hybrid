@@ -12,8 +12,9 @@ use crate::rules::Difficulty;
 use crate::seeds::Seeds;
 use crate::spawn_data::{ExtraMob, SpawnReason, SpawnTable};
 use crate::state::callback::Tick;
-use crate::state::context::{Env, MobContext};
-use crate::state::damage::DamageSource;
+use crate::state::context::{EnchantWorld, Env, MobContext};
+use crate::state::damage::Attackers;
+use crate::state::damage::{DamageSource, DamageTypes};
 use crate::state::effect::cloud::CloudData;
 use crate::state::environment::Environment;
 use crate::state::experience_orb::ExperienceOrbData;
@@ -36,12 +37,25 @@ use hybrid_data::entity::EntityTypeId;
 use hybrid_data::fluid::FluidState;
 use hybrid_data::tags::BlockTag;
 use hybrid_gamedata::GameData;
+use hybrid_gamedata::enchant::EnchantContext;
+use hybrid_gamedata::predicate::EntityTags;
 use hybrid_nbt::{Compound, Tag};
 use hybrid_protocol::packets::play::clientbound::SoundSource;
 use hybrid_protocol::text::Component;
 use hybrid_world::entity::{Dimensions, EntityId, EntityRef, NetworkIds, Rotation};
 
 impl MobActions for Game {
+    #[inline(always)]
+    fn damage_context<'a>(
+        world: &'a EnchantWorld<'a>,
+        data: Option<&GameData>,
+        types: &'a DamageTypes,
+        tags: &'a dyn EntityTags,
+        victim: EntityId,
+        source: &DamageSource,
+    ) -> EnchantContext<'a> {
+        crate::mob::attack::damage_context(world, data, types, tags, victim, source)
+    }
     #[inline(always)]
     fn baby_start_age(kind: Kind) -> i32 {
         crate::mob::age_lock::baby_start_age(kind)
@@ -114,6 +128,10 @@ impl MobActions for Game {
         crate::mob::goals::valid_for_others(ents, id)
     }
     #[inline(always)]
+    fn mob_has_target(ents: &Entities, difficulty: Difficulty, id: EntityId) -> bool {
+        crate::mob::goals::has_target(ents, difficulty, id)
+    }
+    #[inline(always)]
     fn can_spawn_golem(level: &Level, top: BlockPos) -> bool {
         crate::mob::golem_build::can_spawn_golem(level, top)
     }
@@ -130,6 +148,10 @@ impl MobActions for Game {
     #[inline(always)]
     fn entity_component(ents: &Entities, id: EntityId, cid: u16) -> Option<Box<[u8]>> {
         crate::mob::entity_component(ents, id, cid)
+    }
+    #[inline(always)]
+    fn class_components(ents: &Entities, id: EntityId) -> Vec<(&'static str, Tag)> {
+        crate::mob::class_components(ents, id)
     }
     #[inline(always)]
     fn block_shape_changed(level: &mut Level, pos: BlockPos) {
@@ -294,6 +316,15 @@ impl MobCombat for Game {
     #[inline(always)]
     fn attacker_name(ents: &Entities, env: &Env<'_>, id: EntityId) -> Option<AttackerName> {
         crate::mob::combat::attacker_name(ents, env, id)
+    }
+    #[inline(always)]
+    fn attackers(
+        data: Option<&GameData>,
+        ents: &Entities,
+        target: EntityId,
+        source: &DamageSource,
+    ) -> Option<Box<Attackers>> {
+        crate::mob::attack::attackers(data, ents, target, source)
     }
     #[inline(always)]
     fn custom_named_item(stack: &ItemStack) -> Option<Component> {
@@ -584,6 +615,10 @@ impl MobNbt for Game {
 
 impl MobProjectile for Game {
     #[inline(always)]
+    fn update_special_fluids(t: &mut crate::state::context::SpecialTick<'_, '_>) {
+        crate::mob::boss::special::update_fluids(t);
+    }
+    #[inline(always)]
     fn arrow_of(ammo: &ItemStack) -> (EntityTypeId, ItemStack) {
         crate::mob::projectile::arrow_of(ammo)
     }
@@ -640,7 +675,7 @@ impl MobProjectile for Game {
         dir: Vec3,
         launch: (f32, f32, Vec3),
         owner: Option<EntityId>,
-        weapon: Option<&ItemStack>,
+        weapon: Option<(&ItemStack, f32)>,
         ammo: &ItemStack,
         crit: bool,
         pickup: u8,
@@ -659,7 +694,9 @@ impl MobProjectile for Game {
             ammo,
             crit,
             pickup,
+            None,
         )
+        .projectile()
     }
 }
 
@@ -790,6 +827,17 @@ impl Spawn for Game {
         reason: SpawnReason,
     ) -> EntityId {
         crate::mob::spawn::add_mob_with(level, mob, pos, y_rot, extra, reason)
+    }
+    #[inline(always)]
+    fn add_extra_mobs(
+        level: &mut Level,
+        id: EntityId,
+        pos: Vec3,
+        y_rot: f32,
+        extra: Vec<ExtraMob>,
+        reason: SpawnReason,
+    ) {
+        crate::mob::spawn::add_extra(level, id, pos, y_rot, extra, reason.code());
     }
     #[inline(always)]
     fn mob_finalize(

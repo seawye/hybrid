@@ -6,7 +6,7 @@ use std::borrow::Cow;
 
 use hybrid_abi::events::event;
 use hybrid_base::Vec3;
-use hybrid_plugin_host::{GameEvent, Location, NewText};
+use hybrid_plugin_host::{GameEvent, GlobalWorlds, Location, NewText};
 use hybrid_protocol::text::Component;
 
 use super::player_events::{is_empty, new_component};
@@ -86,8 +86,12 @@ pub fn spawn_location(
 }
 
 /// Paper's `PlayerConnectionCloseEvent` (`PLAYER_CONNECTION_CLOSE`): a player who joined is
-/// gone from the player list.
-pub fn connection_close(global: &dyn PluginFrame, entry: &PlayerEntry) {
+/// gone from the player list. `worlds` are the worlds the caller has lent to the handlers.
+pub fn connection_close(
+    global: &dyn PluginFrame,
+    entry: &PlayerEntry,
+    worlds: Option<&mut dyn GlobalWorlds>,
+) {
     let host = &global.plugin().plugins;
     if !host.wants(event::PLAYER_CONNECTION_CLOSE) {
         return;
@@ -100,29 +104,68 @@ pub fn connection_close(global: &dyn PluginFrame, entry: &PlayerEntry) {
         text: &entry.ip,
         ..GameEvent::default()
     };
-    host.game_event(None, &mut ev);
+    match worlds {
+        Some(worlds) => host.menu_event(worlds, &mut ev),
+        None => host.game_event(None, &mut ev),
+    };
 }
 
 /// Bukkit's `ServerCommandEvent` and `RemoteServerCommandEvent` (`SERVER_COMMAND`): the
-/// command line that runs, `None` when a plugin cancelled it.
+/// command line that runs, `None` when a plugin cancelled it. `address` and `answer` are the
+/// RCON client's address and the id of its answer.
 pub fn server_command<'a>(
     global: &dyn PluginFrame,
     sender: u32,
-    address: &str,
+    (address, answer): (&str, u64),
     command: &'a str,
 ) -> Option<Cow<'a, str>> {
-    let host = &global.plugin().plugins;
-    if !host.wants(event::SERVER_COMMAND) {
-        return Some(Cow::Borrowed(command));
-    }
-    let mut ev = GameEvent {
+    let ev = GameEvent {
         kind: event::SERVER_COMMAND,
         cause: sender,
         key: address,
-        text: command,
+        value: answer.cast_signed(),
         ..GameEvent::default()
     };
-    host.game_event(None, &mut ev);
+    fire_server_command(global, None, ev, command)
+}
+
+/// Paper's `ServerCommandEvent` of a command block or command block minecart
+/// (`BaseCommandBlock.performCommand`; `BLOCK_COMMAND`) in `world`, whose level the handlers
+/// read: `pos` the block's corner or the minecart's position, `minecart` its UUID (0 for a
+/// block). The command line that runs, `None` when a plugin cancelled it.
+pub fn block_command<'a>(
+    global: &dyn PluginFrame,
+    world: (&mut dyn hybrid_plugin_host::api::World, WorldId),
+    (pos, minecart): ([f64; 3], u128),
+    command: &'a str,
+) -> Option<Cow<'a, str>> {
+    let (view, id) = world;
+    let ev = GameEvent {
+        kind: event::BLOCK_COMMAND,
+        entity: minecart,
+        to: Location {
+            world: u32::from(id.0),
+            pos,
+            yaw: 0.0,
+            pitch: 0.0,
+        },
+        ..GameEvent::default()
+    };
+    fire_server_command(global, Some(view), ev, command)
+}
+
+fn fire_server_command<'a: 'b, 'b>(
+    global: &dyn PluginFrame,
+    world: Option<&mut dyn hybrid_plugin_host::api::World>,
+    mut ev: GameEvent<'b>,
+    command: &'a str,
+) -> Option<Cow<'a, str>> {
+    let host = &global.plugin().plugins;
+    if !host.wants(ev.kind) {
+        return Some(Cow::Borrowed(command));
+    }
+    ev.text = command;
+    host.game_event(world, &mut ev);
     if ev.cancelled {
         return None;
     }
@@ -137,9 +180,10 @@ pub fn server_command<'a>(
 pub use hybrid_command_exec::UnknownCommand as UnknownCommandMessage;
 
 /// Bukkit's `UnknownCommandEvent` (`UNKNOWN_COMMAND`) for a command no command of the tree
-/// matched, with Vanilla's error `message`.
+/// matched, with Vanilla's error `message`; `world` is the command's world for the handlers.
 pub fn unknown_command(
     global: &dyn PluginFrame,
+    world: Option<&mut dyn hybrid_plugin_host::api::World>,
     player: Option<u128>,
     command: &str,
     message: &Component,
@@ -157,7 +201,7 @@ pub fn unknown_command(
         text: &json,
         ..GameEvent::default()
     };
-    host.game_event(None, &mut ev);
+    host.game_event(world, &mut ev);
     match ev.text_out {
         None => UnknownCommandMessage::Vanilla,
         Some(text) if is_empty(&text) => UnknownCommandMessage::Hidden,

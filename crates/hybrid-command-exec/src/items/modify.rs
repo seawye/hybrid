@@ -58,9 +58,10 @@ pub fn item(
     let mut tracker = Tracker::<Component>::default();
     for target in &targets {
         let display = target.display(env.global);
-        let Some((level, id)) = env.target_level(target) else {
+        let Some((mut level, id)) = env.target_level(target) else {
             continue;
         };
+        let level = &mut *level;
         provider.index = 0;
         let here: Vec<EntitySlot> = slots
             .iter()
@@ -304,7 +305,7 @@ pub fn enchant(
             continue;
         }
         // Only players of the worlds at hand hold items.
-        let Some((world, player_id)) = env.target_level(target) else {
+        let Some((mut world, player_id)) = env.target_level(target) else {
             continue;
         };
         let entities = &mut world.entities;

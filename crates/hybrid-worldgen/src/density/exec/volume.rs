@@ -164,7 +164,12 @@ impl Program {
                 }
                 ctx.release(buffer);
             }
-            Op::External { external } => self.externals[external as usize].sample_volume(out, v),
+            Op::External { external, input } => {
+                if let Some(input) = input {
+                    self.volume_masked(ctx, input, out, v, mask);
+                }
+                self.externals[external as usize].sample_volume(out, v);
+            }
             Op::EndIslands { noise } => {
                 let noise = self.noise(noise);
                 let size_y = jcast::index(v.size_y);

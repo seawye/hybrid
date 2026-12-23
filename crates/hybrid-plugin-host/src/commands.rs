@@ -32,6 +32,8 @@ pub struct Sender {
     pub world: Option<u32>,
     /// The sender's position.
     pub pos: [f64; 3],
+    /// Where a remote console's output goes ([`cmd::Sender::answer`]); 0 for none.
+    pub answer: u64,
 }
 
 /// A parsed argument value.
@@ -325,6 +327,8 @@ impl Commands {
             }
             return Ok(());
         }
+        let own = || trees.iter().filter(|t| t.plugin == plugin.local).count();
+        crate::quota::tree(plugin, own)?;
         if trees.len() >= 0xffff {
             return Err(Error::new(status::ERROR, "too many command trees"));
         }
@@ -334,7 +338,8 @@ impl Commands {
             callbacks,
             user: Shared(user),
         });
-        if late {
+        // The server has its tree already when a child plugin loads while it runs.
+        if late || (inner.is_running() && plugin.child_loading.load(Ordering::Acquire)) {
             self.late.store(true, Ordering::Release);
         }
         Ok(())
@@ -369,6 +374,8 @@ pub struct CommandTree {
     /// tree takes the name of a built-in command (which stays reachable as
     /// `minecraft:<name>`), a later one is skipped when the name is taken.
     pub first_of_name: bool,
+    /// Whether the plugin runs inside another one: it takes no name of a built-in command.
+    pub hosted: bool,
     /// The top-level command: always a literal.
     pub root: CommandNode,
 }
@@ -469,6 +476,7 @@ impl PluginHost {
             {
                 continue;
             }
+            let hosted = plugin.as_ref().is_some_and(|p| p.parent.is_some());
             let id = plugin.map(|p| p.id().to_owned()).unwrap_or_default();
             if !root.literal {
                 log::error!(
@@ -485,6 +493,7 @@ impl PluginHost {
             out.push(CommandTree {
                 plugin: id,
                 first_of_name,
+                hosted,
                 root: export_node(tree, 0, tree_index),
             });
         }
@@ -528,10 +537,12 @@ impl PluginHost {
             args: abi::Items::new(&raw_args),
         };
         let execute = callbacks.execute;
-        let s = plugin.call_command(|| {
-            // SAFETY: the plugin's callback and user data live as long as its library; the
-            // records, strings and context are valid for the call.
-            unsafe { execute(user.0, ctx.as_raw(), &raw const invocation, &raw mut result) }
+        let s = plugin.call_command(&mut ctx, |ctx| {
+            crate::context::open_call(ctx, |raw| {
+                // SAFETY: the plugin's callback and user data live as long as its library; the
+                // records, strings and context are valid for the call.
+                unsafe { execute(user.0, raw, &raw const invocation, &raw mut result) }
+            })
         });
         (s == status::OK).then_some(result)
     }
@@ -693,6 +704,7 @@ pub(crate) fn encode_sender(inner: &Inner, sender: &Sender) -> cmd::Sender {
             y: sender.pos[1],
             z: sender.pos[2],
         },
+        answer: sender.answer,
     }
 }
 

@@ -1,0 +1,133 @@
+{
+  "description": "Random parity scenario (#132), seed 44791: a player breaks the block at the end of a zombie's path; the zombie, which has the player as its target, finds the new path down a 4 block step (Mob.getMaxFallDistance).",
+  "tier": "fast",
+  "time": 18000,
+  "difficulty": "normal",
+  "region": [
+    [
+      0,
+      -62,
+      0
+    ],
+    [
+      15,
+      -36,
+      15
+    ]
+  ],
+  "ticks": 49,
+  "setup": [
+    {
+      "op": "set",
+      "pos": [
+        10,
+        -57,
+        6
+      ],
+      "block": "minecraft:cobblestone"
+    },
+    {
+      "op": "set",
+      "pos": [
+        15,
+        -60,
+        9
+      ],
+      "block": "minecraft:gravel"
+    }
+  ],
+  "entities": [
+    {
+      "name": "p",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        14.5,
+        -60.0,
+        5.5
+      ],
+      "rot": [
+        225.0,
+        0.0
+      ],
+      "inventory": [
+        [
+          0,
+          "minecraft:arrow",
+          16
+        ],
+        [
+          1,
+          "minecraft:stone_pickaxe",
+          1
+        ],
+        [
+          27,
+          "minecraft:bucket",
+          1
+        ],
+        [
+          26,
+          "minecraft:golden_apple",
+          2
+        ]
+      ]
+    },
+    {
+      "name": "m0",
+      "type": "minecraft:spider",
+      "pos": [
+        15.5,
+        -60,
+        8.5
+      ],
+      "rot": [
+        90.0,
+        0.0
+      ],
+      "seed": 528841,
+      "finalize": false
+    },
+    {
+      "name": "m1",
+      "type": "minecraft:zombie",
+      "pos": [
+        10.5,
+        -56,
+        6.5
+      ],
+      "rot": [
+        0.0,
+        0.0
+      ],
+      "seed": 646802,
+      "finalize": false
+    }
+  ],
+  "actions": [
+    {
+      "tick": 32,
+      "op": "packet",
+      "entity": "p",
+      "packet": "player_action",
+      "data": "00000003c000006fc30103",
+      "what": "PlayerActionPacket { action: StartDestroyBlock, pos: BlockPos { x: 15, y: -61, z: 6 }, direction: 1, sequence: 3 }"
+    },
+    {
+      "tick": 35,
+      "op": "packet",
+      "entity": "p",
+      "packet": "move_player_pos",
+      "data": "402e0b3da0b14f10c04e0000000000004018fb5192740c8401",
+      "what": "MovePlayerPos { x: 15.021954557079454, y: -60.0, z: 6.245428360302984, flags: MoveFlags { on_ground: true, horizontal_collision: false } }"
+    },
+    {
+      "tick": 49,
+      "op": "packet",
+      "entity": "p",
+      "packet": "player_action",
+      "data": "03000003c000006fc30104",
+      "what": "PlayerActionPacket { action: StopDestroyBlock, pos: BlockPos { x: 15, y: -61, z: 6 }, direction: 1, sequence: 4 }"
+    }
+  ]
+}

@@ -38,8 +38,9 @@ impl DecoratedPot {
             _ => None,
         };
         self.loot_seed = nbt.get("LootTableSeed").and_then(Tag::as_i64).unwrap_or(0);
-        self.item = match (&self.loot_table, nbt.get("item")) {
-            (None, Some(Tag::Compound(c))) => crate::inventory::stack_from_nbt(c),
+        // Also next to a table, like Paper (`super::chest_loot::load`).
+        self.item = match nbt.get("item") {
+            Some(Tag::Compound(c)) => crate::inventory::stack_from_nbt(c),
             _ => ItemStack::EMPTY,
         };
     }
@@ -54,7 +55,8 @@ impl DecoratedPot {
             if self.loot_seed != 0 {
                 out.insert("LootTableSeed", Tag::Long(self.loot_seed));
             }
-        } else if !self.item.is_empty() {
+        }
+        if !self.item.is_empty() {
             out.insert("item", crate::inventory::stack_to_nbt(&self.item));
         }
     }

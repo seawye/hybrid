@@ -20,9 +20,9 @@ use hybrid_protocol::packets::login::{
     CookieResponse, CustomQueryAnswer, Hello, LoginAcknowledged,
 };
 use hybrid_protocol::packets::play::clientbound::{
-    AddEntity, DisguisedChat, EntityPositionSync, MoveEntityPos, MoveEntityPosRot, OpenScreen,
-    PlayerChat, PlayerPosition, PositionPath, RemoveEntities, SetActionBarText, SetTitleText,
-    SystemChat, TabList, TeleportEntity, VecDelta,
+    AddEntity, CustomPayload, DisguisedChat, EntityPositionSync, MoveEntityPos, MoveEntityPosRot,
+    OpenScreen, PlayerChat, PlayerPosition, PositionPath, RemoveEntities, SetActionBarText,
+    SetTitleText, SystemChat, TabList, TeleportEntity, VecDelta,
 };
 use hybrid_protocol::packets::play::serverbound::{Attack, MoveFlags, MovePlayerPosRot, Punch};
 use hybrid_protocol::sets::{ClientboundConfiguration, ClientboundLogin};
@@ -33,11 +33,14 @@ use tokio::sync::{OwnedSemaphorePermit, watch};
 
 use crate::{Cheat, ChunkMap, Config, Metrics, Movement};
 
+pub mod first_join;
 mod io;
+mod pack;
 mod pattern;
 mod play;
 
 use io::{GroundArea, IdSet, Inflater};
+use pack::Pack;
 use play::{BotRefs, PlayState};
 
 /// Walking speed in blocks per tick (Vanilla's 4.317 blocks per second).
@@ -158,6 +161,15 @@ pub async fn run(
     bot.metrics.error(reason);
 }
 
+/// Connects to the loopback address `host` from the local address `127.0.0.(2 + k)`.
+async fn connect_from(host: std::net::Ipv4Addr, port: u16, k: u64) -> std::io::Result<TcpStream> {
+    let k = u32::try_from(k).unwrap_or(0) + 2;
+    let source = std::net::Ipv4Addr::from(0x7F00_0000 | k);
+    let socket = tokio::net::TcpSocket::new_v4()?;
+    socket.bind((source, 0).into())?;
+    socket.connect((host, port).into()).await
+}
+
 struct Bot {
     index: u64,
     movement: watch::Receiver<Movement>,
@@ -200,6 +212,10 @@ enum Action {
     Screen(i32, String),
     /// The server sends the player to another address.
     Transfer(String, i32),
+    /// A plugin message (`--log-chat`): channel and data.
+    Payload(String, Vec<u8>),
+    /// A server resource pack (`--log-chat`).
+    Pack(Pack),
 }
 
 /// A survival bot's building round: place a block next to it, then dig it away.
@@ -268,13 +284,7 @@ impl Bot {
         let stream = match host.filter(|h| h.is_loopback() && config.source_ips > 0) {
             Some(host) => {
                 let n = u64::from(config.source_ips);
-                let k = u32::try_from(self.index % n).unwrap_or(0) + 2;
-                let source = std::net::Ipv4Addr::from(0x7F00_0000 | k);
-                let socket = tokio::net::TcpSocket::new_v4().map_err(|e| format!("socket: {e}"))?;
-                socket
-                    .bind((source, 0).into())
-                    .map_err(|e| format!("bind {source}: {e}"))?;
-                socket.connect((host, config.port).into()).await
+                connect_from(host, config.port, self.index % n).await
             }
             None => TcpStream::connect((config.host.as_str(), config.port)).await,
         };
@@ -372,6 +382,8 @@ impl Bot {
             cheat,
             teleported,
             transferred: self.transfer.is_some(),
+            voice: crate::voice::Voice::default(),
+            axiom: crate::axiom::Axiom::default(),
             pattern: pattern::Pattern::new(yaw, movement, &mut self.rng),
         };
         let mut bot = BotRefs {
@@ -751,6 +763,8 @@ pub(crate) struct Conn {
     metrics: Arc<Metrics>,
     /// What the player sees of the per-player views (`--log-chat`).
     pub(crate) view: crate::views::ClientView,
+    /// Resource pack answers for the play state ([`pack`]).
+    later: Vec<(Uuid, hybrid_protocol::packets::common::ResourcePackAction)>,
 }
 
 impl Conn {
@@ -810,7 +824,8 @@ impl Conn {
             self.flush().await?;
         }
 
-        self.configure(Some(config.view_distance)).await
+        self.configure(config.log_chat.then_some(name), Some(config.view_distance))
+            .await
     }
 
     /// The configuration phase; ends in the play state.
@@ -818,7 +833,9 @@ impl Conn {
     /// `client_information` (with `view_distance`; none when the server reconfigures) goes out
     /// with the answer to the server's first configuration packet: a server that handles `login_acknowledged` off its network thread (Spigot) turns
     /// compression on only then, and reads an earlier compressed frame as an uncompressed one.
-    async fn configure(&mut self, view_distance: Option<i8>) -> BotResult<()> {
+    ///
+    /// `log`: the bot's name with `--log-chat`.
+    async fn configure(&mut self, log: Option<&str>, view_distance: Option<i8>) -> BotResult<()> {
         use ids::configuration::clientbound as id;
         let mut inform = view_distance;
         loop {
@@ -843,6 +860,8 @@ impl Conn {
                     | id::DISCONNECT
                     | id::FINISH_CONFIGURATION
                     | id::COOKIE_REQUEST
+                    | id::RESOURCE_PACK_PUSH
+                    | id::RESOURCE_PACK_POP
             ) {
                 continue;
             }
@@ -863,11 +882,14 @@ impl Conn {
                     key: c.key,
                     payload: None,
                 })?,
+                ClientboundConfiguration::ResourcePackPush(p) => self.pack(log, p.into(), false)?,
+                ClientboundConfiguration::ResourcePackPop(p) => self.pack(log, p.into(), false)?,
                 ClientboundConfiguration::Disconnect(d) => {
                     return Err(format!("configuration refused: {}", d.reason.plain()));
                 }
                 ClientboundConfiguration::FinishConfiguration(_) => {
                     self.queue(&csb::FinishConfiguration)?;
+                    self.later_packs()?;
                     self.flush().await?;
                     return Ok(());
                 }
@@ -1006,6 +1028,18 @@ impl Conn {
                     let m = DisguisedChat::decode(&mut r)?;
                     let name = m.chat_type.name.to_json_string();
                     Action::Chat("player", m.message.to_json_string(), Some(name))
+                }
+                id::CUSTOM_PAYLOAD if chat => {
+                    let p = CustomPayload::decode(&mut r)?;
+                    Action::Payload(p.channel.to_string(), p.data.0)
+                }
+                id::RESOURCE_PACK_PUSH if chat => {
+                    use hybrid_protocol::packets::play::clientbound::ResourcePackPush;
+                    Action::Pack(ResourcePackPush::decode(&mut r)?.into())
+                }
+                id::RESOURCE_PACK_POP if chat => {
+                    use hybrid_protocol::packets::play::clientbound::ResourcePackPop;
+                    Action::Pack(ResourcePackPop::decode(&mut r)?.into())
                 }
                 id::OPEN_SCREEN if chat => {
                     let o = OpenScreen::decode(&mut r)?;

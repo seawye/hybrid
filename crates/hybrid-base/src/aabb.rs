@@ -94,14 +94,19 @@ impl Aabb {
 
     /// `intersects(AABB)`: strict overlap; touching faces do not intersect.
     #[inline]
+    #[allow(
+        clippy::needless_bitwise_bool,
+        reason = "measured collision scans: group pure comparisons after early X rejection"
+    )]
     pub fn intersects(&self, other: &Self) -> bool {
-        // Non-short-circuit `&`: no branches to mispredict in the hot neighbour scans.
+        // Keep cheap X rejection for sparse scans; evaluate the remaining pure comparisons
+        // together to avoid per-bound branches in dense collision candidate scans.
         (self.min_x < other.max_x)
             && (self.max_x > other.min_x)
-            && (self.min_y < other.max_y)
-            && (self.max_y > other.min_y)
-            && (self.min_z < other.max_z)
-            && (self.max_z > other.min_z)
+            && ((self.min_y < other.max_y)
+                & (self.max_y > other.min_y)
+                & (self.min_z < other.max_z)
+                & (self.max_z > other.min_z))
     }
 
     /// `contains(x, y, z)`: min inclusive, max exclusive.
@@ -142,5 +147,58 @@ mod tests {
     fn expand_towards_grows_one_side() {
         let a = Aabb::new(0.0, 0.0, 0.0, 1.0, 1.0, 1.0).expand_towards(-2.0, 3.0, 0.0);
         assert_eq!(a, Aabb::new(-2.0, 0.0, 0.0, 1.0, 4.0, 1.0));
+    }
+}
+
+#[cfg(test)]
+mod intersection_regression {
+    use super::Aabb;
+
+    #[test]
+    fn branchless_intersection_preserves_java_comparisons() {
+        let query = Aabb::new(0.0, 0.0, 0.0, 1.0, 2.0, 1.0);
+        let values = [
+            f64::NEG_INFINITY,
+            -2.0,
+            -1.0,
+            -0.0,
+            0.0,
+            0.5,
+            1.0,
+            2.0,
+            f64::INFINITY,
+            f64::NAN,
+        ];
+        // Change each bound independently, including inverted/degenerate public fields.
+        // The reference is the original Java short-circuit expression.
+        for &a in &values {
+            for &b in &values {
+                for axis in 0..3 {
+                    let mut other = query;
+                    match axis {
+                        0 => {
+                            other.min_x = a;
+                            other.max_x = b;
+                        }
+                        1 => {
+                            other.min_y = a;
+                            other.max_y = b;
+                        }
+                        _ => {
+                            other.min_z = a;
+                            other.max_z = b;
+                        }
+                    }
+                    let expected = query.min_x < other.max_x
+                        && query.max_x > other.min_x
+                        && query.min_y < other.max_y
+                        && query.max_y > other.min_y
+                        && query.min_z < other.max_z
+                        && query.max_z > other.min_z;
+                    assert_eq!(query.intersects(&other), expected);
+                    assert_eq!(other.intersects(&query), expected);
+                }
+            }
+        }
     }
 }

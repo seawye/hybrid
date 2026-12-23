@@ -26,10 +26,10 @@ pub fn player_entity_action(
     hybrid_game::mob::run_projectile_spawned(level, ents, env, cx);
 }
 
-/// Runs `f` with the hands of `held` (its hotbar slot selected, a later swap with the
+/// Runs `f` with the hands of `held` (its hotbar slot selected, later swaps with the
 /// offhand undone): a use queued for the world acts on the stacks the client used, even after
-/// a later hotbar change or hand swap of the tick. The undone swap is redone after `f`, on
-/// whatever `f` left in the two slots.
+/// later hotbar changes and hand swaps of the tick. The undone swaps are redone after `f`, on
+/// whatever `f` left in the slots.
 fn with_held<R>(
     ents: &mut Entities,
     player: EntityId,
@@ -39,25 +39,21 @@ fn with_held<R>(
     let Some(held) = held else {
         return f(ents);
     };
-    let swap = |ents: &mut Entities| {
-        if let (Some(slot), Some(p)) = (held.swapped, ents.player_mut(player)) {
-            let inv = &mut p.inventory;
-            if let Some(main) = inv.items.get_mut(slot) {
-                std::mem::swap(main, &mut inv.offhand);
-            }
-        }
-    };
     let selected = |ents: &mut Entities, to: usize| {
         ents.player_mut(player)
             .map(|p| std::mem::replace(&mut p.inventory.selected, to))
     };
-    swap(ents);
+    if let Some(p) = ents.player_mut(player) {
+        held.undo_swaps(&mut p.inventory);
+    }
     let before = selected(ents, held.slot);
     let r = f(ents);
     if let Some(b) = before {
         selected(ents, b);
     }
-    swap(ents);
+    if let Some(p) = ents.player_mut(player) {
+        held.redo_swaps(&mut p.inventory);
+    }
     r
 }
 
@@ -226,6 +222,7 @@ fn entity_action(
             if let Some(v) = ents.vehicle_of(player) {
                 if ents.boat(v).is_some_and(|b| b.kind.chest) {
                     minecart::open_container(ents, env, cx, player, v);
+                    hybrid_game::mob::chest_vehicle_opened(level, ents, env, cx, player, v);
                 } else if let Some(request) = hybrid_game::menu::mount_request(ents, v, player) {
                     cx.menus.push(request);
                 }
@@ -704,24 +701,23 @@ fn back_to_later(
     }
 }
 
-impl WorldMobs {
-    /// The attacks, interactions, entity item uses and vehicle input of the players since the
-    /// last tick (`handleAttack`, `handleInteract`, `handleUseItem`, `handleMoveVehicle`,
-    /// `handlePaddleBoat`, sneaking off a vehicle).
-    pub(crate) fn player_actions(
-        &mut self,
-        level: &mut Level,
-        survival: &mut WorldSurvival,
-        global: &Global,
-        frame: &std::sync::Arc<crate::frame::Frame>,
-        dimension: &str,
-    ) {
-        let mut pending: Vec<(EntityId, EntityAction)> = Vec::new();
-        let mut inputs: Vec<(EntityId, VehicleInput)> = Vec::new();
+/// The players' entity actions and vehicle input of a tick that did not run yet
+/// ([`WorldMobs::player_actions`]).
+#[derive(Debug)]
+pub(crate) struct PlayerActions {
+    actions: std::vec::IntoIter<(EntityId, EntityAction)>,
+    inputs: std::vec::IntoIter<(EntityId, VehicleInput)>,
+}
+
+impl PlayerActions {
+    /// Takes them from the players' connections.
+    pub(crate) fn take(level: &mut Level) -> PlayerActions {
+        let mut actions = Vec::new();
+        let mut inputs = Vec::new();
         let riding = !level.entities.riding_is_empty();
         for (id, p) in level.entities.all_players_mut() {
             for action in p.connection.entity_actions.drain(..) {
-                pending.push((id, action));
+                actions.push((id, action));
             }
             let v = &mut p.connection.vehicle;
             if riding || v.moved.is_some() {
@@ -730,15 +726,39 @@ impl WorldMobs {
                 v.jump = None;
             }
         }
-        if pending.is_empty() && inputs.is_empty() {
-            return;
+        PlayerActions {
+            actions: actions.into_iter(),
+            inputs: inputs.into_iter(),
         }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.actions.len() == 0 && self.inputs.len() == 0
+    }
+}
+
+impl WorldMobs {
+    /// The attacks, interactions, entity item uses and vehicle input of the players since the
+    /// last tick (`handleAttack`, `handleInteract`, `handleUseItem`, `handleMoveVehicle`,
+    /// `handlePaddleBoat`, sneaking off a vehicle). It stops after an action whose events made
+    /// plugins queue writes and leaves the rest in `todo`: the caller applies the writes first,
+    /// as the next action (the other hand of the same click) acts on what they changed.
+    pub(crate) fn player_actions(
+        &mut self,
+        todo: &mut PlayerActions,
+        level: &mut Level,
+        survival: &mut WorldSurvival,
+        global: &Global,
+        frame: &std::sync::Arc<crate::frame::Frame>,
+        dimension: &str,
+    ) {
         let state = &global.world.level;
         let hooks = crate::plugins::hooks(global, dimension);
-        let rules = state.rules().clone();
+        let values = std::sync::Arc::clone(&level.values);
         let network_ids = std::sync::Arc::clone(level.network_ids_arc());
-        let mut pending = pending.into_iter();
         let mut resume: Option<Hit> = None;
+        // Each call runs an action at least, also when writes still wait.
+        let mut ran = false;
         loop {
             let mut ents = std::mem::take(&mut level.entities);
             let mut random = level.lend_random();
@@ -756,7 +776,7 @@ impl WorldMobs {
                     &level.seeds,
                     &mut random,
                     state,
-                    &rules,
+                    &values,
                     &blocks,
                     &raining,
                     dimension,
@@ -765,6 +785,7 @@ impl WorldMobs {
                     &names,
                     &teams,
                 );
+                env.level = Some(level);
                 // The actions of the packets run on the packets' time (the level's, see
                 // `TickContext::packet_time`), not on the time the overworld advanced meanwhile.
                 env.game_time = level.game_time();
@@ -776,13 +797,31 @@ impl WorldMobs {
                     entities: None,
                     player: None,
                     attributes: None,
+                    held: None,
                 };
                 if let Some((hit, saved)) = resume.take() {
                     hit.finish(level, &mut ents, &mut env, &mut self.cx);
                     saved.restore(&mut ents);
                     mob::run_projectile_spawned(level, &mut ents, &mut env, &mut self.cx);
                 }
-                for (player, action) in pending.by_ref() {
+                while !todo.is_empty() {
+                    if ran && level.plugin_safe_point_due() {
+                        break 'actions None;
+                    }
+                    ran = true;
+                    let Some((player, action)) = todo.actions.next() else {
+                        if let Some((player, input)) = todo.inputs.next() {
+                            player_vehicle_input(
+                                level,
+                                &mut ents,
+                                &mut env,
+                                &mut self.cx,
+                                player,
+                                input,
+                            );
+                        }
+                        continue;
+                    };
                     if let EntityAction::Attack { entity, pose } = action
                         && env.hooks.wants(hybrid_game::hooks::EventKind::EntityDamage)
                     {
@@ -812,9 +851,6 @@ impl WorldMobs {
                         player,
                         action,
                     );
-                }
-                for &(player, input) in &inputs {
-                    player_vehicle_input(level, &mut ents, &mut env, &mut self.cx, player, input);
                 }
                 None
             };

@@ -3,8 +3,8 @@
 
 use hybrid_game::entities::Entities;
 use hybrid_game::level::Level;
+use hybrid_game::level::WorldValues;
 use hybrid_game::mob;
-use hybrid_game::survival::GameRules;
 
 use super::WorldMobs;
 use crate::global::Global;
@@ -19,7 +19,7 @@ impl WorldMobs {
         survival: &mut WorldSurvival,
         global: &Global,
         dimension: &str,
-        rules: &GameRules,
+        values: &WorldValues,
         hooks: &crate::plugins::Hooks<'_>,
     ) {
         let state = &global.world.level;
@@ -39,7 +39,7 @@ impl WorldMobs {
                     &level.seeds,
                     &mut random,
                     state,
-                    rules,
+                    values,
                     &blocks,
                     &raining,
                     dimension,
@@ -48,6 +48,7 @@ impl WorldMobs {
                     &names,
                     &teams,
                 );
+                env.level = Some(level);
                 for (player, only_if_seen) in anger {
                     hybrid_game::mob::anger_nearby_piglins(
                         level,
@@ -99,7 +100,7 @@ pub(super) fn tick_leashes(
     survival: &mut WorldSurvival,
     global: &Global,
     dimension: &str,
-    rules: &GameRules,
+    values: &WorldValues,
     hooks: &crate::plugins::Hooks<'_>,
 ) {
     let state = &global.world.level;
@@ -115,7 +116,7 @@ pub(super) fn tick_leashes(
             &level.seeds,
             &mut random,
             state,
-            rules,
+            values,
             &blocks,
             &raining,
             dimension,
@@ -124,11 +125,16 @@ pub(super) fn tick_leashes(
             &names,
             &teams,
         );
+        env.level = Some(level);
         // Leads of knots and loaded mobs.
         let mut discarded = Vec::new();
         mob::tick_leashes(level, ents, &mut env, &mut discarded);
         for d in discarded {
-            ents.despawn(d);
+            ents.despawn_in(
+                Some(level),
+                d,
+                hybrid_game::gameplay_actions::remove_cause::DISCARD,
+            );
         }
     }
     level.restore_random(random);

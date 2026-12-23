@@ -876,12 +876,15 @@ impl Session {
     }
 
     /// Error lines of the client log (the benign ones of an offline client left out) and the
-    /// warnings worth a look.
+    /// warnings worth a look: those from connecting to the server on (before, the client starts
+    /// up on its own; its title screen music races the sound engine's start, for one).
     fn client_log_lines(&self) -> (Vec<String>, Vec<String>) {
         let log = self.client_log();
         let mut errors = Vec::new();
         let mut warnings = Vec::new();
+        let mut connected = false;
         for line in log.lines() {
+            connected |= line.contains("/INFO]: Connecting to ");
             if BENIGN.iter().any(|b| line.contains(b)) {
                 continue;
             }
@@ -893,7 +896,7 @@ impl Session {
                 || line.contains("Exception") && !line.starts_with('\t') && !line.contains("/WARN]")
             {
                 errors.push(line.to_owned());
-            } else if line.contains("/WARN]") && !warnings.contains(&line.to_owned()) {
+            } else if connected && line.contains("/WARN]") && !warnings.contains(&line.to_owned()) {
                 warnings.push(line.to_owned());
             }
         }

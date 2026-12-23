@@ -7,19 +7,45 @@ use hybrid_plugin_host::{CommandNode, CommandTree};
 
 /// Adds the plugins' trees to `dispatcher`; `key` maps a plugin command key to the
 /// dispatcher's. A plugin's top-level name replaces a built-in command of that name (renamed to
-/// `minecraft:<name>`), not an earlier plugin's.
+/// `minecraft:<name>`), not an earlier plugin's. A plugin that runs inside another one replaces
+/// no built-in command: its own one is `<plugin id>:<name>` then.
 pub fn register<C: Copy>(
     dispatcher: &mut Dispatcher<C>,
     trees: &[CommandTree],
     key: impl Fn(u32) -> C,
 ) {
+    // Names of built-in commands hosted plugins wanted: still free for the plugins after them.
+    let mut left: Vec<&str> = Vec::new();
     for tree in trees {
-        let name = &tree.root.name;
-        if dispatcher.child(Dispatcher::<C>::ROOT, name).is_some() {
+        let name = tree.root.name.as_str();
+        let mut first = tree.first_of_name;
+        if let Some(at) = left.iter().position(|n| *n == name)
+            && !tree.hosted
+        {
+            left.swap_remove(at);
+            first = true;
+        }
+        let taken = dispatcher.child(Dispatcher::<C>::ROOT, name).is_some();
+        let mut own = None;
+        if tree.hosted && first && (taken || of_the_server(name)) {
+            let namespaced = format!("{}:{name}", tree.plugin);
+            log::warn!(
+                "[{}] /{name} is a command of the server; the plugin's one is /{namespaced}",
+                tree.plugin
+            );
+            left.push(name);
+            if dispatcher
+                .child(Dispatcher::<C>::ROOT, &namespaced)
+                .is_some()
+            {
+                continue;
+            }
+            own = Some(namespaced);
+        } else if taken {
             // Like Paper's command map: a plugin's command takes the label of a Vanilla one,
             // which stays reachable as `minecraft:<label>`; an earlier plugin's command is kept.
             let namespaced = format!("{}:{name}", hybrid_data::registry::MINECRAFT);
-            if !tree.first_of_name || !dispatcher.rename_command(name, &namespaced) {
+            if !first || !dispatcher.rename_command(name, &namespaced) {
                 log::debug!(
                     "[{}] The command /{name} already exists; the plugin's one is skipped",
                     tree.plugin
@@ -36,8 +62,21 @@ pub fn register<C: Copy>(
             );
             continue;
         }
-        dispatcher.register(build(&tree.root, &key));
+        dispatcher.register(match own {
+            Some(name) => {
+                let mut root = tree.root.clone();
+                root.name = name;
+                build(&root, &key)
+            }
+            None => build(&tree.root, &key),
+        });
     }
+}
+
+/// Whether the name is in a namespace of the server's own commands.
+fn of_the_server(name: &str) -> bool {
+    name.split_once(':')
+        .is_some_and(|(namespace, _)| matches!(namespace, "minecraft" | "bukkit"))
 }
 
 /// The registry name of a `RESOURCE` (`client`: one the client has, built-in or sent in the
@@ -219,6 +258,7 @@ mod tests {
         CommandTree {
             plugin: "test".into(),
             first_of_name,
+            hosted: false,
             root,
         }
     }
@@ -293,5 +333,42 @@ mod tests {
                 .ok(),
             Some(99)
         );
+    }
+
+    #[test]
+    fn a_hosted_plugin_takes_no_name_of_a_built_in_command() {
+        let mut dispatcher = Dispatcher::<u32>::new();
+        dispatcher.register(
+            literal("tp")
+                .then(argument("word", ArgumentType::String(StringKind::SingleWord)).executes(99)),
+        );
+        let hosted = |name, number| CommandTree {
+            plugin: "shop".into(),
+            hosted: true,
+            ..tree(name, number, true)
+        };
+        let trees = [
+            hosted("tp", 0),
+            hosted("minecraft:tp", 1),
+            hosted("shop", 2),
+        ];
+        register(&mut dispatcher, &trees, |n| n);
+        let command = |d: &Dispatcher<u32>, line: &str| {
+            d.parse_command(line, &Op).map(|parsed| parsed.command).ok()
+        };
+        assert_eq!(command(&dispatcher, "tp x"), Some(99));
+        assert_eq!(command(&dispatcher, "shop:tp x"), Some(1));
+        assert_eq!(command(&dispatcher, "minecraft:tp x"), None);
+        assert_eq!(command(&dispatcher, "shop x"), Some(2 << 16 | 1));
+        // Another plugin still takes the label, though the hosted one asked first.
+        let mut dispatcher = Dispatcher::<u32>::new();
+        dispatcher.register(literal("tp").executes(99));
+        register(
+            &mut dispatcher,
+            &[hosted("tp", 0), tree("tp", 1, false)],
+            |n| n,
+        );
+        assert_eq!(command(&dispatcher, "tp x"), Some(1 << 16 | 1));
+        assert_eq!(command(&dispatcher, "minecraft:tp"), Some(99));
     }
 }

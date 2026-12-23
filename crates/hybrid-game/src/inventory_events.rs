@@ -51,13 +51,13 @@ pub fn vehicle_create(
 }
 
 /// `VehicleDamageEvent`: `vehicle` is about to take `damage` of `damage_type` from `attacker`
-/// (0 for none). The damage to apply, `None` when cancelled.
+/// by `direct` (its projectile or itself; 0 for none). The damage to apply, `None` when cancelled.
 pub fn vehicle_damage(
     hooks: &dyn GameHooks,
     world: HookWorld<'_>,
     vehicle: u128,
     vehicle_type: &str,
-    attacker: u128,
+    (attacker, direct): (u128, u128),
     damage_type: &str,
     damage: f32,
 ) -> Option<f32> {
@@ -68,6 +68,7 @@ pub fn vehicle_damage(
         entity: vehicle,
         entity_type: vehicle_type.to_owned(),
         other: attacker,
+        source: direct,
         key: damage_type.to_owned(),
         amount: f64::from(damage),
         ..Event::new(EventKind::VehicleDamage)
@@ -77,15 +78,16 @@ pub fn vehicle_damage(
     (!ev.cancelled).then_some(ev.amount as f32)
 }
 
-/// `VehicleDestroyEvent`: `vehicle` is about to break from damage of `damage_type` by
-/// `attacker`. `false` cancels it: it stays.
+/// `VehicleDestroyEvent`: `vehicle` is about to break from `damage` of `damage_type` by
+/// `attacker` and `direct`, as in [`vehicle_damage`]. `false` cancels it: it stays.
 pub fn vehicle_destroy(
     hooks: &dyn GameHooks,
     world: HookWorld<'_>,
     vehicle: u128,
     vehicle_type: &str,
-    attacker: u128,
+    (attacker, direct): (u128, u128),
     damage_type: &str,
+    damage: f32,
 ) -> bool {
     if !hooks.wants(EventKind::VehicleDestroy) {
         return true;
@@ -96,7 +98,9 @@ pub fn vehicle_destroy(
             entity: vehicle,
             entity_type: vehicle_type.to_owned(),
             other: attacker,
+            source: direct,
             key: damage_type.to_owned(),
+            amount: f64::from(damage),
             ..Event::new(EventKind::VehicleDestroy)
         },
     )
@@ -387,11 +391,11 @@ pub fn lectern(
 // Menus and players.
 
 /// `PrepareSmithingEvent`, `PrepareGrindstoneEvent` and Paper's `PrepareResultEvent`: the menu
-/// `menu_type` of `player` computed `result`. The result as plugins changed it (`None`:
-/// unchanged).
+/// `menu_type` of `player` computed `result`. The handlers get the menu `lent` (its inventory
+/// and the world it holds). The result as plugins changed it (`None`: unchanged).
 pub fn prepare_result(
     hooks: &dyn GameHooks,
-    player: u128,
+    (player, lent): (u128, &mut dyn crate::hooks::LentMenu),
     menu_type: &str,
     result: &ItemStack,
 ) -> Option<ItemStack> {
@@ -404,8 +408,28 @@ pub fn prepare_result(
         item: item_snbt(result),
         ..Event::new(EventKind::PrepareResult)
     };
-    hooks.event(HookWorld::NONE, &mut ev);
+    hooks.event_lent(HookWorld::NONE, &mut ev, player, lent);
     item_out(&ev)
+}
+
+/// Paper's `TradeResultUpdateEvent`: the merchant menu (`menu_type`) computed `result`, which
+/// the handlers only read.
+pub fn trade_result_update(
+    hooks: &dyn GameHooks,
+    (player, lent): (u128, &mut dyn crate::hooks::LentMenu),
+    menu_type: &str,
+    result: &ItemStack,
+) {
+    if !hooks.wants(EventKind::TradeResultUpdate) {
+        return;
+    }
+    let mut ev = Event {
+        entity: player,
+        key: menu_type.to_owned(),
+        item: item_snbt(result),
+        ..Event::new(EventKind::TradeResultUpdate)
+    };
+    hooks.event_lent(HookWorld::NONE, &mut ev, player, lent);
 }
 
 /// One enchanting table offer: the enchantment shown (`None`: no offer), its level, the cost.
@@ -413,7 +437,7 @@ pub type EnchantOffer = (Option<String>, i32, i32);
 
 /// `PrepareItemEnchantEvent`: the enchanting table at `pos` computed `offers` for `item` with
 /// `bonus` bookshelves. `false` when cancelled (no offers); the offers as plugins changed
-/// them otherwise.
+/// them otherwise. The handlers read and write the table's menu `lent` and its world.
 pub fn enchant_prepare(
     hooks: &dyn GameHooks,
     player: u128,
@@ -421,6 +445,7 @@ pub fn enchant_prepare(
     item: &ItemStack,
     bonus: i32,
     offers: &mut [EnchantOffer; 3],
+    lent: &mut dyn crate::hooks::LentMenu,
 ) -> bool {
     use std::fmt::Write as _;
     if !hooks.wants(EventKind::EnchantPrepare) {
@@ -441,7 +466,7 @@ pub fn enchant_prepare(
         text,
         ..Event::new(EventKind::EnchantPrepare)
     };
-    hooks.event(HookWorld::NONE, &mut ev);
+    hooks.event_lent(HookWorld::NONE, &mut ev, player, lent);
     if ev.cancelled {
         return false;
     }
@@ -558,14 +583,16 @@ pub fn villager_trade(
     (!ev.cancelled).then(|| ev.text_out.map(|t| t.as_str().to_owned()))
 }
 
-/// The hooks and the UUID of the player a hook point fires for.
-pub type PlayerHooks<'a> = (&'a dyn GameHooks, u128);
+/// The hooks and the UUID of the player a hook point fires for, and the world its handlers read
+/// (the player's own inventory comes with the event).
+pub type PlayerHooks<'a> = (&'a dyn GameHooks, u128, HookWorld<'a>);
 
 /// Paper's `PlayerInventorySlotChangeEvent` or `PlayerArmorChangeEvent` (`kind`): `slot` of
 /// `player`'s inventory menu changed from `old` to `new`. Whether the change triggers
 /// advancements.
 pub fn slot_change(
     hooks: &dyn GameHooks,
+    world: HookWorld<'_>,
     kind: crate::hooks::EventKind,
     player: u128,
     slot: i32,
@@ -583,7 +610,7 @@ pub fn slot_change(
         flags: 1,
         ..Event::new(kind)
     };
-    hooks.event(HookWorld::NONE, &mut ev);
+    hooks.event(world, &mut ev);
     ev.flags & 1 != 0
 }
 
@@ -594,6 +621,7 @@ pub type EquipmentChange = (u8, ItemStack, ItemStack);
 /// type `kind`) changed in `changes`, in `EquipmentSlot` order.
 pub fn equipment_changed(
     hooks: &dyn GameHooks,
+    world: HookWorld<'_>,
     entity: u128,
     kind: &str,
     changes: &[EquipmentChange],
@@ -614,13 +642,14 @@ pub fn equipment_changed(
         item: list(|c| &c.2),
         ..Event::new(EventKind::EquipmentChange)
     };
-    hooks.event(HookWorld::NONE, &mut ev);
+    hooks.event(world, &mut ev);
 }
 
 /// `PlayerRecipeDiscoverEvent`: `player` is about to unlock `recipe`. Whether the client shows
 /// a toast, `None` when cancelled (it stays locked).
 pub fn recipe_discover(
     hooks: &dyn GameHooks,
+    world: HookWorld<'_>,
     player: u128,
     recipe: &str,
     notify: bool,
@@ -634,7 +663,7 @@ pub fn recipe_discover(
         flags: u32::from(notify),
         ..Event::new(EventKind::RecipeDiscover)
     };
-    hooks.event(HookWorld::NONE, &mut ev);
+    hooks.event(world, &mut ev);
     (!ev.cancelled).then_some(ev.flags & 1 != 0)
 }
 

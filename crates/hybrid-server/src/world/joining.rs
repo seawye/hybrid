@@ -93,39 +93,15 @@ impl ServerWorld {
     }
 
     /// Paper's `Player.loadData` on an online player of this world: its saved data over the
-    /// live state ([`WorldPlayers::reload_player`]). A saved position other than the live one
-    /// moves the player there in this world as the server corrects a client that is
-    /// elsewhere (a teleport of cause `UNKNOWN`, with its event). `false` for a player that is
-    /// not in this world.
+    /// live state ([`WorldPlayers::reload_player`]). `false` for a player that is not in this
+    /// world.
     ///
     /// [`WorldPlayers::reload_player`]: crate::players::WorldPlayers::reload_player
-    pub(crate) fn reload_player(
-        &mut self,
-        global: &Global,
-        frame: &std::sync::Arc<crate::frame::Frame>,
-        uuid: u128,
-    ) -> std::io::Result<bool> {
+    pub(crate) fn reload_player(&mut self, global: &Global, uuid: u128) -> std::io::Result<bool> {
         let Some(id) = self.level.entities.player_by_uuid(uuid) else {
             return Ok(false);
         };
-        let Some((pos, y_rot, x_rot)) = self.players.reload_player(&mut self.level, global, id)?
-        else {
-            return Ok(true);
-        };
-        if let Some(target) = crate::commands::local_target(&self.level.entities, self.id, id) {
-            let cause = hybrid_abi::events::teleport_cause::UNKNOWN;
-            let _ = crate::commands::exec::teleport_local(
-                &mut self.level,
-                &global.parts(),
-                &**frame,
-                &target,
-                pos,
-                0,
-                y_rot,
-                x_rot,
-                cause,
-            );
-        }
+        self.players.reload_player(&mut self.level, global, id)?;
         Ok(true)
     }
 
@@ -274,13 +250,66 @@ impl ServerWorld {
                     "Your spawn area cannot be read. Please contact the server administrator.",
                 ));
                 if let Some(entry) = global.roster.players.remove(uuid) {
-                    crate::plugins::connection_close(&**frame, &entry);
+                    crate::plugins::holding(global, self, || {
+                        crate::plugins::connection_close(&**frame, &entry, None);
+                    });
                 }
             } else {
                 self.place_player(global, frame, arrival);
             }
             self.level.chunks.remove_ticket(ticket);
         }
+    }
+
+    /// `placeNewPlayer` of a player a plugin places itself (`hybrid.fakeplayers`): its
+    /// spawn chunks load now, as `getChunk` does, and it is placed before this returns. The
+    /// arrival comes back when the chunks cannot be loaded.
+    pub(crate) fn place_now(
+        &mut self,
+        global: &Global,
+        arrival: crate::players::Arrival,
+    ) -> Result<(), Box<crate::players::Arrival>> {
+        let at = arrival.saved.as_ref().map(|saved| saved.pos).or_else(|| {
+            arrival
+                .spawn_at
+                .as_ref()
+                .map(|at| [at.pos.x, at.pos.y, at.pos.z])
+        });
+        let center = self.spawn_chunk(at);
+        let radius = i32::from(PREPARE_CHUNK_RADIUS);
+        let area = || {
+            (-radius..=radius).flat_map(move |dz| {
+                (-radius..=radius).map(move |dx| ChunkPos::new(center.x + dx, center.z + dz))
+            })
+        };
+        for pos in area() {
+            self.level.load_chunk(pos);
+        }
+        if !global.systems.game.advancements_ready()
+            || !area().all(|pos| self.level.chunks.is_full(pos))
+        {
+            return Err(Box::new(arrival));
+        }
+        let frame = std::sync::Arc::clone(&self.frame);
+        self.place_player(global, &frame, arrival);
+        Ok(())
+    }
+
+    /// `PlayerList.remove` of a player a plugin placed itself: it quits at once (quit event,
+    /// saved, out of the player list). False when it is not in this world.
+    pub(crate) fn remove_now(&mut self, global: &Global, uuid: u128) -> bool {
+        let Some(id) = self.level.entities.player_by_uuid(uuid) else {
+            return false;
+        };
+        if let Some(player) = self.level.entities.player(id) {
+            player.connection.sink.close();
+        }
+        let frame = std::sync::Arc::clone(&self.frame);
+        self.players
+            .leave(&mut self.level, global, &frame, id, None);
+        // `PlayerList.remove`: out of the player list and the tab lists at once.
+        self.close_left(global, &frame);
+        true
     }
 
     /// `PrepareSpawnTask.Ready.spawn`: places a player whose spawn chunks are ready.
@@ -314,17 +343,16 @@ impl ServerWorld {
         // (`PlayerSpawnFinder.findSpawn`).
         let fresh = (arrival.saved.is_none() && arrival.spawn_at.is_none()).then(|| {
             let (spawn, _) = effective_spawn(&self.level, self.players.level.spawn);
-            let radius = global
-                .world
+            let radius = self
                 .level
-                .rules()
+                .values
+                .rules
                 .get(hybrid_game::survival::Rule::RESPAWN_RADIUS);
             hybrid_game::survival::find_spawn(
                 &mut self.level,
                 hybrid_base::BlockPos::containing(spawn.x, spawn.y, spawn.z),
                 radius,
-                crate::players::game_mode_by_id(global.world.level.default_game_type())
-                    == Some(hybrid_config::GameMode::Adventure),
+                crate::players::game_mode_by_id(global.world.level.default_game_type()),
             )
         });
         self.players.join(
@@ -370,6 +398,7 @@ impl ServerWorld {
             if let Some(message) = message.filter(|_| !back) {
                 global.roster.players.broadcast_system(message, false, None);
             }
+            crate::players::send_player_list(global, frame, uuid);
         }
         self.send_joined_chunks(uuid);
     }

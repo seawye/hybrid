@@ -68,23 +68,36 @@ pub(super) fn host_of(relay: &str) -> &str {
     host.trim_start_matches('[').trim_end_matches(']')
 }
 
-/// The certificate name a relay reports, if it may be used for `host`: the host itself or a
-/// name under the host's parent domain (`eu1.relays.example.org` for `tunnel.example.org`).
-/// Anything else (also a name that is no valid host name) is ignored, so a forged probe answer
-/// cannot point the check elsewhere or make the connection fail before it starts.
+/// The host of the project's public relay (`tunnel.relay` by default).
+const PUBLIC_RELAY: &str = "tunnel.hybrid.local";
+
+/// The certificate name a relay reports, if it may be used for `host`: the host itself, a name
+/// under it (`eu1.relays.tunnel.example.org` for `tunnel.example.org`, as a relay cluster names
+/// its relays) or, for one of a cluster's relays, another one of them. The probe's answer is
+/// not authenticated, and who owns the domain above the host is unknown (it may be shared by
+/// many, like the one of a dynamic DNS provider), so a name beside the host counts only for the
+/// public relay. Anything else (also a name that is no valid host name) is ignored:
+/// the host's own name is checked then.
 pub(super) fn tls_name(host: &str, reported: &str) -> String {
     let reported = reported.trim().trim_end_matches('.').to_ascii_lowercase();
     if !is_host_name(&reported) {
         return host.to_owned();
     }
-    let parent = host
+    let own = host.trim_end_matches('.').to_ascii_lowercase();
+    let siblings = own
         .split_once('.')
-        .map(|(_, p)| p)
-        .filter(|p| p.contains('.'));
-    let ok = !reported.is_empty()
-        && (reported.eq_ignore_ascii_case(host)
-            || parent.is_some_and(|p| reported.ends_with(&format!(".{}", p.to_ascii_lowercase()))));
-    if ok { reported } else { host.to_owned() }
+        .map(|(_, parent)| parent)
+        .filter(|parent| own == PUBLIC_RELAY || parent.starts_with("relays."));
+    let under = |domain: &str| {
+        reported
+            .strip_suffix(domain)
+            .is_some_and(|rest| rest.ends_with('.'))
+    };
+    if reported == own || under(&own) || siblings.is_some_and(under) {
+        reported
+    } else {
+        host.to_owned()
+    }
 }
 
 /// A DNS host name: dot-separated labels of 1 to 63 letters, digits and hyphens (none at a
@@ -295,22 +308,38 @@ mod tests {
         let host = "tunnel.example.org";
         assert_eq!(tls_name(host, ""), host);
         assert_eq!(
-            tls_name(host, "eu1.relays.example.org"),
-            "eu1.relays.example.org"
+            tls_name(host, "eu1.relays.tunnel.example.org"),
+            "eu1.relays.tunnel.example.org"
+        );
+        // Names beside the host may belong to anybody ...
+        assert_eq!(tls_name(host, "other.example.org"), host);
+        assert_eq!(
+            tls_name("relay.co.example", "other.co.example"),
+            "relay.co.example"
+        );
+        assert_eq!(tls_name(host, "eviltunnel.example.org"), host);
+        // ... but not beside a cluster's relay or the public relay.
+        assert_eq!(
+            tls_name("eu1.relays.example.org", "us1.relays.example.org"),
+            "us1.relays.example.org"
+        );
+        assert_eq!(
+            tls_name(PUBLIC_RELAY, "eu1.hybrid.local"),
+            "eu1.hybrid.local"
         );
         assert_eq!(tls_name(host, "evil.example.com"), host);
         assert_eq!(tls_name(host, "example.org.evil.net"), host);
         assert_eq!(tls_name("relay.org", "x.org"), "relay.org");
         // A forged probe answer with a name that is no host name falls back to the host.
         for bad in [
-            "a b.example.org",
-            "-a.example.org",
-            "a..example.org",
-            "a_b.example.org",
+            "a b.tunnel.example.org",
+            "-a.tunnel.example.org",
+            "a..tunnel.example.org",
+            "a_b.tunnel.example.org",
         ] {
             assert_eq!(tls_name(host, bad), host);
         }
-        let long = format!("{}.example.org", "a".repeat(64));
+        let long = format!("{}.tunnel.example.org", "a".repeat(64));
         assert_eq!(tls_name(host, &long), host);
         assert_eq!(host_of("[2001:db8::1]:25580"), "2001:db8::1");
     }

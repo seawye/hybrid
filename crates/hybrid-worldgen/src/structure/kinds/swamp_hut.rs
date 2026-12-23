@@ -152,9 +152,7 @@ impl StructurePiece for SwampHutPiece {
                 self.fill_column_down(level, log, x, -1, z, bb);
             }
         }
-        // `spawnWitch` and `spawnCat`: `setPersistenceRequired`; `finalizeSpawn` (which draws
-        // from the level's random) is not run, the mobs are recorded with their type and
-        // position.
+        // `spawnWitch` and `spawnCat`.
         let pos = self.world_pos(2, 2, 5);
         let (x, y, z) = (
             f64::from(pos.x) + 0.5,
@@ -163,14 +161,16 @@ impl StructurePiece for SwampHutPiece {
         );
         if !self.spawned_witch && chunk_bb.is_inside(pos) {
             self.spawned_witch = true;
-            level.add_fresh_entity(
+            level.add_entity(
                 entity_tag(names::entity_type::WITCH, x, y, z).with("PersistenceRequired", true),
+                true,
             );
         }
         if !self.spawned_cat && chunk_bb.is_inside(pos) {
             self.spawned_cat = true;
-            level.add_fresh_entity(
+            level.add_entity(
                 entity_tag(names::entity_type::CAT, x, y, z).with("PersistenceRequired", true),
+                true,
             );
         }
     }

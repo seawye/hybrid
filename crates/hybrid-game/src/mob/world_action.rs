@@ -162,6 +162,15 @@ impl WorldAction {
             WorldAction::RingBell(pos, entity) => {
                 crate::block::bell::attempt_to_ring(level, entity, pos, None);
             }
+            WorldAction::PopResource(pos, ref stack) => {
+                crate::block::drops::pop_resource(level, pos, stack.clone());
+            }
+            WorldAction::PickGlowBerries(pos, by) => {
+                let state = level.block(pos);
+                if state.get(hybrid_data::block::property::BERRIES) == Some(true) {
+                    crate::block::interact::cave_vines_use(level, Some(by), 0, state, pos);
+                }
+            }
             WorldAction::EnterHive {
                 hive,
                 bee,
@@ -185,9 +194,10 @@ impl WorldAction {
             }
             WorldAction::TrampleTurtleEgg {
                 pos,
+                by,
                 can_destroy,
                 randomness,
-            } => crate::block::eggs::trample_turtle_egg(level, pos, can_destroy, randomness),
+            } => crate::block::eggs::trample_turtle_egg(level, pos, by, can_destroy, randomness),
             WorldAction::SetDoorOpen(pos, open, source) => {
                 crate::block::redstone::set_door_open(level, pos, open, source);
             }

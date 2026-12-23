@@ -37,9 +37,9 @@ pub(crate) fn hurt_inventory_item(
         return;
     };
     let d = item::damage(s).saturating_add(damage);
-    let broke = crate::gameplay_events::apply_damage(item_owner, s, |s| {
-        crate::advancements::view::apply_damage(Some(advancements), Some(stats), s, d)
-    });
+    let before = crate::gameplay_events::before_break(env.hooks, s);
+    let broke = crate::advancements::view::apply_damage(Some(advancements), Some(stats), s, d);
+    crate::gameplay_events::broke_in(ents, env.hooks, env.hook_world, owner, before, broke);
     if broke {
         crate::durability::broken_in_env(ents, env, owner, slot);
     }

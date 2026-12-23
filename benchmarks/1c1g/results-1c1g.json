@@ -1,8 +1,8 @@
 {
   "suite": 1,
-  "date": "20261218T171640Z",
-  "commit": "9cd00194db0d",
-  "code_commit": "f07574801a69",
+  "date": "20261221T213659Z",
+  "commit": "7255550d25a1",
+  "code_commit": "7255550d25a1",
   "dirty": false,
   "hardware": {
     "cpu_model": "AMD Ryzen 5 5560U with Radeon Graphics",
@@ -874,12 +874,12 @@
         "unit": "ms",
         "better": "lower"
       },
-      "date": "20261218T201629Z",
-      "commit": "f07574801a69",
+      "date": "20261222T011708Z",
+      "commit": "7255550d25a1",
       "results": {
         "paper": {
-          "status": "error",
-          "note": "ssh: Broken pipe (os error 32)",
+          "status": "failed",
+          "note": "ssh: Broken pipe (os error 32); the server stopped under the scenario's load: oom-kill",
           "limits": {
             "profile": "1c1g",
             "cpus": 1,
@@ -890,12 +890,15 @@
             "java_heap": "-Xms256M -Xmx640M"
           },
           "load": {
-            "seconds": 104.76,
-            "host_load": 1.64,
-            "host_load_per_cpu": 0.14,
-            "cpu_pressure_percent": 82.79,
+            "seconds": 108.11,
+            "host_load": 2.05,
+            "host_load_per_cpu": 0.17,
+            "cpu_pressure_percent": 83.31,
             "steal_percent": 0,
             "unreliable": false
+          },
+          "reference_stopped": {
+            "reason": "oom-kill"
           },
           "headline": null
         },
@@ -904,14 +907,15 @@
           "mspt": {
             "source": "tick log",
             "ticks": 1200,
-            "mean": 18.78,
-            "p50": 18.77,
-            "p95": 19.54,
-            "p99": 20.27,
-            "max": 60.19
+            "mean": 18.72,
+            "p50": 17.92,
+            "p95": 24.09,
+            "p99": 24.66,
+            "max": 31.86,
+            "stddev": 2.16
           },
-          "rss_mib": 189.21,
-          "cpu_percent": 39.05,
+          "rss_mib": 188.43,
+          "cpu_percent": 39.95,
           "observer_online": 1,
           "status": "ok",
           "profile": "balanced",
@@ -924,28 +928,29 @@
             "swap": false
           },
           "load": {
-            "seconds": 395.92,
-            "host_load": 1.19,
-            "host_load_per_cpu": 0.1,
-            "cpu_pressure_percent": 4.74,
+            "seconds": 296.26,
+            "host_load": 1.35,
+            "host_load_per_cpu": 0.11,
+            "cpu_pressure_percent": 6.49,
             "steal_percent": 0,
             "unreliable": false
           },
-          "headline": 18.78
+          "headline": 18.72
         },
         "hybrid": {
           "commands": 4005,
           "mspt": {
             "source": "tick log",
             "ticks": 1200,
-            "mean": 28.42,
-            "p50": 28.38,
-            "p95": 29.31,
-            "p99": 30.56,
-            "max": 69.95
+            "mean": 29.39,
+            "p50": 29.98,
+            "p95": 34.01,
+            "p99": 36.08,
+            "max": 41.33,
+            "stddev": 2.68
           },
-          "rss_mib": 190.45,
-          "cpu_percent": 58.21,
+          "rss_mib": 191.25,
+          "cpu_percent": 60.99,
           "observer_online": 1,
           "status": "ok",
           "profile": "vanilla",
@@ -958,28 +963,28 @@
             "swap": false
           },
           "load": {
-            "seconds": 395.63,
-            "host_load": 0.87,
-            "host_load_per_cpu": 0.07,
-            "cpu_pressure_percent": 4.26,
+            "seconds": 296.34,
+            "host_load": 1.31,
+            "host_load_per_cpu": 0.11,
+            "cpu_pressure_percent": 5.61,
             "steal_percent": 0,
             "unreliable": false
           },
-          "headline": 28.42
+          "headline": 29.39
         },
         "vanilla": {
           "commands": 4005,
           "mspt": {
             "source": "/tick query, mean of 100-tick windows",
-            "windows": 11,
-            "mean": 95.45,
-            "p50": 92.84,
-            "p95": 107.9,
-            "p99": 149.88,
-            "max": 192.4
+            "windows": 12,
+            "mean": 98.98,
+            "p50": 95.51,
+            "p95": 110.61,
+            "p99": 163.04,
+            "max": 204
           },
-          "rss_mib": 898.55,
-          "cpu_percent": 99.94,
+          "rss_mib": 826.07,
+          "cpu_percent": 99.97,
           "observer_online": 1,
           "status": "ok",
           "limits": {
@@ -992,14 +997,14 @@
             "java_heap": "-Xms256M -Xmx640M"
           },
           "load": {
-            "seconds": 267.89,
-            "host_load": 1.21,
-            "host_load_per_cpu": 0.1,
-            "cpu_pressure_percent": 47.52,
+            "seconds": 259.07,
+            "host_load": 1.36,
+            "host_load_per_cpu": 0.11,
+            "cpu_pressure_percent": 49.32,
             "steal_percent": 0,
             "unreliable": false
           },
-          "headline": 95.45
+          "headline": 98.98
         }
       }
     },

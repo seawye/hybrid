@@ -907,8 +907,8 @@ impl ProxyConfig {
         Ok(config)
     }
 
-    /// Warnings for permissions given by player name: a name can pass to another player, and
-    /// without online mode anybody can join with it.
+    /// Warnings for permissions and admins given by player name: a name can pass to another
+    /// player, and without online mode anybody can join with it.
     pub fn permission_warnings(&self) -> Vec<String> {
         let mut out = Vec::new();
         for (command, list) in &self.permissions {
@@ -927,7 +927,31 @@ impl ProxyConfig {
                 ));
             }
         }
+        for entry in &self.admins {
+            if hybrid_protocol::types::Uuid::parse(entry).is_some() {
+                continue;
+            }
+            out.push(format!(
+                "admins names the player {entry:?}: {}; list the UUID instead",
+                if self.online_mode {
+                    "a name can pass to another player, who is then an operator on the servers"
+                } else {
+                    "without online-mode names do not count, so this entry has no effect"
+                }
+            ));
+        }
         out
+    }
+
+    /// Whether `name` stands for the account with `uuid`: a Java account's name, checked by
+    /// online mode (a version 4 UUID), or one of a Bedrock account (its XUID as UUID) that no
+    /// Java account can have, as with the default `bedrock.name-prefix`.
+    fn name_is_proven(name: &str, uuid: &str) -> bool {
+        match hybrid_protocol::types::Uuid::parse(uuid).map(|u| (u.0 >> 76) & 0xf) {
+            Some(4) => true,
+            Some(0) => !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+            _ => false,
+        }
     }
 
     /// Whether the player is a proxy admin (`admins`); names count only in online mode.
@@ -935,15 +959,21 @@ impl ProxyConfig {
         self.admins.iter().any(|a| {
             a.eq_ignore_ascii_case(uuid)
                 || a.eq_ignore_ascii_case(&uuid.replace('-', ""))
-                || (self.online_mode && a.eq_ignore_ascii_case(name))
+                || (self.online_mode
+                    && a.eq_ignore_ascii_case(name)
+                    && Self::name_is_proven(name, uuid))
         })
     }
 
     /// Whether `name`/`uuid` may use `command`.
     pub fn permitted(&self, command: &str, name: &str, uuid: &str) -> bool {
         self.permissions.get(command).is_some_and(|list| {
-            list.iter()
-                .any(|p| p == "*" || p.eq_ignore_ascii_case(name) || p.eq_ignore_ascii_case(uuid))
+            list.iter().any(|p| {
+                p == "*"
+                    || p.eq_ignore_ascii_case(uuid)
+                    || (p.eq_ignore_ascii_case(name)
+                        && (!self.online_mode || Self::name_is_proven(name, uuid)))
+            })
         })
     }
 }
@@ -982,6 +1012,31 @@ fn favicon(path: &Path) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    /// A name counts for the account online mode checked, not for a Bedrock player who may
+    /// carry it as well.
+    #[test]
+    fn names_count_for_proven_accounts() {
+        let config = |online: bool| {
+            super::ProxyConfig::parse(&format!(
+                "online-mode = {online}\ntry = []\nadmins = [\"Boss\", \".Pocket\"]\n\
+                 [permissions]\nsend = [\"Boss\"]\n"
+            ))
+            .unwrap()
+        };
+        let java = "0af1d8b0-6f5c-4c1e-9b1e-0123456789ab";
+        let offline = "0af1d8b0-6f5c-3c1e-9b1e-0123456789ab";
+        let bedrock = "00000000-0000-0000-0009-01f0123456ab";
+        let c = config(true);
+        assert!(c.is_admin("boss", java) && c.permitted("send", "Boss", java));
+        for uuid in [offline, bedrock] {
+            assert!(!c.is_admin("Boss", uuid) && !c.permitted("send", "Boss", uuid));
+        }
+        assert!(c.is_admin(".Pocket", bedrock));
+        assert_eq!(c.permission_warnings().len(), 3);
+        let c = config(false);
+        assert!(!c.is_admin("Boss", offline) && c.permitted("send", "Boss", offline));
+    }
+
     #[test]
     fn default_file_parses() {
         let c = super::ProxyConfig::parse(super::DEFAULT_TOML).unwrap();

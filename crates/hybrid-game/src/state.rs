@@ -1,5 +1,6 @@
 //! Stored world data and the callback signatures it owns. Gameplay implements the operations.
 
+pub(crate) mod acting;
 pub(crate) mod advancements;
 pub(crate) mod block;
 pub(crate) mod callback;

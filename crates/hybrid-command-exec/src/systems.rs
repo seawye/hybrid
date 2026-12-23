@@ -6,7 +6,7 @@
 use hybrid_data::names;
 use hybrid_plugin_host::lockcheck::{CheckedMutex, CheckedMutexGuard, CheckedRwLock};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, MutexGuard, PoisonError};
 
@@ -14,7 +14,8 @@ use hybrid_base::Vec3;
 use hybrid_game::advancements::Advancements;
 use hybrid_game::scoreboard::Scoreboard;
 use hybrid_nbt::{Compound, Tag};
-use hybrid_storage::saved_data::SavedDataStore;
+use hybrid_server_state::level::LevelState;
+use hybrid_storage::saved_data::{SavedDataStore, saved_data_path};
 
 use crate::command_state::{Profiling, Stopwatches, TimerQueue, WaypointIcon};
 use crate::functions::FunctionLibrary;
@@ -175,8 +176,10 @@ pub struct GameSystems {
     pub level_dir: PathBuf,
     spawn: CheckedMutex<Vec3>,
     /// Tags of the static and dynamic registries: registry → tag → entries.
-    tags: CheckedRwLock<Arc<RegistryTags>>,
+    tags: SharedTags,
     scheduled: CheckedMutex<TimerQueue>,
+    /// The scheduled functions came from the folders of several worlds, which still have theirs.
+    moved_schedules: AtomicBool,
     /// The server's random sequences, shared with every world's loot.
     random_sequences: SharedRandomSequences,
     stopwatches: CheckedMutex<Stopwatches>,
@@ -188,6 +191,35 @@ pub struct GameSystems {
 
 /// Registry tags: registry name → tag id → resolved entry ids.
 pub type RegistryTags = hybrid_datapack::Tags;
+
+/// The registry tags as `/reload` replaces them, shared with those that read them later (the
+/// plugins' hook views): a read takes the snapshot current then.
+#[derive(Clone)]
+pub struct SharedTags(Arc<CheckedRwLock<Arc<RegistryTags>>>);
+
+impl SharedTags {
+    fn new() -> SharedTags {
+        SharedTags(Arc::new(CheckedRwLock::new(
+            "systems.tags",
+            Arc::new(RegistryTags::new()),
+        )))
+    }
+
+    /// The current tags.
+    pub fn current(&self) -> Arc<RegistryTags> {
+        Arc::clone(&self.0.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn set(&self, tags: Arc<RegistryTags>) {
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = tags;
+    }
+}
+
+impl std::fmt::Debug for SharedTags {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SharedTags").finish_non_exhaustive()
+    }
+}
 
 impl std::fmt::Debug for GameSystems {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -225,8 +257,9 @@ impl GameSystems {
             function_level,
             level_dir,
             spawn: CheckedMutex::new("systems.spawn", Vec3::ZERO),
-            tags: CheckedRwLock::new("systems.tags", Arc::new(RegistryTags::new())),
+            tags: SharedTags::new(),
             scheduled: CheckedMutex::new("systems.scheduled", TimerQueue::default()),
+            moved_schedules: AtomicBool::new(false),
             random_sequences,
             stopwatches: CheckedMutex::new("systems.stopwatches", Stopwatches::default()),
             profiling: CheckedMutex::new("systems.profiling", Profiling::default()),
@@ -278,12 +311,17 @@ impl GameSystems {
 
     /// The registry tags.
     pub fn tags(&self) -> Arc<RegistryTags> {
-        Arc::clone(&self.tags.read().unwrap_or_else(PoisonError::into_inner))
+        self.tags.current()
+    }
+
+    /// The registry tags as `/reload` replaces them, for readers outside the systems.
+    pub fn shared_tags(&self) -> SharedTags {
+        self.tags.clone()
     }
 
     /// Replaces the registry tags.
     pub fn set_tags(&self, tags: Arc<RegistryTags>) {
-        *self.tags.write().unwrap_or_else(PoisonError::into_inner) = tags;
+        self.tags.set(tags);
     }
 
     /// Whether `entry` is in `#tag` of `registry`.
@@ -309,9 +347,11 @@ impl GameSystems {
     /// Loads the scoreboard, the command storage, the scheduled functions, the random
     /// sequences and the stopwatches from the world's saved data (`ServerScoreboard.load`,
     /// `CommandStorage`, `TimerQueue`, `RandomSequences`, `Stopwatches`).
-    /// `legacy` reads the `level.dat` fields of worlds saved before the split into saved data
+    /// The `level.dat` fields are those of worlds saved before the split into saved data
     /// (`LevelDatToSavedDataPreparationFix`, `LevelDatToSavedDataFileFix`).
-    pub fn load(&self, data: &SavedDataStore, legacy: &dyn Fn(&str) -> Option<Tag>) {
+    pub fn load(&self, level: &LevelState) {
+        let data = &level.data;
+        let legacy = |key: &str| level.legacy(key);
         let read = |id: &str| {
             data.read(id).unwrap_or_else(|e| {
                 log::error!("Cannot read {id}: {e}");
@@ -321,19 +361,32 @@ impl GameSystems {
         if let Some(c) = read(SCOREBOARD) {
             *self.scoreboard() = Scoreboard::from_nbt(&c);
         }
-        // Paper 26 keeps the scheduled functions in the overworld's folder.
-        let paper = || {
-            let overworld = hybrid_storage::dimension_dir(data.dir(), names::dimension::OVERWORLD);
-            hybrid_storage::read_saved_data(&overworld, SCHEDULED_EVENTS).unwrap_or_else(|e| {
-                log::error!("Cannot read {SCHEDULED_EVENTS} of the overworld: {e}");
+        // Paper 26 keeps the scheduled functions with each world.
+        let queue_in = |folder: &Path| {
+            hybrid_storage::read_saved_data(folder, SCHEDULED_EVENTS).unwrap_or_else(|e| {
+                log::error!(
+                    "Cannot read {SCHEDULED_EVENTS} in {}: {e}",
+                    folder.display()
+                );
                 None
             })
         };
-        if let Some(c) = read(SCHEDULED_EVENTS)
-            .or_else(paper)
-            .or_else(|| legacy_scheduled_events(legacy))
-        {
-            *self.scheduled() = TimerQueue::from_nbt(&c);
+        let overworld = hybrid_storage::dimension_dir(data.dir(), names::dimension::OVERWORLD);
+        if level.paper_worlds.is_empty() {
+            if let Some(c) = read(SCHEDULED_EVENTS)
+                .or_else(|| queue_in(&overworld))
+                .or_else(|| legacy_scheduled_events(&legacy))
+            {
+                *self.scheduled() = TimerQueue::from_nbt(&c);
+            }
+        } else {
+            let mut queue = self.scheduled();
+            for folder in std::iter::once(&overworld).chain(&level.paper_worlds) {
+                if let Some(c) = queue_in(folder) {
+                    queue.append(&c);
+                }
+            }
+            self.moved_schedules.store(true, Ordering::Relaxed);
         }
         if let Some(c) = read(STOPWATCHES) {
             *self.stopwatches() = Stopwatches::from_nbt(&c);
@@ -360,7 +413,8 @@ impl GameSystems {
     }
 
     /// Writes what changed since the last save (`storeToSaveDataIfDirty`, `setDirty`).
-    pub fn save(&self, data: &SavedDataStore) {
+    pub fn save(&self, level: &LevelState) {
+        let data = &level.data;
         let scoreboard = {
             let mut board = self.scoreboard();
             board.take_dirty().then(|| board.to_nbt())
@@ -373,7 +427,20 @@ impl GameSystems {
             queue.take_dirty().then(|| queue.to_nbt())
         };
         if let Some(c) = scheduled {
+            if let Some(main) = level.main_folder() {
+                main.write(SCHEDULED_EVENTS, c.clone());
+            }
             data.write(SCHEDULED_EVENTS, c);
+        }
+        // The other worlds' functions are in the server's queue now: back on Paper they must
+        // not run again. After the queue's own write, so a crash loses none.
+        if self.moved_schedules.swap(false, Ordering::Relaxed) {
+            for folder in &level.paper_worlds {
+                if saved_data_path(folder, SCHEDULED_EVENTS).is_file() {
+                    SavedDataStore::new(folder.clone(), level.writer().clone())
+                        .write(SCHEDULED_EVENTS, TimerQueue::default().to_nbt());
+                }
+            }
         }
         let stopwatches = self.stopwatches().take_dirty_nbt();
         if let Some(c) = stopwatches {

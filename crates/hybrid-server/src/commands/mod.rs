@@ -11,6 +11,7 @@ pub(crate) mod config_cmd;
 pub(crate) mod hybrid_cmd;
 mod hybrid_debug;
 mod lag_cmd;
+mod multiversion_cmd;
 mod operator;
 pub(crate) mod paper_cmd;
 pub(crate) mod plugin_manager;
@@ -19,6 +20,7 @@ mod pregen_cmd;
 mod restart_cmd;
 pub(crate) mod schedule_cmd;
 mod tunnel_cmd;
+mod update_cmd;
 
 pub(crate) use hybrid_cmd::profile_finished;
 pub(crate) use lag_cmd::lag_finished;

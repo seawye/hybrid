@@ -14,22 +14,31 @@ use crate::state::Entities;
 use crate::state::Level;
 use crate::state::context::Env;
 
+/// Paper's `RandomTeleportResult` of [`random_teleport`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RandomTeleport {
+    Moved,
+    NoSpot,
+    /// A plugin cancelled the `EntityTeleportEvent`.
+    Cancelled,
+}
+
 /// `randomTeleport(x, y, z, showParticles, avoid)`: walks down from the target (clamped into
 /// the world border) to the first block of `#entities_can_teleport_to`; that block and the
 /// mob's box there must not be in the block tag `avoid`, the box free of collisions and
-/// liquids. Returns whether the mob moved (`teleportTo` → `snapTo`: the old position moves
-/// along, the motion stays). `show_particles` (entity event 46) is not done here.
+/// liquids. The mob moves by `teleportTo` → `snapTo`: the old position moves along, the
+/// motion stays. `show_particles` (entity event 46) is not done here.
 pub fn random_teleport(
     level: &Level,
     ents: &mut Entities,
     id: EntityId,
     to: Vec3,
     avoid: hybrid_data::tags::BlockTag,
-) -> bool {
+) -> RandomTeleport {
     let to = level.border.clamp_vec(to.x, to.y, to.z);
     let mut pos = BlockPos::containing(to.x, to.y, to.z);
     if !level.is_loaded(pos) {
-        return false;
+        return RandomTeleport::NoSpot;
     }
     let mut y = to.y;
     while pos.y > level.min_y() {
@@ -41,10 +50,10 @@ pub fn random_teleport(
             hybrid_data::tags::block::ENTITIES_CAN_TELEPORT_TO,
         ) {
             if super::spawn::in_block_tag(level.game_data(), state, avoid) {
-                return false;
+                return RandomTeleport::NoSpot;
             }
             let Some(dims) = ents.store.get(id).map(|e| e.dims()) else {
-                return false;
+                return RandomTeleport::NoSpot;
             };
             let dest = Vec3::new(to.x, y, to.z);
             let aabb = dims.bounding_box(dest);
@@ -52,7 +61,7 @@ pub fn random_teleport(
             if !physics::no_collision(&level.view(), &aabb, &mut scratch)
                 || physics::contains_any_liquid(level, &aabb)
             {
-                return false;
+                return RandomTeleport::NoSpot;
             }
             // `findBlocksIn(aabb).filterState(avoid).anyMatched()`.
             let (lo, hi) = (
@@ -64,11 +73,15 @@ pub fn random_teleport(
                     for z in lo.z..=hi.z {
                         let b = level.block(BlockPos::new(x, yy, z));
                         if super::spawn::in_block_tag(level.game_data(), b, avoid) {
-                            return false;
+                            return RandomTeleport::NoSpot;
                         }
                     }
                 }
             }
+            // Bukkit's `EntityTeleportEvent`: cancelled, the mob stays.
+            let Some(dest) = crate::gameplay_actions::teleport(level, ents, id, dest) else {
+                return RandomTeleport::Cancelled;
+            };
             if let Some(mut e) = ents.store.get_mut(id) {
                 e.set_pos(dest);
                 e.set_old_pos();
@@ -76,14 +89,14 @@ pub fn random_teleport(
             if let Some(m) = ents.mob_mut(id) {
                 m.nav.stop();
             }
-            return true;
+            return RandomTeleport::Moved;
         }
         y -= 1.0;
     }
-    false
+    RandomTeleport::NoSpot
 }
 
-/// `TeleportRandomlyConsumeEffect.apply` of a mob (a death protection item it holds): up to
+/// `TeleportRandomlyConsumeEffect.apply` of a mob (its food or a death protection item): up to
 /// 16 tries of [`random_teleport`] (avoiding `#consumable_does_not_teleport_to`) within the
 /// diameter, drawn from the mob's random. Returns whether it teleported.
 pub fn consume_teleport(
@@ -113,14 +126,16 @@ pub fn consume_teleport(
         let Some(old) = ents.store.get(id).map(|e| e.pos()) else {
             return false;
         };
-        if !random_teleport(
+        match random_teleport(
             level,
             ents,
             id,
             Vec3::new(x, y, z),
             hybrid_data::tags::block::CONSUMABLE_DOES_NOT_TELEPORT_TO,
         ) {
-            continue;
+            RandomTeleport::Moved => {}
+            RandomTeleport::NoSpot => continue,
+            RandomTeleport::Cancelled => return false,
         }
         let Some(e) = ents.store.get(id) else {
             return false;
@@ -158,16 +173,18 @@ pub fn consume_teleport(
                 SoundSource::Players,
             )
         };
-        crate::output::play_sound(
-            env.out,
-            None,
-            at,
-            sound,
-            source,
-            1.0,
-            1.0,
-            crate::output::sound_seed(env.seeds),
-        );
+        if ents.mob(id).is_some_and(|m| !m.silent) {
+            crate::output::play_sound(
+                env.out,
+                None,
+                at,
+                sound,
+                source,
+                1.0,
+                1.0,
+                crate::output::sound_seed(env.seeds),
+            );
+        }
         if directional_particles {
             let origin = BlockPos::containing(old.x, old.y, old.z);
             let target = BlockPos::containing(at.x, at.y, at.z);

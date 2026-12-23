@@ -20,7 +20,9 @@ pub fn player_vehicle_input(
     player: EntityId,
     input: VehicleInput,
 ) {
-    if let Some((pos, y_rot, x_rot, on_ground)) = input.moved {
+    if input.held && input.moved.is_some() {
+        riding::hold_vehicle(ents, player);
+    } else if let Some((pos, y_rot, x_rot, on_ground)) = input.moved {
         let target = (pos, y_rot, x_rot, on_ground, !input.too_fast_exempt);
         riding::move_vehicle(level, ents, env, cx, player, target);
     }
@@ -42,7 +44,7 @@ pub(super) fn stop_riding_in_walk(
     survival: &mut WorldSurvival,
     global: &Global,
     dimension: &str,
-    rules: &hybrid_game::survival::GameRules,
+    values: &hybrid_game::level::WorldValues,
     hooks: &crate::plugins::Hooks<'_>,
     ents: &mut Entities,
     id: EntityId,
@@ -60,7 +62,7 @@ pub(super) fn stop_riding_in_walk(
             &level.seeds,
             &mut random,
             &global.world.level,
-            rules,
+            values,
             &blocks,
             &raining,
             dimension,
@@ -69,12 +71,14 @@ pub(super) fn stop_riding_in_walk(
             &names,
             &teams,
         );
+        env.level = Some(level);
         // The exit event and the dismount teleport: plugins read the level's blocks.
         env.hook_world = hybrid_game::hooks::HookWorld {
             level: Some(level),
             entities: None,
             player: None,
             attributes: None,
+            held: None,
         };
         riding::stop_riding(ents, &mut env, id);
     }

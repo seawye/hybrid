@@ -76,6 +76,10 @@ pub trait World {
     fn block_components(&self, _pos: BlockPos) -> Option<Vec<(u16, Box<[u8]>)>> {
         None
     }
+    /// The name of the scoreboard team of a score holder (`Entity.getTeam`).
+    fn team_of(&self, _holder: &str) -> Option<String> {
+        None
+    }
     /// The progress of the player whose triggers run (`getAdvancements`), for the
     /// `advancements` of its player predicate.
     fn progress(&self) -> Option<&dyn AdvancementProgress> {
@@ -140,6 +144,8 @@ pub struct EntityView<'a> {
     pub kind: &'static str,
     pub pos: Vec3,
     pub on_ground: bool,
+    /// `mainSupportingBlockPos` of an entity on the ground.
+    pub supporting: Option<BlockPos>,
     pub on_fire: bool,
     pub crouching: bool,
     pub sprinting: bool,
@@ -152,8 +158,9 @@ pub struct EntityView<'a> {
     pub living: bool,
     /// Head, chest, legs, feet, body, main hand, off hand.
     pub equipment: [Cow<'a, ItemStack>; 7],
-    /// The team name.
-    pub team: Option<String>,
+    pub uuid: u128,
+    /// The profile name of a player.
+    pub profile_name: Option<Cow<'a, str>>,
     /// Game mode, level and statistics of a player.
     pub player: Option<PlayerFacts<'a>>,
     /// The active effects of a living entity.
@@ -162,8 +169,9 @@ pub struct EntityView<'a> {
     pub vehicle: Option<Box<EntityView<'a>>>,
     /// The passengers (without their own vehicle or passengers).
     pub passengers: Vec<EntityView<'a>>,
-    /// Exact entity components the predicates can test, e.g. `minecraft:cat/variant`.
-    pub components: Vec<(&'static str, String)>,
+    /// The components of the entity's class in the persistent form, e.g.
+    /// `minecraft:cat/variant`.
+    pub components: Vec<(&'static str, hybrid_nbt::Tag)>,
     /// `LightningBolt.getBlocksSetOnFire` of a lightning bolt.
     pub lightning_fires: Option<i32>,
     /// `getKnownMovement().scale(20)`: blocks per second.
@@ -184,6 +192,9 @@ pub struct EntityView<'a> {
     pub target: Option<Box<EntityView<'a>>>,
     /// The player's inventory slots 0-35 (`inventory.*`, `hotbar.*`), where known.
     pub inventory: Option<Cow<'a, [ItemStack]>>,
+    /// The slots a predicate asked for ([`EntityPredicate::slot_ids`]) that the entity has, by
+    /// slot id.
+    pub slots: Vec<(i32, ItemStack)>,
     /// `NbtPredicate.getEntityTagToCompare`.
     pub nbt: Option<Box<hybrid_nbt::Compound>>,
     /// `entityTags()`.
@@ -211,7 +222,15 @@ impl EntityView<'_> {
                 .components
                 .iter()
                 .find(|(n, _)| *n == name)
-                .map(|(_, v)| Tag::String(v.clone())),
+                .map(|(_, v)| v.clone()),
+        }
+    }
+
+    /// `Entity.getScoreboardName`: a player's name, another entity's UUID.
+    fn score_holder(&self) -> Cow<'_, str> {
+        match &self.profile_name {
+            Some(name) => Cow::Borrowed(name),
+            None => Cow::Owned(hybrid_protocol::types::Uuid(self.uuid).to_string()),
         }
     }
 }
@@ -224,7 +243,12 @@ fn normalized_component(name: &str, tag: &hybrid_nbt::Tag) -> Option<hybrid_nbt:
         Some(t) if !name.contains('/') => {
             component_from_nbt(t, tag).and_then(|w| component_to_nbt(t, &w))
         }
-        _ => Some(tag.clone()),
+        // The components of entity classes are names: registry ids, or constants written
+        // without a namespace.
+        _ => Some(match tag {
+            hybrid_nbt::Tag::String(s) => hybrid_nbt::Tag::String(qualify(s).into_owned()),
+            other => other.clone(),
+        }),
     }
 }
 
@@ -235,6 +259,7 @@ impl<'a> EntityView<'a> {
             kind,
             pos,
             on_ground: false,
+            supporting: None,
             on_fire: false,
             crouching: false,
             sprinting: false,
@@ -245,7 +270,8 @@ impl<'a> EntityView<'a> {
             baby: false,
             living: false,
             equipment: std::array::from_fn(|_| Cow::Owned(ItemStack::EMPTY)),
-            team: None,
+            uuid: 0,
+            profile_name: None,
             player: None,
             effects: Vec::new(),
             vehicle: None,
@@ -261,6 +287,7 @@ impl<'a> EntityView<'a> {
             open_water: None,
             target: None,
             inventory: None,
+            slots: Vec::new(),
             nbt: None,
             tags: Vec::new(),
             struck: Vec::new(),

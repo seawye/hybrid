@@ -23,12 +23,14 @@ use hybrid_base::math::floor;
 use hybrid_base::random::{
     LegacyPositionalFactory, LegacyRandom, PositionalRandomFactory, RandomSource,
 };
-use hybrid_data::registry::qualify;
+use hybrid_chunk::slots::{CarverRule, FeatureFactors};
+use hybrid_data::registry::{HolderSetRef, qualify};
 use hybrid_datapack::LoadedPacks;
 use rustc_hash::FxHashMap;
 use serde_json::Value;
 
 use crate::Error;
+use crate::feature::MAX_FEATURE_FACTORS;
 use crate::random::WorldgenRandom;
 
 pub use canyon::{CanyonCarver, CanyonShape};
@@ -69,13 +71,14 @@ impl WorldCarver {
         }
     }
 
-    /// `isStartChunk(random)`: `random.nextFloat() <= probability`.
-    pub fn is_start_chunk<R: RandomSource>(&self, random: &mut R) -> bool {
+    /// `isStartChunk(random)`: `random.nextFloat() <= probability`, with the probability
+    /// times `scale` ([`CarverRules`]; 1 is Vanilla's).
+    pub fn is_start_chunk<R: RandomSource>(&self, random: &mut R, scale: f32) -> bool {
         let probability = match self {
             Self::Cave(c) => c.probability,
             Self::Canyon(c) => c.probability,
         };
-        random.next_float() <= probability
+        random.next_float() <= probability * scale
     }
 
     /// `carve(context, random, chunkPos, sourceChunkPos, output)`: marks the blocks of `chunk`
@@ -362,6 +365,8 @@ impl Cuts for CarverPlan {
 #[derive(Debug, Default)]
 pub struct CarverPlans {
     plans: Mutex<PlanCache>,
+    /// How often the carvers start ([`Self::set_rules`]); the plans follow them.
+    rules: CarverRules,
 }
 
 /// The plans by packed source position, per carver list (the list comes from a biome lookup
@@ -380,6 +385,12 @@ impl CarverPlans {
 
     fn lock(&self) -> std::sync::MutexGuard<'_, PlanCache> {
         self.plans.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Plans with `rules` from now on (dropping the plans made before).
+    pub fn set_rules(&mut self, rules: CarverRules) {
+        self.rules = rules;
+        self.clear();
     }
 
     /// Drops every cached plan (and the map's memory): they are recomputed from their source
@@ -412,10 +423,11 @@ impl CarverPlans {
         }
         let mut random = CarverRandom::new();
         let mut plan = CarverPlan::default();
+        let factors = self.rules.factors(source, carvers);
         for (index, &id) in carvers.iter().enumerate() {
             let carver = registry.get(id);
             random.set_large_feature_seed(seed.wrapping_add(index as i64), source.x, source.z);
-            if carver.is_start_chunk(&mut random) {
+            if carver.is_start_chunk(&mut random, self.rules.scale(id, &factors)) {
                 carver.carve_into(context, &mut random, source, &mut plan);
             }
         }
@@ -453,6 +465,113 @@ impl CarverPlans {
 
 /// A carver list with the plan it gives at one source.
 type PlanEntry = (Box<[CarverId]>, Option<Arc<CarverPlan>>);
+
+/// The greatest scale of a [`CarverRule`].
+pub const MAX_CARVER_SCALE: f32 = 64.0;
+
+/// How often the carvers start compared to Vanilla ([`CarverRule`]): per carver whose start
+/// probability changes, its scale and the index of the per-chunk factor it is multiplied by
+/// in the chunk the carver starts in.
+#[derive(Clone, Debug, Default)]
+pub struct CarverRules {
+    /// Per carver id; `None`: Vanilla's probability.
+    scales: Vec<Option<(f32, Option<u32>)>>,
+    /// The per-chunk factors, when a scale names one.
+    factors: Option<Arc<dyn FeatureFactors>>,
+    /// One more than the greatest factor index a scale names.
+    factor_count: usize,
+}
+
+impl CarverRules {
+    /// The rules of `registry`'s carvers: a later rule overrides an earlier one, a factor of
+    /// `factors` multiplies a rule's scale in each chunk a carver starts in. An error for an
+    /// unknown carver or tag, a scale that is not finite or outside 0 to
+    /// [`MAX_CARVER_SCALE`] or a factor index of [`MAX_FEATURE_FACTORS`] or more.
+    pub fn new(
+        registry: &CarverRegistry,
+        packs: &LoadedPacks,
+        rules: &[CarverRule],
+        factors: Option<Arc<dyn FeatureFactors>>,
+    ) -> Result<Self, Error> {
+        let mut scales = vec![None; registry.len()];
+        for rule in rules {
+            let err = |what: &str| Error::new(format!("carver rule for {}: {what}", rule.carver));
+            if !(0.0..=MAX_CARVER_SCALE).contains(&rule.scale) {
+                return Err(err("the scale must be 0 to 64"));
+            }
+            if rule.factor.is_some_and(|i| i >= MAX_FEATURE_FACTORS) {
+                return Err(err("the factor index must be below 64"));
+            }
+            let keys = match HolderSetRef::parse(&rule.carver) {
+                HolderSetRef::Tag(tag) => packs
+                    .tags(names::registry::WORLDGEN_CARVER)
+                    .and_then(|t| t.get(&*tag))
+                    .ok_or_else(|| err("no such carver tag"))?
+                    .clone(),
+                HolderSetRef::Id(id) => vec![id.into_owned()],
+            };
+            for key in keys {
+                let id = registry
+                    .id(&key)
+                    .ok_or_else(|| err(&format!("no carver {key}")))?;
+                scales[id.0 as usize] = Some((rule.scale, rule.factor));
+            }
+        }
+        #[allow(clippy::float_cmp, reason = "a scale of exactly 1 is Vanilla's")]
+        for scale in &mut scales {
+            if scale.is_some_and(|(scale, factor)| scale == 1.0 && factor.is_none()) {
+                *scale = None;
+            }
+        }
+        let factor_count = scales
+            .iter()
+            .filter_map(|s| s.and_then(|(_, factor)| factor))
+            .max()
+            .map_or(0, |i| i as usize + 1);
+        Ok(Self {
+            scales,
+            factors: factors.filter(|_| factor_count > 0),
+            factor_count,
+        })
+    }
+
+    /// The per-chunk factors of `source` when one of `carvers` names one (1 otherwise).
+    fn factors(
+        &self,
+        source: ChunkPos,
+        carvers: &[CarverId],
+    ) -> [f32; MAX_FEATURE_FACTORS as usize] {
+        let mut out = [1.0; MAX_FEATURE_FACTORS as usize];
+        if let Some(factors) = &self.factors
+            && carvers.iter().any(|id| {
+                self.scales
+                    .get(id.0 as usize)
+                    .is_some_and(|s| s.is_some_and(|(_, factor)| factor.is_some()))
+            })
+        {
+            factors.factors(source, &mut out[..self.factor_count]);
+        }
+        out
+    }
+
+    /// The scale of `carver`'s start probability in a chunk with the per-chunk `factors`.
+    fn scale(&self, carver: CarverId, factors: &[f32]) -> f32 {
+        let Some(Some((scale, factor))) = self.scales.get(carver.0 as usize).copied() else {
+            return 1.0;
+        };
+        let factor = factor
+            .and_then(|i| factors.get(i as usize))
+            .copied()
+            .unwrap_or(1.0);
+        let scale = scale * factor;
+        // A factor that is not a number skips the carver.
+        if scale.is_nan() {
+            0.0
+        } else {
+            scale.clamp(0.0, MAX_CARVER_SCALE)
+        }
+    }
+}
 
 /// Handle of a carver in a [`CarverRegistry`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -549,11 +668,8 @@ impl CarverRegistry {
 /// uncached biome resolver (`getBiomeGenerationSettingsForCarver`). The mask spans
 /// `min_gen_y + 1 ..= min_gen_y + gen_depth - 8` (a chunk that is not being upgraded).
 ///
-/// With `plans`, each source's ellipsoids come from its shared [`CarverPlan`] where it has one.
-#[allow(
-    clippy::cast_possible_wrap,
-    reason = "Vanilla's (float)/(double)/(byte) casts of small counters and indices, bit for bit"
-)]
+/// With `plans`, each source's ellipsoids come from its shared [`CarverPlan`] where it has one,
+/// and the carvers start as the plans' [`CarverRules`] say; without, as in Vanilla.
 pub fn carve_chunk<'a>(
     registry: &CarverRegistry,
     biome_carvers: &dyn Fn(ChunkPos) -> &'a [CarverId],
@@ -562,45 +678,83 @@ pub fn carve_chunk<'a>(
     context: &WorldGenerationContext,
     plans: Option<&CarverPlans>,
 ) -> CarvingMask {
-    let max_y = context.min_gen_y() + context.gen_depth() - 1 - PROTECTED_BLOCKS_ON_TOP;
-    let mut mask = CarvingMask::new(context.min_gen_y() + 1, max_y);
-    if let Some(plans) = plans {
-        let side = (2 * SOURCE_RANGE + 1) as usize;
-        let mut sources = Vec::with_capacity(side * side);
-        for dx in -SOURCE_RANGE..=SOURCE_RANGE {
-            for dz in -SOURCE_RANGE..=SOURCE_RANGE {
-                let source = ChunkPos::new(chunk.x + dx, chunk.z + dz);
-                match plans.get(
-                    registry,
-                    biome_carvers(source),
-                    seed,
-                    source,
-                    chunk,
-                    context,
-                ) {
-                    Some(plan) => sources.push(plan),
-                    // A source whose plan depends on the carvers before it: the whole chunk
-                    // the way Vanilla carves it.
-                    None => {
-                        return carve_chunk(registry, biome_carvers, seed, chunk, context, None);
-                    }
+    let Some(plans) = plans else {
+        return carve_unplanned(
+            registry,
+            &CarverRules::default(),
+            biome_carvers,
+            seed,
+            chunk,
+            context,
+        );
+    };
+    let side = (2 * SOURCE_RANGE + 1) as usize;
+    let mut sources = Vec::with_capacity(side * side);
+    for dx in -SOURCE_RANGE..=SOURCE_RANGE {
+        for dz in -SOURCE_RANGE..=SOURCE_RANGE {
+            let source = ChunkPos::new(chunk.x + dx, chunk.z + dz);
+            match plans.get(
+                registry,
+                biome_carvers(source),
+                seed,
+                source,
+                chunk,
+                context,
+            ) {
+                Some(plan) => sources.push(plan),
+                // A source whose plan depends on the carvers before it: the whole chunk the way
+                // Vanilla carves it.
+                None => {
+                    return carve_unplanned(
+                        registry,
+                        &plans.rules,
+                        biome_carvers,
+                        seed,
+                        chunk,
+                        context,
+                    );
                 }
             }
         }
-        for plan in &sources {
-            plan.apply(chunk, &mut mask);
-        }
-        return mask;
     }
+    let mut mask = new_mask(context);
+    for plan in &sources {
+        plan.apply(chunk, &mut mask);
+    }
+    mask
+}
+
+/// An empty mask over the carvable heights of `context`.
+fn new_mask(context: &WorldGenerationContext) -> CarvingMask {
+    let max_y = context.min_gen_y() + context.gen_depth() - 1 - PROTECTED_BLOCKS_ON_TOP;
+    CarvingMask::new(context.min_gen_y() + 1, max_y)
+}
+
+/// [`carve_chunk`] source by source, carver by carver, as Vanilla carves, with `rules`.
+#[allow(
+    clippy::cast_possible_wrap,
+    reason = "Vanilla's (float)/(double)/(byte) casts of small counters and indices, bit for bit"
+)]
+fn carve_unplanned<'a>(
+    registry: &CarverRegistry,
+    rules: &CarverRules,
+    biome_carvers: &dyn Fn(ChunkPos) -> &'a [CarverId],
+    seed: i64,
+    chunk: ChunkPos,
+    context: &WorldGenerationContext,
+) -> CarvingMask {
+    let mut mask = new_mask(context);
     // Vanilla seeds this from `RandomSupport.generateUniqueSeed()`, but every use reseeds it.
     let mut random = CarverRandom::new();
     for dx in -SOURCE_RANGE..=SOURCE_RANGE {
         for dz in -SOURCE_RANGE..=SOURCE_RANGE {
             let source = ChunkPos::new(chunk.x + dx, chunk.z + dz);
-            for (index, &id) in biome_carvers(source).iter().enumerate() {
+            let carvers = biome_carvers(source);
+            let factors = rules.factors(source, carvers);
+            for (index, &id) in carvers.iter().enumerate() {
                 let carver = registry.get(id);
                 random.set_large_feature_seed(seed.wrapping_add(index as i64), source.x, source.z);
-                if carver.is_start_chunk(&mut random) {
+                if carver.is_start_chunk(&mut random, rules.scale(id, &factors)) {
                     carver.carve(context, &mut random, chunk, source, &mut mask);
                 }
             }

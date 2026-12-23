@@ -122,8 +122,10 @@ decl! {
         pub type DensityDestroyFn = unsafe extern "C" fn(instance: *mut c_void);
         /// Since 1.8. Writes the values of a density function instance at the points of `grid`
         /// to `out` (one per point, in the grid's order). Each value is a pure function of the
-        /// position: the same point gives the same value in every call. Called from many world
-        /// generation threads at once; the grid and `out` are valid only during the call.
+        /// position: the same point gives the same value in every call. Since 1.13, an instance
+        /// that wraps what it replaces ([`density_flag::WRAP`]) finds the replaced function's
+        /// values at the points in `out` and its value may depend on them too. Called from many
+        /// world generation threads at once; the grid and `out` are valid only during the call.
         pub type DensitySampleFn = unsafe extern "C" fn(
             instance: *mut c_void,
             grid: *const DensityGrid,
@@ -143,14 +145,22 @@ decl! {
         ) -> Status;
         /// Since 1.11. Writes the per-chunk factors of the feature rules of a generator instance
         /// ([`GenFeatureRule::factor`]) for decorating chunk (`chunk_x`, `chunk_z`) to `out`
-        /// (one per factor index, prefilled with 1). Each factor is a pure function of the
-        /// chunk. Called from many world generation threads at once; `out` is valid only during
-        /// the call.
+        /// (one per factor index, prefilled with 1); since 1.13 also those of its carver rules
+        /// ([`GenCarverRule::factor`]) for the chunk carvers start in. Each factor is a pure
+        /// function of the chunk. Called from many world generation threads at once; `out` is
+        /// valid only during the call.
         pub type GeneratorFeatureFactorsFn = unsafe extern "C" fn(
             instance: *mut c_void,
             chunk_x: i32,
             chunk_z: i32,
             out: ItemsMut<f32>,
+        ) -> Status;
+        /// Since 1.13. Pushes the rules the built-in carvers step of a generator instance applies
+        /// to its carvers (each [`GenCarverRule`] is copied during the push), asked once after
+        /// `steps`.
+        pub type GeneratorCarversFn = unsafe extern "C" fn(
+            instance: *mut c_void,
+            out: *const ListSink<GenCarverRule>,
         ) -> Status;
     }
     consts {
@@ -220,6 +230,16 @@ decl! {
             /// Block Z.
             Z = 4,
         }
+        /// Since 1.13. Flags of [`DensityInstance::flags`].
+        pub mod density_flag: u32 {
+            /// The instance wraps the named density function it replaces: `sample` finds that
+            /// function's values at the grid's points in `out` and writes its own in their place
+            /// (returning them unchanged keeps the built-in terrain block for block). Its values
+            /// lie within [`DensityInstance::min`] and [`DensityInstance::max`] or the replaced
+            /// function's bounds, and depend on [`DensityInstance::axes`] and the replaced
+            /// function's axes.
+            WRAP = 1,
+        }
     }
     structs {
         /// The world a generator is created for.
@@ -242,6 +262,9 @@ decl! {
             pub generator_id: Str,
             /// The world's biome keys by numeric biome id (registry order).
             pub biomes: Items<Str>,
+            /// Since 1.15, present when `size` covers it. The UUID of the world
+            /// (`WorldInfo::uid`); nil where `name` is empty.
+            pub uid: Uuid,
         }
         /// The steps of a generator instance: [`gen_step`] flags.
         pub struct GenStepMask {
@@ -284,10 +307,12 @@ decl! {
             /// Since 1.12. The boxes of the structure pieces that reach the area in the
             /// populate step: what the built-in features step places there, also in chunks of
             /// the area it has not decorated yet (pieces of starts more than 8 chunks from the
-            /// centre are left out). A piece that settles on the ground only when it is placed
-            /// (a temple, an igloo, a shipwreck) reaches over the world's whole height until
-            /// then. Empty in other steps and without built-in `STRUCTURES`. Records that end
-            /// before this field have none.
+            /// centre are left out). Since 1.13 also in the terrain steps (`NOISE`, `SURFACE`,
+            /// `BEDROCK`, `CAVES`): the pieces the features step will place in the chunk. A
+            /// piece that settles on the ground only when it is placed (a temple, an igloo, a
+            /// shipwreck) reaches over the world's whole height until then. Empty in the biome
+            /// step and without built-in `STRUCTURES`. Records that end before this field have
+            /// none.
             pub structures: Items<BlockBox>,
         }
         /// Since 1.5. An existing block entity belonging to one population area.
@@ -344,8 +369,31 @@ decl! {
             /// Records that end before this field have none.
             pub spawn: Option<GeneratorSpawnFn>,
             /// Since 1.11. The per-chunk factors of the feature rules that name one; null: they
-            /// are 1.
+            /// are 1. Since 1.13 also those of the carver rules. Records that end before this
+            /// field have none.
             pub feature_factors: Option<GeneratorFeatureFactorsFn>,
+            /// Since 1.13. Rules for the carvers of the built-in carvers step of an instance;
+            /// null: Vanilla's carvers. Only for instances with built-in `CAVES`. Records that end
+            /// before this field have none.
+            pub carvers: Option<GeneratorCarversFn>,
+        }
+        /// Since 1.13. How often the built-in carvers step starts the carvers a rule names: a
+        /// carver starts in a chunk with its probability times the scale. Rules apply in order:
+        /// a later rule overrides an earlier one for the carvers both name.
+        pub struct GenCarverRule {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// A `worldgen/carver` key (`minecraft:cave`, `minecraft:canyon`) or a tag of them
+            /// (`#minecraft:...`), as the biomes list them.
+            pub carver: Str,
+            /// Its start probability compared to Vanilla (finite, 0 to 64): 0 never starts the
+            /// carvers, 1 keeps Vanilla's carving block for block, 2 starts them twice as often.
+            pub scale: f32,
+            /// 0: the scale holds everywhere; `n`: in each chunk the carver may start in, the
+            /// scale is multiplied by the factor at index `n - 1` of the generator's
+            /// `feature_factors` for that chunk (`n` at most 64), so a carver's whole tunnel
+            /// follows the factor of the chunk it starts in.
+            pub factor: u32,
         }
         /// Since 1.9. How often the built-in features step places the placed features a rule
         /// names. Rules apply in order: a later rule overrides an earlier one for the features
@@ -398,6 +446,18 @@ decl! {
             /// The axes its value depends on ([`density_axis`] bits): along the others it is
             /// sampled once per column or plane.
             pub axes: u32,
+            /// Since 1.13. Bits of [`density_flag`] (0 set by the host). Records that end before
+            /// this field have none.
+            pub flags: u32,
+            /// Since 1.14. Identifies the settings its values depend on (0 set by the host: not
+            /// told). With a key on every density function of a world the host keeps what it
+            /// searches with them (the stronghold positions) for the next start, which otherwise
+            /// searches again. The key must change with everything besides the plugin's library
+            /// and version, the host's version, the density function type and the [`GenWorld`]
+            /// that changes a value: a hash of the configuration in effect, of other files read.
+            /// Any number but 0 when there is nothing of that kind. Records that end before this
+            /// field have none.
+            pub key: u64,
         }
         /// Since 1.8. A regular grid of block positions: `count_x × count_y × count_z` points from
         /// (`min_x`, `min_y`, `min_z`) in steps of `step_x`, `step_y`, `step_z` blocks. Values are
@@ -430,8 +490,11 @@ decl! {
             /// Size of this record in bytes.
             pub size: u32,
             /// What it replaces: a field of the noise router (`final_density`, `depth`,
-            /// `continents`, ...) or a `worldgen/density_function` entry the noise settings use
-            /// (`minecraft:overworld/offset`), wherever it is used.
+            /// `continents`, ...), since 1.13 also of the aquifers (`barrier`,
+            /// `fluid_level_floodedness`, `fluid_level_spread`, `lava`, `exclusion`,
+            /// `surface_level`), or a `worldgen/density_function` entry the noise settings use
+            /// (`minecraft:overworld/offset`, the ore veins'
+            /// `minecraft:overworld/ore_vein/toggle`), wherever it is used.
             pub target: Str,
             /// The density function type (`<plugin>:<name>`, registered with
             /// `density_function`).
@@ -481,7 +544,7 @@ decl! {
 
 interface! {
     /// Providers of replaceable systems.
-    pub interface Slots = "hybrid.slots" (1, 12), export hybrid_slots {
+    pub interface Slots = "hybrid.slots" (1, 15), export hybrid_slots {
         /// Adds a chunk generator (`load` only); [`status::ERROR`] when the name or the slot is
         /// taken.
         fn generator(plugin: PluginId, spec: In<GeneratorSpec>) [host];

@@ -10,7 +10,7 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use hybrid_protocol::codec::{Decode, Reader, write_varint};
+use hybrid_protocol::codec::{Decode, Error, Reader, write_varint};
 use hybrid_protocol::commands::{NodeKind, Parser, StringKind, Suggestions};
 use hybrid_protocol::frame::RawFrame;
 use hybrid_protocol::ids;
@@ -173,6 +173,8 @@ struct Session {
     resumed: Option<Arc<str>>,
     /// An admin's `/world follow`: the server and the player to go to once it is joined.
     follow: Option<(Arc<str>, String)>,
+    /// `BungeeCord` messages for the player's server that wait until the player is in play.
+    held: limit::Held,
 }
 
 /// Runs the session to its end.
@@ -215,6 +217,7 @@ pub(crate) async fn run(
                 .unwrap_or(-1)
         }),
         standing: Arc::default(),
+        client_version: client_rx.client_version(),
     });
     let now = Instant::now();
     let legacy_reset = client_tx
@@ -256,6 +259,7 @@ pub(crate) async fn run(
         greet: None,
         resumed: resume,
         follow: None,
+        held: limit::Held::default(),
     };
     let end = session.drive().await.err().unwrap_or(End::Closed);
     if matches!(end, End::Transferred) {
@@ -494,6 +498,10 @@ impl Session {
                 self.forward()?;
                 self.phase = Phase::Play;
                 self.client_rx.set_state(State::Play);
+                self.shared.set_playing(self.player.profile.id, true);
+                for data in self.held.take() {
+                    self.order(Control::Payload(data))?;
+                }
             }
             (Phase::Config, C_CFG_INFO) => self.store_info()?,
             (Phase::Config, _) | (_, C_PLAY_PAYLOAD) => self.store_brand()?,
@@ -509,6 +517,11 @@ impl Session {
                 self.forward()?;
                 self.phase = Phase::Config;
                 self.client_rx.set_state(State::Configuration);
+            }
+            // A client only acknowledges what it was asked for: passed on, the backend could take
+            // it for the answer to a request that is still on its way here.
+            (Phase::Play, C_PLAY_ACK) => {
+                return Err(Error::Invalid("unexpected configuration acknowledgement").into());
             }
             (Phase::Play, C_PLAY_COMMAND) => {
                 let mut r = Reader::new(&self.scratch);
@@ -677,6 +690,7 @@ impl Session {
                 self.client_tx.body(&self.scratch)?;
                 self.backend_config = true;
                 self.phase = Phase::BackendReconfig;
+                self.shared.set_playing(self.player.profile.id, false);
             }
             (false, B_PLAY_DISCONNECT) => {
                 let reason = play::clientbound::Disconnect::decode(&mut r).map_or_else(
@@ -967,9 +981,10 @@ impl Session {
                 Err(End::Transferred)
             }
             Control::Payload(data) => {
-                if self.phase == Phase::Play
-                    && let Some(b) = self.backend.as_mut()
-                {
+                if self.phase != Phase::Play {
+                    // The server takes it once the player is in play.
+                    self.held.push(data);
+                } else if let Some(b) = self.backend.as_mut() {
                     b.tx.send(&play::serverbound::CustomPayload {
                         channel: Identifier::new(bungee::CHANNEL)?,
                         data: RawBytes(data),
@@ -1065,14 +1080,22 @@ impl Session {
             }
             _ => None,
         };
+        let ours = match command {
+            "server" | "glist" | "proxy" => !partial.contains(' '),
+            "world" => self.shared.worlds.is_some() && world_arg.is_some(),
+            _ => false,
+        };
+        if !ours || !self.may(command) {
+            return Ok(false);
+        }
+        // Before the list is built: it may hold the name of every player.
+        if !self.suggestions.take(Instant::now()) {
+            return Ok(true);
+        }
         let candidates: Vec<String> = match command {
-            "server" | "glist" if !partial.contains(' ') && self.may(command) => {
-                config.servers.keys().cloned().collect()
-            }
-            "proxy" if !partial.contains(' ') && self.may(command) => {
-                vec!["info".to_owned(), "reload".to_owned()]
-            }
-            "world" if self.may(command) => match (&self.shared.worlds, world_arg) {
+            "server" | "glist" => config.servers.keys().cloned().collect(),
+            "proxy" => vec!["info".to_owned(), "reload".to_owned()],
+            "world" => match (&self.shared.worlds, world_arg) {
                 (Some(w), Some(sub)) => {
                     let profile = &self.player.profile;
                     let admin = self.shared.is_admin(profile.id, &profile.name);
@@ -1082,9 +1105,6 @@ impl Session {
             },
             _ => return Ok(false),
         };
-        if !self.suggestions.take(Instant::now()) {
-            return Ok(true);
-        }
         let lower = partial.to_ascii_lowercase();
         let suggestions = candidates
             .into_iter()
@@ -1408,6 +1428,8 @@ impl Session {
             return Ok(());
         };
         self.shared.set_server(self.player.profile.id, None);
+        // They were for that server.
+        self.held.take();
         log::info!(
             "{} lost the connection to {}: {}",
             self.player.profile.name,

@@ -64,17 +64,7 @@ impl Cx<'_, '_> {
                 self.sections(data, &mut sections, false)?;
                 io::write_len(out, sections.len());
                 out.extend_from_slice(&sections);
-                let n = io::len(r, 1 << 16, 4)?;
-                io::write_len(out, n);
-                for _ in 0..n {
-                    io::bytes(r, out, 3)?;
-                    let kind = r.varint()?;
-                    write_varint(
-                        out,
-                        t.older("minecraft:block_entity_type", kind).unwrap_or(0),
-                    );
-                    legacy::nbt(r, out, named)?;
-                }
+                self.block_entities(r, out, &sections)?;
                 out.extend_from_slice(r.take_rest());
             }
             Cb::ChunksBiomes => {
@@ -612,11 +602,17 @@ impl Cx<'_, '_> {
 
     /// `CommonPlayerSpawnInfo`: the dimension type is a synchronised registry id; 1.21.2 added
     /// the sea level.
-    fn spawn_info(&self, r: &mut Reader<'_>, out: &mut Vec<u8>) -> Result<()> {
+    fn spawn_info(&mut self, r: &mut Reader<'_>, out: &mut Vec<u8>) -> Result<()> {
         if self.next() < V1_20_5 {
             io::string(r, out)?;
         } else {
             let dim = r.varint()?;
+            if let Some(y) = usize::try_from(dim)
+                .ok()
+                .and_then(|d| self.regs.dimension_min_y.get(d))
+            {
+                self.regs.min_y = Some(*y);
+            }
             let old = self
                 .regs
                 .older("minecraft:dimension_type", dim)
@@ -708,6 +704,63 @@ impl Cx<'_, '_> {
             }
             chunk::container_in(&mut r, out, biome_kind, &biome_map, format)?;
         }
+        Ok(())
+    }
+
+    /// The block entities of a chunk: packed xz, y, type, NBT. Those of types the older
+    /// version lacks are left out; a bed block entity is added for each bed where the older
+    /// version has them and the newer not (`sections`: the chunk's sections as written).
+    fn block_entities(&self, r: &mut Reader<'_>, out: &mut Vec<u8>, sections: &[u8]) -> Result<()> {
+        let t = self.t;
+        let named = self.at(V1_20_2);
+        let n = io::len(r, 1 << 16, 4)?;
+        let mut entries = Vec::new();
+        let mut count = 0usize;
+        for _ in 0..n {
+            let start = entries.len();
+            io::bytes(r, &mut entries, 3)?;
+            let kind = t.older("minecraft:block_entity_type", r.varint()?);
+            write_varint(&mut entries, kind.unwrap_or(0));
+            legacy::nbt(r, &mut entries, named)?;
+            if kind.is_some() {
+                count = count.saturating_add(1);
+            } else {
+                entries.truncate(start);
+            }
+        }
+        if t.old_bed_block_entity >= 0 {
+            let beds = t.old_bed_states;
+            let bed = |state: i32| {
+                u16::try_from(state).is_ok_and(|s| {
+                    let i = beds.partition_point(|b| b.0 <= s);
+                    i.checked_sub(1)
+                        .and_then(|i| beds.get(i))
+                        .is_some_and(|b| s.saturating_sub(b.0) < b.1)
+                })
+            };
+            let min_y = self.regs.min_y.unwrap_or(-64);
+            chunk::find_blocks(
+                sections,
+                self.old() >= V26_1,
+                self.old() < V1_21_5,
+                &bed,
+                &mut |section, index| {
+                    let y = i64::from(min_y).saturating_add(
+                        i64::try_from(section.saturating_mul(16).saturating_add(index >> 8))
+                            .unwrap_or(0),
+                    );
+                    let xz = u8::try_from((index & 15) << 4 | (index >> 4 & 15)).unwrap_or(0);
+                    entries.push(xz);
+                    entries.extend_from_slice(&i16::try_from(y).unwrap_or(0).to_be_bytes());
+                    write_varint(&mut entries, t.old_bed_block_entity);
+                    // No data: Vanilla sends an empty update tag as none.
+                    entries.push(0);
+                    count = count.saturating_add(1);
+                },
+            )?;
+        }
+        io::write_len(out, count);
+        out.extend_from_slice(&entries);
         Ok(())
     }
 

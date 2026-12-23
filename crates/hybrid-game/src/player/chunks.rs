@@ -182,7 +182,6 @@ impl PlayerChunks {
             max_moving_rate: 0.0,
             sent_light: Vec::new(),
             reported: Vec::new(),
-            entity_overrides: hybrid_base::hash::FxHashMap::default(),
         }
     }
 

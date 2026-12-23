@@ -1,0 +1,58 @@
+{
+  "description": "Death messages of damage without an owner: a small fireball is `unattributed_fireball` (`death.attack.onFire` by the fireball), a wither skull and evoker fangs are plain `magic` without an entity. Hits that leave no attacker behind (LivingEntity.resolveMobResponsibleForDamage): a falling anvil and an ownerless arrow are no living entities, a goat's ram is `#no_anger`, so the later deaths have no `.player` message; a mob's own hit before it does. `/damage` by a mob with a named item: the cause in the damage event and `death.attack.mob.item`.",
+  "tier": "fast",
+  "dimensions": true,
+  "client_view": true,
+  "client_combat": true,
+  "client_effects": true,
+  "client_classes": [
+    "death"
+  ],
+  "progress_state": true,
+  "time": 18000,
+  "rules": {
+    "spawn_monsters": "false",
+    "mob_griefing": "false",
+    "natural_health_regeneration": "false"
+  },
+  "region": [
+    [
+      -16,
+      -62,
+      -16
+    ],
+    [
+      31,
+      -55,
+      31
+    ]
+  ],
+  "ticks": 60,
+  "entities": [
+    {"name": "fire", "type": "minecraft:player", "client": true, "pos": [0.5, -60.0, 0.5], "rot": [0, 0], "health": 2},
+    {"name": "skull", "type": "minecraft:player", "client": true, "pos": [8.5, -60.0, 0.5], "rot": [0, 0], "health": 2},
+    {"name": "fangs", "type": "minecraft:player", "client": true, "pos": [16.5, -60.0, 0.5], "rot": [0, 0], "health": 2},
+    {"name": "anvil", "type": "minecraft:player", "client": true, "pos": [0.5, -60.0, 10.5], "rot": [0, 0]},
+    {"name": "arrow", "type": "minecraft:player", "client": true, "pos": [8.5, -60.0, 10.5], "rot": [0, 0]},
+    {"name": "ram", "type": "minecraft:player", "client": true, "pos": [16.5, -60.0, 10.5], "rot": [0, 0]},
+    {"name": "hit", "type": "minecraft:player", "client": true, "pos": [24.5, -60.0, 10.5], "rot": [0, 0]},
+    {"name": "item", "type": "minecraft:player", "client": true, "pos": [24.5, -60.0, 0.5], "rot": [0, 0]},
+    {"name": "zombie", "type": "minecraft:zombie", "pos": [24.5, -60.0, 20.5], "seed": 5, "finalize": false}
+  ],
+  "actions": [
+    {"tick": 1, "op": "command", "command": "data merge entity @e[type=minecraft:zombie,limit=1] {NoAI:1b}"},
+    {"tick": 5, "op": "command", "command": "summon minecraft:small_fireball 0.5 -59 3.5 {UUID:[I;1,2,3,4],Motion:[0.0,0.0,-0.5]}"},
+    {"tick": 8, "op": "command", "command": "summon minecraft:wither_skull 8.5 -59 3.5 {Motion:[0.0,0.0,-0.5]}"},
+    {"tick": 11, "op": "command", "command": "summon minecraft:evoker_fangs 16.5 -60 0.5 {Warmup:0}"},
+    {"tick": 12, "op": "command", "command": "summon minecraft:falling_block 0.5 -56 10.5 {BlockState:{id:\"minecraft:anvil\"},Time:1,HurtEntities:1b,FallHurtAmount:2.0f,FallHurtMax:4}"},
+    {"tick": 12, "op": "command", "command": "summon minecraft:arrow 8.5 -59 13.5 {Motion:[0.0,0.0,-0.5]}"},
+    {"tick": 12, "op": "command", "command": "damage ram 1 minecraft:mob_attack_no_aggro by @e[type=minecraft:zombie,limit=1]"},
+    {"tick": 12, "op": "command", "command": "damage hit 1 minecraft:mob_attack by @e[type=minecraft:zombie,limit=1]"},
+    {"tick": 45, "op": "command", "command": "damage anvil 100 minecraft:generic"},
+    {"tick": 46, "op": "command", "command": "damage arrow 100 minecraft:generic"},
+    {"tick": 47, "op": "command", "command": "damage ram 100 minecraft:generic"},
+    {"tick": 48, "op": "command", "command": "damage hit 100 minecraft:generic"},
+    {"tick": 50, "op": "command", "command": "item replace entity @e[type=minecraft:zombie,limit=1] weapon with minecraft:stick[minecraft:custom_name=\"Twig\"]"},
+    {"tick": 52, "op": "command", "command": "damage item 100 minecraft:mob_attack by @e[type=minecraft:zombie,limit=1]"}
+  ]
+}

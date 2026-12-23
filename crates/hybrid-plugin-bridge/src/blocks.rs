@@ -10,6 +10,8 @@ use hybrid_abi::{
     Vec3, WorldHandle, block_state, status,
 };
 use hybrid_base::Direction;
+use hybrid_data::names;
+use hybrid_game::level::update;
 use hybrid_nbt::Tag;
 use hybrid_plugin_host::SetMode;
 use hybrid_plugin_host::api::{BlocksGlobal, BlocksRead, BlocksWrite, Caller, Error, Result, keys};
@@ -18,9 +20,6 @@ use super::{
     LevelView, LevelWrite, PluginWorld, ReadWorld, Services, biomes_light, block_data, block_spawn,
     parse_state, state_text,
 };
-
-/// The longest SNBT text a plugin passes.
-const MAX_SNBT: usize = 1 << 21;
 
 /// A block state id from a plugin, if it is one.
 pub(super) fn plugin_state(state: u32) -> Option<hybrid_data::block::BlockState> {
@@ -33,7 +32,6 @@ pub(super) fn plugin_state(state: u32) -> Option<hybrid_data::block::BlockState>
 /// neighbours (no neighbour or shape updates, so no observers) nor the new block itself
 /// (no `onPlace`) react to it.
 pub(super) fn set_flags(mode: SetMode) -> u32 {
-    use hybrid_game::level::update;
     match mode {
         SetMode::Update => update::ALL,
         SetMode::NoPhysics => update::CLIENTS | update::KNOWN_SHAPE | update::SKIP_ON_PLACE,
@@ -49,14 +47,27 @@ fn state(state: BlockState) -> Result<hybrid_data::block::BlockState> {
 /// [`set_mode::SKIP_BLOCK_ENTITY_DROPS`] and [`set_mode::LOAD_EDGE_CHUNKS`] (which `set`
 /// handles); unknown modes and bits are invalid.
 pub(super) fn mode_flags(mode: u32) -> Result<u32> {
+    if mode & set_mode::VANILLA_FLAGS != 0 {
+        let (low, flags) = (mode & 0xffff, mode >> 16);
+        // The bits up to `UPDATE_SKIP_ON_PLACE` are Vanilla's.
+        let known = (update::SKIP_ON_PLACE << 1) - 1;
+        if low & !(set_mode::VANILLA_FLAGS | set_mode::LOAD_EDGE_CHUNKS) != 0 || flags & !known != 0
+        {
+            return Err(Error::invalid("unknown update flags"));
+        }
+        return Ok(flags);
+    }
     let skip = mode & set_mode::SKIP_BLOCK_ENTITY_DROPS != 0;
     let flags = match mode & !(set_mode::SKIP_BLOCK_ENTITY_DROPS | set_mode::LOAD_EDGE_CHUNKS) {
         set_mode::UPDATE => set_flags(SetMode::Update),
         set_mode::NO_PHYSICS => set_flags(SetMode::NoPhysics),
         _ => return Err(Error::invalid("unknown set mode")),
     };
-    let skip_flag = hybrid_game::level::update::SKIP_BLOCK_ENTITY_SIDEEFFECTS;
-    Ok(if skip { flags | skip_flag } else { flags })
+    Ok(if skip {
+        flags | update::SKIP_BLOCK_ENTITY_SIDEEFFECTS
+    } else {
+        flags
+    })
 }
 
 /// [`set_mode::LOAD_EDGE_CHUNKS`]: loads the chunks beside `pos` that a block physics
@@ -76,7 +87,7 @@ fn load_edge_chunks(level: &mut hybrid_game::level::Level, pos: hybrid_base::Blo
         if level.chunks.visibility(at) == hybrid_world::chunks::Visibility::Hidden
             && super::chunks::valid_chunk(at.x, at.z).is_ok()
         {
-            level.load_chunk(at);
+            level.load_chunk_for_plugin(at);
         }
     };
     if dx != 0 {
@@ -115,13 +126,7 @@ fn not_loaded() -> Error {
 
 /// A plugin's SNBT compound (empty text: an empty compound).
 fn snbt(text: &str) -> Result<hybrid_nbt::Compound> {
-    if text.len() > MAX_SNBT {
-        return Err(Error::new(status::LIMIT, "the SNBT text is too long"));
-    }
-    if text.trim().is_empty() {
-        return Ok(hybrid_nbt::Compound::new());
-    }
-    hybrid_nbt::snbt::parse_compound(text).map_err(|e| Error::invalid(format!("SNBT: {e}")))
+    super::items::snbt_compound(text)
 }
 
 impl BlocksGlobal for Services {
@@ -168,22 +173,45 @@ impl BlocksGlobal for Services {
         out: &mut dyn FnMut(&Aabb),
     ) -> Result<()> {
         let state = self::state(state)?;
-        let (dx, dz) = hybrid_game::mob::collision_offset(state, pos.x, pos.z);
-        for b in state.collision_shape() {
-            out(&Aabb {
-                min: Vec3 {
-                    x: b[0] + dx,
-                    y: b[1],
-                    z: b[2] + dz,
-                },
-                max: Vec3 {
-                    x: b[3] + dx,
-                    y: b[4],
-                    z: b[5] + dz,
-                },
-            });
-        }
+        let offset = hybrid_game::mob::collision_offset(state, pos.x, pos.z);
+        shape_out(state.collision_shape(), offset, out);
         Ok(())
+    }
+
+    fn state_outline(
+        &self,
+        _caller: &Caller<'_>,
+        state: BlockState,
+        pos: BlockPos,
+        out: &mut dyn FnMut(&Aabb),
+    ) -> Result<()> {
+        let state = self::state(state)?;
+        let offset = hybrid_game::mob::shape_offset(
+            state,
+            hybrid_data::block::flags::OUTLINE_OFFSET,
+            pos.x,
+            pos.z,
+        );
+        shape_out(state.outline_shape(), offset, out);
+        Ok(())
+    }
+}
+
+/// The boxes of a block-local shape moved by `(dx, dz)` into `out`.
+fn shape_out(shape: &[[f64; 6]], (dx, dz): (f64, f64), out: &mut dyn FnMut(&Aabb)) {
+    for b in shape {
+        out(&Aabb {
+            min: Vec3 {
+                x: b[0] + dx,
+                y: b[1],
+                z: b[2] + dz,
+            },
+            max: Vec3 {
+                x: b[3] + dx,
+                y: b[4],
+                z: b[5] + dz,
+            },
+        });
     }
 }
 
@@ -309,7 +337,9 @@ fn drops(
     let level = w.level()?;
     let at = hybrid_base::BlockPos::new(pos.x, pos.y, pos.z);
     let state = level.loaded_block(at).ok_or_else(not_loaded)?;
-    let (tool, by) = (stacks.get(tool)?, breaker(w, by)?);
+    let tool = stacks.get(tool)?;
+    // A breaker of another world (as on Paper): the loot knows that there is one.
+    let by = (breaker(w, by).unwrap_or_default(), !by.is_nil());
     let data = crate::game_data_of(w)
         .ok_or_else(|| Error::new(status::WRONG_PHASE, "the game data is not loaded yet"))?;
     // `RandomSource.create()`: a random of its own (a read changes no level random).
@@ -396,7 +426,8 @@ fn is_suffocating(w: &(impl ReadWorld + Facts), pos: BlockPos) -> Result<bool> {
     Ok(w.facts()?.is_suffocating(state))
 }
 
-/// `getDestroyProgress` of the block at `pos` for the player `player`.
+/// `getDestroyProgress` of the block at `pos` for the player `player`: from its data in the
+/// level, or as the hook site lends it (the acting player, out of the level during its events).
 fn destroy_progress(w: &impl ReadWorld, pos: BlockPos, player: Uuid) -> Result<f32> {
     let level = w.level()?;
     let at = hybrid_base::BlockPos::new(pos.x, pos.y, pos.z);
@@ -405,24 +436,41 @@ fn destroy_progress(w: &impl ReadWorld, pos: BlockPos, player: Uuid) -> Result<f
         .entities
         .player_by_uuid(player.to_u128())
         .ok_or_else(|| Error::not_found("no such player in this world"))?;
-    let (Some(entity), Some(p)) = (level.entities.store.get(id), level.entities.player(id)) else {
-        return Err(Error::not_found("no such player in this world"));
-    };
+    let gone = || Error::not_found("no such player in this world");
+    let entity = level.entities.store.get(id).ok_or_else(gone)?;
     let data =
         crate::game_data_of(w).ok_or_else(|| Error::new(status::WRONG_PHASE, "no game data"))?;
-    let actor = hybrid_game::player::player_actor(
-        crate::game_data_of(w).as_deref(),
-        &entity,
-        p.game_mode,
-        &p.survival,
-        &p.inventory,
-        0,
-    );
-    Ok(hybrid_game::player::destroy_progress(
+    let (game_mode, survival, inventory, on_ground) = if let Some(p) = level.entities.player(id) {
+        (p.game_mode, &p.survival, &p.inventory, None)
+    } else {
+        let lent = w.lent_attributes(player.to_u128()).ok_or_else(gone)?;
+        let inventory = w.lent_inventory(player.to_u128()).ok_or_else(gone)?;
+        (lent.game_mode, lent.survival, inventory, lent.on_ground)
+    };
+    let mut actor =
+        hybrid_game::player::player_actor(Some(&*data), &entity, game_mode, survival, inventory, 0);
+    actor.on_ground = on_ground.unwrap_or(actor.on_ground);
+    // As on Paper the attributes count the equipment of the player's last tick, also when a
+    // handler just changed the tool.
+    let attribute = |name: &str| -> Result<f32> {
+        let (_, value) = super::entity_props::attribute(w, player.to_u128(), name)?;
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::as_conversions,
+            reason = "Java's `(float)` of the attribute value"
+        )]
+        Ok(value as f32)
+    };
+    Ok(hybrid_game::player::progress_with(
         &actor,
-        &p.inventory,
+        inventory.selected_item(),
         &data,
         state,
+        [
+            attribute(names::attribute::MINING_EFFICIENCY)?,
+            attribute(names::attribute::BLOCK_BREAK_SPEED)?,
+            attribute(names::attribute::SUBMERGED_MINING_SPEED)?,
+        ],
     ))
 }
 
@@ -589,7 +637,8 @@ macro_rules! blocks_write {
                 let (state, flags) = (self::state(state)?, mode_flags(mode)?);
                 let pos = hybrid_base::BlockPos::new(pos.x, pos.y, pos.z);
                 let level = self.level_mut()?;
-                if mode & set_mode::LOAD_EDGE_CHUNKS != 0 && mode & set_mode::NO_PHYSICS == 0 {
+                let updates = flags & update::NEIGHBORS != 0 || flags & update::KNOWN_SHAPE == 0;
+                if mode & set_mode::LOAD_EDGE_CHUNKS != 0 && updates {
                     load_edge_chunks(level, pos);
                 }
                 if !level.is_loaded(pos) {
@@ -1087,7 +1136,25 @@ mod tests {
             0
         );
         assert!(dropped(hybrid_base::BlockPos::new(10, -59, 2), set_mode::UPDATE) > 0);
-        assert!(mode_flags(1 << 10).is_err());
+        // Vanilla's flags as they are, alone in the upper half of the mode.
+        let vanilla = |flags: u32| set_mode::VANILLA_FLAGS | flags << 16;
+        assert_eq!(mode_flags(vanilla(818)).ok(), Some(818));
+        assert_eq!(
+            mode_flags(vanilla(3) | set_mode::LOAD_EDGE_CHUNKS).ok(),
+            Some(update::ALL)
+        );
+        assert_eq!(
+            dropped(hybrid_base::BlockPos::new(2, -59, 6), vanilla(256 | 3)),
+            0
+        );
+        for bad in [
+            vanilla(1 << 10),
+            vanilla(3) | set_mode::NO_PHYSICS,
+            vanilla(3) | set_mode::SKIP_BLOCK_ENTITY_DROPS,
+            3 << 16,
+        ] {
+            assert!(mode_flags(bad).is_err(), "{bad:#x}");
+        }
         assert!(mode_flags(2 | set_mode::SKIP_BLOCK_ENTITY_DROPS).is_err());
     }
 

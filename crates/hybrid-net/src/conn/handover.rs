@@ -91,6 +91,7 @@ pub(crate) fn adopt(shared: &Arc<Shared>, handed: Handed, started: u64) {
         info,
         brand,
         standing,
+        client_version,
         threshold,
         read_cipher,
         write_cipher,
@@ -113,11 +114,13 @@ pub(crate) fn adopt(shared: &Arc<Shared>, handed: Handed, started: u64) {
     if let Some(state) = write_cipher {
         out.control(Out::Resume(Box::new(state)));
     }
-    let mut conn = Conn::tcp(Arc::clone(shared), address, read, out, guard);
+    let deadline = tokio::time::Instant::now().checked_add(shared.config.status_timeout);
+    let mut conn = Conn::tcp(Arc::clone(shared), address, read, out, guard, deadline);
     if let Source::Tcp { decoder, .. } = &mut conn.source {
         **decoder = FrameDecoder::resume(read_cipher.as_ref(), threshold, &pending);
     }
     conn.standing = standing;
+    conn.client_version = client_version;
     conn.adopted = Some(Box::new(Adopted {
         profile,
         info,
@@ -194,11 +197,12 @@ impl Conn {
             info,
             brand: self.details.brand().map(str::to_owned),
             standing: self.standing,
+            client_version: self.client_version,
             threshold,
             read_cipher: decoder.cipher_state(),
             write_cipher: written.cipher,
             pending: decoder.pending().to_vec(),
-            virtual_host: self.details.virtual_host().map(str::to_owned),
+            virtual_host: self.details.handshake_host().map(str::to_owned),
         };
         self.shared
             .handed
@@ -282,7 +286,7 @@ impl Conn {
             }
         }
         // The client does not send its information again.
-        let info = self.configure(info, false).await?;
+        let info = self.configure(&profile, Some(info), false).await?;
         self.details
             .set_resumed(Duration::from_millis(unix_millis().saturating_sub(started)));
         drop(adopting);

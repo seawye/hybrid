@@ -116,7 +116,7 @@ fn add(slot: &mut Sum, time: Duration, count: u64) {
 }
 
 /// The name of a block cost.
-fn block_name(cost: BlockCost) -> String {
+pub(super) fn block_name(cost: BlockCost) -> String {
     let (registry, id, what) = match cost {
         BlockCost::Precipitation => return "precipitation (snow, ice)".to_owned(),
         BlockCost::BlockEntity(id) => (&registry::BLOCK_ENTITY_TYPE, id, "block entity"),

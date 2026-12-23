@@ -247,6 +247,9 @@ fn nearest_items(t: &mut Tick<'_, '_>) {
             break;
         }
     }
+    if let Some(item) = best {
+        t.ents.note_wanted_item(item, t.id);
+    }
     brain(t).set_opt(
         MemoryType::NearestVisibleWantedItem,
         best.map(MemValue::Entity),

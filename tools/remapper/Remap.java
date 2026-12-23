@@ -40,7 +40,7 @@ public final class Remap {
   private final Map<String, String> reverse = new HashMap<>();
   /** Obfuscated owner → obfuscated "name descriptor" → named member name. */
   private final Map<String, Map<String, String>> methods = new HashMap<>();
-  /** Obfuscated owner → obfuscated field name → named field name. */
+  /** Obfuscated owner → obfuscated "name descriptor" → named field name. */
   private final Map<String, Map<String, String>> fields = new HashMap<>();
   /** Obfuscated owner → its super class and interfaces (jar classes only). */
   private final Map<String, List<String>> parents = new HashMap<>();
@@ -57,6 +57,7 @@ public final class Remap {
     r.run(Path.of(args[0]), Path.of(args[2]));
   }
 
+  /** A member; {@code params} is null for a field, {@code ret} its type then. */
   private record Pending(String owner, String ret, String name, String params, String obf) {}
 
   private void load(Path mappings) throws IOException {
@@ -83,8 +84,9 @@ public final class Remap {
         int paren = s.indexOf('(');
         if (paren < 0) {
           // `int field -> a`
-          String name = s.substring(s.indexOf(' ') + 1);
-          fields.computeIfAbsent(owner, k -> new HashMap<>()).put(obf, name);
+          int space = s.indexOf(' ');
+          pending.add(
+              new Pending(owner, s.substring(0, space), s.substring(space + 1), null, obf));
           continue;
         }
         // `12:15:void method(int,java.lang.String):40:43 -> b`
@@ -99,8 +101,13 @@ public final class Remap {
             new Pending(owner, head.substring(0, space), head.substring(space + 1), params, obf));
       }
     }
-    // Descriptors need every class name, so methods are resolved after the whole file.
+    // Descriptors need every class name, so members are resolved after the whole file.
     for (Pending p : pending) {
+      if (p.params == null) {
+        // By type too: a class can inherit fields of one obfuscated name from several parents.
+        fields.computeIfAbsent(p.owner, k -> new HashMap<>()).put(p.obf + obfDesc(p.ret), p.name);
+        continue;
+      }
       StringBuilder desc = new StringBuilder("(");
       if (!p.params.isEmpty()) {
         for (String t : p.params.split(",")) {
@@ -217,7 +224,7 @@ public final class Remap {
 
     @Override
     public String mapFieldName(String owner, String name, String descriptor) {
-      String found = find(owner, name, fields, new java.util.HashSet<>());
+      String found = find(owner, name + descriptor, fields, new java.util.HashSet<>());
       return found != null ? found : name;
     }
 

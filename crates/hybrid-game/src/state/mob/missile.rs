@@ -51,9 +51,10 @@ pub struct MissileData {
     pub left_owner: bool,
     /// Ticks lived (`tickCount` / `life`).
     pub life: i32,
-    /// Fluid contact after the last throwable move. A fresh throw starts in air.
-    pub touching_water: bool,
-    pub fluid_tracked: bool,
+    /// The fluid contact of the last `baseTick`. A fresh throw starts in air.
+    pub fluids: crate::state::motion::FluidTracking,
+    /// `fallDistance` of throwables (`applyEffectsFromBlocks`, not saved).
+    pub fall_distance: f64,
     /// The item it shows or carries (snowball, potion, trident, fireball item).
     pub item: crate::state::cut::Tracked<ItemStack>,
     /// `AbstractHurtingProjectile.accelerationPower`.
@@ -77,9 +78,8 @@ pub struct MissileData {
     pub removed: bool,
     /// `hasBeenShot`: the `PROJECTILE_SHOOT` game event was posted.
     pub has_been_shot: bool,
-    /// The state of its own random ([`hybrid_base::random::LegacyRandom::state`]) for the
-    /// kinds that draw from it (ender pearls, shulker bullets); the shooter seeds it with
-    /// [`new_projectile_random`].
+    /// The state of its own random ([`hybrid_base::random::LegacyRandom::state`]); the
+    /// shooter seeds it with [`new_projectile_random`].
     pub random_state: i64,
     /// `AbstractArrow.pickup` of tridents: 0 disallowed, 1 allowed, 2 creative only.
     pub pickup: u8,

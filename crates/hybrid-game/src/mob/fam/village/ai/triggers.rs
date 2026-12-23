@@ -46,9 +46,7 @@ pub fn behavior_stop(t: &mut Tick<'_, '_>, b: &mut Behavior, now: i64) {
             *next_ok = now + 40;
         }
         Behavior::UseBonemeal { last_session, .. } => {
-            t.mob()
-                .equipment
-                .set(EquipmentSlot::MainHand, ItemStack::EMPTY);
+            crate::equip::tick_set_item_slot(t, EquipmentSlot::MainHand, ItemStack::EMPTY);
             t.core_mut().mark_data_dirty();
             *last_session = t.mob_ref().tick_count;
         }

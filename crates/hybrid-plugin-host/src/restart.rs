@@ -78,6 +78,31 @@ pub(crate) struct Restart {
     running: CheckedMutex<Option<Running>>,
 }
 
+impl Restart {
+    /// The local index of the plugin that is being restarted, and for how long.
+    pub(crate) fn reloading(&self) -> Option<(u32, Duration)> {
+        self.running
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(|r| (r.plugin.local, r.started.elapsed()))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn begin_for_test(&self, plugin: Arc<Plugin>, started: Instant) {
+        *self.running.lock().unwrap_or_else(PoisonError::into_inner) = Some(Running {
+            plugin,
+            started,
+            status: None,
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn end_for_test(&self) {
+        *self.running.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+}
+
 struct Running {
     plugin: Arc<Plugin>,
     started: Instant,
@@ -95,15 +120,15 @@ impl Inner {
             }
         }
         self.events.remove_plugin(self, local);
-        self.packets.remove(local, None);
-        self.packets.remove_transactions(local, None);
+        self.packets.forget_plugin(local);
+        self.translations_of_restarted(local);
         self.tasks.drop_plugin(self, local);
         self.clicks.drop_plugin(local);
         self.services
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|s| s.plugin != local);
-        self.contracts.remove_plugin(local);
+        self.contracts.remove_plugin(self, local);
         self.channels
             .write()
             .unwrap_or_else(PoisonError::into_inner)
@@ -230,10 +255,14 @@ impl PluginHost {
         {
             let mut ctx = context::CallCtx::lifecycle(worlds, &plugin);
             log::info!("Disabling plugin {id} for a reload");
-            // SAFETY: validated entry; the context lives for the call.
-            plugin.call("disable", || unsafe { (plugin.info.disable)(ctx.as_raw()) });
+            plugin.call("disable", || {
+                context::open_call(&mut ctx, |raw| {
+                    // SAFETY: validated entry; the context lives for the call.
+                    unsafe { (plugin.info.disable)(raw) }
+                })
+            });
         }
-        plugin.enabled.store(false, Ordering::Release);
+        plugin.stop("it is being reloaded");
         inner.drop_registrations(plugin.local);
         inner.restarting.store(plugin.local + 1, Ordering::Release);
         let host = Arc::clone(inner);
@@ -276,11 +305,16 @@ impl PluginHost {
         let id = plugin.id().to_owned();
         let loaded = running.status.unwrap_or(status::ERROR);
         let result = if loaded == status::OK {
+            plugin.set_stopped(None);
             plugin.enabled.store(true, Ordering::Release);
             worlds.lend();
             let mut ctx = context::CallCtx::lifecycle(worlds, &plugin);
-            // SAFETY: validated entry; the context lives for the call.
-            let enabled = plugin.call("enable", || unsafe { (plugin.info.enable)(ctx.as_raw()) });
+            let enabled = plugin.call("enable", || {
+                context::open_call(&mut ctx, |raw| {
+                    // SAFETY: validated entry; the context lives for the call.
+                    unsafe { (plugin.info.enable)(raw) }
+                })
+            });
             if enabled == status::OK {
                 log::info!(
                     "{} plugin {} {}",
@@ -299,7 +333,7 @@ impl PluginHost {
         };
         if let Err(e) = &result {
             log::error!("Reloading plugin {id} failed: {e}; it is disabled");
-            plugin.enabled.store(false, Ordering::Release);
+            plugin.stop(e.clone());
             inner.drop_registrations(plugin.local);
         }
         Some(RestartDone {

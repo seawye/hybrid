@@ -64,6 +64,9 @@ pub fn encode(s: &str) -> Cow<'_, [u8]> {
 
 /// Length of the modified UTF-8 encoding without encoding.
 pub fn encoded_len(s: &str) -> usize {
+    if s.is_ascii() && !s.as_bytes().contains(&0) {
+        return s.len();
+    }
     s.encode_utf16()
         .map(|u| match u {
             0x0001..=0x007F => 1usize,

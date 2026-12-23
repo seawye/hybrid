@@ -522,21 +522,35 @@ trait Args {
     /// The sender; an unknown one (the console's rights) when the host's record is too short.
     fn sender_record(&self) -> cmd::Sender {
         let raw = self.raw_sender();
-        // SAFETY: the host's record is valid for the call; its size is read first.
-        match unsafe { raw.as_ref() } {
-            Some(s) if s.size as usize >= size_of::<cmd::Sender>() => *s,
-            _ => cmd::Sender {
-                size: abi::size_of::<cmd::Sender>(),
-                kind: cmd::sender::CONSOLE,
-                entity: Uuid::from_u128(0),
-                world: WorldHandle::NONE,
-                pos: Vec3 {
-                    x: 0.0,
-                    y: 0.0,
-                    z: 0.0,
-                },
+        let mut record = cmd::Sender {
+            size: 0,
+            kind: cmd::sender::CONSOLE,
+            entity: Uuid::from_u128(0),
+            world: WorldHandle::NONE,
+            pos: Vec3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
             },
+            answer: 0,
+        };
+        if raw.is_null() {
+            return record;
         }
+        // Before 1.9 the record ends before `answer`.
+        let short = std::mem::offset_of!(cmd::Sender, answer);
+        // SAFETY: the host's record is valid for the call and as long as its first field says;
+        // `record` has room for a whole one, whose bytes are all plain numbers.
+        unsafe {
+            let size = (&raw const (*raw).size).read() as usize;
+            if size >= short {
+                let whole = size_of::<cmd::Sender>();
+                let len = if size >= whole { whole } else { short };
+                raw.cast::<u8>()
+                    .copy_to_nonoverlapping((&raw mut record).cast(), len);
+            }
+        }
+        record
     }
 }
 
@@ -663,14 +677,18 @@ impl Invocation<'_> {
         }
     }
 
-    /// Sends a text to the sender (the console logs it).
+    /// Sends a text to the sender: a player gets it, an RCON client in the command's answer,
+    /// the console logs it.
     pub fn reply(&self, text: &Text) -> Result<()> {
         if let Sender::Player(uuid) = self.sender() {
-            raw::players::send_message(uuid, text)
-        } else {
-            raw::log(abi::log_level::INFO, &text.plain_text());
-            Ok(())
+            return raw::players::send_message(uuid, text);
         }
+        let line = text.plain_text();
+        let answer = self.sender_record().answer;
+        if answer == 0 || raw::commands::answer(answer, &format!("{line}\n")).is_err() {
+            raw::log(abi::log_level::INFO, &line);
+        }
+        Ok(())
     }
 }
 

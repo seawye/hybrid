@@ -92,16 +92,28 @@ pub type UseItemData = (u32, [i32; 3], u8, i32, [f32; 3], u32);
 
 /// Encodes the use item data of a transaction (read by `read_use_item`).
 pub fn write_use_item(out: &mut Vec<u8>, v: &Version, data: UseItemData) {
+    // Player input, holding air (not checked).
+    write_use_item_with(out, v, data, 1, &[0; 8]);
+}
+
+/// [`write_use_item`] with its trigger and the encoded item the client holds.
+pub fn write_use_item_with(
+    out: &mut Vec<u8>,
+    v: &Version,
+    data: UseItemData,
+    trigger: u8,
+    held: &[u8],
+) {
     let (action, pos, face, hotbar, click, block) = data;
     io::write_vari32(out, i32::try_from(action).unwrap_or(0));
-    out.push(1); // trigger: player input
+    out.push(trigger);
     io::write_block_pos(out, pos);
     out.push(face);
     io::write_vari32(out, hotbar);
     if !v.before_26_50() {
         out.push(0); // main hand
     }
-    out.extend_from_slice(&[0; 8]); // held item (not checked)
+    out.extend_from_slice(held);
     io::write_vec3(out, [0.0; 3]);
     io::write_vec3(out, click);
     io::write_varu32(out, block);

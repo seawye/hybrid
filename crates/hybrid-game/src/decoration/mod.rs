@@ -1007,7 +1007,7 @@ pub fn break_in_level(level: &mut Level, id: EntityId) {
         pos,
         crate::level::game_event::GameEventContext::of(Some(id)),
     );
-    level.entities.despawn(id);
+    level.despawn(id);
     if !(silent || kind == ids::PAINTING && !drops) {
         level.play_sound(
             None,

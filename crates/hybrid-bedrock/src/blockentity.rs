@@ -4,10 +4,12 @@
 //! the block actor; Java pots are blocks without a block entity), shulker box facings, piston
 //! arms, decorated pot sherds, campfire items, spawner mobs and the book of lecterns.
 
+use std::sync::LazyLock;
+
 use hybrid_base::Direction;
-use hybrid_data::block::BlockState;
 use hybrid_data::block::property::{CHEST_TYPE, EXTENDED, FACING, HAS_BOOK, ROTATION};
 use hybrid_data::block::values::ChestType;
+use hybrid_data::block::{BlockState, flags};
 use hybrid_data::registry::qualify;
 use hybrid_nbt::{Compound as JCompound, Tag};
 
@@ -508,18 +510,26 @@ pub fn direction_step(direction: u8) -> [i32; 3] {
     }
 }
 
-/// Whether a Java block state is an extended piston (Bedrock draws the arm from a block actor
-/// that Java has no block entity for).
-pub fn extended_piston(state: u32) -> bool {
-    u16::try_from(state).is_ok_and(|s| {
-        let s = BlockState(s);
-        s.is_valid()
-            && matches!(
-                s.block().name(),
-                "minecraft:piston" | "minecraft:sticky_piston"
-            )
-            && s.flag(EXTENDED)
-    })
+/// Whether a chunk must carry block actor data for a block Java has no block entity for: the
+/// blocks of [`from_state`] that Java sends as a state only (beds, potted plants, pistons), less
+/// those that look right without it (empty pots, resting pistons).
+pub fn without_java_entity(state: u32) -> bool {
+    static STATES: LazyLock<Vec<bool>> = LazyLock::new(|| {
+        (0..=u16::MAX)
+            .map(BlockState)
+            .take_while(|s| s.is_valid())
+            .map(|s| {
+                from_state(u32::from(s.0))
+                    && !s.has(flags::HAS_BLOCK_ENTITY)
+                    && s.block().name() != "minecraft:flower_pot"
+                    && (piston_facing(u32::from(s.0)).is_none() || s.flag(EXTENDED))
+            })
+            .collect()
+    });
+    usize::try_from(state)
+        .ok()
+        .and_then(|s| STATES.get(s))
+        .is_some_and(|&b| b)
 }
 
 /// Whether a Java block state has Bedrock block actor data from its state alone (beds,
@@ -593,6 +603,23 @@ mod tests {
         let lectern = state("minecraft:lectern", &[("has_book", "true")]);
         let actor = translate([0; 3], lectern, None, &crate::data::V26_60).unwrap();
         assert!(actor.windows(12).any(|w| w == b"written_book"));
+    }
+
+    #[test]
+    fn chunks_carry_what_java_sends_as_a_state_only() {
+        let states = |name: &str| {
+            let block = hybrid_data::block::BlockId::by_name(name).unwrap();
+            let s = block.default_state();
+            [s, s.with_by_name("extended", "true").unwrap_or(s)]
+                .map(|s| without_java_entity(u32::from(s.0)))
+        };
+        assert_eq!(states("minecraft:red_bed"), [true, true]);
+        assert_eq!(states("minecraft:potted_poppy"), [true, true]);
+        assert_eq!(states("minecraft:flower_pot"), [false, false]);
+        assert_eq!(states("minecraft:piston"), [false, true]);
+        // These come with their Java block entity.
+        assert_eq!(states("minecraft:red_banner"), [false, false]);
+        assert_eq!(states("minecraft:red_shulker_box"), [false, false]);
     }
 
     #[test]

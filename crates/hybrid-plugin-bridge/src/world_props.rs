@@ -101,7 +101,7 @@ fn parse_tnt_limit(value: &Value) -> Result<Option<u32>> {
     Ok((n > 0).then_some(n))
 }
 
-/// Sets the server's rain or thunder flag (`prop` is [`world_prop::RAINING`] or
+/// Sets the world's rain or thunder flag (`prop` is [`world_prop::RAINING`] or
 /// [`world_prop::THUNDERING`]) as Paper's `setStorm` and `setThundering`: the flag's duration and
 /// the clear weather's start at 0, the other flag stays.
 pub(super) fn set_weather_flag(
@@ -130,7 +130,7 @@ pub(super) fn set(w: &mut PluginWorld<'_>, prop: u32, value: &Value) -> Result<(
         return set_difficulty(w, value);
     }
     if matches!(prop, world_prop::RAINING | world_prop::THUNDERING) {
-        return set_weather_flag(&mut w.1.parts().world.level.weather(), prop, value);
+        return set_weather_flag(&mut w.0.level().values.weather(), prop, value);
     }
     if prop == world_prop::MAX_TNT_PER_TICK {
         let limit = parse_tnt_limit(value)?;
@@ -165,15 +165,14 @@ fn set_difficulty(w: &mut PluginWorld<'_>, value: &Value) -> Result<()> {
     #[allow(clippy::cast_possible_truncation, reason = "checked to be 0 to 3")]
     let difficulty = hybrid_game::survival::Difficulty::from_id(id as i32);
     let global = w.1;
-    let previous = global.parts().world.level.difficulty();
+    let values = std::sync::Arc::clone(&w.0.level().values);
+    let previous = values.difficulty();
     if previous == difficulty {
         return Ok(());
     }
-    global.parts().world.level.set_difficulty(difficulty);
-    global.parts().roster.players.broadcast(
-        &hybrid_command_exec::world_sync::change_difficulty(&global.parts().world.level),
-        None,
-    );
+    let parts = global.parts();
+    parts.world.level.set_difficulty(&values, difficulty);
+    hybrid_command_exec::world_sync::broadcast_difficulty(&parts, w.0.id());
     if global
         .plugin()
         .plugins
@@ -193,12 +192,23 @@ fn set_difficulty(w: &mut PluginWorld<'_>, value: &Value) -> Result<()> {
 pub(super) fn lightning_target(w: &mut PluginWorld<'_>, pos: BlockPos, rod_only: bool) -> Value {
     let level = w.0.level_mut();
     let at = hybrid_base::BlockPos::new(pos.x, pos.y, pos.z);
-    let hit = if rod_only {
+    if rod_only {
+        return lightning_rod(level, pos);
+    }
+    target_value(Some(hybrid_game::lightning::find_target_around(level, at)))
+}
+
+/// `findLightningRod`: the point above the closest rod. A read: a view serves it, unlike
+/// [`lightning_target`] without `rod_only`, which may draw from the level's random.
+pub(super) fn lightning_rod(level: &Level, pos: BlockPos) -> Value {
+    let at = hybrid_base::BlockPos::new(pos.x, pos.y, pos.z);
+    target_value(
         hybrid_game::lightning::find_lightning_rod(level, at)
-            .map(|p| hybrid_base::BlockPos::new(p.x, p.y.saturating_add(1), p.z))
-    } else {
-        Some(hybrid_game::lightning::find_target_around(level, at))
-    };
+            .map(|p| hybrid_base::BlockPos::new(p.x, p.y.saturating_add(1), p.z)),
+    )
+}
+
+fn target_value(hit: Option<hybrid_base::BlockPos>) -> Value {
     hit.map_or_else(
         || Value {
             tag: hybrid_abi::value_tag::NONE,
@@ -223,6 +233,30 @@ pub(super) fn respawn_position(
     at: &hybrid_abi::Location,
     forced: bool,
 ) -> Result<hybrid_abi::Location> {
+    let config = respawn_config(at, forced)?;
+    let found = hybrid_game::survival::find_respawn_and_use_spawn_block(level, &config, false);
+    respawn_location(world, found)
+}
+
+/// [`respawn_position`] on a level lent read-only: it reads the loaded chunks as the search
+/// would, and needs the world (`WRONG_OWNER`) when it would load one.
+pub(super) fn respawn_position_loaded(
+    level: &Level,
+    world: hybrid_abi::WorldHandle,
+    at: &hybrid_abi::Location,
+    forced: bool,
+) -> Result<hybrid_abi::Location> {
+    let config = respawn_config(at, forced)?;
+    if !hybrid_game::survival::respawn_chunks_loaded(level, config.pos) {
+        return Err(Error::wrong_owner());
+    }
+    respawn_location(world, hybrid_game::survival::find_respawn(level, &config))
+}
+
+fn respawn_config(
+    at: &hybrid_abi::Location,
+    forced: bool,
+) -> Result<hybrid_game::survival::RespawnConfig> {
     let finite = [
         at.pos.x,
         at.pos.y,
@@ -238,14 +272,20 @@ pub(super) fn respawn_position(
         reason = "a block coordinate, Java's (int) floor"
     )]
     let block = |v: f64| v.floor() as i32;
-    let config = hybrid_game::survival::RespawnConfig {
+    Ok(hybrid_game::survival::RespawnConfig {
         dimension: String::new(),
         pos: hybrid_base::BlockPos::new(block(at.pos.x), block(at.pos.y), block(at.pos.z)),
         yaw: at.yaw,
         pitch: at.pitch,
         forced,
-    };
-    hybrid_game::survival::find_respawn_and_use_spawn_block(level, &config, false)
+    })
+}
+
+fn respawn_location(
+    world: hybrid_abi::WorldHandle,
+    found: Option<(hybrid_base::Vec3, f32, f32)>,
+) -> Result<hybrid_abi::Location> {
+    found
         .map(|(p, yaw, pitch)| hybrid_abi::Location {
             world,
             pos: hybrid_abi::Vec3 {

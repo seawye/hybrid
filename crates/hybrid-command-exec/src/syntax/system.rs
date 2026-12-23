@@ -420,8 +420,8 @@ fn one_player() -> ArgumentType {
     }
 }
 
-/// The operator subcommands: `players`, `ping`, `worlds`, `restart`, `backup`, `pregen`, `dump`
-/// and `tunnel`.
+/// The operator subcommands: `players`, `ping`, `worlds`, `restart`, `update`, `backup`,
+/// `pregen`, `dump`, `tunnel` and `multiversion`.
 fn operator_nodes(root: Builder<CommandId>) -> Builder<CommandId> {
     let run = CommandId::Hybrid;
     let status = |name: &str, op: HybridOp| literal(name).executes(run(op));
@@ -447,6 +447,13 @@ fn operator_nodes(root: Builder<CommandId>) -> Builder<CommandId> {
                     .then(restart_seconds(HybridOp::RestartUpdate)),
             )
             .then(restart_seconds(HybridOp::Restart)),
+    ))
+    .then(guarded(
+        HybridOp::Update,
+        status("update", HybridOp::Update)
+            .then(status("cancel", HybridOp::UpdateCancel))
+            .then(status("download", HybridOp::UpdateDownload))
+            .then(restart_seconds(HybridOp::Update)),
     ))
     .then(guarded(
         HybridOp::BackupStatus,
@@ -490,6 +497,16 @@ fn operator_nodes(root: Builder<CommandId>) -> Builder<CommandId> {
                         .executes(run(HybridOp::TunnelName)),
                 ),
             ),
+    ))
+    .then(guarded(
+        HybridOp::Multiversion,
+        status("multiversion", HybridOp::Multiversion).then(
+            status("blocks", HybridOp::Multiversion).then(
+                argument("version", ArgumentType::String(StringKind::SingleWord))
+                    .executes(run(HybridOp::Multiversion))
+                    .then(page().executes(run(HybridOp::Multiversion))),
+            ),
+        ),
     ))
 }
 

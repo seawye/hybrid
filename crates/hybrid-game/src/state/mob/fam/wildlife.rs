@@ -107,7 +107,11 @@ pub enum Goal {
     /// `BreathAirGoal`.
     BreathAir,
     /// `DolphinSwimToTreasureGoal`.
-    DolphinSwimToTreasure { stuck: bool },
+    DolphinSwimToTreasure {
+        stuck: bool,
+        /// Where the dolphin was when the search that still runs started.
+        searching: Option<hybrid_base::BlockPos>,
+    },
     /// `DolphinSwimWithPlayerGoal`.
     DolphinSwimWithPlayer {
         speed: f64,

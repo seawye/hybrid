@@ -4,6 +4,7 @@
 
 use hybrid_base::math::pack_degrees;
 use hybrid_plugin_host::api::{Error, Result};
+use hybrid_protocol::SharedPacket;
 use hybrid_protocol::packets::play::clientbound::PlayerInfoRemove;
 use hybrid_protocol::types::Uuid as WireUuid;
 use hybrid_world::tracking::{EntityUpdate, Message};
@@ -53,10 +54,11 @@ pub(super) fn set_profile(
             ids: vec![WireUuid(player)],
         };
         let add = hybrid_game::player::player_info_add([&entry]);
-        for other in global.parts().roster.players.snapshot() {
-            other.sink.send(&remove);
-            other.sink.send(&add);
-        }
+        // Only to the clients that have the entry.
+        let players = &global.parts().roster.players;
+        let listed = players.listed_at(Uuid(player));
+        let packets = [SharedPacket::of(&remove), SharedPacket::of(&add)];
+        players.broadcast_all_to(&packets, |to| listed.contains(&to));
     }
     respawn_for_viewers(w, id);
     Ok(())

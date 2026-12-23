@@ -4,13 +4,17 @@
 //! the end of its tick ([`player_values`]); writes stay with the player's own world.
 
 use hybrid_abi::entities::prop;
+use hybrid_abi::worlds::{BiomeHit, BiomeSearch};
 use hybrid_abi::{Key, Location, Uuid, Value, Vec3, WorldHandle, value_tag};
+use hybrid_command_exec::systems::RegistryTags;
 use hybrid_game::entities::Entities;
+use hybrid_game::hooks::Place;
 use hybrid_game::presence::{PLAYER_PROPS, PlayerValues};
 use hybrid_plugin_host::api::{self, EntitiesRead, Error, Owned, Result, Subject, keys};
 use hybrid_world::entity::{EntityFlags, EntityId};
 
 use super::entities::tagged;
+use crate::world_slots::PublishedTerrain;
 
 /// The properties a world publishes of its players, in [`PlayerValues::props`] order: the
 /// numbers and flags plugins commonly read of other players.
@@ -101,8 +105,8 @@ pub fn player_values(
     })
 }
 
-/// Runs `visitor` with the player `subject` of another world as published before this world's
-/// tick, when `entities` finds it there.
+/// Runs `visitor` with the player `subject` of another world, or travelling between worlds, as
+/// published before this world's tick, when `entities` finds it there.
 pub(crate) fn visit(
     entities: &Entities,
     subject: &Subject,
@@ -111,8 +115,97 @@ pub(crate) fn visit(
     let Subject::Entity(uuid) = *subject else {
         return;
     };
-    if let Some(values) = entities.elsewhere.values(uuid.to_u128()) {
-        visitor(&mut LastTick { uuid, values });
+    if let Some((values, between_worlds)) = entities.elsewhere.values(uuid.to_u128()) {
+        visitor(&mut LastTick {
+            uuid,
+            values,
+            between_worlds,
+        });
+    }
+}
+
+/// Runs `visitor` with the online player `subject` as its world published it last
+/// ([`hybrid_plugin_host::Handover::published_player`]).
+pub(crate) fn visit_published(
+    players: &hybrid_server_state::player_list::PlayerList,
+    subject: &Subject,
+    visitor: &mut dyn FnMut(&mut dyn api::World),
+) {
+    let Subject::Entity(uuid) = *subject else {
+        return;
+    };
+    let player = hybrid_server_state::player_list::Uuid(uuid.to_u128());
+    let Some((_, presence)) = players.presence(player) else {
+        return;
+    };
+    if let Some(values) = presence.read_values(u64::MAX) {
+        visitor(&mut LastTick {
+            uuid,
+            values,
+            between_worlds: presence.in_transit(),
+        });
+    }
+}
+
+/// Runs `visitor` with the world `world` as it publishes itself to every thread: read-only,
+/// its spawn `spawn` ([`crate::world_slots::WorldSlot::published_spawn`]) and its generator with
+/// the registry tags ([`crate::world_slots::WorldSlot::published_terrain`]).
+pub(crate) fn visit_world(
+    world: WorldHandle,
+    spawn: Option<Place>,
+    terrain: Option<(PublishedTerrain, std::sync::Arc<RegistryTags>)>,
+    visitor: &mut dyn FnMut(&mut dyn api::World),
+) {
+    visitor(&mut Published {
+        world,
+        spawn,
+        terrain,
+    });
+}
+
+/// A world as it publishes itself to every thread: what Paper reads of a world from any thread
+/// without its lock; everything else belongs to the world's owner.
+struct Published {
+    world: WorldHandle,
+    spawn: Option<Place>,
+    terrain: Option<(PublishedTerrain, std::sync::Arc<RegistryTags>)>,
+}
+
+impl Owned for Published {
+    fn handle(&self) -> WorldHandle {
+        self.world
+    }
+
+    fn owns(&self, subject: &Subject) -> bool {
+        matches!(*subject, Subject::World(w) if (w.index, w.generation) == (self.world.index, self.world.generation))
+    }
+
+    fn missing_write(&self) -> Error {
+        Error::wrong_owner()
+    }
+}
+
+impl api::WorldsRead for Published {
+    fn spawn(&self, _world: WorldHandle) -> Result<Location> {
+        let spawn = self.spawn.as_ref().ok_or_else(Error::wrong_owner)?;
+        let [x, y, z] = spawn.pos;
+        Ok(Location {
+            world: self.world,
+            pos: Vec3 { x, y, z },
+            yaw: spawn.yaw,
+            pitch: spawn.pitch,
+        })
+    }
+
+    /// On the world's generator, as Paper searches on the calling thread.
+    fn locate_biome(&self, _world: WorldHandle, search: &BiomeSearch) -> Result<BiomeHit> {
+        let (terrain, tags) = self.terrain.as_ref().ok_or_else(Error::wrong_owner)?;
+        crate::world_extras::locate_biome_in(
+            terrain.generation.as_ref(),
+            terrain.heights,
+            tags,
+            search,
+        )
     }
 }
 
@@ -121,6 +214,8 @@ pub(crate) fn visit(
 struct LastTick {
     uuid: Uuid,
     values: PlayerValues,
+    /// The player travels between worlds.
+    between_worlds: bool,
 }
 
 impl Owned for LastTick {
@@ -137,6 +232,10 @@ impl Owned for LastTick {
 
     fn missing_write(&self) -> Error {
         Error::wrong_owner()
+    }
+
+    fn between_worlds(&self) -> bool {
+        self.between_worlds
     }
 }
 
@@ -211,12 +310,42 @@ impl api::PlayersRead for LastTick {}
 impl api::PlayersWrite for LastTick {}
 impl api::RaidsRead for LastTick {}
 impl api::RaidsWrite for LastTick {}
+impl api::FakePlayersWorld for LastTick {}
 impl api::RecipesRead for LastTick {}
 impl api::RecipesWrite for LastTick {}
 impl api::StructuresRead for LastTick {}
 impl api::StructuresWrite for LastTick {}
 impl api::WorldsRead for LastTick {}
 impl api::WorldsWrite for LastTick {}
+
+impl EntitiesRead for Published {}
+impl api::AdvancementsRead for Published {}
+impl api::AiRead for Published {}
+impl api::AiWrite for Published {}
+impl api::BlocksRead for Published {}
+impl api::BlocksWrite for Published {}
+impl api::BossBarsRead for Published {}
+impl api::BossBarsWrite for Published {}
+impl api::ChunksRead for Published {}
+impl api::ChunksWrite for Published {}
+impl api::CommandsWrite for Published {}
+impl api::EntitiesWrite for Published {}
+impl api::InventoriesRead for Published {}
+impl api::InventoriesWrite for Published {}
+impl api::MenuTargetsRead for Published {}
+impl api::MenuTargetsWrite for Published {}
+impl api::MenuStorageWrite for Published {}
+impl api::LootRead for Published {}
+impl api::PlayersRead for Published {}
+impl api::PlayersWrite for Published {}
+impl api::RaidsRead for Published {}
+impl api::RaidsWrite for Published {}
+impl api::FakePlayersWorld for Published {}
+impl api::RecipesRead for Published {}
+impl api::RecipesWrite for Published {}
+impl api::StructuresRead for Published {}
+impl api::StructuresWrite for Published {}
+impl api::WorldsWrite for Published {}
 
 #[cfg(test)]
 mod tests {
@@ -277,7 +406,11 @@ mod tests {
         let view = LevelView::new(HookWorld::of(&level), 0, 0, &stacks);
         let uuid = hybrid_abi::Uuid::from_u128(1);
         let values = player_values(&level.entities, id, 2, 9).expect("published");
-        let mut last = LastTick { uuid, values };
+        let mut last = LastTick {
+            uuid,
+            values,
+            between_worlds: false,
+        };
         for (i, &p) in PROPS.iter().enumerate() {
             let own = view.get(uuid, p).expect("own world reads it");
             let published = last.get(uuid, p).expect("published");

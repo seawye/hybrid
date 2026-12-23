@@ -1,7 +1,10 @@
 //! Shared by the dimension's file owner and decoder. Once a stream is
 //! unreadable, even raw operations (including trim) must respect the lock.
 
-use hybrid_base::{ChunkPos, hash::FxHashMap};
+use hybrid_base::{
+    ChunkPos,
+    hash::{FxHashMap, FxHashSet},
+};
 use std::{
     io,
     sync::{
@@ -15,6 +18,8 @@ pub(crate) struct Blocked {
     any: AtomicBool,
     chunks: Mutex<FxHashMap<ChunkPos, String>>,
     regions: Mutex<FxHashMap<(i32, i32), String>>,
+    /// Chunks with changes that were not written over their unreadable records.
+    unsaved: Mutex<FxHashSet<ChunkPos>>,
 }
 
 impl Blocked {
@@ -30,6 +35,13 @@ impl Blocked {
             .entry(region)
             .or_insert_with(|| error.to_string());
         self.any.store(true, Ordering::Release);
+    }
+
+    /// A change of the chunk is not stored, so that its unreadable record or file stays as it
+    /// is. Returns how many chunks that concerns, if this one is new.
+    pub(super) fn refuse(&self, pos: ChunkPos) -> Option<usize> {
+        let mut unsaved = super::lock(&self.unsaved);
+        unsaved.insert(pos).then_some(unsaved.len())
     }
 
     pub(super) fn check(&self, pos: ChunkPos) -> io::Result<()> {

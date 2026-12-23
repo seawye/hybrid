@@ -560,7 +560,6 @@ fn fill_held_with(
 ) {
     let creative = infinite(ents, player);
     let i = hand_index(ents, player, hand);
-    let pos = ents.store.get(player).map_or(Vec3::ZERO, |e| e.pos());
     let Some(p) = ents.player_mut(player) else {
         return;
     };
@@ -579,18 +578,7 @@ fn fill_held_with(
     if s.is_empty() {
         *s = filled;
     } else if !p.inventory.add(None, &mut filled, false) {
-        // `drop(filled, false)`: it falls in front of the player.
-        let (uuid, y_rot, _, item_random) = crate::seeds::new_item_entity(env.seeds);
-        env.out.push(Effect::DropItem {
-            dropper: None,
-            random: item_random,
-            uuid,
-            pos: pos + Vec3::new(0.0, 1.32, 0.0),
-            velocity: Vec3::new(0.0, 0.1, 0.0),
-            y_rot,
-            pickup_delay: 40,
-            stack: filled,
-        });
+        Game::drop_from_player(ents, env, player, filled, false);
     }
 }
 
@@ -636,17 +624,16 @@ pub fn interact_on(
                 return Interaction::Pass;
             }
             Game::open_container(ents, env, cx, player, target);
-            // `PiglinAi.angerNearbyPiglins(player, true)`.
-            super::fam::brainy::piglin::anger_nearby_piglins(level, ents, env, cx, player, true);
+            chest_vehicle_opened(level, ents, env, cx, player, target);
             return Interaction::Success;
         }
         return Interaction::Pass;
     }
     if let Some(kind) = ents.minecart(target).map(|m| m.kind) {
         let r = Game::minecart_interact(ents, env, cx, player, target, hand, sneaking);
-        // `MinecartChest.interact`: `PiglinAi.angerNearbyPiglins(player, true)`.
+        // `MinecartChest.interact`.
         if kind == crate::state::minecart::MinecartKind::Chest && r.consumes() {
-            super::fam::brainy::piglin::anger_nearby_piglins(level, ents, env, cx, player, true);
+            chest_vehicle_opened(level, ents, env, cx, player, target);
         }
         return r;
     }
@@ -674,6 +661,21 @@ pub fn interact_on(
         return item_interact(ents, env, player, target, hand, &stack);
     }
     Interaction::Pass
+}
+
+/// What follows a player opening a chest minecart or chest boat:
+/// `gameEvent(CONTAINER_OPEN, player)` and `PiglinAi.angerNearbyPiglins(player, true)`.
+pub fn chest_vehicle_opened(
+    level: &Level,
+    ents: &mut Entities,
+    env: &mut Env<'_>,
+    cx: &mut MobContext,
+    player: EntityId,
+    vehicle: EntityId,
+) {
+    let event = crate::game_events::events().container_open;
+    entity_game_event(ents, env, vehicle, event, Some(player));
+    super::fam::brainy::piglin::anger_nearby_piglins(level, ents, env, cx, player, true);
 }
 
 /// `entity.gameEvent(event, source)`: at the entity's position.

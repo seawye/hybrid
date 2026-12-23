@@ -15,10 +15,13 @@ categories = ["game-development", "api-bindings"]
 [dependencies]
 arc-swap.workspace = true
 hybrid-abi.workspace = true
+hybrid-handover.workspace = true
 hybrid-nbt.workspace = true
 hybrid-platform.workspace = true
 log.workspace = true
+memchr.workspace = true
 rustc-hash.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 toml.workspace = true
 zip.workspace = true

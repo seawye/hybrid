@@ -5,9 +5,10 @@
 //! minecarts at the entity; the inventories of horses, donkeys, mules, llamas and camels at the
 //! mount). A lectern's book lives in its Bedrock block actor; crafter slots locked on Java are
 //! shown through the crafter's block actor.
-//! A menu with no block or entity behind it (a plugin menu) becomes a form whose buttons click
-//! the slots. Bedrock computes anvil, smithing, stonecutter, grindstone and cartography results
-//! itself; taking one clicks the Java result slot (after `rename_item` or the stonecutter button).
+//! A menu with no block or entity of its kind behind it (a plugin menu) becomes a form whose
+//! buttons click the slots: Bedrock shows a container only at a block or entity that has one.
+//! Bedrock computes anvil, smithing, stonecutter, grindstone and cartography results itself;
+//! taking one clicks the Java result slot (after `rename_item` or the stonecutter button).
 //!
 //! The menu's own slots are mirrored in [`Open`]; its player inventory part maps onto the
 //! inventory mirror. Bedrock requests on these slots become Java clicks in the open menu
@@ -15,6 +16,7 @@
 
 use hybrid_platform::time::Duration;
 
+use hybrid_data::block::{BlockKind, BlockState};
 use hybrid_protocol::codec::Reader as JReader;
 use hybrid_protocol::item::ItemStack;
 use hybrid_protocol::packets::play::clientbound as pcb;
@@ -136,7 +138,7 @@ pub(super) struct Open {
     /// The Java total cooking time of a furnace (Bedrock's progress bar is 200 ticks).
     cook: i32,
     /// Shown as a form (no block or entity to open it at).
-    form: bool,
+    pub form: bool,
     title: String,
     /// Enchanting table data: costs, clue enchantments and clue levels of the three options.
     enchant: [[i32; 3]; 3],
@@ -183,6 +185,38 @@ fn menu_kind(menu: &str) -> Option<(Kind, usize, i8)> {
         "minecraft:lectern" => (Kind::Lectern, 1, ct::LECTERN),
         _ => return None,
     })
+}
+
+/// Whether Bedrock shows a window of `container_type` with `size` slots at a block.
+fn opens_at(block: BlockKind, container_type: i8, size: usize) -> bool {
+    use BlockKind as K;
+    let of_block = match block {
+        // Two chests side by side show 54 slots.
+        K::ChestBlock
+        | K::TrappedChestBlock
+        | K::CopperChestBlock
+        | K::WeatheringCopperChestBlock => ct::CONTAINER,
+        K::BarrelBlock | K::EnderChestBlock | K::ShulkerBoxBlock if size <= 27 => ct::CONTAINER,
+        K::DispenserBlock | K::DropperBlock => ct::DISPENSER,
+        K::HopperBlock => ct::HOPPER,
+        K::FurnaceBlock => ct::FURNACE,
+        K::BlastFurnaceBlock => ct::BLAST_FURNACE,
+        K::SmokerBlock => ct::SMOKER,
+        K::BrewingStandBlock => ct::BREWING_STAND,
+        K::CraftingTableBlock => ct::WORKBENCH,
+        K::CrafterBlock => ct::CRAFTER,
+        K::AnvilBlock => ct::ANVIL,
+        K::EnchantingTableBlock => ct::ENCHANTMENT,
+        K::SmithingTableBlock => ct::SMITHING_TABLE,
+        K::StonecutterBlock => ct::STONECUTTER,
+        K::GrindstoneBlock => ct::GRINDSTONE,
+        K::CartographyTableBlock => ct::CARTOGRAPHY,
+        K::BeaconBlock => ct::BEACON,
+        K::LoomBlock => ct::LOOM,
+        K::LecternBlock => ct::LECTERN,
+        _ => return false,
+    };
+    of_block == container_type
 }
 
 /// The Bedrock window and slot of a slot of the open menu.
@@ -268,23 +302,36 @@ impl Session {
             .filter(|(_, at)| at.elapsed() <= USE_WINDOW)
             .map(|(u, _)| u);
         let (pos, entity) = match used {
-            Some(Used::Block(pos)) => (Some(pos), -1),
+            Some(Used::Block(pos)) => {
+                let state = self.blocks.get(pos).and_then(|s| u16::try_from(s).ok());
+                // An unknown block is taken for the menu's.
+                let shown = state.map(BlockState).is_none_or(|s| {
+                    s.is_valid() && opens_at(s.block().info().kind, container_type, size)
+                });
+                (shown.then_some(pos), -1)
+            }
             Some(Used::Entity(java)) => {
                 let target = self.world.as_ref().and_then(|w| {
                     let e = w.entities.get(&java)?;
                     let pos = e.pos.map(crate::num::floor_i32);
                     Some((pos, super::uid(java), e.java_type))
                 });
-                match target {
-                    Some((pos, uid, java_type)) => {
-                        container_type = match super::play::java_type_name(java_type) {
-                            "minecraft:hopper_minecart" => ct::CART_HOPPER,
-                            "minecraft:chest_minecart" => ct::CART_CHEST,
-                            n if n.ends_with("_chest_boat") || n.ends_with("_chest_raft") => {
-                                ct::CHEST_BOAT
-                            }
-                            _ => container_type,
-                        };
+                let shown = target.and_then(|(pos, uid, java_type)| {
+                    let shown = match (super::play::java_type_name(java_type), kind) {
+                        ("minecraft:hopper_minecart", Kind::Hopper) => ct::CART_HOPPER,
+                        ("minecraft:chest_minecart", Kind::Chest) => ct::CART_CHEST,
+                        (n, Kind::Chest)
+                            if n.ends_with("_chest_boat") || n.ends_with("_chest_raft") =>
+                        {
+                            ct::CHEST_BOAT
+                        }
+                        _ => return None,
+                    };
+                    (size <= 27).then_some((pos, uid, shown))
+                });
+                match shown {
+                    Some((pos, uid, shown)) => {
+                        container_type = shown;
                         (Some(pos), uid)
                     }
                     None => (None, -1),
@@ -528,7 +575,7 @@ impl Session {
         }
         self.inv.put(Target::Cursor, c.carried);
         self.send_open_content();
-        self.send_inventory();
+        self.inventory_due = true;
         self.send_lectern();
         self.send_crafter();
     }
@@ -904,6 +951,16 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_open_only_at_their_own_blocks() {
+        assert!(opens_at(BlockKind::ChestBlock, ct::CONTAINER, 54));
+        assert!(opens_at(BlockKind::BarrelBlock, ct::CONTAINER, 27));
+        assert!(!opens_at(BlockKind::BarrelBlock, ct::CONTAINER, 54));
+        assert!(!opens_at(BlockKind::HopperBlock, ct::CONTAINER, 27));
+        assert!(!opens_at(BlockKind::GrassBlock, ct::CONTAINER, 27));
+        assert!(opens_at(BlockKind::DropperBlock, ct::DISPENSER, 9));
+    }
 
     #[test]
     fn mount_slots_round_trip() {

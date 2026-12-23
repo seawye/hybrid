@@ -158,7 +158,10 @@ pub(super) fn update_state(
     pos: BlockPos,
     spec: &hybrid_abi::blocks::BlockUpdate,
 ) -> Result<bool> {
-    if spec.size < hybrid_abi::size_of::<hybrid_abi::blocks::BlockUpdate>() || spec.force > 1 {
+    if spec.size < hybrid_abi::size_of::<hybrid_abi::blocks::BlockUpdate>()
+        || spec.force > 1
+        || spec.mode & hybrid_abi::blocks::set_mode::VANILLA_FLAGS != 0
+    {
         return Err(Error::invalid("invalid block update"));
     }
     let state =
@@ -179,7 +182,7 @@ pub(super) fn update_state(
         Compound::new()
     } else {
         let mut input = bytes;
-        let mut budget = hybrid_nbt::Budget::network();
+        let mut budget = hybrid_nbt::Budget::input(bytes.len());
         let fields = hybrid_nbt::read::read_named(&mut input, &mut budget)
             .map_err(|_| Error::invalid("invalid block entity NBT"))?;
         if !input.is_empty() {

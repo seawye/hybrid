@@ -1,0 +1,289 @@
+{
+  "description": "A player without operator rights mines a pumpkin inside the spawn protection and walks on as if it were gone: the server refuses the block and tells the client, and it takes back the moves into the block.",
+  "tier": "fast",
+  "dimensions": true,
+  "client_view": true,
+  "client_packets": true,
+  "client_combat": true,
+  "server": {
+    "spawn_protection": 128,
+    "operators": true,
+    "spawn": [
+      16,
+      -60,
+      0
+    ],
+    "allow_flight": false,
+    "max_chained_neighbor_updates": 1000000,
+    "entity_broadcast_range_percentage": 100
+  },
+  "rules": {
+    "spawn_monsters": "false"
+  },
+  "region": [
+    [
+      2,
+      -61,
+      0
+    ],
+    [
+      14,
+      -55,
+      12
+    ]
+  ],
+  "ticks": 155,
+  "entities": [
+    {
+      "name": "steve",
+      "type": "minecraft:player",
+      "client": true,
+      "pos": [
+        8.5,
+        -60.0,
+        4.5
+      ],
+      "rot": [
+        0,
+        0
+      ]
+    }
+  ],
+  "setup": [
+    {
+      "op": "set",
+      "pos": [
+        8,
+        -60,
+        7
+      ],
+      "block": "minecraft:pumpkin"
+    }
+  ],
+  "actions": [
+    {
+      "tick": 5,
+      "op": "packet",
+      "entity": "steve",
+      "packet": "move_player_pos",
+      "data": "4021000000000000c04e000000000000401200000000000001",
+      "what": "MovePlayerPos 8.5 -60.0 4.5"
+    },
+    {
+      "tick": 70,
+      "op": "packet",
+      "entity": "steve",
+      "packet": "player_action",
+      "data": "000000020000007fc40201",
+      "what": "StartDestroyBlock pumpkin"
+    },
+    {
+      "tick": 100,
+      "op": "packet",
+      "entity": "steve",
+      "packet": "player_action",
+      "data": "030000020000007fc40202",
+      "what": "StopDestroyBlock pumpkin"
+    },
+    {
+      "tick": 120,
+      "op": "packet",
+      "entity": "steve",
+      "packet": "move_player_pos",
+      "data": "4021000000000000c04e0000000000004012cccccccccccd01",
+      "what": "MovePlayerPos 8.5 -60.0 4.7"
+    },
+    {
+      "tick": 121,
+      "op": "packet",
+      "entity": "steve",
+      "packet": "move_player_pos",
+      "data": "4021000000000000c04e000000000000401399999999999a01",
+      "what": "MovePlayerPos 8.5 -60.0 4.9"
+    },
+    {
+      "tick": 122,
+      "op": "packet",
+      "entity": "steve",
+      "packet": "move_player_pos",
+      "data": "4021000000000000c04e000000000000401466666666666601",
+      "what": "MovePlayerPos 8.5 -60.0 5.1"
+    },
+    {
+      "tick": 123,
+      "op": "packet",
+      "entity": "steve",
+      "packet": "move_player_pos",
+      "data": "4021000000000000c04e000000000000401533333333333301",
+      "what": "MovePlayerPos 8.5 -60.0 5.3"
+    },
+    {
+      "tick": 124,
+      "op": "packet",
+      "entity": "steve",
+      "packet": "move_player_pos",
+      "data": "4021000000000000c04e000000000000401600000000000001",
+      "what": "MovePlayerPos 8.5 -60.0 5.5"
+    },
+    {
+      "tick": 125,
+      "op": "packet",
+      "entity": "steve",
+      "packet": "move_player_pos",
+      "data": "4021000000000000c04e0000000000004016cccccccccccd01",
+      "what": "MovePlayerPos 8.5 -60.0 5.7"
+    },
+    {
+      "tick": 126,
+      "op": "packet",
+      "entity": "steve",
+      "packet": "move_player_pos",
+      "data": "4021000000000000c04e000000000000401799999999999a01",
+      "what": "MovePlayerPos 8.5 -60.0 5.9"
+    },
+    {
+      "tick": 127,
+      "op": "packet",
+      "entity": "steve",
+      "packet": "move_player_pos",
+      "data": "4021000000000000c04e000000000000401866666666666601",
+      "what": "MovePlayerPos 8.5 -60.0 6.1"
+    },
+    {
+      "tick": 128,
+      "op": "packet",
+      "entity": "steve",
+      "packet": "move_player_pos",
+      "data": "4021000000000000c04e000000000000401933333333333301",
+      "what": "MovePlayerPos 8.5 -60.0 6.3"
+    },
+    {
+      "tick": 129,
+      "op": "packet",
+      "entity": "steve",
+      "packet": "move_player_pos",
+      "data": "4021000000000000c04e000000000000401a00000000000001",
+      "what": "MovePlayerPos 8.5 -60.0 6.5"
+    },
+    {
+      "tick": 130,
+      "op": "packet",
+      "entity": "steve",
+      "packet": "move_player_pos",
+      "data": "4021000000000000c04e000000000000401acccccccccccd01",
+      "what": "MovePlayerPos 8.5 -60.0 6.7"
+    },
+    {
+      "tick": 131,
+      "op": "packet",
+      "entity": "steve",
+      "packet": "move_player_pos",
+      "data": "4021000000000000c04e000000000000401b99999999999a01",
+      "what": "MovePlayerPos 8.5 -60.0 6.9"
+    },
+    {
+      "tick": 132,
+      "op": "packet",
+      "entity": "steve",
+      "packet": "move_player_pos",
+      "data": "4021000000000000c04e000000000000401c66666666666601",
+      "what": "MovePlayerPos 8.5 -60.0 7.1"
+    },
+    {
+      "tick": 133,
+      "op": "packet",
+      "entity": "steve",
+      "packet": "move_player_pos",
+      "data": "4021000000000000c04e000000000000401d33333333333301",
+      "what": "MovePlayerPos 8.5 -60.0 7.3"
+    },
+    {
+      "tick": 134,
+      "op": "packet",
+      "entity": "steve",
+      "packet": "move_player_pos",
+      "data": "4021000000000000c04e000000000000401e00000000000001",
+      "what": "MovePlayerPos 8.5 -60.0 7.5"
+    },
+    {
+      "tick": 135,
+      "op": "packet",
+      "entity": "steve",
+      "packet": "move_player_pos",
+      "data": "4021000000000000c04e000000000000401ecccccccccccd01",
+      "what": "MovePlayerPos 8.5 -60.0 7.7"
+    },
+    {
+      "tick": 136,
+      "op": "packet",
+      "entity": "steve",
+      "packet": "move_player_pos",
+      "data": "4021000000000000c04e000000000000401f99999999999a01",
+      "what": "MovePlayerPos 8.5 -60.0 7.9"
+    },
+    {
+      "tick": 137,
+      "op": "packet",
+      "entity": "steve",
+      "packet": "move_player_pos",
+      "data": "4021000000000000c04e000000000000402033333333333301",
+      "what": "MovePlayerPos 8.5 -60.0 8.1"
+    },
+    {
+      "tick": 138,
+      "op": "packet",
+      "entity": "steve",
+      "packet": "move_player_pos",
+      "data": "4021000000000000c04e000000000000402099999999999a01",
+      "what": "MovePlayerPos 8.5 -60.0 8.3"
+    },
+    {
+      "tick": 139,
+      "op": "packet",
+      "entity": "steve",
+      "packet": "move_player_pos",
+      "data": "4021000000000000c04e000000000000402100000000000001",
+      "what": "MovePlayerPos 8.5 -60.0 8.5"
+    },
+    {
+      "tick": 140,
+      "op": "packet",
+      "entity": "steve",
+      "packet": "move_player_pos",
+      "data": "4021000000000000c04e000000000000402166666666666601",
+      "what": "MovePlayerPos 8.5 -60.0 8.7"
+    },
+    {
+      "tick": 141,
+      "op": "packet",
+      "entity": "steve",
+      "packet": "move_player_pos",
+      "data": "4021000000000000c04e0000000000004021cccccccccccd01",
+      "what": "MovePlayerPos 8.5 -60.0 8.9"
+    },
+    {
+      "tick": 142,
+      "op": "packet",
+      "entity": "steve",
+      "packet": "move_player_pos",
+      "data": "4021000000000000c04e000000000000402233333333333301",
+      "what": "MovePlayerPos 8.5 -60.0 9.1"
+    },
+    {
+      "tick": 143,
+      "op": "packet",
+      "entity": "steve",
+      "packet": "move_player_pos",
+      "data": "4021000000000000c04e000000000000402299999999999a01",
+      "what": "MovePlayerPos 8.5 -60.0 9.3"
+    },
+    {
+      "tick": 144,
+      "op": "packet",
+      "entity": "steve",
+      "packet": "move_player_pos",
+      "data": "4021000000000000c04e000000000000402300000000000001",
+      "what": "MovePlayerPos 8.5 -60.0 9.5"
+    }
+  ]
+}

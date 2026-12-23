@@ -11,6 +11,7 @@ use hybrid_data::block::property::{
 };
 use hybrid_data::block::values::{DoubleBlockHalf, PotentSulfurState};
 use hybrid_data::block::{BlockId, BlockKind, BlockState, Property, flags, ids};
+use hybrid_data::tags::fluid;
 
 use super::tags;
 use super::util::{self, DirExt, StateExt, Support, above, below};
@@ -207,7 +208,7 @@ pub(super) fn can_survive(
         K::FrogspawnBlock => {
             let below_pos = below(pos);
             let below_state = level.state(below_pos);
-            (below_state.fluid_state().is_source_of(util::fluid::WATER)
+            (util::fluid_source_in_tag(data, below_state, fluid::SUPPORTS_FROGSPAWN)
                 || tags::SUPPORTS_FROGSPAWN.has(data, below_state))
                 && level.state(pos).fluid_state().is_empty()
         }
@@ -368,7 +369,7 @@ fn may_place_on(
                 || support.sturdy(Direction::Up, Support::Center)
         }
         K::LilyPadBlock => {
-            (support.fluid_state().is_source_of(util::fluid::WATER)
+            (util::fluid_source_in_tag(data, support, fluid::SUPPORTS_LILY_PAD)
                 || tags::SUPPORTS_LILY_PAD.has(data, support))
                 && level.state(above(support_pos)).fluid_state().is_empty()
         }
@@ -495,7 +496,7 @@ fn sugar_cane_survives(
     if tags::SUPPORTS_SUGAR_CANE.has(data, below_state) {
         for direction in util::HORIZONTAL {
             let neighbour = level.state(below_pos.relative(direction));
-            if util::fluid_is_water(neighbour)
+            if util::fluid_in_tag(data, neighbour, fluid::SUPPORTS_SUGAR_CANE_ADJACENTLY)
                 || tags::SUPPORTS_SUGAR_CANE_ADJACENTLY.has(data, neighbour)
             {
                 return true;

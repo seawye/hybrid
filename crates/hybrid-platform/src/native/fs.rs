@@ -59,6 +59,15 @@ impl Files for Native {
     }
 
     #[inline]
+    fn no_follow(options: &mut OpenOptions) {
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::custom_flags(options, libc::O_NOFOLLOW);
+        // FILE_FLAG_OPEN_REPARSE_POINT
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::custom_flags(options, 0x0020_0000);
+    }
+
+    #[inline]
     fn restrict_dir(path: &Path) -> io::Result<()> {
         #[cfg(unix)]
         {
@@ -133,5 +142,9 @@ impl Files for Native {
 
     fn try_lock(file: &File) -> Result<(), TryLockError> {
         file.try_lock()
+    }
+
+    fn unlock(file: &File) -> io::Result<()> {
+        file.unlock()
     }
 }

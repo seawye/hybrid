@@ -5,7 +5,7 @@ use crate::mob_kind::Kind;
 use crate::physics::Blocks;
 use crate::state::context::{Env, MobContext};
 use crate::state::hooks::{GameHooks, HookWorld};
-use crate::state::inventory::PlayerInventory;
+use crate::state::inventory::{Drop, PlayerInventory};
 use crate::state::{Entities, Level};
 use hybrid_base::{Aabb, BlockPos, Vec3};
 use hybrid_config::GameMode;
@@ -16,6 +16,10 @@ use hybrid_protocol::packets::play::serverbound::Hand;
 use hybrid_world::entity::EntityId;
 
 impl PlayerActions for Game {
+    #[inline(always)]
+    fn check_inventory_in(level: &mut Level, player: EntityId) {
+        crate::player::check_inventory_in(level, player);
+    }
     #[inline(always)]
     fn apply_pending_teleports(ents: &mut Entities, env: &mut Env<'_>, player: EntityId) {
         crate::player::apply_pending_teleports(ents, env, player);
@@ -48,6 +52,10 @@ impl PlayerActions for Game {
         thrown: bool,
     ) {
         crate::player::items::drop_from_player(ents, env, player, stack, thrown);
+    }
+    #[inline(always)]
+    fn drop_in_level(level: &mut Level, player: EntityId, drop: Drop) -> Option<EntityId> {
+        crate::player::drop_in_level(level, player, drop)
     }
     #[inline(always)]
     fn translate(key: &str) -> Option<String> {

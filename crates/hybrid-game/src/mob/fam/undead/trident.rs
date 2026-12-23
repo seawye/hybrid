@@ -205,17 +205,6 @@ fn hit_block(
     pos
 }
 
-/// `isInWater`.
-fn in_water(t: &MissileTick<'_, '_>, aabb: Aabb, pos: Vec3) -> bool {
-    crate::survival::blocks::fluid_contact(
-        &t.level.view(),
-        crate::survival::blocks::fluid_facts(),
-        aabb,
-        pos,
-    )
-    .in_water()
-}
-
 /// The pitch and yaw a flying trident turns to along `movement`; a returning trident comes
 /// back handle first.
 fn flight_rotation(movement: Vec3, returning: bool) -> (f32, f32) {
@@ -295,7 +284,8 @@ pub fn tick(t: &mut MissileTick<'_, '_>) {
         d.in_ground = true;
     }
     d.shake = d.shake.saturating_sub(1);
-    if d.in_ground && !no_physics {
+    let rests = d.in_ground && !no_physics;
+    if rests {
         velocity = tick_in_ground(t, &mut d, &mut own, (pos, state), loyalty, velocity);
     } else {
         set_in_ground_time(&mut d, 0);
@@ -303,7 +293,7 @@ pub fn tick(t: &mut MissileTick<'_, '_>) {
         // (`isInWater` of the last `baseTick`: never in the first tick) the inertia comes
         // before the step, else after it.
         let movement = velocity;
-        let in_water = d.life > 1 && in_water(t, aabb, pos);
+        let in_water = d.fluids.in_water;
         if in_water {
             velocity = velocity * f64::from(0.99_f32);
         }
@@ -387,18 +377,33 @@ pub fn tick(t: &mut MissileTick<'_, '_>) {
     if !d.removed {
         crate::mob::projectile::inside_blocks(t.level, t.cx, id, aabb, start, pos);
     }
-    if let Some(mut e) = t.ents.store.get_mut(id) {
+    d.random_state = own.state();
+    // Only `IN_GROUND` of the synched values changes here; resending it would restart the
+    // client's shake.
+    let dirty = d.in_ground != was_in_ground || (d.ints[2] & RETURNING != 0) != was_returning;
+    store(t, d, (pos, velocity, rot), dirty);
+    // `super.tick()` of the flight: `baseTick` where the trident is now.
+    if !rests {
+        crate::mob::missile::update_fluids(t);
+    }
+}
+
+/// Writes the ticked trident back; `dirty` when one of its synched values changed.
+fn store(
+    t: &mut MissileTick<'_, '_>,
+    d: MissileData,
+    (pos, velocity, rot): (Vec3, Vec3, Rotation),
+    dirty: bool,
+) {
+    if let Some(mut e) = t.ents.store.get_mut(t.id) {
         e.set_pos(pos);
         e.set_velocity(velocity);
-        e.set_rot(Rotation { ..rot });
-        // Only `IN_GROUND` of the synched values changes here; resending it would restart the
-        // client's shake.
-        if d.in_ground != was_in_ground || (d.ints[2] & RETURNING != 0) != was_returning {
+        e.set_rot(rot);
+        if dirty {
             e.mark_data_dirty();
         }
     }
-    d.random_state = own.state();
-    if let Some(m) = t.ents.missile_mut(id) {
+    if let Some(m) = t.data() {
         *m = d;
     }
 }
@@ -481,7 +486,7 @@ fn hit_entity(
         .owner
         .filter(|o| t.ents.store.contains(*o))
         .unwrap_or(t.id);
-    let kind = t.env.types.named(names::entity_type::TRIDENT);
+    let kind = t.env.types.trident;
     let mut source = combat::entity_source(t.ents, kind, owner, t.id);
     source.position = Some(pos);
     // `getOwner()` finds an owner in another world too (`getEntityInAnyDimension`).
@@ -498,20 +503,22 @@ fn hit_entity(
             &hybrid_gamedata::enchant::Enchantments,
             &dyn hybrid_gamedata::predicate::EntityTags,
         ) = (&combat.enchants, combat);
-        let cx = hybrid_gamedata::enchant::EnchantContext {
-            types: t.env.types,
+        let world = crate::loot::EnchantWorld::new(Some(t.level), t.ents);
+        let mut cx = crate::mob::attack::damage_context(
+            &world,
+            t.level.game_data(),
+            t.env.types,
             tags,
-            this: crate::mob::attack::facts(t.level.game_data(), t.ents, target),
-            attacker: crate::mob::attack::facts(t.level.game_data(), t.ents, owner),
-            direct_attacker: None,
-            attacking_player: None,
-            source: None,
-            raining: false,
-            thundering: false,
-            location: None,
-            enchantment_active: None,
-            block_state: None,
-        };
+            target,
+            &source,
+        );
+        // The trident is at the hit, its stored position still at the start of the tick.
+        if let Some(trident) = &mut cx.direct_attacker {
+            trident.pos = Some(pos);
+        }
+        if let Some(s) = &mut cx.source {
+            s.direct = cx.direct_attacker;
+        }
         damage = enchants.modify_damage(t.level.game_data(), &d.item, &cx, t.env.random, damage);
     }
     d.ints[2] |= DEALT;

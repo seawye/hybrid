@@ -51,6 +51,8 @@ mod finished;
 mod guard;
 mod holders;
 mod idle;
+#[cfg(test)]
+mod left_out_tests;
 pub mod levels;
 mod light_change;
 mod order;
@@ -86,6 +88,7 @@ pub use admission::{AdmissionKind, AdmissionResult, AdmissionStats, ChunkAdmissi
 mod completion;
 mod reads;
 mod stored;
+mod stored_status;
 mod tickets;
 
 use std::collections::VecDeque;
@@ -95,6 +98,7 @@ use holders::Holders;
 use hybrid_platform::time::Duration;
 pub use light_change::LightChange;
 use order::{NOT_URGENT, job_priority};
+pub use reads::{LoadWait, load_now};
 pub use ready::ReadyChanges;
 pub use save_pipeline::SaveFence;
 pub use settings::{ChunkSettings, PREGEN_GROUP_SIDE, PlayerArea, SaveSettings};
@@ -102,6 +106,7 @@ use std::fmt;
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
+pub use stored_status::{StoredStatus, StoredStatuses};
 pub use system::GroupStats;
 
 use hybrid_platform::thread::mailbox;
@@ -167,6 +172,14 @@ pub trait Executor: Send + Sync {
     fn parallelism(&self) -> usize {
         1
     }
+}
+
+/// The key of the chunk jobs of the world with these slots ([`hybrid_handover::as_job`]):
+/// a synchronous load of the world declines only the calls of the generator code in these jobs;
+/// generator code of other worlds' jobs waits for it. The address of the world's record store,
+/// its own (worlds share their executor).
+pub(crate) fn jobs_key(slots: &ChunkSlots) -> u64 {
+    u64::try_from(Arc::as_ptr(&slots.store).cast::<()>().addr()).unwrap_or(u64::MAX)
 }
 
 /// Runs every job at once on the calling thread (deterministic tests, `World::headless`).
@@ -576,6 +589,9 @@ pub struct Chunks {
     sync_loads: SyncLoads,
     /// The world is prepared on its own thread before it ticks ([`Chunks::set_off_tick`]).
     off_tick: bool,
+    /// A synchronous load runs now ([`LoadWait`]): the chunks answer reads, no other
+    /// synchronous load can start.
+    loading: bool,
     /// How long a synchronous load may wait without any progress before it gives up
     /// ([`STALL_LIMIT`]).
     stall_limit: Duration,
@@ -762,6 +778,7 @@ impl Chunks {
             unread: AtomicUsize::new(0),
             sync_loads: SyncLoads::default(),
             off_tick: false,
+            loading: false,
             stall_limit: STALL_LIMIT,
             sync_loads_in_tick: false,
             waste: ChunkWaste::default(),

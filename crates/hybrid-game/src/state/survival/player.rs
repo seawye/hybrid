@@ -188,6 +188,8 @@ pub struct Survival {
     pub swing: Option<(i32, i32)>,
     /// `spawnExtraParticlesOnFall`: the next landing bursts block particles (mace smash).
     pub spawn_extra_particles_on_fall: bool,
+    /// `lastDamageSource`'s type and its game time (`lastDamageStamp`).
+    pub last_damage: Option<(crate::state::damage::DamageKind, i64)>,
     /// `lastHurtByMob` with the tick it hit (`lastHurtByMobTimestamp`): its id in the player's
     /// world, `None` while it is not found there (ids of the world the player left may belong
     /// to other entities here, see [`crate::survival::player::left_world`]).
@@ -269,9 +271,12 @@ pub struct Survival {
     /// ground state (the client's moves, the server's own vertical moves), read by
     /// `getOnPos` (step sounds, sprint particles, fall damage, friction).
     pub supporting: crate::state::motion::SupportingBlock,
-    /// A plugin decided at the last death whether the inventory stays (else the game rule at
-    /// the respawn decides, as in Vanilla).
+    /// Decided at the last death whether the inventory stays: by a plugin, or by the world's
+    /// rule where each world has its own (else the game rule at the respawn decides, as in
+    /// Vanilla).
     pub keep_inventory_override: Option<bool>,
+    /// Decided at the last death by a plugin: what becomes of the level and experience.
+    pub death_levels: crate::event::LevelFate,
     /// `Entity.invulnerable` (the `Invulnerable` tag a plugin or command set); a new player
     /// after a death starts without it.
     pub invulnerable: bool,

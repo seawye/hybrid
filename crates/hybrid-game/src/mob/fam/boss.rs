@@ -41,6 +41,7 @@ impl FamilyHooks for Hooks {
         _data: Option<&hybrid_gamedata::GameData>,
         m: &mut MobData,
         _ctx: &mut super::SpawnContext<'_>,
+        _random: &mut crate::mob::fam::SpawnRandom,
     ) {
         // `Warden.finalizeSpawn`: every spawn waits 1200 ticks before it may dig back down.
         if m.kind == Kind::Warden

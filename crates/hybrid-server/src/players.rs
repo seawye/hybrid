@@ -28,7 +28,7 @@ use hybrid_protocol::{Direction, SharedPacket};
 use hybrid_storage::player_data::{self, PlayerDataStore};
 use hybrid_world::chunks::Chunks;
 use hybrid_world::entity::{EntityFlags, EntityId, EntityRef};
-use hybrid_world::tracking::{EntityTracker, EntityUpdate, TrackerOutput};
+use hybrid_world::tracking::{EntityUpdate, SeenBy, TrackerOutput};
 
 use crate::chunk_packets::ChunkPackets;
 use crate::compute::Compute;
@@ -37,6 +37,7 @@ pub(crate) use crate::net_sink::NetSink;
 
 mod arrival;
 mod connection_tick;
+mod memory_connection;
 mod menus;
 mod orbs;
 mod protection;
@@ -44,10 +45,12 @@ mod reload;
 mod riders;
 pub(crate) use arrival::SpawnAt;
 pub(crate) use joint::JointInput;
+pub(crate) use memory_connection::MemoryConnection;
 pub(crate) use menus::drop_menus_on_leave;
 pub(crate) use tick::{Leave, Leaving};
 
 mod joining;
+pub(crate) use joining::send_player_list;
 mod joint;
 mod tick;
 pub(crate) use tick::PlayerWalk;
@@ -133,10 +136,10 @@ impl FanOut {
         &mut self,
         entities: &Entities,
         updates: &TrackerOutput,
-        tracker: &dyn EntityTracker,
         compute: &Compute,
         tap: &PacketTap,
     ) {
+        let seen = entities.seen_by();
         for &id in updates.data_packed() {
             self.data.packed(entities, id);
         }
@@ -156,12 +159,12 @@ impl FanOut {
             .collect();
         let viewers_n = sinks.len();
         self.fill_slots(entities);
-        let (pairs, mark) = self.encode_runs(entities, updates, tracker, tap, threshold);
+        let (pairs, mark) = self.encode_runs(entities, updates, seen, tap, threshold);
         if pairs == 0 || viewers_n == 0 {
             return;
         }
         let workers = compute.phase_threads();
-        let jobs = self.fill_batches(updates, tracker, compute, workers, viewers_n, pairs);
+        let jobs = self.fill_batches(updates, seen, compute, workers, viewers_n, pairs);
 
         // Queue each viewer's batches in job order, in parallel over ranges of viewers.
         let send_jobs = workers
@@ -233,7 +236,7 @@ impl FanOut {
         &mut self,
         entities: &Entities,
         updates: &TrackerOutput,
-        tracker: &dyn EntityTracker,
+        seen: &SeenBy,
         tap: &PacketTap,
         threshold: Option<usize>,
     ) -> (usize, BatchMark) {
@@ -263,7 +266,7 @@ impl FanOut {
             // A passenger's spawn carries its vehicle's passengers only for the viewers that
             // know the vehicle at this point: the others get them with the vehicle's spawn,
             // or never (`sendToTrackingPlayers` of the vehicle).
-            let rider = known.split(entities, updates, tracker, index, message);
+            let rider = known.split(entities, updates, seen, index, message);
             if matches!(message.update, EntityUpdate::Spawn { .. }) {
                 self.data.paired(entities, message.entity);
             }
@@ -294,7 +297,7 @@ impl FanOut {
             ) else {
                 break;
             };
-            let viewers = updates.viewers_of(message, tracker);
+            let viewers = updates.viewers_of(message, seen);
             // `PosRot` + `HeadRot` and the like share one viewer list: one copy per viewer.
             if let (Some(prev), Some(run)) = (last, self.runs.last_mut())
                 && std::ptr::eq(prev, viewers)
@@ -335,7 +338,7 @@ impl FanOut {
     fn fill_batches(
         &mut self,
         updates: &TrackerOutput,
-        tracker: &dyn EntityTracker,
+        seen: &SeenBy,
         compute: &Compute,
         workers: usize,
         viewers_n: usize,
@@ -353,7 +356,7 @@ impl FanOut {
         let arena = &self.arena;
         let riders = &self.riders;
         let viewers_of = |run: &(u32, u32, u32)| match messages.get(run.2 as usize) {
-            Some(message) => updates.viewers_of(message, tracker),
+            Some(message) => updates.viewers_of(message, seen),
             None => riders
                 .get((run.2 as usize).wrapping_sub(messages.len()))
                 .map_or(&[][..], Vec::as_slice),
@@ -489,9 +492,11 @@ pub(crate) struct WorldPlayers {
     pub(crate) store: PlayerDataStore,
     view_distance: i32,
     leaving: Vec<(EntityId, Option<Box<Component>>)>,
-    /// Players that left this tick; their tab list entries go after the entity removal.
     /// The players that left the world this tick, and whether they went back to configuration.
     left: Vec<(u128, bool)>,
+    /// Players that left this tick and are off the player list already; their tab list entries
+    /// go after the entity removal.
+    unlisted: Vec<(u128, Vec<crate::player_list::Uuid>)>,
     /// Players a plugin sends back to configuration (`switchToConfig`).
     reconfiguring: Vec<EntityId>,
     /// Players with chat or command requests this tick.
@@ -500,8 +505,8 @@ pub(crate) struct WorldPlayers {
     joint: joint::JointQueue,
     /// This tick's packets began ([`WorldPlayers::begin_input`]).
     began: bool,
-    /// Dead players that asked to respawn this tick.
-    respawns: Vec<EntityId>,
+    /// Dead players that asked to respawn this tick; `true`: a plugin asked for them.
+    respawns: Vec<(EntityId, bool)>,
     /// Players with packets that wait for their queued entity actions
     /// (`Connection::resume_packets`).
     waiting: bool,
@@ -535,6 +540,7 @@ impl WorldPlayers {
             store,
             leaving: Vec::new(),
             left: Vec::new(),
+            unlisted: Vec::new(),
             reconfiguring: Vec::new(),
             chatting: Vec::new(),
             joint: joint::JointQueue::default(),
@@ -554,15 +560,16 @@ impl WorldPlayers {
         self.waypoints.interval = interval;
     }
 
-    /// A plugin requests the same respawn as the client.
-    pub(crate) fn request_respawn(&mut self, id: EntityId) {
-        if !self.respawns.contains(&id) {
-            self.respawns.push(id);
+    /// Requests the same respawn as the client, for a plugin (`by_plugin`) or again after the
+    /// world it was to happen in went.
+    pub(crate) fn request_respawn(&mut self, id: EntityId, by_plugin: bool) {
+        if !self.respawns.iter().any(|&(r, _)| r == id) {
+            self.respawns.push((id, by_plugin));
         }
     }
 
     /// The players that asked to respawn since the last call.
-    pub(crate) fn take_respawns(&mut self) -> Vec<EntityId> {
+    pub(crate) fn take_respawns(&mut self) -> Vec<(EntityId, bool)> {
         std::mem::take(&mut self.respawns)
     }
 
@@ -644,7 +651,11 @@ impl WorldPlayers {
     }
 
     /// Whether `chunk` is in view of `player` but not sent yet.
-    pub(crate) fn chunk_pending(entities: &Entities, player: EntityId, chunk: ChunkPos) -> bool {
+    pub(crate) fn chunk_pending(
+        entities: hybrid_game::entities::TrackerView<'_>,
+        player: EntityId,
+        chunk: ChunkPos,
+    ) -> bool {
         entities
             .player(player)
             .is_some_and(|p| p.connection.chunks.is_pending(chunk))
@@ -811,12 +822,11 @@ impl WorldPlayers {
     pub(crate) fn send_entity_updates(
         entities: &Entities,
         updates: &TrackerOutput,
-        tracker: &dyn EntityTracker,
         compute: &Compute,
         fan_out: &mut FanOut,
         tap: &PacketTap,
     ) {
-        fan_out.run(entities, updates, tracker, compute, tap);
+        fan_out.run(entities, updates, compute, tap);
     }
 }
 
@@ -847,20 +857,12 @@ const LIVE_KEYS: [&str; 19] = [
 /// The players tracking `id` (`ServerEntity.seenBy`) for a packet to them: the tracker's,
 /// or for an entity paired at entry that the tracker has not taken over those players, after
 /// they got its spawn ([`Entities::pair_now`]).
-pub(crate) fn trackers_of<'a>(
-    tracker: &'a dyn EntityTracker,
-    entities: &'a Entities,
-    id: EntityId,
-) -> &'a [EntityId] {
-    if tracker.tracks(id) {
-        return tracker.seen_by(id);
+pub(crate) fn trackers_of(entities: &Entities, id: EntityId) -> &[EntityId] {
+    let seen = entities.seen_by();
+    if seen.tracks(id) {
+        return seen.get(id);
     }
     entities.pair_now(id).unwrap_or_default()
-}
-
-/// What the block and item handling of a tick needs from the world.
-pub(crate) struct WorldBlocks<'a> {
-    pub(crate) tracker: &'a dyn EntityTracker,
 }
 
 /// `isUnderSpawnProtection` of one world for one tick.
@@ -936,6 +938,28 @@ pub(crate) use game_mode::{game_mode_by_id, game_mode_id};
 mod gate_tests;
 
 /// The entry of a player that joins into `world`.
+/// Lists an arriving client in the player list; `false` when a world placed a plugin's player
+/// with its UUID since the server checked (world threads may): the client is kicked as a
+/// duplicate login, as its data, read before that player leaves, would be a second copy of its
+/// items.
+pub(crate) fn list_arrival(
+    players: &crate::player_list::PlayerList,
+    arrival: &Arrival,
+    world: crate::world::WorldId,
+    from: std::net::SocketAddr,
+) -> bool {
+    let listed = players.add(player_entry(arrival, world, from));
+    if !listed {
+        arrival
+            .sink
+            .kick(hybrid_protocol::text::Component::translatable(
+                "multiplayer.disconnect.duplicate_login",
+                vec![],
+            ));
+    }
+    listed
+}
+
 pub(crate) fn player_entry(
     arrival: &Arrival,
     world: crate::world::WorldId,
@@ -966,7 +990,8 @@ pub(crate) fn player_entry(
         presence: Arc::default(),
         own_time: None,
         own_weather: None,
-        hidden: Vec::new(),
+        listed: false,
         chat_name: None,
+        fake: false,
     }
 }

@@ -472,3 +472,19 @@ fn chunk_generation_draws_from_the_legacy_region_random() {
         (5, 1, 5_581_171_794_195_259_300)
     );
 }
+
+/// A new monster missing from `NOT_IN_PEACEFUL` would spawn and stay on Peaceful. Only these two
+/// monsters are built without `notInPeaceful()` in Vanilla.
+#[test]
+fn the_peaceful_list_names_every_monster_of_the_families() {
+    use super::super::{Family, Kind, fam};
+    let differing: Vec<Kind> = Kind::ALL
+        .iter()
+        .copied()
+        .filter(|k| k.family() != Family::Classic)
+        .filter(|&k| k.allowed_in_peaceful() != fam::allowed_in_peaceful(k))
+        .collect();
+    assert_eq!(differing.len(), 2, "{differing:?}");
+    assert!(differing.contains(&Kind::Piglin) && differing.contains(&Kind::Shulker));
+    assert!(!allowed_in_peaceful("frostbite"));
+}

@@ -16,20 +16,21 @@
     reason = "component ids index a registry of fewer than 2^16 entries"
 )]
 
-use crate::codec::{DecodeLimited, Error, Reader, Result};
+use crate::codec::{Error, Reader, Result};
 use crate::text::Component;
 use crate::types::MAX_STRING;
+use crate::work::{At, Work};
 use hybrid_data::names;
 use hybrid_data::registry::{DATA_COMPONENT_TYPE, Registry};
-use hybrid_nbt::{Budget, Compound, Tag};
+use hybrid_nbt::{Compound, Tag};
 
 /// Number of data component types.
 pub const TYPE_COUNT: usize = DATA_COMPONENT_TYPE.entries.len();
 
 /// Most levels of component values nested in component values (item stacks in containers and
 /// bundles, exact component predicates). Vanilla has no limit; nested bundles legitimately go
-/// a few levels deep.
-pub const MAX_NESTING: u32 = 16;
+/// up to 17 levels deep in a shulker box (a bundle in a bundle weighs a sixteenth).
+pub const MAX_NESTING: u32 = 32;
 
 /// Limit for lists whose Vanilla stream codec has none (`ByteBufCodecs.list()`).
 pub const MAX_LIST: usize = 1024;
@@ -38,9 +39,8 @@ pub const MAX_LIST: usize = 1024;
 /// without a limit; a long chain would overflow the stack of the receiving client.
 pub const MAX_HIDDEN_EFFECTS: usize = 32;
 
-/// NBT quota of one tag (`NbtAccounter.defaultQuota`, 2 MiB) and Vanilla's depth limit.
-const NBT_QUOTA: u64 = hybrid_nbt::read::NETWORK_QUOTA;
-const NBT_DEPTH: u32 = hybrid_nbt::read::MAX_DEPTH;
+/// Values of `max_stack_size` (`ExtraCodecs.intRange(1, 99)`).
+pub const STACK_SIZES: std::ops::RangeInclusive<i32> = 1..=99;
 
 /// NBT type id of a compound.
 const TAG_COMPOUND: u8 = 10;
@@ -201,10 +201,44 @@ pub mod ids {
 /// component type `type_id`, within limits. Registry references must be in range of
 /// `registries`. Unknown type ids are rejected.
 pub fn validate(type_id: u16, data: &[u8], registries: &dyn Registries) -> Result<()> {
+    validate_within(type_id, data, registries, &Work::stored())
+}
+
+/// [`validate`] with the work it may cost; the values of one packet share theirs.
+pub fn validate_within(
+    type_id: u16,
+    data: &[u8],
+    registries: &dyn Registries,
+    work: &Work,
+) -> Result<()> {
+    validate_at(type_id, data, registries, At::start(work), true)
+}
+
+/// [`validate`] of a value converted from its persistent form, whose texts were decoded for it.
+pub(crate) fn validate_converted(
+    type_id: u16,
+    data: &[u8],
+    registries: &dyn Registries,
+    at: At<'_>,
+) -> Result<()> {
+    validate_at(type_id, data, registries, at, false)
+}
+
+fn validate_at(
+    type_id: u16,
+    data: &[u8],
+    registries: &dyn Registries,
+    at: At<'_>,
+    decode_texts: bool,
+) -> Result<()> {
     let mut v = Validator {
         r: Reader::new(data),
         registries,
-        depth: 0,
+        at: At {
+            check_only: true,
+            ..at
+        },
+        decode_texts,
         refs: None,
         len: data.len(),
         nbt_codecs: true,
@@ -227,10 +261,15 @@ pub fn value_len(type_id: u16, data: &[u8]) -> Result<usize> {
             Some(usize::MAX)
         }
     }
+    let work = Work::stored();
     let mut v = Validator {
         r: Reader::new(data),
         registries: &Unchecked,
-        depth: 0,
+        at: At {
+            check_only: true,
+            ..At::start(&work)
+        },
+        decode_texts: true,
         refs: None,
         len: data.len(),
         nbt_codecs: false,
@@ -305,10 +344,15 @@ fn registry_refs_with(
             Some(usize::MAX)
         }
     }
+    let work = Work::stored();
     let mut v = Validator {
         r: Reader::new(data),
         registries: &Unchecked,
-        depth: 0,
+        at: At {
+            check_only: true,
+            ..At::start(&work)
+        },
+        decode_texts: true,
         refs: Some(refs),
         len: data.len(),
         nbt_codecs: false,
@@ -349,7 +393,9 @@ const DISPLAY_OVERRIDE: u32 = 2;
 struct Validator<'a, 'r> {
     r: Reader<'a>,
     registries: &'r dyn Registries,
-    depth: u32,
+    at: At<'r>,
+    /// Whether texts are decoded; off where they were already, then only their NBT is read.
+    decode_texts: bool,
     /// Collects registry references ([`registry_refs`]).
     refs: Option<&'r mut Vec<Ref>>,
     /// Length of the whole value (positions of references).
@@ -600,7 +646,7 @@ impl<'a> Validator<'a, '_> {
         if rest.first() != Some(&TAG_COMPOUND) {
             return Err(Error::Invalid("expected compound tag"));
         }
-        let mut budget = Budget::new(NBT_QUOTA, NBT_DEPTH);
+        let mut budget = self.at.work.nbt(self.len);
         let len = hybrid_nbt::read::skip_network(rest, &mut budget)?;
         self.r.skip(len)
     }
@@ -609,7 +655,7 @@ impl<'a> Validator<'a, '_> {
     fn tag(&mut self) -> Result<Tag> {
         let mut input = self.r.rest();
         let before = input.len();
-        let mut budget = Budget::new(NBT_QUOTA, NBT_DEPTH);
+        let mut budget = self.at.work.nbt(self.len);
         let tag = hybrid_nbt::read::read_network(&mut input, &mut budget)?;
         self.r.skip(before.saturating_sub(input.len()))?;
         tag.ok_or(Error::Invalid("expected non-empty tag"))
@@ -617,8 +663,15 @@ impl<'a> Validator<'a, '_> {
 
     /// `ComponentSerialization.STREAM_CODEC`: a text component as NBT.
     fn text(&mut self) -> Result<()> {
-        let quota = usize::try_from(NBT_QUOTA).unwrap_or(usize::MAX);
-        Component::decode_limited(&mut self.r, quota).map(drop)
+        if self.decode_texts {
+            let tag = self.tag()?;
+            return Component::from_nbt_at(&tag, self.at)
+                .map(drop)
+                .map_err(|_| Error::Invalid("text component"));
+        }
+        let mut budget = self.at.work.nbt(self.len);
+        let len = hybrid_nbt::read::skip_network(self.r.rest(), &mut budget)?;
+        self.r.skip(len)
     }
 
     fn optional_text(&mut self) -> Result<()> {
@@ -629,13 +682,10 @@ impl<'a> Validator<'a, '_> {
 
     /// One level deeper; fails past [`MAX_NESTING`].
     fn nested(&mut self, f: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
-        let depth = self.depth.saturating_add(1);
-        if depth > MAX_NESTING {
-            return Err(Error::Invalid("component values nested too deeply"));
-        }
-        self.depth = depth;
+        let outer = self.at;
+        self.at = outer.deeper()?;
         let result = f(self);
-        self.depth = depth.saturating_sub(1);
+        self.at = outer;
         result
     }
 
@@ -826,7 +876,7 @@ impl<'a> Validator<'a, '_> {
                     .and_then(|r| u16::try_from(id).ok().and_then(|id| r.name(id)));
                 match name {
                     Some(name) if v.nbt_codecs => {
-                        crate::components_nbt::check_predicate(name, &tag, v.registries)
+                        crate::components_nbt::check_predicate_at(name, &tag, v.registries, v.at)
                     }
                     _ => Ok(()),
                 }
@@ -925,6 +975,7 @@ impl<'a> Validator<'a, '_> {
 
     /// One value of component type `type_id` (its 26.3 stream codec).
     fn value(&mut self, type_id: u16) -> Result<()> {
+        self.at.work.charge(1)?;
         let type_id = match self.codec_of {
             Some(f) => f(type_id).ok_or(Error::Invalid("component type"))?,
             None => type_id,
@@ -937,8 +988,17 @@ impl<'a> Validator<'a, '_> {
             // Unit.STREAM_CODEC: no bytes.
             "unbreakable" | "creative_slot_lock" | "glider" | "waxed" => Ok(()),
 
-            "max_stack_size"
-            | "max_damage"
+            // Vanilla checks a client's stack with the persistent codecs too; the game counts
+            // on the range.
+            "max_stack_size" => {
+                let size = self.varint()?;
+                if !self.nbt_codecs || STACK_SIZES.contains(&size) {
+                    Ok(())
+                } else {
+                    Err(Error::Invalid("max stack size"))
+                }
+            }
+            "max_damage"
             | "damage"
             | "repair_cost"
             | "additional_trade_cost"
@@ -1268,7 +1328,7 @@ impl<'a> Validator<'a, '_> {
             // LockCode: an `ItemPredicate` record.
             "lock" if self.nbt_codecs => {
                 let tag = self.tag()?;
-                crate::components_nbt::check_item_predicate(&tag, self.registries)
+                crate::components_nbt::check_item_predicate_at(&tag, self.registries, self.at)
             }
             "custom_data" | "intangible_projectile" | "lock" => {
                 // CustomData: a compound; Unit: a unit map codec, which needs a compound;

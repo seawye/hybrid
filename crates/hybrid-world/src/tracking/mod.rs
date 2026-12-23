@@ -13,6 +13,7 @@ mod chunk;
 
 use std::fmt;
 
+use hybrid_base::slot_map::SlotKey;
 use hybrid_base::{ChunkPos, Vec3};
 use hybrid_config::{CrowdRules, TrackingRules, VanillaOr};
 use hybrid_data::entity::{ENTITY_TYPES, EntityTypeId, ids};
@@ -21,24 +22,31 @@ use crate::entity::{EntityId, EntityStore, NetworkId};
 
 pub use chunk::{ChunkTracker, ChunkTrackerProvider};
 
-/// The `entity-tracker` slot: one instance per world, owned by the world's thread.
+/// The `entity-tracker` slot: one instance per world, owned by the world's thread. The
+/// viewers of each entity are the level's ([`SeenBy`]): the tracker is the only one that
+/// changes them, and gets them with each call that may.
 pub trait EntityTracker: Send + Sync {
     /// Computes this tick's visibility changes (Vanilla's `ChunkMap.tick`, before the entities
     /// tick). `out` is empty on entry.
-    fn update(&mut self, input: &TrackerInput<'_>, out: &mut TrackerOutput);
+    fn update(&mut self, input: &TrackerInput<'_>, seen: &mut SeenBy, out: &mut TrackerOutput);
 
     /// Movement and data updates of the tracked entities (`ChunkMap.sendEntityChanges` →
     /// `ServerEntity.sendChanges`), after the entities ticked and the entities added since
     /// paired ([`EntityTracker::pair_changes`]). `out` is empty on entry.
-    fn send_changes(&mut self, input: &TrackerInput<'_>, out: &mut TrackerOutput);
+    fn send_changes(&mut self, input: &TrackerInput<'_>, seen: &SeenBy, out: &mut TrackerOutput);
 
     /// Pairs the entities added since the last call with the viewers that see them and sends
     /// `Remove` for those removed since (`ChunkMap.addEntity` / `removeEntity` pair at once,
     /// while [`EntityTracker::update`] is Vanilla's `ChunkMap.tick` before the entities tick).
     /// Runs later in the same tick, over the changes only: no movement, no update count. A
     /// tracker without it pairs them at its next update.
-    fn pair_changes(&mut self, input: &TrackerInput<'_>, out: &mut TrackerOutput) {
-        let _ = (input, out);
+    fn pair_changes(
+        &mut self,
+        input: &TrackerInput<'_>,
+        seen: &mut SeenBy,
+        out: &mut TrackerOutput,
+    ) {
+        let _ = (input, seen, out);
     }
 
     /// Whether [`EntityTracker::pair_changes`] pairs the store's change log
@@ -57,23 +65,17 @@ pub trait EntityTracker: Send + Sync {
     fn adopt(
         &mut self,
         input: &TrackerInput<'_>,
+        seen: &mut SeenBy,
         (id, seen_by, spawn): (EntityId, &[EntityId], &EntityUpdate),
         out: &mut TrackerOutput,
     ) {
-        let _ = (input, id, seen_by, spawn, out);
+        let _ = (input, seen, id, seen_by, spawn, out);
     }
 
     /// The number of entities the tracker tracks, for the check that it tracks exactly the
     /// store's entities after it paired; `None` if it does not count them.
     fn tracked_count(&self) -> Option<usize> {
         None
-    }
-
-    /// The players that saw `entity` at the last update (Vanilla's `ServerEntity.seenBy`), for
-    /// packets about it (`sendToTrackingPlayers`): swings, item pickups, equipment.
-    fn seen_by(&self, entity: EntityId) -> &[EntityId] {
-        let _ = entity;
-        &[]
     }
 
     /// Whether `entity` took part in the last update; one added since has no viewers yet.
@@ -93,9 +95,103 @@ pub trait EntityTracker: Send + Sync {
     /// the server removes them first (`ChunkMap.removeEntity` → `TrackedEntity.removePlayer`).
     fn seen_of(&self, viewer: EntityId, out: &mut Vec<NetworkId>);
 
+    /// Ends the pair of `entity` and `viewer` at once (Bukkit's `hideEntity`); its network id
+    /// when the viewer saw it, for the `Remove` the caller sends. The next update pairs them
+    /// again when the viewer may see it then.
+    fn unpair(
+        &mut self,
+        seen: &mut SeenBy,
+        entity: EntityId,
+        viewer: EntityId,
+    ) -> Option<NetworkId>;
+
     /// Gives back what the tracker keeps for its capacity (the world has been empty for a
     /// while); the next update must work as before.
     fn release_memory(&mut self) {}
+}
+
+/// Who may see whom (Bukkit's `Player.canSee`): what plugins told the viewer about the entity
+/// (`showEntity`, `hideEntity`), else the entity's default (`setVisibleByDefault`). The tracker,
+/// the tab list, the locator bar and the commands all ask this one rule.
+#[inline]
+pub fn may_see(told: Option<bool>, hidden_by_default: bool) -> bool {
+    told.unwrap_or(!hidden_by_default)
+}
+
+/// The players each tracked entity is shown to (Vanilla's `TrackedEntity.seenBy`), by entity
+/// index. The world's entities keep it, so whatever reads them reads it: the packets about an
+/// entity to the players that track it (`sendToTrackingPlayers`: swings, item pickups,
+/// equipment), and a plugin's `Entity.getTrackedBy` in the middle of a step. Only the world's
+/// [`EntityTracker`] changes it, which gets it with its calls.
+#[derive(Debug, Default)]
+pub struct SeenBy {
+    /// The tracked entity at each entity index, with its viewers.
+    lists: Vec<Option<Seen>>,
+}
+
+/// The viewers of one tracked entity ([`SeenBy`]).
+#[derive(Debug)]
+struct Seen {
+    id: EntityId,
+    viewers: Vec<EntityId>,
+}
+
+impl SeenBy {
+    /// The players that see `entity` as of the tracker's last pairing; empty for an entity it
+    /// does not track (one added since its last pairing).
+    pub fn get(&self, entity: EntityId) -> &[EntityId] {
+        self.entry(entity).map_or(&[], |seen| &seen.viewers)
+    }
+
+    /// Whether the tracker tracks `entity`: it took part in the tracker's last pairing.
+    pub fn tracks(&self, entity: EntityId) -> bool {
+        self.entry(entity).is_some()
+    }
+
+    fn entry(&self, entity: EntityId) -> Option<&Seen> {
+        self.lists
+            .get(entity.raw().index() as usize)?
+            .as_ref()
+            .filter(|seen| seen.id == entity)
+    }
+
+    /// Starts the empty list of `entity`, with room for `capacity` viewers; the list of an
+    /// entity before it at its index ends.
+    pub(crate) fn start(&mut self, entity: EntityId, capacity: usize) {
+        let i = entity.raw().index() as usize;
+        if self.lists.len() <= i {
+            self.lists.resize_with(i + 1, || None);
+        }
+        self.lists[i] = Some(Seen {
+            id: entity,
+            viewers: Vec::with_capacity(capacity),
+        });
+    }
+
+    /// The list of `entity` to change; `None` when it has none.
+    pub(crate) fn list_mut(&mut self, entity: EntityId) -> Option<&mut Vec<EntityId>> {
+        self.lists
+            .get_mut(entity.raw().index() as usize)?
+            .as_mut()
+            .filter(|seen| seen.id == entity)
+            .map(|seen| &mut seen.viewers)
+    }
+
+    /// Ends the list of `entity` and gives back its viewers.
+    pub(crate) fn end(&mut self, entity: EntityId) -> Vec<EntityId> {
+        self.lists
+            .get_mut(entity.raw().index() as usize)
+            .and_then(|slot| slot.take_if(|seen| seen.id == entity))
+            .map_or_else(Vec::new, |seen| seen.viewers)
+    }
+
+    /// Gives back the capacity of the indices past the last tracked entity.
+    pub fn release_memory(&mut self) {
+        while matches!(self.lists.last(), Some(None)) {
+            self.lists.pop();
+        }
+        self.lists.shrink_to_fit();
+    }
 }
 
 /// Creates the tracker of each world.
@@ -587,8 +683,8 @@ impl TrackerOutput {
         }
     }
 
-    /// The viewers of an entity as the tracker keeps them (`seen_by`), shared instead of
-    /// copied: [`Self::viewers_of`] reads them from the tracker. Only for output that is sent
+    /// The viewers of an entity as the tracker keeps them ([`SeenBy`]), shared instead of
+    /// copied: [`Self::viewers_of`] reads them from there. Only for output that is sent
     /// before the tracker's lists change again ([`EntityTracker::send_changes`]).
     pub fn seen_by_span(seen_by: &[EntityId]) -> ViewerSpan {
         if seen_by.is_empty() {
@@ -626,18 +722,49 @@ impl TrackerOutput {
         &self.messages
     }
 
-    /// The viewers of a message; `tracker` is the one whose update this is.
-    pub fn viewers_of<'a>(
-        &'a self,
-        message: &Message,
-        tracker: &'a dyn EntityTracker,
-    ) -> &'a [EntityId] {
+    /// The viewers of a message; `seen` are the viewers the tracker of this update left.
+    pub fn viewers_of<'a>(&'a self, message: &Message, seen: &'a SeenBy) -> &'a [EntityId] {
         if message.viewers_len == SEEN_BY {
-            return tracker.seen_by(message.entity);
+            return seen.get(message.entity);
         }
         let start = message.viewers_start as usize;
         self.viewers
             .get(start..start + message.viewers_len as usize)
             .unwrap_or(&[])
+    }
+
+    /// Takes `viewer` out of the viewers of the message at `index` (a spawn a plugin withheld
+    /// from it, `PlayerTrackEntityEvent`); the tracker still counts it as a viewer. A message
+    /// that shares the list keeps it.
+    pub fn withhold(&mut self, index: usize, viewer: EntityId, seen: &SeenBy) {
+        let Some(message) = self.messages.get(index) else {
+            return;
+        };
+        if message.viewers_len == SEEN_BY {
+            let entity = message.entity;
+            let rest: Vec<EntityId> = seen
+                .get(entity)
+                .iter()
+                .copied()
+                .filter(|&v| v != viewer)
+                .collect();
+            let span = self.push_viewers(rest);
+            if let Some(message) = self.messages.get_mut(index) {
+                message.viewers_start = span.start;
+                message.viewers_len = span.len;
+            }
+            return;
+        }
+        let (start, len) = (message.viewers_start as usize, message.viewers_len as usize);
+        let Some(list) = self.viewers.get_mut(start..start + len) else {
+            return;
+        };
+        let Some(at) = list.iter().position(|&v| v == viewer) else {
+            return;
+        };
+        list.swap(at, len - 1);
+        if let Some(message) = self.messages.get_mut(index) {
+            message.viewers_len -= 1;
+        }
     }
 }

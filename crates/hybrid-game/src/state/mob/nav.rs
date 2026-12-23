@@ -141,6 +141,32 @@ pub struct PathQueue {
     pub(crate) phases: u32,
 }
 
+impl PathQueue {
+    /// Back to [`PathQueue::default`]; a queue nothing used since is left as it is.
+    pub(crate) fn reset(&mut self) {
+        // Every field by name: a new one must say when it is unused.
+        let PathQueue {
+            enabled,
+            requests,
+            lanes,
+            used,
+            ticket,
+            carry,
+            pending,
+            now,
+            phases,
+        } = &*self;
+        let unused = !enabled
+            && requests.capacity() == 0
+            && lanes.capacity() == 0
+            && pending.capacity() == 0
+            && (*used, *ticket, *carry, *now, *phases) == (0, 0, 0, 0, 0);
+        if !unused {
+            *self = Self::default();
+        }
+    }
+}
+
 /// One queued search.
 #[derive(Debug)]
 pub struct PathRequest {

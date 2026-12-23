@@ -18,6 +18,7 @@ mod piston;
 mod play;
 mod predict;
 mod scoreboard;
+mod skins;
 mod trade;
 mod utility;
 mod vehicle;
@@ -35,6 +36,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use tokio::sync::mpsc;
 
 use crate::batch::{self, Codec};
+use crate::budget::Budget;
 use crate::chunk::{self, BiomeTable, ChunkCache, Layout};
 use crate::dump::Recent;
 use crate::login::TokenKeys;
@@ -48,9 +50,10 @@ use crate::{BedrockConfig, Connector, Status};
 mod connect;
 mod inbound;
 mod java;
+pub(crate) use connect::skin_budget;
+#[cfg(test)]
+pub(crate) use skins::tests;
 
-/// Java skins loaded at the same time.
-pub(crate) const SKIN_FETCHES: usize = 4;
 /// Eye height of a standing player; Bedrock positions players at their eyes.
 const EYE: f64 = 1.62;
 /// Bytes queued for a client before its login is done (the server sends only a few small
@@ -59,6 +62,9 @@ const PRE_LOGIN_SEND_QUEUE: usize = 256 << 10;
 /// Time a client has to send its login (a real client sends it within a second or two; the
 /// rest of the login keeps [`BedrockConfig::login_timeout`]).
 const PRE_LOGIN_TIMEOUT: Duration = Duration::from_secs(10);
+/// Time for the first datagram of a client that offered a session through LAN discovery (it
+/// sends one as soon as it has the answer).
+const OFFER_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// State shared by all sessions of one frontend.
 pub(crate) struct Shared {
@@ -72,21 +78,20 @@ pub(crate) struct Shared {
     pub status: Arc<Status>,
     pub guid: i64,
     pub entity_types: FxHashSet<String>,
-    /// Java skins by texture URL.
-    pub java_skins: Mutex<FxHashMap<String, crate::skin::JavaSkin>>,
-    /// Java skin loads running at the same time ([`SKIN_FETCHES`]).
-    pub skin_fetches: tokio::sync::Semaphore,
-    /// Java skin loads waiting or running.
-    pub skin_queue: std::sync::atomic::AtomicUsize,
+    pub java_skins: Arc<crate::skin_cache::SkinCache>,
     pub forms: Arc<crate::forms::FormRegistry>,
     /// The server tags of the last session that set them (shared while equal).
     pub tags: Mutex<std::sync::Weak<crate::items::Tags>>,
     /// Java names of logged-in Bedrock players.
     pub names: crate::names::Names,
-    /// Connections not playing yet (see [`crate::PendingSlot`]).
-    pub pending: Arc<std::sync::atomic::AtomicU32>,
-    /// Recent logins per player: start of the window and logins in it.
-    pub joins: Mutex<FxHashMap<u128, (Instant, u8)>>,
+    /// Connections not playing yet.
+    pub pending: Arc<hybrid_net::ConnectionLimiter>,
+    /// Sessions offered through LAN discovery that have not heard from their client.
+    pub offered: Arc<hybrid_net::ConnectionLimiter>,
+    /// Recent logins per player.
+    pub joins: Mutex<FxHashMap<u128, connect::Joins>>,
+    /// Bytes of large skins the players may bring.
+    pub skin_bytes: Mutex<Budget>,
     /// A restart keeps the players ([`crate::Frontend::hand_over`]).
     pub restarting: std::sync::atomic::AtomicBool,
 }
@@ -96,8 +101,8 @@ pub(crate) struct Shared {
 pub(crate) enum Event {
     /// A form to show (id, JSON).
     Form(u32, String),
-    /// A loaded Java skin of a listed player.
-    Skin(u128, Arc<Skin>),
+    /// A Java skin the session waits for (`None`: it cannot be loaded).
+    Skin(crate::skin::Texture, Option<Arc<Skin>>),
 }
 
 impl std::fmt::Debug for Shared {
@@ -160,8 +165,8 @@ struct Entity {
     baby: bool,
     /// A saddle in the `saddle` equipment slot.
     saddled: bool,
-    /// Sheep wool (colour and the sheared bit).
-    wool: u8,
+    /// What the look of a mob comes from.
+    look: crate::looks::JavaData,
     /// Rides another entity.
     riding: bool,
     /// A tamed mount whose inventory was opened, and whether it carries a chest.
@@ -182,6 +187,21 @@ struct Entity {
     using: u8,
     /// The `max_health` attribute of a mount (its health bar while ridden).
     max_health: f32,
+    /// `TamableAnimal` flags, owner and collar colour of a wolf, cat or parrot.
+    tame: u8,
+    owner: Option<u128>,
+    collar: Option<u8>,
+    /// Object data of the Java spawn packet (the owner of a fishing bobber).
+    data: i32,
+    /// The entity a fishing bobber hooked, id + 1 (0: none).
+    hooked: i32,
+    /// `FLAGS_TWO` bits an entity event set for a while.
+    event_flags: i64,
+    /// What the entity properties of a mob come from, and the values the client has.
+    mob_data: crate::properties::JavaData,
+    properties: crate::properties::Values,
+    /// The gesture of an entity event that is an entity property shows.
+    gesture: bool,
 }
 
 /// The player's world on the Java side, after the Java `login`.
@@ -212,9 +232,15 @@ struct World {
     entities: FxHashMap<i32, Entity>,
     names: FxHashMap<u128, String>,
     listed: FxHashSet<u128>,
+    /// The Java skins of listed players, NPCs and mannequins (loaded or loading).
+    skins: FxHashMap<u128, crate::skin::Texture>,
     batch_ack_due: bool,
     sneaking: bool,
+    /// The client sprints (its last start or stop).
     sprinting: bool,
+    /// The server ended the sprint (a sprint hit): one that goes on starts again with the next
+    /// input, as the Java client does with the key held.
+    sprint_stopped: bool,
     flying: bool,
     abilities: u8,
     walk_speed: f32,
@@ -258,8 +284,17 @@ struct World {
     /// Java `reduced_debug_info` (no coordinates) and no death screen (`doImmediateRespawn`).
     reduced_debug: bool,
     immediate_respawn: bool,
+    rain_level: f32,
+    thunder_level: f32,
     /// The charge of a mount jump.
     ride_jump: vehicle::RideJump,
+}
+
+impl World {
+    /// `Level.isThundering`.
+    fn thunders(&self) -> bool {
+        self.rain_level * self.thunder_level > 0.9
+    }
 }
 
 /// The layout of a Java dimension (`dim_type`: its dimension type name).
@@ -275,9 +310,6 @@ fn layout_for(dimension: &str, dim_type: &str) -> Layout {
 fn rid(java: i32) -> u64 {
     u64::from(u32::from_ne_bytes(java.to_ne_bytes())).saturating_add(1)
 }
-
-/// Most block states kept for block entity updates.
-const RECENT_BLOCKS: usize = 256;
 
 fn uid(java: i32) -> i64 {
     i64::try_from(rid(java)).unwrap_or(i64::MAX)
@@ -315,6 +347,7 @@ fn reason_text(c: &hybrid_protocol::text::Component, language: &crate::text::Lan
         }
         "multiplayer.disconnect.server_full" => "The server is full!".into(),
         "multiplayer.disconnect.duplicate_login" => "You logged in from another location".into(),
+        "multiplayer.disconnect.name_taken" => "That name is already taken".into(),
         "multiplayer.disconnect.kicked" => "Kicked by an operator".into(),
         "multiplayer.disconnect.server_shutdown" => "Server closed".into(),
         "multiplayer.disconnect.banned" => "You are banned from this server".into(),
@@ -337,7 +370,7 @@ pub(crate) enum Link {
 pub(crate) struct Session {
     shared: Arc<Shared>,
     peer: SocketAddr,
-    link: Link,
+    pub(crate) link: Link,
     codec: Codec,
     /// The client's Bedrock version (known after `request_network_settings`).
     pub(super) version: &'static Version,
@@ -349,10 +382,8 @@ pub(crate) struct Session {
     window: (Instant, u32),
     /// Start of the current byte-budget window and the plain bytes received in it.
     inflated: (Instant, usize),
-    /// Whether the first UDP datagram set `peer` (`NetherNet` only).
-    udp_peer: bool,
-    /// The connection's slot among the sessions before login (freed once playing).
-    pending: Option<crate::PendingSlot>,
+    /// The connection's place among those not playing yet.
+    pending: Option<hybrid_net::ConnectionGuard>,
     uuid: u128,
     name: String,
     /// The name this session holds in [`Shared::names`].
@@ -364,7 +395,7 @@ pub(crate) struct Session {
     skin: Arc<Skin>,
     java_tx: Option<mpsc::Sender<Vec<u8>>>,
     /// A new Java receiver for the task loop to take.
-    pub java_rx: Option<mpsc::Receiver<Vec<u8>>>,
+    pub java_rx: Option<hybrid_net::BodyReceiver>,
     java: JavaState,
     biome_names: Vec<String>,
     /// `minecraft:banner_pattern` entries and tags of the server (the loom's button order).
@@ -379,6 +410,8 @@ pub(crate) struct Session {
     chunk_radius: i32,
     scratch: Vec<Vec<u8>>,
     inv: inventory::Inventory,
+    /// The clicks and actions the player's item stack requests may still become.
+    inventory_work: Budget,
     /// The block or entity the player used last (a menu opens at it).
     used: Option<(container::Used, Instant)>,
     /// The last Bedrock window id of a menu.
@@ -387,8 +420,6 @@ pub(crate) struct Session {
     recipes: crate::recipes::Recipes,
     scoreboard: scoreboard::Scoreboard,
     teams: scoreboard::Teams,
-    /// Recent Java states of blocks whose block actor needs their block entity's NBT.
-    recent_blocks: FxHashMap<[i32; 3], u32>,
     /// The sign side the server let the client edit.
     editing_sign: Option<([i32; 3], bool)>,
     /// The Java dialog shown as a form.
@@ -415,6 +446,20 @@ pub(crate) struct Session {
     /// The client swung its arm (`animate` or a missed swing) since the last tick.
     swing_pending: bool,
     combat: combat::Combat,
+    /// When the flags entity events set change next: the Java entity and its new flags.
+    event_flags: Vec<(Instant, i32, i64)>,
+    /// A mob whose `add_entity` waits for the entity data that follows it, and whether a tick
+    /// went by.
+    spawning: Option<(
+        Box<hybrid_protocol::packets::play::clientbound::AddEntity>,
+        bool,
+    )>,
+    /// When the gesture of an entity ends.
+    gestures: Vec<(Instant, i32)>,
+    /// The burning fuses of sulfur cubes.
+    fuses: Vec<play::fuse::Fuse>,
+    /// Dancing parrots and their jukeboxes.
+    dancers: Vec<(i32, [i32; 3])>,
     /// The client used an item, a block or an entity, or dropped an item in this tick: its
     /// swing is no punch (the Java server swings for those itself).
     interacted: bool,
@@ -427,6 +472,9 @@ pub(crate) struct Session {
     inventory_resync: bool,
     /// When the whole inventory was last sent for a refused request.
     last_resync: Option<Instant>,
+    /// The server sent the whole inventory: the client gets it with the next flush, once
+    /// however often it came.
+    inventory_due: bool,
     inventory_open: bool,
     /// Names of the `minecraft:world_clock` registry (ids of `set_time`).
     world_clocks: Vec<String>,
@@ -440,6 +488,8 @@ pub(crate) struct Session {
     pub events_rx: Option<mpsc::Receiver<Event>>,
     /// Packet ids sent and received, and client warnings logged (disconnect diagnostics).
     sent_ids: Recent,
+    /// The warnings the client's packets cause.
+    warnings: hybrid_base::log_limit::LogLimit,
     received_ids: Recent,
     warnings_logged: u8,
     /// `GameVersion` of the client's login data.
@@ -449,6 +499,7 @@ pub(crate) struct Session {
     /// Packets translated before `start_game`, sent right after it (the client must get
     /// `start_game` first, as from Vanilla and Geyser; #280).
     held: Vec<(u32, Vec<u8>)>,
+    held_bytes: usize,
     /// Debug dump of the session's packets (`HYBRID_BEDROCK_DUMP`).
     dump: Option<crate::dump::Dump>,
 }
@@ -476,6 +527,7 @@ impl Session {
             c.max_packets_per_batch,
         );
         let chunk_radius = i32::from(c.max_view_distance);
+        let attack_indicator = c.attack_indicator;
         let plain = Arc::clone(&shared.plain);
         let (events_tx, events_rx) = mpsc::channel(64);
         let dump = c
@@ -495,7 +547,6 @@ impl Session {
             done: false,
             window: (now, 0),
             inflated: (now, 0),
-            udp_peer: false,
             pending: None,
             uuid: 0,
             name: String::new(),
@@ -517,12 +568,12 @@ impl Session {
             chunk_radius,
             scratch: Vec::new(),
             inv: inventory::Inventory::default(),
+            inventory_work: Budget::new(inventory::WORK, now),
             used: None,
             next_window: 0,
             recipes: crate::recipes::Recipes::default(),
             scoreboard: scoreboard::Scoreboard::default(),
             teams: scoreboard::Teams::default(),
-            recent_blocks: FxHashMap::default(),
             editing_sign: None,
             dialog: None,
             dialogs: Vec::new(),
@@ -537,13 +588,19 @@ impl Session {
             probes: Vec::new(),
             taking_book: false,
             swing_pending: false,
-            combat: combat::Combat::default(),
+            combat: combat::Combat::new(attack_indicator),
+            event_flags: Vec::new(),
+            spawning: None,
+            gestures: Vec::new(),
+            fuses: Vec::new(),
+            dancers: Vec::new(),
             interacted: false,
             heads: heads::Heads::default(),
             next_head: 0,
             next_probe: 0,
             inventory_resync: false,
             last_resync: None,
+            inventory_due: false,
             inventory_open: false,
             world_clocks: Vec::new(),
             equipment: play::Equipment::default(),
@@ -552,11 +609,13 @@ impl Session {
             events_tx,
             events_rx: Some(events_rx),
             sent_ids: Recent::default(),
+            warnings: hybrid_base::log_limit::LogLimit::default(),
             received_ids: Recent::default(),
             warnings_logged: 0,
             game_version: String::new(),
             server_address: None,
             held: Vec::new(),
+            held_bytes: 0,
             dump,
         }
     }
@@ -571,6 +630,11 @@ impl Session {
             && packet != id::DISCONNECT
             && self.world.as_ref().is_none_or(|w| !w.started)
         {
+            self.held_bytes = self.held_bytes.saturating_add(body.len());
+            if self.held_bytes > self.shared.config.raknet.max_send_queue {
+                self.close_silently("too much data before the start of the game");
+                return;
+            }
             self.held.push((packet, body.to_vec()));
             return;
         }
@@ -613,8 +677,29 @@ impl Session {
         }
     }
 
+    /// Whether so much waits for the client that large updates wait as well.
+    fn backlogged(&self) -> bool {
+        let backlog = match &self.link {
+            Link::Rak(rak) => rak.backlog(),
+            Link::Net(net) => net.backlog(),
+        };
+        backlog >= self.shared.config.chunk_backlog
+    }
+
+    /// The client proved who it is: from now on the limits of a player hold.
+    fn logged_in(&mut self) {
+        match &mut self.link {
+            Link::Rak(rak) => rak.logged_in(),
+            Link::Net(net) => net.logged_in(),
+        }
+    }
+
     /// Sends everything due on the socket.
     pub(crate) fn flush(&mut self, socket: &UdpSocket, now: Instant) {
+        if self.inventory_due && self.closing.is_none() && !self.backlogged() {
+            self.inventory_due = false;
+            self.send_inventory();
+        }
         self.flush_batch();
         let peer = self.peer;
         // A full socket buffer drops the datagram; RakNet and SCTP resend it.
@@ -713,6 +798,7 @@ impl Session {
     // ---- Timers -----------------------------------------------------------------------------
 
     pub(crate) fn tick(&mut self, now: Instant) {
+        self.warnings.flush();
         if let Some(t) = self.closing {
             if now.saturating_duration_since(t) > Duration::from_millis(500) {
                 self.done = true;
@@ -735,6 +821,13 @@ impl Session {
             self.close_silently(&why);
             return;
         }
+        if let Link::Net(net) = &self.link
+            && net.unheard()
+            && now.saturating_duration_since(self.started) > OFFER_TIMEOUT
+        {
+            self.close_silently("the client never came");
+            return;
+        }
         if self.phase != Phase::Playing
             && now.saturating_duration_since(self.started) > c.login_timeout
         {
@@ -745,6 +838,10 @@ impl Session {
             Link::Rak(rak) => (rak.overloaded() || rak.stalled(now), rak.backlog()),
             Link::Net(net) => (net.overloaded(c.raknet.max_send_queue), net.backlog()),
         };
+        if matches!(&self.link, Link::Rak(rak) if rak.given_up()) {
+            self.kick("Connection loses too much data");
+            return;
+        }
         let pre_login = matches!(
             self.phase,
             Phase::NetworkSettings | Phase::Login | Phase::Handshake
@@ -760,8 +857,14 @@ impl Session {
             self.kick("Login timed out");
             return;
         }
+        self.inventory_work.refill(now);
         self.resync_inventory(now);
         self.flush_book(now);
+        self.expire_event_flags(now);
+        self.expire_spawn();
+        self.expire_gestures(now);
+        self.tick_fuses(now);
+        self.expire_dances();
         // Chunk flow control: acknowledge a batch once RakNet has sent most of it. The rate is
         // the most Java grants (a fast Java client's): the backlog check paces slow links.
         let backlog_ok = backlog < self.shared.config.chunk_backlog;
@@ -816,12 +919,6 @@ impl Session {
             &bp::update_block(pos, u32::from(e & !crate::data::WATERLOGGED), 0),
         );
         self.send(id::UPDATE_BLOCK, &bp::update_block(pos, water, 1));
-        if crate::blockentity::needs_nbt(java_state) {
-            if self.recent_blocks.len() >= RECENT_BLOCKS {
-                self.recent_blocks.clear();
-            }
-            self.recent_blocks.insert(pos, java_state);
-        }
         if self.piston_animating(pos) {
             return;
         }
@@ -886,6 +983,7 @@ impl Session {
                 .filter(|&u| u != self.uuid)
                 .collect();
             w.listed.retain(|&u| u == self.uuid);
+            w.skins.retain(|&u, _| u == self.uuid);
             w.names.clear();
             self.send(id::PLAYER_LIST, &bp::player_list_remove(&listed));
             self.reset_world(layout, l.spawn.game_mode, true);
@@ -909,9 +1007,11 @@ impl Session {
             entities: FxHashMap::default(),
             names: FxHashMap::default(),
             listed: FxHashSet::default(),
+            skins: FxHashMap::default(),
             batch_ack_due: false,
             sneaking: false,
             sprinting: false,
+            sprint_stopped: false,
             flying: false,
             abilities: 0,
             walk_speed: 0.1,
@@ -940,6 +1040,8 @@ impl Session {
             max_health: 20.0,
             reduced_debug: l.reduced_debug_info,
             immediate_respawn: !l.show_death_screen,
+            rain_level: 0.0,
+            thunder_level: 0.0,
             ride_jump: vehicle::RideJump::default(),
         });
     }
@@ -1031,10 +1133,12 @@ impl Session {
             self.version,
         );
         let runtime = rid(w.entity_id);
-        let own = uid(w.entity_id);
         self.send(id::JIGSAW_STRUCTURE_DATA, &bp::jigsaw_structure_data());
         self.send(id::VOXEL_SHAPES, &bp::voxel_shapes());
         self.send(id::START_GAME, &body);
+        for definition in crate::properties::sync_packets(self.version) {
+            self.send(id::SYNC_ACTOR_PROPERTY, &definition);
+        }
         self.send(id::ITEM_REGISTRY, self.version.palette.item_registry);
         self.send(id::BIOME_DEFINITION_LIST, crate::data::BIOME_DEFINITIONS);
         self.send(
@@ -1051,17 +1155,8 @@ impl Session {
         self.send(id::CHUNK_RADIUS_UPDATED, &bp::chunk_radius_updated(radius));
         self.send_abilities();
         self.publish_chunks();
-        // The player's own entry, so its skin shows in third person and the player list.
         let skin = Arc::clone(&self.skin);
-        let entry = bp::ListEntry {
-            uuid: self.uuid,
-            entity_id: own,
-            name: &self.name,
-            xuid: &self.xuid,
-            skin: &skin,
-        };
-        let body = bp::player_list_add(&[entry], self.version);
-        self.send(id::PLAYER_LIST, &body);
+        self.list_own(&skin);
         if let Some(w) = &mut self.world {
             w.listed.insert(self.uuid);
         }
@@ -1179,60 +1274,6 @@ impl Session {
         }
     }
 
-    fn player_info(&mut self, u: &pcb::PlayerInfoUpdate) {
-        use pcb::info_action::ADD_PLAYER;
-        if u.actions & ADD_PLAYER == 0 {
-            return;
-        }
-        let skins = self
-            .shared
-            .skins
-            .lock()
-            .map(|s| s.clone())
-            .unwrap_or_default();
-        let mut owned: Vec<(u128, String, Arc<Skin>)> = Vec::new();
-        for e in &u.entries {
-            let Some(profile) = &e.profile else {
-                continue;
-            };
-            let uuid = e.id.0;
-            if let Some(w) = &mut self.world {
-                w.names.insert(uuid, profile.name.clone());
-                if uuid == self.uuid || !w.listed.insert(uuid) {
-                    continue;
-                }
-            }
-            let skin = skins
-                .get(&uuid)
-                .cloned()
-                .unwrap_or_else(|| Arc::clone(&self.shared.plain));
-            owned.push((uuid, profile.name.clone(), skin));
-        }
-        if owned.is_empty() {
-            return;
-        }
-        for e in &u.entries {
-            if let Some(profile) = &e.profile
-                && !skins.contains_key(&e.id.0)
-                && e.id.0 != self.uuid
-            {
-                self.fetch_java_skin(e.id.0, &profile.properties);
-            }
-        }
-        let entries: Vec<bp::ListEntry<'_>> = owned
-            .iter()
-            .map(|(uuid, name, skin)| bp::ListEntry {
-                uuid: *uuid,
-                entity_id: 0,
-                name,
-                xuid: "",
-                skin,
-            })
-            .collect();
-        let body = bp::player_list_add(&entries, self.version);
-        self.send(id::PLAYER_LIST, &body);
-    }
-
     fn move_entity(
         &mut self,
         eid: i32,
@@ -1332,7 +1373,7 @@ pub(crate) async fn run(
     peer: SocketAddr,
     link: Link,
     mut datagrams: mpsc::Receiver<(SocketAddr, Vec<u8>)>,
-    pending: crate::PendingSlot,
+    pending: hybrid_net::ConnectionGuard,
 ) {
     let shown = hybrid_net::logged_addr(peer, shared.config.log_ips);
     match &link {
@@ -1341,7 +1382,7 @@ pub(crate) async fn run(
     }
     let mut s = Session::new(shared, peer, link, hybrid_platform::time::now());
     s.pending = Some(pending);
-    let mut java: Option<mpsc::Receiver<Vec<u8>>> = None;
+    let mut java: Option<hybrid_net::BodyReceiver> = None;
     let mut events = s.events_rx.take();
     let mut tick = tokio::time::interval(Duration::from_millis(10));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -1388,6 +1429,12 @@ pub(crate) async fn run(
                 Some(e) => s.event(e),
                 None => events = None,
             },
+            () = async {
+                match &s.pending {
+                    Some(place) => place.evicted().await,
+                    None => std::future::pending().await,
+                }
+            } => s.close_silently("another client gets its place among the logins"),
             _ = tick.tick() => s.tick(hybrid_platform::time::now()),
         }
         if let Some(rx) = s.java_rx.take() {

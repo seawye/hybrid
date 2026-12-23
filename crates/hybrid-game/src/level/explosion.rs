@@ -298,6 +298,7 @@ impl Level {
             radius,
             center,
             fire: style.fire,
+            source_leaves: false,
         });
         // `hurtEntities` comes before `interactWithBlocks`: the blocks wait for the damage.
         if self.output.explosion_hurts.len() == queued {
@@ -399,6 +400,21 @@ impl Level {
         }
         if blast.fire {
             self.create_fire(&blast.targets);
+        }
+        if blast.source_leaves
+            && let Some(source) = blast.source
+        {
+            self.despawn_for(source, crate::gameplay_actions::remove_cause::EXPLODE);
+        }
+    }
+
+    /// Takes the entity `id` out of the level after it exploded: at once, or with
+    /// [`Self::finish_explosion`] while the damage of its explosion waits, so the plugins'
+    /// damage events still find what hit.
+    pub(crate) fn despawn_exploded(&mut self, id: EntityId) {
+        match &mut self.pending_blast {
+            Some(blast) if blast.source == Some(id) => blast.source_leaves = true,
+            _ => self.despawn_for(id, crate::gameplay_actions::remove_cause::EXPLODE),
         }
     }
 
@@ -1089,6 +1105,30 @@ mod tests {
         assert_eq!(push(true).1, vanilla);
         // A reused exposure from behind the glass would push the TNT the same again.
         assert_ne!(vanilla, first.map(|v| v * 2.0));
+    }
+
+    /// An exploded TNT stays readable while the damage of its explosion waits, no longer.
+    #[test]
+    fn exploded_source_leaves_after_its_damage() {
+        let mut level = crate::level::tests::flat_level();
+        let mut tnt = || tnt::spawn_primed(&mut level, Vec3::new(8.5, 0.0, 8.5), None, None);
+        let (source, other) = (tnt(), tnt());
+        level.pending_blast = Some(PendingBlast {
+            targets: Vec::new(),
+            source: Some(source),
+            indirect: None,
+            interaction: BlockInteraction::Keep,
+            radius: 4.0,
+            center: Vec3::ZERO,
+            fire: false,
+            source_leaves: false,
+        });
+        level.despawn_exploded(source);
+        level.despawn_exploded(other);
+        assert!(level.entities.store.contains(source));
+        assert!(!level.entities.store.contains(other));
+        level.finish_explosion();
+        assert!(!level.entities.store.contains(source));
     }
 
     #[test]

@@ -106,7 +106,7 @@ fn record_round_writes_the_rest() {
         &stored[..]
     );
     level.start_record_round();
-    level.step_record_round(std::time::Duration::from_secs(1));
+    level.step_record_round(std::time::Duration::from_secs(1), &inline_fork);
     assert_ne!(
         level.chunks.stored_entities(ChunkPos::new(0, 0)),
         &stored[..]
@@ -117,6 +117,51 @@ fn record_round_writes_the_rest() {
     level.save_cut(&inline_fork);
     assert_eq!(level.entities.cut.entities.len(), 0);
     assert_eq!(marked(&level).len(), 0);
+}
+
+/// A chunk's records worked out in parts on several threads are the inline ones in their
+/// order; a step leaves a chunk that would not fit its budget to the next one.
+#[test]
+fn record_round_splits_chunks_among_threads_and_steps() {
+    let mut level = flat_level();
+    for i in 0..40 {
+        spawn(
+            &mut level,
+            &format!(
+                "{{id:\"minecraft:pig\",Pos:[{}.5d,-60.0d,{}.5d],UUID:[I;{i},7,7,7]}}",
+                i % 16,
+                i / 16
+            ),
+        );
+    }
+    spawn(
+        &mut level,
+        "{id:\"minecraft:pig\",Pos:[1.5d,-60.0d,1.5d],UUID:[I;99,7,7,7],Saddle:1b,\
+         Passengers:[{id:\"minecraft:chicken\",Pos:[1.5d,-59.0d,1.5d],UUID:[I;98,7,7,7]}]}",
+    );
+    spawn(
+        &mut level,
+        "{id:\"minecraft:cow\",Pos:[20.5d,-60.0d,4.5d],UUID:[I;97,7,7,7]}",
+    );
+    let threads = |n: usize, job: &(dyn Fn(usize) + Sync)| {
+        std::thread::scope(|s| {
+            for i in 0..n {
+                s.spawn(move || job(i));
+            }
+        });
+    };
+    let chunk = ChunkPos::new(0, 0);
+    let inline = level.entity_list(chunk).expect("loaded");
+    assert_eq!(inline.0.len(), 41);
+    assert_eq!(level.entity_list_with(chunk, &threads), Some(inline));
+
+    level.start_record_round();
+    assert_eq!(level.record_cut.round.len(), 2);
+    level.record_cut.per_record = std::time::Duration::from_secs(1);
+    level.step_record_round(std::time::Duration::from_secs(1), &threads);
+    assert_eq!(level.record_cut.round.len(), 1, "the second chunk waits");
+    level.step_record_round(std::time::Duration::from_secs(1), &threads);
+    assert_eq!(level.record_cut.round, []);
 }
 
 /// Block entities: only chunks with a change since their list was written.
@@ -245,7 +290,7 @@ fn random_changes_keep_every_cut_equal_to_a_full_one() {
             }
             7 => {
                 level.start_record_round();
-                level.step_record_round(std::time::Duration::from_micros(next(200)));
+                level.step_record_round(std::time::Duration::from_micros(next(200)), &inline_fork);
             }
             _ => {
                 level.save_cut(&inline_fork);

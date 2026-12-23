@@ -1,7 +1,7 @@
 //! The static facts of entries of built-in registries that `hybrid.data` gives as JSON from
 //! `registry_entry` (2.5: game rules, mob effects, game events; 2.6: attributes, point of
-//! interest types, items, data component types): what the game defines in its code instead of
-//! in data packs.
+//! interest types, items, data component types; potions; entity types): what the game defines
+//! in its code instead of in data packs.
 
 use hybrid_data::block::{BlockId, BlockState, INSTRUMENTS, STATE_COUNT};
 use hybrid_data::item::ItemId;
@@ -20,6 +20,8 @@ pub(super) fn entry(registry: &str, entry: &str) -> Option<String> {
     let value = match registry {
         names::registry::GAME_RULE => game_rule(entry)?,
         names::registry::MOB_EFFECT => mob_effect(entry)?,
+        names::registry::POTION => potion(entry)?,
+        names::registry::ENTITY_TYPE => entity_type(entry)?,
         names::registry::GAME_EVENT => event(entry)?,
         names::registry::ATTRIBUTE => attribute(entry)?,
         names::registry::POINT_OF_INTEREST_TYPE => poi_type(entry)?,
@@ -71,6 +73,40 @@ fn mob_effect(name: &str) -> Option<Value> {
         "instantaneous": info.instantaneous,
         "attribute_modifiers": modifiers,
     }))
+}
+
+/// A potion's effects (`Potion.getEffects`), as a `potion_contents` component lists them.
+fn potion(name: &str) -> Option<Value> {
+    let id = hybrid_data::registry::POTION.id(name)?;
+    let effects: Vec<Value> = hybrid_game::effect::potion::potion_effects(id)
+        .iter()
+        .map(|e| {
+            json!({
+                "id": e.effect.key(),
+                "duration": e.duration,
+                "amplifier": e.amplifier,
+                "ambient": e.ambient,
+                "show_particles": e.visible,
+                "show_icon": e.show_icon,
+            })
+        })
+        .collect();
+    Some(json!({ "effects": effects }))
+}
+
+/// The default attribute bases of an entity type (`DefaultAttributes`), by attribute key; none
+/// for a type that is not living.
+fn entity_type(name: &str) -> Option<Value> {
+    let info = hybrid_data::entity::EntityTypeId::by_name(name)?.info();
+    let attributes: serde_json::Map<String, Value> = info
+        .attributes
+        .iter()
+        .filter_map(|&(id, base)| {
+            let a = hybrid_data::entity::ATTRIBUTES.get(usize::from(id))?;
+            Some((a.name.to_owned(), json!(base)))
+        })
+        .collect();
+    Some(json!({ "attributes": attributes }))
 }
 
 fn event(name: &str) -> Option<Value> {
@@ -183,5 +219,25 @@ mod tests {
         assert_eq!(instrument("minecraft:stone"), json!("basedrum"));
         assert_eq!(instrument("minecraft:dirt"), json!("harp"));
         assert_eq!(instrument("minecraft:player_head"), json!("custom_head"));
+    }
+
+    #[test]
+    fn potions_list_their_effects() {
+        let effects = |n| facts("minecraft:potion", n)["effects"].clone();
+        assert_eq!(
+            effects("minecraft:long_swiftness"),
+            json!([{"id": "minecraft:speed", "duration": 9600, "amplifier": 0, "ambient": false,
+                "show_particles": true, "show_icon": true}])
+        );
+        assert_eq!(effects("minecraft:water"), json!([]));
+    }
+
+    #[test]
+    fn entity_types_list_their_default_attributes() {
+        let attributes = |n| facts("minecraft:entity_type", n)["attributes"].clone();
+        let stand = attributes("minecraft:armor_stand");
+        assert_eq!(stand["minecraft:max_health"], json!(20.0));
+        assert!(stand.get("minecraft:attack_damage").is_none());
+        assert_eq!(attributes("minecraft:item"), json!({}));
     }
 }

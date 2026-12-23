@@ -59,6 +59,8 @@ pub struct State {
     pub fox_flags: u8,
     pub trusted: [Option<u128>; 2],
     pub ticks_since_eaten: i32,
+    /// The effects of the food in the mouth are running (`finishUsingItem`).
+    pub eating: bool,
     /// `crouchAmount`: grows by 0.2 a tick while crouching, up to 5 (`isFullyCrouched`).
     pub crouch_amount: f32,
     // --- Panda ---

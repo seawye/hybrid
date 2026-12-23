@@ -78,7 +78,8 @@ impl PluginHost {
         self.dispatch_game(bus::Scope::Local(world), event)
     }
 
-    /// Dispatch a shared menu action while the global owner holds the worlds.
+    /// [`Self::game_event`] while the global owner holds the worlds (shared menu actions, closed
+    /// connections).
     pub fn menu_event(
         &self,
         worlds: &mut dyn crate::GlobalWorlds,
@@ -89,9 +90,28 @@ impl PluginHost {
 
     fn dispatch_game(&self, scope: bus::Scope<'_>, event: &mut GameEvent<'_>) -> bool {
         let kind = event.kind;
-        if !self.inner.events.wants(kind) {
+        if kind == crate::packets::translations::LOCALE_EVENT {
+            self.inner
+                .packets
+                .translations
+                .set_locale(event.entity, event.key);
+        }
+        let removal = removal_of(event);
+        if !self.inner.events.wants(kind)
+            && !removal.is_some_and(|entity| self.inner.events.removal_watch.watched(entity))
+        {
             return false;
         }
+        let fired = self.fire_game(scope, event);
+        // the watches of the entity end with its removal event, also one made by a handler
+        if let Some(entity) = removal {
+            self.inner.events.removal_watch.fired(entity);
+        }
+        fired
+    }
+
+    fn fire_game(&self, scope: bus::Scope<'_>, event: &mut GameEvent<'_>) -> bool {
+        let kind = event.kind;
         let Some(list) = bus::Slot::of(kind).and_then(|slot| self.inner.events.list(slot)) else {
             return false;
         };
@@ -110,6 +130,44 @@ impl PluginHost {
         event.cancelled = cancelled;
         event.text_out = text.take();
         true
+    }
+}
+
+/// The entity of a `REMOVE_FROM_WORLD` event, whose removal a plugin may watch
+/// (`entities.watch_removal`).
+fn removal_of(event: &GameEvent<'_>) -> Option<u128> {
+    use hybrid_abi::events::{event, gameplay_action};
+    (event.kind == event::ENTITY_WORLD_CHANGE
+        && event.flags >> 24 == gameplay_action::REMOVE_FROM_WORLD)
+        .then_some(event.entity)
+}
+
+impl PluginHost {
+    /// [`crate::Handover::hold_for_generators`] of the server; just runs `f` without one.
+    pub fn hold_for_generators(&self, world: &mut dyn crate::api::World, f: &mut dyn FnMut()) {
+        match self.inner.server().and_then(|server| server.handover()) {
+            Some(handover) => handover.hold_for_generators(world, f),
+            None => f(),
+        }
+    }
+
+    /// Whether a plugin watches the removal of `entity` (`entities.watch_removal`): its
+    /// `REMOVE_FROM_WORLD` event is fired while no handler of its kind is armed.
+    #[inline]
+    pub fn removal_watched(&self, entity: u128) -> bool {
+        self.inner.events.removal_watch.watched(entity)
+    }
+
+    /// Whether a plugin listens to the kind of the game event `kind` of `entity` with `flags`,
+    /// or watches the removal it is about (`entities.watch_removal`).
+    #[inline]
+    pub fn wants_game_event(&self, kind: u32, entity: u128, flags: u32) -> bool {
+        use hybrid_abi::events::{event, gameplay_action};
+        self.inner.events.wants(kind)
+            || kind == crate::packets::translations::LOCALE_EVENT
+            || kind == event::ENTITY_WORLD_CHANGE
+                && flags >> 24 == gameplay_action::REMOVE_FROM_WORLD
+                && self.inner.events.removal_watch.watched(entity)
     }
 }
 
