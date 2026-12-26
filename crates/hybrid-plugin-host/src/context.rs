@@ -101,6 +101,7 @@ impl<'w, 'p> CallCtx<'w, 'p> {
 
     /// The pointer handed to the plugin; valid until `self` is dropped, which host functions
     /// check ([`ctx`]).
+    #[inline]
     pub(crate) fn as_raw(&mut self) -> *mut abi::Context {
         let raw = std::ptr::from_mut(self);
         let world = self.world.as_deref().map(crate::api::Owned::handle);
@@ -110,10 +111,13 @@ impl<'w, 'p> CallCtx<'w, 'p> {
 }
 
 impl Drop for CallCtx<'_, '_> {
+    #[inline]
     fn drop(&mut self) {
         let addr = std::ptr::from_mut(self).addr();
         LIVE.with_borrow_mut(|live| {
-            if let Some(i) = live.iter().rposition(|&(a, _)| a == addr) {
+            if live.last().is_some_and(|&(a, _)| a == addr) {
+                live.pop();
+            } else if let Some(i) = live.iter().rposition(|&(a, _)| a == addr) {
                 live.swap_remove(i);
             }
         });
@@ -198,16 +202,19 @@ struct ThreadCtx {
 /// ([`abi::scheduler::Scheduler::thread_ctx`]); it lives until the thread ends.
 pub(crate) fn thread_ctx(plugin: &Arc<Plugin>) -> *mut abi::Context {
     THREAD_CTXS.with_borrow_mut(|ctxs| {
-        if !ctxs.iter().any(|c| c.plugin.abi_id == plugin.abi_id) {
-            ctxs.push(Box::new(ThreadCtx {
-                plugin: Arc::clone(plugin),
-            }));
+        if let Some(found) = ctxs.iter().find(|c| c.plugin.abi_id == plugin.abi_id) {
+            return std::ptr::from_ref::<ThreadCtx>(found)
+                .cast::<abi::Context>()
+                .cast_mut();
         }
-        let found = ctxs
-            .iter()
-            .find(|c| c.plugin.abi_id == plugin.abi_id)
-            .map_or(std::ptr::null(), |c| std::ptr::from_ref::<ThreadCtx>(c));
-        found.cast::<abi::Context>().cast_mut()
+        let entry = Box::new(ThreadCtx {
+            plugin: Arc::clone(plugin),
+        });
+        let ptr = std::ptr::from_ref::<ThreadCtx>(&entry)
+            .cast::<abi::Context>()
+            .cast_mut();
+        ctxs.push(entry);
+        ptr
     })
 }
 
@@ -239,6 +246,7 @@ thread_local! {
     static SERIAL: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
+#[inline]
 fn next_serial() -> u64 {
     SERIAL.with(|s| {
         let next = s.get().wrapping_add(1);
@@ -249,18 +257,21 @@ fn next_serial() -> u64 {
 
 /// The world of the innermost callback running on this thread; `None` outside every callback
 /// and for one without a world of its own.
+#[inline]
 pub(crate) fn callback_world() -> Option<abi::WorldHandle> {
     LIVE.with_borrow(|live| live.last().and_then(|&(_, world)| world))
 }
 
 /// The plugin whose context the innermost host function of this thread holds: the caller of
 /// an owner-bound function.
+#[inline]
 pub(crate) fn calling_plugin() -> Option<abi::PluginId> {
     calling_callback().map(|(plugin, _)| plugin)
 }
 
 /// The plugin and the callback of the innermost host function of this thread: who made a
 /// write that waits for its world ([`crate::api::write_behind`]).
+#[inline]
 pub(crate) fn calling_callback() -> Option<(abi::PluginId, u64)> {
     IN_USE
         .with_borrow(|held| held.last().map(|&(_, plugin, serial)| (plugin, serial)))
@@ -328,10 +339,13 @@ impl std::ops::DerefMut for CtxRef<'_> {
 }
 
 impl Drop for CtxRef<'_> {
+    #[inline]
     fn drop(&mut self) {
         let addr = std::ptr::from_mut(&mut *self.ctx).addr();
         IN_USE.with_borrow_mut(|held| {
-            if let Some(i) = held.iter().rposition(|&(a, _, _)| a == addr) {
+            if held.last().is_some_and(|&(a, _, _)| a == addr) {
+                held.pop();
+            } else if let Some(i) = held.iter().rposition(|&(a, _, _)| a == addr) {
                 held.remove(i);
             }
         });
@@ -346,11 +360,14 @@ impl Drop for CtxRef<'_> {
 ///
 /// `raw` must be null or come from [`CallCtx::as_raw`] of a context that is still borrowed by
 /// a running callback of this thread.
+#[inline]
 pub(crate) unsafe fn ctx<'a>(raw: *mut abi::Context) -> Option<CtxRef<'a>> {
+    if raw.is_null() {
+        return None;
+    }
     let addr = raw.addr();
-    if raw.is_null()
-        || !LIVE.with_borrow(|live| live.iter().any(|&(a, _)| a == addr))
-        || IN_USE.with_borrow(|held| held.iter().any(|&(a, _, _)| a == addr))
+    if !LIVE.with_borrow(|live| live.iter().rev().any(|&(a, _)| a == addr))
+        || IN_USE.with_borrow(|held| held.iter().rev().any(|&(a, _, _)| a == addr))
     {
         return None;
     }
@@ -384,22 +401,24 @@ pub(crate) fn open_call(
             out = Some(hybrid_handover::away(|| call(raw)));
         }
     };
-    let inner = crate::Inner::resolve(ctx.plugin.abi_id).map(|(inner, _)| inner);
-    let handover = inner.as_ref().and_then(|i| i.server()?.handover());
-    match (
-        ctx.worlds.as_deref_mut(),
-        ctx.world.as_deref_mut(),
-        handover,
-    ) {
-        (Some(worlds), _, _) => worlds.open(&mut run),
-        (None, Some(world), Some(handover)) => handover.open(world, &mut run),
-        _ => run(),
+    if let Some(worlds) = ctx.worlds.as_deref_mut() {
+        worlds.open(&mut run);
+    } else if let Some(world) = ctx.world.as_deref_mut() {
+        let inner = crate::Inner::resolve(ctx.plugin.abi_id).map(|(inner, _)| inner);
+        if let Some(handover) = inner.as_ref().and_then(|i| i.server()?.handover()) {
+            handover.open(world, &mut run);
+        } else {
+            run();
+        }
+    } else {
+        run();
     }
     // `open` runs its callback once.
     out.unwrap_or(abi::status::PANICKED)
 }
 
 /// Reborrows an optional world for one call.
+#[inline]
 pub(crate) fn reborrow<'s>(
     world: &'s mut Option<&mut dyn crate::api::World>,
 ) -> Option<&'s mut dyn crate::api::World> {

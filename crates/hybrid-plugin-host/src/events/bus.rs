@@ -34,6 +34,8 @@ const MAX_CUSTOM: usize = 1 << 16;
 #[derive(Clone, Debug)]
 pub(crate) struct Subscriber {
     pub(crate) plugin: u32,
+    /// Cached plugin handle to avoid `Inner::plugins` RwLock + `Arc::clone` on every event call.
+    pub(crate) plugin_ref: Option<Arc<Plugin>>,
     pub(crate) priority: i32,
     /// [`ev::subscribe_flag`] bits.
     pub(crate) flags: u32,
@@ -154,9 +156,12 @@ impl Events {
         self.mask.0.iter().any(|m| m.load(Ordering::Relaxed) != 0)
     }
 
-    /// The subscribers of a slot.
-    pub(crate) fn list(&self, slot: Slot) -> Option<Arc<[Subscriber]>> {
-        self.table.load().list(slot).cloned()
+    /// Runs `f` with the subscribers of `slot`, holding the lock-free snapshot guard without
+    /// cloning the `Arc<[Subscriber]>` refcount.
+    #[inline]
+    pub(crate) fn with_list<R>(&self, slot: Slot, f: impl FnOnce(&[Subscriber]) -> R) -> Option<R> {
+        let table = self.table.load();
+        table.list(slot).map(|list| f(list))
     }
 
     /// The index of a plugin event name, registered on first use (`limit` names at most).
@@ -229,6 +234,7 @@ impl Events {
             slot,
             Subscriber {
                 plugin: plugin.local,
+                plugin_ref: Some(Arc::clone(plugin)),
                 priority: spec.priority,
                 flags: spec.flags,
                 callback: spec.run,
@@ -479,10 +485,11 @@ impl Inner {
         cancelled: bool,
         event: &mut dyn Fire,
     ) -> bool {
-        let Some(list) = self.events.list(slot) else {
-            return cancelled;
-        };
-        self.fire_list(&list, kind, Scope::Local(world), except, cancelled, event)
+        self.events
+            .with_list(slot, |list| {
+                self.fire_list(list, kind, Scope::Local(world), except, cancelled, event)
+            })
+            .unwrap_or(cancelled)
     }
 
     /// Delivers a batch record of `kind` ([`ev::subscribe_flag::BATCH`]) to the subscribers of
@@ -495,21 +502,22 @@ impl Inner {
         world: Option<&mut dyn crate::api::World>,
         event: &mut dyn Fire,
     ) -> bool {
-        let Some(list) = self.events.list(slot) else {
-            return false;
-        };
-        let Some(takers) = batch_takers(list.iter().map(|s| (s.plugin, s.flags))) else {
-            return false;
-        };
-        self.fire_list(
-            &list[..takers],
-            kind,
-            Scope::Local(world),
-            None,
-            false,
-            event,
-        );
-        true
+        self.events
+            .with_list(slot, |list| {
+                let Some(takers) = batch_takers(list.iter().map(|s| (s.plugin, s.flags))) else {
+                    return false;
+                };
+                self.fire_list(
+                    &list[..takers],
+                    kind,
+                    Scope::Local(world),
+                    None,
+                    false,
+                    event,
+                );
+                true
+            })
+            .unwrap_or(false)
     }
 
     /// [`Inner::fire`] to the subscribers in `list`.
@@ -567,8 +575,17 @@ impl Inner {
         header: *mut abi::EventHeader,
         last_plugin: bool,
     ) -> bool {
-        let Some(plugin) = self.plugin(subscriber.plugin) else {
-            return false;
+        let plugin_owned;
+        let plugin: &Plugin = match subscriber.plugin_ref.as_deref() {
+            Some(p) if !p.removed.load(Ordering::Relaxed) => p,
+            Some(_) => return false,
+            None => {
+                let Some(p) = self.plugin(subscriber.plugin) else {
+                    return false;
+                };
+                plugin_owned = p;
+                &plugin_owned
+            }
         };
         // SAFETY: `header` points to the live record of this dispatch.
         let cancelled = unsafe { (*header).cancelled };
@@ -576,9 +593,9 @@ impl Inner {
             return false;
         }
         let mut ctx = match scope {
-            Scope::Local(world) => CallCtx::new(crate::context::reborrow(world), &plugin),
+            Scope::Local(world) => CallCtx::new(crate::context::reborrow(world), plugin),
             Scope::Global(worlds) => {
-                let mut ctx = CallCtx::event(*worlds, &plugin);
+                let mut ctx = CallCtx::event(*worlds, plugin);
                 // Every world is lent and no player is borrowed: handlers may move players
                 // between worlds at once.
                 ctx.allow_transfer = matches!(
@@ -815,6 +832,7 @@ mod tests {
                 slot,
                 Subscriber {
                     plugin,
+                    plugin_ref: None,
                     priority: 0,
                     flags: 0,
                     callback: run,

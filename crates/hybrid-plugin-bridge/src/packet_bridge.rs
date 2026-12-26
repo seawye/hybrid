@@ -19,10 +19,12 @@ const STATES: [State; 5] = [
     State::Play,
 ];
 
+#[inline]
 fn state_of(state: u32) -> Option<State> {
     STATES.get(usize::try_from(state).ok()?).copied()
 }
 
+#[inline]
 fn abi_state(state: State) -> u32 {
     match state {
         State::Handshake => net::packet_state::HANDSHAKE,
@@ -149,6 +151,7 @@ impl PacketProtocol for TapProtocol {
 /// The tap's way into the plugin host.
 pub struct Bridge(pub WeakPluginHost);
 
+#[inline]
 fn verdict(v: Verdict) -> tap::Verdict<Vec<u8>> {
     match v {
         Verdict::Pass => tap::Verdict::Pass,
@@ -157,6 +160,7 @@ fn verdict(v: Verdict) -> tap::Verdict<Vec<u8>> {
     }
 }
 
+#[inline]
 fn peer(p: tap::Peer) -> Peer {
     Peer {
         connection: p.connection,

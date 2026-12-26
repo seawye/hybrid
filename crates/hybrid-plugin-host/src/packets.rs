@@ -20,6 +20,7 @@
 //! disconnects that client only.
 
 use crate::lockcheck::{CheckedMutex, CheckedRwLock};
+use arc_swap::ArcSwap;
 use hybrid_platform::time::Instant;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
@@ -412,9 +413,10 @@ impl Transactions {
 /// The packet listeners of a host.
 pub(crate) struct Packets {
     /// The listeners per state and direction ([`table`]), sorted by priority, then plugin
-    /// and age. A dispatch takes its list out of the lock, so listeners may subscribe and
-    /// unsubscribe.
-    tables: CheckedRwLock<[List; 10]>,
+    /// and age. Published via [`ArcSwap`] so packet dispatch on network threads takes no lock.
+    tables: ArcSwap<[List; 10]>,
+    /// Serializes mutations and interest publications of `tables`.
+    writer: CheckedMutex<()>,
     next: AtomicU64,
     /// The server's protocol; `None` refuses listeners.
     protocol: Option<Arc<dyn PacketProtocol>>,
@@ -456,7 +458,8 @@ impl Packets {
                 p.names(net::packet_state::PLAY, net::packet_direction::CLIENTBOUND)
             }));
         Self {
-            tables: CheckedRwLock::new("packets.tables", std::array::from_fn(|_| Arc::from([]))),
+            tables: ArcSwap::from_pointee(std::array::from_fn(|_| Arc::from([]))),
+            writer: CheckedMutex::new("packets.tables", ()),
             next: AtomicU64::new(0),
             protocol,
             ping,
@@ -692,7 +695,9 @@ impl Packets {
 
     /// Publishes again after the host's own interest changed.
     pub(crate) fn republish(&self) {
-        self.publish(&self.tables.read().unwrap_or_else(PoisonError::into_inner));
+        let _writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
+        let tables = self.tables.load();
+        self.publish(&tables);
     }
 
     /// Adds a transaction handler.
@@ -704,7 +709,7 @@ impl Packets {
         if self.ping.is_none() {
             return Err(status::UNSUPPORTED);
         }
-        let tables = self.tables.write().unwrap_or_else(PoisonError::into_inner);
+        let _writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
         let mut handlers = self
             .transactions
             .handlers
@@ -722,6 +727,7 @@ impl Packets {
         }));
         self.transactions.active.store(true, Ordering::Relaxed);
         drop(handlers);
+        let tables = self.tables.load();
         self.publish(&tables);
         Ok(handle)
     }
@@ -730,7 +736,7 @@ impl Packets {
     pub(crate) fn remove_transactions(&self, plugin: u32, handle: Option<u64>) -> Status {
         let removed: Vec<Arc<TxHandler>>;
         {
-            let tables = self.tables.write().unwrap_or_else(PoisonError::into_inner);
+            let _writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
             let mut handlers = self
                 .transactions
                 .handlers
@@ -744,6 +750,7 @@ impl Packets {
                     .active
                     .store(!handlers.is_empty(), Ordering::Relaxed);
                 drop(handlers);
+                let tables = self.tables.load();
                 self.publish(&tables);
             }
         }
@@ -791,7 +798,8 @@ impl Packets {
             return Err(status::INVALID_ARGUMENT);
         }
         let filter = filter_of(spec)?;
-        let mut tables = self.tables.write().unwrap_or_else(PoisonError::into_inner);
+        let _writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut tables: [List; 10] = (**self.tables.load()).clone();
         if tables.iter().map(|t| t.len()).sum::<usize>() >= MAX_LISTENERS {
             return Err(status::ERROR);
         }
@@ -819,6 +827,8 @@ impl Packets {
             .unwrap_or(list.len());
         list.insert(at, listener);
         *slot = list.into();
+        let tables = Arc::new(tables);
+        self.tables.store(Arc::clone(&tables));
         self.publish(&tables);
         Ok(handle)
     }
@@ -827,7 +837,8 @@ impl Packets {
     pub(crate) fn remove(&self, plugin: u32, handle: Option<u64>) -> Status {
         let mut removed = Vec::new();
         {
-            let mut tables = self.tables.write().unwrap_or_else(PoisonError::into_inner);
+            let _writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut tables: [List; 10] = (**self.tables.load()).clone();
             for slot in tables.iter_mut() {
                 let gone =
                     |l: &Listener| l.plugin == plugin && handle.is_none_or(|h| h == l.handle);
@@ -837,6 +848,8 @@ impl Packets {
                 }
             }
             if !removed.is_empty() {
+                let tables = Arc::new(tables);
+                self.tables.store(Arc::clone(&tables));
                 self.publish(&tables);
             }
         }
@@ -848,12 +861,15 @@ impl Packets {
         }
     }
 
-    fn list(&self, direction: Direction, state: State) -> Option<List> {
-        self.tables
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(table(direction, state))
-            .cloned()
+    #[inline]
+    fn with_list<R>(
+        &self,
+        direction: Direction,
+        state: State,
+        f: impl FnOnce(&[Arc<Listener>]) -> R,
+    ) -> Option<R> {
+        let tables = self.tables.load();
+        tables.get(table(direction, state)).map(|list| f(list))
     }
 }
 
@@ -1062,13 +1078,15 @@ impl Inner {
         {
             return verdict;
         }
-        let Some(list) = self.packets.list(direction, state) else {
+        let tables = self.packets.tables.load();
+        let Some(list) = tables.get(table(direction, state)) else {
             return Verdict::Pass;
         };
         let broadcast = peer.is_none();
         let peer = peer.unwrap_or_default();
         let mut text = [0u8; ADDRESS_MAX];
         let address = address_text(peer.address, &mut text);
+        let protocol = self.packets.protocol_version().unwrap_or(0);
         let out_state = OutState {
             around: around.filter(|_| state == State::Play).map(RefCell::new),
             packets: &self.packets,
@@ -1112,7 +1130,7 @@ impl Inner {
                 id: packet_id(current).unwrap_or(id),
                 cancelled,
                 flags,
-                protocol: self.packets.protocol_version().unwrap_or(0),
+                protocol,
                 connection: peer.connection,
                 player: abi::Uuid::from_u128(peer.player),
                 body: abi::Bytes {
@@ -1227,11 +1245,11 @@ impl PluginHost {
     pub fn listens_clientbound_play(&self, id: i32) -> bool {
         self.inner
             .packets
-            .list(Direction::Clientbound, State::Play)
-            .is_some_and(|list| {
+            .with_list(Direction::Clientbound, State::Play, |list| {
                 list.iter()
                     .any(|l| (l.id == net::packet_id::ANY || l.id == id) && !l.broadcast())
             })
+            .unwrap_or(false)
     }
 
     /// Runs the listeners on a serverbound packet.

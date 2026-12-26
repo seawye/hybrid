@@ -45,11 +45,13 @@ impl Inner {
     /// The armed handlers of the server list for which `is` holds.
     fn any_ping_handler(&self, is: impl Fn(&Subscriber) -> bool) -> bool {
         Slot::of(event::SERVER_LIST_PING)
-            .and_then(|slot| self.events.list(slot))
-            .is_some_and(|list| {
-                list.iter()
-                    .any(|s| s.armed.load(Ordering::Relaxed) && is(s))
+            .and_then(|slot| {
+                self.events.with_list(slot, |list| {
+                    list.iter()
+                        .any(|s| s.armed.load(Ordering::Relaxed) && is(s))
+                })
             })
+            .unwrap_or(false)
     }
 
     /// `plugin` is about to stop answering: without names from now on if it handles the server

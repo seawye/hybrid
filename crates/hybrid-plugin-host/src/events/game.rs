@@ -112,24 +112,29 @@ impl PluginHost {
 
     fn fire_game(&self, scope: bus::Scope<'_>, event: &mut GameEvent<'_>) -> bool {
         let kind = event.kind;
-        let Some(list) = bus::Slot::of(kind).and_then(|slot| self.inner.events.list(slot)) else {
+        let Some(slot) = bus::Slot::of(kind) else {
             return false;
         };
-        let cancelled = event.cancelled;
-        let mut text = TextSlot::new();
-        let cancelled = self.inner.fire_list(
-            &list,
-            kind,
-            scope,
-            None,
-            cancelled,
-            &mut |c: &mut bool, conv: &mut Conv, h: bus::Handlers<'_>| {
-                crate::api::events::game::fire(event, &mut text, c, conv, h);
-            },
-        );
-        event.cancelled = cancelled;
-        event.text_out = text.take();
-        true
+        self.inner
+            .events
+            .with_list(slot, |list| {
+                let cancelled = event.cancelled;
+                let mut text = TextSlot::new();
+                let cancelled = self.inner.fire_list(
+                    list,
+                    kind,
+                    scope,
+                    None,
+                    cancelled,
+                    &mut |c: &mut bool, conv: &mut Conv, h: bus::Handlers<'_>| {
+                        crate::api::events::game::fire(event, &mut text, c, conv, h);
+                    },
+                );
+                event.cancelled = cancelled;
+                event.text_out = text.take();
+                true
+            })
+            .unwrap_or(false)
     }
 }
 

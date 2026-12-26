@@ -104,14 +104,18 @@ impl Inner {
         cancelled: bool,
         event: &mut dyn bus::Fire,
     ) -> bool {
-        let Some(list) = Slot::of(kind).and_then(|slot| self.events.list(slot)) else {
+        let Some(slot) = Slot::of(kind) else {
             return cancelled;
         };
-        let scope = match worlds {
-            EventWorlds::Own(world) => bus::Scope::Local(world),
-            EventWorlds::All { worlds, .. } => bus::Scope::Global(worlds),
-        };
-        self.fire_list(&list, kind, scope, None, cancelled, event)
+        self.events
+            .with_list(slot, |list| {
+                let scope = match worlds {
+                    EventWorlds::Own(world) => bus::Scope::Local(world),
+                    EventWorlds::All { worlds, .. } => bus::Scope::Global(worlds),
+                };
+                self.fire_list(list, kind, scope, None, cancelled, event)
+            })
+            .unwrap_or(cancelled)
     }
 }
 

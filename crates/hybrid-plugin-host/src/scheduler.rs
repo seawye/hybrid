@@ -38,7 +38,10 @@ const SLOW_EXCLUSIVE: Duration = Duration::from_millis(50);
 /// Time budget for draining queued stop-the-world exclusive tasks in a single tick.
 /// At least one due task always runs; remaining due tasks yield to the next tick so worlds
 /// and chunk/network processing do not stall for seconds when many plugins fire startup tasks.
-const EXCLUSIVE_TICK_BUDGET: Duration = Duration::from_millis(25);
+const EXCLUSIVE_TICK_BUDGET: Duration = Duration::from_millis(15);
+/// Tighter time budget for between-tick exclusive tasks so they do not eat into the next tick.
+/// Remaining due tasks yield to the next tick's exclusive queue instead of stranding between ticks.
+const EXCLUSIVE_BETWEEN_BUDGET: Duration = Duration::from_millis(8);
 /// After a plugin's slow stop-the-world task is logged, its further ones are counted for this
 /// long and logged as one line (#763).
 const SLOW_REPORT: Duration = Duration::from_secs(30);
@@ -310,7 +313,14 @@ pub(crate) struct Tasks {
     next_id: AtomicU64,
     /// Ticks the server was paused, on top of the game's tick ([`Tasks::now`]).
     paused_ticks: AtomicU64,
-    queues: CheckedRwLock<HashMap<Queue, Arc<CheckedMutex<Waiting>>>>,
+    /// Fixed owner queues kept inline to avoid RwLock + HashMap + Arc::clone on every tick.
+    global: CheckedMutex<Waiting>,
+    exclusive: CheckedMutex<Waiting>,
+    global_between: CheckedMutex<Waiting>,
+    exclusive_between: CheckedMutex<Waiting>,
+    entity: CheckedMutex<Waiting>,
+    /// Per-world queues, indexed by world index.
+    world_queues: CheckedRwLock<HashMap<u32, Arc<CheckedMutex<Waiting>>>>,
     /// Tasks cancelled while they ran (they are not put back), with a count for the fast path.
     cancelled: CheckedMutex<std::collections::HashSet<u64>>,
     cancelled_count: AtomicUsize,
@@ -390,7 +400,7 @@ impl crate::PluginHost {
 
     /// Reserve an empty world queue for unloading without holding a lock across plugin calls.
     pub fn close_world_queue(&self, index: u32) -> Result<impl Drop + use<>, Status> {
-        let queue = self.inner.tasks.queue(Queue::World(index));
+        let queue = self.inner.tasks.world_queue(index);
         let mut waiting = queue.lock().unwrap_or_else(PoisonError::into_inner);
         if waiting.closing || !waiting.due.is_empty() {
             return Err(status::DENIED);
@@ -402,36 +412,46 @@ impl crate::PluginHost {
 }
 
 impl Tasks {
-    /// The queue of an owner, created on first use.
-    fn queue(&self, queue: Queue) -> Arc<CheckedMutex<Waiting>> {
+    fn fixed_queues(&self) -> [&CheckedMutex<Waiting>; 5] {
+        [
+            &self.global,
+            &self.exclusive,
+            &self.global_between,
+            &self.exclusive_between,
+            &self.entity,
+        ]
+    }
+
+    /// The queue of a world, created on first use.
+    fn world_queue(&self, index: u32) -> Arc<CheckedMutex<Waiting>> {
         if let Some(q) = self
-            .queues
+            .world_queues
             .read()
             .unwrap_or_else(PoisonError::into_inner)
-            .get(&queue)
+            .get(&index)
         {
             return Arc::clone(q);
         }
         Arc::clone(
-            self.queues
+            self.world_queues
                 .write()
                 .unwrap_or_else(PoisonError::into_inner)
-                .entry(queue)
+                .entry(index)
                 .or_default(),
         )
     }
 
-    /// The queue of an owner if it has one.
-    fn existing(&self, queue: Queue) -> Option<Arc<CheckedMutex<Waiting>>> {
-        self.queues
+    /// The queue of a world if it has one.
+    fn existing_world(&self, index: u32) -> Option<Arc<CheckedMutex<Waiting>>> {
+        self.world_queues
             .read()
             .unwrap_or_else(PoisonError::into_inner)
-            .get(&queue)
+            .get(&index)
             .cloned()
     }
 
-    fn all(&self) -> Vec<Arc<CheckedMutex<Waiting>>> {
-        self.queues
+    fn all_world_queues(&self) -> Vec<Arc<CheckedMutex<Waiting>>> {
+        self.world_queues
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .values()
@@ -439,11 +459,67 @@ impl Tasks {
             .collect()
     }
 
+    #[inline]
+    fn with_queue<R>(&self, queue: Queue, f: impl FnOnce(&mut Waiting) -> R) -> R {
+        match queue {
+            Queue::Global => f(&mut self.global.lock().unwrap_or_else(PoisonError::into_inner)),
+            Queue::Exclusive => {
+                f(&mut self.exclusive.lock().unwrap_or_else(PoisonError::into_inner))
+            }
+            Queue::GlobalBetween => f(&mut self
+                .global_between
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)),
+            Queue::ExclusiveBetween => f(&mut self
+                .exclusive_between
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)),
+            Queue::Entity => f(&mut self.entity.lock().unwrap_or_else(PoisonError::into_inner)),
+            Queue::World(index) => {
+                let q = self.world_queue(index);
+                let mut waiting = q.lock().unwrap_or_else(PoisonError::into_inner);
+                f(&mut waiting)
+            }
+        }
+    }
+
+    #[inline]
+    fn with_existing<R>(&self, queue: Queue, f: impl FnOnce(&mut Waiting) -> R) -> Option<R> {
+        match queue {
+            Queue::Global => Some(f(
+                &mut self.global.lock().unwrap_or_else(PoisonError::into_inner),
+            )),
+            Queue::Exclusive => Some(f(
+                &mut self.exclusive.lock().unwrap_or_else(PoisonError::into_inner),
+            )),
+            Queue::GlobalBetween => Some(f(&mut self
+                .global_between
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner))),
+            Queue::ExclusiveBetween => Some(f(&mut self
+                .exclusive_between
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner))),
+            Queue::Entity => Some(f(
+                &mut self.entity.lock().unwrap_or_else(PoisonError::into_inner),
+            )),
+            Queue::World(index) => self.existing_world(index).map(|q| {
+                let mut waiting = q.lock().unwrap_or_else(PoisonError::into_inner);
+                f(&mut waiting)
+            }),
+        }
+    }
+
     fn push(&self, queue: Queue, due: u64, task: Task) {
-        self.queue(queue)
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(due, task);
+        self.with_queue(queue, |waiting| waiting.push(due, task));
+    }
+
+    fn push_batch(&self, queue: Queue, due: u64, tasks: impl IntoIterator<Item = Task>) {
+        self.with_queue(queue, |waiting| {
+            for task in tasks {
+                waiting.push(due, task);
+            }
+        });
     }
 
     /// What the due ticks of a queue count: the game's ticks, for the global and exclusive
@@ -489,30 +565,29 @@ impl Tasks {
             server.spawn_background(Box::new(move || run_background(&host.0, task)));
             return Ok(id);
         }
-        let queue = self.queue(request.queue);
-        let mut waiting = queue.lock().unwrap_or_else(PoisonError::into_inner);
-        if waiting.closing {
-            return Err(status::DENIED);
-        }
-        if let Queue::World(index) = request.queue
-            && let Some(server) = inner.server()
-            && server.current_handle(index).map(|h| h.generation) != request.generation
-        {
-            return Err(status::NOT_FOUND);
-        }
-        if request.delay == 0 && matches!(request.queue, Queue::World(_)) {
-            SAME_TICK_WORLD_TASKS.with(|c| c.set(c.get().wrapping_add(1)));
-        }
         if matches!(
             request.queue,
             Queue::GlobalBetween | Queue::ExclusiveBetween
         ) {
-            drop(waiting);
             self.push_between(request.queue, task);
             return Ok(id);
         }
-        waiting.push(now.saturating_add(request.delay), task);
-        Ok(id)
+        self.with_queue(request.queue, |waiting| {
+            if waiting.closing {
+                return Err(status::DENIED);
+            }
+            if let Queue::World(index) = request.queue
+                && let Some(server) = inner.server()
+                && server.current_handle(index).map(|h| h.generation) != request.generation
+            {
+                return Err(status::NOT_FOUND);
+            }
+            if request.delay == 0 && matches!(request.queue, Queue::World(_)) {
+                SAME_TICK_WORLD_TASKS.with(|c| c.set(c.get().wrapping_add(1)));
+            }
+            waiting.push(now.saturating_add(request.delay), task);
+            Ok(id)
+        })
     }
 
     /// Queues a task between ticks and wakes the server once for all that wait.
@@ -553,11 +628,21 @@ impl Tasks {
     }
 
     pub(crate) fn cancel(&self, inner: &Inner, plugin: u32, id: u64) -> Status {
-        let removed = self.all().into_iter().find_map(|q| {
-            q.lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(id, plugin)
-        });
+        let removed = self
+            .fixed_queues()
+            .into_iter()
+            .find_map(|q| {
+                q.lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(id, plugin)
+            })
+            .or_else(|| {
+                self.all_world_queues().into_iter().find_map(|q| {
+                    q.lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .remove(id, plugin)
+                })
+            });
         if let Some(task) = removed {
             drop_task(inner, &task);
         } else {
@@ -572,11 +657,8 @@ impl Tasks {
     }
 
     fn take_due(&self, queue: Queue, tick: u64) -> Vec<Task> {
-        self.existing(queue).map_or_else(Vec::new, |q| {
-            q.lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .take_due(tick)
-        })
+        self.with_existing(queue, |waiting| waiting.take_due(tick))
+            .unwrap_or_default()
     }
 
     /// Whether a task was cancelled while it ran (forgets it).
@@ -622,11 +704,11 @@ impl Tasks {
     /// whose entity is on its way into a world is asked for again next tick; one no world
     /// holds ends (`retired`), in the world its entity left if that is still loaded.
     fn find_entities(&self, inner: &Inner, tick: u64, worlds: &mut dyn GlobalWorlds) {
-        let waiting = self.existing(Queue::Entity).is_some_and(|q| {
-            q.lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .is_due(tick)
-        });
+        let waiting = self
+            .entity
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_due(tick);
         if !waiting {
             return;
         }
@@ -699,17 +781,29 @@ impl Tasks {
         tick: u64,
         worlds: &mut dyn GlobalWorlds,
     ) {
+        if due.is_empty() {
+            return;
+        }
+        let budget = if queue == Queue::ExclusiveBetween {
+            EXCLUSIVE_BETWEEN_BUDGET
+        } else {
+            EXCLUSIVE_TICK_BUDGET
+        };
         let mut lent = false;
         let exclusive_start = hybrid_platform::time::now();
         let mut ran_any = false;
         let mut due = due.into_iter();
         while let Some(task) = due.next() {
-            if ran_any && exclusive_start.elapsed() >= EXCLUSIVE_TICK_BUDGET {
-                let next_tick = tick.saturating_add(1);
-                self.push(queue, next_tick, task);
-                for rest in due {
-                    self.push(queue, next_tick, rest);
-                }
+            if ran_any && exclusive_start.elapsed() >= budget {
+                // Deferred between-tick exclusive tasks move to `Queue::Exclusive` at the
+                // current turn so they run at the start of the next tick (instead of stranding
+                // in `ExclusiveBetween` where `between_pending` was already cleared).
+                let (target_queue, defer_due) = if queue == Queue::ExclusiveBetween {
+                    (Queue::Exclusive, self.now(inner, Queue::Exclusive))
+                } else {
+                    (queue, tick.saturating_add(1))
+                };
+                self.push_batch(target_queue, defer_due, std::iter::once(task).chain(due));
                 break;
             }
             if !lent {
@@ -844,7 +938,7 @@ impl Tasks {
         spec: &abi::chunks::ChunkRequestSpec,
     ) -> Result<u64, Status> {
         let server = inner.server().ok_or(status::WRONG_PHASE)?;
-        let queue = self.queue(Queue::World(world.index));
+        let queue = self.world_queue(world.index);
         let waiting = queue.lock().unwrap_or_else(PoisonError::into_inner);
         if waiting.closing {
             return Err(status::DENIED);
@@ -977,7 +1071,12 @@ impl Tasks {
             .extract_if(|_, t| t.plugin == plugin)
             .map(|(_, t)| t)
             .collect();
-        removed.extend(self.all().into_iter().flat_map(|q| {
+        removed.extend(self.fixed_queues().into_iter().flat_map(|q| {
+            q.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .drain(|t| t.plugin != plugin)
+        }));
+        removed.extend(self.all_world_queues().into_iter().flat_map(|q| {
             q.lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .drain(|t| t.plugin != plugin)
@@ -996,7 +1095,12 @@ impl Tasks {
             .drain()
             .map(|(_, t)| t)
             .collect();
-        removed.extend(self.all().into_iter().flat_map(|q| {
+        removed.extend(self.fixed_queues().into_iter().flat_map(|q| {
+            q.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .drain(|_| false)
+        }));
+        removed.extend(self.all_world_queues().into_iter().flat_map(|q| {
             q.lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .drain(|_| false)

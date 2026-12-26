@@ -273,24 +273,29 @@ impl PluginHost {
         to: u32,
     ) -> bool {
         let kind = event::PLAYER_GAME_MODE_CHANGE;
-        let Some(list) = bus::Slot::of(kind).and_then(|slot| self.inner.events.list(slot)) else {
+        let Some(slot) = bus::Slot::of(kind) else {
             return true;
         };
-        let mut fire = |c: &mut bool, _: &mut Conv, h: bus::Handlers<'_>| {
-            record!(
-                h,
-                c,
-                kind,
-                ev::GameModeEvent {
-                    player: id(player),
-                    from,
-                    to
-                }
-            );
-        };
-        !self
-            .inner
-            .fire_list(&list, kind, scope, None, false, &mut fire)
+        self.inner
+            .events
+            .with_list(slot, |list| {
+                let mut fire = |c: &mut bool, _: &mut Conv, h: bus::Handlers<'_>| {
+                    record!(
+                        h,
+                        c,
+                        kind,
+                        ev::GameModeEvent {
+                            player: id(player),
+                            from,
+                            to
+                        }
+                    );
+                };
+                !self
+                    .inner
+                    .fire_list(list, kind, scope, None, false, &mut fire)
+            })
+            .unwrap_or(true)
     }
 
     /// A player uses `item` in `hand` (from [`abi::hand`]) on a block or in the air, hits a
