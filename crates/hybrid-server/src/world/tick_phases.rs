@@ -210,6 +210,8 @@ impl ServerWorld {
     /// next tick finds their queues empty.
     #[cfg(feature = "test-support")]
     pub(crate) fn handle_packets_between_ticks(&mut self, ctx: &mut TickContext<'_>) {
+        // No joint input phase follows that the packets could wait for.
+        super::clear_shared_input(ctx.global);
         self.handle_player_packets(ctx, false);
         self.apply_player_actions(ctx);
         // A respawn creates a new player after the movement packets moved existing tickets.

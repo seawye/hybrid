@@ -399,8 +399,9 @@ impl SectionIndex {
     }
 
     /// Records the new bounding box of `id` in `section`. `slot` is where `id` was last seen in
-    /// the section's list: used when it still holds `id`, else the list is searched (an
-    /// entity before it left) and `slot` learns the new place.
+    /// the section's list: used when it still holds `id`, else the list is searched from there
+    /// towards the front (an entity before it left; newcomers join at the end) and `slot`
+    /// learns the new place.
     #[inline]
     pub(super) fn set_box(
         &mut self,
@@ -416,7 +417,11 @@ impl SectionIndex {
         let index = if entry.all.get(hint) == Some(&id) {
             Some(hint)
         } else {
-            entry.all.iter().position(|&e| e == id)
+            let (before, after) = entry.all.split_at(hint.min(entry.all.len()));
+            before.iter().rposition(|&e| e == id).or_else(|| {
+                let index = after.iter().position(|&e| e == id)?;
+                Some(before.len() + index)
+            })
         };
         if let Some(index) = index {
             *slot = u32::try_from(index).unwrap_or(u32::MAX);
@@ -487,15 +492,24 @@ impl SectionIndex {
         kinds: &KindSet,
         mut f: impl FnMut(EntityId),
     ) {
+        const RUN: usize = 16;
         self.for_each_section_near(aabb, |section| {
             if !kinds.meets(&section.present) {
                 return;
             }
             // The types first: they are one small column, and most entities of a crowded
-            // section are of other types.
-            for (i, &kind) in section.kinds.iter().enumerate() {
-                if kinds.contains(kind) && section.boxes.intersects(i, aabb) {
-                    f(section.all[i]);
+            // section are of other types. Runs of one other type (a heap of items or of
+            // clouds) are skipped at once.
+            for (run, group) in section.kinds.chunks(RUN).enumerate() {
+                let first = group[0];
+                let differ = |bits, kind: &EntityTypeId| bits | (kind.0 ^ first.0);
+                if !kinds.contains(first) && group.iter().fold(0, differ) == 0 {
+                    continue;
+                }
+                for (i, &kind) in (run * RUN..).zip(group) {
+                    if kinds.contains(kind) && section.boxes.intersects(i, aabb) {
+                        f(section.all[i]);
+                    }
                 }
             }
         });
@@ -666,6 +680,50 @@ mod tests {
             assert!(!expected.is_empty(), "{count} sections, box {half}");
             assert_eq!(visited, expected, "{count} sections, box {half}");
         }
+    }
+
+    /// A crowd of one type around a few others: a typed query finds the same entities in the
+    /// same order as the query for all, also after entities left and others moved.
+    #[test]
+    fn typed_queries_in_a_crowd_match_the_full_query() {
+        const CROWD: EntityTypeId = EntityTypeId(3);
+        let section = SectionPos::new(0, 0, 0);
+        let mut ids: SlotMap<EntityId, ()> = SlotMap::new();
+        let mut index = SectionIndex::default();
+        let at = |x: f64| Aabb::new(x, 0.0, 0.0, x + 0.5, 1.0, 1.0);
+        let mut placed: Vec<(EntityId, EntityTypeId, u32)> = (0..150)
+            .map(|i| {
+                let kind = match i {
+                    5 | 40 | 47 | 48 | 149 => EntityTypeId(1),
+                    100 => EntityTypeId(2),
+                    _ => CROWD,
+                };
+                let id = ids.insert(());
+                let slot = index.insert(section, EntityClass::Other, kind, id, at(1.0));
+                (id, kind, slot)
+            })
+            .collect();
+        let check = |index: &SectionIndex, placed: &[(EntityId, EntityTypeId, u32)], x: f64| {
+            let kinds = KindSet::of(&[EntityTypeId(1), EntityTypeId(2)]);
+            let (mut all, mut typed) = (Vec::new(), Vec::new());
+            index.for_each_intersecting(&at(x), |id| all.push(id));
+            index.for_each_intersecting_of(&at(x), &kinds, |id| typed.push(id));
+            let of_kind = |id: &EntityId| placed.iter().any(|p| p.0 == *id && p.1 != CROWD);
+            all.retain(of_kind);
+            assert_eq!(typed, all);
+            typed.len()
+        };
+        assert_eq!(check(&index, &placed, 1.0), 6);
+        for gone in [70, 40, 3, 0] {
+            let (id, ..) = placed.remove(gone);
+            index.remove(section, EntityClass::Other, id);
+        }
+        for (i, (id, _, slot)) in placed.iter_mut().enumerate() {
+            index.set_box(section, *id, at(8.0), slot);
+            assert_eq!(usize::try_from(*slot).unwrap(), i);
+        }
+        assert_eq!(check(&index, &placed, 1.0), 0);
+        assert_eq!(check(&index, &placed, 8.0), 5);
     }
 
     /// Every player within the range on both axes is found, by the walk over the regions and

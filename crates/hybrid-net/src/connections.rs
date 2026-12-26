@@ -5,6 +5,7 @@
 
 use crate::outbound::Outbound;
 use crate::player::Injector;
+use hybrid_protocol::State;
 use hybrid_protocol::types::GameProfile;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -240,6 +241,29 @@ impl Connections {
                 Ok(())
             } else {
                 Err(ConnectionError::Limit)
+            }
+        })
+    }
+
+    /// [`Self::send`] of a body for `state`: nothing goes out when the connection was in play
+    /// and has left it before the body is written, as the client would read another packet.
+    pub fn send_in(
+        &self,
+        connection: u64,
+        state: State,
+        body: Vec<u8>,
+    ) -> Result<(), ConnectionError> {
+        if state != State::Play {
+            return self.send(connection, body);
+        }
+        if body.is_empty() || body.len() > MAX_BODY {
+            return Err(ConnectionError::Invalid);
+        }
+        self.with(connection, |e| {
+            if e.out.send_playing(body) {
+                Ok(())
+            } else {
+                Err(ConnectionError::NotFound)
             }
         })
     }

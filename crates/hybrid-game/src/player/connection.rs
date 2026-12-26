@@ -38,6 +38,7 @@ use hybrid_protocol::packets::play::serverbound::Hand;
 mod chat_state;
 mod guard;
 mod handlers;
+pub mod input_class;
 mod order;
 
 pub use chat_state::{AdminRequest, ChatContext, ChatRequest, PlayerChatState, SignedCommand};

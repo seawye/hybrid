@@ -42,7 +42,7 @@ pub(crate) struct Subscriber {
     /// The handler's id for `events.unsubscribe`.
     pub(crate) id: u64,
     /// Whether the handler makes its kind wanted (`events.set_armed`); shared by the snapshots.
-    armed: Arc<AtomicBool>,
+    pub(crate) armed: Arc<AtomicBool>,
 }
 
 /// Where a subscription is kept.
@@ -122,6 +122,8 @@ pub(crate) struct Events {
     next_id: AtomicU64,
     /// Entities whose removal event plugins want while no handler is armed.
     pub(crate) removal_watch: super::removal_watch::RemovalWatch,
+    /// Suppresses server list player names while a ping handler plugin is reloading or stopping.
+    pub(crate) ping_names: super::ping_names::PingNames,
 }
 
 impl Events {
@@ -132,6 +134,18 @@ impl Events {
             .0
             .get((kind / 64) as usize)
             .is_some_and(|m| m.load(Ordering::Acquire) & (1 << (kind % 64)) != 0)
+    }
+
+    /// The built-in kinds [`Self::wants`] is true for.
+    pub(crate) fn wanted(&self) -> impl Iterator<Item = u32> + '_ {
+        self.armed.0.iter().zip(0u32..).flat_map(|(word, at)| {
+            let mut bits = word.load(Ordering::Acquire);
+            std::iter::from_fn(move || {
+                let bit = (bits != 0).then(|| bits.trailing_zeros())?;
+                bits &= bits - 1;
+                Some(at * 64 + bit)
+            })
+        })
     }
 
     /// Whether any plugin listens to any event (armed or not: a resting handler may be armed

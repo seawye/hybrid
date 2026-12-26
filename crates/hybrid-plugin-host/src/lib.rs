@@ -282,8 +282,16 @@ impl Plugin {
         &self.manifest.id
     }
 
+    /// `<kind>:<id>` of a plugin: native, or run by another plugin that lists it as `group`.
+    pub(crate) fn key(&self) -> String {
+        match self.group.as_deref() {
+            None => format!("native:{}", self.manifest.id),
+            Some(group) => format!("{group}:{}", self.manifest.id),
+        }
+    }
+
     /// Whether the plugin takes calls: it is enabled, and so is its hosting plugin.
-    fn takes_calls(&self) -> bool {
+    pub(crate) fn takes_calls(&self) -> bool {
         self.enabled.load(Ordering::Acquire)
             && self
                 .parent
@@ -1099,6 +1107,7 @@ impl PluginHost {
     /// `enable`, a plugin that asks for an exclusive lifecycle gets every world: Bukkit plugins
     /// read chunks and blocks in their `onDisable` from the main thread.
     pub fn disable_all(&self, worlds: &mut dyn GlobalWorlds) {
+        self.stopping();
         let plugins = self
             .inner
             .plugins
@@ -1181,6 +1190,7 @@ impl PluginHost {
         let info = entry::open(&copy, &package.manifest, self.inner.settings.data_version)?;
 
         // Save the state and stop the old build.
+        self.inner.withhold_names(&old);
         let mut state = Vec::new();
         if let Some(save) = old.info.save_state {
             sink::with_byte_sink(
@@ -1277,6 +1287,7 @@ impl PluginHost {
                 "the new build's enable failed (status {enabled}); {id} is disabled"
             ));
         }
+        self.inner.release_names(&new.key());
         log::info!(
             "Reloaded plugin {id} {} (SHA-256 {})",
             new.manifest.version,
@@ -1290,6 +1301,11 @@ impl PluginHost {
     #[inline]
     pub fn wants(&self, kind: u32) -> bool {
         self.inner.events.wants(kind) || kind == packets::translations::LOCALE_EVENT
+    }
+
+    /// The built-in event kinds with a handler ([`Self::wants`]).
+    pub fn wanted_kinds(&self) -> impl Iterator<Item = u32> + '_ {
+        self.inner.events.wanted()
     }
 
     /// Whether any plugin listens to any event: its handlers may read the players of the other

@@ -3,8 +3,8 @@
 
 use hybrid_nbt::{Compound, List, Tag};
 
-use super::{ceil_log2, refuse};
-use crate::pre120::Fix;
+use super::{Refusal, ceil_log2, refuse};
+use crate::pre120::{Fix, Room};
 use crate::{bool_or, compound_mut, get_str, int_or, list_mut, number};
 
 /// `ChunkToProtochunkFix` (1466): the status from the population flags, biomes as ints, block
@@ -74,9 +74,9 @@ fn repack_ticks(level: &mut Compound) -> Fix {
 }
 
 /// `HeightmapRenamingFix` (1484).
-pub(super) fn heightmap_renames(level: &mut Compound) {
+pub(super) fn heightmap_renames(level: &mut Compound, room: &mut Room) -> Fix {
     let Some(heightmaps) = compound_mut(level, "Heightmaps") else {
-        return;
+        return Ok(());
     };
     for (from, to) in [
         ("LIQUID", &["WORLD_SURFACE_WG"][..]),
@@ -89,10 +89,12 @@ pub(super) fn heightmap_renames(level: &mut Compound) {
     ] {
         if let Some(value) = heightmaps.remove(from) {
             for name in to {
+                room.take_copy(&value)?;
                 heightmaps.insert(*name, value.clone());
             }
         }
     }
+    Ok(())
 }
 
 /// `ChunkStatusFix` (1905).
@@ -144,7 +146,7 @@ pub(super) fn biomes_3d(level: &mut Compound) {
 
 /// `BitStorageAlignFix` (2527): block states whose bits do not divide 64 and the heightmaps
 /// (9 bits) no longer span two longs.
-pub(super) fn bit_storage_align(level: &mut Compound) -> Fix {
+pub(super) fn bit_storage_align(level: &mut Compound, room: &mut Room) -> Fix {
     for section in list_mut(level, "Sections").into_iter().flatten() {
         let Tag::Compound(section) = section else {
             continue;
@@ -158,7 +160,7 @@ pub(super) fn bit_storage_align(level: &mut Compound) -> Fix {
         }
         match section.get_mut("BlockStates") {
             None => {}
-            Some(Tag::LongArray(states)) => *states = add_padding(4096, bits, states),
+            Some(Tag::LongArray(states)) => *states = add_padding(4096, bits, states, room)?,
             Some(_) => {
                 return Err(refuse(
                     "the BlockStates of a chunk section are not a long array",
@@ -173,7 +175,7 @@ pub(super) fn bit_storage_align(level: &mut Compound) -> Fix {
                     "the chunk's heightmap {name} is not a long array"
                 )));
             };
-            *values = add_padding(256, 9, values);
+            *values = add_padding(256, 9, values, room)?;
         }
     }
     Ok(())
@@ -181,42 +183,44 @@ pub(super) fn bit_storage_align(level: &mut Compound) -> Fix {
 
 /// `BitStorageAlignFix.addPadding`: `size` values of `bits` packed across longs, repacked so
 /// that no value spans two longs.
-fn add_padding(size: usize, bits: u32, data: &[i64]) -> Vec<i64> {
+fn add_padding(size: usize, bits: u32, data: &[i64], room: &mut Room) -> Result<Vec<i64>, Refusal> {
     if data.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let bits_n = bits as usize;
     let word = |i: usize| data.get(i).map_or(0, |v| v.cast_unsigned());
-    let mask = (1u64 << bits) - 1;
-    let per_long = 64 / bits_n;
-    let mut result = vec![0i64; size.div_ceil(per_long)];
-    let mut output_index = 0;
-    let mut output_start = 0;
+    let mask = 1u64.checked_shl(bits).unwrap_or(0).wrapping_sub(1);
+    let per_long = 64usize.checked_div(bits_n).unwrap_or(1).max(1);
+    let length = size.div_ceil(per_long);
+    room.take(length.saturating_sub(data.len()), size_of::<i64>())?;
+    let mut result = vec![0i64; length];
+    let mut output_index = 0usize;
+    let mut output_start = 0u32;
     let mut output = 0u64;
     let mut current_index = 0;
     let mut current = word(0);
     let mut next = word(1);
     for index in 0..size {
-        let position = index * bits_n;
+        let position = index.saturating_mul(bits_n);
         let start_data = position >> 6;
-        let end_data = ((index + 1) * bits_n - 1) >> 6;
-        let start_bit = u32::try_from(position - (start_data << 6)).unwrap_or(0);
+        let end_data = position.saturating_add(bits_n).saturating_sub(1) >> 6;
+        let start_bit = u32::try_from(position & 63).unwrap_or(0);
         if start_data != current_index {
             current = next;
-            next = word(start_data + 1);
+            next = word(start_data.saturating_add(1));
             current_index = start_data;
         }
         let value = if start_data == end_data {
             current >> start_bit & mask
         } else {
-            (current >> start_bit | next << (64 - start_bit)) & mask
+            (current >> start_bit | next << 64u32.saturating_sub(start_bit)) & mask
         };
-        let output_end = output_start + bits;
+        let output_end = output_start.saturating_add(bits);
         if output_end >= 64 {
             if let Some(slot) = result.get_mut(output_index) {
                 *slot = output.cast_signed();
             }
-            output_index += 1;
+            output_index = output_index.saturating_add(1);
             output = value;
             output_start = bits;
         } else {
@@ -229,5 +233,5 @@ fn add_padding(size: usize, bits: u32, data: &[i64]) -> Vec<i64> {
     {
         *slot = output.cast_signed();
     }
-    result
+    Ok(result)
 }

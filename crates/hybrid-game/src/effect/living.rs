@@ -37,6 +37,7 @@ use crate::survival::player::{self, Env};
 use crate::survival::{Effect, play_sound};
 mod add;
 mod equipment;
+mod state_modifiers;
 pub use add::add_detached;
 pub use add::add_detached_by;
 pub use add::add_in_level;
@@ -49,6 +50,8 @@ pub use add::add_to_entity_by;
 pub use add::add_to_player;
 pub use add::remove_queued;
 pub use equipment::{player_equipment_modifiers, player_equipment_update};
+pub use state_modifiers::player_range_update;
+use state_modifiers::state_modifier;
 
 /// The damage source of an effect's damage.
 fn source_of(env: &Env<'_>, kind: HurtKind) -> DamageSource {
@@ -712,59 +715,15 @@ fn player_attributes(
     for m in player.survival.equipment_modifiers.iter() {
         all.set(m.attribute, &m.id, m.amount, m.operation);
     }
-    if player.survival.creative_ranges == Some(true) {
-        for (attribute, id, amount) in CREATIVE_RANGES {
-            all.set(attribute, id, amount, super::Operation::AddValue);
+    for &(attribute, _) in &synced {
+        if let Some((id, amount, operation)) = state_modifier(&player.survival, attribute) {
+            all.set(attribute, id, amount, operation);
         }
-    }
-    if player.survival.sprint_modifier.0 {
-        all.set(
-            Attribute::MOVEMENT_SPEED,
-            SPRINTING,
-            f64::from(0.3_f32),
-            super::Operation::AddMultipliedTotal,
-        );
     }
     Some(UpdateAttributes {
         body: attribute::encode_update(network_id, &synced, &all),
     })
 }
-
-/// The interaction range modifiers of creative mode (`ServerPlayer.updatePlayerAttributes`).
-const CREATIVE_RANGES: [(Attribute, &str, f64); 2] = [
-    (
-        Attribute::BLOCK_INTERACTION_RANGE,
-        "minecraft:creative_mode_block_range",
-        0.5,
-    ),
-    (
-        Attribute::ENTITY_INTERACTION_RANGE,
-        "minecraft:creative_mode_entity_range",
-        2.0,
-    ),
-];
-
-/// `ServerPlayer.updatePlayerAttributes` in the player's tick: its first tick creates the
-/// interaction range instances, which carry the creative mode modifiers while it is in
-/// creative mode; a new instance or a changed modifier goes to the client.
-pub fn player_range_update(network_id: i32, player: &mut PlayerData) -> Option<UpdateAttributes> {
-    let creative = player.game_mode == hybrid_config::GameMode::Creative;
-    if player.survival.creative_ranges == Some(creative) {
-        return None;
-    }
-    player.survival.creative_ranges = Some(creative);
-    player_attributes(
-        network_id,
-        player,
-        &[
-            Attribute::BLOCK_INTERACTION_RANGE,
-            Attribute::ENTITY_INTERACTION_RANGE,
-        ],
-    )
-}
-
-/// `LivingEntity.SPEED_MODIFIER_SPRINTING` (0.3 of the total).
-const SPRINTING: &str = "minecraft:sprinting";
 
 /// `setSprinting` of a player since the last call (its flag, or the client's toggles
 /// counted by `sprint_changes`): the movement speed with or without the sprinting modifier.

@@ -39,10 +39,12 @@ pub struct PluginParts {
     /// A plugin asked for chunks since the last tick (a chunk ticket or request): an empty
     /// server does not pause while plugins pregenerate, and a paused one resumes.
     pub plugin_chunk_work: std::sync::atomic::AtomicBool,
-    /// This tick handles the players' input in the joint input phase: every world is lent to
-    /// the input's plugin callbacks, before the worlds tick in parallel.
-    pub joint_input: std::sync::atomic::AtomicBool,
-    /// A player's chat message, command or plugin message waits for the joint input phase.
+    /// The packet classes (`hybrid_game::player::input_class::InputClass`) that only the
+    /// joint input phase handles this tick: every world is lent to their plugin callbacks,
+    /// before the worlds tick in parallel.
+    pub joint_input: std::sync::atomic::AtomicU16,
+    /// Input waits for the next tick's joint input phase (a join, a quit, a chat message,
+    /// command, plugin message or a packet that arrived after this tick's phase was decided).
     pub input_waiting: std::sync::atomic::AtomicBool,
     /// The slots of the loaded worlds (their queued plugin writes), by world id.
     pub worlds: crate::world_slots::WorldSlots,
@@ -71,7 +73,7 @@ impl PluginParts {
             item_stacks: Arc::new(crate::Stacks::new(journal)),
             client_views: crate::client_views::ClientViews::default(),
             plugin_chunk_work: std::sync::atomic::AtomicBool::new(false),
-            joint_input: std::sync::atomic::AtomicBool::new(false),
+            joint_input: std::sync::atomic::AtomicU16::new(0),
             input_waiting: std::sync::atomic::AtomicBool::new(false),
             worlds: crate::world_slots::WorldSlots::default(),
             tags,

@@ -52,6 +52,8 @@ pub struct PlayerEntry {
     pub sink: Arc<dyn PacketSink>,
     /// The receiver side of the player's chat.
     pub inbox: Arc<Mutex<ChatInbox>>,
+    /// The packets the player's world has not taken yet.
+    pub inbound: hybrid_protocol::InboundPeek,
     /// The remote IP address (`getIpAddress`), for IP bans.
     pub ip: String,
     /// The remote port (behind a forwarding proxy: of the proxy's connection, as on Paper).
@@ -427,7 +429,7 @@ impl PlayerList {
         let index = players.iter().position(|p| p.uuid == uuid)?;
         let gone = players.remove(index);
         for p in players.iter() {
-            p.presence.tell(uuid.0, None);
+            p.presence.forget_told(uuid.0);
         }
         Some(gone)
     }
@@ -487,6 +489,19 @@ impl PlayerList {
             .filter(|p| p.presence.hidden_by_default())
             .map(|p| p.uuid)
             .collect()
+    }
+
+    /// The last world (by index) with a player that passes `test`.
+    pub fn last_world(&self, mut test: impl FnMut(&PlayerEntry) -> bool) -> Option<WorldId> {
+        let players = self.lock();
+        players.iter().fold(None, |last: Option<WorldId>, p| {
+            let later = last.is_none_or(|w| p.world.index() > w.index());
+            if later && test(p) {
+                Some(p.world)
+            } else {
+                last
+            }
+        })
     }
 
     /// The world an online player is in.
@@ -611,6 +626,25 @@ impl PlayerList {
         let shared = SharedPacket::of(&SystemChat { content, overlay });
         for (sink, inbox) in self.receivers(except) {
             if lock_inbox(&inbox).accepts_system(overlay) {
+                sink.send_shared(&shared);
+            }
+        }
+    }
+
+    /// The join message of `uuid`, sent before its tab list entry: a system message to it and the
+    /// [listed](PlayerEntry::listed) players. The others are still joining: Vanilla puts a player
+    /// on the list only after its own join message.
+    pub fn broadcast_join(&self, uuid: Uuid, content: Component) {
+        let shared = SharedPacket::of(&SystemChat {
+            content,
+            overlay: false,
+        });
+        let receivers: Vec<Receiver> = (self.lock().iter())
+            .filter(|p| p.listed || p.uuid == uuid)
+            .map(|p| (Arc::clone(&p.sink), Arc::clone(&p.inbox)))
+            .collect();
+        for (sink, inbox) in receivers {
+            if lock_inbox(&inbox).accepts_system(false) {
                 sink.send_shared(&shared);
             }
         }

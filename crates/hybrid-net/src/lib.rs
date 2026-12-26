@@ -58,7 +58,7 @@ pub use limits::{
 pub use outbound::{Outbound, TickGate};
 pub use player::{ClientDetails, Injector, Joined, Latency, LoginCheck};
 pub use resource_packs::{CLIENT_VERSION_CHANNEL, FILE as RESOURCE_PACKS_FILE, ResourcePacks};
-pub use status::{StatusCache, StatusInfo};
+pub use status::{MAX_STATUS, StatusCache, StatusInfo, status_fits};
 
 use hybrid_protocol::text::{Component, style};
 use hybrid_protocol::types::{GameProfile, Uuid};
@@ -493,6 +493,9 @@ impl Network {
             authenticator.unwrap_or_else(|| Arc::new(SessionServer::new(config.auth_timeout)));
         let (joins, joined) = std::sync::mpsc::sync_channel(config.max_pending_joins);
         let (logins, login_checks) = std::sync::mpsc::sync_channel(config.max_pending_joins);
+        if let Some(plugins) = &config.http_plugins {
+            plugins.trust(&config.trusted_proxies);
+        }
         let shared = Arc::new(Shared {
             status: StatusCache::new(status),
             keys,

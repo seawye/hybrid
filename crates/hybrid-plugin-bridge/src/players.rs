@@ -951,9 +951,12 @@ pub(super) fn set_entity_hidden(
             .map(|(_, p)| p.hidden_by_default())
     };
     let by_default = here.or_else(elsewhere);
-    let told = (by_default != Some(hidden)).then_some(!hidden);
+    let vote = Some(!hidden).filter(|&visible| !visible || by_default != Some(false));
+    let plugin = hybrid_plugin_host::api::calling_plugin_number();
     let mut kept = true;
-    let tab = players.change_sight(entity, |_| kept = presence.tell(entity, told));
+    let tab = players.change_sight(entity, |_| {
+        kept = presence.tell(entity, plugin, vote);
+    });
     if !kept {
         return Err(Error::invalid("too many hidden entities"));
     }
@@ -962,7 +965,8 @@ pub(super) fn set_entity_hidden(
         e.set_flags(EntityFlags::VIEW_FILTERED, presence.has_told());
     }
     // The entity leaves the client before its tab list entry, as on Paper.
-    if let Some(target) = target.filter(|_| hidden) {
+    let sees = hybrid_game::presence::may_see(presence.told(entity), by_default == Some(true));
+    if let Some(target) = target.filter(|_| hidden && !sees) {
         w.0.stop_showing(id, target);
     }
     tab.send();

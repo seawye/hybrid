@@ -1,11 +1,12 @@
 use hybrid_nbt::{Compound, Tag};
 
-use super::{ChunkContext, chunk};
+use super::{ChunkContext, Room, chunk};
 use crate::Ctx;
 
 const OVERWORLD: ChunkContext<'static> = ChunkContext {
     dimension: "minecraft:overworld",
     generator: "minecraft:noise",
+    room: crate::pre120::WORLD_ROOM,
 };
 
 fn snbt(s: &str) -> Compound {
@@ -45,7 +46,7 @@ fn bit_storage_align_keeps_values() {
     section.insert("Palette", hybrid_nbt::List(palette));
     section.insert("BlockStates", data.clone());
     level.insert("Sections", hybrid_nbt::List(vec![Tag::Compound(section)]));
-    super::proto::bit_storage_align(&mut level).unwrap();
+    super::proto::bit_storage_align(&mut level, &mut Room(usize::MAX)).unwrap();
     let Some(Tag::List(sections)) = level.get("Sections") else {
         panic!()
     };

@@ -31,7 +31,7 @@ pub use structures::LegacyStructures;
 
 use std::fmt;
 
-use hybrid_nbt::Compound;
+use hybrid_nbt::{Compound, Tag};
 
 use super::{Ctx, data_version};
 
@@ -52,6 +52,17 @@ impl fmt::Display for Refusal {
 
 impl std::error::Error for Refusal {}
 
+impl Refusal {
+    /// The fixes would add more than [`ChunkContext::room`].
+    const NO_ROOM: &'static str =
+        "its ticks, sections or carving masks would take too much memory in the format of today";
+
+    /// Whether the chunk is refused for what it would take, not for what it is.
+    pub fn is_limit(&self) -> bool {
+        self.0 == Self::NO_ROOM
+    }
+}
+
 /// The result of a fix that may refuse.
 pub type Fix = Result<(), Refusal>;
 
@@ -64,6 +75,63 @@ pub struct ChunkContext<'a> {
     /// The generator type of the dimension (`ChunkGenerator.getTypeNameForDataFixer`):
     /// `minecraft:noise`, `minecraft:flat` or `minecraft:debug`.
     pub generator: &'a str,
+    /// The memory in bytes the fixes may add to the chunk ([`WORLD_ROOM`] for one of a world).
+    pub room: usize,
+}
+
+/// The [`ChunkContext::room`] of a world's chunks: several times what the largest chunk of the
+/// game needs.
+pub const WORLD_ROOM: usize = 256 << 20;
+
+/// What the chunk fixes may still add. A few old fields are far shorter than what they become (two
+/// bytes a tick of 600, a data array of 16 KiB a palette of a billion entries), so every fix
+/// that makes more of a chunk than was there takes the memory here first.
+struct Room(usize);
+
+impl Room {
+    /// Takes the memory of `count` values of `each` bytes.
+    fn take(&mut self, count: usize, each: usize) -> Fix {
+        self.0 = count
+            .checked_mul(each)
+            .and_then(|size| self.0.checked_sub(size))
+            .ok_or_else(|| Refusal(Refusal::NO_ROOM.to_owned()))?;
+        Ok(())
+    }
+
+    /// Takes the memory of a copy of `tag`.
+    fn take_copy(&mut self, tag: &Tag) -> Fix {
+        self.take(1, memory(tag))
+    }
+}
+
+/// About the memory `tag` takes, with what the allocator adds to each part.
+fn memory(tag: &Tag) -> usize {
+    const ALLOCATION: usize = 16;
+    let inside = match tag {
+        // A compound that fixes write to has room for four entries.
+        Tag::Compound(c) => c.iter().fold(
+            c.len()
+                .max(4)
+                .saturating_mul(size_of::<(String, Tag)>())
+                .saturating_add(ALLOCATION),
+            |sum, (name, value)| {
+                sum.saturating_add(name.len())
+                    .saturating_add(ALLOCATION)
+                    // Its place is in the entry already.
+                    .saturating_add(memory(value).saturating_sub(size_of::<Tag>()))
+            },
+        ),
+        Tag::List(list) => list
+            .0
+            .iter()
+            .fold(ALLOCATION, |sum, tag| sum.saturating_add(memory(tag))),
+        Tag::String(text) => text.len().saturating_add(ALLOCATION),
+        Tag::ByteArray(v) => v.len().saturating_add(ALLOCATION),
+        Tag::IntArray(v) => v.len().saturating_mul(4).saturating_add(ALLOCATION),
+        Tag::LongArray(v) => v.len().saturating_mul(8).saturating_add(ALLOCATION),
+        _ => 0,
+    };
+    size_of::<Tag>().saturating_add(inside)
 }
 
 /// Whether a record of `data_version` is upgraded by this stage (1139 to 3462).

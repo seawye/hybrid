@@ -358,7 +358,8 @@ impl Chunks {
         let holder = self.holders.map_mut().get_mut(&pos)?;
         let chunk = holder.chunk.as_mut()?;
         let result = f(Arc::make_mut(chunk));
-        holder.dirty = true;
+        // Also queues it for the save rounds: a chunk only marked dirty is never queued again.
+        holder.touch(pos, &mut self.changed);
         // The packet cache drops chunks with block changes.
         self.block_changes
             .push(BlockPos::new(pos.x << 4, self.info.min_y, pos.z << 4));

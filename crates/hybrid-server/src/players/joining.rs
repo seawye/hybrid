@@ -282,14 +282,13 @@ impl WorldPlayers {
                 .plugins
                 .wants(hybrid_abi::events::event::PLAYER_JOIN)
         {
-            global.roster.players.broadcast_system(
+            global.roster.players.broadcast_join(
+                Uuid(info.uuid),
                 player::joined_message(crate::scoreboard::display_name(
                     &global.parts(),
                     info.name,
                     info.uuid,
                 )),
-                false,
-                None,
             );
         }
         let connection = &mut player.connection;
@@ -446,7 +445,7 @@ impl WorldPlayers {
                 .iter()
                 .map(|(id, p)| (id, std::sync::Arc::clone(&p.connection.sink))),
         );
-        let peers = players.len() > 1 && crate::world::shared_input(global);
+        let peers = players.len() > 1 && self.in_joint();
         for row in 0..players.len() {
             let Some(&id) = players.rows().0.get(row) else {
                 continue;
@@ -535,6 +534,12 @@ impl WorldPlayers {
         frame: &std::sync::Arc<crate::frame::Frame>,
         world: crate::world::WorldId,
     ) {
+        // What came after the server decided against the joint input phase waits for the next.
+        let held = if self.in_joint() {
+            0
+        } else {
+            crate::world::joint_classes(global)
+        };
         let mut players = level.entities.lend_players();
         for (id, player) in players.iter_mut() {
             let Some(uuid) = level.entities.store.get(id).map(|e| e.uuid()) else {
@@ -546,6 +551,9 @@ impl WorldPlayers {
                 settings: &global.roster.chat,
             };
             player.connection.handle_chat_ahead(PACKETS_PER_TICK, chat);
+            if held != 0 && player.connection.hold_input(held) {
+                crate::world::wait_for_joint_input(global);
+            }
             if !player.connection.chat.requests.is_empty() {
                 self.chatting.push(id);
             }
@@ -631,7 +639,14 @@ impl WorldPlayers {
             .session
             .packets(id, player, &level.entities, global);
         t.swings.extend(hands.into_iter().map(|h| (id, h)));
-        let handled = idle_timeout(global, t.world, player, actor.uuid, handled);
+        let handled = idle_timeout(
+            global,
+            t.world,
+            player,
+            actor.uuid,
+            handled,
+            self.in_joint(),
+        );
         match handled {
             Handled::Ok => {}
             Handled::Disconnected => self.leaving.push((id, None)),
@@ -948,7 +963,7 @@ fn handle_drops(play: &mut PlayContext<'_>, connection: &Connection) {
 }
 
 /// `player-idle-timeout` (`ServerGamePacketListenerImpl.tick`; not while the end credits
-/// show): a player idle for too long is kicked.
+/// show): a player idle for too long is kicked. `joint`: in the joint input phase.
 #[inline]
 fn idle_timeout(
     global: &Global,
@@ -956,6 +971,7 @@ fn idle_timeout(
     player: &PlayerData,
     uuid: u128,
     handled: Handled,
+    joint: bool,
 ) -> Handled {
     let idle_minutes = u64::try_from(global.roster.access.idle_timeout()).unwrap_or(0);
     match handled {
@@ -965,6 +981,11 @@ fn idle_timeout(
                 && player.connection.last_action.elapsed()
                     > std::time::Duration::from_secs(idle_minutes.saturating_mul(60)) =>
         {
+            // Its event runs in the joint input phase of the next tick.
+            if !joint && (global.plugin.plugins).wants(hybrid_abi::events::event::PLAYER_KICK) {
+                crate::world::wait_for_joint_input(global);
+                return Handled::Ok;
+            }
             let reason = hybrid_protocol::text::Component::translatable(
                 "multiplayer.disconnect.idling",
                 vec![],

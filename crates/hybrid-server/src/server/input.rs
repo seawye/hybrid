@@ -147,9 +147,14 @@ impl LentWorlds<'_> {
     /// The joint input phase: world by world, the joins and the chat messages and commands
     /// ahead of the other packets, then the other packets; after each part the server runs the
     /// plugin events the world queued, with every world lent ([`LentWorlds::run_joint`]).
-    pub(in crate::server) fn input(&mut self, outboxes: &mut [Vec<(WorldId, WorldTask)>]) {
+    /// Only the first `worlds` worlds: the others handle their input as they tick.
+    pub(in crate::server) fn input(
+        &mut self,
+        outboxes: &mut [Vec<(WorldId, WorldTask)>],
+        worlds: usize,
+    ) {
         self.lend();
-        for (index, outbox) in outboxes.iter_mut().enumerate() {
+        for (index, outbox) in outboxes.iter_mut().enumerate().take(worlds) {
             self.input_part(index, outbox, ServerWorld::shared_input_ahead);
             self.run_joint(index);
             self.input_part(index, outbox, ServerWorld::shared_input_rest);

@@ -369,6 +369,13 @@ pub fn calling_plugin_id() -> Option<String> {
     Some(plugin.id().to_owned())
 }
 
+/// The number of the plugin of [`calling_plugin_id`]; `None` outside such a call.
+pub fn calling_plugin_number() -> Option<u32> {
+    let id = crate::context::calling_plugin()?;
+    let (_, plugin) = crate::Inner::resolve(id)?;
+    Some(plugin.local)
+}
+
 /// A call of a `[host]` function: the host and the calling plugin.
 #[derive(Debug)]
 pub(crate) struct HostCall<'a> {

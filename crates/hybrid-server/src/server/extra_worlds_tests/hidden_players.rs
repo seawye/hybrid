@@ -199,7 +199,7 @@ fn a_hide_ends_with_the_session_and_an_entry_waits_for_the_join() {
         assert!(list.add(entry));
     }
     let (_, presence) = list.presence(PlayerUuid(VIEWER)).unwrap();
-    presence.tell(HIDDEN, None);
+    presence.forget_told(HIDDEN);
     client.about(HIDDEN);
     let update = |list: &PlayerList| {
         let entries = list.info_entries();
@@ -209,8 +209,10 @@ fn a_hide_ends_with_the_session_and_an_entry_waits_for_the_join() {
     assert_eq!(update(&list), 0, "its join listeners have not run");
     assert_eq!(list.list(PlayerUuid(VIEWER)).len(), 1);
     // Hidden meanwhile: neither an entry nor its removal.
-    list.change_sight(HIDDEN, |_| assert!(presence.tell(HIDDEN, Some(false))))
-        .send();
+    list.change_sight(HIDDEN, |_| {
+        assert!(presence.tell(HIDDEN, None, Some(false)))
+    })
+    .send();
     assert_eq!(list.list(PlayerUuid(HIDDEN)).len(), 2);
     assert_eq!(update(&list), 0);
     assert!(
@@ -233,7 +235,7 @@ fn a_hide_ends_with_the_session_and_an_entry_waits_for_the_join() {
     own.set_hidden_by_default(true);
     assert_eq!(list.visible_to(PlayerUuid(VIEWER)).len(), 1);
     assert_eq!(list.visible_to(PlayerUuid(HIDDEN)).len(), 2);
-    assert!(presence.tell(HIDDEN, Some(true)));
+    assert!(presence.tell(HIDDEN, None, Some(true)));
     assert_eq!(list.visible_to(PlayerUuid(VIEWER)).len(), 2);
     server.shutdown();
     let _ = fs::remove_dir_all(&dir);

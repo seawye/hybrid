@@ -13,13 +13,18 @@ use hybrid_base::Vec3;
 use hybrid_protocol::packets::play::serverbound::Hand;
 
 pub use crate::state::presence::{
-    Elsewhere, PLAYER_PROPS, PlayerValues, PlayersElsewhere, Presence, RemotePlayer, life,
+    Elsewhere, PLAYER_PROPS, PlayerValues, PlayersElsewhere, Presence, RemotePlayer, Told, life,
 };
 
 pub use hybrid_world::tracking::may_see;
 
 /// The most entities one player is told to see otherwise than by their default.
 const MAX_TOLD: usize = 65_536;
+
+/// What the `votes` of plugins come to: hidden while one of them hides.
+fn visible<'a>(votes: impl IntoIterator<Item = &'a (Option<u32>, bool)>) -> Option<bool> {
+    votes.into_iter().map(|v| v.1).reduce(|a, b| a && b)
+}
 
 impl Presence {
     /// The respawns of this login: the player object an attached rocket follows across worlds.
@@ -59,34 +64,94 @@ impl Presence {
     }
 
     /// What plugins told this player about the entity or player `uuid`: to see it (true), not
-    /// to see it (false), or nothing (its default counts; [`may_see`]).
+    /// to see it (false), or nothing (its default counts; [`may_see`]). One plugin that hides it
+    /// outweighs all that show it.
     #[inline]
     pub fn told(&self, uuid: u128) -> Option<bool> {
         if !self.has_told() {
             return None;
         }
         let told = self.told.read().unwrap_or_else(PoisonError::into_inner);
-        told.get(&uuid).copied()
+        told.get(&uuid).map(|t| t.visible)
     }
 
-    /// Tells this player to see the entity or player `uuid` (or not), `None` to forget it.
-    /// `false` when it was told about too many already.
-    pub fn tell(&self, uuid: u128, visible: Option<bool>) -> bool {
-        if visible.is_none() && !self.has_told() {
+    /// [`Presence::told`] without what `plugin` told.
+    pub fn told_by_others(&self, uuid: u128, plugin: Option<u32>) -> Option<bool> {
+        if !self.has_told() {
+            return None;
+        }
+        let told = self.told.read().unwrap_or_else(PoisonError::into_inner);
+        visible(told.get(&uuid)?.votes.iter().filter(|v| v.0 != plugin))
+    }
+
+    /// The vote of `plugin` (its number, `None` for the server itself): this player sees the
+    /// entity or player `uuid` or not, `None` to take the vote back. `false` when it was told
+    /// about too many already.
+    pub fn tell(&self, uuid: u128, plugin: Option<u32>, vote: Option<bool>) -> bool {
+        if vote.is_none() && !self.has_told() {
             return true;
         }
         let mut told = self.told.write().unwrap_or_else(PoisonError::into_inner);
-        match visible {
-            Some(visible) if told.len() < MAX_TOLD || told.contains_key(&uuid) => {
-                told.insert(uuid, visible);
-            }
-            Some(_) => return false,
-            None => {
+        if vote.is_some() && told.len() >= MAX_TOLD && !told.contains_key(&uuid) {
+            return false;
+        }
+        let mut votes = told.remove(&uuid).map_or_else(Vec::new, |t| t.votes);
+        votes.retain(|v| v.0 != plugin);
+        votes.extend(vote.map(|visible| (plugin, visible)));
+        if let Some(visible) = visible(&votes) {
+            told.insert(uuid, Told { visible, votes });
+        }
+        self.has_told.store(!told.is_empty(), Ordering::Release);
+        true
+    }
+
+    /// The default visibility of the entity or player `uuid` changed, by `plugin`: what that
+    /// plugin told goes, as Bukkit's `resetAndHideEntity` and `resetAndShowEntity` forget it, and
+    /// so does every vote to see it. The other plugins' votes to hide it stay.
+    pub fn default_changed(&self, uuid: u128, plugin: Option<u32>) {
+        if !self.has_told() {
+            return;
+        }
+        let mut told = self.told.write().unwrap_or_else(PoisonError::into_inner);
+        if let Some(t) = told.get_mut(&uuid) {
+            t.votes.retain(|v| v.0 != plugin && !v.1);
+            t.visible = false;
+            if t.votes.is_empty() {
                 told.remove(&uuid);
             }
         }
         self.has_told.store(!told.is_empty(), Ordering::Release);
-        true
+    }
+
+    /// Forgets what every plugin told this player about the entity or player `uuid`.
+    pub fn forget_told(&self, uuid: u128) {
+        if !self.has_told() {
+            return;
+        }
+        let mut told = self.told.write().unwrap_or_else(PoisonError::into_inner);
+        told.remove(&uuid);
+        self.has_told.store(!told.is_empty(), Ordering::Release);
+    }
+
+    /// Takes back every vote of `plugin`; what this player was told otherwise before, with what
+    /// it was told.
+    pub fn withdraw(&self, plugin: u32) -> Vec<(u128, bool)> {
+        if !self.has_told() {
+            return Vec::new();
+        }
+        let mut changed = Vec::new();
+        let mut told = self.told.write().unwrap_or_else(PoisonError::into_inner);
+        told.retain(|&uuid, t| {
+            t.votes.retain(|v| v.0 != Some(plugin));
+            let left = visible(&t.votes);
+            if left != Some(t.visible) {
+                changed.push((uuid, t.visible));
+            }
+            t.visible = left.unwrap_or(t.visible);
+            left.is_some()
+        });
+        self.has_told.store(!told.is_empty(), Ordering::Release);
+        changed
     }
 
     /// Everything plugins told this player ([`Presence::told`]).
@@ -95,9 +160,7 @@ impl Presence {
             return Vec::new();
         }
         let told = self.told.read().unwrap_or_else(PoisonError::into_inner);
-        told.iter()
-            .map(|(&uuid, &visible)| (uuid, visible))
-            .collect()
+        told.iter().map(|(&uuid, t)| (uuid, t.visible)).collect()
     }
 
     /// Whether the player travels between worlds (out of one, not yet in another): what it
@@ -263,6 +326,25 @@ pub fn positions(entities: &crate::state::Entities) -> impl Iterator<Item = (u12
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Hidden while one plugin hides, whatever the others say; the votes of a plugin go together.
+    #[test]
+    fn one_plugin_that_hides_outweighs_the_others() {
+        let (p, a, b) = (Presence::default(), Some(0), Some(1));
+        assert!(p.tell(7, a, Some(false)) && p.tell(7, b, Some(false)));
+        assert!(p.tell(7, b, None));
+        assert_eq!(p.told(7), Some(false), "a still hides");
+        assert_eq!(
+            (p.told_by_others(7, a), p.told_by_others(7, b)),
+            (None, Some(false))
+        );
+        assert!(p.tell(7, b, Some(true)) && p.tell(8, b, Some(true)));
+        assert_eq!(p.told(7), Some(false));
+        assert_eq!(p.withdraw(0), [(7, false)]);
+        assert_eq!(p.told(7), Some(true));
+        assert_eq!(p.withdraw(1).len(), 2);
+        assert!(!p.has_told());
+    }
 
     /// A reader in tick 5 sees what was published in tick 4, whether the owner's world
     /// already ticked 5 or not.

@@ -30,6 +30,15 @@ impl Default for StatusInfo {
     }
 }
 
+/// The longest status answer a client reads, in UTF-16 units: the string limit of
+/// `status_response`.
+pub const MAX_STATUS: usize = 32767;
+
+/// Whether a client can read the status answer `json`.
+pub fn status_fits(json: &str) -> bool {
+    json.len() <= MAX_STATUS || json.encode_utf16().count() <= MAX_STATUS
+}
+
 /// The pre-rendered status JSON, shared by all network threads.
 #[derive(Debug, Clone)]
 pub struct StatusCache {

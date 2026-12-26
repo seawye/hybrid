@@ -250,6 +250,7 @@ impl PluginHost {
                 status: None,
             });
         }
+        inner.withhold_names(&plugin);
         worlds.lend();
         inner.plugin_state(&plugin, false);
         {
@@ -324,6 +325,7 @@ impl PluginHost {
                 );
                 drop(ctx);
                 inner.plugin_state(&plugin, true);
+                inner.release_names(&plugin.key());
                 Ok(())
             } else {
                 Err(format!("enabling it failed (status {enabled})"))

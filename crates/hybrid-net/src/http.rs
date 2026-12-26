@@ -34,7 +34,7 @@ pub const MAX_BUFFERED: usize = 4 << 20;
 /// How long a taken connection may go without reading or writing.
 pub const IDLE: Duration = Duration::from_secs(30);
 /// Taken connections per address group ([`crate::ip_key`]) at once, fewer once more than half
-/// of [`MAX_TAKEN`] are open; loopback is not limited.
+/// of [`MAX_TAKEN`] are open; loopback and the trusted proxies are not limited.
 pub const MAX_TAKEN_PER_IP: u32 = 8;
 /// Taken connections at once. When they are all open, a newcomer takes the place of the oldest
 /// connection of the address group that holds the most.
@@ -200,18 +200,21 @@ impl HttpPlugins {
             max_pending: max,
             ..ConnectionLimits::new(usize::MAX, MAX_TAKEN_PER_IP)
         });
-        taken.set_trusted_networks(
-            ["127.0.0.0/8", "::1"]
-                .into_iter()
-                .filter_map(IpNet::parse)
-                .collect(),
-        );
-        Self {
+        let plugins = Self {
             wanted: AtomicBool::default(),
             handlers: OnceLock::new(),
             conns: RwLock::default(),
             taken,
-        }
+        };
+        plugins.trust(&[]);
+        plugins
+    }
+
+    /// Exempts `networks` (proxies, NAT gateways) and loopback from [`MAX_TAKEN_PER_IP`].
+    pub(crate) fn trust(&self, networks: &[IpNet]) {
+        let loopback = ["127.0.0.0/8", "::1"].into_iter().filter_map(IpNet::parse);
+        self.taken
+            .set_trusted_networks(loopback.chain(networks.iter().copied()).collect());
     }
 
     /// Sets where requests go; once.

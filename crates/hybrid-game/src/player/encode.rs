@@ -151,13 +151,28 @@ pub(crate) fn entity_data(
     all: bool,
 ) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(16);
+    entity_items(&mut out, entity, entities, all);
+    if out.is_empty() {
+        return None;
+    }
+    out.push(0xFF);
+    Some(out)
+}
+
+/// The items of [`entity_data`] without the terminator.
+pub(super) fn entity_items(
+    out: &mut Vec<u8>,
+    entity: &EntityRef<'_>,
+    entities: &Entities,
+    all: bool,
+) {
     // `setSharedFlagOnFire`: clients also see the fire of `HasVisualFire`.
     let visual_fire = entity
         .flags()
         .contains(hybrid_world::entity::EntityFlags::VISUAL_FIRE);
     let flags = entity.flags().shared_byte() | u8::from(visual_fire);
     if all || flags != 0 {
-        item(&mut out, data_id::SHARED_FLAGS, serializer::BYTE, |o| {
+        item(out, data_id::SHARED_FLAGS, serializer::BYTE, |o| {
             o.push(flags);
         });
     }
@@ -169,7 +184,7 @@ pub(crate) fn entity_data(
     if let Some(player) = player {
         let air = player.survival.air;
         if all || air != crate::survival::player::MAX_AIR {
-            item(&mut out, data_id::AIR_SUPPLY, serializer::INT, |o| {
+            item(out, data_id::AIR_SUPPLY, serializer::INT, |o| {
                 write_varint(o, air);
             });
         }
@@ -177,7 +192,7 @@ pub(crate) fn entity_data(
     let name = custom_name(entities, entity);
     if all || name.is_some() {
         item(
-            &mut out,
+            out,
             data_id::CUSTOM_NAME,
             serializer::OPTIONAL_COMPONENT,
             |o| {
@@ -193,7 +208,7 @@ pub(crate) fn entity_data(
             .flags()
             .contains(hybrid_world::entity::EntityFlags::NAME_VISIBLE);
     if all || name_visible {
-        item(&mut out, 3, serializer::BOOLEAN, |o| {
+        item(out, 3, serializer::BOOLEAN, |o| {
             o.push(u8::from(name_visible));
         });
     }
@@ -204,7 +219,7 @@ pub(crate) fn entity_data(
         .or_else(|| entities.player(entity.id()).map(|p| p.survival.silent))
         .unwrap_or(false);
     if all || silent {
-        item(&mut out, 4, serializer::BOOLEAN, |o| {
+        item(out, 4, serializer::BOOLEAN, |o| {
             o.push(u8::from(silent));
         });
     }
@@ -212,13 +227,13 @@ pub(crate) fn entity_data(
         .flags()
         .contains(hybrid_world::entity::EntityFlags::NO_GRAVITY);
     if all || no_gravity {
-        item(&mut out, 5, serializer::BOOLEAN, |o| {
+        item(out, 5, serializer::BOOLEAN, |o| {
             o.push(u8::from(no_gravity));
         });
     }
     let pose = entity.pose();
     if all || pose != Pose::Standing {
-        item(&mut out, data_id::POSE, serializer::POSE, |o| {
+        item(out, data_id::POSE, serializer::POSE, |o| {
             write_varint(o, pose_id(pose));
         });
     }
@@ -227,55 +242,55 @@ pub(crate) fn entity_data(
         None => entities.mob(entity.id()).map_or(0, |m| m.ticks_frozen),
     };
     if all || frozen != 0 {
-        item(&mut out, data_id::TICKS_FROZEN, serializer::INT, |o| {
+        item(out, data_id::TICKS_FROZEN, serializer::INT, |o| {
             write_varint(o, frozen);
         });
     }
     if let Some(player) = player {
-        player_entity_data(&mut out, player, entity, entities, all);
+        player_entity_data(out, player, entity, entities, all);
     }
     if let Some(mob) = entities.mob(entity.id()) {
-        mob_entity_data(&mut out, mob, entity, entities, all);
+        mob_entity_data(out, mob, entity, entities, all);
     }
     if let Some(special) = entities.special(entity.id()) {
-        crate::mob::boss::special::entity_data(&mut out, special, all);
+        crate::mob::boss::special::entity_data(out, special, all);
     }
     if let Some(d) = entities.decor(entity.id()) {
-        crate::decoration::entity_data(&mut DataWriter::new(&mut out, all), d);
+        crate::decoration::entity_data(&mut DataWriter::new(out, all), d);
     }
     if let Some(b) = entities.boat(entity.id()) {
-        boat_data(&mut out, b, all);
+        boat_data(out, b, all);
     }
     if let Some(m) = entities.minecart(entity.id()) {
-        minecart_data(&mut out, m, all);
+        minecart_data(out, m, all);
     }
     if let Some(orb) = entities.experience_orb(entity.id())
         && (all || orb.value != 0)
     {
-        item(&mut out, data_id::ORB_VALUE, serializer::INT, |o| {
+        item(out, data_id::ORB_VALUE, serializer::INT, |o| {
             write_varint(o, orb.value);
         });
     }
     if let Some(d) = entities.missile(entity.id()) {
-        crate::mob::fam::missile_encode(&mut DataWriter::new(&mut out, all), d);
+        crate::mob::fam::missile_encode(&mut DataWriter::new(out, all), d);
     }
     if let Some(arrow) = entities.arrow(entity.id()) {
-        arrow_data(&mut out, arrow, entity, all);
+        arrow_data(out, arrow, entity, all);
     }
     if let Some(cloud) = entities.cloud(entity.id()) {
-        cloud_data(&mut out, cloud, all);
+        cloud_data(out, cloud, all);
     }
     if entity.kind() == ids::TNT
         && let Some(tnt) = entities.primed_tnt(entity.id())
     {
-        tnt_data(&mut out, tnt, all);
+        tnt_data(out, tnt, all);
     }
     if entity.kind() == ids::ITEM
         && let Some(data) = entities.item(entity.id())
         && (all || !data.stack.is_empty())
     {
         item(
-            &mut out,
+            out,
             data_id::ITEM_ENTITY_ITEM,
             serializer::ITEM_STACK,
             |o| {
@@ -283,11 +298,6 @@ pub(crate) fn entity_data(
             },
         );
     }
-    if out.is_empty() {
-        return None;
-    }
-    out.push(0xFF);
-    Some(out)
 }
 
 /// The custom name of an entity for [`entity_data`].

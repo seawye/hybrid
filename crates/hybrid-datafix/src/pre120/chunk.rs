@@ -17,7 +17,7 @@ mod ticks;
 
 use hybrid_nbt::{Compound, Tag};
 
-use super::{ChunkContext, Fix, Refusal, block, block_entity, entity, flatten, steps};
+use super::{ChunkContext, Fix, Refusal, Room, block, block_entity, entity, flatten, steps};
 use crate::{Ctx, bool_or, compound_mut, list_mut, rename};
 
 /// Which nested objects a step needed fixed before the end of the walk.
@@ -40,13 +40,21 @@ pub(super) fn chunk(root: &mut Compound, context: ChunkContext<'_>, cx: Ctx) -> 
         cx.child()
     };
     let mut walked = Walked::default();
+    let mut room = Room(context.room);
     for key in steps(cx) {
         if key < 2842_0 {
             if let Some(level) = compound_mut(root, "Level") {
-                level_step(level, key, context, cx, palette_cx, &mut walked)?;
+                level_step(
+                    level,
+                    key,
+                    context,
+                    (cx, palette_cx),
+                    &mut walked,
+                    &mut room,
+                )?;
             }
         } else {
-            root_step(root, key, context)?;
+            root_step(root, key, context, &mut room)?;
         }
     }
     for section in list_mut(root, "sections").into_iter().flatten() {
@@ -76,14 +84,14 @@ fn level_step(
     level: &mut Compound,
     key: i32,
     context: ChunkContext<'_>,
-    cx: Ctx,
-    palette_cx: Ctx,
+    (cx, palette_cx): (Ctx, Ctx),
     walked: &mut Walked,
+    room: &mut Room,
 ) -> Fix {
     match key {
         1451_1 => flatten::level(level)?,
         1466_0 => proto::to_proto_chunk(level)?,
-        1484_0 => proto::heightmap_renames(level),
+        1484_0 => proto::heightmap_renames(level, room)?,
         1488_0 | 1492_0 | 2211_0 | 2701_0 => structures::starts(level, key)?,
         1496_0 => flatten::leaves(level)?,
         1624_0 => flatten::trapped_chests(level)?,
@@ -95,7 +103,7 @@ fn level_step(
             level.remove("isLightOn");
         }
         2202_0 => proto::biomes_3d(level),
-        2527_0 => proto::bit_storage_align(level)?,
+        2527_0 => proto::bit_storage_align(level, room)?,
         2832_0 => {
             for section in list_mut(level, "Sections").into_iter().flatten() {
                 if let Tag::Compound(section) = section {
@@ -103,13 +111,13 @@ fn level_step(
                 }
             }
             walked.palettes = true;
-            height::chunk_height_and_biome(level, context)?;
+            height::chunk_height_and_biome(level, context, room)?;
         }
         2838_0 => biome_renames(level, "Sections", caves_and_cliffs),
         2841_0 => {
             block_ticks(level, "TileTicks", cx.child());
             walked.ticks = true;
-            ticks::proto_tick_lists(level);
+            ticks::proto_tick_lists(level, room)?;
         }
         _ => {}
     }
@@ -117,11 +125,11 @@ fn level_step(
 }
 
 /// The steps from `ChunkRenamesFix` (2842) on, on the record's root.
-fn root_step(root: &mut Compound, key: i32, context: ChunkContext<'_>) -> Fix {
+fn root_step(root: &mut Compound, key: i32, context: ChunkContext<'_>, room: &mut Room) -> Fix {
     match key {
         2842_0 => chunk_renames(root),
         2843_0 => {
-            ticks::overreaching_ticks(root)?;
+            ticks::overreaching_ticks(root, room)?;
             biome_renames(root, "sections", |id| {
                 (id == "minecraft:deep_warm_ocean").then_some("minecraft:warm_ocean")
             });
@@ -300,7 +308,7 @@ fn refuse(what: impl Into<String>) -> Refusal {
 /// `ChunkHeightAndBiomeFix.ceillog2` and `DataFixUtils.ceillog2` (the same for every size that
 /// can occur): the bits to tell `n` values apart.
 fn ceil_log2(n: usize) -> u32 {
-    if n <= 1 { 0 } else { (n - 1).bit_width() }
+    n.saturating_sub(1).bit_width()
 }
 
 /// `ChunkProtoTickListFix.PoorMansPalettedContainer`: reads one block of a 1.18 section
@@ -328,7 +336,7 @@ impl Container {
             palette,
             data,
             bits,
-            per_long: usize::try_from(64 / bits).unwrap_or(1),
+            per_long: usize::try_from(64u32.checked_div(bits).unwrap_or(1)).unwrap_or(1),
         }
     }
 
@@ -339,12 +347,12 @@ impl Container {
             1 => self.palette.first(),
             _ => {
                 let index = ((y << 4 | z) << 4) | x;
-                let cell = index / self.per_long;
+                let cell = index.checked_div(self.per_long)?;
                 let value = self.data.get(cell)?.cast_unsigned();
-                let shift = u32::try_from(index - cell * self.per_long)
+                let shift = u32::try_from(index.checked_rem(self.per_long)?)
                     .unwrap_or(0)
                     .saturating_mul(self.bits);
-                let mask = (1u64 << self.bits) - 1;
+                let mask = 1u64.checked_shl(self.bits).unwrap_or(0).wrapping_sub(1);
                 let entry = value.checked_shr(shift).unwrap_or(0) & mask;
                 self.palette.get(usize::try_from(entry).ok()?)
             }

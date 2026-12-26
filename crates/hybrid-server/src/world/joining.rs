@@ -214,7 +214,21 @@ impl ServerWorld {
         global: &Global,
         frame: &std::sync::Arc<crate::frame::Frame>,
     ) {
-        if self.spawn_waiting.is_empty() || !global.systems.game.advancements_ready() {
+        if self.spawn_waiting.is_empty() {
+            return;
+        }
+        // Join events run in the joint input phase, which the ticks have while a join waits.
+        if global
+            .plugin
+            .plugins
+            .wants(hybrid_abi::events::event::PLAYER_JOIN)
+        {
+            wait_for_joint_input(global);
+            if !self.players.in_joint() {
+                return;
+            }
+        }
+        if !global.systems.game.advancements_ready() {
             return;
         }
         let radius = i32::from(PREPARE_CHUNK_RADIUS);
@@ -396,7 +410,10 @@ impl ServerWorld {
                 )
             });
             if let Some(message) = message.filter(|_| !back) {
-                global.roster.players.broadcast_system(message, false, None);
+                global
+                    .roster
+                    .players
+                    .broadcast_join(crate::player_list::Uuid(uuid), message);
             }
             crate::players::send_player_list(global, frame, uuid);
         }

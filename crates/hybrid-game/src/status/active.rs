@@ -13,13 +13,14 @@
 )]
 
 use hybrid_data::names;
-use hybrid_nbt::Tag;
+use hybrid_nbt::{Compound, Tag};
 use hybrid_world::entity::EntityId;
 
 use super::attribute::Attribute;
 use super::instance::{self, EffectInstance};
 use super::{MobEffect, Particle};
 pub use crate::gameplay_actions::{EffectChange, EffectVerdict, effect_action, effect_cause};
+use crate::state::mob::entity_nbt::NbtAttributes;
 
 /// The damage an effect deals.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -351,8 +352,24 @@ impl ActiveEffects {
         std::mem::take(&mut self.list)
     }
 
-    /// Restores saved effects (`readAdditionalSaveData`): no events, modifiers re-added.
+    /// Restores a player's saved effects without events and adds their modifiers: Vanilla saved
+    /// them with the player's attributes, older player files of this server lack them.
     pub fn load(&mut self, tag: Option<&Tag>) {
+        self.load_list(tag);
+        let list = std::mem::take(&mut self.list);
+        for e in &list {
+            self.add_modifiers(e);
+        }
+        self.list = list;
+    }
+
+    /// Restores saved effects in place of the active ones (`readAdditionalSaveData`): no events,
+    /// and the modifiers stay as they are.
+    pub fn load_list(&mut self, tag: Option<&Tag>) {
+        if !self.list.is_empty() {
+            self.list.clear();
+            self.mods.bump();
+        }
         for e in instance::list_from_nbt(tag) {
             match self.list.binary_search_by_key(&e.effect, |x| x.effect) {
                 Ok(i) => {
@@ -363,17 +380,34 @@ impl ActiveEffects {
                 Err(i) => self.list.insert(i, e),
             }
         }
-        let list = std::mem::take(&mut self.list);
-        for e in &list {
-            self.add_modifiers(e);
-        }
-        self.list = list;
         self.dirty = true;
     }
 
     /// The `active_effects` tag, `None` without effects.
     pub fn save(&self) -> Option<Tag> {
         (!self.list.is_empty()).then(|| instance::list_to_nbt(self.list.iter()))
+    }
+
+    /// Adds the modifiers the entity has from effects to the `attributes` list of `out`: Vanilla's
+    /// are permanent, and it does not add them again for the effects it loads. An effect that NBT
+    /// took away left its modifiers.
+    /// `base` is the entity's base value, `None` for an attribute it does not have.
+    pub fn save_modifiers(&self, out: &mut Compound, base: impl Fn(Attribute) -> Option<f64>) {
+        if self.modifiers.is_empty() {
+            return;
+        }
+        let mut given = NbtAttributes::default();
+        for e in hybrid_item::effect::all() {
+            for t in e.info().modifiers {
+                let mut own = self.modifiers.of(t.attribute);
+                if let Some(x) = own.find(|x| &*x.id == t.id)
+                    && let Some(base) = base(t.attribute)
+                {
+                    given.entry(t.attribute, base).modifiers.push(x.clone());
+                }
+            }
+        }
+        given.save(out);
     }
 
     /// `update_mob_effect` events for every active effect (joining, respawning in another

@@ -76,6 +76,15 @@ impl PluginHost {
     /// thread, no owner. `None` when no plugin listens; else whether a handler cancelled it
     /// (no answer), with `status` changed in place.
     pub fn server_list_ping(&self, status: &mut PingStatus) -> Option<bool> {
+        let (cancelled, withheld) = self.inner.names_withheld(|| self.ask_ping(status));
+        if withheld {
+            "[]".clone_into(&mut status.sample);
+        }
+        cancelled
+    }
+
+    /// Asks the handlers of [`Self::server_list_ping`].
+    fn ask_ping(&self, status: &mut PingStatus) -> Option<bool> {
         let kind = event::SERVER_LIST_PING;
         if !self.wants(kind) {
             return None;

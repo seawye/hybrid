@@ -708,12 +708,12 @@ impl Server {
             crate::world::decide_shared_input(&global)
         } else {
             crate::world::clear_shared_input(&global);
-            false
+            0
         };
         {
             let mut worlds = lent::LentWorlds::new(self);
-            if joint {
-                worlds.input(&mut outboxes);
+            if joint > 0 {
+                worlds.input(&mut outboxes, joint);
             }
             if global
                 .plugin

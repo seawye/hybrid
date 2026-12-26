@@ -17,6 +17,7 @@ mod chat;
 pub(crate) mod failure;
 mod game;
 mod packs;
+mod ping_names;
 pub(crate) mod removal_watch;
 mod server_events;
 

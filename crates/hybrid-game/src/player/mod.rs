@@ -43,6 +43,7 @@ pub use chat::{
 };
 pub use chorus::apply_pending_teleports;
 pub use connection::RESUME_ROUNDS;
+pub use connection::input_class;
 pub use data_sync::{DataSync, SentData};
 pub use dropping::{Dropped, after_drop_event, drop_event, drop_in_level, take_back_drop};
 pub use encode::{EQUIPMENT_SLOTS, all_entity_data, encode_update, encode_update_with, pose_id};

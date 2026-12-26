@@ -488,4 +488,40 @@ mod tests {
         ));
         assert_eq!(conn.taken_ahead, Some(false));
     }
+
+    /// Packets that came after the server decided the tick's joint input phase: the first that
+    /// needs the phase and all after it wait for the next tick in their order.
+    #[test]
+    fn held_packets_keep_their_order_for_the_next_tick() {
+        use crate::player::input_class::{ACT, MOVE};
+        use hybrid_protocol::packets::play::serverbound::{ClientTickEnd, ContainerClose};
+        let (tx, inbound) = inbound_queue(8);
+        let mut conn = Connection::new(
+            std::sync::Arc::new(crate::player::NoSink),
+            inbound,
+            hybrid_base::Vec3::ZERO,
+            true,
+            true,
+            &ChatSettings::default(),
+            std::sync::Arc::default(),
+        );
+        let close = ServerboundPlay::ContainerClose(ContainerClose { container_id: 1 });
+        let end = ServerboundPlay::ClientTickEnd(ClientTickEnd);
+        for (seq, packet) in (0u64..).zip([end.clone(), close, end]) {
+            assert!(tx.try_send(Inbound { seq, packet }));
+        }
+        let seqs = |conn: &Connection| conn.taken.iter().map(|i| i.seq).collect::<Vec<_>>();
+        conn.take_tick(8);
+        assert!(conn.hold_input(ACT));
+        assert_eq!(seqs(&conn), [0]);
+        assert!(tx.try_send(Inbound {
+            seq: 3,
+            packet: ServerboundPlay::ClientTickEnd(ClientTickEnd),
+        }));
+        conn.taken_ahead = None;
+        conn.take_tick(8);
+        assert_eq!(seqs(&conn), [1, 2, 3]);
+        assert!(conn.hold_input(MOVE));
+        assert_eq!(seqs(&conn), [1]);
+    }
 }

@@ -175,9 +175,15 @@ impl Inner {
             child_state::CRASHED => (false, true, Some("it crashed".into())),
             _ => return Err(Error::invalid("unknown child state")),
         };
+        if matches!(state, child_state::DISABLED | child_state::CRASHED) {
+            self.withhold_names(&child);
+        }
         child.set_stopped(why);
         child.child_loading.store(loading, Ordering::Release);
         child.enabled.store(enabled, Ordering::Release);
+        if state == child_state::ENABLED {
+            self.release_names(&child.key());
+        }
         Ok(())
     }
 
@@ -199,6 +205,7 @@ impl Inner {
 
     /// Disables a child, drops its registrations and its commands, and refuses its id.
     fn drop_child(&self, child: &Plugin) {
+        self.withhold_names(child);
         child.child_loading.store(false, Ordering::Release);
         child.enabled.store(false, Ordering::Release);
         self.forget(child.local);

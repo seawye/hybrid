@@ -19,9 +19,9 @@ use hybrid_base::hash::FxHashMap;
 use hybrid_protocol::SharedPacket;
 use hybrid_protocol::packets::play::clientbound::SetEntityData;
 use hybrid_protocol::types::RawBytes;
-use hybrid_world::entity::EntityId;
+use hybrid_world::entity::{EntityId, EntityRef};
 
-use super::encode::entity_data;
+use super::encode::entity_items;
 use crate::state::Entities;
 
 /// The values of an entity as last sent: every item's encoding and where each one starts.
@@ -37,15 +37,21 @@ struct Sent {
 impl Sent {
     /// The items as `(index, encoding)`.
     fn iter(&self) -> impl Iterator<Item = (u8, &[u8])> {
-        let ends = self.starts.iter().skip(1).copied().chain(std::iter::once(
-            u32::try_from(self.items.len()).unwrap_or(u32::MAX),
-        ));
-        self.starts.iter().zip(ends).filter_map(|(&start, end)| {
-            let item = self
-                .items
-                .get(usize::try_from(start).ok()?..usize::try_from(end).ok()?)?;
-            Some((*item.first()?, item))
-        })
+        split(&self.items, &self.starts)
+    }
+
+    /// Takes the items of `now`, in place where they are as long as before.
+    fn replace(&mut self, now: &Encoded) {
+        fn set<T: Copy>(old: &mut Box<[T]>, new: &[T]) {
+            if old.len() == new.len() {
+                old.copy_from_slice(new);
+            } else {
+                *old = new.into();
+            }
+        }
+        set(&mut self.items, &now.items);
+        set(&mut self.starts, &now.starts);
+        self.pending = 0;
     }
 
     /// Whether the item `index` holds `item`.
@@ -56,6 +62,36 @@ impl Sent {
     /// The items as a bit per index.
     fn mask(&self) -> u64 {
         self.iter().fold(0, |m, (i, _)| m | bit(i))
+    }
+}
+
+/// The items of `items`, which begin at `starts`, as `(index, encoding)`.
+fn split<'a>(items: &'a [u8], starts: &'a [u32]) -> impl Iterator<Item = (u8, &'a [u8])> {
+    let ends = starts.iter().skip(1).copied().chain(std::iter::once(
+        u32::try_from(items.len()).unwrap_or(u32::MAX),
+    ));
+    starts.iter().zip(ends).filter_map(|(&start, end)| {
+        let item = items.get(usize::try_from(start).ok()?..usize::try_from(end).ok()?)?;
+        Some((*item.first()?, item))
+    })
+}
+
+/// The values of one entity as they are now; its buffers serve one entity after the other.
+#[derive(Debug, Default)]
+struct Encoded {
+    items: Vec<u8>,
+    starts: Vec<u32>,
+}
+
+impl Encoded {
+    /// Encodes the values of `entity`, all or those that differ from their defaults (without
+    /// the terminator).
+    fn encode(&mut self, entity: &EntityRef<'_>, entities: &Entities, all: bool) {
+        self.items.clear();
+        self.starts.clear();
+        STARTS.with_borrow_mut(|s| *s = Some(std::mem::take(&mut self.starts)));
+        entity_items(&mut self.items, entity, entities, all);
+        self.starts = STARTS.with_borrow_mut(Option::take).unwrap_or_default();
     }
 }
 
@@ -73,13 +109,11 @@ fn all_items(entities: &Entities, id: EntityId) -> Option<Sent> {
 /// terminator), and the start of each item.
 fn items_of(entities: &Entities, id: EntityId, all: bool) -> Option<Sent> {
     let entity = entities.store.get(id)?;
-    STARTS.with_borrow_mut(|s| *s = Some(Vec::new()));
-    let mut items = entity_data(&entity, entities, all).unwrap_or_default();
-    let starts = STARTS.with_borrow_mut(Option::take).unwrap_or_default();
-    items.pop();
+    let mut now = Encoded::default();
+    now.encode(&entity, entities, all);
     Some(Sent {
-        items: items.into_boxed_slice(),
-        starts: starts.into_boxed_slice(),
+        items: now.items.into_boxed_slice(),
+        starts: now.starts.into_boxed_slice(),
         pending: 0,
     })
 }
@@ -92,6 +126,8 @@ pub struct SentData(Sent);
 #[derive(Debug, Default)]
 pub struct DataSync {
     sent: FxHashMap<EntityId, Sent>,
+    /// The buffers of [`DataSync::changed_items`].
+    now: Encoded,
 }
 
 impl DataSync {
@@ -160,28 +196,32 @@ impl DataSync {
 
     /// The items of [`Self::changes`] with their terminator.
     fn changed_items(&mut self, entities: &Entities, id: EntityId) -> Option<Vec<u8>> {
-        let now = all_items(entities, id)?;
         let forced = entities.store.forced_data(id);
-        let before = self.sent.get(&id);
-        let fresh = match before {
-            None => items_of(entities, id, false),
-            Some(_) => None,
-        };
         let mut out = Vec::new();
-        for (index, item) in now.iter() {
-            let dirty = forced & bit(index) != 0
-                || match (before, &fresh) {
-                    (Some(before), _) => {
-                        before.pending & bit(index) != 0 || !before.holds(index, item)
+        if let Some(before) = self.sent.get_mut(&id) {
+            let entity = entities.store.get(id)?;
+            self.now.encode(&entity, entities, true);
+            {
+                // The items keep their places from one update to the next.
+                let mut old = before.iter();
+                for (index, item) in split(&self.now.items, &self.now.starts) {
+                    let same = old.next() == Some((index, item)) || before.holds(index, item);
+                    if !same || (forced | before.pending) & bit(index) != 0 {
+                        out.extend_from_slice(item);
                     }
-                    (None, Some(fresh)) => fresh.iter().any(|(i, _)| i == index),
-                    (None, None) => false,
-                };
-            if dirty {
-                out.extend_from_slice(item);
+                }
             }
+            before.replace(&self.now);
+        } else {
+            let now = all_items(entities, id)?;
+            let fresh = items_of(entities, id, false).map_or(0, |n| n.mask());
+            for (index, item) in now.iter() {
+                if (forced | fresh) & bit(index) != 0 {
+                    out.extend_from_slice(item);
+                }
+            }
+            self.note(entities, id, now);
         }
-        self.note(entities, id, now);
         (!out.is_empty()).then(|| {
             out.push(0xFF);
             out

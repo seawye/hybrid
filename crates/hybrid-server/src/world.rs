@@ -58,7 +58,9 @@ pub(crate) mod idle;
 mod initial_spawn;
 mod joining;
 mod joint_input;
-pub(crate) use joint_input::{clear_shared_input, decide_shared_input, shared_input};
+pub(crate) use joint_input::{
+    clear_shared_input, decide_shared_input, joint_classes, wait_for_joint_input,
+};
 mod lead;
 mod night_skip;
 mod portal_command;

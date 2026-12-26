@@ -217,6 +217,13 @@ fn listeners_rewrite_and_cancel_single_and_shared_packets() {
         tap.filter(Out::Untapped(vec![8, 1]), &mut codec),
         Some(Out::Untapped(_))
     ));
+    // One for play goes out in play only.
+    let mut playing = |state| {
+        assert!(tap.filter(Out::State(state), &mut codec).is_none());
+        tap.filter(Out::Playing(vec![8, 1]), &mut codec).is_some()
+    };
+    assert!(!playing(State::Configuration));
+    assert!(playing(State::Play));
 
     // A broadcast: every receiver gets the one replacement.
     let shared = Arc::new(SharedPacket::new(vec![9, 1]));

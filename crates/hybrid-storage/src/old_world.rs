@@ -535,6 +535,7 @@ impl Job {
                 let context = ChunkContext {
                     dimension: &task.dimension,
                     generator: self.generator(&task.dimension),
+                    room: pre120::WORLD_ROOM,
                 };
                 pre120::upgrade_chunk(root, context)?;
                 let mut current = root.clone();

@@ -50,6 +50,16 @@ pub struct PlayerValues {
     pub props: [f64; PLAYER_PROPS],
 }
 
+/// What plugins told a player about one entity.
+#[derive(Debug)]
+pub struct Told {
+    /// What the votes come to: not to see it while one of them says so.
+    pub(crate) visible: bool,
+    /// The number of each plugin that said something (`None`: the server itself), and whether
+    /// it shows the entity.
+    pub(crate) votes: Vec<(Option<u32>, bool)>,
+}
+
 /// What a player's world last published of it ([`Presence::publish`]).
 #[derive(Debug, Default)]
 pub struct Presence {
@@ -57,10 +67,10 @@ pub struct Presence {
     /// Published at the end of the world's tick while plugins are loaded.
     pub(crate) values: Mutex<Slots<PlayerValues>>,
     pub(crate) hidden: std::sync::atomic::AtomicBool,
-    /// The entities and players (by UUID) plugins told this player to see (true) or not to see
-    /// (false) otherwise than by their default. The only place that keeps it: every world and
-    /// the player list read it here.
-    pub(crate) told: std::sync::RwLock<hybrid_base::hash::FxHashMap<u128, bool>>,
+    /// The entities and players (by UUID) plugins told this player not to see, or to see
+    /// although they are hidden by default. The only place that keeps it: every world and the
+    /// player list read it here.
+    pub(crate) told: std::sync::RwLock<hybrid_base::hash::FxHashMap<u128, Told>>,
     /// Whether `told` holds anything: what everybody asks first.
     pub(crate) has_told: std::sync::atomic::AtomicBool,
     pub(crate) item_use: std::sync::atomic::AtomicU8,

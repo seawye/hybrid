@@ -126,8 +126,8 @@ fn set_visible_by_default(w: &mut PluginWorld<'_>, id: EntityId, value: f64) -> 
     for (_, player) in entities.all_players_mut() {
         player.connection.movement.chunk_move = true;
     }
-    // PlayerData may be lent to an event. The roster holds the same connection. What the
-    // players were told about it goes, as `resetAndHideEntity` and `resetAndShowEntity` do.
+    // PlayerData may be lent to an event. The roster holds the same connection.
+    let plugin = hybrid_plugin_host::api::calling_plugin_number();
     let players = &w.1.parts().roster.players;
     let own = players.presence(crate::player_list::Uuid(uuid));
     let tab = players.change_sight(uuid, |players| {
@@ -135,7 +135,7 @@ fn set_visible_by_default(w: &mut PluginWorld<'_>, id: EntityId, value: f64) -> 
             presence.set_hidden_by_default(hidden);
         }
         for p in players {
-            p.presence.tell(uuid, None);
+            p.presence.default_changed(uuid, plugin);
         }
     });
     if hidden {

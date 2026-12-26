@@ -644,6 +644,10 @@ impl Survival {
             }
         }
         out.insert("attributes", self.attributes.to_list());
+        self.effects.save_modifiers(out, |a| {
+            let own = self.effects.modifiers.base(a);
+            Some(own.unwrap_or_else(|| a.base_of(hybrid_data::entity::ids::PLAYER)))
+        });
         self.portal.save(out);
         self.tracking.save(out);
         self.food.save(out);

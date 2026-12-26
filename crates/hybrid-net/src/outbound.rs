@@ -40,6 +40,8 @@ pub(crate) enum Out {
     Batch(Vec<u8>, Option<usize>, BatchMark),
     /// An encoded packet body the listeners of the packet tap do not see.
     Untapped(Vec<u8>),
+    /// As [`Out::Untapped`], for the play state only: dropped once that has ended.
+    Playing(Vec<u8>),
     /// Compression on from here (after `login_acknowledged`).
     Compression(i32),
     /// Encryption with this key and IV from here on (the 26.4 login).
@@ -85,7 +87,7 @@ impl Out {
     /// The bytes this message counts against the connection's outbound limit.
     fn queued(&self) -> usize {
         match self {
-            Out::Body(body) | Out::Untapped(body) => charge(body.len()),
+            Out::Body(body) | Out::Untapped(body) | Out::Playing(body) => charge(body.len()),
             Out::Shared(packet) => charge(packet.len()),
             Out::Batch(frames, ..) => frames.len(),
             _ => 0,
@@ -345,6 +347,13 @@ impl Outbound {
         sent
     }
 
+    /// As [`Self::send_untapped`], for a body of the play state: it is dropped when that has
+    /// ended before the body's turn, and always waits for that turn.
+    pub(crate) fn send_playing(&self, body: Vec<u8>) -> bool {
+        let n = body.len();
+        self.push(Out::Playing(body), n)
+    }
+
     /// Shows the listeners of `tap` a received packet of this connection with `f`, in the
     /// connection's turn ([`Urgent`]); without serverbound listeners just runs `f`.
     #[inline]
@@ -592,6 +601,7 @@ impl OutTap {
                 self.state = state;
                 None
             }
+            Out::Playing(body) => (self.state == State::Play).then_some(Out::Untapped(body)),
             Out::Player(player, address) => {
                 self.peer.player = player;
                 self.peer.address = Some(address);
@@ -991,7 +1001,7 @@ impl Wire {
                 *adapter = Some(a);
                 true
             }
-            Out::State(_) | Out::Player(..) | Out::Wake => true,
+            Out::State(_) | Out::Player(..) | Out::Playing(_) | Out::Wake => true,
             Out::Close | Out::Detach(_) => false,
         }
     }
@@ -1361,6 +1371,7 @@ pub(crate) async fn virtual_writer(
                 | Out::Resume(_)
                 | Out::State(_)
                 | Out::Player(..)
+                | Out::Playing(_)
                 | Out::Wake => continue,
                 Out::Close | Out::Detach(_) => break 'messages,
             };

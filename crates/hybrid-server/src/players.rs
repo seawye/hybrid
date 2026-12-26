@@ -981,6 +981,7 @@ pub(crate) fn player_entry(
         },
         sink: Arc::clone(&arrival.sink),
         inbox: Arc::clone(&arrival.inbox),
+        inbound: arrival.inbound.peek(),
         ip: address.ip().to_string(),
         port: address.port(),
         allows_listing: arrival.client.allows_listing,
