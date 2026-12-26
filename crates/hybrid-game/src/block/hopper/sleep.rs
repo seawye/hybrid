@@ -2,7 +2,7 @@
 //! skips the next attempts until something the attempt reads changes. The attempt is a
 //! function of the hopper's own stacks and state, the blocks in front and above (with the
 //! other halves of double chests there), their block entities, the entities where the hopper
-//! looks for container entities and items, and the plugins listening to hopper events; while
+//! looks for container entities and items, and the answers of plugins it asked; while
 //! none of these changes, it would move nothing again. Every transfer still runs Vanilla's
 //! code in the tick Vanilla runs it.
 
@@ -43,13 +43,14 @@ impl PartialEq for Sleep {
     }
 }
 
-/// Whether hoppers of this level may sleep now: the rule is on and no plugin listens to the
-/// hopper's search, move or pick-up events (plugins may expect them every tick).
-fn allowed(level: &Level) -> bool {
+/// Whether a hopper may sleep now after an attempt that came to no move of an item (or did:
+/// `moves`): the rule is on and the attempt asked plugins nothing. They hear of every search, and
+/// of a move they may refuse now and allow later. An item to pick up keeps the hopper awake by
+/// itself ([`Sleep::holds`]).
+fn allowed(level: &Level, moves: bool) -> bool {
     level.settings.hopper_sleep
         && !level.wants_hook(EventKind::HopperSearch)
-        && !level.wants_hook(EventKind::InventoryMoveItem)
-        && !level.wants_hook(EventKind::InventoryPickupItem)
+        && !(moves && level.wants_hook(EventKind::InventoryMoveItem))
 }
 
 /// What an attempt starts from: whether it may put the hopper to sleep, and the change marks
@@ -59,18 +60,31 @@ pub(super) struct Mark(Option<(u64, (u64, u64))>);
 impl Mark {
     /// Before an attempt.
     pub(super) fn before(level: &Level) -> Mark {
-        Mark(allowed(level).then(|| marks(level)))
+        Mark(allowed(level, false).then(|| marks(level)))
     }
 
     /// After an attempt that moved nothing: when it changed no block and no block entity
-    /// either, the hopper at `pos` sleeps until something it read changes.
-    pub(super) fn moved_nothing(self, level: &mut Level, pos: BlockPos, state: BlockState) {
+    /// either, the hopper at `pos` sleeps until something it read changes. `moves`: the attempt
+    /// came to a move plugins are asked about.
+    pub(super) fn moved_nothing(
+        self,
+        level: &mut Level,
+        pos: BlockPos,
+        state: BlockState,
+        moves: bool,
+    ) {
         if let Some(before) = self.0
             && before == marks(level)
+            && allowed(level, moves)
         {
             let sleep = watch(level, pos, state, before.0);
             if let Some(BlockEntity::Hopper(h)) = level.block_entities.get_mut_unchanged(pos) {
-                h.sleep = sleep;
+                let asked_at = h.sleep.asked_at;
+                h.sleep = Sleep {
+                    moves,
+                    asked_at,
+                    ..sleep
+                };
             }
         }
     }
@@ -93,7 +107,7 @@ pub(super) fn asleep(level: &mut Level, pos: BlockPos, state: BlockState) -> boo
     let Some(since) = h.sleep.since else {
         return false;
     };
-    if allowed(level) && h.sleep.holds(level, pos, state, since) {
+    if allowed(level, h.sleep.moves) && h.sleep.holds(level, pos, state, since) {
         return true;
     }
     if let Some(BlockEntity::Hopper(h)) = level.block_entities.get_mut_unchanged(pos) {

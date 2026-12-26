@@ -45,6 +45,10 @@ pub(crate) mod sleep {
         /// The blocks in front and above, and the other halves of double chests there.
         pub(crate) watched: [Watched; 4],
         pub(crate) len: u8,
+        /// The attempt came to a move plugins are asked about.
+        pub(crate) moves: bool,
+        /// When plugins were last asked about a move that found no room, asleep or awake.
+        pub(crate) asked_at: Option<i64>,
         /// No block container in front: container entities there count.
         pub(crate) entities_front: bool,
         /// No block container above: container entities and items above count.

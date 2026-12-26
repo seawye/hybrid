@@ -19,6 +19,9 @@ use crate::state::level::Level;
 use crate::state::level::block_entity::BlockEntity;
 use crate::update;
 
+mod asking;
+#[cfg(test)]
+mod asking_tests;
 #[cfg(test)]
 mod plugin_write_tests;
 mod sleep;
@@ -80,9 +83,11 @@ fn entity_inside(
     if hopper.cooldown_time > 0 || !state.flag(ENABLED) {
         return;
     }
-    let changed = transfer_with(level, pos, state, |level| {
+    let mut attempt = asking::Attempt::begin(level, pos);
+    let changed = transfer_with(level, pos, state, &mut attempt, |level, _| {
         add_item_entity(level, ContainerRef::Block(pos), entity)
     });
+    attempt.end(level, pos);
     if changed {
         let speed = level.settings.hopper_transfer_cooldown;
         if let Some(BlockEntity::Hopper(hopper)) = level.block_entity_mut(pos) {
@@ -159,16 +164,25 @@ pub fn push_items_tick(level: &mut Level, pos: BlockPos, state: BlockState) {
 /// falls asleep.
 fn try_move(level: &mut Level, pos: BlockPos, state: BlockState) -> bool {
     let mark = sleep::Mark::before(level);
-    let moved = transfer(level, pos, state);
+    let mut attempt = asking::Attempt::begin(level, pos);
+    let moved = transfer_with(level, pos, state, &mut attempt, |level, attempt| {
+        suck_in_items(level, pos, attempt)
+    });
+    attempt.end(level, pos);
     if !moved {
-        mark.moved_nothing(level, pos, state);
+        mark.moved_nothing(level, pos, state, attempt.moves);
     }
     moved
 }
 
 /// `ejectItems` and `suckInItems` of `tryMoveItems`: whether an item moved.
 pub fn transfer(level: &mut Level, pos: BlockPos, state: BlockState) -> bool {
-    transfer_with(level, pos, state, |level| suck_in_items(level, pos))
+    let mut attempt = asking::Attempt::begin(level, pos);
+    let moved = transfer_with(level, pos, state, &mut attempt, |level, attempt| {
+        suck_in_items(level, pos, attempt)
+    });
+    attempt.end(level, pos);
+    moved
 }
 
 /// `tryMoveItems` with its `suckInItems` supplier `suck`: whether an item moved.
@@ -176,7 +190,8 @@ fn transfer_with(
     level: &mut Level,
     pos: BlockPos,
     state: BlockState,
-    suck: impl FnOnce(&mut Level) -> bool,
+    attempt: &mut asking::Attempt,
+    suck: impl FnOnce(&mut Level, &mut asking::Attempt) -> bool,
 ) -> bool {
     let mut changed = false;
     // `isEmpty` unpacks the hopper's loot table.
@@ -185,7 +200,7 @@ fn transfer_with(
     }
     let empty = hopper_items(level, pos).is_none_or(|items| items.iter().all(ItemStack::is_empty));
     if !empty {
-        changed = eject_items(level, pos, state);
+        changed = eject_items(level, pos, state, attempt);
     }
     let full = hopper_items(level, pos).is_none_or(|items| {
         items
@@ -193,7 +208,7 @@ fn transfer_with(
             .all(|s| !s.is_empty() && s.count == item::max_stack_size(s))
     });
     if !full {
-        changed |= suck(level);
+        changed |= suck(level, attempt);
     }
     changed
 }
@@ -206,7 +221,12 @@ fn hopper_items(level: &Level, pos: BlockPos) -> Option<&[ItemStack]> {
 }
 
 /// `ejectItems`: one item of the first slot that fits goes into the container in front.
-fn eject_items(level: &mut Level, pos: BlockPos, state: BlockState) -> bool {
+fn eject_items(
+    level: &mut Level,
+    pos: BlockPos,
+    state: BlockState,
+    attempt: &mut asking::Attempt,
+) -> bool {
     let facing = state.get(FACING).unwrap_or(Direction::Down);
     let front = pos.relative(facing);
     let target = ContainerRef::at_point(level, center(front));
@@ -236,7 +256,14 @@ fn eject_items(level: &mut Level, pos: BlockPos, state: BlockState) -> bool {
             continue;
         }
         let writes = level.plugin_writes();
-        let Some(moved) = move_event(level, source, target, &stack, None) else {
+        let asks = attempt.asks(level, target, &stack, Some(face));
+        let moved = if asks {
+            move_event_dir(level, source, target, &stack, None, true)
+        } else {
+            Some(stack.with_count(1))
+        };
+        let Some(moved) = moved else {
+            wait_after_cancel(level, source);
             return false;
         };
         if !unchanged_by_plugins(level, writes, (source, slot, &stack), target) {
@@ -255,8 +282,20 @@ fn eject_items(level: &mut Level, pos: BlockPos, state: BlockState) -> bool {
         if let Some(s) = source.get_mut(level, slot) {
             *s = stack;
         }
+        attempt.no_room |= asks;
     }
     false
+}
+
+/// A hopper whose move plugins cancelled tries again after the transfer cooldown, as on Paper
+/// (a hopper minecart in the next tick).
+fn wait_after_cancel(level: &mut Level, hopper: ContainerRef) {
+    let wait = level.settings.hopper_transfer_cooldown;
+    if let ContainerRef::Block(pos) = hopper
+        && let Some(BlockEntity::Hopper(h)) = level.block_entities.get_mut_unchanged(pos)
+    {
+        h.cooldown_time = wait;
+    }
 }
 
 /// After a move took one item of `stack` out of `slot` and placed something: a changed stack
@@ -292,9 +331,24 @@ pub(super) fn move_event(
     stack: &ItemStack,
     minecart: Option<hybrid_world::entity::EntityId>,
 ) -> Option<ItemStack> {
+    move_event_dir(level, from, to, stack, minecart, true)
+}
+
+fn move_event_dir(
+    level: &mut Level,
+    from: ContainerRef,
+    to: ContainerRef,
+    stack: &ItemStack,
+    minecart: Option<hybrid_world::entity::EntityId>,
+    pushes: bool,
+) -> Option<ItemStack> {
     let one = stack.with_count(1);
     let Some(hooks) = level.hooks_for(EventKind::InventoryMoveItem) else {
         return Some(one);
+    };
+    let entity_of = |c: ContainerRef| match c {
+        ContainerRef::Entity(id) => level.entities.store.get(id).map_or(0, |e| e.uuid()),
+        ContainerRef::Block(_) | ContainerRef::Double(..) | ContainerRef::Composter(..) => 0,
     };
     let at = |c: ContainerRef| match c {
         ContainerRef::Block(p) | ContainerRef::Double(p, _) | ContainerRef::Composter(p, _) => {
@@ -312,7 +366,9 @@ pub(super) fn move_event(
         entity: minecart
             .and_then(|id| level.entities.store.get(id))
             .map_or(0, |e| e.uuid()),
+        source: entity_of(if pushes { to } else { from }),
         item: crate::hooks::item_snbt(&one),
+        value: i64::from(pushes),
         ..crate::hooks::Event::new(EventKind::InventoryMoveItem)
     };
     hooks.event_level(&mut crate::hooks::LentLevel::of(level), &mut ev);
@@ -379,8 +435,8 @@ fn center(pos: BlockPos) -> Vec3 {
 }
 
 /// `suckInItems`: one item from the container above, or item entities above.
-fn suck_in_items(level: &mut Level, pos: BlockPos) -> bool {
-    suck(level, ContainerRef::Block(pos), center(pos), true)
+fn suck_in_items(level: &mut Level, pos: BlockPos, attempt: &mut asking::Attempt) -> bool {
+    suck(level, ContainerRef::Block(pos), center(pos), true, attempt)
 }
 
 /// `HopperBlockEntity.suckInItems(level, hopper)` for a hopper minecart whose `getLevelX/Y/Z`
@@ -390,12 +446,20 @@ pub fn suck_into_entity(
     id: hybrid_world::entity::EntityId,
     point: Vec3,
 ) -> bool {
-    suck(level, ContainerRef::Entity(id), point, false)
+    // A hopper minecart asks plugins in every tick, as on Paper.
+    let attempt = &mut asking::Attempt::default();
+    suck(level, ContainerRef::Entity(id), point, false, attempt)
 }
 
 /// `suckInItems` of a hopper at `point` (`getLevelX/Y/Z`); `grid_aligned` for hopper blocks
 /// (a full block above stops them).
-fn suck(level: &mut Level, me: ContainerRef, point: Vec3, grid_aligned: bool) -> bool {
+fn suck(
+    level: &mut Level,
+    me: ContainerRef,
+    point: Vec3,
+    grid_aligned: bool,
+    attempt: &mut asking::Attempt,
+) -> bool {
     let above_point = Vec3::new(point.x, point.y + 1.0, point.z);
     let above = BlockPos::containing(above_point.x, above_point.y, above_point.z);
     let mut source = ContainerRef::at_point(level, above_point);
@@ -426,7 +490,14 @@ fn suck(level: &mut Level, me: ContainerRef, point: Vec3, grid_aligned: bool) ->
                 _ => None,
             };
             let writes = level.plugin_writes();
-            let Some(moved) = move_event(level, source, me, &stack, minecart) else {
+            let asks = attempt.asks(level, me, &stack, None);
+            let moved = if asks {
+                move_event_dir(level, source, me, &stack, minecart, false)
+            } else {
+                Some(stack.with_count(1))
+            };
+            let Some(moved) = moved else {
+                wait_after_cancel(level, me);
                 return false;
             };
             if !unchanged_by_plugins(level, writes, (source, slot, &stack), me) {
@@ -445,6 +516,7 @@ fn suck(level: &mut Level, me: ContainerRef, point: Vec3, grid_aligned: bool) ->
                 if let Some(s) = source.get_mut(level, slot) {
                     *s = stack;
                 }
+                attempt.no_room |= asks;
                 continue;
             }
             let rest = add_item(level, Some(source), me, moved, None);
@@ -454,6 +526,7 @@ fn suck(level: &mut Level, me: ContainerRef, point: Vec3, grid_aligned: bool) ->
                 source.set_changed(level);
                 return true;
             }
+            attempt.no_room |= asks;
         }
         return false;
     }
