@@ -40,7 +40,7 @@ pub enum RoomKind {
 }
 
 /// A room cell in the procedural facility grid.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct RoomNode {
     pub id: u16,
     pub zone: ZoneId,
@@ -49,6 +49,21 @@ pub struct RoomNode {
     pub grid_z: i32,
     pub origin: BlockPos,
 }
+
+impl PartialEq for RoomNode {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.zone == other.zone
+            && self.kind == other.kind
+            && self.grid_x == other.grid_x
+            && self.grid_z == other.grid_z
+            && self.origin.x == other.origin.x
+            && self.origin.y == other.origin.y
+            && self.origin.z == other.origin.z
+    }
+}
+
+impl Eq for RoomNode {}
 
 impl RoomNode {
     pub fn center_vec3(&self) -> Vec3 {
@@ -71,7 +86,7 @@ pub enum DoorKind {
 }
 
 /// Interactive facility door tracked server-side.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct FacilityDoor {
     pub id: u32,
     pub pos: BlockPos,
@@ -84,6 +99,25 @@ pub struct FacilityDoor {
     pub required_perms: u16,
     pub required_clearance: u8,
 }
+
+impl PartialEq for FacilityDoor {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.pos.x == other.pos.x
+            && self.pos.y == other.pos.y
+            && self.pos.z == other.pos.z
+            && self.zone == other.zone
+            && self.kind == other.kind
+            && self.open == other.open
+            && self.locked == other.locked
+            && self.destroyed == other.destroyed
+            && self.breakable == other.breakable
+            && self.required_perms == other.required_perms
+            && self.required_clearance == other.required_clearance
+    }
+}
+
+impl Eq for FacilityDoor {}
 
 impl FacilityDoor {
     pub fn can_open_with(&self, tier: KeycardTier, is_scp106: bool) -> bool {
@@ -115,7 +149,7 @@ impl FacilityDoor {
 }
 
 /// Tesla gate hazard in Heavy Containment.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct TeslaGate {
     pub id: u32,
     pub zone: ZoneId,
@@ -125,6 +159,21 @@ pub struct TeslaGate {
     pub shocking: bool,
     pub cooldown_ticks: u16,
     pub shock_ticks: u16,
+}
+
+impl PartialEq for TeslaGate {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.zone == other.zone
+            && self.center.x == other.center.x
+            && self.center.y == other.center.y
+            && self.center.z == other.center.z
+            && self.trigger_radius == other.trigger_radius
+            && self.active == other.active
+            && self.shocking == other.shocking
+            && self.cooldown_ticks == other.cooldown_ticks
+            && self.shock_ticks == other.shock_ticks
+    }
 }
 
 impl TeslaGate {
@@ -138,7 +187,7 @@ impl TeslaGate {
 }
 
 /// Two-floor facility elevator shaft.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Elevator {
     pub id: u16,
     pub name: &'static str,
@@ -147,6 +196,22 @@ pub struct Elevator {
     pub current_floor: u8,
     pub moving: bool,
     pub move_ticks_left: u16,
+}
+
+impl PartialEq for Elevator {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.name == other.name
+            && self.floor_a.x == other.floor_a.x
+            && self.floor_a.y == other.floor_a.y
+            && self.floor_a.z == other.floor_a.z
+            && self.floor_b.x == other.floor_b.x
+            && self.floor_b.y == other.floor_b.y
+            && self.floor_b.z == other.floor_b.z
+            && self.current_floor == other.current_floor
+            && self.moving == other.moving
+            && self.move_ticks_left == other.move_ticks_left
+    }
 }
 
 impl Elevator {
@@ -167,7 +232,7 @@ impl Elevator {
         self.move_ticks_left = self.move_ticks_left.saturating_sub(1);
         if self.move_ticks_left == 0 {
             self.moving = false;
-            self.current_floor = if self.current_floor == 0 { 1 } else { 0 };
+            self.current_floor = u8::from(self.current_floor == 0);
             return Some(self.current_floor);
         }
         None
@@ -325,12 +390,27 @@ impl DecontaminationState {
 }
 
 /// Facility Intercom broadcast state.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub struct IntercomState {
     pub active_speaker: Option<(Uuid, String)>,
     pub remaining_ticks: u16,
     pub cooldown_ticks: u16,
 }
+
+impl PartialEq for IntercomState {
+    fn eq(&self, other: &Self) -> bool {
+        let speaker_eq = match (&self.active_speaker, &other.active_speaker) {
+            (Some((ua, sa)), Some((ub, sb))) => ua.to_u128() == ub.to_u128() && sa == sb,
+            (None, None) => true,
+            _ => false,
+        };
+        speaker_eq
+            && self.remaining_ticks == other.remaining_ticks
+            && self.cooldown_ticks == other.cooldown_ticks
+    }
+}
+
+impl Eq for IntercomState {}
 
 impl IntercomState {
     pub fn try_start(&mut self, speaker: Uuid, name: String) -> Result<(), &'static str> {
@@ -1053,7 +1133,7 @@ mod tests {
             },
             2.0,
         );
-        assert!(!broken.is_empty());
+        assert_ne!(broken.len(), 0);
 
         facility.reset_for_new_round();
         assert_eq!(facility.warhead.status, WarheadStatus::Idle);
@@ -1067,7 +1147,8 @@ mod tests {
         let center = facility.teslas[0].center;
         let p = Uuid::from_u128(99);
         let (shocked, updates) = facility.step_teslas(&[(p, center)]);
-        assert_eq!(shocked, vec![p]);
+        assert_eq!(shocked.len(), 1);
+        assert_eq!(shocked[0].to_u128(), p.to_u128());
         assert_eq!(updates.len(), 1);
     }
 }

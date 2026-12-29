@@ -21,7 +21,10 @@ pub mod perms {
 
 /// Returns the permission bitmask granted by a keycard tier.
 pub const fn keycard_permissions(tier: KeycardTier) -> u16 {
-    use perms::*;
+    use perms::{
+        ARMORY_1, ARMORY_2, CHECKPOINT, CONTAINMENT_1, CONTAINMENT_2, CONTAINMENT_3, GATE,
+        INTERCOM, WARHEAD,
+    };
     match tier {
         KeycardTier::None => 0,
         KeycardTier::Janitor => CONTAINMENT_1,
@@ -62,63 +65,73 @@ pub struct FirearmSpec {
     pub range: f64,
 }
 
+const COM15_SPEC: FirearmSpec = FirearmSpec {
+    kind: ScpItemKind::Com15,
+    name: "COM-15",
+    mag_size: 15,
+    damage: 24.0,
+    fire_cooldown_ms: 180,
+    reload_ms: 1600,
+    spread_deg: 1.5,
+    recoil: 1.2,
+    range: 42.0,
+};
+
+const FSP9_SPEC: FirearmSpec = FirearmSpec {
+    kind: ScpItemKind::Fsp9,
+    name: "FSP-9",
+    mag_size: 30,
+    damage: 20.0,
+    fire_cooldown_ms: 95,
+    reload_ms: 2100,
+    spread_deg: 2.2,
+    recoil: 0.9,
+    range: 48.0,
+};
+
+const CROSSVEC_SPEC: FirearmSpec = FirearmSpec {
+    kind: ScpItemKind::Crossvec,
+    name: "Crossvec",
+    mag_size: 40,
+    damage: 23.0,
+    fire_cooldown_ms: 85,
+    reload_ms: 2400,
+    spread_deg: 1.8,
+    recoil: 1.0,
+    range: 55.0,
+};
+
+const E11SR_SPEC: FirearmSpec = FirearmSpec {
+    kind: ScpItemKind::E11Sr,
+    name: "MTF-E11-SR",
+    mag_size: 35,
+    damage: 28.0,
+    fire_cooldown_ms: 105,
+    reload_ms: 2500,
+    spread_deg: 1.1,
+    recoil: 1.15,
+    range: 75.0,
+};
+
+const LOGICER_SPEC: FirearmSpec = FirearmSpec {
+    kind: ScpItemKind::Logicer,
+    name: "Logicer",
+    mag_size: 100,
+    damage: 30.0,
+    fire_cooldown_ms: 115,
+    reload_ms: 3600,
+    spread_deg: 2.6,
+    recoil: 1.6,
+    range: 65.0,
+};
+
 pub const fn firearm_spec(kind: ScpItemKind) -> Option<FirearmSpec> {
     match kind {
-        ScpItemKind::Com15 => Some(FirearmSpec {
-            kind,
-            name: "COM-15",
-            mag_size: 15,
-            damage: 24.0,
-            fire_cooldown_ms: 180,
-            reload_ms: 1600,
-            spread_deg: 1.5,
-            recoil: 1.2,
-            range: 42.0,
-        }),
-        ScpItemKind::Fsp9 => Some(FirearmSpec {
-            kind,
-            name: "FSP-9",
-            mag_size: 30,
-            damage: 20.0,
-            fire_cooldown_ms: 95,
-            reload_ms: 2100,
-            spread_deg: 2.2,
-            recoil: 0.9,
-            range: 48.0,
-        }),
-        ScpItemKind::Crossvec => Some(FirearmSpec {
-            kind,
-            name: "Crossvec",
-            mag_size: 40,
-            damage: 23.0,
-            fire_cooldown_ms: 85,
-            reload_ms: 2400,
-            spread_deg: 1.8,
-            recoil: 1.0,
-            range: 55.0,
-        }),
-        ScpItemKind::E11Sr => Some(FirearmSpec {
-            kind,
-            name: "MTF-E11-SR",
-            mag_size: 35,
-            damage: 28.0,
-            fire_cooldown_ms: 105,
-            reload_ms: 2500,
-            spread_deg: 1.1,
-            recoil: 1.15,
-            range: 75.0,
-        }),
-        ScpItemKind::Logicer => Some(FirearmSpec {
-            kind,
-            name: "Logicer",
-            mag_size: 100,
-            damage: 30.0,
-            fire_cooldown_ms: 115,
-            reload_ms: 3600,
-            spread_deg: 2.6,
-            recoil: 1.6,
-            range: 65.0,
-        }),
+        ScpItemKind::Com15 => Some(COM15_SPEC),
+        ScpItemKind::Fsp9 => Some(FSP9_SPEC),
+        ScpItemKind::Crossvec => Some(CROSSVEC_SPEC),
+        ScpItemKind::E11Sr => Some(E11SR_SPEC),
+        ScpItemKind::Logicer => Some(LOGICER_SPEC),
         _ => None,
     }
 }
@@ -151,7 +164,7 @@ impl PlayerItemEffects {
         }
     }
 
-    /// Ticks cooldowns, HoTs, and `SCP-207` drain (`dt_ms = 50` at 20 TPS).
+    /// Ticks cooldowns, `HoTs`, and `SCP-207` drain (`dt_ms = 50` at 20 TPS).
     /// Returns `(hp_delta, cures_corrosion, is_invisible)`.
     pub fn tick(&mut self, dt_ms: u16) -> (f32, bool, bool) {
         for cd in self.item_cooldowns_ms.values_mut() {
@@ -285,11 +298,13 @@ pub fn use_item(
     if effects.item_cooldowns_ms.get(&key).copied().unwrap_or(0) > 0 {
         return Err("item is on cooldown");
     }
-    if let Some(spec) = firearm_spec(kind) {
-        return use_firearm(effects, kind, spec, reload_requested);
-    }
 
     match kind {
+        ScpItemKind::Com15 => use_firearm(effects, kind, COM15_SPEC, reload_requested),
+        ScpItemKind::Fsp9 => use_firearm(effects, kind, FSP9_SPEC, reload_requested),
+        ScpItemKind::Crossvec => use_firearm(effects, kind, CROSSVEC_SPEC, reload_requested),
+        ScpItemKind::E11Sr => use_firearm(effects, kind, E11SR_SPEC, reload_requested),
+        ScpItemKind::Logicer => use_firearm(effects, kind, LOGICER_SPEC, reload_requested),
         ScpItemKind::Medkit => {
             effects.item_cooldowns_ms.insert(key, 3500);
             Ok(outcome_simple(kind, true, 65.0, 0.0, 3500, 0, 0))

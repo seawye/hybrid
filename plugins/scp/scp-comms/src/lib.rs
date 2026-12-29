@@ -14,7 +14,7 @@ pub const VOICE_UDP_PORT: u16 = 24454;
 /// Maximum proximity voice range in blocks.
 pub const PROXIMITY_VOICE_RADIUS: f64 = 24.0;
 
-/// Returns effective radio range in blocks for a channel (f64::INFINITY for `Ultra`).
+/// Returns effective radio range in blocks for a channel (`f64::INFINITY` for `Ultra`).
 pub const fn radio_range_blocks(channel: RadioChannel) -> f64 {
     match channel {
         RadioChannel::Short => 45.0,

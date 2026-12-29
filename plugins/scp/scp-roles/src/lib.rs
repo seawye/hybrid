@@ -314,14 +314,20 @@ const fn scp_profile(role: RoleId) -> RoleProfile {
 
 /// Checks whether two factions are hostile to each other (friendly fire off by default).
 pub const fn are_hostile(attacker: Faction, victim: Faction) -> bool {
-    match (attacker, victim) {
+    !matches!(
+        (attacker, victim),
         (Faction::Spectator, _)
-        | (_, Faction::Spectator)
-        | (Faction::ClassD | Faction::Chaos, Faction::ClassD | Faction::Chaos)
-        | (Faction::Scientist | Faction::Mtf, Faction::Scientist | Faction::Mtf)
-        | (Faction::Scp, Faction::Scp) => false,
-        _ => true,
-    }
+            | (_, Faction::Spectator)
+            | (
+                Faction::ClassD | Faction::Chaos,
+                Faction::ClassD | Faction::Chaos
+            )
+            | (
+                Faction::Scientist | Faction::Mtf,
+                Faction::Scientist | Faction::Mtf
+            )
+            | (Faction::Scp, Faction::Scp)
+    )
 }
 
 /// Role conversion when a living human reaches the Surface Escape Zone.

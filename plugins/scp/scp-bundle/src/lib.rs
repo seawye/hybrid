@@ -64,8 +64,8 @@ pub struct ScpBundlePlugin {
 impl ConcurrentPlugin for ScpBundlePlugin {
     fn load(load: &mut Load<Self, Concurrent>) -> Result<Self> {
         let config = load.config(include_str!("../config.toml"))?;
-        let round_cfg = parse_round_config(&config);
-        let hs_cfg = parse_handshake_config(&config);
+        let round_cfg = parse_round_config(config);
+        let hs_cfg = parse_handshake_config(config);
         let build_rooms_on_enable = config.bool_or("facility.build_rooms_on_enable", true);
 
         let audit_path = hybrid_plugin::data_dir().ok().and_then(|d| {
@@ -162,7 +162,7 @@ impl ConcurrentPlugin for ScpBundlePlugin {
     }
 }
 
-fn parse_round_config(cfg: &hybrid_plugin::Config) -> RoundConfig {
+fn parse_round_config(cfg: hybrid_plugin::Config) -> RoundConfig {
     let min_players =
         usize::try_from(cfg.int("round.min_players").unwrap_or(2).max(1)).unwrap_or(2);
     let lobby_secs =
@@ -182,7 +182,7 @@ fn parse_round_config(cfg: &hybrid_plugin::Config) -> RoundConfig {
     }
 }
 
-fn parse_handshake_config(cfg: &hybrid_plugin::Config) -> HandshakeConfig {
+fn parse_handshake_config(cfg: hybrid_plugin::Config) -> HandshakeConfig {
     let timeout_secs =
         u64::try_from(cfg.int("handshake.timeout_secs").unwrap_or(5).max(1)).unwrap_or(5);
     HandshakeConfig {
@@ -345,15 +345,17 @@ fn register_lifecycle_and_move_events(
             e.cancel();
             return Ok(());
         }
-        if let Some(rec) = w.players.get_mut(&uuid.to_u128()) {
+        let world = &mut *w;
+        if let Some(rec) = world.players.get_mut(&uuid.to_u128()) {
             if rec.role_state.role == RoleId::Scp173
-                && w.entities.scp173.as_ref().is_some_and(|s| s.observed)
+                && world.entities.scp173.as_ref().is_some_and(|s| s.observed)
             {
                 e.cancel();
                 return Ok(());
             }
             if rec.role_state.role == RoleId::Scp096
-                && w.entities
+                && world
+                    .entities
                     .scp096
                     .as_ref()
                     .is_some_and(|s| matches!(s.phase, Scp096Phase::Windup | Scp096Phase::CalmDown))
@@ -369,7 +371,7 @@ fn register_lifecycle_and_move_events(
             if moved_dist_sq > 0.02
                 && rec.role_state.role != RoleId::Spectator
                 && !rec.role_state.role.is_scp()
-                && let Some(s939) = &mut w.entities.scp939
+                && let Some(s939) = &mut world.entities.scp939
             {
                 s939.record_sound(to.pos, if sprinting { 1.1 } else { 0.45 }, 1);
             }
@@ -686,11 +688,15 @@ fn handle_player_attack_entity(
                     }
                 }
                 RoleId::Scp106 => {
-                    let pd_center = w.entities.pocket_dimension.center;
-                    let world_handle = w.world_handle;
-                    if let Some(s106) = &mut w.entities.scp106
-                        && let Ok(dmg) =
-                            s106.try_corrode_capture(victim, vpos, &mut w.entities.pocket_dimension)
+                    let world = &mut *w;
+                    let pd_center = world.entities.pocket_dimension.center;
+                    let world_handle = world.world_handle;
+                    if let Some(s106) = &mut world.entities.scp106
+                        && let Ok(dmg) = s106.try_corrode_capture(
+                            victim,
+                            vpos,
+                            &mut world.entities.pocket_dimension,
+                        )
                     {
                         eff.push(GameEffect::DamagePlayer {
                             victim,
@@ -747,11 +753,7 @@ fn handle_play_plugin_message(
         return;
     };
 
-    let mut pending_effects = Vec::new();
-    let mut seq = 0u32;
-    let mut handle = WorldHandle::NONE;
-
-    match packet {
+    let (pending_effects, seq, handle) = match packet {
         ScpPacket::Handshake(_) => {
             let actions = {
                 let mut w = rt.lock_world();
@@ -783,24 +785,25 @@ fn handle_play_plugin_message(
         }
         ScpPacket::Facility(FacilityMsg::DoorInteract { x, y, z, .. }) => {
             let mut w = rt.lock_world();
-            pending_effects = w.handle_door_interact(player, BlockPos { x, y, z });
-            seq = w.alloc_seq();
-            handle = w.world_handle;
+            let eff = w.handle_door_interact(player, BlockPos { x, y, z });
+            let seq = w.alloc_seq();
+            (eff, seq, w.world_handle)
         }
         ScpPacket::Facility(FacilityMsg::IntercomAction { active }) => {
             let mut w = rt.lock_world();
-            pending_effects = w.handle_intercom_action(player, active);
-            seq = w.alloc_seq();
-            handle = w.world_handle;
+            let eff = w.handle_intercom_action(player, active);
+            let seq = w.alloc_seq();
+            (eff, seq, w.world_handle)
         }
         ScpPacket::Facility(FacilityMsg::WarheadSwitch { action }) => {
             let mut w = rt.lock_world();
+            let mut eff = Vec::new();
             if w.facility.warhead.handle_action(action).is_ok() {
                 let msg = w.facility.warhead.to_wire();
-                pending_effects.push(GameEffect::BroadcastPacket(ScpPacket::Facility(msg)));
+                eff.push(GameEffect::BroadcastPacket(ScpPacket::Facility(msg)));
             }
-            seq = w.alloc_seq();
-            handle = w.world_handle;
+            let seq = w.alloc_seq();
+            (eff, seq, w.world_handle)
         }
         ScpPacket::Comms(CommsMsg::RadioControl {
             power,
@@ -808,9 +811,9 @@ fn handle_play_plugin_message(
             ptt_mode,
         }) => {
             let mut w = rt.lock_world();
-            pending_effects = w.handle_radio_control(player, power, channel, ptt_mode);
-            seq = w.alloc_seq();
-            handle = w.world_handle;
+            let eff = w.handle_radio_control(player, power, channel, ptt_mode);
+            let seq = w.alloc_seq();
+            (eff, seq, w.world_handle)
         }
         ScpPacket::Items(ItemsMsg::UseScpItem {
             item_kind,
@@ -818,12 +821,13 @@ fn handle_play_plugin_message(
             ..
         }) => {
             let mut w = rt.lock_world();
-            handle = w.world_handle;
-            pending_effects = apply_item_use(&mut w, player, item_kind, target_entity);
-            seq = w.alloc_seq();
+            let handle = w.world_handle;
+            let eff = apply_item_use(&mut w, player, item_kind, target_entity);
+            let seq = w.alloc_seq();
+            (eff, seq, handle)
         }
         _ => return,
-    }
+    };
 
     if !pending_effects.is_empty() {
         apply_effects(rt, Some(ctx), handle, pending_effects, seq);
@@ -1257,6 +1261,7 @@ hybrid_plugin::export_plugin!(concurrent ScpBundlePlugin);
 #[cfg(test)]
 mod integration_tests {
     use super::*;
+    use scp_core::RoundWinner;
     use scp_entities::LosChecker;
     use scp_protocol::{HandshakeMsg, WarheadAction, WarheadStatus, features};
 

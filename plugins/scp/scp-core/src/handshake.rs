@@ -46,7 +46,7 @@ impl ConfigurationGateway for HybridConfigurationGateway {
 }
 
 fn write_mc_string(out: &mut Vec<u8>, s: &str) {
-    let mut len = s.len() as u32;
+    let mut len = u32::try_from(s.len()).unwrap_or(u32::MAX);
     loop {
         let b = (len & 0x7F) as u8;
         len >>= 7;

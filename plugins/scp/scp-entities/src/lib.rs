@@ -257,7 +257,7 @@ impl Scp173State {
         EntityMsg::ScpEntityState {
             entity_uuid: uuid_bytes(self.entity_uuid),
             state: u8::from(!self.observed),
-            anim_id: if self.observed { 0 } else { 1 },
+            anim_id: u8::from(!self.observed),
             rage_pct: if self.observed { 0.0 } else { 1.0 },
             x: self.pos.x,
             y: self.pos.y,
@@ -326,6 +326,7 @@ impl Scp096State {
         };
 
         // Check face-LOS triggers during Docile, Windup, or Enraged.
+        let mut just_triggered_windup = false;
         if self.phase != Scp096Phase::CalmDown {
             for actor in actors {
                 if !actor.alive || actor.role.is_scp() || uuid_eq(actor.uuid, self.entity_uuid) {
@@ -345,6 +346,7 @@ impl Scp096State {
                     if self.phase == Scp096Phase::Docile {
                         self.phase = Scp096Phase::Windup;
                         self.phase_ticks_left = 90; // 4.5s windup
+                        just_triggered_windup = true;
                     } else if self.phase == Scp096Phase::Enraged {
                         self.phase_ticks_left = self.phase_ticks_left.max(120);
                     }
@@ -355,10 +357,12 @@ impl Scp096State {
         match self.phase {
             Scp096Phase::Docile => {}
             Scp096Phase::Windup => {
-                self.phase_ticks_left = self.phase_ticks_left.saturating_sub(1);
-                if self.phase_ticks_left == 0 {
-                    self.phase = Scp096Phase::Enraged;
-                    self.phase_ticks_left = 280; // 14s rage
+                if !just_triggered_windup {
+                    self.phase_ticks_left = self.phase_ticks_left.saturating_sub(1);
+                    if self.phase_ticks_left == 0 {
+                        self.phase = Scp096Phase::Enraged;
+                        self.phase_ticks_left = 280; // 14s rage
+                    }
                 }
             }
             Scp096Phase::Enraged => {
@@ -558,7 +562,7 @@ impl PocketDimensionState {
         let escape_idx = usize::try_from(rng.next_u64() % 8).unwrap_or(0);
         let mut doors = [(center, PocketExitOutcome::Lethal); 8];
         for (i, slot) in doors.iter_mut().enumerate() {
-            let angle = (i as f64) * std::f64::consts::TAU / 8.0;
+            let angle = f64::from(u8::try_from(i).unwrap_or(0)) * std::f64::consts::TAU / 8.0;
             let door_pos = Vec3 {
                 x: center.x + angle.cos() * 10.0,
                 y: center.y,
@@ -929,7 +933,7 @@ mod tests {
 
         let (killed, observed) = scp.tick(&actors, &blinks, &MockLos { clear: true });
         assert!(observed);
-        assert_eq!(killed, None);
+        assert!(killed.is_none());
 
         // Advance server-authoritative blink timer past 3800ms even with zero client BlinkReports!
         let blink = blinks.get_mut(&viewer_id.to_u128()).expect("viewer blink");
@@ -988,7 +992,7 @@ mod tests {
         assert_eq!(scp.phase, Scp096Phase::Enraged);
 
         let rage_out = scp.tick(&actors, &MockLos { clear: true }, &mut facility);
-        assert!(!rage_out.broken_doors.is_empty());
+        assert_ne!(rage_out.broken_doors.len(), 0);
         assert_eq!(rage_out.killed_targets.len(), 1);
         assert!(uuid_eq(rage_out.killed_targets[0], victim_id));
     }
