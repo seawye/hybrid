@@ -305,6 +305,7 @@ fn record(out: &mut String, s: &StructLayout, kinds: &[String]) {
 /// world's (server, operator tools, voice) have their own.
 fn area_file(kind: i64) -> &'static str {
     match kind >> 8 {
+        1 if kind >= 0x13D => "player_misc",
         1 if kind >= 0x122 => "player_actions",
         1 => "player",
         2 if kind >= 0x214 => "gameplay",
@@ -359,6 +360,7 @@ fn render() -> Vec<(String, String)> {
     let mut by_file: Vec<(&str, Vec<String>)> = [
         "player",
         "player_actions",
+        "player_misc",
         "entity",
         "gameplay",
         "vehicle",

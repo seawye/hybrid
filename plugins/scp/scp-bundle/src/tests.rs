@@ -241,8 +241,11 @@ fn voice_speak_uses_compute_voice_gain_for_spectator_isolation_and_range() {
     // Spectator alone among living players cannot speak into living voice
     assert!(!can_voice_speak(&mut world, spec, false));
     // Out-of-range living players cannot hear each other without radio/intercom
-    if let Some(rec) = world.players.get_mut(&near_b.to_u128()) {
-        rec.pos.x = 200.0;
+    // (move both near_b and the nearby spectator out of proximity range).
+    for id in [near_b, spec] {
+        if let Some(rec) = world.players.get_mut(&id.to_u128()) {
+            rec.pos.x = 200.0;
+        }
     }
     assert!(!can_voice_speak(&mut world, near_a, false));
 }
