@@ -859,6 +859,31 @@ jobs:
       # fails when a dependency of the server has no readable or no allowed licence.
       - run: python3 scripts/release/third-party-licenses.py --output "$RUNNER_TEMP/THIRD-PARTY-LICENSES"
 
+  scp-plugins:
+    name: SCP plugins
+    needs: changes
+    if: needs.changes.outputs.check == 'true' && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/scp/') || startsWith(github.head_ref, 'scp/') || startsWith(github.base_ref, 'scp/'))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.rustup/toolchains/1.*
+            ~/.rustup/update-hashes/1.*
+          key: rustup-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}
+      - run: rustup toolchain install --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: scp-plugins
+          workspaces: plugins/scp
+          save-if: ${{ github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/heads/scp/') || github.event_name == 'workflow_dispatch' }}
+      - name: Tools present
+        run: bash scripts/ci-tools.sh cargo-fmt cargo-clippy
+      - run: cargo fmt --manifest-path plugins/scp/Cargo.toml --all -- --check
+      - run: cargo clippy --manifest-path plugins/scp/Cargo.toml --all-targets -- -D warnings
+      - run: cargo test --manifest-path plugins/scp/Cargo.toml
+
   # The repository's Actions cache holds 10 GB; beyond that GitHub evicts the entries read least
   # recently, first the release dry runs' (read only by those runs), which then compiled every
   # dependency again. rust-cache restores only the newest entry of a key prefix (all but the

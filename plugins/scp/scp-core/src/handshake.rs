@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use hybrid_plugin::{Result, Uuid, raw};
+use hybrid_plugin::{Result, Text, Uuid, network};
 use scp_protocol::{HandshakeMsg, ScpPacket, WireError, channels, features};
 
 /// Configuration-phase connection actions isolated behind a trait so M1a hooks
@@ -14,49 +14,26 @@ pub trait ConfigurationGateway: Send + Sync {
     fn disconnect_configuration(&self, connection: u64, reason: &str) -> Result<()>;
 }
 
-/// Default `hybrid-plugin` implementation using `hybrid_abi::network` 1.1+ primitives.
+/// Default `hybrid-plugin` implementation using `hybrid_plugin::network` M1a Configuration APIs.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct HybridConfigurationGateway;
 
 impl ConfigurationGateway for HybridConfigurationGateway {
     fn hold_configuration(&self, connection: u64) -> Result<()> {
-        raw::network::hold_configuration(connection)
+        network::hold_configuration(connection)
     }
 
     fn release_configuration(&self, connection: u64) -> Result<()> {
-        raw::network::release_configuration(connection)
+        network::release_configuration(connection)
     }
 
     fn send_configuration_packet(&self, connection: u64, payload: &[u8]) -> Result<()> {
-        // Configuration custom_payload framing: VarInt(packet_id) + VarInt_prefixed channel + raw payload.
-        // Note: On integration with M1a (`network::send_config_plugin_message`), swap directly to the typed ABI call.
-        let mut frame = Vec::with_capacity(32 + payload.len());
-        frame.push(0x01); // Minecraft 26.4 Configuration clientbound custom_payload packet id
-        write_mc_string(&mut frame, channels::HANDSHAKE);
-        frame.extend_from_slice(payload);
-        raw::network::send_connection(connection, &frame, 0)
+        network::send_config_plugin_message(connection, channels::HANDSHAKE, payload)
     }
 
     fn disconnect_configuration(&self, connection: u64, reason: &str) -> Result<()> {
-        // Until M1a `disconnect_connection` lands, release hold and let Play/Kick enforce rejection,
-        // or send Configuration disconnect packet (id 0x02) with SNBT/NBT text component.
-        let _ = (connection, reason);
-        raw::network::release_configuration(connection)
+        network::disconnect_connection(connection, Text::plain(reason))
     }
-}
-
-fn write_mc_string(out: &mut Vec<u8>, s: &str) {
-    let mut len = u32::try_from(s.len()).unwrap_or(u32::MAX);
-    loop {
-        let b = (len & 0x7F) as u8;
-        len >>= 7;
-        if len == 0 {
-            out.push(b);
-            break;
-        }
-        out.push(b | 0x80);
-    }
-    out.extend_from_slice(s.as_bytes());
 }
 
 /// Server handshake configuration.
@@ -201,13 +178,23 @@ impl HandshakeManager {
         .encode(seq)
     }
 
-    /// Starts Configuration handshake for `connection_id`.
-    pub fn begin_configuration(&mut self, connection_id: u64, tick: u64) -> Vec<HandshakeAction> {
+    /// Starts Configuration handshake for `connection_id`, optionally binding an authenticated `player_uuid`.
+    pub fn begin_configuration_with_player(
+        &mut self,
+        connection_id: u64,
+        player_uuid: Option<Uuid>,
+        tick: u64,
+    ) -> Vec<HandshakeAction> {
+        let bound_uuid = player_uuid.filter(|u| !u.is_nil());
+        if let Some(uuid) = bound_uuid {
+            self.uuid_to_connection
+                .insert(uuid.to_u128(), connection_id);
+        }
         self.by_connection.insert(
             connection_id,
             PeerHandshake {
                 connection_id,
-                player_uuid: None,
+                player_uuid: bound_uuid,
                 status: HandshakeStatus::AwaitingConfigHello,
                 negotiated_features: 0,
                 session_id: 0,
@@ -222,6 +209,11 @@ impl HandshakeManager {
         }
     }
 
+    /// Starts Configuration handshake for `connection_id`.
+    pub fn begin_configuration(&mut self, connection_id: u64, tick: u64) -> Vec<HandshakeAction> {
+        self.begin_configuration_with_player(connection_id, None, tick)
+    }
+
     /// Binds a joining player UUID to an existing or Play-fallback handshake session.
     pub fn on_player_join(
         &mut self,
@@ -229,9 +221,11 @@ impl HandshakeManager {
         connection_id: Option<u64>,
         tick: u64,
     ) -> Vec<HandshakeAction> {
-        let conn = connection_id.unwrap_or_else(|| {
-            u64::try_from(player_uuid.to_u128() & 0xFFFF_FFFF_FFFF_FFFF).unwrap_or(1)
-        });
+        let conn = connection_id
+            .or_else(|| self.uuid_to_connection.get(&player_uuid.to_u128()).copied())
+            .unwrap_or_else(|| {
+                u64::try_from(player_uuid.to_u128() & 0xFFFF_FFFF_FFFF_FFFF).unwrap_or(1)
+            });
         self.uuid_to_connection.insert(player_uuid.to_u128(), conn);
 
         let entry = self
@@ -298,13 +292,14 @@ impl HandshakeManager {
     }
 
     /// Processes a raw `scp:handshake/v1` `ClientHello` payload (in Configuration or Play).
-    pub fn handle_client_hello(
+    pub fn on_client_hello(
         &mut self,
         connection_id: u64,
         player_uuid: Option<Uuid>,
         payload: &[u8],
         in_play: bool,
     ) -> Vec<HandshakeAction> {
+        let bound_uuid = player_uuid.filter(|u| !u.is_nil());
         let Ok((
             _,
             ScpPacket::Handshake(HandshakeMsg::ClientHello {
@@ -318,7 +313,7 @@ impl HandshakeManager {
         else {
             return self.reject_peer(
                 connection_id,
-                player_uuid,
+                bound_uuid,
                 in_play,
                 4000,
                 "Malformed SCP ClientHello payload".to_owned(),
@@ -337,13 +332,13 @@ impl HandshakeManager {
                 protocol_major,
                 protocol_minor
             );
-            return self.reject_peer(connection_id, player_uuid, in_play, 4001, reason);
+            return self.reject_peer(connection_id, bound_uuid, in_play, 4001, reason);
         }
 
         let missing = self.config.required_features & !supported_features;
         if missing != 0 {
             let reason = format!("Missing required SCP client features bitmask: 0x{missing:X}");
-            return self.reject_peer(connection_id, player_uuid, in_play, 4002, reason);
+            return self.reject_peer(connection_id, bound_uuid, in_play, 4002, reason);
         }
 
         let negotiated =
@@ -352,7 +347,7 @@ impl HandshakeManager {
         self.next_session_id = self.next_session_id.saturating_add(1);
         let seq = self.alloc_seq();
 
-        if let Some(uuid) = player_uuid {
+        if let Some(uuid) = bound_uuid {
             self.uuid_to_connection
                 .insert(uuid.to_u128(), connection_id);
         }
@@ -361,7 +356,7 @@ impl HandshakeManager {
             .entry(connection_id)
             .or_insert(PeerHandshake {
                 connection_id,
-                player_uuid,
+                player_uuid: bound_uuid,
                 status: HandshakeStatus::Negotiated,
                 negotiated_features: negotiated,
                 session_id,
@@ -369,7 +364,7 @@ impl HandshakeManager {
                 play_hello_sent: false,
                 reject_reason: None,
             });
-        peer.player_uuid = peer.player_uuid.or(player_uuid);
+        peer.player_uuid = peer.player_uuid.or(bound_uuid);
         peer.status = HandshakeStatus::Negotiated;
         peer.negotiated_features = negotiated;
         peer.session_id = session_id;
@@ -394,6 +389,17 @@ impl HandshakeManager {
             }
         }
         actions
+    }
+
+    /// Backwards-compatible alias for [`Self::on_client_hello`].
+    pub fn handle_client_hello(
+        &mut self,
+        connection_id: u64,
+        player_uuid: Option<Uuid>,
+        payload: &[u8],
+        in_play: bool,
+    ) -> Vec<HandshakeAction> {
+        self.on_client_hello(connection_id, player_uuid, payload, in_play)
     }
 
     fn reject_peer(
@@ -456,12 +462,18 @@ impl HandshakeManager {
         for conn_id in expired {
             if let Some(peer) = self.by_connection.get_mut(&conn_id) {
                 if peer.status == HandshakeStatus::AwaitingConfigHello && allow_fallback {
+                    peer.status = HandshakeStatus::PendingLimbo;
+                    peer.play_hello_sent = false;
+                    peer.started_tick = current_tick;
                     actions.push(HandshakeAction::ReleaseConfigHold(conn_id));
                     continue;
                 }
                 if !enforce {
+                    let was_config = peer.status == HandshakeStatus::AwaitingConfigHello;
                     peer.status = HandshakeStatus::VanillaFallback;
-                    actions.push(HandshakeAction::ReleaseConfigHold(conn_id));
+                    if was_config {
+                        actions.push(HandshakeAction::ReleaseConfigHold(conn_id));
+                    }
                     continue;
                 }
                 let reason = "Timed out waiting for SCP: Am I Alive? handshake".to_owned();

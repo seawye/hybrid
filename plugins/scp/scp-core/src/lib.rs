@@ -159,6 +159,11 @@ pub enum GameEffect {
     },
     SyncDoorsToWorld,
     CleanupDroppedEntities(Vec<Uuid>),
+    ReleaseConfigHold(u64),
+    DisconnectConfig {
+        connection: u64,
+        reason: String,
+    },
     KickPlayer {
         player: Uuid,
         reason: String,
@@ -287,9 +292,9 @@ impl ScpGameWorld {
         self.comms.remove_player(uuid);
         self.coalescer.remove_player(uuid);
         self.handshake.remove_player(uuid);
+        self.entities.despawn_scp(uuid);
         self.entities.viewer_blinks.remove(&key);
         self.entities.pocket_dimension.captives.remove(&key);
-        self.entities.zombies_049_2.remove(&key);
         if let Some(s096) = &mut self.entities.scp096 {
             s096.targets.remove(&key);
         }
@@ -376,6 +381,11 @@ impl ScpGameWorld {
             });
         }
         self.comms.ensure_player(uuid, has_radio);
+        self.entities.despawn_scp(uuid);
+        self.entities
+            .viewer_blinks
+            .entry(uuid.to_u128())
+            .or_default();
         if let Some(spawn_msg) = self.entities.spawn_scp(uuid, role, spawn.pos) {
             effects.push(GameEffect::BroadcastPacket(ScpPacket::Entity(spawn_msg)));
         }
@@ -555,6 +565,12 @@ impl ScpGameWorld {
     fn tick_handshake_timeouts(&mut self, effects: &mut Vec<GameEffect>) {
         for action in self.handshake.tick_timeouts(self.global_tick) {
             match action {
+                HandshakeAction::ReleaseConfigHold(conn) => {
+                    effects.push(GameEffect::ReleaseConfigHold(conn));
+                }
+                HandshakeAction::DisconnectConfig(connection, reason) => {
+                    effects.push(GameEffect::DisconnectConfig { connection, reason });
+                }
                 HandshakeAction::DisconnectPlay(player, reason) => {
                     effects.push(GameEffect::KickPlayer { player, reason });
                 }
@@ -566,7 +582,7 @@ impl ScpGameWorld {
                         effects.push(GameEffect::SendPacket { to, packet: pkt });
                     }
                 }
-                _ => {}
+                HandshakeAction::SendConfigPacket(_, _) => {}
             }
         }
     }
@@ -1083,11 +1099,65 @@ mod tests {
         })
         .encode(1)
         .expect("encode");
-        let reject_actions = mgr.handle_client_hello(conn2, None, &bad_hello, false);
+        let reject_actions = mgr.on_client_hello(conn2, None, &bad_hello, false);
         assert!(matches!(
             reject_actions.last(),
             Some(HandshakeAction::DisconnectConfig(88, _))
         ));
+    }
+
+    #[test]
+    fn play_handshake_fallback_and_config_uuid_binding() {
+        // 1. ConfigStart binds player UUID so Play PlayerJoin recognizes Negotiated without conn_id.
+        let mut mgr = HandshakeManager::default();
+        let alice = Uuid::from_u128(0xA11CE);
+        let conn = 777u64;
+        let hello_actions = mgr.begin_configuration_with_player(conn, Some(alice), 0);
+        assert!(matches!(
+            hello_actions.as_slice(),
+            [HandshakeAction::SendConfigPacket(777, _)]
+        ));
+        let client_hello = ScpPacket::Handshake(HandshakeMsg::ClientHello {
+            protocol_major: 1,
+            protocol_minor: 0,
+            client_version: "0.1.0".to_owned(),
+            supported_features: features::ALL_BASELINE,
+            asset_manifest_sha256: [0; 32],
+        })
+        .encode(1)
+        .expect("encode");
+        let accept = mgr.on_client_hello(conn, Some(alice), &client_hello, false);
+        assert_eq!(accept.len(), 2);
+        assert_eq!(mgr.on_player_join(alice, None, 5), Vec::new());
+        assert!(mgr.should_send_scp_payloads(alice));
+
+        // 2. Play fallback works when allow_play_handshake_fallback == true.
+        let mut fallback_mgr = HandshakeManager::new(HandshakeConfig {
+            allow_play_handshake_fallback: true,
+            timeout_ticks: 10,
+            ..HandshakeConfig::default()
+        });
+        let bob = Uuid::from_u128(0xB0B);
+        let _ = fallback_mgr.begin_configuration_with_player(55, Some(bob), 0);
+        let released = fallback_mgr.tick_timeouts(10);
+        assert_eq!(released, vec![HandshakeAction::ReleaseConfigHold(55)]);
+
+        let join_actions = fallback_mgr.on_player_join(bob, None, 11);
+        assert!(matches!(
+            join_actions.as_slice(),
+            [HandshakeAction::SendPlayPacket(u, _)] if uuid_eq(*u, bob)
+        ));
+        assert_eq!(
+            fallback_mgr.status_of_player(bob),
+            HandshakeStatus::PendingLimbo
+        );
+
+        let play_accept = fallback_mgr.on_client_hello(55, Some(bob), &client_hello, true);
+        assert!(matches!(
+            play_accept.as_slice(),
+            [HandshakeAction::SendPlayPacket(u, _)] if uuid_eq(*u, bob)
+        ));
+        assert!(fallback_mgr.should_send_scp_payloads(bob));
     }
 
     #[test]

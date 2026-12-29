@@ -384,4 +384,203 @@ mod tests {
             ]
         );
     }
+
+    fn canonical_vectors() -> Vec<(&'static str, ScpPacket)> {
+        vec![
+            (
+                "ServerHello",
+                ScpPacket::Handshake(HandshakeMsg::ServerHello {
+                    protocol_major: 1,
+                    protocol_minor: 0,
+                    min_client_minor: 0,
+                    server_version: "0.1.0-scp.1".to_owned(),
+                    required_features: features::ALL_BASELINE,
+                    optional_features: 0,
+                    asset_manifest_sha256: [0x11; 32],
+                    enforce_scp_client: true,
+                    allow_play_handshake_fallback: false,
+                }),
+            ),
+            (
+                "ClientHello",
+                ScpPacket::Handshake(HandshakeMsg::ClientHello {
+                    protocol_major: 1,
+                    protocol_minor: 0,
+                    client_version: "0.1.0-client".to_owned(),
+                    supported_features: features::ALL_BASELINE,
+                    asset_manifest_sha256: [0x11; 32],
+                }),
+            ),
+            (
+                "ServerAccept",
+                ScpPacket::Handshake(HandshakeMsg::ServerAccept {
+                    negotiated_features: features::ALL_BASELINE,
+                    session_id: 0x0102_0304_0506_0708,
+                    server_tick_rate: 20,
+                }),
+            ),
+            (
+                "ProtocolReject",
+                ScpPacket::Handshake(HandshakeMsg::ProtocolReject {
+                    code: 4001,
+                    reason: "Incompatible SCP protocol".to_owned(),
+                }),
+            ),
+            (
+                "RoleAssign",
+                ScpPacket::Role(RoleMsg::RoleAssign {
+                    player_uuid: [0xAA; 16],
+                    role_id: RoleId::MtfCaptain,
+                    faction: Faction::Mtf,
+                    max_hp: 130.0,
+                    stamina_max: 120.0,
+                    clearance_level: 4,
+                    respawn_wave_secs: 120,
+                }),
+            ),
+            (
+                "HudState",
+                ScpPacket::Hud(HudMsg::HudState {
+                    hp: 85.5,
+                    max_hp: 100.0,
+                    stamina: 72.25,
+                    stamina_max: 100.0,
+                    blink_ms: 2100,
+                    blink_max_ms: 3800,
+                    clearance_level: 2,
+                    zone_id: ZoneId::HeavyContainment,
+                    prompt_code: 3,
+                    prompt_arg: 1,
+                }),
+            ),
+            (
+                "ScpEntityState",
+                ScpPacket::Entity(EntityMsg::ScpEntityState {
+                    entity_uuid: [0x17; 16],
+                    state: 1,
+                    anim_id: 2,
+                    rage_pct: 0.75,
+                    x: 12.5,
+                    y: 32.0,
+                    z: -48.25,
+                    yaw: 90.0,
+                }),
+            ),
+            (
+                "DoorInteract",
+                ScpPacket::Facility(FacilityMsg::DoorInteract {
+                    x: 13,
+                    y: 16,
+                    z: 6,
+                    keycard_slot: 2,
+                }),
+            ),
+            (
+                "UseScpItem",
+                ScpPacket::Items(ItemsMsg::UseScpItem {
+                    slot: 0,
+                    item_kind: ScpItemKind::Medkit,
+                    target_pos: Some([10, 32, -4]),
+                    target_entity: Some([0x22; 16]),
+                }),
+            ),
+            (
+                "RadioState",
+                ScpPacket::Comms(CommsMsg::RadioState {
+                    enabled: true,
+                    channel: RadioChannel::Long,
+                    battery_pct: 78,
+                    active_speakers: vec!["MTF-1".to_owned(), "Guard-2".to_owned()],
+                }),
+            ),
+            (
+                "AssetSync",
+                ScpPacket::Assets(AssetsMsg::AssetSync {
+                    pack_id: "scp-core-assets".to_owned(),
+                    sha256: [0x99; 32],
+                    optional: false,
+                    overrides: vec![("scp:173".to_owned(), "models/scp173.obj".to_owned())],
+                }),
+            ),
+        ]
+    }
+
+    fn to_hex(bytes: &[u8]) -> String {
+        use std::fmt::Write as _;
+        let mut out = String::with_capacity(bytes.len() * 2);
+        for b in bytes {
+            let _ = write!(out, "{b:02x}");
+        }
+        out
+    }
+
+    #[test]
+    fn phase6_canonical_wire_vectors() {
+        let vectors = canonical_vectors();
+        assert_eq!(vectors.len(), 11);
+        for (name, pkt) in vectors {
+            let encoded = pkt.encode(1).expect("encode canonical vector");
+            let (seq, decoded) = ScpPacket::decode(pkt.channel(), &encoded).expect("decode vector");
+            assert_eq!(seq, 1);
+            assert_eq!(decoded, pkt);
+            let hex = to_hex(&encoded);
+            println!(
+                "VECTOR {name} channel={} msg_type=0x{:02x} seq=1 len={} hex={hex}",
+                pkt.channel(),
+                pkt.msg_type(),
+                encoded.len()
+            );
+        }
+    }
+
+    #[test]
+    fn phase6_codec_throughput_benchmark() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        const ITERATIONS: usize = 5_000;
+        let vectors = canonical_vectors();
+        let mut encoded_samples = Vec::with_capacity(vectors.len());
+        for (name, pkt) in &vectors {
+            encoded_samples.push((*name, pkt.channel(), pkt.encode(1).expect("encode")));
+        }
+
+        let enc_start = Instant::now();
+        let mut total_bytes = 0usize;
+        for i in 0..ITERATIONS {
+            let seq = u32::try_from(i + 1).expect("seq");
+            for (_, pkt) in &vectors {
+                let buf = pkt.encode(black_box(seq)).expect("encode");
+                total_bytes += black_box(buf.len());
+            }
+        }
+        let enc_elapsed = enc_start.elapsed();
+
+        let dec_start = Instant::now();
+        let mut decoded_count = 0usize;
+        for _ in 0..ITERATIONS {
+            for (_, ch, raw) in &encoded_samples {
+                let (_, pkt) = ScpPacket::decode(black_box(ch), black_box(raw)).expect("decode");
+                black_box(&pkt);
+                decoded_count += 1;
+            }
+        }
+        let dec_elapsed = dec_start.elapsed();
+
+        let total_ops = ITERATIONS * vectors.len();
+        assert_eq!(decoded_count, total_ops);
+        assert!(total_bytes > 0);
+        #[allow(clippy::cast_precision_loss, reason = "benchmark display calculation")]
+        let enc_ops_sec = (total_ops as f64) / enc_elapsed.as_secs_f64().max(1e-9);
+        #[allow(clippy::cast_precision_loss, reason = "benchmark display calculation")]
+        let dec_ops_sec = (total_ops as f64) / dec_elapsed.as_secs_f64().max(1e-9);
+        println!(
+            "BENCH scp-protocol encode_ops={total_ops} elapsed_ms={:.3} throughput_ops_sec={enc_ops_sec:.0}",
+            enc_elapsed.as_secs_f64() * 1000.0
+        );
+        println!(
+            "BENCH scp-protocol decode_ops={total_ops} elapsed_ms={:.3} throughput_ops_sec={dec_ops_sec:.0}",
+            dec_elapsed.as_secs_f64() * 1000.0
+        );
+    }
 }

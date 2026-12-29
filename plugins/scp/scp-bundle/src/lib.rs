@@ -6,7 +6,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use hybrid_plugin::abi::events::interact;
 use hybrid_plugin::abi::game_mode;
-use hybrid_plugin::abi::network::{packet_id, packet_state};
 use hybrid_plugin::prelude::*;
 use hybrid_plugin::{Concurrent, ConcurrentPlugin, Damage, Invocation, network, scheduler};
 use scp_admin::{
@@ -88,9 +87,10 @@ impl ConcurrentPlugin for ScpBundlePlugin {
         for ch in channels::ALL {
             load.channel(ch)?;
         }
+        load.config_channel(channels::HANDSHAKE)?;
         register_permissions(load)?;
 
-        register_config_packet_tap(&rt)?;
+        register_config_handshake_handlers(load, &rt)?;
         register_event_handlers(load, &rt)?;
         register_admin_commands(load, &rt)?;
 
@@ -194,61 +194,55 @@ fn parse_handshake_config(cfg: hybrid_plugin::Config) -> HandshakeConfig {
     }
 }
 
-fn register_config_packet_tap(rt: &Arc<RuntimeState>) -> Result<()> {
-    let rt_cfg = Arc::clone(rt);
-    let custom_payload_id = network::packet_id(
-        packet_state::CONFIGURATION,
-        false,
-        "minecraft:custom_payload",
-    )
-    .unwrap_or(2);
-    network::listen(false, packet_state::CONFIGURATION, packet_id::ANY).handle(move |packet| {
-        if packet.id() != custom_payload_id {
-            return Ok(());
-        }
-        let body = packet.body();
-        if let Some((channel, payload)) = parse_custom_payload_body(body)
-            && channel == channels::HANDSHAKE
-        {
-            let conn = packet.connection();
-            let actions = {
-                let mut w = rt_cfg.lock_world();
-                if !w.handshake.by_connection.contains_key(&conn) {
-                    let tick = w.global_tick;
-                    let init_actions = w.handshake.begin_configuration(conn, tick);
-                    let _ = rt_cfg.gateway.hold_configuration(conn);
-                    dispatch_handshake_actions(&rt_cfg.gateway, &init_actions);
-                }
-                w.handshake.handle_client_hello(conn, None, payload, false)
-            };
-            dispatch_handshake_actions(&rt_cfg.gateway, &actions);
-            packet.cancel();
-        }
+fn register_config_handshake_handlers(
+    load: &mut Load<ScpBundlePlugin, Concurrent>,
+    rt: &Arc<RuntimeState>,
+) -> Result<()> {
+    let rt_start = Arc::clone(rt);
+    load.on::<event::ConfigStart>().handle(move |_, _ctx, e| {
+        let conn = e.connection();
+        let player = e.player();
+        let bound = (!player.is_nil()).then_some(player);
+        let _ = network::hold_configuration(conn);
+        let actions = {
+            let mut w = rt_start.lock_world();
+            let tick = w.global_tick;
+            w.handshake
+                .begin_configuration_with_player(conn, bound, tick)
+        };
+        dispatch_handshake_actions(&rt_start.gateway, &actions);
         Ok(())
     })?;
+
+    let rt_msg = Arc::clone(rt);
+    load.on::<event::ConfigPluginMessage>()
+        .handle(move |_, _ctx, e| {
+            if e.channel() != channels::HANDSHAKE {
+                return Ok(());
+            }
+            let conn = e.connection();
+            let player = e.player();
+            let bound = (!player.is_nil()).then_some(player);
+            let (init_actions, actions) = {
+                let mut w = rt_msg.lock_world();
+                let init = if w.handshake.by_connection.contains_key(&conn) {
+                    Vec::new()
+                } else {
+                    let tick = w.global_tick;
+                    w.handshake
+                        .begin_configuration_with_player(conn, bound, tick)
+                };
+                let resp = w.handshake.on_client_hello(conn, bound, e.data(), false);
+                (init, resp)
+            };
+            if !init_actions.is_empty() {
+                let _ = network::hold_configuration(conn);
+                dispatch_handshake_actions(&rt_msg.gateway, &init_actions);
+            }
+            dispatch_handshake_actions(&rt_msg.gateway, &actions);
+            Ok(())
+        })?;
     Ok(())
-}
-
-/// Parses `[VarInt packet_id][VarInt str_len][utf8 channel][payload...]` from raw `custom_payload`.
-fn parse_custom_payload_body(body: &[u8]) -> Option<(&str, &[u8])> {
-    let (_, rest) = read_varint(body)?;
-    let (ch_len, rest) = read_varint(rest)?;
-    let ch_len = usize::try_from(ch_len).ok()?;
-    let ch_bytes = rest.get(..ch_len)?;
-    let channel = std::str::from_utf8(ch_bytes).ok()?;
-    let payload = rest.get(ch_len..)?;
-    Some((channel, payload))
-}
-
-fn read_varint(buf: &[u8]) -> Option<(u32, &[u8])> {
-    let mut val = 0u32;
-    for (idx, &b) in buf.iter().take(5).enumerate() {
-        val |= u32::from(b & 0x7F) << (idx * 7);
-        if (b & 0x80) == 0 {
-            return Some((val, &buf[idx + 1..]));
-        }
-    }
-    None
 }
 
 fn dispatch_handshake_actions(gw: &dyn ConfigurationGateway, actions: &[HandshakeAction]) {
@@ -763,8 +757,7 @@ fn handle_play_plugin_message(
                     .get(&player.to_u128())
                     .copied()
                     .unwrap_or(1);
-                w.handshake
-                    .handle_client_hello(conn, Some(player), data, true)
+                w.handshake.on_client_hello(conn, Some(player), data, true)
             };
             dispatch_handshake_actions(&rt.gateway, &actions);
             return;
@@ -1219,6 +1212,12 @@ fn apply_effects(
                         let _ = c.entity(id).remove();
                     }
                 }
+            }
+            GameEffect::ReleaseConfigHold(conn) => {
+                let _ = rt.gateway.release_configuration(conn);
+            }
+            GameEffect::DisconnectConfig { connection, reason } => {
+                let _ = rt.gateway.disconnect_configuration(connection, &reason);
             }
             GameEffect::KickPlayer { player, reason } => {
                 let _ = Player::new(player).kick(Text::plain(reason));

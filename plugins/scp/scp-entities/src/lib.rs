@@ -863,6 +863,46 @@ impl ScpEntitiesWorld {
         id
     }
 
+    /// Removes any SCP anomaly state owned by `uuid` (e.g., on death, leave, or role change).
+    pub fn despawn_scp(&mut self, uuid: Uuid) {
+        if self
+            .scp173
+            .as_ref()
+            .is_some_and(|s| uuid_eq(s.entity_uuid, uuid))
+        {
+            self.scp173 = None;
+        }
+        if self
+            .scp096
+            .as_ref()
+            .is_some_and(|s| uuid_eq(s.entity_uuid, uuid))
+        {
+            self.scp096 = None;
+        }
+        if self
+            .scp049
+            .as_ref()
+            .is_some_and(|s| uuid_eq(s.entity_uuid, uuid))
+        {
+            self.scp049 = None;
+        }
+        if self
+            .scp106
+            .as_ref()
+            .is_some_and(|s| uuid_eq(s.entity_uuid, uuid))
+        {
+            self.scp106 = None;
+        }
+        if self
+            .scp939
+            .as_ref()
+            .is_some_and(|s| uuid_eq(s.entity_uuid, uuid))
+        {
+            self.scp939 = None;
+        }
+        self.zombies_049_2.remove(&uuid.to_u128());
+    }
+
     /// Deterministically clears all SCP entities, corpses, `SCP-049-2` zombies, and Pocket Dimension state.
     pub fn reset_for_new_round(&mut self, seed: u64) {
         self.scp173 = None;
@@ -1069,5 +1109,106 @@ mod tests {
         );
         let blips = scp939.tick();
         assert_eq!(blips.len(), 1);
+    }
+
+    #[test]
+    fn phase6_los_and_anomaly_tick_benchmark() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        const TICKS: usize = 5_000;
+        let scp173_id = Uuid::from_u128(173);
+        let scp096_id = Uuid::from_u128(96);
+        let mut scp173 = Scp173State::new(
+            scp173_id,
+            Vec3 {
+                x: 0.0,
+                y: 16.0,
+                z: 8.0,
+            },
+        );
+        let mut scp096 = Scp096State::new(
+            scp096_id,
+            Vec3 {
+                x: 4.0,
+                y: 32.0,
+                z: 8.0,
+            },
+        );
+        let mut facility = FacilityState::generate_default();
+        let mut blinks = BTreeMap::new();
+        let mut actors = Vec::with_capacity(16);
+        for i in 1..=16u128 {
+            let id = Uuid::from_u128(i);
+            blinks.insert(id.to_u128(), ViewerBlinkState::default());
+            actors.push(ActorSnapshot {
+                uuid: id,
+                role: RoleId::MtfPrivate,
+                pos: Vec3 {
+                    x: f64::from(u8::try_from(i).unwrap_or(1)),
+                    y: 16.0,
+                    z: 0.0,
+                },
+                eye_pos: Vec3 {
+                    x: f64::from(u8::try_from(i).unwrap_or(1)),
+                    y: 17.62,
+                    z: 0.0,
+                },
+                yaw: 180.0, // looking away (-Z) so tick exercises distance + cone without locking
+                pitch: 0.0,
+                alive: true,
+                invisible: false,
+            });
+        }
+        // Make actor 0 look directly at SCP-173 so LOS check executes every tick
+        actors[0].yaw = 0.0;
+        actors[0].pos = Vec3 {
+            x: 0.0,
+            y: 16.0,
+            z: 0.0,
+        };
+        actors[0].eye_pos = Vec3 {
+            x: 0.0,
+            y: 17.62,
+            z: 0.0,
+        };
+
+        let los = MockLos { clear: true };
+        let los_start = Instant::now();
+        let mut los_checks = 0usize;
+        for _ in 0..TICKS {
+            for actor in &actors {
+                let cos_ang = view_angle_cos(actor.eye_pos, actor.yaw, actor.pitch, scp173.pos);
+                let visible =
+                    cos_ang >= 0.54 && los.has_line_of_sight(actor.eye_pos, scp173.pos, actor.uuid);
+                black_box(visible);
+                los_checks += 1;
+            }
+        }
+        let los_elapsed = los_start.elapsed();
+
+        let tick_start = Instant::now();
+        for _ in 0..TICKS {
+            let (killed, observed) = scp173.tick(black_box(&actors), black_box(&blinks), &los);
+            black_box((killed, observed));
+            let out = scp096.tick(black_box(&actors), &los, &mut facility);
+            black_box(out.killed_targets.len());
+        }
+        let tick_elapsed = tick_start.elapsed();
+
+        assert_eq!(los_checks, TICKS * actors.len());
+        assert!(scp173.observed);
+        #[allow(clippy::cast_precision_loss, reason = "benchmark display calculation")]
+        let ns_per_los = los_elapsed.as_secs_f64() * 1e9 / (los_checks as f64);
+        #[allow(clippy::cast_precision_loss, reason = "benchmark display calculation")]
+        let ns_per_tick = tick_elapsed.as_secs_f64() * 1e9 / (TICKS as f64);
+        println!(
+            "BENCH scp-entities los_checks={los_checks} elapsed_ms={:.3} latency_ns={ns_per_los:.1}",
+            los_elapsed.as_secs_f64() * 1000.0
+        );
+        println!(
+            "BENCH scp-entities anomaly_ticks={TICKS} actors=16 elapsed_ms={:.3} tick_latency_ns={ns_per_tick:.1}",
+            tick_elapsed.as_secs_f64() * 1000.0
+        );
     }
 }
