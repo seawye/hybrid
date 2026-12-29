@@ -1,0 +1,13 @@
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+too-many-lines-threshold = 150
+doc-valid-idents = [
+    "..",
+    "VarInt", "VarInts", "VarLong",
+    "ClassD", "MtfPrivate", "MtfSergeant", "MtfCaptain",
+    "ChaosConscript", "ChaosMarauder", "FacilityGuard",
+    "Scp173", "Scp096", "Scp049", "Scp106", "Scp939", "Scp0492",
+    "Com15", "Fsp9", "E11Sr", "MicroHid",
+    "LightContainment", "HeavyContainment", "EntranceZone", "SurfaceZone", "PocketDimension",
+]
