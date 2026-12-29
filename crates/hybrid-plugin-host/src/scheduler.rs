@@ -429,6 +429,15 @@ impl Tasks {
             server.spawn_background(Box::new(move || run_background(&host.0, task)));
             return Ok(id);
         }
+        // Only world queues can be closing. Between-tick tasks need no generation check
+        // and should acquire their queue just once, in push_between.
+        if matches!(
+            request.queue,
+            Queue::GlobalBetween | Queue::ExclusiveBetween
+        ) {
+            self.push_between(request.queue, task);
+            return Ok(id);
+        }
         let queue = self.queue(request.queue);
         let mut waiting = queue.lock().unwrap_or_else(PoisonError::into_inner);
         if waiting.closing {
@@ -443,14 +452,6 @@ impl Tasks {
         if request.delay == 0 && matches!(request.queue, Queue::World(_)) {
             SAME_TICK_WORLD_TASKS.with(|c| c.set(c.get().wrapping_add(1)));
         }
-        if matches!(
-            request.queue,
-            Queue::GlobalBetween | Queue::ExclusiveBetween
-        ) {
-            drop(waiting);
-            self.push_between(request.queue, task);
-            return Ok(id);
-        }
         waiting.push(now.saturating_add(request.delay), task);
         Ok(id)
     }
@@ -459,6 +460,10 @@ impl Tasks {
     fn push_between(&self, queue: Queue, task: Task) {
         // Due at once; queued before the flag is set, so the run the wake causes sees it.
         self.push(queue, 0, task);
+        self.wake_between();
+    }
+
+    fn wake_between(&self) {
         if !self.between_pending.swap(true, Ordering::AcqRel)
             && let Some(wake) = self.between_waker.get()
         {
@@ -489,7 +494,14 @@ impl Tasks {
             self.finish(inner, task, Queue::GlobalBetween, tick, ran);
         }
         let due = self.take_due(Queue::ExclusiveBetween, u64::MAX);
-        self.run_exclusive(inner, due, Queue::ExclusiveBetween, tick, worlds);
+        self.run_exclusive(
+            inner,
+            due,
+            Queue::ExclusiveBetween,
+            tick,
+            worlds,
+            EXCLUSIVE_TICK_BUDGET,
+        );
     }
 
     pub(crate) fn cancel(&self, inner: &Inner, plugin: u32, id: u64) -> Status {
@@ -567,7 +579,14 @@ impl Tasks {
         }
         self.report_slow(false);
         let due = self.take_due(Queue::Exclusive, tick);
-        self.run_exclusive(inner, due, Queue::Exclusive, tick, worlds);
+        self.run_exclusive(
+            inner,
+            due,
+            Queue::Exclusive,
+            tick,
+            worlds,
+            EXCLUSIVE_TICK_BUDGET,
+        );
     }
 
     /// Runs exclusive tasks, with every world lent before the first of them runs.
@@ -578,17 +597,28 @@ impl Tasks {
         queue: Queue,
         tick: u64,
         worlds: &mut dyn GlobalWorlds,
+        budget: Duration,
     ) {
+        if due.is_empty() {
+            return;
+        }
         let mut lent = false;
         let exclusive_start = hybrid_platform::time::now();
         let mut ran_any = false;
         let mut due = due.into_iter();
         while let Some(task) = due.next() {
-            if ran_any && exclusive_start.elapsed() >= EXCLUSIVE_TICK_BUDGET {
+            if ran_any && exclusive_start.elapsed() >= budget {
                 let next_tick = tick.saturating_add(1);
-                self.push(queue, next_tick, task);
-                for rest in due {
-                    self.push(queue, next_tick, rest);
+                // Return the tail in one critical section. A between-tick drain already
+                // cleared its pending flag, so publish another wake after releasing the lock.
+                let target = self.queue(queue);
+                let mut waiting = target.lock().unwrap_or_else(PoisonError::into_inner);
+                for rest in std::iter::once(task).chain(due) {
+                    waiting.push(next_tick, rest);
+                }
+                drop(waiting);
+                if queue == Queue::ExclusiveBetween {
+                    self.wake_between();
                 }
                 break;
             }
@@ -852,7 +882,13 @@ fn call_task(
     f: abi::scheduler::TaskFn,
     ctx: &mut CallCtx<'_, '_>,
 ) -> Status {
-    call_task_timed(plugin, task, f, ctx).0
+    // Only exclusive tasks report body time. Other owners skip both clock reads.
+    plugin.call("a scheduled task", || invoke_task(task, f, ctx))
+}
+
+fn invoke_task(task: &Task, f: abi::scheduler::TaskFn, ctx: &mut CallCtx<'_, '_>) -> Status {
+    // SAFETY: the plugin's task and user data live until its drop function runs.
+    unsafe { f(task.user.0, ctx.as_raw()) }
 }
 
 /// Calls one of a task's functions with a context, returning `(status, lock_wait, body_exec)`.
@@ -865,8 +901,7 @@ fn call_task_timed(
     let mut body = Duration::ZERO;
     let (ran, lock_wait) = plugin.call_timed("a scheduled task", || {
         let start = hybrid_platform::time::now();
-        // SAFETY: the plugin's task and user data live until its drop function runs.
-        let ran = unsafe { f(task.user.0, ctx.as_raw()) };
+        let ran = invoke_task(task, f, ctx);
         body = start.elapsed();
         ran
     });
@@ -1017,6 +1052,65 @@ mod tests {
         assert!(queue(&spec(abi::owner::WORLD, 0, 0), between).is_err());
         assert!(queue(&spec(abi::owner::BACKGROUND, 0, 0), between).is_err());
         assert!(queue(&spec(abi::owner::GLOBAL, 0, 0), 2).is_err());
+    }
+
+    #[test]
+    fn between_tick_budget_rearms_wake_for_the_remaining_tasks() {
+        let host = crate::PluginHost::empty();
+        let inner = &host.inner;
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&wakes);
+        inner.tasks.set_between_waker(Box::new(move || {
+            assert!(crate::lockcheck::held().is_empty());
+            counted.fetch_add(1, Ordering::Relaxed);
+        }));
+        let mut worlds = Lends::default();
+        // Simulate a drain just after it cleared the pending flag. A zero budget
+        // deterministically exhausts the allowance after the first task.
+        inner.tasks.run_exclusive(
+            inner,
+            vec![task(1), task(2), task(3)],
+            Queue::ExclusiveBetween,
+            42,
+            &mut worlds,
+            Duration::ZERO,
+        );
+        assert!(inner.tasks.between_pending());
+        assert_eq!(wakes.load(Ordering::Relaxed), 1);
+        assert_eq!(worlds.0, 1);
+        inner.tasks.run_between(inner, &mut worlds);
+        assert_eq!(worlds.0, 2);
+        assert!(!inner.tasks.between_pending());
+        assert!(
+            inner
+                .tasks
+                .take_due(Queue::ExclusiveBetween, u64::MAX)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn normal_exclusive_budget_defers_in_order_without_waking() {
+        let host = crate::PluginHost::empty();
+        let inner = &host.inner;
+        inner.tasks.run_exclusive(
+            inner,
+            vec![task(1), task(2), task(3)],
+            Queue::Exclusive,
+            42,
+            &mut Lends::default(),
+            Duration::ZERO,
+        );
+        assert!(!inner.tasks.between_pending());
+        assert!(inner.tasks.take_due(Queue::Exclusive, 42).is_empty());
+        let ids: Vec<_> = inner
+            .tasks
+            .take_due(Queue::Exclusive, 43)
+            .into_iter()
+            .map(|t| t.id)
+            .collect();
+        assert_eq!(ids, [2, 3]);
+        assert!(inner.tasks.take_due(Queue::Exclusive, u64::MAX).is_empty());
     }
 
     /// Tasks between ticks wake the server once for all of them, and a run takes them all,
