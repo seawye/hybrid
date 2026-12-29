@@ -1292,13 +1292,13 @@ mod tests {
             .entities
             .pocket_dimension
             .captives
-            .insert(victim.to_u128(), 0);
+            .insert(victim.to_u128());
         assert!(
             world
                 .entities
                 .pocket_dimension
                 .captives
-                .contains_key(&victim.to_u128())
+                .contains(&victim.to_u128())
         );
 
         let _ = world.on_player_death(victim);
@@ -1307,7 +1307,7 @@ mod tests {
                 .entities
                 .pocket_dimension
                 .captives
-                .contains_key(&victim.to_u128())
+                .contains(&victim.to_u128())
         );
     }
 }
