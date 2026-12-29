@@ -122,7 +122,7 @@ pub struct PeerHandshake {
 }
 
 /// Side-effect returned by handshake state transitions.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub enum HandshakeAction {
     SendConfigPacket(u64, Vec<u8>),
     SendPlayPacket(Uuid, Vec<u8>),
@@ -131,12 +131,33 @@ pub enum HandshakeAction {
     DisconnectPlay(Uuid, String),
 }
 
+impl PartialEq for HandshakeAction {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::SendConfigPacket(a1, a2), Self::SendConfigPacket(b1, b2)) => {
+                a1 == b1 && a2 == b2
+            }
+            (Self::SendPlayPacket(a1, a2), Self::SendPlayPacket(b1, b2)) => {
+                a1.to_u128() == b1.to_u128() && a2 == b2
+            }
+            (Self::ReleaseConfigHold(a), Self::ReleaseConfigHold(b)) => a == b,
+            (Self::DisconnectConfig(a1, a2), Self::DisconnectConfig(b1, b2)) => {
+                a1 == b1 && a2 == b2
+            }
+            (Self::DisconnectPlay(a1, a2), Self::DisconnectPlay(b1, b2)) => {
+                a1.to_u128() == b1.to_u128() && a2 == b2
+            }
+            _ => false,
+        }
+    }
+}
+
 /// Manages `scp:handshake/v1` across Configuration and optional Play limbo fallback.
 #[derive(Debug)]
 pub struct HandshakeManager {
     pub config: HandshakeConfig,
     pub by_connection: BTreeMap<u64, PeerHandshake>,
-    pub uuid_to_connection: BTreeMap<Uuid, u64>,
+    pub uuid_to_connection: BTreeMap<u128, u64>,
     next_session_id: u64,
     next_seq: u32,
 }
@@ -211,7 +232,7 @@ impl HandshakeManager {
         let conn = connection_id.unwrap_or_else(|| {
             u64::try_from(player_uuid.to_u128() & 0xFFFF_FFFF_FFFF_FFFF).unwrap_or(1)
         });
-        self.uuid_to_connection.insert(player_uuid, conn);
+        self.uuid_to_connection.insert(player_uuid.to_u128(), conn);
 
         let entry = self
             .by_connection
@@ -332,7 +353,8 @@ impl HandshakeManager {
         let seq = self.alloc_seq();
 
         if let Some(uuid) = player_uuid {
-            self.uuid_to_connection.insert(uuid, connection_id);
+            self.uuid_to_connection
+                .insert(uuid.to_u128(), connection_id);
         }
         let peer = self
             .by_connection
@@ -461,7 +483,7 @@ impl HandshakeManager {
 
     pub fn status_of_player(&self, uuid: Uuid) -> HandshakeStatus {
         self.uuid_to_connection
-            .get(&uuid)
+            .get(&uuid.to_u128())
             .and_then(|c| self.by_connection.get(c))
             .map_or(HandshakeStatus::AwaitingConfigHello, |p| p.status)
     }
@@ -471,7 +493,7 @@ impl HandshakeManager {
     }
 
     pub fn remove_player(&mut self, uuid: Uuid) {
-        if let Some(conn) = self.uuid_to_connection.remove(&uuid) {
+        if let Some(conn) = self.uuid_to_connection.remove(&uuid.to_u128()) {
             self.by_connection.remove(&conn);
         }
     }

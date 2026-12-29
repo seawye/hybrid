@@ -396,370 +396,271 @@ impl Default for FacilityState {
     }
 }
 
+const DEFAULT_ROOMS: &[(ZoneId, RoomKind, i32, i32, i32)] = &[
+    // 0..=4: LCZ
+    (
+        ZoneId::LightContainment,
+        RoomKind::ClassDCells,
+        0,
+        0,
+        elevation::LCZ_Y,
+    ),
+    (
+        ZoneId::LightContainment,
+        RoomKind::ScientistOffices,
+        1,
+        0,
+        elevation::LCZ_Y,
+    ),
+    (
+        ZoneId::LightContainment,
+        RoomKind::LczArmory,
+        2,
+        0,
+        elevation::LCZ_Y,
+    ),
+    (
+        ZoneId::LightContainment,
+        RoomKind::Scp173Chamber,
+        0,
+        1,
+        elevation::LCZ_Y,
+    ),
+    (
+        ZoneId::LightContainment,
+        RoomKind::LczCheckpoint,
+        1,
+        1,
+        elevation::LCZ_Y,
+    ),
+    // 5..=11: HCZ
+    (
+        ZoneId::HeavyContainment,
+        RoomKind::HczCheckpoint,
+        1,
+        1,
+        elevation::HCZ_Y,
+    ),
+    (
+        ZoneId::HeavyContainment,
+        RoomKind::Scp096Chamber,
+        0,
+        1,
+        elevation::HCZ_Y,
+    ),
+    (
+        ZoneId::HeavyContainment,
+        RoomKind::Scp049Chamber,
+        2,
+        1,
+        elevation::HCZ_Y,
+    ),
+    (
+        ZoneId::HeavyContainment,
+        RoomKind::Scp106Chamber,
+        0,
+        2,
+        elevation::HCZ_Y,
+    ),
+    (
+        ZoneId::HeavyContainment,
+        RoomKind::Scp939Chamber,
+        2,
+        2,
+        elevation::HCZ_Y,
+    ),
+    (
+        ZoneId::HeavyContainment,
+        RoomKind::TeslaCorridor,
+        1,
+        2,
+        elevation::HCZ_Y,
+    ),
+    (
+        ZoneId::HeavyContainment,
+        RoomKind::WarheadSilo,
+        1,
+        3,
+        elevation::HCZ_Y,
+    ),
+    // 12..=15: EZ
+    (
+        ZoneId::EntranceZone,
+        RoomKind::Corridor,
+        1,
+        2,
+        elevation::EZ_Y,
+    ),
+    (
+        ZoneId::EntranceZone,
+        RoomKind::IntercomRoom,
+        0,
+        2,
+        elevation::EZ_Y,
+    ),
+    (ZoneId::EntranceZone, RoomKind::GateA, 1, 3, elevation::EZ_Y),
+    (ZoneId::EntranceZone, RoomKind::GateB, 2, 2, elevation::EZ_Y),
+    // 16..=18: Surface
+    (
+        ZoneId::SurfaceZone,
+        RoomKind::GateA,
+        1,
+        3,
+        elevation::SURFACE_Y,
+    ),
+    (
+        ZoneId::SurfaceZone,
+        RoomKind::GateB,
+        2,
+        2,
+        elevation::SURFACE_Y,
+    ),
+    (
+        ZoneId::SurfaceZone,
+        RoomKind::SurfaceEscape,
+        0,
+        3,
+        elevation::SURFACE_Y,
+    ),
+];
+
+fn build_default_doors(rooms: &[RoomNode]) -> BTreeMap<(i32, i32, i32), FacilityDoor> {
+    let specs: &[(usize, i32, i32, DoorKind, u16, u8, bool)] = &[
+        (0, 13, 6, DoorKind::Standard, 0, 0, true),
+        (1, 13, 6, DoorKind::Armory, perms::ARMORY_1, 2, false),
+        (2, 6, 13, DoorKind::Armory, perms::ARMORY_1, 2, false),
+        (
+            3,
+            13,
+            6,
+            DoorKind::Containment,
+            perms::CONTAINMENT_1,
+            1,
+            true,
+        ),
+        (4, 6, 13, DoorKind::Checkpoint, perms::CHECKPOINT, 2, false),
+        (5, 6, 0, DoorKind::Checkpoint, perms::CHECKPOINT, 2, false),
+        (
+            6,
+            13,
+            6,
+            DoorKind::Containment,
+            perms::CONTAINMENT_2,
+            2,
+            true,
+        ),
+        (
+            7,
+            0,
+            6,
+            DoorKind::Containment,
+            perms::CONTAINMENT_2,
+            2,
+            true,
+        ),
+        (
+            8,
+            13,
+            6,
+            DoorKind::Containment,
+            perms::CONTAINMENT_3,
+            3,
+            false,
+        ),
+        (
+            9,
+            0,
+            6,
+            DoorKind::Containment,
+            perms::CONTAINMENT_2,
+            2,
+            true,
+        ),
+        (11, 6, 0, DoorKind::Containment, perms::WARHEAD, 4, false),
+        (12, 0, 6, DoorKind::Standard, perms::INTERCOM, 3, true),
+        (13, 13, 6, DoorKind::Containment, perms::INTERCOM, 3, false),
+        (14, 6, 0, DoorKind::Gate, perms::GATE, 3, false),
+        (15, 0, 6, DoorKind::Gate, perms::GATE, 3, false),
+    ];
+
+    let mut doors = BTreeMap::new();
+    for (idx, &(room_idx, dx, dz, kind, required_perms, clearance, breakable)) in
+        specs.iter().enumerate()
+    {
+        let r = &rooms[room_idx];
+        let pos = BlockPos {
+            x: r.origin.x + dx,
+            y: r.origin.y + 1,
+            z: r.origin.z + dz,
+        };
+        doors.insert(
+            (pos.x, pos.y, pos.z),
+            FacilityDoor {
+                id: u32::try_from(idx + 1).unwrap_or(u32::MAX),
+                pos,
+                zone: r.zone,
+                kind,
+                open: false,
+                locked: false,
+                destroyed: false,
+                breakable,
+                required_perms,
+                required_clearance: clearance,
+            },
+        );
+    }
+    doors
+}
+
+fn build_default_elevators(rooms: &[RoomNode]) -> Vec<Elevator> {
+    let shaft = |id: u16, name: &'static str, a: usize, b: usize, ox: f64| Elevator {
+        id,
+        name,
+        floor_a: Vec3 {
+            x: f64::from(rooms[a].origin.x) + ox,
+            y: f64::from(rooms[a].origin.y) + 1.0,
+            z: f64::from(rooms[a].origin.z) + 6.5,
+        },
+        floor_b: Vec3 {
+            x: f64::from(rooms[b].origin.x) + ox,
+            y: f64::from(rooms[b].origin.y) + 1.0,
+            z: f64::from(rooms[b].origin.z) + 6.5,
+        },
+        current_floor: 0,
+        moving: false,
+        move_ticks_left: 0,
+    };
+    vec![
+        shaft(1, "LCZ-HCZ Elevator", 4, 5, 6.5),
+        shaft(2, "HCZ-EZ Elevator", 10, 12, 10.5),
+        shaft(3, "Gate A Elevator", 14, 16, 6.5),
+        shaft(4, "Gate B Elevator", 15, 17, 6.5),
+    ]
+}
+
 impl FacilityState {
     /// Deterministically generates the 4-tier facility grid (`LCZ`, `HCZ`, `EZ`, `Surface`)
     /// plus doors, Checkpoints, Gates A/B, Tesla gates, and elevators.
     pub fn generate_default() -> Self {
         let mut rooms = Vec::new();
-        let mut doors = BTreeMap::new();
-        let mut room_id = 1u16;
-        let mut door_id = 1u32;
-
-        // Helper to push a 14x14 room at grid (gx, gz) and elevation y.
-        let mut push_room = |zone: ZoneId, kind: RoomKind, gx: i32, gz: i32, y: i32| {
-            let origin = BlockPos {
-                x: gx * 14,
-                y,
-                z: gz * 14,
-            };
+        for (idx, &(zone, kind, gx, gz, y)) in DEFAULT_ROOMS.iter().enumerate() {
             rooms.push(RoomNode {
-                id: room_id,
+                id: u16::try_from(idx + 1).unwrap_or(u16::MAX),
                 zone,
                 kind,
                 grid_x: gx,
                 grid_z: gz,
-                origin,
-            });
-            room_id = room_id.saturating_add(1);
-            origin
-        };
-
-        // Light Containment Zone (y = 16)
-        let lcz_spawn = push_room(
-            ZoneId::LightContainment,
-            RoomKind::ClassDCells,
-            0,
-            0,
-            elevation::LCZ_Y,
-        );
-        let lcz_sci = push_room(
-            ZoneId::LightContainment,
-            RoomKind::ScientistOffices,
-            1,
-            0,
-            elevation::LCZ_Y,
-        );
-        let lcz_armory = push_room(
-            ZoneId::LightContainment,
-            RoomKind::LczArmory,
-            2,
-            0,
-            elevation::LCZ_Y,
-        );
-        let lcz_173 = push_room(
-            ZoneId::LightContainment,
-            RoomKind::Scp173Chamber,
-            0,
-            1,
-            elevation::LCZ_Y,
-        );
-        let lcz_cp = push_room(
-            ZoneId::LightContainment,
-            RoomKind::LczCheckpoint,
-            1,
-            1,
-            elevation::LCZ_Y,
-        );
-
-        // Heavy Containment Zone (y = 32)
-        let hcz_cp = push_room(
-            ZoneId::HeavyContainment,
-            RoomKind::HczCheckpoint,
-            1,
-            1,
-            elevation::HCZ_Y,
-        );
-        let hcz_096 = push_room(
-            ZoneId::HeavyContainment,
-            RoomKind::Scp096Chamber,
-            0,
-            1,
-            elevation::HCZ_Y,
-        );
-        let hcz_049 = push_room(
-            ZoneId::HeavyContainment,
-            RoomKind::Scp049Chamber,
-            2,
-            1,
-            elevation::HCZ_Y,
-        );
-        let hcz_106 = push_room(
-            ZoneId::HeavyContainment,
-            RoomKind::Scp106Chamber,
-            0,
-            2,
-            elevation::HCZ_Y,
-        );
-        let hcz_939 = push_room(
-            ZoneId::HeavyContainment,
-            RoomKind::Scp939Chamber,
-            2,
-            2,
-            elevation::HCZ_Y,
-        );
-        let hcz_tesla = push_room(
-            ZoneId::HeavyContainment,
-            RoomKind::TeslaCorridor,
-            1,
-            2,
-            elevation::HCZ_Y,
-        );
-        let hcz_warhead = push_room(
-            ZoneId::HeavyContainment,
-            RoomKind::WarheadSilo,
-            1,
-            3,
-            elevation::HCZ_Y,
-        );
-
-        // Entrance Zone (y = 48)
-        let ez_hub = push_room(
-            ZoneId::EntranceZone,
-            RoomKind::Corridor,
-            1,
-            2,
-            elevation::EZ_Y,
-        );
-        let ez_intercom = push_room(
-            ZoneId::EntranceZone,
-            RoomKind::IntercomRoom,
-            0,
-            2,
-            elevation::EZ_Y,
-        );
-        let ez_gate_a = push_room(ZoneId::EntranceZone, RoomKind::GateA, 1, 3, elevation::EZ_Y);
-        let ez_gate_b = push_room(ZoneId::EntranceZone, RoomKind::GateB, 2, 2, elevation::EZ_Y);
-
-        // Surface Zone (y = 80)
-        let _surf_gate_a = push_room(
-            ZoneId::SurfaceZone,
-            RoomKind::GateA,
-            1,
-            3,
-            elevation::SURFACE_Y,
-        );
-        let _surf_gate_b = push_room(
-            ZoneId::SurfaceZone,
-            RoomKind::GateB,
-            2,
-            2,
-            elevation::SURFACE_Y,
-        );
-        let surf_escape = push_room(
-            ZoneId::SurfaceZone,
-            RoomKind::SurfaceEscape,
-            0,
-            3,
-            elevation::SURFACE_Y,
-        );
-
-        let mut add_door = |pos: BlockPos,
-                            zone: ZoneId,
-                            kind: DoorKind,
-                            required_perms: u16,
-                            clearance: u8,
-                            breakable: bool| {
-            doors.insert(
-                (pos.x, pos.y, pos.z),
-                FacilityDoor {
-                    id: door_id,
-                    pos,
-                    zone,
-                    kind,
-                    open: false,
-                    locked: false,
-                    destroyed: false,
-                    breakable,
-                    required_perms,
-                    required_clearance: clearance,
+                origin: BlockPos {
+                    x: gx * 14,
+                    y,
+                    z: gz * 14,
                 },
-            );
-            door_id = door_id.saturating_add(1);
-        };
+            });
+        }
 
-        // Doors placed along room thresholds
-        add_door(
-            BlockPos {
-                x: lcz_spawn.x + 13,
-                y: elevation::LCZ_Y + 1,
-                z: lcz_spawn.z + 6,
-            },
-            ZoneId::LightContainment,
-            DoorKind::Standard,
-            0,
-            0,
-            true,
-        );
-        add_door(
-            BlockPos {
-                x: lcz_sci.x + 13,
-                y: elevation::LCZ_Y + 1,
-                z: lcz_sci.z + 6,
-            },
-            ZoneId::LightContainment,
-            DoorKind::Armory,
-            perms::ARMORY_1,
-            2,
-            false,
-        );
-        add_door(
-            BlockPos {
-                x: lcz_armory.x + 6,
-                y: elevation::LCZ_Y + 1,
-                z: lcz_armory.z + 13,
-            },
-            ZoneId::LightContainment,
-            DoorKind::Armory,
-            perms::ARMORY_1,
-            2,
-            false,
-        );
-        add_door(
-            BlockPos {
-                x: lcz_173.x + 13,
-                y: elevation::LCZ_Y + 1,
-                z: lcz_173.z + 6,
-            },
-            ZoneId::LightContainment,
-            DoorKind::Containment,
-            perms::CONTAINMENT_1,
-            1,
-            true,
-        );
-        add_door(
-            BlockPos {
-                x: lcz_cp.x + 6,
-                y: elevation::LCZ_Y + 1,
-                z: lcz_cp.z + 13,
-            },
-            ZoneId::LightContainment,
-            DoorKind::Checkpoint,
-            perms::CHECKPOINT,
-            2,
-            false,
-        );
-
-        add_door(
-            BlockPos {
-                x: hcz_cp.x + 6,
-                y: elevation::HCZ_Y + 1,
-                z: hcz_cp.z,
-            },
-            ZoneId::HeavyContainment,
-            DoorKind::Checkpoint,
-            perms::CHECKPOINT,
-            2,
-            false,
-        );
-        add_door(
-            BlockPos {
-                x: hcz_096.x + 13,
-                y: elevation::HCZ_Y + 1,
-                z: hcz_096.z + 6,
-            },
-            ZoneId::HeavyContainment,
-            DoorKind::Containment,
-            perms::CONTAINMENT_2,
-            2,
-            true,
-        );
-        add_door(
-            BlockPos {
-                x: hcz_049.x,
-                y: elevation::HCZ_Y + 1,
-                z: hcz_049.z + 6,
-            },
-            ZoneId::HeavyContainment,
-            DoorKind::Containment,
-            perms::CONTAINMENT_2,
-            2,
-            true,
-        );
-        add_door(
-            BlockPos {
-                x: hcz_106.x + 13,
-                y: elevation::HCZ_Y + 1,
-                z: hcz_106.z + 6,
-            },
-            ZoneId::HeavyContainment,
-            DoorKind::Containment,
-            perms::CONTAINMENT_3,
-            3,
-            false,
-        );
-        add_door(
-            BlockPos {
-                x: hcz_939.x,
-                y: elevation::HCZ_Y + 1,
-                z: hcz_939.z + 6,
-            },
-            ZoneId::HeavyContainment,
-            DoorKind::Containment,
-            perms::CONTAINMENT_2,
-            2,
-            true,
-        );
-        add_door(
-            BlockPos {
-                x: hcz_warhead.x + 6,
-                y: elevation::HCZ_Y + 1,
-                z: hcz_warhead.z,
-            },
-            ZoneId::HeavyContainment,
-            DoorKind::Containment,
-            perms::WARHEAD,
-            4,
-            false,
-        );
-
-        add_door(
-            BlockPos {
-                x: ez_hub.x,
-                y: elevation::EZ_Y + 1,
-                z: ez_hub.z + 6,
-            },
-            ZoneId::EntranceZone,
-            DoorKind::Standard,
-            perms::INTERCOM,
-            3,
-            true,
-        );
-        add_door(
-            BlockPos {
-                x: ez_intercom.x + 13,
-                y: elevation::EZ_Y + 1,
-                z: ez_intercom.z + 6,
-            },
-            ZoneId::EntranceZone,
-            DoorKind::Containment,
-            perms::INTERCOM,
-            3,
-            false,
-        );
-        add_door(
-            BlockPos {
-                x: ez_gate_a.x + 6,
-                y: elevation::EZ_Y + 1,
-                z: ez_gate_a.z,
-            },
-            ZoneId::EntranceZone,
-            DoorKind::Gate,
-            perms::GATE,
-            3,
-            false,
-        );
-        add_door(
-            BlockPos {
-                x: ez_gate_b.x,
-                y: elevation::EZ_Y + 1,
-                z: ez_gate_b.z + 6,
-            },
-            ZoneId::EntranceZone,
-            DoorKind::Gate,
-            perms::GATE,
-            3,
-            false,
-        );
+        let doors = build_default_doors(&rooms);
+        let hcz_tesla = rooms[10].origin;
+        let surf_escape = rooms[18].origin;
 
         let teslas = vec![TeslaGate {
             id: 1,
@@ -776,76 +677,7 @@ impl FacilityState {
             shock_ticks: 0,
         }];
 
-        let elevators = vec![
-            Elevator {
-                id: 1,
-                name: "LCZ-HCZ Elevator",
-                floor_a: Vec3 {
-                    x: f64::from(lcz_cp.x) + 6.5,
-                    y: f64::from(elevation::LCZ_Y) + 1.0,
-                    z: f64::from(lcz_cp.z) + 6.5,
-                },
-                floor_b: Vec3 {
-                    x: f64::from(hcz_cp.x) + 6.5,
-                    y: f64::from(elevation::HCZ_Y) + 1.0,
-                    z: f64::from(hcz_cp.z) + 6.5,
-                },
-                current_floor: 0,
-                moving: false,
-                move_ticks_left: 0,
-            },
-            Elevator {
-                id: 2,
-                name: "HCZ-EZ Elevator",
-                floor_a: Vec3 {
-                    x: f64::from(hcz_tesla.x) + 10.5,
-                    y: f64::from(elevation::HCZ_Y) + 1.0,
-                    z: f64::from(hcz_tesla.z) + 6.5,
-                },
-                floor_b: Vec3 {
-                    x: f64::from(ez_hub.x) + 10.5,
-                    y: f64::from(elevation::EZ_Y) + 1.0,
-                    z: f64::from(ez_hub.z) + 6.5,
-                },
-                current_floor: 0,
-                moving: false,
-                move_ticks_left: 0,
-            },
-            Elevator {
-                id: 3,
-                name: "Gate A Elevator",
-                floor_a: Vec3 {
-                    x: f64::from(ez_gate_a.x) + 6.5,
-                    y: f64::from(elevation::EZ_Y) + 1.0,
-                    z: f64::from(ez_gate_a.z) + 6.5,
-                },
-                floor_b: Vec3 {
-                    x: f64::from(ez_gate_a.x) + 6.5,
-                    y: f64::from(elevation::SURFACE_Y) + 1.0,
-                    z: f64::from(ez_gate_a.z) + 6.5,
-                },
-                current_floor: 0,
-                moving: false,
-                move_ticks_left: 0,
-            },
-            Elevator {
-                id: 4,
-                name: "Gate B Elevator",
-                floor_a: Vec3 {
-                    x: f64::from(ez_gate_b.x) + 6.5,
-                    y: f64::from(elevation::EZ_Y) + 1.0,
-                    z: f64::from(ez_gate_b.z) + 6.5,
-                },
-                floor_b: Vec3 {
-                    x: f64::from(ez_gate_b.x) + 6.5,
-                    y: f64::from(elevation::SURFACE_Y) + 1.0,
-                    z: f64::from(ez_gate_b.z) + 6.5,
-                },
-                current_floor: 0,
-                moving: false,
-                move_ticks_left: 0,
-            },
-        ];
+        let elevators = build_default_elevators(&rooms);
 
         Self {
             rooms,

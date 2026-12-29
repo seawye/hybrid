@@ -25,14 +25,14 @@ use scp_protocol::{
     CommsMsg, EntityMsg, FacilityMsg, ItemsMsg, RoleId, RoundPhase, ScpItemKind, ScpPacket,
     channels,
 };
-use scp_roles::{are_hostile, profile_for};
+use scp_roles::{are_hostile, profile_for, uuid_from_bytes};
 
 struct RuntimeState {
     world: Mutex<ScpGameWorld>,
     audit: Mutex<AuditLogger>,
     gateway: HybridConfigurationGateway,
-    god_players: Mutex<BTreeSet<Uuid>>,
-    noclip_players: Mutex<BTreeSet<Uuid>>,
+    god_players: Mutex<BTreeSet<u128>>,
+    noclip_players: Mutex<BTreeSet<u128>>,
     build_rooms_on_enable: bool,
     tick_task: Mutex<Option<scheduler::TaskId>>,
 }
@@ -277,6 +277,16 @@ fn register_event_handlers(
     load: &mut Load<ScpBundlePlugin, Concurrent>,
     rt: &Arc<RuntimeState>,
 ) -> Result<()> {
+    register_lifecycle_and_move_events(load, rt)?;
+    register_comms_and_combat_events(load, rt)?;
+    register_interaction_events(load, rt)?;
+    Ok(())
+}
+
+fn register_lifecycle_and_move_events(
+    load: &mut Load<ScpBundlePlugin, Concurrent>,
+    rt: &Arc<RuntimeState>,
+) -> Result<()> {
     let rt_join = Arc::clone(rt);
     load.on::<event::PlayerJoin>().handle(move |_, ctx, e| {
         let uuid = e.player();
@@ -335,7 +345,7 @@ fn register_event_handlers(
             e.cancel();
             return Ok(());
         }
-        if let Some(rec) = w.players.get_mut(&uuid) {
+        if let Some(rec) = w.players.get_mut(&uuid.to_u128()) {
             if rec.role_state.role == RoleId::Scp173
                 && w.entities.scp173.as_ref().is_some_and(|s| s.observed)
             {
@@ -371,12 +381,18 @@ fn register_event_handlers(
     load.on::<event::PlayerToggleSprint>()
         .handle(move |_, _ctx, e| {
             let mut w = rt_sprint.lock_world();
-            if let Some(rec) = w.players.get_mut(&e.player()) {
+            if let Some(rec) = w.players.get_mut(&e.player().to_u128()) {
                 rec.role_state.sprinting = e.on() && rec.role_state.stamina > 0.0;
             }
             Ok(())
         })?;
+    Ok(())
+}
 
+fn register_comms_and_combat_events(
+    load: &mut Load<ScpBundlePlugin, Concurrent>,
+    rt: &Arc<RuntimeState>,
+) -> Result<()> {
     let rt_chat = Arc::clone(rt);
     load.on::<event::PlayerChat>().handle(move |_, _ctx, e| {
         let sender = e.player();
@@ -384,9 +400,9 @@ fn register_event_handlers(
             let w = rt_chat.lock_world();
             let s_role = w
                 .players
-                .get(&sender)
+                .get(&sender.to_u128())
                 .map_or(RoleId::Spectator, |p| p.role_state.role);
-            let map: std::collections::BTreeMap<Uuid, RoleId> = w
+            let map: std::collections::BTreeMap<u128, RoleId> = w
                 .players
                 .iter()
                 .map(|(&id, p)| (id, p.role_state.role))
@@ -397,7 +413,10 @@ fn register_event_handlers(
         let receives = e.receives();
         for (idx, recv_uuid) in recipients.iter().enumerate() {
             if let Some(slot) = receives.get_mut(idx) {
-                let r_role = roles.get(recv_uuid).copied().unwrap_or(RoleId::Spectator);
+                let r_role = roles
+                    .get(&recv_uuid.to_u128())
+                    .copied()
+                    .unwrap_or(RoleId::Spectator);
                 if !can_hear_by_role(phase, sender_role, r_role) {
                     *slot = 0;
                 }
@@ -421,7 +440,7 @@ fn register_event_handlers(
             .god_players
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .contains(&victim)
+            .contains(&victim.to_u128())
         {
             e.cancel();
             return Ok(());
@@ -431,8 +450,11 @@ fn register_event_handlers(
             e.cancel();
             return Ok(());
         }
-        if attacker != Uuid::NIL
-            && let (Some(att), Some(vic)) = (w.players.get(&attacker), w.players.get(&victim))
+        if !attacker.is_nil()
+            && let (Some(att), Some(vic)) = (
+                w.players.get(&attacker.to_u128()),
+                w.players.get(&victim.to_u128()),
+            )
             && !are_hostile(
                 profile_for(att.role_state.role).faction,
                 profile_for(vic.role_state.role).faction,
@@ -455,228 +477,24 @@ fn register_event_handlers(
         apply_effects(&rt_death, Some(ctx), handle, effects, seq);
         Ok(())
     })?;
+    Ok(())
+}
 
+fn register_interaction_events(
+    load: &mut Load<ScpBundlePlugin, Concurrent>,
+    rt: &Arc<RuntimeState>,
+) -> Result<()> {
     let rt_interact = Arc::clone(rt);
     load.on::<event::PlayerInteract>()
         .handle(move |_, ctx, e| {
-            let player = e.player();
-            if e.action() == interact::USE_ON_BLOCK {
-                let pos = e.pos();
-                let door_hit = {
-                    let mut w = rt_interact.lock_world();
-                    if w.facility.doors.contains_key(&(pos.x, pos.y, pos.z)) {
-                        let eff = w.handle_door_interact(player, pos);
-                        let seq = w.alloc_seq();
-                        Some((eff, seq, w.world_handle))
-                    } else {
-                        None
-                    }
-                };
-                if let Some((effects, seq, handle)) = door_hit {
-                    apply_effects(&rt_interact, Some(ctx), handle, effects, seq);
-                    return Ok(());
-                }
-            }
-            if matches!(e.action(), interact::USE_ITEM | interact::USE_ON_BLOCK) {
-                let scp_ability_effects = {
-                    let mut w = rt_interact.lock_world();
-                    let role = w
-                        .players
-                        .get(&player)
-                        .map_or(RoleId::Spectator, |p| p.role_state.role);
-                    let pos = w.players.get(&player).map(|p| p.pos).unwrap_or(Vec3 {
-                        x: 0.0,
-                        y: 0.0,
-                        z: 0.0,
-                    });
-                    let mut eff = Vec::new();
-                    match role {
-                        RoleId::Scp173 => {
-                            if let Some(s173) = &mut w.entities.scp173
-                                && s173.try_tantrum().is_ok()
-                            {
-                                eff.push(GameEffect::SendPacket {
-                                    to: player,
-                                    packet: ScpPacket::Hud(scp_protocol::HudMsg::AlertBanner {
-                                        severity: 0,
-                                        duration_ms: 1500,
-                                        title: "TANTRUM".to_owned(),
-                                        subtitle: "Hazard pool deployed.".to_owned(),
-                                    }),
-                                });
-                            }
-                        }
-                        RoleId::Scp049 => {
-                            if let Some(corpse) = w
-                                .entities
-                                .corpses
-                                .iter()
-                                .find(|c| {
-                                    !c.resurrected && scp_entities::dist_sq(c.pos, pos) <= 3.5 * 3.5
-                                })
-                                .cloned()
-                                && let Some(s049) = &mut w.entities.scp049
-                                && s049.start_resurrection(&corpse).is_ok()
-                            {
-                                eff.push(GameEffect::SendPacket {
-                                    to: player,
-                                    packet: ScpPacket::Hud(scp_protocol::HudMsg::AlertBanner {
-                                        severity: 1,
-                                        duration_ms: 4000,
-                                        title: "RESURRECTING".to_owned(),
-                                        subtitle: "Hold still for 4 seconds...".to_owned(),
-                                    }),
-                                });
-                            }
-                        }
-                        RoleId::Scp106 => {
-                            if let Some(s106) = &mut w.entities.scp106 {
-                                if s106.submerged {
-                                    s106.emerge(pos);
-                                } else {
-                                    let _ = s106.start_stalk();
-                                }
-                            }
-                        }
-                        RoleId::Scp939 => {
-                            if let Some(s939) = &mut w.entities.scp939
-                                && s939.try_mimicry()
-                            {
-                                eff.push(GameEffect::BroadcastPacket(ScpPacket::Entity(
-                                    EntityMsg::AcousticBlip {
-                                        x: pos.x,
-                                        y: pos.y,
-                                        z: pos.z,
-                                        intensity: 1.5,
-                                        kind: 3,
-                                    },
-                                )));
-                            }
-                        }
-                        _ => {}
-                    }
-                    if eff.is_empty() {
-                        None
-                    } else {
-                        let seq = w.alloc_seq();
-                        Some((eff, seq, w.world_handle))
-                    }
-                };
-                if let Some((effects, seq, handle)) = scp_ability_effects {
-                    apply_effects(&rt_interact, Some(ctx), handle, effects, seq);
-                    return Ok(());
-                }
-            }
-            if matches!(e.action(), interact::USE_ITEM | interact::USE_ON_BLOCK)
-                && !e.item().is_empty()
-                && let Ok(stack) = e.item().to_owned()
-                && let Ok(Some((_, bytes))) = stack.data("scp:item_kind")
-                && let Some(&raw_kind) = bytes.first()
-                && let Ok(item_kind) = ScpItemKind::from_u8(raw_kind)
-            {
-                let (effects, seq, handle) = {
-                    let mut w = rt_interact.lock_world();
-                    let eff = apply_item_use(&mut w, player, item_kind, None);
-                    let seq = w.alloc_seq();
-                    (eff, seq, w.world_handle)
-                };
-                if !effects.is_empty() {
-                    apply_effects(&rt_interact, Some(ctx), handle, effects, seq);
-                }
-            }
+            handle_player_interact(&rt_interact, ctx, e);
             Ok(())
         })?;
 
     let rt_attack = Arc::clone(rt);
     load.on::<event::PlayerAttackEntity>()
         .handle(move |_, ctx, e| {
-            let attacker = e.player();
-            let victim = e.entity();
-            let (effects, seq, handle, cancel) = {
-                let mut w = rt_attack.lock_world();
-                let att_role = w
-                    .players
-                    .get(&attacker)
-                    .map_or(RoleId::Spectator, |p| p.role_state.role);
-                let vic_pos = w.players.get(&victim).map(|p| p.pos);
-                let vic_is_human = w.players.get(&victim).is_some_and(|p| {
-                    p.role_state.role != RoleId::Spectator && !p.role_state.role.is_scp()
-                });
-                let mut eff = Vec::new();
-                let mut cancel = false;
-                if vic_is_human && let Some(vpos) = vic_pos {
-                    match att_role {
-                        RoleId::Scp173 => {
-                            if w.entities.scp173.as_ref().is_some_and(|s| s.observed) {
-                                cancel = true;
-                            } else {
-                                eff.push(GameEffect::KillPlayer {
-                                    victim,
-                                    killer: Some(attacker),
-                                    reason: "Neck snapped by SCP-173".to_owned(),
-                                });
-                            }
-                        }
-                        RoleId::Scp049 => {
-                            if let Some(s049) = &mut w.entities.scp049
-                                && s049.try_touch_attack(vpos)
-                            {
-                                eff.push(GameEffect::KillPlayer {
-                                    victim,
-                                    killer: Some(attacker),
-                                    reason: "Cardiac arrest by SCP-049".to_owned(),
-                                });
-                            }
-                        }
-                        RoleId::Scp106 => {
-                            let pd_center = w.entities.pocket_dimension.center;
-                            let world_handle = w.world_handle;
-                            if let Some(s106) = &mut w.entities.scp106
-                                && let Ok(dmg) = s106.try_corrode_capture(
-                                    victim,
-                                    vpos,
-                                    &mut w.entities.pocket_dimension,
-                                )
-                            {
-                                eff.push(GameEffect::DamagePlayer {
-                                    victim,
-                                    amount: dmg,
-                                    reason: "SCP-106 corrosion".to_owned(),
-                                });
-                                eff.push(GameEffect::Teleport {
-                                    player: victim,
-                                    to: Location {
-                                        world: world_handle,
-                                        pos: pd_center,
-                                        yaw: 0.0,
-                                        pitch: 0.0,
-                                    },
-                                });
-                            }
-                        }
-                        RoleId::Scp939 => {
-                            if let Some(s939) = &mut w.entities.scp939
-                                && let Some(dmg) = s939.try_lunge_bite(vpos)
-                            {
-                                eff.push(GameEffect::DamagePlayer {
-                                    victim,
-                                    amount: dmg,
-                                    reason: "SCP-939 bite".to_owned(),
-                                });
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                let seq = w.alloc_seq();
-                (eff, seq, w.world_handle, cancel)
-            };
-            if cancel {
-                e.cancel();
-            }
-            if !effects.is_empty() {
-                apply_effects(&rt_attack, Some(ctx), handle, effects, seq);
-            }
+            handle_player_attack_entity(&rt_attack, ctx, e);
             Ok(())
         })?;
 
@@ -690,6 +508,229 @@ fn register_event_handlers(
     })?;
 
     Ok(())
+}
+
+fn handle_player_interact(
+    rt: &Arc<RuntimeState>,
+    ctx: &Ctx<'_>,
+    e: &hybrid_plugin::event::InteractEvent<'_>,
+) {
+    let player = e.player();
+    if e.action() == interact::USE_ON_BLOCK {
+        let pos = e.pos();
+        let door_hit = {
+            let mut w = rt.lock_world();
+            if w.facility.doors.contains_key(&(pos.x, pos.y, pos.z)) {
+                let eff = w.handle_door_interact(player, pos);
+                let seq = w.alloc_seq();
+                Some((eff, seq, w.world_handle))
+            } else {
+                None
+            }
+        };
+        if let Some((effects, seq, handle)) = door_hit {
+            apply_effects(rt, Some(ctx), handle, effects, seq);
+            return;
+        }
+    }
+    if matches!(e.action(), interact::USE_ITEM | interact::USE_ON_BLOCK) {
+        let scp_ability_effects = {
+            let mut w = rt.lock_world();
+            try_trigger_scp_ability(&mut w, player)
+        };
+        if let Some((effects, seq, handle)) = scp_ability_effects {
+            apply_effects(rt, Some(ctx), handle, effects, seq);
+            return;
+        }
+    }
+    if matches!(e.action(), interact::USE_ITEM | interact::USE_ON_BLOCK)
+        && !e.item().is_empty()
+        && let Ok(stack) = e.item().to_owned()
+        && let Ok(Some((_, bytes))) = stack.data("scp:item_kind")
+        && let Some(&raw_kind) = bytes.first()
+        && let Ok(item_kind) = ScpItemKind::from_u8(raw_kind)
+    {
+        let (effects, seq, handle) = {
+            let mut w = rt.lock_world();
+            let eff = apply_item_use(&mut w, player, item_kind, None);
+            let seq = w.alloc_seq();
+            (eff, seq, w.world_handle)
+        };
+        if !effects.is_empty() {
+            apply_effects(rt, Some(ctx), handle, effects, seq);
+        }
+    }
+}
+
+fn try_trigger_scp_ability(
+    w: &mut ScpGameWorld,
+    player: Uuid,
+) -> Option<(Vec<GameEffect>, u32, WorldHandle)> {
+    let rec = w.players.get(&player.to_u128())?;
+    let role = rec.role_state.role;
+    let pos = rec.pos;
+    let mut eff = Vec::new();
+    match role {
+        RoleId::Scp173 => {
+            if let Some(s173) = &mut w.entities.scp173
+                && s173.try_tantrum().is_ok()
+            {
+                eff.push(GameEffect::SendPacket {
+                    to: player,
+                    packet: ScpPacket::Hud(scp_protocol::HudMsg::AlertBanner {
+                        severity: 0,
+                        duration_ms: 1500,
+                        title: "TANTRUM".to_owned(),
+                        subtitle: "Hazard pool deployed.".to_owned(),
+                    }),
+                });
+            }
+        }
+        RoleId::Scp049 => {
+            if let Some(corpse) = w
+                .entities
+                .corpses
+                .iter()
+                .find(|c| !c.resurrected && scp_entities::dist_sq(c.pos, pos) <= 3.5 * 3.5)
+                .cloned()
+                && let Some(s049) = &mut w.entities.scp049
+                && s049.start_resurrection(&corpse).is_ok()
+            {
+                eff.push(GameEffect::SendPacket {
+                    to: player,
+                    packet: ScpPacket::Hud(scp_protocol::HudMsg::AlertBanner {
+                        severity: 1,
+                        duration_ms: 4000,
+                        title: "RESURRECTING".to_owned(),
+                        subtitle: "Hold still for 4 seconds...".to_owned(),
+                    }),
+                });
+            }
+        }
+        RoleId::Scp106 => {
+            if let Some(s106) = &mut w.entities.scp106 {
+                if s106.submerged {
+                    s106.emerge(pos);
+                } else {
+                    let _ = s106.start_stalk();
+                }
+            }
+        }
+        RoleId::Scp939 => {
+            if let Some(s939) = &mut w.entities.scp939
+                && s939.try_mimicry()
+            {
+                eff.push(GameEffect::BroadcastPacket(ScpPacket::Entity(
+                    EntityMsg::AcousticBlip {
+                        x: pos.x,
+                        y: pos.y,
+                        z: pos.z,
+                        intensity: 1.5,
+                        kind: 3,
+                    },
+                )));
+            }
+        }
+        _ => {}
+    }
+    if eff.is_empty() {
+        None
+    } else {
+        let seq = w.alloc_seq();
+        Some((eff, seq, w.world_handle))
+    }
+}
+
+fn handle_player_attack_entity(
+    rt: &Arc<RuntimeState>,
+    ctx: &Ctx<'_>,
+    e: &mut hybrid_plugin::event::InteractEntityEvent<'_>,
+) {
+    let attacker = e.player();
+    let victim = e.entity();
+    let (effects, seq, handle, cancel) = {
+        let mut w = rt.lock_world();
+        let att_role = w
+            .players
+            .get(&attacker.to_u128())
+            .map_or(RoleId::Spectator, |p| p.role_state.role);
+        let vic_pos = w.players.get(&victim.to_u128()).map(|p| p.pos);
+        let vic_is_human = w
+            .players
+            .get(&victim.to_u128())
+            .is_some_and(|p| p.role_state.role != RoleId::Spectator && !p.role_state.role.is_scp());
+        let mut eff = Vec::new();
+        let mut cancel = false;
+        if vic_is_human && let Some(vpos) = vic_pos {
+            match att_role {
+                RoleId::Scp173 => {
+                    if w.entities.scp173.as_ref().is_some_and(|s| s.observed) {
+                        cancel = true;
+                    } else {
+                        eff.push(GameEffect::KillPlayer {
+                            victim,
+                            killer: Some(attacker),
+                            reason: "Neck snapped by SCP-173".to_owned(),
+                        });
+                    }
+                }
+                RoleId::Scp049 => {
+                    if let Some(s049) = &mut w.entities.scp049
+                        && s049.try_touch_attack(vpos)
+                    {
+                        eff.push(GameEffect::KillPlayer {
+                            victim,
+                            killer: Some(attacker),
+                            reason: "Cardiac arrest by SCP-049".to_owned(),
+                        });
+                    }
+                }
+                RoleId::Scp106 => {
+                    let pd_center = w.entities.pocket_dimension.center;
+                    let world_handle = w.world_handle;
+                    if let Some(s106) = &mut w.entities.scp106
+                        && let Ok(dmg) =
+                            s106.try_corrode_capture(victim, vpos, &mut w.entities.pocket_dimension)
+                    {
+                        eff.push(GameEffect::DamagePlayer {
+                            victim,
+                            amount: dmg,
+                            reason: "SCP-106 corrosion".to_owned(),
+                        });
+                        eff.push(GameEffect::Teleport {
+                            player: victim,
+                            to: Location {
+                                world: world_handle,
+                                pos: pd_center,
+                                yaw: 0.0,
+                                pitch: 0.0,
+                            },
+                        });
+                    }
+                }
+                RoleId::Scp939 => {
+                    if let Some(s939) = &mut w.entities.scp939
+                        && let Some(dmg) = s939.try_lunge_bite(vpos)
+                    {
+                        eff.push(GameEffect::DamagePlayer {
+                            victim,
+                            amount: dmg,
+                            reason: "SCP-939 bite".to_owned(),
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+        let seq = w.alloc_seq();
+        (eff, seq, w.world_handle, cancel)
+    };
+    if cancel {
+        e.cancel();
+    }
+    if !effects.is_empty() {
+        apply_effects(rt, Some(ctx), handle, effects, seq);
+    }
 }
 
 fn handle_play_plugin_message(
@@ -717,7 +758,7 @@ fn handle_play_plugin_message(
                 let conn = w
                     .handshake
                     .uuid_to_connection
-                    .get(&player)
+                    .get(&player.to_u128())
                     .copied()
                     .unwrap_or(1);
                 w.handshake
@@ -729,7 +770,7 @@ fn handle_play_plugin_message(
         ScpPacket::Entity(EntityMsg::BlinkReport { blinking, .. }) => {
             let mut w = rt.lock_world();
             let tick = w.global_tick;
-            if let Some(b) = w.entities.viewer_blinks.get_mut(&player) {
+            if let Some(b) = w.entities.viewer_blinks.get_mut(&player.to_u128()) {
                 b.apply_client_report(tick, blinking);
             }
             return;
@@ -796,8 +837,9 @@ fn apply_item_use(
     target_entity: Option<[u8; 16]>,
 ) -> Vec<GameEffect> {
     let mut effects = Vec::new();
-    let shooter_pos = w.players.get(&player).map(|p| p.pos);
-    let Some(rec) = w.players.get_mut(&player) else {
+    let key = player.to_u128();
+    let shooter_pos = w.players.get(&key).map(|p| p.pos);
+    let Some(rec) = w.players.get_mut(&key) else {
         return effects;
     };
     let Ok(out) = use_item(&mut rec.effects, item_kind, false) else {
@@ -828,7 +870,7 @@ fn apply_item_use(
         });
     }
     if let (Some(dmg), Some(target_bytes)) = (out.damage_hit, target_entity) {
-        let target_uuid = Uuid::from_bytes(target_bytes);
+        let target_uuid = uuid_from_bytes(target_bytes);
         effects.push(GameEffect::DamagePlayer {
             victim: target_uuid,
             amount: dmg,
@@ -851,6 +893,15 @@ fn apply_item_use(
 }
 
 fn register_admin_commands(
+    load: &mut Load<ScpBundlePlugin, Concurrent>,
+    rt: &Arc<RuntimeState>,
+) -> Result<()> {
+    register_round_and_role_commands(load, rt)?;
+    register_facility_and_admin_commands(load, rt)?;
+    Ok(())
+}
+
+fn register_round_and_role_commands(
     load: &mut Load<ScpBundlePlugin, Concurrent>,
     rt: &Arc<RuntimeState>,
 ) -> Result<()> {
@@ -927,7 +978,13 @@ fn register_admin_commands(
             },
         )),
     ))?;
+    Ok(())
+}
 
+fn register_facility_and_admin_commands(
+    load: &mut Load<ScpBundlePlugin, Concurrent>,
+    rt: &Arc<RuntimeState>,
+) -> Result<()> {
     let rt_wh = Arc::clone(rt);
     load.command(
         Command::literal("warhead")
@@ -982,13 +1039,14 @@ fn register_admin_commands(
             .then(
                 Command::argument("mode", ArgType::Word).executes(move |_, ctx, inv| {
                     let player = inv.player()?;
+                    let key = player.uuid().to_u128();
                     let mode = inv.string("mode").unwrap_or_default().to_ascii_lowercase();
                     let actor = sender_name(inv);
                     let reply = match mode.as_str() {
                         "heal" => {
                             {
                                 let mut w = rt_adm.lock_world();
-                                if let Some(rec) = w.players.get_mut(&player.uuid()) {
+                                if let Some(rec) = w.players.get_mut(&key) {
                                     rec.role_state.hp = rec.role_state.max_hp;
                                 }
                             }
@@ -1000,11 +1058,11 @@ fn register_admin_commands(
                                 .god_players
                                 .lock()
                                 .unwrap_or_else(PoisonError::into_inner);
-                            let on = if set.contains(&player.uuid()) {
-                                set.remove(&player.uuid());
+                            let on = if set.contains(&key) {
+                                set.remove(&key);
                                 false
                             } else {
-                                set.insert(player.uuid());
+                                set.insert(key);
                                 true
                             };
                             let _ = ctx.entity(player.uuid()).set_invulnerable(on);
@@ -1015,11 +1073,11 @@ fn register_admin_commands(
                                 .noclip_players
                                 .lock()
                                 .unwrap_or_else(PoisonError::into_inner);
-                            let on = if set.contains(&player.uuid()) {
-                                set.remove(&player.uuid());
+                            let on = if set.contains(&key) {
+                                set.remove(&key);
                                 false
                             } else {
-                                set.insert(player.uuid());
+                                set.insert(key);
                                 true
                             };
                             let gm = if on {
@@ -1058,12 +1116,12 @@ fn apply_effects(
     effects: Vec<GameEffect>,
     seq: u32,
 ) {
-    let negotiated_peers: Vec<Uuid> = {
+    let negotiated_peers: BTreeSet<u128> = {
         let w = rt.lock_world();
         w.players
-            .keys()
-            .copied()
-            .filter(|id| w.handshake.should_send_scp_payloads(*id))
+            .values()
+            .filter(|p| w.handshake.should_send_scp_payloads(p.uuid))
+            .map(|p| p.uuid.to_u128())
             .collect()
     };
 
@@ -1071,7 +1129,7 @@ fn apply_effects(
         match eff {
             GameEffect::SendPacket { to, packet } => {
                 let is_hs = matches!(packet, ScpPacket::Handshake(_));
-                if (is_hs || negotiated_peers.contains(&to))
+                if (is_hs || negotiated_peers.contains(&to.to_u128()))
                     && let Ok(bytes) = packet.encode(seq)
                 {
                     let _ = Player::new(to).plugin_message(packet.channel(), &bytes);
@@ -1080,8 +1138,8 @@ fn apply_effects(
             GameEffect::BroadcastPacket(packet) => {
                 if let Ok(bytes) = packet.encode(seq) {
                     let ch = packet.channel();
-                    for to in &negotiated_peers {
-                        let _ = Player::new(*to).plugin_message(ch, &bytes);
+                    for &to_id in &negotiated_peers {
+                        let _ = Player::new(Uuid::from_u128(to_id)).plugin_message(ch, &bytes);
                     }
                 }
             }
@@ -1092,37 +1150,7 @@ fn apply_effects(
                 player,
                 role,
                 spawn,
-            } => {
-                let p = Player::new(player);
-                let _ = p.move_to(&spawn);
-                let prof = profile_for(role);
-                if let Some(c) = ctx {
-                    let pm = c.player(player);
-                    let gm = if role == RoleId::Spectator {
-                        game_mode::SPECTATOR
-                    } else {
-                        game_mode::ADVENTURE
-                    };
-                    let _ = pm.set_game_mode(i64::from(gm));
-                    let _ = pm.set_walk_speed(prof.walk_speed);
-                    let _ = pm.entity().set_health(20.0);
-                    let _ = pm.entity().set_invisible(false);
-
-                    // Clear hotbar 0..9 before populating starter loadout
-                    let empty = ItemStack::from_handle(hybrid_plugin::abi::item_stack::EMPTY);
-                    for slot_idx in 0..9 {
-                        let _ = pm.entity().set_slot(&format!("hotbar.{slot_idx}"), &empty);
-                    }
-                    for (idx, entry) in prof.loadout.iter().take(9).enumerate() {
-                        if let Ok(stack) =
-                            build_item_stack(entry.item, entry.count, entry.keycard_tier)
-                        {
-                            let slot_name = format!("hotbar.{idx}");
-                            let _ = pm.entity().set_slot(&slot_name, &stack);
-                        }
-                    }
-                }
-            }
+            } => apply_assign_role(ctx, player, role, &spawn),
             GameEffect::Teleport { player, to } => {
                 let _ = Player::new(player).move_to(&to);
             }
@@ -1148,7 +1176,7 @@ fn apply_effects(
                 let mut died = false;
                 {
                     let mut w = rt.lock_world();
-                    if let Some(rec) = w.players.get_mut(&victim) {
+                    if let Some(rec) = w.players.get_mut(&victim.to_u128()) {
                         rec.role_state.hp = (rec.role_state.hp - amount).max(0.0);
                         if rec.role_state.hp <= 0.0 {
                             died = true;
@@ -1171,7 +1199,7 @@ fn apply_effects(
             }
             GameEffect::SyncDoorsToWorld => {
                 if let Some(c) = ctx
-                    && world_handle != WorldHandle::NONE
+                    && world_handle.index != WorldHandle::NONE.index
                 {
                     let w_mut = c.world(world_handle);
                     let facility = {
@@ -1190,6 +1218,35 @@ fn apply_effects(
             }
             GameEffect::KickPlayer { player, reason } => {
                 let _ = Player::new(player).kick(Text::plain(reason));
+            }
+        }
+    }
+}
+
+fn apply_assign_role(ctx: Option<&Ctx<'_>>, player: Uuid, role: RoleId, spawn: &Location) {
+    let p = Player::new(player);
+    let _ = p.move_to(spawn);
+    let prof = profile_for(role);
+    if let Some(c) = ctx {
+        let pm = c.player(player);
+        let gm = if role == RoleId::Spectator {
+            game_mode::SPECTATOR
+        } else {
+            game_mode::ADVENTURE
+        };
+        let _ = pm.set_game_mode(i64::from(gm));
+        let _ = pm.set_walk_speed(prof.walk_speed);
+        let _ = pm.entity().set_health(20.0);
+        let _ = pm.entity().set_invisible(false);
+
+        let empty = ItemStack::from_handle(hybrid_plugin::abi::item_stack::EMPTY);
+        for slot_idx in 0..9 {
+            let _ = pm.entity().set_slot(&format!("hotbar.{slot_idx}"), &empty);
+        }
+        for (idx, entry) in prof.loadout.iter().take(9).enumerate() {
+            if let Ok(stack) = build_item_stack(entry.item, entry.count, entry.keycard_tier) {
+                let slot_name = format!("hotbar.{idx}");
+                let _ = pm.entity().set_slot(&slot_name, &stack);
             }
         }
     }

@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use hybrid_plugin::{Uuid, Vec3};
 use scp_facility::FacilityState;
 use scp_protocol::{CommsMsg, RadioChannel, RoleId, RoundPhase};
+use scp_roles::uuid_eq;
 
 /// Default UDP port shared with `hybrid-voice` for raw audio frames.
 pub const VOICE_UDP_PORT: u16 = 24454;
@@ -132,7 +133,7 @@ pub fn compute_voice_gain(
     receiver_radio: Option<&RadioState>,
     facility: &FacilityState,
 ) -> f32 {
-    if sender.0 == receiver.0 {
+    if uuid_eq(sender.0, receiver.0) {
         return 0.0;
     }
     if !can_hear_by_role(phase, sender.1, receiver.1) {
@@ -141,7 +142,7 @@ pub fn compute_voice_gain(
 
     // Active Intercom speaker broadcasts facility-wide to all living players & spectators.
     if let Some((speaker_id, _)) = &facility.intercom.active_speaker
-        && *speaker_id == sender.0
+        && uuid_eq(*speaker_id, sender.0)
     {
         return 1.0;
     }
@@ -183,12 +184,12 @@ pub fn compute_voice_gain(
 /// Manages per-player radio states and active speaker aggregation.
 #[derive(Clone, Debug, Default)]
 pub struct CommsManager {
-    pub radios: BTreeMap<Uuid, RadioState>,
+    pub radios: BTreeMap<u128, RadioState>,
 }
 
 impl CommsManager {
     pub fn ensure_player(&mut self, uuid: Uuid, has_radio: bool) {
-        let entry = self.radios.entry(uuid).or_default();
+        let entry = self.radios.entry(uuid.to_u128()).or_default();
         entry.has_radio = has_radio;
         if !has_radio {
             entry.powered = false;
@@ -197,7 +198,7 @@ impl CommsManager {
     }
 
     pub fn remove_player(&mut self, uuid: Uuid) {
-        self.radios.remove(&uuid);
+        self.radios.remove(&uuid.to_u128());
     }
 
     pub fn reset_for_new_round(&mut self) {
@@ -215,7 +216,7 @@ impl CommsManager {
     pub fn active_speakers_on(
         &self,
         channel: RadioChannel,
-        names: &BTreeMap<Uuid, String>,
+        names: &BTreeMap<u128, String>,
     ) -> Vec<String> {
         self.radios
             .iter()

@@ -19,7 +19,7 @@ use scp_protocol::{
 };
 use scp_roles::{
     KeycardTier, PlayerRoleState, RespawnTeam, assign_initial_roles, assign_respawn_wave,
-    count_survivors, escape_conversion, profile_for,
+    count_survivors, escape_conversion, profile_for, uuid_eq,
 };
 
 pub use handshake::{
@@ -40,18 +40,19 @@ pub enum RoundWinner {
 /// Rate-limit coalescer ensuring `scp:*` packets stay within `hybrid-net` `Bucket::Payload` limits.
 #[derive(Clone, Debug, Default)]
 pub struct RateCoalescer {
-    last_hud_tick: BTreeMap<Uuid, u64>,
-    last_entity_tick: BTreeMap<Uuid, u64>,
+    last_hud_tick: BTreeMap<u128, u64>,
+    last_entity_tick: BTreeMap<u128, u64>,
     last_round_state_tick: u64,
-    last_client_look_tick: BTreeMap<Uuid, u64>,
+    last_client_look_tick: BTreeMap<u128, u64>,
 }
 
 impl RateCoalescer {
     /// `scp:hud/v1` <= 5 Hz (at least 4 ticks between updates per player).
     pub fn allow_hud(&mut self, player: Uuid, tick: u64) -> bool {
-        let last = self.last_hud_tick.get(&player).copied().unwrap_or(0);
+        let key = player.to_u128();
+        let last = self.last_hud_tick.get(&key).copied().unwrap_or(0);
         if tick.saturating_sub(last) >= 4 || tick == 0 {
-            self.last_hud_tick.insert(player, tick);
+            self.last_hud_tick.insert(key, tick);
             true
         } else {
             false
@@ -60,9 +61,10 @@ impl RateCoalescer {
 
     /// `scp:entity/v1` <= 10 Hz (at least 2 ticks between entity state broadcasts).
     pub fn allow_entity_state(&mut self, entity: Uuid, tick: u64) -> bool {
-        let last = self.last_entity_tick.get(&entity).copied().unwrap_or(0);
+        let key = entity.to_u128();
+        let last = self.last_entity_tick.get(&key).copied().unwrap_or(0);
         if tick.saturating_sub(last) >= 2 || tick == 0 {
-            self.last_entity_tick.insert(entity, tick);
+            self.last_entity_tick.insert(key, tick);
             true
         } else {
             false
@@ -81,13 +83,10 @@ impl RateCoalescer {
 
     /// Serverbound `LookAtReport` <= 5 Hz (4 ticks).
     pub fn accept_client_look_at(&mut self, player: Uuid, tick: u64) -> bool {
-        let last = self
-            .last_client_look_tick
-            .get(&player)
-            .copied()
-            .unwrap_or(0);
+        let key = player.to_u128();
+        let last = self.last_client_look_tick.get(&key).copied().unwrap_or(0);
         if tick.saturating_sub(last) >= 4 {
-            self.last_client_look_tick.insert(player, tick);
+            self.last_client_look_tick.insert(key, tick);
             true
         } else {
             false
@@ -95,8 +94,9 @@ impl RateCoalescer {
     }
 
     pub fn remove_player(&mut self, player: Uuid) {
-        self.last_hud_tick.remove(&player);
-        self.last_client_look_tick.remove(&player);
+        let key = player.to_u128();
+        self.last_hud_tick.remove(&key);
+        self.last_client_look_tick.remove(&key);
     }
 
     pub fn reset(&mut self) {
@@ -200,7 +200,7 @@ pub struct ScpGameWorld {
     pub next_respawn_team: RespawnTeam,
     pub round_seed: u64,
     pub world_handle: WorldHandle,
-    pub players: BTreeMap<Uuid, ScpPlayerRecord>,
+    pub players: BTreeMap<u128, ScpPlayerRecord>,
     pub facility: FacilityState,
     pub entities: ScpEntitiesWorld,
     pub comms: CommsManager,
@@ -260,8 +260,9 @@ impl ScpGameWorld {
     }
 
     pub fn register_player(&mut self, uuid: Uuid, name: String, pos: Vec3) {
+        let key = uuid.to_u128();
         self.players.insert(
-            uuid,
+            key,
             ScpPlayerRecord {
                 uuid,
                 name,
@@ -276,24 +277,25 @@ impl ScpGameWorld {
         self.comms.ensure_player(uuid, false);
         self.entities
             .viewer_blinks
-            .insert(uuid, ViewerBlinkState::default());
+            .insert(key, ViewerBlinkState::default());
     }
 
     /// Handles mid-round disconnect / last-player leaving cleanly.
     pub fn on_player_leave(&mut self, uuid: Uuid) -> Vec<GameEffect> {
         let mut effects = Vec::new();
-        self.players.remove(&uuid);
+        let key = uuid.to_u128();
+        self.players.remove(&key);
         self.comms.remove_player(uuid);
         self.coalescer.remove_player(uuid);
         self.handshake.remove_player(uuid);
-        self.entities.viewer_blinks.remove(&uuid);
-        self.entities.pocket_dimension.captives.remove(&uuid);
-        self.entities.zombies_049_2.remove(&uuid);
+        self.entities.viewer_blinks.remove(&key);
+        self.entities.pocket_dimension.captives.remove(&key);
+        self.entities.zombies_049_2.remove(&key);
         if let Some(s096) = &mut self.entities.scp096 {
-            s096.targets.remove(&uuid);
+            s096.targets.remove(&key);
         }
         if let Some((speaker, _)) = &self.facility.intercom.active_speaker
-            && *speaker == uuid
+            && uuid_eq(*speaker, uuid)
         {
             self.facility.intercom.stop();
         }
@@ -321,7 +323,7 @@ impl ScpGameWorld {
         self.scp018_orbs.clear();
         self.dropped_items.clear();
 
-        let uuids: Vec<Uuid> = self.players.keys().copied().collect();
+        let uuids: Vec<Uuid> = self.players.values().map(|p| p.uuid).collect();
         let assigned = assign_initial_roles(&uuids, self.round_seed);
 
         self.phase = RoundPhase::ActiveRound;
@@ -359,7 +361,7 @@ impl ScpGameWorld {
             .unwrap_or(KeycardTier::None);
         let has_radio = prof.loadout.iter().any(|e| e.item == ScpItemKind::Radio);
 
-        if let Some(rec) = self.players.get_mut(&uuid) {
+        if let Some(rec) = self.players.get_mut(&uuid.to_u128()) {
             rec.role_state = PlayerRoleState::from_role(uuid, role);
             rec.effects = PlayerItemEffects::new();
             for entry in prof.loadout {
@@ -419,7 +421,13 @@ impl ScpGameWorld {
             .dropped_items
             .iter()
             .filter_map(|d| d.entity_uuid)
-            .chain(self.entities.zombies_049_2.iter().copied())
+            .chain(
+                self.entities
+                    .zombies_049_2
+                    .iter()
+                    .copied()
+                    .map(Uuid::from_u128),
+            )
             .collect();
         if !cleanup_uuids.is_empty() {
             effects.push(GameEffect::CleanupDroppedEntities(cleanup_uuids));
@@ -435,7 +443,7 @@ impl ScpGameWorld {
 
         effects.push(GameEffect::SyncDoorsToWorld);
 
-        let player_ids: Vec<Uuid> = self.players.keys().copied().collect();
+        let player_ids: Vec<Uuid> = self.players.values().map(|p| p.uuid).collect();
         for uuid in player_ids {
             effects.extend(self.apply_role(uuid, RoleId::Spectator));
         }
@@ -495,30 +503,12 @@ impl ScpGameWorld {
         self.phase_ticks = self.phase_ticks.saturating_add(1);
         let mut effects = Vec::new();
 
-        // Update scp.core C ABI atomic snapshot
         service::publish_snapshot(
             self.phase as u8,
             u32::try_from(self.players.len()).unwrap_or(u32::MAX),
             self.phase_ticks,
         );
-
-        // Handshake timeout enforcement
-        for action in self.handshake.tick_timeouts(self.global_tick) {
-            match action {
-                HandshakeAction::DisconnectPlay(player, reason) => {
-                    effects.push(GameEffect::KickPlayer { player, reason });
-                }
-                HandshakeAction::SendPlayPacket(to, _) => {
-                    if let Ok(hello_bytes) = self.handshake.build_server_hello()
-                        && let Ok((_, pkt)) =
-                            ScpPacket::decode(scp_protocol::channels::HANDSHAKE, &hello_bytes)
-                    {
-                        effects.push(GameEffect::SendPacket { to, packet: pkt });
-                    }
-                }
-                _ => {}
-            }
-        }
+        self.tick_handshake_timeouts(&mut effects);
 
         match self.phase {
             RoundPhase::Lobby => {
@@ -544,10 +534,47 @@ impl ScpGameWorld {
             RoundPhase::ActiveRound => {}
         }
 
-        // Tick player stamina, item effects, and server blink cadence
-        let player_ids: Vec<Uuid> = self.players.keys().copied().collect();
-        for uuid in &player_ids {
-            if let Some(rec) = self.players.get_mut(uuid) {
+        let player_keys: Vec<u128> = self.players.keys().copied().collect();
+        self.tick_players_and_blinks(&player_keys, &mut effects);
+        self.tick_facility_subsystems(&mut effects);
+        self.tick_escape_and_pocket(&mut effects);
+        self.tick_scp_anomalies(los, &mut effects);
+        self.tick_orbs_and_waves(&mut effects);
+        self.emit_coalesced_hud(&player_keys, &mut effects);
+
+        if self.coalescer.allow_round_state(self.global_tick) {
+            effects.push(GameEffect::BroadcastPacket(self.build_round_state_packet()));
+        }
+        if let Some(winner) = self.evaluate_win_condition() {
+            effects.extend(self.end_round(winner));
+        } else if self.phase_ticks >= self.round_config.max_round_ticks {
+            effects.extend(self.end_round(RoundWinner::Stalemate));
+        }
+        effects
+    }
+
+    fn tick_handshake_timeouts(&mut self, effects: &mut Vec<GameEffect>) {
+        for action in self.handshake.tick_timeouts(self.global_tick) {
+            match action {
+                HandshakeAction::DisconnectPlay(player, reason) => {
+                    effects.push(GameEffect::KickPlayer { player, reason });
+                }
+                HandshakeAction::SendPlayPacket(to, _) => {
+                    if let Ok(hello_bytes) = self.handshake.build_server_hello()
+                        && let Ok((_, pkt)) =
+                            ScpPacket::decode(scp_protocol::channels::HANDSHAKE, &hello_bytes)
+                    {
+                        effects.push(GameEffect::SendPacket { to, packet: pkt });
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn tick_players_and_blinks(&mut self, player_keys: &[u128], effects: &mut Vec<GameEffect>) {
+        for &key in player_keys {
+            if let Some(rec) = self.players.get_mut(&key) {
                 rec.role_state.tick_stamina(0.05);
                 let (hp_delta, _, _) = rec.effects.tick(50);
                 if hp_delta != 0.0 {
@@ -555,29 +582,30 @@ impl ScpGameWorld {
                         (rec.role_state.hp + hp_delta).clamp(0.0, rec.role_state.max_hp);
                     if rec.role_state.hp <= 0.0 {
                         effects.push(GameEffect::KillPlayer {
-                            victim: *uuid,
+                            victim: rec.uuid,
                             killer: None,
                             reason: "SCP-207 cardiovascular exhaustion".to_owned(),
                         });
                     }
                 }
             }
-            if let Some(blink) = self.entities.viewer_blinks.get_mut(uuid) {
+            if let Some(blink) = self.entities.viewer_blinks.get_mut(&key) {
                 blink.tick(50);
             }
         }
+    }
 
-        // Facility subsystems: Warhead, LCZ Decontamination, Intercom, Elevators, Teslas
+    fn tick_facility_subsystems(&mut self, effects: &mut Vec<GameEffect>) {
         if self.facility.warhead.tick() {
             effects.push(GameEffect::BroadcastPacket(ScpPacket::Facility(
                 self.facility.warhead.to_wire(),
             )));
-            for (&uuid, rec) in &self.players {
+            for rec in self.players.values() {
                 if rec.role_state.role != RoleId::Spectator
                     && self.facility.zone_at(rec.pos) != ZoneId::SurfaceZone
                 {
                     effects.push(GameEffect::KillPlayer {
-                        victim: uuid,
+                        victim: rec.uuid,
                         killer: None,
                         reason: "Alpha Warhead detonation".to_owned(),
                     });
@@ -586,12 +614,12 @@ impl ScpGameWorld {
         }
 
         if self.facility.decontamination.tick() {
-            for (&uuid, rec) in &self.players {
+            for rec in self.players.values() {
                 if rec.role_state.role != RoleId::Spectator
                     && self.facility.zone_at(rec.pos) == ZoneId::LightContainment
                 {
                     effects.push(GameEffect::DamagePlayer {
-                        victim: uuid,
+                        victim: rec.uuid,
                         amount: 12.0,
                         reason: "LCZ Decontamination gas".to_owned(),
                     });
@@ -625,8 +653,9 @@ impl ScpGameWorld {
         for msg in tesla_updates {
             effects.push(GameEffect::BroadcastPacket(ScpPacket::Facility(msg)));
         }
+    }
 
-        // Escape zone check
+    fn tick_escape_and_pocket(&mut self, effects: &mut Vec<GameEffect>) {
         let mut escaped = Vec::new();
         for rec in self.players.values() {
             if rec.role_state.role != RoleId::Spectator
@@ -641,11 +670,10 @@ impl ScpGameWorld {
             effects.extend(self.apply_role(uuid, new_role));
         }
 
-        // Pocket Dimension exit & corrosion check
         let mut pd_results = Vec::new();
-        for (&uuid, rec) in &self.players {
-            if let Some(outcome) = self.entities.pocket_dimension.check_exit(uuid, rec.pos) {
-                pd_results.push((uuid, outcome));
+        for rec in self.players.values() {
+            if let Some(outcome) = self.entities.pocket_dimension.check_exit(rec.uuid, rec.pos) {
+                pd_results.push((rec.uuid, outcome));
             }
         }
         for (uuid, outcome) in pd_results {
@@ -668,8 +696,9 @@ impl ScpGameWorld {
                 }
             }
         }
+    }
 
-        // Snapshot living actors for SCP ticks
+    fn tick_scp_anomalies(&mut self, los: &dyn LosChecker, effects: &mut Vec<GameEffect>) {
         let snapshots: Vec<ActorSnapshot> = self
             .players
             .values()
@@ -689,40 +718,11 @@ impl ScpGameWorld {
             })
             .collect();
 
-        // Sync SCP entity positions from their player records
-        if let Some(s173) = &mut self.entities.scp173
-            && let Some(p) = self.players.get(&s173.entity_uuid)
-        {
-            s173.pos = p.pos;
-            s173.yaw = p.yaw;
-        }
-        if let Some(s096) = &mut self.entities.scp096
-            && let Some(p) = self.players.get(&s096.entity_uuid)
-        {
-            s096.pos = p.pos;
-            s096.yaw = p.yaw;
-        }
-        if let Some(s049) = &mut self.entities.scp049
-            && let Some(p) = self.players.get(&s049.entity_uuid)
-        {
-            s049.pos = p.pos;
-            s049.yaw = p.yaw;
-        }
-        if let Some(s106) = &mut self.entities.scp106
-            && let Some(p) = self.players.get(&s106.entity_uuid)
-        {
-            s106.pos = p.pos;
-            s106.yaw = p.yaw;
-        }
-        if let Some(s939) = &mut self.entities.scp939
-            && let Some(p) = self.players.get(&s939.entity_uuid)
-        {
-            s939.pos = p.pos;
-            s939.yaw = p.yaw;
-        }
-
-        // SCP-173 tick
         if let Some(s173) = &mut self.entities.scp173 {
+            if let Some(p) = self.players.get(&s173.entity_uuid.to_u128()) {
+                s173.pos = p.pos;
+                s173.yaw = p.yaw;
+            }
             let scp_id = s173.entity_uuid;
             let (killed, _) = s173.tick(&snapshots, &self.entities.viewer_blinks, los);
             if let Some(victim) = killed {
@@ -739,8 +739,11 @@ impl ScpGameWorld {
             }
         }
 
-        // SCP-096 tick
         if let Some(s096) = &mut self.entities.scp096 {
+            if let Some(p) = self.players.get(&s096.entity_uuid.to_u128()) {
+                s096.pos = p.pos;
+                s096.yaw = p.yaw;
+            }
             let scp_id = s096.entity_uuid;
             let out = s096.tick(&snapshots, los, &mut self.facility);
             for target in out.newly_triggered_targets {
@@ -773,8 +776,11 @@ impl ScpGameWorld {
             }
         }
 
-        // SCP-049 tick
         if let Some(s049) = &mut self.entities.scp049 {
+            if let Some(p) = self.players.get(&s049.entity_uuid.to_u128()) {
+                s049.pos = p.pos;
+                s049.yaw = p.yaw;
+            }
             let scp_id = s049.entity_uuid;
             if let Some(revived_uuid) = s049.tick(&mut self.entities.corpses) {
                 effects.extend(self.apply_role(revived_uuid, RoleId::Scp0492));
@@ -786,8 +792,11 @@ impl ScpGameWorld {
             }
         }
 
-        // SCP-106 & SCP-939 ticks
         if let Some(s106) = &mut self.entities.scp106 {
+            if let Some(p) = self.players.get(&s106.entity_uuid.to_u128()) {
+                s106.pos = p.pos;
+                s106.yaw = p.yaw;
+            }
             s106.tick();
             let scp_id = s106.entity_uuid;
             if self.coalescer.allow_entity_state(scp_id, self.global_tick) {
@@ -796,7 +805,12 @@ impl ScpGameWorld {
                 )));
             }
         }
+
         if let Some(s939) = &mut self.entities.scp939 {
+            if let Some(p) = self.players.get(&s939.entity_uuid.to_u128()) {
+                s939.pos = p.pos;
+                s939.yaw = p.yaw;
+            }
             let scp_id = s939.entity_uuid;
             for blip in s939.tick() {
                 effects.push(GameEffect::SendPacket {
@@ -810,8 +824,9 @@ impl ScpGameWorld {
                 )));
             }
         }
+    }
 
-        // SCP-018 bouncing orbs
+    fn tick_orbs_and_waves(&mut self, effects: &mut Vec<GameEffect>) {
         let mut active_orbs = std::mem::take(&mut self.scp018_orbs);
         for orb in &mut active_orbs {
             let dmg = orb.step(0.05, 50.0);
@@ -821,7 +836,7 @@ impl ScpGameWorld {
                 z: orb.pos[2],
             };
             for rec in self.players.values() {
-                if rec.uuid != orb.owner
+                if !uuid_eq(rec.uuid, orb.owner)
                     && rec.role_state.role != RoleId::Spectator
                     && dist_sq(rec.pos, orb_pos) <= 1.5 * 1.5
                 {
@@ -836,10 +851,8 @@ impl ScpGameWorld {
         active_orbs.retain(|o| o.ttl_ticks > 0);
         self.scp018_orbs = active_orbs;
 
-        // Comms / radio tick
         self.comms.tick();
 
-        // Respawn wave scheduler
         self.respawn_countdown_ticks = self.respawn_countdown_ticks.saturating_sub(1);
         if self.respawn_countdown_ticks == 0 {
             self.respawn_countdown_ticks = self.round_config.respawn_wave_interval_ticks;
@@ -858,19 +871,20 @@ impl ScpGameWorld {
                 effects.extend(self.apply_role(uuid, role));
             }
         }
+    }
 
-        // Coalesced HUD state <= 5 Hz
-        for uuid in &player_ids {
-            if self.coalescer.allow_hud(*uuid, self.global_tick)
-                && let Some(rec) = self.players.get(uuid)
+    fn emit_coalesced_hud(&mut self, player_keys: &[u128], effects: &mut Vec<GameEffect>) {
+        for &key in player_keys {
+            if let Some(rec) = self.players.get(&key)
+                && self.coalescer.allow_hud(rec.uuid, self.global_tick)
             {
                 let blink_ms = self
                     .entities
                     .viewer_blinks
-                    .get(uuid)
+                    .get(&key)
                     .map_or(3800, ViewerBlinkState::remaining_until_blink_ms);
                 effects.push(GameEffect::SendPacket {
-                    to: *uuid,
+                    to: rec.uuid,
                     packet: ScpPacket::Hud(HudMsg::HudState {
                         hp: rec.role_state.hp,
                         max_hp: rec.role_state.max_hp,
@@ -886,26 +900,12 @@ impl ScpGameWorld {
                 });
             }
         }
-
-        // Coalesced RoundState <= 1 Hz
-        if self.coalescer.allow_round_state(self.global_tick) {
-            effects.push(GameEffect::BroadcastPacket(self.build_round_state_packet()));
-        }
-
-        // Win condition & max round duration check
-        if let Some(winner) = self.evaluate_win_condition() {
-            effects.extend(self.end_round(winner));
-        } else if self.phase_ticks >= self.round_config.max_round_ticks {
-            effects.extend(self.end_round(RoundWinner::Stalemate));
-        }
-
-        effects
     }
 
     /// Handles a player death cleanly (corpse creation, spectator conversion, win check).
     pub fn on_player_death(&mut self, victim: Uuid) -> Vec<GameEffect> {
         let mut effects = Vec::new();
-        if let Some(rec) = self.players.get(&victim) {
+        if let Some(rec) = self.players.get(&victim.to_u128()) {
             let pos = rec.pos;
             if !rec.role_state.role.is_scp() && rec.role_state.role != RoleId::Spectator {
                 self.entities.add_corpse(victim, pos);
@@ -922,7 +922,7 @@ impl ScpGameWorld {
 
     /// Handles a player door interact request from `scp:facility/v1`.
     pub fn handle_door_interact(&mut self, player: Uuid, pos: BlockPos) -> Vec<GameEffect> {
-        let Some(rec) = self.players.get(&player) else {
+        let Some(rec) = self.players.get(&player.to_u128()) else {
             return Vec::new();
         };
         let is_106 = rec.role_state.role == RoleId::Scp106;
@@ -952,15 +952,16 @@ impl ScpGameWorld {
         channel: scp_protocol::RadioChannel,
         ptt_mode: u8,
     ) -> Vec<GameEffect> {
-        if let Some(radio) = self.comms.radios.get_mut(&player) {
+        let key = player.to_u128();
+        if let Some(radio) = self.comms.radios.get_mut(&key) {
             radio.apply_control(power, channel, ptt_mode);
-            let names: BTreeMap<Uuid, String> = self
+            let names: BTreeMap<u128, String> = self
                 .players
                 .iter()
-                .map(|(k, v)| (*k, v.name.clone()))
+                .map(|(&k, v)| (k, v.name.clone()))
                 .collect();
             let speakers = self.comms.active_speakers_on(channel, &names);
-            if let Some(r) = self.comms.radios.get(&player) {
+            if let Some(r) = self.comms.radios.get(&key) {
                 return vec![GameEffect::SendPacket {
                     to: player,
                     packet: ScpPacket::Comms(r.to_wire(speakers)),
@@ -972,7 +973,7 @@ impl ScpGameWorld {
 
     /// Handles `scp:facility/v1` `IntercomAction` request.
     pub fn handle_intercom_action(&mut self, player: Uuid, active: bool) -> Vec<GameEffect> {
-        let Some(rec) = self.players.get(&player) else {
+        let Some(rec) = self.players.get(&player.to_u128()) else {
             return Vec::new();
         };
         if active {
@@ -990,7 +991,7 @@ impl ScpGameWorld {
                 ))];
             }
         } else if let Some((speaker, _)) = &self.facility.intercom.active_speaker
-            && *speaker == player
+            && uuid_eq(*speaker, player)
         {
             self.facility.intercom.stop();
             return vec![GameEffect::BroadcastPacket(ScpPacket::Comms(

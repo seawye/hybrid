@@ -24,7 +24,7 @@ pub use types::{
 mod tests {
     use super::*;
 
-    fn round_trip_all_packets() -> Vec<ScpPacket> {
+    fn handshake_and_role_packets() -> Vec<ScpPacket> {
         vec![
             ScpPacket::Handshake(HandshakeMsg::ServerHello {
                 protocol_major: 1,
@@ -69,6 +69,11 @@ mod tests {
                 warhead_state: WarheadStatus::Armed,
                 survivors_by_faction: [3, 2, 5, 1, 4],
             }),
+        ]
+    }
+
+    fn entity_and_hud_packets() -> Vec<ScpPacket> {
+        vec![
             ScpPacket::Entity(EntityMsg::ScpEntitySpawn {
                 entity_uuid: [0x22; 16],
                 scp_kind: ScpKind::Scp173,
@@ -129,6 +134,11 @@ mod tests {
                 intensity: 0.85,
                 duration_ms: 1500,
             }),
+        ]
+    }
+
+    fn facility_comms_items_assets_packets() -> Vec<ScpPacket> {
+        vec![
             ScpPacket::Facility(FacilityMsg::ZoneSync {
                 zone_id: ZoneId::LightContainment,
                 blackout: true,
@@ -212,6 +222,13 @@ mod tests {
                 ],
             }),
         ]
+    }
+
+    fn round_trip_all_packets() -> Vec<ScpPacket> {
+        let mut all = handshake_and_role_packets();
+        all.extend(entity_and_hud_packets());
+        all.extend(facility_comms_items_assets_packets());
+        all
     }
 
     #[test]

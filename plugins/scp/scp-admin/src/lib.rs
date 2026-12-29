@@ -210,7 +210,7 @@ pub fn exec_forceclass_cmd(
     target: Uuid,
     role: RoleId,
 ) -> std::result::Result<(String, Vec<GameEffect>), &'static str> {
-    if !world.players.contains_key(&target) {
+    if !world.players.contains_key(&target.to_u128()) {
         return Err("target player is not online");
     }
     let effects = world.apply_role(target, role);
@@ -303,7 +303,12 @@ mod tests {
         let (_, _) =
             exec_forceclass_cmd(&mut world, &mut audit, "Admin", p2, role).expect("forceclass");
         assert_eq!(
-            world.players.get(&p2).expect("p2").role_state.role,
+            world
+                .players
+                .get(&p2.to_u128())
+                .expect("p2")
+                .role_state
+                .role,
             RoleId::MtfCaptain
         );
 

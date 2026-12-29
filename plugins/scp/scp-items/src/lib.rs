@@ -203,6 +203,78 @@ pub struct ItemUseOutcome {
     pub result_msg: ItemsMsg,
 }
 
+fn use_firearm(
+    effects: &mut PlayerItemEffects,
+    kind: ScpItemKind,
+    spec: FirearmSpec,
+    reload_requested: bool,
+) -> Result<ItemUseOutcome, &'static str> {
+    let key = kind as u8;
+    if effects.weapon_reload_ms.get(&key).copied().unwrap_or(0) > 0 {
+        return Err("weapon is reloading");
+    }
+    let ammo = effects.weapon_ammo.entry(key).or_insert(spec.mag_size);
+    if reload_requested || *ammo == 0 {
+        *ammo = spec.mag_size;
+        effects.weapon_reload_ms.insert(key, spec.reload_ms);
+        return Ok(ItemUseOutcome {
+            consumed: false,
+            hp_delta: 0.0,
+            stamina_delta: 0.0,
+            cure_effects: false,
+            damage_hit: None,
+            spawn_scp018: false,
+            result_msg: ItemsMsg::ItemActionResult {
+                item_kind: kind,
+                cooldown_ms: spec.reload_ms,
+                charges: *ammo,
+                active_effect: 1,
+            },
+        });
+    }
+    *ammo -= 1;
+    effects.item_cooldowns_ms.insert(key, spec.fire_cooldown_ms);
+    Ok(ItemUseOutcome {
+        consumed: false,
+        hp_delta: 0.0,
+        stamina_delta: 0.0,
+        cure_effects: false,
+        damage_hit: Some(spec.damage),
+        spawn_scp018: false,
+        result_msg: ItemsMsg::ItemActionResult {
+            item_kind: kind,
+            cooldown_ms: spec.fire_cooldown_ms,
+            charges: *ammo,
+            active_effect: 0,
+        },
+    })
+}
+
+fn outcome_simple(
+    kind: ScpItemKind,
+    consumed: bool,
+    hp_delta: f32,
+    stamina_delta: f32,
+    cooldown_ms: u16,
+    charges: u16,
+    active_effect: u8,
+) -> ItemUseOutcome {
+    ItemUseOutcome {
+        consumed,
+        hp_delta,
+        stamina_delta,
+        cure_effects: false,
+        damage_hit: None,
+        spawn_scp018: false,
+        result_msg: ItemsMsg::ItemActionResult {
+            item_kind: kind,
+            cooldown_ms,
+            charges,
+            active_effect,
+        },
+    }
+}
+
 /// Evaluates an authoritative item activation request.
 pub fn use_item(
     effects: &mut PlayerItemEffects,
@@ -213,172 +285,56 @@ pub fn use_item(
     if effects.item_cooldowns_ms.get(&key).copied().unwrap_or(0) > 0 {
         return Err("item is on cooldown");
     }
-
     if let Some(spec) = firearm_spec(kind) {
-        if effects.weapon_reload_ms.get(&key).copied().unwrap_or(0) > 0 {
-            return Err("weapon is reloading");
-        }
-        let ammo = effects.weapon_ammo.entry(key).or_insert(spec.mag_size);
-        if reload_requested || *ammo == 0 {
-            *ammo = spec.mag_size;
-            effects.weapon_reload_ms.insert(key, spec.reload_ms);
-            return Ok(ItemUseOutcome {
-                consumed: false,
-                hp_delta: 0.0,
-                stamina_delta: 0.0,
-                cure_effects: false,
-                damage_hit: None,
-                spawn_scp018: false,
-                result_msg: ItemsMsg::ItemActionResult {
-                    item_kind: kind,
-                    cooldown_ms: spec.reload_ms,
-                    charges: *ammo,
-                    active_effect: 1,
-                },
-            });
-        }
-        *ammo -= 1;
-        effects.item_cooldowns_ms.insert(key, spec.fire_cooldown_ms);
-        return Ok(ItemUseOutcome {
-            consumed: false,
-            hp_delta: 0.0,
-            stamina_delta: 0.0,
-            cure_effects: false,
-            damage_hit: Some(spec.damage),
-            spawn_scp018: false,
-            result_msg: ItemsMsg::ItemActionResult {
-                item_kind: kind,
-                cooldown_ms: spec.fire_cooldown_ms,
-                charges: *ammo,
-                active_effect: 0,
-            },
-        });
+        return use_firearm(effects, kind, spec, reload_requested);
     }
 
     match kind {
         ScpItemKind::Medkit => {
             effects.item_cooldowns_ms.insert(key, 3500);
-            Ok(ItemUseOutcome {
-                consumed: true,
-                hp_delta: 65.0,
-                stamina_delta: 0.0,
-                cure_effects: false,
-                damage_hit: None,
-                spawn_scp018: false,
-                result_msg: ItemsMsg::ItemActionResult {
-                    item_kind: kind,
-                    cooldown_ms: 3500,
-                    charges: 0,
-                    active_effect: 0,
-                },
-            })
+            Ok(outcome_simple(kind, true, 65.0, 0.0, 3500, 0, 0))
         }
         ScpItemKind::Painkillers => {
-            effects.painkillers_ticks = 200; // 10s
+            effects.painkillers_ticks = 200;
             effects.item_cooldowns_ms.insert(key, 1500);
-            Ok(ItemUseOutcome {
-                consumed: true,
-                hp_delta: 0.0,
-                stamina_delta: 0.0,
-                cure_effects: false,
-                damage_hit: None,
-                spawn_scp018: false,
-                result_msg: ItemsMsg::ItemActionResult {
-                    item_kind: kind,
-                    cooldown_ms: 1500,
-                    charges: 0,
-                    active_effect: 2,
-                },
-            })
+            Ok(outcome_simple(kind, true, 0.0, 0.0, 1500, 0, 2))
         }
         ScpItemKind::Adrenaline => {
-            effects.adrenaline_ticks = 160; // 8s
+            effects.adrenaline_ticks = 160;
             effects.item_cooldowns_ms.insert(key, 2000);
-            Ok(ItemUseOutcome {
-                consumed: true,
-                hp_delta: 15.0,
-                stamina_delta: 100.0,
-                cure_effects: false,
-                damage_hit: None,
-                spawn_scp018: false,
-                result_msg: ItemsMsg::ItemActionResult {
-                    item_kind: kind,
-                    cooldown_ms: 2000,
-                    charges: 0,
-                    active_effect: 3,
-                },
-            })
+            Ok(outcome_simple(kind, true, 15.0, 100.0, 2000, 0, 3))
         }
         ScpItemKind::Scp500 => {
             effects.scp207_stacks = 0;
             effects.item_cooldowns_ms.insert(key, 1000);
-            Ok(ItemUseOutcome {
-                consumed: true,
-                hp_delta: 200.0,
-                stamina_delta: 100.0,
-                cure_effects: true,
-                damage_hit: None,
-                spawn_scp018: false,
-                result_msg: ItemsMsg::ItemActionResult {
-                    item_kind: kind,
-                    cooldown_ms: 1000,
-                    charges: 0,
-                    active_effect: 4,
-                },
-            })
+            let mut out = outcome_simple(kind, true, 200.0, 100.0, 1000, 0, 4);
+            out.cure_effects = true;
+            Ok(out)
         }
         ScpItemKind::Flashlight => {
             effects.flashlight_on = !effects.flashlight_on;
             effects.item_cooldowns_ms.insert(key, 250);
-            Ok(ItemUseOutcome {
-                consumed: false,
-                hp_delta: 0.0,
-                stamina_delta: 0.0,
-                cure_effects: false,
-                damage_hit: None,
-                spawn_scp018: false,
-                result_msg: ItemsMsg::ItemActionResult {
-                    item_kind: kind,
-                    cooldown_ms: 250,
-                    charges: u16::from(effects.flashlight_on),
-                    active_effect: u8::from(effects.flashlight_on),
-                },
-            })
+            let on = u8::from(effects.flashlight_on);
+            Ok(outcome_simple(
+                kind,
+                false,
+                0.0,
+                0.0,
+                250,
+                u16::from(on),
+                on,
+            ))
         }
         ScpItemKind::Scp018 => {
             effects.item_cooldowns_ms.insert(key, 500);
-            Ok(ItemUseOutcome {
-                consumed: true,
-                hp_delta: 0.0,
-                stamina_delta: 0.0,
-                cure_effects: false,
-                damage_hit: None,
-                spawn_scp018: true,
-                result_msg: ItemsMsg::ItemActionResult {
-                    item_kind: kind,
-                    cooldown_ms: 500,
-                    charges: 0,
-                    active_effect: 5,
-                },
-            })
+            let mut out = outcome_simple(kind, true, 0.0, 0.0, 500, 0, 5);
+            out.spawn_scp018 = true;
+            Ok(out)
         }
         ScpItemKind::Scp268 => {
-            effects.scp268_invisible_ticks = 300; // 15s
+            effects.scp268_invisible_ticks = 300;
             effects.item_cooldowns_ms.insert(key, 30_000);
-            Ok(ItemUseOutcome {
-                consumed: false,
-                hp_delta: 0.0,
-                stamina_delta: 0.0,
-                cure_effects: false,
-                damage_hit: None,
-                spawn_scp018: false,
-                result_msg: ItemsMsg::ItemActionResult {
-                    item_kind: kind,
-                    cooldown_ms: 30_000,
-                    charges: 1,
-                    active_effect: 6,
-                },
-            })
+            Ok(outcome_simple(kind, false, 0.0, 0.0, 30_000, 1, 6))
         }
         ScpItemKind::Scp207 => {
             if effects.scp207_stacks >= 3 {
@@ -386,20 +342,15 @@ pub fn use_item(
             }
             effects.scp207_stacks += 1;
             effects.item_cooldowns_ms.insert(key, 1000);
-            Ok(ItemUseOutcome {
-                consumed: true,
-                hp_delta: 0.0,
-                stamina_delta: 100.0,
-                cure_effects: false,
-                damage_hit: None,
-                spawn_scp018: false,
-                result_msg: ItemsMsg::ItemActionResult {
-                    item_kind: kind,
-                    cooldown_ms: 1000,
-                    charges: u16::from(effects.scp207_stacks),
-                    active_effect: 7,
-                },
-            })
+            Ok(outcome_simple(
+                kind,
+                true,
+                0.0,
+                100.0,
+                1000,
+                u16::from(effects.scp207_stacks),
+                7,
+            ))
         }
         ScpItemKind::MicroHid => {
             if effects.micro_hid_charge == 0 {
@@ -407,35 +358,13 @@ pub fn use_item(
             }
             effects.micro_hid_charge = effects.micro_hid_charge.saturating_sub(25);
             effects.item_cooldowns_ms.insert(key, 500);
-            Ok(ItemUseOutcome {
-                consumed: false,
-                hp_delta: 0.0,
-                stamina_delta: 0.0,
-                cure_effects: false,
-                damage_hit: Some(320.0),
-                spawn_scp018: false,
-                result_msg: ItemsMsg::ItemActionResult {
-                    item_kind: kind,
-                    cooldown_ms: 500,
-                    charges: effects.micro_hid_charge,
-                    active_effect: 8,
-                },
-            })
+            let mut out = outcome_simple(kind, false, 0.0, 0.0, 500, effects.micro_hid_charge, 8);
+            out.damage_hit = Some(320.0);
+            Ok(out)
         }
-        ScpItemKind::Keycard | ScpItemKind::Radio => Ok(ItemUseOutcome {
-            consumed: false,
-            hp_delta: 0.0,
-            stamina_delta: 0.0,
-            cure_effects: false,
-            damage_hit: None,
-            spawn_scp018: false,
-            result_msg: ItemsMsg::ItemActionResult {
-                item_kind: kind,
-                cooldown_ms: 200,
-                charges: 1,
-                active_effect: 0,
-            },
-        }),
+        ScpItemKind::Keycard | ScpItemKind::Radio => {
+            Ok(outcome_simple(kind, false, 0.0, 0.0, 200, 1, 0))
+        }
     }
 }
 

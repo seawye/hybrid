@@ -7,7 +7,7 @@ use hybrid_plugin::abi::worlds::{ray_hit, raytrace_flag};
 use hybrid_plugin::{Uuid, Vec3, WorldMut};
 use scp_facility::{FacilityState, elevation};
 use scp_protocol::{EntityMsg, FacilityMsg, RoleId, ScpKind, ScreenEffectKind};
-use scp_roles::SplitMix64;
+use scp_roles::{SplitMix64, uuid_bytes, uuid_eq};
 
 /// Abstract line-of-sight query so gameplay ticks work identically over `WorldMut::raytrace`
 /// and deterministic headless tests.
@@ -190,7 +190,7 @@ impl Scp173State {
     pub fn tick(
         &mut self,
         actors: &[ActorSnapshot],
-        blinks: &BTreeMap<Uuid, ViewerBlinkState>,
+        blinks: &BTreeMap<u128, ViewerBlinkState>,
         los: &dyn LosChecker,
     ) -> (Option<Uuid>, bool) {
         self.snap_cooldown_ticks = self.snap_cooldown_ticks.saturating_sub(1);
@@ -209,13 +209,13 @@ impl Scp173State {
         let mut nearest_victim: Option<(f64, Uuid, Vec3)> = None;
 
         for actor in actors {
-            if !actor.alive || actor.role.is_scp() || actor.uuid == self.entity_uuid {
+            if !actor.alive || actor.role.is_scp() || uuid_eq(actor.uuid, self.entity_uuid) {
                 continue;
             }
             let d2 = dist_sq(actor.eye_pos, scp_eye);
             if d2 <= 48.0 * 48.0 {
                 let is_blinking = blinks
-                    .get(&actor.uuid)
+                    .get(&actor.uuid.to_u128())
                     .is_some_and(ViewerBlinkState::is_blinking);
                 if !is_blinking {
                     let cos_ang = view_angle_cos(actor.eye_pos, actor.yaw, actor.pitch, scp_eye);
@@ -255,7 +255,7 @@ impl Scp173State {
 
     pub fn to_wire(&self) -> EntityMsg {
         EntityMsg::ScpEntityState {
-            entity_uuid: *self.entity_uuid.as_bytes(),
+            entity_uuid: uuid_bytes(self.entity_uuid),
             state: u8::from(!self.observed),
             anim_id: if self.observed { 0 } else { 1 },
             rage_pct: if self.observed { 0.0 } else { 1.0 },
@@ -293,7 +293,7 @@ pub struct Scp096State {
     pub yaw: f32,
     pub phase: Scp096Phase,
     pub phase_ticks_left: u16,
-    pub targets: BTreeSet<Uuid>,
+    pub targets: BTreeSet<u128>,
 }
 
 impl Scp096State {
@@ -328,10 +328,11 @@ impl Scp096State {
         // Check face-LOS triggers during Docile, Windup, or Enraged.
         if self.phase != Scp096Phase::CalmDown {
             for actor in actors {
-                if !actor.alive || actor.role.is_scp() || actor.uuid == self.entity_uuid {
+                if !actor.alive || actor.role.is_scp() || uuid_eq(actor.uuid, self.entity_uuid) {
                     continue;
                 }
-                if self.targets.contains(&actor.uuid) {
+                let actor_key = actor.uuid.to_u128();
+                if self.targets.contains(&actor_key) {
                     continue;
                 }
                 if dist_sq(actor.eye_pos, face_pos) > 40.0 * 40.0 {
@@ -339,7 +340,7 @@ impl Scp096State {
                 }
                 let cos_ang = view_angle_cos(actor.eye_pos, actor.yaw, actor.pitch, face_pos);
                 if cos_ang >= 0.82 && los.has_line_of_sight(actor.eye_pos, face_pos, actor.uuid) {
-                    self.targets.insert(actor.uuid);
+                    self.targets.insert(actor_key);
                     out.newly_triggered_targets.push(actor.uuid);
                     if self.phase == Scp096Phase::Docile {
                         self.phase = Scp096Phase::Windup;
@@ -366,14 +367,14 @@ impl Scp096State {
                 // Kill any tracked target within melee reach
                 for actor in actors {
                     if actor.alive
-                        && self.targets.contains(&actor.uuid)
+                        && self.targets.contains(&actor.uuid.to_u128())
                         && dist_sq(actor.pos, self.pos) <= 2.6 * 2.6
                     {
                         out.killed_targets.push(actor.uuid);
                     }
                 }
                 for dead in &out.killed_targets {
-                    self.targets.remove(dead);
+                    self.targets.remove(&dead.to_u128());
                 }
 
                 self.phase_ticks_left = self.phase_ticks_left.saturating_sub(1);
@@ -402,7 +403,7 @@ impl Scp096State {
             Scp096Phase::CalmDown => f32::from(self.phase_ticks_left) / 60.0,
         };
         EntityMsg::ScpEntityState {
-            entity_uuid: *self.entity_uuid.as_bytes(),
+            entity_uuid: uuid_bytes(self.entity_uuid),
             state: self.phase as u8,
             anim_id: self.phase as u8,
             rage_pct: rage_pct.clamp(0.0, 1.0),
@@ -514,7 +515,7 @@ impl Scp049State {
 
     pub fn to_wire(&self) -> EntityMsg {
         EntityMsg::ScpEntityState {
-            entity_uuid: *self.entity_uuid.as_bytes(),
+            entity_uuid: uuid_bytes(self.entity_uuid),
             state: u8::from(self.revive_channel.is_some()),
             anim_id: if self.revive_channel.is_some() { 2 } else { 0 },
             rage_pct: if self.good_sense_target.is_some() {
@@ -542,7 +543,7 @@ pub enum PocketExitOutcome {
 pub struct PocketDimensionState {
     pub center: Vec3,
     pub exit_doors: [(Vec3, PocketExitOutcome); 8],
-    pub captives: BTreeSet<Uuid>,
+    pub captives: BTreeSet<u128>,
     pub corrosion_tick_counter: u16,
 }
 
@@ -585,12 +586,13 @@ impl PocketDimensionState {
     }
 
     pub fn check_exit(&mut self, uuid: Uuid, pos: Vec3) -> Option<PocketExitOutcome> {
-        if !self.captives.contains(&uuid) {
+        let key = uuid.to_u128();
+        if !self.captives.contains(&key) {
             return None;
         }
         for &(door_pos, outcome) in &self.exit_doors {
             if dist_sq(pos, door_pos) <= 2.2 * 2.2 {
-                self.captives.remove(&uuid);
+                self.captives.remove(&key);
                 return Some(outcome);
             }
         }
@@ -664,7 +666,7 @@ impl Scp106State {
             return Err("target out of reach");
         }
         self.attack_cooldown_ticks = 30; // 1.5s
-        pocket.captives.insert(victim);
+        pocket.captives.insert(victim.to_u128());
         Ok(35.0) // initial corrosion damage + Pocket Dimension teleport
     }
 
@@ -681,7 +683,7 @@ impl Scp106State {
 
     pub fn to_wire(&self) -> EntityMsg {
         EntityMsg::ScpEntityState {
-            entity_uuid: *self.entity_uuid.as_bytes(),
+            entity_uuid: uuid_bytes(self.entity_uuid),
             state: u8::from(self.submerged),
             anim_id: u8::from(self.submerged),
             rage_pct: if self.submerged { 1.0 } else { 0.0 },
@@ -760,7 +762,7 @@ impl Scp939State {
 
     pub fn to_wire(&self) -> EntityMsg {
         EntityMsg::ScpEntityState {
-            entity_uuid: *self.entity_uuid.as_bytes(),
+            entity_uuid: uuid_bytes(self.entity_uuid),
             state: 0,
             anim_id: 0,
             rage_pct: 0.0,
@@ -780,10 +782,10 @@ pub struct ScpEntitiesWorld {
     pub scp049: Option<Scp049State>,
     pub scp106: Option<Scp106State>,
     pub scp939: Option<Scp939State>,
-    pub zombies_049_2: BTreeSet<Uuid>,
+    pub zombies_049_2: BTreeSet<u128>,
     pub corpses: Vec<CorpseRecord>,
     pub next_corpse_id: u64,
-    pub viewer_blinks: BTreeMap<Uuid, ViewerBlinkState>,
+    pub viewer_blinks: BTreeMap<u128, ViewerBlinkState>,
     pub pocket_dimension: PocketDimensionState,
 }
 
@@ -828,13 +830,13 @@ impl ScpEntitiesWorld {
                 ScpKind::Scp939
             }
             RoleId::Scp0492 => {
-                self.zombies_049_2.insert(uuid);
+                self.zombies_049_2.insert(uuid.to_u128());
                 ScpKind::Scp0492
             }
             _ => return None,
         };
         Some(EntityMsg::ScpEntitySpawn {
-            entity_uuid: *uuid.as_bytes(),
+            entity_uuid: uuid_bytes(uuid),
             scp_kind: kind,
             x: pos.x,
             y: pos.y,
@@ -903,7 +905,7 @@ mod tests {
             },
         );
         let mut blinks = BTreeMap::new();
-        blinks.insert(viewer_id, ViewerBlinkState::default());
+        blinks.insert(viewer_id.to_u128(), ViewerBlinkState::default());
 
         // Viewer at origin facing +Z (yaw 0, pitch 0) looking right at SCP-173
         let actors = vec![ActorSnapshot {
@@ -930,7 +932,7 @@ mod tests {
         assert_eq!(killed, None);
 
         // Advance server-authoritative blink timer past 3800ms even with zero client BlinkReports!
-        let blink = blinks.get_mut(&viewer_id).expect("viewer blink");
+        let blink = blinks.get_mut(&viewer_id.to_u128()).expect("viewer blink");
         for _ in 0..76 {
             blink.tick(50);
         }
@@ -938,7 +940,7 @@ mod tests {
 
         let (killed2, observed2) = scp.tick(&actors, &blinks, &MockLos { clear: true });
         assert!(!observed2);
-        assert_eq!(killed2, Some(viewer_id));
+        assert!(killed2.is_some_and(|id| uuid_eq(id, viewer_id)));
     }
 
     #[test]
@@ -976,7 +978,8 @@ mod tests {
         }];
 
         let out = scp.tick(&actors, &MockLos { clear: true }, &mut facility);
-        assert_eq!(out.newly_triggered_targets, vec![victim_id]);
+        assert_eq!(out.newly_triggered_targets.len(), 1);
+        assert!(uuid_eq(out.newly_triggered_targets[0], victim_id));
         assert_eq!(scp.phase, Scp096Phase::Windup);
 
         for _ in 0..90 {
@@ -986,7 +989,8 @@ mod tests {
 
         let rage_out = scp.tick(&actors, &MockLos { clear: true }, &mut facility);
         assert!(!rage_out.broken_doors.is_empty());
-        assert_eq!(rage_out.killed_targets, vec![victim_id]);
+        assert_eq!(rage_out.killed_targets.len(), 1);
+        assert!(uuid_eq(rage_out.killed_targets[0], victim_id));
     }
 
     #[test]
@@ -1012,7 +1016,7 @@ mod tests {
                 revived = Some(v);
             }
         }
-        assert_eq!(revived, Some(victim_id));
+        assert!(revived.is_some_and(|id| uuid_eq(id, victim_id)));
 
         // SCP-106 Pocket Dimension has 1 escape and 7 lethal exits
         let pd = &mut world.pocket_dimension;
@@ -1022,7 +1026,7 @@ mod tests {
             .filter(|(_, o)| *o == PocketExitOutcome::Escaped)
             .count();
         assert_eq!(escape_count, 1);
-        pd.captives.insert(victim_id);
+        pd.captives.insert(victim_id.to_u128());
         let escape_pos = pd
             .exit_doors
             .iter()

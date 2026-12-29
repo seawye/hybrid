@@ -1,9 +1,22 @@
 //! Factions, roles, stats, loadouts, escape conversions, and respawn wave selection.
 
-use std::collections::BTreeMap;
-
 use hybrid_plugin::Uuid;
 use scp_protocol::{Faction, RoleId, RoleMsg, ScpItemKind, ZoneId};
+
+/// Converts a [`Uuid`] to big-endian wire bytes (`[u8; 16]`).
+pub const fn uuid_bytes(uuid: Uuid) -> [u8; 16] {
+    uuid.to_u128().to_be_bytes()
+}
+
+/// Converts big-endian wire bytes (`[u8; 16]`) to a [`Uuid`].
+pub const fn uuid_from_bytes(bytes: [u8; 16]) -> Uuid {
+    Uuid::from_u128(u128::from_be_bytes(bytes))
+}
+
+/// Compares two [`Uuid`] values by their 128-bit representations.
+pub const fn uuid_eq(a: Uuid, b: Uuid) -> bool {
+    a.to_u128() == b.to_u128()
+}
 
 /// Keycard clearance tier granted to a role or item.
 #[repr(u8)]
@@ -218,6 +231,12 @@ pub const fn profile_for(role: RoleId) -> RoleProfile {
             display_name: "Chaos Marauder",
             loadout: LOADOUT_CHAOS_MARAUDER,
         },
+        _ => scp_profile(role),
+    }
+}
+
+const fn scp_profile(role: RoleId) -> RoleProfile {
+    match role {
         RoleId::Scp173 => RoleProfile {
             role,
             faction: Faction::Scp,
@@ -278,8 +297,8 @@ pub const fn profile_for(role: RoleId) -> RoleProfile {
             display_name: "SCP-939",
             loadout: LOADOUT_EMPTY,
         },
-        RoleId::Scp0492 => RoleProfile {
-            role,
+        _ => RoleProfile {
+            role: RoleId::Scp0492,
             faction: Faction::Scp,
             max_hp: 400.0,
             stamina_max: 100.0,
@@ -296,15 +315,10 @@ pub const fn profile_for(role: RoleId) -> RoleProfile {
 /// Checks whether two factions are hostile to each other (friendly fire off by default).
 pub const fn are_hostile(attacker: Faction, victim: Faction) -> bool {
     match (attacker, victim) {
-        (Faction::Spectator, _) | (_, Faction::Spectator) => false,
-        (Faction::ClassD, Faction::ClassD)
-        | (Faction::ClassD, Faction::Chaos)
-        | (Faction::Chaos, Faction::ClassD)
-        | (Faction::Chaos, Faction::Chaos)
-        | (Faction::Scientist, Faction::Scientist)
-        | (Faction::Scientist, Faction::Mtf)
-        | (Faction::Mtf, Faction::Scientist)
-        | (Faction::Mtf, Faction::Mtf)
+        (Faction::Spectator, _)
+        | (_, Faction::Spectator)
+        | (Faction::ClassD | Faction::Chaos, Faction::ClassD | Faction::Chaos)
+        | (Faction::Scientist | Faction::Mtf, Faction::Scientist | Faction::Mtf)
         | (Faction::Scp, Faction::Scp) => false,
         _ => true,
     }
@@ -369,7 +383,7 @@ impl PlayerRoleState {
     pub fn to_role_assign(&self, respawn_wave_secs: u16) -> RoleMsg {
         let prof = profile_for(self.role);
         RoleMsg::RoleAssign {
-            player_uuid: *self.uuid.as_bytes(),
+            player_uuid: uuid_bytes(self.uuid),
             role_id: self.role,
             faction: prof.faction,
             max_hp: self.max_hp,
@@ -417,8 +431,8 @@ impl SplitMix64 {
 }
 
 /// Assigns initial round roles to a slice of online player UUIDs.
-pub fn assign_initial_roles(players: &[Uuid], seed: u64) -> BTreeMap<Uuid, RoleId> {
-    let mut result = BTreeMap::new();
+pub fn assign_initial_roles(players: &[Uuid], seed: u64) -> Vec<(Uuid, RoleId)> {
+    let mut result = Vec::with_capacity(players.len());
     if players.is_empty() {
         return result;
     }
@@ -464,7 +478,7 @@ pub fn assign_initial_roles(players: &[Uuid], seed: u64) -> BTreeMap<Uuid, RoleI
                 }
             }
         };
-        result.insert(uuid, role);
+        result.push((uuid, role));
     }
 
     result
@@ -524,9 +538,12 @@ mod tests {
         let p6: Vec<Uuid> = (1..=6).map(Uuid::from_u128).collect();
         let assigned = assign_initial_roles(&p6, 12345);
         assert_eq!(assigned.len(), 6);
-        let scp_count = assigned.values().filter(|r| r.is_scp()).count();
+        let scp_count = assigned.iter().filter(|(_, r)| r.is_scp()).count();
         assert_eq!(scp_count, 2);
-        let class_d = assigned.values().filter(|r| **r == RoleId::ClassD).count();
+        let class_d = assigned
+            .iter()
+            .filter(|(_, r)| *r == RoleId::ClassD)
+            .count();
         assert!(class_d >= 1);
     }
 
