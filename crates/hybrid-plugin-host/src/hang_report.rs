@@ -105,6 +105,18 @@ pub(crate) fn remove_plugin(abi_id: abi::PluginId) {
     drop(old);
 }
 
+/// Clears `RUNNING` and wakes the waiter when the hang-report thread exits.
+struct RunningGuard {
+    done: mpsc::Sender<()>,
+}
+
+impl Drop for RunningGuard {
+    fn drop(&mut self) {
+        *RUNNING.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        let _ = self.done.send(());
+    }
+}
+
 /// Asks every plugin's hang report and returns its text as log lines, waiting at most
 /// `timeout`; nothing when no plugin set one. While the reports of an earlier call still run,
 /// returns what they wrote so far instead of asking again.
@@ -128,15 +140,6 @@ pub fn collect(timeout: Duration) -> Vec<String> {
         *running = Some(Arc::clone(&output));
         output
     };
-    struct RunningGuard {
-        done: mpsc::Sender<()>,
-    }
-    impl Drop for RunningGuard {
-        fn drop(&mut self) {
-            *RUNNING.lock().unwrap_or_else(PoisonError::into_inner) = None;
-            let _ = self.done.send(());
-        }
-    }
 
     let (done, finished) = mpsc::channel::<()>();
     let round = Arc::clone(&output);

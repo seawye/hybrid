@@ -27,8 +27,8 @@ fn plugin_host_concurrent_ownerless_config_and_world_dispatches_are_safe() {
     ));
     host.enable_all(&mut NoWorlds);
 
-    assert!(host.config_channels().is_empty());
-    assert!(host.config_hold_plugins().is_empty());
+    assert_eq!(host.config_channels(), Vec::<String>::new());
+    assert_eq!(host.config_hold_plugins(), [] as [u32; 0]);
     assert!(!host.wants_config_start());
     assert!(!host.wants_config_channel("scp:handshake/v1"));
 

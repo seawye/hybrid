@@ -108,7 +108,10 @@ fn partial_pickup_reports_each_share_to_both_players() {
 }
 
 fn check_pickup(profile: Profile) {
-    let report = matches!(profile, Profile::Balanced | Profile::Performance);
+    let report = matches!(
+        profile,
+        Profile::Balanced | Profile::Performance | Profile::Scp
+    );
     let rules = WorldRules::for_profile(profile);
     let mut settings = LevelSettings::default();
     let max_chained = settings.max_chained_neighbor_updates;

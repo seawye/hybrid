@@ -23,7 +23,7 @@ pub struct ScpCoreService {
     pub player_count: extern "C" fn() -> u32,
     /// Returns the current round elapsed ticks (20 TPS).
     pub round_ticks: extern "C" fn() -> u32,
-    /// Placeholder-safe lookup hook reserved for cross-plugin role queries (`0xFF` if unknown).
+    /// Returns [`scp_protocol::RoleId::Spectator`] as `u8` (`0`) for cross-plugin role queries.
     pub default_spectator_role: extern "C" fn(_player: Uuid) -> u8,
 }
 
@@ -40,7 +40,7 @@ extern "C" fn get_round_ticks() -> u32 {
 }
 
 extern "C" fn get_default_spectator(_player: Uuid) -> u8 {
-    0
+    scp_protocol::RoleId::Spectator.as_u8()
 }
 
 /// Static C ABI table registered with `hybrid_plugin::provide_service`.

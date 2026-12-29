@@ -426,6 +426,12 @@ pub(crate) struct NetState {
     pub(crate) events: crate::events::Events,
 }
 
+type NetHooks = (
+    Option<hybrid_net::IdleHook>,
+    Option<Arc<dyn hybrid_net::StatusHook>>,
+    Option<Arc<dyn hybrid_net::ConfigHook>>,
+);
+
 impl NetState {
     /// Starts the network pipeline with the settings of `server.properties`.
     /// Without `listen` it binds to a free port of the loopback interface only.
@@ -439,11 +445,7 @@ impl NetState {
         language: Arc<hybrid_protocol::text::Language>,
         tap: Arc<hybrid_protocol::tap::PacketTap>,
         (io_threads, auto_level): (usize, i32),
-        (on_idle, status_hook, config_hook): (
-            Option<hybrid_net::IdleHook>,
-            Option<Arc<dyn hybrid_net::StatusHook>>,
-            Option<Arc<dyn hybrid_net::ConfigHook>>,
-        ),
+        (on_idle, status_hook, config_hook): NetHooks,
         tick_gate: Option<Arc<hybrid_net::TickGate>>,
         handed: Option<hybrid_net::handover::Package>,
     ) -> Result<NetState, StartError> {

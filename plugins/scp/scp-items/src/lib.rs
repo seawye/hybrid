@@ -136,6 +136,17 @@ pub const fn firearm_spec(kind: ScpItemKind) -> Option<FirearmSpec> {
     }
 }
 
+/// Maximum effective damage range in blocks for firearms and `Micro-HID`.
+pub const fn item_max_range(kind: ScpItemKind) -> Option<f64> {
+    match firearm_spec(kind) {
+        Some(spec) => Some(spec.range),
+        None => match kind {
+            ScpItemKind::MicroHid => Some(12.0),
+            _ => None,
+        },
+    }
+}
+
 /// Active item-induced buffs/effects per player.
 #[derive(Clone, Debug, Default)]
 pub struct PlayerItemEffects {
@@ -145,6 +156,7 @@ pub struct PlayerItemEffects {
     pub scp207_stacks: u8,
     pub flashlight_on: bool,
     pub micro_hid_charge: u16,
+    pub owned_items: BTreeMap<u8, u8>,
     pub item_cooldowns_ms: BTreeMap<u8, u16>,
     pub weapon_ammo: BTreeMap<u8, u16>,
     pub weapon_reload_ms: BTreeMap<u8, u16>,
@@ -152,15 +164,33 @@ pub struct PlayerItemEffects {
 
 impl PlayerItemEffects {
     pub fn new() -> Self {
-        Self {
-            micro_hid_charge: 100,
-            ..Self::default()
+        Self::default()
+    }
+
+    pub fn grant_item(&mut self, kind: ScpItemKind, count: u8) {
+        if count == 0 {
+            return;
         }
+        let key = kind as u8;
+        let slot = self.owned_items.entry(key).or_insert(0);
+        *slot = slot.saturating_add(count);
+        if let Some(spec) = firearm_spec(kind) {
+            self.weapon_ammo.entry(key).or_insert(spec.mag_size);
+        }
+        if kind == ScpItemKind::MicroHid {
+            self.micro_hid_charge = 100;
+        }
+    }
+
+    pub fn has_item(&self, kind: ScpItemKind) -> bool {
+        self.owned_items.get(&(kind as u8)).copied().unwrap_or(0) > 0
     }
 
     pub fn init_weapon(&mut self, kind: ScpItemKind) {
         if let Some(spec) = firearm_spec(kind) {
-            self.weapon_ammo.insert(kind as u8, spec.mag_size);
+            let key = kind as u8;
+            self.weapon_ammo.insert(key, spec.mag_size);
+            self.owned_items.entry(key).or_insert(1);
         }
     }
 
@@ -226,7 +256,9 @@ fn use_firearm(
     if effects.weapon_reload_ms.get(&key).copied().unwrap_or(0) > 0 {
         return Err("weapon is reloading");
     }
-    let ammo = effects.weapon_ammo.entry(key).or_insert(spec.mag_size);
+    let Some(ammo) = effects.weapon_ammo.get_mut(&key) else {
+        return Err("weapon not owned");
+    };
     if reload_requested || *ammo == 0 {
         *ammo = spec.mag_size;
         effects.weapon_reload_ms.insert(key, spec.reload_ms);
@@ -294,12 +326,15 @@ pub fn use_item(
     kind: ScpItemKind,
     reload_requested: bool,
 ) -> Result<ItemUseOutcome, &'static str> {
+    if !effects.has_item(kind) {
+        return Err("item not owned");
+    }
     let key = kind as u8;
     if effects.item_cooldowns_ms.get(&key).copied().unwrap_or(0) > 0 {
         return Err("item is on cooldown");
     }
 
-    match kind {
+    let outcome = match kind {
         ScpItemKind::Com15 => use_firearm(effects, kind, COM15_SPEC, reload_requested),
         ScpItemKind::Fsp9 => use_firearm(effects, kind, FSP9_SPEC, reload_requested),
         ScpItemKind::Crossvec => use_firearm(effects, kind, CROSSVEC_SPEC, reload_requested),
@@ -380,7 +415,17 @@ pub fn use_item(
         ScpItemKind::Keycard | ScpItemKind::Radio => {
             Ok(outcome_simple(kind, false, 0.0, 0.0, 200, 1, 0))
         }
+    }?;
+
+    if outcome.consumed
+        && let Some(count) = effects.owned_items.get_mut(&key)
+    {
+        *count = count.saturating_sub(1);
+        if *count == 0 {
+            effects.owned_items.remove(&key);
+        }
     }
+    Ok(outcome)
 }
 
 /// Active bouncing `SCP-018` projectile tracked in the facility world.
@@ -590,8 +635,13 @@ mod tests {
     #[test]
     fn medical_and_anomalous_items_apply_effects() {
         let mut fx = PlayerItemEffects::new();
+        fx.grant_item(ScpItemKind::Scp207, 1);
+        fx.grant_item(ScpItemKind::Scp268, 1);
+        fx.grant_item(ScpItemKind::Scp500, 1);
+
         let cola = use_item(&mut fx, ScpItemKind::Scp207, false).expect("scp207");
         assert!(cola.consumed);
+        assert!(!fx.has_item(ScpItemKind::Scp207));
         assert!(fx.speed_multiplier() > 1.15);
 
         let cap = use_item(&mut fx, ScpItemKind::Scp268, false).expect("scp268");
@@ -603,5 +653,18 @@ mod tests {
         let panacea = use_item(&mut fx, ScpItemKind::Scp500, false).expect("scp500");
         assert!(panacea.cure_effects);
         assert_eq!(fx.scp207_stacks, 0);
+    }
+
+    #[test]
+    fn unowned_weapons_and_micro_hid_are_rejected() {
+        let mut fx = PlayerItemEffects::new();
+        assert_eq!(fx.micro_hid_charge, 0);
+        assert!(use_item(&mut fx, ScpItemKind::MicroHid, false).is_err());
+        assert!(use_item(&mut fx, ScpItemKind::Logicer, false).is_err());
+        assert!(use_item(&mut fx, ScpItemKind::Medkit, false).is_err());
+
+        fx.grant_item(ScpItemKind::MicroHid, 1);
+        let hit = use_item(&mut fx, ScpItemKind::MicroHid, false).expect("owned micro-hid fires");
+        assert_eq!(hit.damage_hit, Some(320.0));
     }
 }

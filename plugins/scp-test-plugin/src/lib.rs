@@ -1,5 +1,5 @@
 //! Verification plugin exercising all 14 Hybrid Plugin API areas plus the
-//! `scp:handshake/v1` Configuration-phase CustomPayload & hold/accept/reject seam.
+//! `scp:handshake/v1` Configuration-phase `CustomPayload` & hold/accept/reject seam.
 
 use hybrid_plugin::prelude::*;
 use hybrid_plugin::services::{self, ServicePriority};

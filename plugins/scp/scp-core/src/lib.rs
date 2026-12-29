@@ -305,10 +305,10 @@ impl ScpGameWorld {
         }
 
         if self.phase == RoundPhase::ActiveRound {
-            if self.players.len() < self.round_config.min_players {
-                effects.extend(self.end_round(RoundWinner::Stalemate));
-            } else if let Some(winner) = self.evaluate_win_condition() {
+            if let Some(winner) = self.evaluate_win_condition() {
                 effects.extend(self.end_round(winner));
+            } else if self.players.len() < self.round_config.min_players {
+                effects.extend(self.end_round(RoundWinner::Stalemate));
             }
         }
         effects
@@ -369,6 +369,7 @@ impl ScpGameWorld {
             rec.role_state = PlayerRoleState::from_role(uuid, role);
             rec.effects = PlayerItemEffects::new();
             for entry in prof.loadout {
+                rec.effects.grant_item(entry.item, entry.count);
                 rec.effects.init_weapon(entry.item);
             }
             rec.keycard_tier = max_keycard;
@@ -927,7 +928,12 @@ impl ScpGameWorld {
     /// Handles a player death cleanly (corpse creation, spectator conversion, win check).
     pub fn on_player_death(&mut self, victim: Uuid) -> Vec<GameEffect> {
         let mut effects = Vec::new();
-        if let Some(rec) = self.players.get(&victim.to_u128()) {
+        let key = victim.to_u128();
+        self.entities.pocket_dimension.captives.remove(&key);
+        if let Some(s096) = &mut self.entities.scp096 {
+            s096.targets.remove(&key);
+        }
+        if let Some(rec) = self.players.get(&key) {
             let pos = rec.pos;
             if !rec.role_state.role.is_scp() && rec.role_state.role != RoleId::Spectator {
                 self.entities.add_corpse(victim, pos);
@@ -1212,5 +1218,96 @@ mod tests {
         assert!(!c.allow_hud(p, 1));
         assert!(!c.allow_hud(p, 3));
         assert!(c.allow_hud(p, 4));
+    }
+
+    #[test]
+    fn last_player_leave_awards_faction_win_before_min_players_stalemate() {
+        let mut world = ScpGameWorld::new(
+            WorldHandle::NONE,
+            RoundConfig {
+                min_players: 2,
+                ..RoundConfig::default()
+            },
+            HandshakeConfig::default(),
+        );
+        let human = Uuid::from_u128(1);
+        let scp = Uuid::from_u128(2);
+        let origin = Vec3 {
+            x: 0.0,
+            y: 16.0,
+            z: 0.0,
+        };
+        world.register_player(human, "Human".to_owned(), origin);
+        world.register_player(scp, "Scp".to_owned(), origin);
+        world.phase = RoundPhase::ActiveRound;
+        let _ = world.apply_role(human, RoleId::MtfCaptain);
+        let _ = world.apply_role(scp, RoleId::Scp173);
+
+        // Last SCP disconnects leaving 1 human (< min_players): must award Foundation win, not Stalemate.
+        let eff = world.on_player_leave(scp);
+        assert_eq!(world.phase, RoundPhase::RoundEnding);
+        assert!(eff.iter().any(|e| matches!(
+            e,
+            GameEffect::BroadcastPacket(ScpPacket::Hud(HudMsg::AlertBanner { title, .. }))
+                if title == "MTF / FOUNDATION VICTORY"
+        )));
+
+        // Mirror case: last human leaves leaving 1 SCP -> must award SCP victory.
+        let mut world2 = ScpGameWorld::new(
+            WorldHandle::NONE,
+            RoundConfig {
+                min_players: 2,
+                ..RoundConfig::default()
+            },
+            HandshakeConfig::default(),
+        );
+        world2.register_player(human, "Human".to_owned(), origin);
+        world2.register_player(scp, "Scp".to_owned(), origin);
+        world2.phase = RoundPhase::ActiveRound;
+        let _ = world2.apply_role(human, RoleId::ClassD);
+        let _ = world2.apply_role(scp, RoleId::Scp096);
+
+        let eff2 = world2.on_player_leave(human);
+        assert_eq!(world2.phase, RoundPhase::RoundEnding);
+        assert!(eff2.iter().any(|e| matches!(
+            e,
+            GameEffect::BroadcastPacket(ScpPacket::Hud(HudMsg::AlertBanner { title, .. }))
+                if title == "SCP VICTORY"
+        )));
+    }
+
+    #[test]
+    fn player_death_removes_victim_from_pocket_dimension_captives() {
+        let mut world = ScpGameWorld::default();
+        let victim = Uuid::from_u128(0xBEEF);
+        let origin = Vec3 {
+            x: 0.0,
+            y: -40.0,
+            z: 0.0,
+        };
+        world.register_player(victim, "Victim".to_owned(), origin);
+        world.phase = RoundPhase::ActiveRound;
+        let _ = world.apply_role(victim, RoleId::ClassD);
+        world
+            .entities
+            .pocket_dimension
+            .captives
+            .insert(victim.to_u128(), 0);
+        assert!(
+            world
+                .entities
+                .pocket_dimension
+                .captives
+                .contains_key(&victim.to_u128())
+        );
+
+        let _ = world.on_player_death(victim);
+        assert!(
+            !world
+                .entities
+                .pocket_dimension
+                .captives
+                .contains_key(&victim.to_u128())
+        );
     }
 }

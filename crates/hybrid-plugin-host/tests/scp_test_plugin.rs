@@ -25,12 +25,17 @@ fn target() -> PathBuf {
         .join("plugin-tests")
 }
 
+type HoldCalls = Vec<(u32, u64)>;
+type ConfigMessages = Vec<(u64, String, Vec<u8>)>;
+type DisconnectCalls = Vec<(u64, String)>;
+type RecordedSnapshot = (HoldCalls, HoldCalls, ConfigMessages, DisconnectCalls);
+
 #[derive(Default)]
 struct RecordedCalls {
-    holds: Vec<(u32, u64)>,
-    releases: Vec<(u32, u64)>,
-    config_messages: Vec<(u64, String, Vec<u8>)>,
-    disconnects: Vec<(u64, String)>,
+    holds: HoldCalls,
+    releases: HoldCalls,
+    config_messages: ConfigMessages,
+    disconnects: DisconnectCalls,
 }
 
 #[derive(Default)]
@@ -39,14 +44,7 @@ struct RecordingServer {
 }
 
 impl RecordingServer {
-    fn snapshot(
-        &self,
-    ) -> (
-        Vec<(u32, u64)>,
-        Vec<(u32, u64)>,
-        Vec<(u64, String, Vec<u8>)>,
-        Vec<(u64, String)>,
-    ) {
+    fn snapshot(&self) -> RecordedSnapshot {
         let g = self.calls.lock().unwrap();
         (
             g.holds.clone(),

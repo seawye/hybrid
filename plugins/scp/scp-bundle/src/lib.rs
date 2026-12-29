@@ -13,13 +13,13 @@ use scp_admin::{
     parse_role_name, parse_scp_kind_role, parse_zone_name, perms as admin_perms,
     register_permissions,
 };
-use scp_comms::can_hear_by_role;
+use scp_comms::{can_hear_by_role, compute_voice_gain};
 use scp_core::{
     ConfigurationGateway, GameEffect, HandshakeAction, HandshakeConfig, HybridConfigurationGateway,
     RoundConfig, SCP_CORE_SERVICE, SERVICE_NAME, SERVICE_VERSION, ScpGameWorld,
 };
-use scp_entities::{HybridWorldLos, Scp096Phase};
-use scp_items::{Scp018Orb, build_item_stack, use_item};
+use scp_entities::{HybridWorldLos, LosChecker, Scp096Phase};
+use scp_items::{Scp018Orb, build_item_stack, item_max_range, use_item};
 use scp_protocol::{
     CommsMsg, EntityMsg, FacilityMsg, ItemsMsg, RoleId, RoundPhase, ScpItemKind, ScpPacket,
     channels,
@@ -210,7 +210,7 @@ fn register_config_handshake_handlers(
             w.handshake
                 .begin_configuration_with_player(conn, bound, tick)
         };
-        dispatch_handshake_actions(&rt_start.gateway, &actions);
+        dispatch_handshake_actions(&rt_start, &actions);
         Ok(())
     })?;
 
@@ -237,25 +237,32 @@ fn register_config_handshake_handlers(
             };
             if !init_actions.is_empty() {
                 let _ = network::hold_configuration(conn);
-                dispatch_handshake_actions(&rt_msg.gateway, &init_actions);
+                dispatch_handshake_actions(&rt_msg, &init_actions);
             }
-            dispatch_handshake_actions(&rt_msg.gateway, &actions);
+            dispatch_handshake_actions(&rt_msg, &actions);
             Ok(())
         })?;
     Ok(())
 }
 
-fn dispatch_handshake_actions(gw: &dyn ConfigurationGateway, actions: &[HandshakeAction]) {
+fn dispatch_handshake_actions(rt: &RuntimeState, actions: &[HandshakeAction]) {
+    let gw = &rt.gateway;
+    let mut evict_conns = Vec::new();
     for action in actions {
         match action {
             HandshakeAction::SendConfigPacket(conn, bytes) => {
-                let _ = gw.send_configuration_packet(*conn, bytes);
+                if gw.send_configuration_packet(*conn, bytes).is_err() {
+                    evict_conns.push(*conn);
+                }
             }
             HandshakeAction::ReleaseConfigHold(conn) => {
-                let _ = gw.release_configuration(*conn);
+                if gw.release_configuration(*conn).is_err() {
+                    evict_conns.push(*conn);
+                }
             }
             HandshakeAction::DisconnectConfig(conn, reason) => {
                 let _ = gw.disconnect_configuration(*conn, reason);
+                evict_conns.push(*conn);
             }
             HandshakeAction::SendPlayPacket(uuid, bytes) => {
                 let _ = Player::new(*uuid).plugin_message(channels::HANDSHAKE, bytes);
@@ -263,6 +270,12 @@ fn dispatch_handshake_actions(gw: &dyn ConfigurationGateway, actions: &[Handshak
             HandshakeAction::DisconnectPlay(uuid, reason) => {
                 let _ = Player::new(*uuid).kick(Text::plain(reason));
             }
+        }
+    }
+    if !evict_conns.is_empty() {
+        let mut w = rt.lock_world();
+        for conn in evict_conns {
+            w.handshake.remove_connection(conn);
         }
     }
 }
@@ -303,7 +316,7 @@ fn register_lifecycle_and_move_events(
             let seq = w.alloc_seq();
             (actions, pkt, seq, w.world_handle)
         };
-        dispatch_handshake_actions(&rt_join.gateway, &actions);
+        dispatch_handshake_actions(&rt_join, &actions);
         apply_effects(
             &rt_join,
             Some(ctx),
@@ -421,6 +434,20 @@ fn register_comms_and_combat_events(
         Ok(())
     })?;
 
+    let rt_voice = Arc::clone(rt);
+    load.on::<event::VoiceSpeak>().handle(move |_, _ctx, e| {
+        let speaker = e.player();
+        let whispering = e.whispering();
+        let allowed = {
+            let mut w = rt_voice.lock_world();
+            can_voice_speak(&mut w, speaker, whispering)
+        };
+        if !allowed {
+            e.cancel();
+        }
+        Ok(())
+    })?;
+
     let rt_msg = Arc::clone(rt);
     load.on::<event::PlayerPluginMessage>()
         .handle(move |_, ctx, e| {
@@ -516,13 +543,24 @@ fn handle_player_interact(
         let pos = e.pos();
         let door_hit = {
             let mut w = rt.lock_world();
-            if w.facility.doors.contains_key(&(pos.x, pos.y, pos.z)) {
-                let eff = w.handle_door_interact(player, pos);
-                let seq = w.alloc_seq();
-                Some((eff, seq, w.world_handle))
+            let door_pos = if w.facility.doors.contains_key(&(pos.x, pos.y, pos.z)) {
+                Some(pos)
             } else {
-                None
-            }
+                let lower = BlockPos {
+                    x: pos.x,
+                    y: pos.y - 1,
+                    z: pos.z,
+                };
+                w.facility
+                    .doors
+                    .contains_key(&(lower.x, lower.y, lower.z))
+                    .then_some(lower)
+            };
+            door_pos.map(|dp| {
+                let eff = w.handle_door_interact(player, dp);
+                let seq = w.alloc_seq();
+                (eff, seq, w.world_handle)
+            })
         };
         if let Some((effects, seq, handle)) = door_hit {
             apply_effects(rt, Some(ctx), handle, effects, seq);
@@ -548,7 +586,7 @@ fn handle_player_interact(
     {
         let (effects, seq, handle) = {
             let mut w = rt.lock_world();
-            let eff = apply_item_use(&mut w, player, item_kind, None);
+            let eff = apply_item_use(&mut w, None, player, item_kind, None, false);
             let seq = w.alloc_seq();
             (eff, seq, w.world_handle)
         };
@@ -759,7 +797,7 @@ fn handle_play_plugin_message(
                     .unwrap_or(1);
                 w.handshake.on_client_hello(conn, Some(player), data, true)
             };
-            dispatch_handshake_actions(&rt.gateway, &actions);
+            dispatch_handshake_actions(rt, &actions);
             return;
         }
         ScpPacket::Entity(EntityMsg::BlinkReport { blinking, .. }) => {
@@ -813,10 +851,41 @@ fn handle_play_plugin_message(
             target_entity,
             ..
         }) => {
-            let mut w = rt.lock_world();
-            let handle = w.world_handle;
-            let eff = apply_item_use(&mut w, player, item_kind, target_entity);
-            let seq = w.alloc_seq();
+            let target_is_god = target_entity.is_some_and(|bytes| {
+                let target_id = uuid_from_bytes(bytes).to_u128();
+                rt.god_players
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .contains(&target_id)
+            });
+            let handle = rt.lock_world().world_handle;
+            let (eff, seq) = if handle.index == WorldHandle::NONE.index {
+                let mut w = rt.lock_world();
+                let eff = apply_item_use(
+                    &mut w,
+                    None,
+                    player,
+                    item_kind,
+                    target_entity,
+                    target_is_god,
+                );
+                let seq = w.alloc_seq();
+                (eff, seq)
+            } else {
+                let world_mut = ctx.world(handle);
+                let los = HybridWorldLos::new(&world_mut);
+                let mut w = rt.lock_world();
+                let eff = apply_item_use(
+                    &mut w,
+                    Some(&los),
+                    player,
+                    item_kind,
+                    target_entity,
+                    target_is_god,
+                );
+                let seq = w.alloc_seq();
+                (eff, seq)
+            };
             (eff, seq, handle)
         }
         _ => return,
@@ -827,63 +896,162 @@ fn handle_play_plugin_message(
     }
 }
 
+fn can_voice_speak(w: &mut ScpGameWorld, speaker: Uuid, whispering: bool) -> bool {
+    if w.handshake.status_of_player(speaker) == scp_core::HandshakeStatus::PendingLimbo {
+        return false;
+    }
+    let s_key = speaker.to_u128();
+    let Some(s_rec) = w.players.get(&s_key) else {
+        return false;
+    };
+    let s_role = s_rec.role_state.role;
+    let s_pos = s_rec.pos;
+    let s_radio = w.comms.radios.get(&s_key);
+
+    if s_role != RoleId::Spectator
+        && !s_role.is_scp()
+        && w.phase == RoundPhase::ActiveRound
+        && let Some(s939) = &mut w.entities.scp939
+    {
+        s939.record_sound(s_pos, if whispering { 0.3 } else { 0.9 }, 1);
+    }
+
+    let max_whisper = scp_comms::PROXIMITY_VOICE_RADIUS * 0.5;
+    w.players.iter().any(|(&r_key, r_rec)| {
+        if r_key == s_key {
+            return false;
+        }
+        let r_radio = w.comms.radios.get(&r_key);
+        let gain = compute_voice_gain(
+            w.phase,
+            (speaker, s_role, s_pos),
+            (r_rec.uuid, r_rec.role_state.role, r_rec.pos),
+            s_radio,
+            r_radio,
+            &w.facility,
+        );
+        if gain <= 0.0 {
+            return false;
+        }
+        if whispering && s_role != RoleId::Spectator {
+            let via_intercom = w
+                .facility
+                .intercom
+                .active_speaker
+                .as_ref()
+                .is_some_and(|(id, _)| scp_roles::uuid_eq(*id, speaker));
+            let via_radio = s_radio.is_some_and(|sr| {
+                sr.has_radio
+                    && sr.powered
+                    && sr.transmitting
+                    && r_radio
+                        .is_some_and(|rr| rr.has_radio && rr.powered && rr.channel == sr.channel)
+            });
+            return via_intercom
+                || via_radio
+                || scp_entities::dist_sq(s_pos, r_rec.pos) <= max_whisper * max_whisper;
+        }
+        true
+    })
+}
+
 fn apply_item_use(
     w: &mut ScpGameWorld,
+    los: Option<&dyn LosChecker>,
     player: Uuid,
     item_kind: ScpItemKind,
     target_entity: Option<[u8; 16]>,
+    target_is_god: bool,
 ) -> Vec<GameEffect> {
     let mut effects = Vec::new();
     let key = player.to_u128();
-    let shooter_pos = w.players.get(&key).map(|p| p.pos);
-    let Some(rec) = w.players.get_mut(&key) else {
+    if w.handshake.status_of_player(player) == scp_core::HandshakeStatus::PendingLimbo {
         return effects;
+    }
+    let (shooter_role, shooter_pos) = {
+        let Some(rec) = w.players.get(&key) else {
+            return effects;
+        };
+        (rec.role_state.role, rec.pos)
     };
-    let Ok(out) = use_item(&mut rec.effects, item_kind, false) else {
+    if shooter_role == RoleId::Spectator || shooter_role.is_scp() {
         return effects;
+    }
+    let out = {
+        let Some(rec) = w.players.get_mut(&key) else {
+            return effects;
+        };
+        let Ok(out) = use_item(&mut rec.effects, item_kind, false) else {
+            return effects;
+        };
+        if out.hp_delta != 0.0 {
+            rec.role_state.hp =
+                (rec.role_state.hp + out.hp_delta).clamp(0.0, rec.role_state.max_hp);
+        }
+        if out.stamina_delta > 0.0 {
+            rec.role_state.stamina =
+                (rec.role_state.stamina + out.stamina_delta).min(rec.role_state.stamina_max);
+        }
+        out
     };
-    if out.hp_delta != 0.0 {
-        rec.role_state.hp = (rec.role_state.hp + out.hp_delta).clamp(0.0, rec.role_state.max_hp);
-    }
-    if out.stamina_delta > 0.0 {
-        rec.role_state.stamina =
-            (rec.role_state.stamina + out.stamina_delta).min(rec.role_state.stamina_max);
-    }
     effects.push(GameEffect::SendPacket {
         to: player,
         packet: ScpPacket::Items(out.result_msg),
     });
-    if out.spawn_scp018
-        && let Some(origin) = shooter_pos
-    {
+    if out.spawn_scp018 {
         w.scp018_orbs.push(Scp018Orb {
             id: w.global_tick,
             owner: player,
-            pos: [origin.x, origin.y + 1.4, origin.z],
+            pos: [shooter_pos.x, shooter_pos.y + 1.4, shooter_pos.z],
             vel: [8.0, 2.0, 8.0],
             speed: 12.0,
             bounces: 0,
             ttl_ticks: 200,
         });
     }
+    if matches!(
+        item_kind,
+        ScpItemKind::Com15
+            | ScpItemKind::Fsp9
+            | ScpItemKind::Crossvec
+            | ScpItemKind::E11Sr
+            | ScpItemKind::Logicer
+    ) && let Some(s939) = &mut w.entities.scp939
+    {
+        s939.record_sound(shooter_pos, 1.8, 2);
+    }
     if let (Some(dmg), Some(target_bytes)) = (out.damage_hit, target_entity) {
         let target_uuid = uuid_from_bytes(target_bytes);
-        effects.push(GameEffect::DamagePlayer {
-            victim: target_uuid,
-            amount: dmg,
-            reason: format!("{item_kind:?}"),
-        });
-        if matches!(
-            item_kind,
-            ScpItemKind::Com15
-                | ScpItemKind::Fsp9
-                | ScpItemKind::Crossvec
-                | ScpItemKind::E11Sr
-                | ScpItemKind::Logicer
-        ) && let Some(s939) = &mut w.entities.scp939
-            && let Some(pos) = shooter_pos
+        let target_key = target_uuid.to_u128();
+        if target_key != key
+            && !target_is_god
+            && let Some(target_rec) = w.players.get(&target_key)
+            && target_rec.role_state.role != RoleId::Spectator
+            && are_hostile(
+                profile_for(shooter_role).faction,
+                profile_for(target_rec.role_state.role).faction,
+            )
+            && let Some(max_range) = item_max_range(item_kind)
+            && scp_entities::dist_sq(shooter_pos, target_rec.pos) <= max_range * max_range
         {
-            s939.record_sound(pos, 1.8, 2);
+            let shooter_eye = Vec3 {
+                x: shooter_pos.x,
+                y: shooter_pos.y + 1.62,
+                z: shooter_pos.z,
+            };
+            let target_eye = Vec3 {
+                x: target_rec.pos.x,
+                y: target_rec.pos.y + 1.2,
+                z: target_rec.pos.z,
+            };
+            let los_ok = los.is_none_or(|l| l.has_line_of_sight(shooter_eye, target_eye, player));
+            if los_ok {
+                effects.push(GameEffect::DamagePlayer {
+                    victim: target_uuid,
+                    amount: dmg,
+                    reason: format!("{item_kind:?}"),
+                });
+            }
         }
     }
     effects
@@ -1156,6 +1324,14 @@ fn apply_effects(
                 killer,
                 reason,
             } => {
+                if rt
+                    .god_players
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .contains(&victim.to_u128())
+                {
+                    continue;
+                }
                 if let Some(c) = ctx {
                     let mut dmg = Damage::generic();
                     if let Some(k) = killer {
@@ -1170,10 +1346,21 @@ fn apply_effects(
                 amount,
                 reason: _,
             } => {
+                if rt
+                    .god_players
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .contains(&victim.to_u128())
+                {
+                    continue;
+                }
                 let mut died = false;
                 {
                     let mut w = rt.lock_world();
                     if let Some(rec) = w.players.get_mut(&victim.to_u128()) {
+                        if rec.role_state.role == RoleId::Spectator {
+                            continue;
+                        }
                         rec.role_state.hp = (rec.role_state.hp - amount).max(0.0);
                         if rec.role_state.hp <= 0.0 {
                             died = true;
@@ -1214,10 +1401,13 @@ fn apply_effects(
                 }
             }
             GameEffect::ReleaseConfigHold(conn) => {
-                let _ = rt.gateway.release_configuration(conn);
+                if rt.gateway.release_configuration(conn).is_err() {
+                    rt.lock_world().handshake.remove_connection(conn);
+                }
             }
             GameEffect::DisconnectConfig { connection, reason } => {
                 let _ = rt.gateway.disconnect_configuration(connection, &reason);
+                rt.lock_world().handshake.remove_connection(connection);
             }
             GameEffect::KickPlayer { player, reason } => {
                 let _ = Player::new(player).kick(Text::plain(reason));
@@ -1258,95 +1448,4 @@ fn apply_assign_role(ctx: Option<&Ctx<'_>>, player: Uuid, role: RoleId, spawn: &
 hybrid_plugin::export_plugin!(concurrent ScpBundlePlugin);
 
 #[cfg(test)]
-mod integration_tests {
-    use super::*;
-    use scp_core::RoundWinner;
-    use scp_entities::LosChecker;
-    use scp_protocol::{HandshakeMsg, WarheadAction, WarheadStatus, features};
-
-    struct HeadlessLos {
-        clear: bool,
-    }
-
-    impl LosChecker for HeadlessLos {
-        fn has_line_of_sight(&self, _from: Vec3, _to: Vec3, _ignore: Uuid) -> bool {
-            self.clear
-        }
-    }
-
-    #[test]
-    fn full_headless_round_and_cleanup_simulation() {
-        let mut world = ScpGameWorld::new(
-            WorldHandle::NONE,
-            RoundConfig {
-                min_players: 2,
-                lobby_countdown_ticks: 10,
-                max_round_ticks: 2000,
-                ending_duration_ticks: 10,
-                respawn_wave_interval_ticks: 200,
-            },
-            HandshakeConfig::default(),
-        );
-
-        let players: Vec<Uuid> = (1..=4).map(Uuid::from_u128).collect();
-        for (i, &p) in players.iter().enumerate() {
-            let conn = (i as u64) + 1;
-            let _ = world.handshake.begin_configuration(conn, 0);
-            let hello = ScpPacket::Handshake(HandshakeMsg::ClientHello {
-                protocol_major: 1,
-                protocol_minor: 0,
-                client_version: "0.1.0-scp".to_owned(),
-                supported_features: features::ALL_BASELINE,
-                asset_manifest_sha256: [0; 32],
-            })
-            .encode(1)
-            .expect("encode hello");
-            let _ = world
-                .handshake
-                .handle_client_hello(conn, Some(p), &hello, false);
-            world.register_player(
-                p,
-                format!("Agent-{i}"),
-                Vec3 {
-                    x: 0.0,
-                    y: 80.0,
-                    z: 0.0,
-                },
-            );
-            assert!(world.handshake.should_send_scp_payloads(p));
-        }
-
-        // Advance Lobby countdown into ActiveRound
-        for _ in 0..10 {
-            let _ = world.tick(&HeadlessLos { clear: true });
-        }
-        assert_eq!(world.phase, RoundPhase::ActiveRound);
-
-        // Trigger Alpha Warhead and detonate
-        world
-            .facility
-            .warhead
-            .handle_action(WarheadAction::Arm)
-            .expect("arm");
-        world.facility.warhead.default_countdown_ticks = 5;
-        world
-            .facility
-            .warhead
-            .handle_action(WarheadAction::StartDetonation)
-            .expect("detonate");
-
-        for _ in 0..5 {
-            let _ = world.tick(&HeadlessLos { clear: true });
-        }
-        assert_eq!(world.facility.warhead.status, WarheadStatus::Detonated);
-
-        // Drop players or kill remaining to trigger RoundEnding -> Lobby cleanup
-        let _ = world.end_round(RoundWinner::Foundation);
-        assert_eq!(world.phase, RoundPhase::RoundEnding);
-        for _ in 0..10 {
-            let _ = world.tick(&HeadlessLos { clear: true });
-        }
-        assert_eq!(world.phase, RoundPhase::Lobby);
-        assert_eq!(world.facility.warhead.status, WarheadStatus::Idle);
-    }
-}
+mod tests;

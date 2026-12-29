@@ -186,9 +186,13 @@ impl HandshakeManager {
         tick: u64,
     ) -> Vec<HandshakeAction> {
         let bound_uuid = player_uuid.filter(|u| !u.is_nil());
-        if let Some(uuid) = bound_uuid {
-            self.uuid_to_connection
-                .insert(uuid.to_u128(), connection_id);
+        if let Some(uuid) = bound_uuid
+            && let Some(old_conn) = self
+                .uuid_to_connection
+                .insert(uuid.to_u128(), connection_id)
+            && old_conn != connection_id
+        {
+            self.by_connection.remove(&old_conn);
         }
         self.by_connection.insert(
             connection_id,
@@ -261,13 +265,12 @@ impl HandshakeManager {
                         actions.push(HandshakeAction::SendPlayPacket(player_uuid, hello));
                     }
                 } else if self.config.enforce_scp_client {
-                    entry.status = HandshakeStatus::Rejected;
                     let reason = format!(
                         "SCP: Am I Alive? client v{}.{} required",
                         self.config.protocol_major, self.config.min_client_minor
                     );
-                    entry.reject_reason = Some(reason.clone());
                     actions.push(HandshakeAction::DisconnectPlay(player_uuid, reason));
+                    self.remove_connection(conn);
                 } else {
                     entry.status = HandshakeStatus::VanillaFallback;
                 }
@@ -286,6 +289,7 @@ impl HandshakeManager {
                     .clone()
                     .unwrap_or_else(|| "SCP protocol handshake rejected".to_owned());
                 actions.push(HandshakeAction::DisconnectPlay(player_uuid, reason));
+                self.remove_connection(conn);
             }
         }
         actions
@@ -411,10 +415,6 @@ impl HandshakeManager {
         reason: String,
     ) -> Vec<HandshakeAction> {
         let seq = self.alloc_seq();
-        if let Some(peer) = self.by_connection.get_mut(&connection_id) {
-            peer.status = HandshakeStatus::Rejected;
-            peer.reject_reason = Some(reason.clone());
-        }
         let mut actions = Vec::new();
         if let Ok(bytes) = ScpPacket::Handshake(HandshakeMsg::ProtocolReject {
             code,
@@ -436,6 +436,10 @@ impl HandshakeManager {
             }
         } else {
             actions.push(HandshakeAction::DisconnectConfig(connection_id, reason));
+        }
+        self.remove_connection(connection_id);
+        if let Some(uuid) = player_uuid {
+            self.uuid_to_connection.remove(&uuid.to_u128());
         }
         actions
     }
@@ -460,34 +464,42 @@ impl HandshakeManager {
             .collect();
 
         for conn_id in expired {
-            if let Some(peer) = self.by_connection.get_mut(&conn_id) {
+            enum TimeoutOutcome {
+                None,
+                Evict,
+            }
+            let outcome = if let Some(peer) = self.by_connection.get_mut(&conn_id) {
                 if peer.status == HandshakeStatus::AwaitingConfigHello && allow_fallback {
                     peer.status = HandshakeStatus::PendingLimbo;
                     peer.play_hello_sent = false;
                     peer.started_tick = current_tick;
                     actions.push(HandshakeAction::ReleaseConfigHold(conn_id));
-                    continue;
-                }
-                if !enforce {
+                    TimeoutOutcome::None
+                } else if !enforce {
                     let was_config = peer.status == HandshakeStatus::AwaitingConfigHello;
                     peer.status = HandshakeStatus::VanillaFallback;
                     if was_config {
                         actions.push(HandshakeAction::ReleaseConfigHold(conn_id));
                     }
-                    continue;
-                }
-                let reason = "Timed out waiting for SCP: Am I Alive? handshake".to_owned();
-                let was_play = peer.status == HandshakeStatus::PendingLimbo;
-                let uuid = peer.player_uuid;
-                peer.status = HandshakeStatus::Rejected;
-                peer.reject_reason = Some(reason.clone());
-                if was_play {
-                    if let Some(u) = uuid {
-                        actions.push(HandshakeAction::DisconnectPlay(u, reason));
-                    }
+                    TimeoutOutcome::None
                 } else {
-                    actions.push(HandshakeAction::DisconnectConfig(conn_id, reason));
+                    let reason = "Timed out waiting for SCP: Am I Alive? handshake".to_owned();
+                    let was_play = peer.status == HandshakeStatus::PendingLimbo;
+                    let uuid = peer.player_uuid;
+                    if was_play {
+                        if let Some(u) = uuid {
+                            actions.push(HandshakeAction::DisconnectPlay(u, reason));
+                        }
+                    } else {
+                        actions.push(HandshakeAction::DisconnectConfig(conn_id, reason));
+                    }
+                    TimeoutOutcome::Evict
                 }
+            } else {
+                TimeoutOutcome::None
+            };
+            if matches!(outcome, TimeoutOutcome::Evict) {
+                self.remove_connection(conn_id);
             }
         }
         actions
@@ -508,5 +520,73 @@ impl HandshakeManager {
         if let Some(conn) = self.uuid_to_connection.remove(&uuid.to_u128()) {
             self.by_connection.remove(&conn);
         }
+    }
+
+    /// Evicts a peer by `connection_id` from both handshake tracking maps.
+    pub fn remove_connection(&mut self, connection_id: u64) {
+        if let Some(peer) = self.by_connection.remove(&connection_id)
+            && let Some(uuid) = peer.player_uuid
+        {
+            let key = uuid.to_u128();
+            if self.uuid_to_connection.get(&key).copied() == Some(connection_id) {
+                self.uuid_to_connection.remove(&key);
+            }
+        }
+        self.uuid_to_connection
+            .retain(|_, &mut conn| conn != connection_id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn evicts_rejected_timed_out_and_disconnected_peers() {
+        let mut mgr = HandshakeManager::new(HandshakeConfig {
+            enforce_scp_client: true,
+            allow_play_handshake_fallback: false,
+            timeout_ticks: 20,
+            ..HandshakeConfig::default()
+        });
+
+        // 1. Rejected peer in Configuration is evicted from both maps
+        let u1 = Uuid::from_u128(0x1001);
+        let _ = mgr.begin_configuration_with_player(10, Some(u1), 0);
+        let bad_hello = ScpPacket::Handshake(HandshakeMsg::ClientHello {
+            protocol_major: 99,
+            protocol_minor: 0,
+            client_version: "bad".to_owned(),
+            supported_features: features::ALL_BASELINE,
+            asset_manifest_sha256: [0; 32],
+        })
+        .encode(1)
+        .expect("encode");
+        let rej = mgr.on_client_hello(10, Some(u1), &bad_hello, false);
+        assert!(matches!(
+            rej.last(),
+            Some(HandshakeAction::DisconnectConfig(10, _))
+        ));
+        assert!(!mgr.by_connection.contains_key(&10));
+        assert!(!mgr.uuid_to_connection.contains_key(&u1.to_u128()));
+        assert!(!mgr.should_send_scp_payloads(u1));
+
+        // 2. Timed-out peer is evicted from both maps
+        let u2 = Uuid::from_u128(0x1002);
+        let _ = mgr.begin_configuration_with_player(20, Some(u2), 5);
+        let timeouts = mgr.tick_timeouts(25);
+        assert!(matches!(
+            timeouts.as_slice(),
+            [HandshakeAction::DisconnectConfig(20, _)]
+        ));
+        assert!(!mgr.by_connection.contains_key(&20));
+        assert!(!mgr.uuid_to_connection.contains_key(&u2.to_u128()));
+
+        // 3. Config-disconnected peer removed explicitly via remove_connection
+        let u3 = Uuid::from_u128(0x1003);
+        let _ = mgr.begin_configuration_with_player(30, Some(u3), 5);
+        mgr.remove_connection(30);
+        assert!(!mgr.by_connection.contains_key(&30));
+        assert!(!mgr.uuid_to_connection.contains_key(&u3.to_u128()));
     }
 }

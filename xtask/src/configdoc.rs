@@ -93,6 +93,45 @@ pub fn render() -> String {
          `HYBRID_PROFILE` still accepts them with a warning.\n\n\
          | Profile | What |\n|---|---|\n",
     );
+    render_profiles(&mut out);
+    render_server_properties(&mut out);
+    out.push_str(
+        "\n## hybrid.toml\n\n\
+         Columns: the rule's value in each profile; *Restart*: a change takes effect after a \
+         restart (all other rules are reloaded while the server runs). *Kind* says what a \
+         rule is about: `security` (closes a security hole, always on, only its limits are \
+         tunable), `exploit` (a Vanilla mechanic commonly called an exploit; Vanilla behaviour \
+         by default), `fix` (a Vanilla bug fix), `gameplay`, `performance` (changes observable \
+         behaviour for speed), `limit` (a limit Vanilla lacks that normal play does not reach) \
+         and `setting` (no effect on game behaviour).\n\n\
+         ### Server rules\n\n\
+         These apply to the whole server.\n",
+    );
+    rules::<ServerRules>(&mut out);
+    out.push_str(
+        "\n### World rules\n\n\
+         These can also be set per dimension in a section with the same keys, e.g.\n\n\
+         ```toml\n[worlds.\"minecraft:the_nether\".performance.distances]\nview-distance = 8\n```\n",
+    );
+    rules::<WorldRules>(&mut out);
+    out.push_str(
+        "\n### Extra worlds\n\n\
+         Worlds besides `level-name`, each with its own folder, `level.dat`, seed and generator \
+         (see [Worlds](worlds.md#extra-worlds)), are loaded at startup from one section each. \
+         Their rules come from `[worlds.\"minecraft:<name>\"]`.\n\n\
+         ```toml\n[extra-worlds.lobby]\nenvironment = \"normal\"\ngenerator = \"flat\"\n\
+         seed = \"\"\ngenerate-structures = true\n```\n\n\
+         | Key | Default | Values | Description |\n|---|---|---|---|\n\
+         | `environment` | `normal` | `normal`, `nether`, `the_end` | Its dimension type. |\n\
+         | `generator` | `normal` | `normal`, `flat`, `void`, `amplified`, `large_biomes`, a dimension key, `plugin:<name>[:<id>]`, `bukkit:<Plugin>[:<id>]` | The terrain of a new world; a dimension key takes that dimension's generator, a plugin generator is stored in the world like `generation.generator`. |\n\
+         | `seed` | (empty) | text | The seed of a new world, like `level-seed`; empty for a random one. |\n\
+         | `generate-structures` | `true` | `true`, `false` | Whether a new world gets structures. |\n",
+    );
+    out
+}
+
+/// Renders the profile summary table.
+fn render_profiles(out: &mut String) {
     for profile in Profile::ALL {
         let what = match profile {
             Profile::Vanilla => {
@@ -129,6 +168,10 @@ pub fn render() -> String {
         };
         let _ = writeln!(out, "| `{}` | {what} |", profile.name());
     }
+}
+
+/// Renders the `server.properties` table.
+fn render_server_properties(out: &mut String) {
     out.push_str(
         "\n## server.properties\n\n\
          | Key | Default | Values | Description |\n|---|---|---|---|\n",
@@ -162,39 +205,6 @@ pub fn render() -> String {
             cell(info.doc)
         );
     }
-    out.push_str(
-        "\n## hybrid.toml\n\n\
-         Columns: the rule's value in each profile; *Restart*: a change takes effect after a \
-         restart (all other rules are reloaded while the server runs). *Kind* says what a \
-         rule is about: `security` (closes a security hole, always on, only its limits are \
-         tunable), `exploit` (a Vanilla mechanic commonly called an exploit; Vanilla behaviour \
-         by default), `fix` (a Vanilla bug fix), `gameplay`, `performance` (changes observable \
-         behaviour for speed), `limit` (a limit Vanilla lacks that normal play does not reach) \
-         and `setting` (no effect on game behaviour).\n\n\
-         ### Server rules\n\n\
-         These apply to the whole server.\n",
-    );
-    rules::<ServerRules>(&mut out);
-    out.push_str(
-        "\n### World rules\n\n\
-         These can also be set per dimension in a section with the same keys, e.g.\n\n\
-         ```toml\n[worlds.\"minecraft:the_nether\".performance.distances]\nview-distance = 8\n```\n",
-    );
-    rules::<WorldRules>(&mut out);
-    out.push_str(
-        "\n### Extra worlds\n\n\
-         Worlds besides `level-name`, each with its own folder, `level.dat`, seed and generator \
-         (see [Worlds](worlds.md#extra-worlds)), are loaded at startup from one section each. \
-         Their rules come from `[worlds.\"minecraft:<name>\"]`.\n\n\
-         ```toml\n[extra-worlds.lobby]\nenvironment = \"normal\"\ngenerator = \"flat\"\n\
-         seed = \"\"\ngenerate-structures = true\n```\n\n\
-         | Key | Default | Values | Description |\n|---|---|---|---|\n\
-         | `environment` | `normal` | `normal`, `nether`, `the_end` | Its dimension type. |\n\
-         | `generator` | `normal` | `normal`, `flat`, `void`, `amplified`, `large_biomes`, a dimension key, `plugin:<name>[:<id>]`, `bukkit:<Plugin>[:<id>]` | The terrain of a new world; a dimension key takes that dimension's generator, a plugin generator is stored in the world like `generation.generator`. |\n\
-         | `seed` | (empty) | text | The seed of a new world, like `level-seed`; empty for a random one. |\n\
-         | `generate-structures` | `true` | `true`, `false` | Whether a new world gets structures. |\n",
-    );
-    out
 }
 
 /// One table per rule group.

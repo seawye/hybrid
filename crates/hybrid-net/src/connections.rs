@@ -174,13 +174,13 @@ impl LoginProfile {
 }
 
 /// What a plugin reaches of one open connection.
-struct Entry {
-    out: Outbound,
-    injector: Injector,
-    holds: Arc<Holds>,
-    login: Arc<LoginProfile>,
-    phase: Arc<AtomicU8>,
-    disconnect: Arc<DisconnectSlot>,
+pub(crate) struct Entry {
+    pub(crate) out: Outbound,
+    pub(crate) injector: Injector,
+    pub(crate) holds: Arc<Holds>,
+    pub(crate) login: Arc<LoginProfile>,
+    pub(crate) phase: Arc<AtomicU8>,
+    pub(crate) disconnect: Arc<DisconnectSlot>,
 }
 
 /// What the open connections hold in memory ([`Connections::memory`]).
@@ -204,30 +204,11 @@ impl std::fmt::Debug for Connections {
 }
 
 impl Connections {
-    pub(crate) fn add(
-        &self,
-        connection: u64,
-        out: Outbound,
-        injector: Injector,
-        holds: Arc<Holds>,
-        login: Arc<LoginProfile>,
-        phase: Arc<AtomicU8>,
-        disconnect: Arc<DisconnectSlot>,
-    ) {
+    pub(crate) fn add(&self, connection: u64, entry: Entry) {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(
-                connection,
-                Entry {
-                    out,
-                    injector,
-                    holds,
-                    login,
-                    phase,
-                    disconnect,
-                },
-            );
+            .insert(connection, entry);
     }
 
     /// The open connections, the heap bytes of their receive and send buffers, and the bytes
@@ -383,8 +364,12 @@ mod tests {
 
         let h1 = Arc::clone(&holds);
         let h2 = Arc::clone(&holds);
-        let t1 = std::thread::spawn(move || h1.release(1));
-        let t2 = std::thread::spawn(move || h2.release(2));
+        let t1 = hybrid_platform::thread::named("holds-release-1".to_owned())
+            .spawn(move || h1.release(1))
+            .expect("spawn t1");
+        let t2 = hybrid_platform::thread::named("holds-release-2".to_owned())
+            .spawn(move || h2.release(2))
+            .expect("spawn t2");
         assert!(t1.join().is_ok());
         assert!(t2.join().is_ok());
         assert!(holds.is_free());
@@ -394,7 +379,9 @@ mod tests {
 
         let disconnect = Arc::new(DisconnectSlot::default());
         let d_other = Arc::clone(&disconnect);
-        let t3 = std::thread::spawn(move || d_other.set(Component::text("rejected")));
+        let t3 = hybrid_platform::thread::named("disconnect-set".to_owned())
+            .spawn(move || d_other.set(Component::text("rejected")))
+            .expect("spawn t3");
         assert!(t3.join().is_ok());
         assert!(disconnect.take().is_some());
         assert!(disconnect.take().is_none());

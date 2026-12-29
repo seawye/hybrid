@@ -679,8 +679,16 @@ build_rooms_on_enable = false
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[test]
-fn scp_bundle_full_round_lifecycle_e2e() {
+struct E2eContext {
+    dir: PathBuf,
+    host: PluginHost,
+    server: Arc<IntegrationServer>,
+    world: IntegrationWorld,
+    globals: IntegrationGlobalWorlds,
+    round_cmd: u32,
+}
+
+fn setup_e2e_round(alice: u128, bob: u128, carol: u128, dave: u128) -> E2eContext {
     let built_lib = build_scp_bundle();
     let cfg = "\
 [round]
@@ -720,10 +728,6 @@ build_rooms_on_enable = false
     };
     host.enable_all(&mut globals);
 
-    let alice = 0x1111_u128; // Scp173
-    let bob = 0x2222_u128; // Scp096
-    let carol = 0x3333_u128; // MtfCaptain (FacilityManager keycard + Radio)
-    let dave = 0x4444_u128; // ClassD
     let players = [
         (1u64, alice, "Alice"),
         (2u64, bob, "Bob"),
@@ -738,7 +742,10 @@ build_rooms_on_enable = false
         host.config_plugin_message(conn, uuid, "scp:handshake/v1", &valid_hello);
         host.player_join(EventWorlds::Own(Some(&mut world)), uuid, name, "");
     }
-    assert!(server.state.lock().unwrap().kicks.is_empty());
+    assert_eq!(
+        server.state.lock().unwrap().kicks,
+        Vec::<(u128, String)>::new()
+    );
 
     // 2. Advance Lobby countdown (1s = 20 ticks) -> ActiveRound + RoleAssign
     let _ = server.take_play_messages();
@@ -789,20 +796,37 @@ build_rooms_on_enable = false
         assert_eq!(res, Some(1), "forceclass {role_name} succeeded");
     }
 
+    E2eContext {
+        dir,
+        host,
+        server,
+        world,
+        globals,
+        round_cmd,
+    }
+}
+
+fn verify_scp173_and_scp096_e2e(
+    ctx: &mut E2eContext,
+    alice: u128,
+    bob: u128,
+    carol: u128,
+    dave: u128,
+) {
     // Move Bob and Carol far away initially so they don't interfere with SCP-173 test
     assert!(!move_player(
-        &host,
-        &server,
-        &mut world,
+        &ctx.host,
+        &ctx.server,
+        &mut ctx.world,
         bob,
         [100.0, 32.0, 100.0],
         0.0,
         0.0
     ));
     assert!(!move_player(
-        &host,
-        &server,
-        &mut world,
+        &ctx.host,
+        &ctx.server,
+        &mut ctx.world,
         carol,
         [200.0, 48.0, 200.0],
         0.0,
@@ -810,36 +834,36 @@ build_rooms_on_enable = false
     ));
 
     // 4. SCP-173 blink/freeze & lethal snap
-    server.los_clear.store(true, Ordering::Release);
+    ctx.server.los_clear.store(true, Ordering::Release);
     assert!(!move_player(
-        &host,
-        &server,
-        &mut world,
+        &ctx.host,
+        &ctx.server,
+        &mut ctx.world,
         alice,
         [0.0, 16.0, 2.5],
         0.0,
         0.0
     ));
     assert!(!move_player(
-        &host,
-        &server,
-        &mut world,
+        &ctx.host,
+        &ctx.server,
+        &mut ctx.world,
         dave,
         [0.0, 16.0, 0.0],
         0.0,
         0.0
     )); // Dave looks +Z right at Alice (SCP-173)
-    let _ = server.take_damages();
-    host.run_world_tasks(&mut world, 26);
+    let _ = ctx.server.take_damages();
+    ctx.host.run_world_tasks(&mut ctx.world, 26);
     assert!(
-        server.take_damages().is_empty(),
+        ctx.server.take_damages().is_empty(),
         "observed SCP-173 must not snap"
     );
     // Attempting to move SCP-173 while observed must be cancelled
     let cancelled_173_move = move_player(
-        &host,
-        &server,
-        &mut world,
+        &ctx.host,
+        &ctx.server,
+        &mut ctx.world,
         alice,
         [0.0, 16.0, 1.5],
         0.0,
@@ -849,42 +873,50 @@ build_rooms_on_enable = false
 
     // Dave blinks -> server performs lethal snap
     let blink_on = encode_blink_report(true, 250);
-    host.plugin_message(
-        EventWorlds::Own(Some(&mut world)),
+    ctx.host.plugin_message(
+        EventWorlds::Own(Some(&mut ctx.world)),
         dave,
         "scp:entity/v1",
         &blink_on,
     );
-    host.run_world_tasks(&mut world, 27);
-    let damages = server.take_damages();
+    ctx.host.run_world_tasks(&mut ctx.world, 27);
+    let damages = ctx.server.take_damages();
     assert!(
         damages.iter().any(|(v, amt)| *v == dave && *amt >= 1000.0),
         "blinking viewer within snap range must be lethally snapped: {damages:?}"
     );
-    host.player_death(Some(&mut world), 0, dave, "generic", Some(alice), "", false);
+    ctx.host.player_death(
+        Some(&mut ctx.world),
+        0,
+        dave,
+        "generic",
+        Some(alice),
+        "",
+        false,
+    );
 
     // 5. SCP-096 trigger: Carol looks directly at Bob (SCP-096)
-    let _ = server.take_play_messages();
+    let _ = ctx.server.take_play_messages();
     assert!(!move_player(
-        &host,
-        &server,
-        &mut world,
+        &ctx.host,
+        &ctx.server,
+        &mut ctx.world,
         bob,
         [10.0, 32.0, 10.0],
         0.0,
         0.0
     ));
     assert!(!move_player(
-        &host,
-        &server,
-        &mut world,
+        &ctx.host,
+        &ctx.server,
+        &mut ctx.world,
         carol,
         [10.0, 32.0, 6.0],
         0.0,
         0.0
     ));
-    host.run_world_tasks(&mut world, 28);
-    let msgs_096 = server.take_play_messages();
+    ctx.host.run_world_tasks(&mut ctx.world, 28);
+    let msgs_096 = ctx.server.take_play_messages();
     let panic_sent = msgs_096.iter().any(|(to, ch, bytes)| {
         *to == carol && ch == "scp:hud/v1" && {
             let (t, _, body) = parse_header(bytes);
@@ -895,16 +927,18 @@ build_rooms_on_enable = false
         panic_sent,
         "looking at SCP-096 must emit Scp096Panic HUD effect"
     );
+}
 
+fn verify_facility_comms_and_reset_e2e(ctx: &mut E2eContext, carol: u128) {
     // 6. Keycard Door interaction by Carol (MtfCaptain has FacilityManager keycard) on Gate A (20, 49, 42)
     let door_req = encode_door_interact(20, 49, 42, 0);
-    host.plugin_message(
-        EventWorlds::Own(Some(&mut world)),
+    ctx.host.plugin_message(
+        EventWorlds::Own(Some(&mut ctx.world)),
         carol,
         "scp:facility/v1",
         &door_req,
     );
-    let door_msgs = server.take_play_messages();
+    let door_msgs = ctx.server.take_play_messages();
     let door_opened = door_msgs.iter().any(|(_, ch, bytes)| {
         ch == "scp:facility/v1" && {
             let (t, _, body) = parse_header(bytes);
@@ -912,17 +946,17 @@ build_rooms_on_enable = false
         }
     });
     assert!(door_opened, "DoorInteract must broadcast open DoorState");
-    assert!(server.state.lock().unwrap().blocks_set > 0);
+    assert!(ctx.server.state.lock().unwrap().blocks_set > 0);
 
     // 7. Radio / Comms
     let radio_req = encode_radio_control(true, 2, 1); // Long channel, PTT active
-    host.plugin_message(
-        EventWorlds::Own(Some(&mut world)),
+    ctx.host.plugin_message(
+        EventWorlds::Own(Some(&mut ctx.world)),
         carol,
         "scp:comms/v1",
         &radio_req,
     );
-    let comms_msgs = server.take_play_messages();
+    let comms_msgs = ctx.server.take_play_messages();
     let radio_state_ok = comms_msgs.iter().any(|(to, ch, bytes)| {
         *to == carol && ch == "scp:comms/v1" && {
             let (t, _, body) = parse_header(bytes);
@@ -932,19 +966,19 @@ build_rooms_on_enable = false
     assert!(radio_state_ok, "RadioControl must emit RadioState");
 
     // 8. Alpha Warhead arm + start detonation
-    host.plugin_message(
-        EventWorlds::Own(Some(&mut world)),
+    ctx.host.plugin_message(
+        EventWorlds::Own(Some(&mut ctx.world)),
         carol,
         "scp:facility/v1",
         &encode_warhead_switch(0), // Arm
     );
-    host.plugin_message(
-        EventWorlds::Own(Some(&mut world)),
+    ctx.host.plugin_message(
+        EventWorlds::Own(Some(&mut ctx.world)),
         carol,
         "scp:facility/v1",
         &encode_warhead_switch(2), // StartDetonation
     );
-    let warhead_msgs = server.take_play_messages();
+    let warhead_msgs = ctx.server.take_play_messages();
     let warhead_detonating = warhead_msgs.iter().any(|(_, ch, bytes)| {
         ch == "scp:facility/v1" && {
             let (t, _, body) = parse_header(bytes);
@@ -957,23 +991,23 @@ build_rooms_on_enable = false
     );
 
     // 9. RoundEnding -> deterministic cleanup/reset to Lobby
-    let end_res = host.execute_command(
-        round_cmd,
+    let end_res = ctx.host.execute_command(
+        ctx.round_cmd,
         &Sender::default(),
         "end",
         &[Arg {
             name: "action".to_owned(),
             value: ArgValue::Text("end".to_owned()),
         }],
-        Some(&mut world),
+        Some(&mut ctx.world),
     );
     assert_eq!(end_res, Some(1));
 
-    let _ = server.take_play_messages();
+    let _ = ctx.server.take_play_messages();
     for tick in 29..=75u64 {
-        host.run_world_tasks(&mut world, tick);
+        ctx.host.run_world_tasks(&mut ctx.world, tick);
     }
-    let reset_msgs = server.take_play_messages();
+    let reset_msgs = ctx.server.take_play_messages();
     let lobby_reset = reset_msgs.iter().any(|(_, ch, bytes)| {
         ch == "scp:role/v1" && {
             let (t, _, body) = parse_header(bytes);
@@ -994,7 +1028,19 @@ build_rooms_on_enable = false
         })
         .count();
     assert_eq!(spectator_resets, 4, "all 4 players must reset to Spectator");
+}
 
-    host.disable_all(&mut globals);
-    let _ = std::fs::remove_dir_all(&dir);
+#[test]
+fn scp_bundle_full_round_lifecycle_e2e() {
+    let alice = 0x1111_u128; // Scp173
+    let bob = 0x2222_u128; // Scp096
+    let carol = 0x3333_u128; // MtfCaptain (FacilityManager keycard + Radio)
+    let dave = 0x4444_u128; // ClassD
+
+    let mut ctx = setup_e2e_round(alice, bob, carol, dave);
+    verify_scp173_and_scp096_e2e(&mut ctx, alice, bob, carol, dave);
+    verify_facility_comms_and_reset_e2e(&mut ctx, carol);
+
+    ctx.host.disable_all(&mut ctx.globals);
+    let _ = std::fs::remove_dir_all(&ctx.dir);
 }

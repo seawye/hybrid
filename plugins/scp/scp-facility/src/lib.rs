@@ -853,9 +853,14 @@ impl FacilityState {
         tier: KeycardTier,
         is_scp106: bool,
     ) -> std::result::Result<FacilityMsg, &'static str> {
+        let key = if self.doors.contains_key(&(pos.x, pos.y, pos.z)) {
+            (pos.x, pos.y, pos.z)
+        } else {
+            (pos.x, pos.y - 1, pos.z)
+        };
         let door = self
             .doors
-            .get_mut(&(pos.x, pos.y, pos.z))
+            .get_mut(&key)
             .ok_or("no registered facility door at position")?;
         if door.destroyed {
             return Err("door is destroyed");

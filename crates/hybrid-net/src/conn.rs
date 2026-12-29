@@ -392,12 +392,14 @@ impl Conn {
             .unwrap_or_default();
         connections.add(
             self.peer.connection,
-            self.out.clone(),
-            injector,
-            Arc::clone(&self.holds),
-            Arc::clone(&self.login_profile),
-            Arc::clone(&self.phase),
-            Arc::clone(&self.disconnect),
+            crate::connections::Entry {
+                out: self.out.clone(),
+                injector,
+                holds: Arc::clone(&self.holds),
+                login: Arc::clone(&self.login_profile),
+                phase: Arc::clone(&self.phase),
+                disconnect: Arc::clone(&self.disconnect),
+            },
         );
         let cleanup = crate::connections::Cleanup {
             connections,
