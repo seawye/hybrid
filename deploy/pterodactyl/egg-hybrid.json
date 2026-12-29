@@ -45,12 +45,12 @@
     },
     {
       "name": "Profile",
-      "description": "Preset of all technical settings below: balanced (faster than Vanilla without changing anything players notice), vanilla (reproduces Vanilla behaviour as exactly as possible: choose it for exact Vanilla), spigot (its defaults), performance (faster, deviates a little from Vanilla) or crowd (performance plus crowd mode). default: the profile in hybrid.toml (balanced on a new server).",
+      "description": "Preset of all technical settings below: balanced (faster than Vanilla without changing anything players notice), vanilla (reproduces Vanilla behaviour as exactly as possible: choose it for exact Vanilla), spigot (its defaults), performance (faster, deviates a little from Vanilla), crowd (performance plus crowd mode) or scp (pure-Rust SCP preset with Open Bukkit Layer disabled). default: the profile in hybrid.toml (balanced on a new server).",
       "env_variable": "HYBRID_PROFILE",
       "default_value": "default",
       "user_viewable": true,
       "user_editable": true,
-      "rules": "required|string|in:default,vanilla,balanced,spigot,performance,crowd",
+      "rules": "required|string|in:default,vanilla,balanced,spigot,performance,crowd,scp",
       "field_type": "text"
     },
     {
@@ -2991,6 +2991,16 @@
       "user_viewable": true,
       "user_editable": true,
       "rules": "nullable|string|in:default,auto,gnu,static",
+      "field_type": "text"
+    },
+    {
+      "name": "Plugins: Openbukkit › Enabled",
+      "description": "Enable the Open Bukkit Layer for loading Paper and Spigot `.jar` plugins. Off for pure-Rust deployments such as the `scp` profile: no Bukkit layer or Java runtime starts even if jars are present. default: hybrid.toml decides, else the profile (balanced profile: true). hybrid.toml: plugins.openbukkit.enabled.",
+      "env_variable": "HYBRID_PLUGINS__OPENBUKKIT__ENABLED",
+      "default_value": "default",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:default,true,false",
       "field_type": "text"
     },
     {
