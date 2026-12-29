@@ -1,0 +1,26 @@
+[package]
+name = "scp-bundle"
+description = "Unified Hybrid plugin entrypoint for SCP: Am I Alive?."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+hybrid-plugin.workspace = true
+scp-admin.workspace = true
+scp-comms.workspace = true
+scp-core.workspace = true
+scp-entities.workspace = true
+scp-facility.workspace = true
+scp-items.workspace = true
+scp-protocol.workspace = true
+scp-roles.workspace = true
+
+[lints]
+workspace = true

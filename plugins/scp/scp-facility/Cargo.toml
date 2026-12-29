@@ -1,0 +1,21 @@
+[package]
+name = "scp-facility"
+description = "Facility zones, procedural room-grid, keycard doors, checkpoints, gates, Tesla gates, elevators, warhead, and decontamination."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+hybrid-plugin.workspace = true
+scp-items.workspace = true
+scp-protocol.workspace = true
+scp-roles.workspace = true
+
+[lints]
+workspace = true
