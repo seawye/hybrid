@@ -1,0 +1,14 @@
+[round]
+min_players = 2
+lobby_countdown_secs = 15
+max_round_secs = 900
+ending_secs = 12
+respawn_wave_secs = 120
+
+[handshake]
+enforce_scp_client = true
+allow_play_handshake_fallback = false
+timeout_secs = 5
+
+[facility]
+build_rooms_on_enable = true

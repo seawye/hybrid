@@ -1,0 +1,10 @@
+# SCP: Am I Alive? unified server plugin bundle.
+id = "scp-bundle"
+name = "SCP: Am I Alive?"
+version = "0.1.0-scp.1"
+api = "1.0"
+library = "scp_bundle"
+threading = "concurrent"
+sleep-safe = true
+uses = ["network", "worlds", "players", "entities", "commands", "scheduler"]
+description = "SCP: Am I Alive? gameplay suite (rounds, roles, anomalies, facility, comms, items, admin)."
