@@ -125,6 +125,37 @@ impl NetworkGlobal for Services {
             .map_err(connection_error)
     }
 
+    fn send_config_plugin_message(
+        &self,
+        _caller: &Caller<'_>,
+        connection: u64,
+        channel: &str,
+        data: &[u8],
+    ) -> Result<()> {
+        if !valid_channel(channel) {
+            return Err(Error::invalid("the channel is no resource location"));
+        }
+        let channel = hybrid_protocol::types::Identifier::new(channel)
+            .map_err(|_| Error::invalid("the channel is no resource location"))?;
+        if data.len() > MAX_PLUGIN_MESSAGE {
+            return Err(Error::invalid("plugin messages have at most 1 MiB"));
+        }
+        self.connections()?
+            .send_config_plugin_message(connection, channel, data.to_vec())
+            .map_err(connection_error)
+    }
+
+    fn disconnect_connection(
+        &self,
+        _caller: &Caller<'_>,
+        connection: u64,
+        reason: hybrid_plugin_host::Text<'_>,
+    ) -> Result<()> {
+        self.connections()?
+            .disconnect(connection, super::component(reason))
+            .map_err(connection_error)
+    }
+
     fn send(&self, _caller: &Caller<'_>, player: Uuid, body: &[u8], flags: u32) -> Result<()> {
         let skip = skip_listeners(flags)?;
         if !super::packet_bridge::sendable(body) {
@@ -228,5 +259,66 @@ impl NetworkGlobal for Services {
         } else {
             Err(Error::new(status::WRONG_PHASE, "the player is not in play"))
         }
+    }
+}
+
+#[derive(Debug)]
+struct HostConfigHook(std::sync::Weak<dyn super::PluginFrame>);
+
+/// The plugins' configuration hook of the server's network.
+pub fn config_hook(
+    global: &std::sync::Arc<dyn super::PluginFrame>,
+) -> std::sync::Arc<dyn hybrid_net::ConfigHook> {
+    std::sync::Arc::new(HostConfigHook(std::sync::Arc::downgrade(global)))
+}
+
+impl hybrid_net::ConfigHook for HostConfigHook {
+    fn channels(&self) -> Vec<String> {
+        self.0
+            .upgrade()
+            .map_or_else(Vec::new, |g| g.plugin().plugins.config_channels())
+    }
+
+    fn initial_holds(&self) -> Vec<u32> {
+        self.0
+            .upgrade()
+            .map_or_else(Vec::new, |g| g.plugin().plugins.config_hold_plugins())
+    }
+
+    fn wants_start(&self) -> bool {
+        self.0
+            .upgrade()
+            .is_some_and(|g| g.plugin().plugins.wants_config_start())
+    }
+
+    fn wants_channel(&self, channel: &str) -> bool {
+        self.0
+            .upgrade()
+            .is_some_and(|g| g.plugin().plugins.wants_config_channel(channel))
+    }
+
+    fn on_start(&self, info: hybrid_net::ConfigStart<'_>) {
+        let Some(global) = self.0.upgrade() else {
+            return;
+        };
+        let address = info.address.to_string();
+        global.plugin().plugins.config_start(
+            info.connection,
+            info.player,
+            info.name,
+            &address,
+            info.protocol,
+            info.reconfiguring,
+        );
+    }
+
+    fn on_plugin_message(&self, connection: u64, player: u128, channel: &str, data: &[u8]) {
+        let Some(global) = self.0.upgrade() else {
+            return;
+        };
+        global
+            .plugin()
+            .plugins
+            .config_plugin_message(connection, player, channel, data);
     }
 }

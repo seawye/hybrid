@@ -3,7 +3,9 @@
 
 use crate::Shared;
 use crate::auth::{AuthResult, is_valid_player_name};
-use crate::connections::{Holds, LoginProfile};
+use crate::connections::{
+    DisconnectSlot, Holds, LoginProfile, PHASE_CONFIGURATION, PHASE_OTHER, PHASE_PLAY,
+};
 use crate::limits::{ByteBudget, ConnectionGuard, RateLimiter, admit_bytes, operator_exempt};
 use crate::outbound::{Out, Outbound};
 use crate::player::{Injected, Latency};
@@ -12,19 +14,17 @@ use crate::velocity;
 mod forwarded;
 use hybrid_platform::time::{Duration, UNIX_EPOCH};
 use hybrid_protocol::frame::{FrameDecoder, Limits};
-use hybrid_protocol::packets::common::{ClientInfo, ResourcePackAction};
+use hybrid_protocol::packets::common::ClientInfo;
 use hybrid_protocol::packets::handshake::Intent;
 use hybrid_protocol::packets::{configuration as cfg, login, play, status};
-use hybrid_protocol::sets::{
-    ServerboundConfiguration, ServerboundHandshake, ServerboundLogin, ServerboundStatus,
-};
+use hybrid_protocol::sets::{ServerboundHandshake, ServerboundLogin, ServerboundStatus};
 use hybrid_protocol::tap::{PacketTap, Peer, Verdict};
 use hybrid_protocol::text::{Component, JsonComponent, style};
-use hybrid_protocol::types::{GameProfile, Identifier, RawBytes, Uuid};
+use hybrid_protocol::types::{GameProfile, RawBytes, Uuid};
 use hybrid_protocol::{Bucket, Direction, Error, InboundSender, State};
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU8, Ordering};
 use tokio::io::AsyncReadExt;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
@@ -155,8 +155,14 @@ pub(crate) struct Conn {
     injected: Option<Arc<Injected>>,
     /// Plugins that keep the connection in configuration.
     holds: Arc<Holds>,
+    /// Connection phase for configuration plugin messages.
+    phase: Arc<AtomicU8>,
+    /// Pending plugin-initiated disconnect.
+    disconnect: Arc<DisconnectSlot>,
     /// The profile an identity plugin gives the login (Floodgate).
     login_profile: Arc<LoginProfile>,
+    /// Player name once authenticated.
+    player_name: String,
     /// Protocol, brand and packet counts for `/hybrid debug`.
     pub(crate) details: Arc<crate::player::ClientDetails>,
     /// [`crate::Shared::detach`].
@@ -170,6 +176,7 @@ pub(crate) struct Conn {
     sessions: u32,
 }
 
+mod configure;
 mod handover;
 pub(crate) use handover::{adopt, unix_millis};
 
@@ -249,6 +256,11 @@ async fn injected_ready(injected: Option<&Injected>) {
         Some(injected) => injected.ready.notified().await,
         None => std::future::pending().await,
     }
+}
+
+/// Resolves when a plugin requested a clean disconnect on this connection.
+async fn disconnected(disconnect: &DisconnectSlot) {
+    disconnect.notify.notified().await;
 }
 
 /// A timeout or invalid packet this soon after joining is logged as a warning: the join
@@ -356,7 +368,10 @@ impl Conn {
             },
             injected: Some(Injected::new(shared_max_inbound)),
             holds: Holds::new(),
+            phase: Arc::new(AtomicU8::new(PHASE_OTHER)),
+            disconnect: DisconnectSlot::new(),
             login_profile,
+            player_name: String::new(),
             details,
             detach,
             joined_with: None,
@@ -381,6 +396,8 @@ impl Conn {
             injector,
             Arc::clone(&self.holds),
             Arc::clone(&self.login_profile),
+            Arc::clone(&self.phase),
+            Arc::clone(&self.disconnect),
         );
         let cleanup = crate::connections::Cleanup {
             connections,
@@ -558,6 +575,15 @@ impl Conn {
 
     fn enter(&mut self, state: State, timeout: Option<Duration>) {
         self.state = state;
+        self.phase.store(
+            match state {
+                State::Configuration => PHASE_CONFIGURATION,
+                State::Play => PHASE_PLAY,
+                _ => PHASE_OTHER,
+            },
+            Ordering::Release,
+        );
+        self.state = state;
         self.out.control(Out::State(state));
         self.source.set_state(state);
         self.out.sent_log().set_state(state);
@@ -676,6 +702,9 @@ impl Conn {
         play: Option<&InboundSender>,
     ) -> Result<Option<T>> {
         loop {
+            if let Some(reason) = self.disconnect.take() {
+                return Err(kick(reason));
+            }
             // Packets a plugin fed in: validated and counted like the client's own.
             if let Some((body, skip_listeners)) = self.injected.as_ref().and_then(|i| i.take()) {
                 if skip_listeners {
@@ -754,6 +783,13 @@ impl Conn {
                 () = adapter_ready(self.adapter_wake.as_deref()) => {}
                 () = released(&self.holds) => return Ok(None),
                 () = evicted(self.guard.as_ref()) => return Err(End::Timeout),
+                () = disconnected(&self.disconnect) => {
+                    let reason = self
+                        .disconnect
+                        .take()
+                        .unwrap_or_else(|| Component::translatable("disconnect.genericReason", vec![]));
+                    return Err(kick(reason));
+                }
                 () = handover::detaching(&mut self.detach) => return Err(End::Detach),
             }
         }
@@ -924,6 +960,7 @@ impl Conn {
                 let (profile, overridden) = self.login(legacy).await?;
                 self.peer.player = profile.id.0;
                 self.peer.address = Some(self.addr);
+                self.player_name.clone_from(&profile.name);
                 self.out.control(Out::Player(profile.id.0, self.addr));
                 let client_info = self.configure(ClientInfo::default(), false).await?;
                 let transferred = hs.intent == Intent::Transfer;
@@ -1163,195 +1200,6 @@ impl Conn {
         self.adapter = Some(serverbound);
         self.out.control(Out::Adapter(Box::new(clientbound)));
     }
-
-    /// The configuration phase; `info` until the client sends its information. `again`: the
-    /// world sent the player back (`switchToConfig`); like Vanilla's `returnToWorld`, only the
-    /// plugins' holds run then, the client keeps what it was sent before.
-    async fn configure(&mut self, mut info: ClientInfo, again: bool) -> Result<ClientInfo> {
-        self.enter(
-            State::Configuration,
-            Some(self.shared.config.configuration_timeout),
-        );
-        let data = self.shared.configuration();
-        let mut task = if again {
-            self.next_task(Task::ResourcePack, &info)
-        } else {
-            self.start_configuration(&data);
-            Task::KnownPacks
-        };
-        loop {
-            let Some(packet) = self
-                .recv_or_released(ServerboundConfiguration::decode, None)
-                .await?
-            else {
-                if task == Task::Plugins && self.holds.is_free() {
-                    task = self.finish_configuration();
-                }
-                continue;
-            };
-            self.rate(packet.cost())?;
-            match packet {
-                ServerboundConfiguration::ClientInformation(c) => info = c.0,
-                ServerboundConfiguration::SelectKnownPacks(p) if task == Task::KnownPacks => {
-                    let registries = if p.packs == data.offered_packs {
-                        &data.registries_known
-                    } else {
-                        &data.registries_full
-                    };
-                    for r in registries {
-                        self.out.send_shared(r);
-                    }
-                    self.out.send_shared(&data.tags);
-                    task = self.next_task(Task::KnownPacks, &info);
-                }
-                ServerboundConfiguration::AcceptCodeOfConduct(_) if task == Task::CodeOfConduct => {
-                    task = self.next_task(Task::CodeOfConduct, &info);
-                }
-                ServerboundConfiguration::ResourcePack(p) => {
-                    self.resource_pack_answer(p.action)?;
-                    if task == Task::ResourcePack && is_terminal(p.action) {
-                        task = self.next_task(Task::ResourcePack, &info);
-                    }
-                }
-                ServerboundConfiguration::FinishConfiguration(_) if task == Task::Join => {
-                    self.holds.close();
-                    return Ok(info);
-                }
-                ServerboundConfiguration::KeepAlive(k) => self.keepalive_answer(k.id)?,
-                ServerboundConfiguration::CustomPayload(p) => {
-                    if p.channel.as_str() == "minecraft:brand"
-                        && let Ok(brand) =
-                            hybrid_protocol::codec::Reader::new(&p.data.0).string(128)
-                    {
-                        self.details.set_brand(brand);
-                    }
-                }
-                // `handleCookieResponse`: the server never asks for cookies.
-                ServerboundConfiguration::CookieResponse(_) => return Err(unexpected_query()),
-                ServerboundConfiguration::Pong(_)
-                | ServerboundConfiguration::CustomClickAction(_) => {}
-                ServerboundConfiguration::SelectKnownPacks(_)
-                | ServerboundConfiguration::AcceptCodeOfConduct(_)
-                | ServerboundConfiguration::FinishConfiguration(_) => {
-                    return Err(Error::Invalid("unexpected configuration packet").into());
-                }
-            }
-        }
-    }
-
-    /// `startConfiguration`: the brand, channels, links, features and the known packs; the
-    /// task queue starts with the answer to the packs.
-    fn start_configuration(&self, data: &crate::ConfigurationData) {
-        let mut brand = Vec::new();
-        hybrid_protocol::codec::write_str(&mut brand, &self.shared.config.brand);
-        self.out.send(&cfg::clientbound::CustomPayload {
-            channel: Identifier::vanilla("brand"),
-            data: RawBytes(brand),
-        });
-        let config = &self.shared.config;
-        if !config.channels.is_empty() {
-            self.out.send(&cfg::clientbound::CustomPayload {
-                channel: Identifier::vanilla("register"),
-                data: RawBytes(config.channels.join("\0").into_bytes()),
-            });
-        }
-        if !config.server_links.is_empty() {
-            self.out.send(&cfg::clientbound::ServerLinks {
-                links: config.server_links.clone(),
-            });
-        }
-        self.out.send_shared(&data.features);
-        self.out.send_shared(&data.select_known_packs);
-    }
-
-    /// Starts the configuration task after `done` and returns it: the code of conduct, the
-    /// resource pack, then joining (`finish_configuration`).
-    fn next_task(&mut self, done: Task, info: &ClientInfo) -> Task {
-        let config = &self.shared.config;
-        // Clients of the multi-version layer older than 1.21.9 cannot show (or accept) it.
-        let shows_conduct = self
-            .adapter
-            .as_ref()
-            .is_none_or(|a| a.version().has_code_of_conduct());
-        if done < Task::CodeOfConduct && !config.code_of_conduct.is_empty() && shows_conduct {
-            let text = config
-                .code_of_conduct
-                .get(&info.language.to_lowercase())
-                .or_else(|| config.code_of_conduct.get("en_us"))
-                .or_else(|| config.code_of_conduct.values().next())
-                .cloned()
-                .unwrap_or_default();
-            self.out.send(&cfg::clientbound::CodeOfConduct { text });
-            return Task::CodeOfConduct;
-        }
-        if done < Task::ResourcePack
-            && let Some(pack) = &config.resource_pack
-        {
-            self.out.send(&cfg::clientbound::ResourcePackPush {
-                id: pack.id,
-                url: pack.url.clone(),
-                hash: pack.hash.clone(),
-                required: pack.required,
-                prompt: pack.prompt.clone(),
-            });
-            return Task::ResourcePack;
-        }
-        if !self.holds.is_free() {
-            return Task::Plugins;
-        }
-        self.finish_configuration()
-    }
-
-    /// Sends `finish_configuration`: the client joins once it answers.
-    fn finish_configuration(&mut self) -> Task {
-        self.holds.close();
-        self.out.send(&cfg::clientbound::FinishConfiguration);
-        // The client is in play after `finish_configuration`: a configuration keepalive sent
-        // now would reach it as an unknown play packet.
-        self.keepalive.enabled = false;
-        Task::Join
-    }
-
-    /// `handleResourcePackResponse`: declining a required pack kicks.
-    fn resource_pack_answer(&self, action: ResourcePackAction) -> Result<()> {
-        if action == ResourcePackAction::Declined
-            && self
-                .shared
-                .config
-                .resource_pack
-                .as_ref()
-                .is_some_and(|p| p.required)
-        {
-            return Err(kick(Component::translatable(
-                "multiplayer.requiredTexturePrompt.disconnect",
-                vec![],
-            )));
-        }
-        Ok(())
-    }
-}
-
-/// The configuration task waited for, in Vanilla's order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Task {
-    /// `SynchronizeRegistriesTask`: the answer to `select_known_packs`.
-    KnownPacks,
-    /// `ServerCodeOfConductConfigurationTask`.
-    CodeOfConduct,
-    /// `ServerResourcePackConfigurationTask`.
-    ResourcePack,
-    /// Plugins keep the client in configuration (Paper's configuration tasks).
-    Plugins,
-    /// `JoinWorldTask`: the client's `finish_configuration`.
-    Join,
-}
-
-/// `ServerboundResourcePackPacket.Action.isTerminal`.
-fn is_terminal(action: ResourcePackAction) -> bool {
-    !matches!(
-        action,
-        ResourcePackAction::Accepted | ResourcePackAction::Downloaded
-    )
 }
 
 /// The kick of a client that sends too much.

@@ -219,6 +219,8 @@ typedef struct SoulConnectionCloseEvent SoulConnectionCloseEvent;
 typedef struct SoulSpawnLocationEvent SoulSpawnLocationEvent;
 typedef struct SoulServerCommandEvent SoulServerCommandEvent;
 typedef struct SoulUnknownCommandEvent SoulUnknownCommandEvent;
+typedef struct SoulConfigStartEvent SoulConfigStartEvent;
+typedef struct SoulConfigPluginMessageEvent SoulConfigPluginMessageEvent;
 typedef struct SoulMaintenanceEvent SoulMaintenanceEvent;
 typedef struct SoulRestartEvent SoulRestartEvent;
 typedef struct SoulBackupEvent SoulBackupEvent;
@@ -7030,6 +7032,66 @@ struct SoulUnknownCommandEvent {
 };
 
 /**
+ * `CONFIG_START`. Since 1.38.
+ */
+struct SoulConfigStartEvent {
+    /**
+     * Header (not cancellable).
+     */
+    SoulEventHeader header;
+    /**
+     * The connection, unique in this server run.
+     */
+    uint64_t connection;
+    /**
+     * The player's authenticated UUID.
+     */
+    SoulUuid player;
+    /**
+     * The player's name.
+     */
+    SoulStr name;
+    /**
+     * The client's remote address.
+     */
+    SoulStr address;
+    /**
+     * The client's protocol version.
+     */
+    int32_t protocol;
+    /**
+     * Non-zero when the player re-entered configuration from play (`reconfigure`).
+     */
+    SoulBool reconfiguring;
+};
+
+/**
+ * `CONFIG_PLUGIN_MESSAGE`. Since 1.38.
+ */
+struct SoulConfigPluginMessageEvent {
+    /**
+     * Header (not cancellable).
+     */
+    SoulEventHeader header;
+    /**
+     * The connection, unique in this server run.
+     */
+    uint64_t connection;
+    /**
+     * The player's authenticated UUID.
+     */
+    SoulUuid player;
+    /**
+     * The channel, e.g. `scp:handshake/v1`.
+     */
+    SoulStr channel;
+    /**
+     * The payload.
+     */
+    SoulBytes data;
+};
+
+/**
  * Since 1.9. `SERVER_MAINTENANCE`, which never fires (no maintenance mode any more).
  */
 struct SoulMaintenanceEvent {
@@ -12122,7 +12184,7 @@ struct SoulData {
 /* Tier: core. */
 #define SOUL_EVENTS_NAME "hybrid.events"
 #define SOUL_EVENTS_MAJOR 1
-#define SOUL_EVENTS_MINOR 37
+#define SOUL_EVENTS_MINOR 38
 struct SoulEvents {
     uint32_t size;
     uint16_t major;
@@ -14627,7 +14689,7 @@ struct SoulScheduler {
 /* Tier: common. */
 #define SOUL_NETWORK_NAME "hybrid.network"
 #define SOUL_NETWORK_MAJOR 1
-#define SOUL_NETWORK_MINOR 4
+#define SOUL_NETWORK_MINOR 5
 struct SoulNetwork {
     uint32_t size;
     uint16_t major;
@@ -14760,6 +14822,27 @@ struct SoulNetwork {
      * a value form, `status::INVALID_ARGUMENT` for a value that does not fit it.
      */
     SoulStatus (*encode)(SoulPluginId plugin, uint32_t state, uint32_t direction, int32_t id, SoulBytes value, uint32_t flags, const SoulByteSink *out);
+    /**
+     * Since 1.5. Registers a plugin channel the plugin receives during configuration
+     * (`CONFIG_PLUGIN_MESSAGE`, e.g. `scp:handshake/v1`), announced with
+     * `minecraft:register` in `start_configuration` (at most
+     * `network_limits::MAX_CHANNELS` across play and configuration).
+     */
+    SoulStatus (*register_config_channel)(SoulPluginId plugin, SoulStr channel);
+    /**
+     * Since 1.5. Sends a configuration-phase plugin message (`custom_payload`) to a
+     * connection (`PacketEvent::connection`, at most 1 MiB) while the connection is in
+     * configuration. `status::NOT_FOUND` for a closed connection,
+     * `status::INVALID_ARGUMENT` for an invalid channel or oversized data,
+     * `status::WRONG_PHASE` outside configuration.
+     */
+    SoulStatus (*send_config_plugin_message)(SoulPluginId plugin, uint64_t connection, SoulStr channel, SoulBytes data);
+    /**
+     * Since 1.5. Cleanly disconnects an open connection with `reason` (a disconnect packet
+     * for its current protocol state, when that state has one) and closes it.
+     * `status::NOT_FOUND` for a closed connection.
+     */
+    SoulStatus (*disconnect_connection)(SoulPluginId plugin, uint64_t connection, SoulText reason);
 };
 
 /**
@@ -15810,6 +15893,8 @@ struct SoulServices {
 #define SOUL_EVENT_PLAYER_CUSTOM_CLICK 290u
 #define SOUL_EVENT_PLAYER_ADVANCEMENT_CRITERION_REVOKE 321u
 #define SOUL_EVENT_PLAYER_ADVANCEMENT_REVOKE 322u
+#define SOUL_EVENT_CONFIG_START 323u
+#define SOUL_EVENT_CONFIG_PLUGIN_MESSAGE 324u
 #define SOUL_EVENT_PLAYER_FOOD_LEVEL_CHANGE 291u
 #define SOUL_EVENT_PLAYER_BUCKET 292u
 #define SOUL_EVENT_PLAYER_LOCALE_CHANGE 293u

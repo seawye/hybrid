@@ -1,4 +1,4 @@
-abi 1.37
+abi 1.38
 type EventFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,event:*mutEventHeader)->Status
 type ChatRenderFn = unsafeextern"C"fn(user:*mutc_void,ctx:Ctx,request:*constChatRenderRequest,out:*constTextOut,)->Status
 type ChatRendererSetFn = unsafeextern"C"fn(state:*mutc_void,ctx:Ctx,render:Option<ChatRenderFn>,user:*mutc_void,)
@@ -38,6 +38,8 @@ const event::PLAYER_PLUGIN_MESSAGE: u32 = 289
 const event::PLAYER_CUSTOM_CLICK: u32 = 290
 const event::PLAYER_ADVANCEMENT_CRITERION_REVOKE: u32 = 321
 const event::PLAYER_ADVANCEMENT_REVOKE: u32 = 322
+const event::CONFIG_START: u32 = 323
+const event::CONFIG_PLUGIN_MESSAGE: u32 = 324
 const event::PLAYER_FOOD_LEVEL_CHANGE: u32 = 291
 const event::PLAYER_BUCKET: u32 = 292
 const event::PLAYER_LOCALE_CHANGE: u32 = 293
@@ -1785,6 +1787,20 @@ struct UnknownCommandEvent size=72 align=8
   command: Str @32
   message: Str @48
   message_out: *constTextOut @64
+struct ConfigStartEvent size=80 align=8
+  header: EventHeader @0
+  connection: u64 @16
+  player: Uuid @24
+  name: Str @40
+  address: Str @56
+  protocol: i32 @72
+  reconfiguring: Bool @76
+struct ConfigPluginMessageEvent size=72 align=8
+  header: EventHeader @0
+  connection: u64 @16
+  player: Uuid @24
+  channel: Str @40
+  data: Bytes @56
 struct MaintenanceEvent size=32 align=8
   header: EventHeader @0
   on: Bool @12

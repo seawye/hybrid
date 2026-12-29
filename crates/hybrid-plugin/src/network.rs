@@ -256,6 +256,36 @@ pub fn receive(player: Uuid, body: &[u8], flags: u32) -> Result<()> {
     raw::network::receive(player, body, flags)
 }
 
+/// Sends a raw packet body to an open connection by its id (`flags` from [`abi::network::packet_send`]).
+pub fn send_connection(connection: u64, body: &[u8], flags: u32) -> Result<()> {
+    raw::network::send_connection(connection, body, flags)
+}
+
+/// Feeds a raw packet body into an open connection as if the client sent it.
+pub fn receive_connection(connection: u64, body: &[u8], flags: u32) -> Result<()> {
+    raw::network::receive_connection(connection, body, flags)
+}
+
+/// Holds `connection` in the configuration phase until [`release_configuration`] is called.
+pub fn hold_configuration(connection: u64) -> Result<()> {
+    raw::network::hold_configuration(connection)
+}
+
+/// Releases this plugin's configuration hold on `connection`.
+pub fn release_configuration(connection: u64) -> Result<()> {
+    raw::network::release_configuration(connection)
+}
+
+/// Sends a configuration-phase plugin message on `channel` to `connection`.
+pub fn send_config_plugin_message(connection: u64, channel: &str, data: &[u8]) -> Result<()> {
+    raw::network::send_config_plugin_message(connection, channel, data)
+}
+
+/// Disconnects an open connection (such as in configuration) with `reason`.
+pub fn disconnect_connection(connection: u64, reason: impl Into<crate::text::Text>) -> Result<()> {
+    raw::network::disconnect_connection(connection, &reason.into())
+}
+
 /// The server's protocol version.
 pub fn protocol_version() -> Result<i32> {
     raw::network::protocol_version()

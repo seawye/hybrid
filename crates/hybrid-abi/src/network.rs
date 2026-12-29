@@ -213,7 +213,7 @@ decl! {
 
 interface! {
     /// Packets, plugin channels and transactions.
-    pub interface Network = "hybrid.network" (1, 4), export hybrid_network {
+    pub interface Network = "hybrid.network" (1, 5), export hybrid_network {
         /// Adds a packet listener; writes its handle. At any time and from any thread. Packet
         /// types without a listener cost the server nothing.
         fn subscribe(plugin: PluginId, spec: In<PacketSpec>) -> u64 [host];
@@ -302,6 +302,21 @@ interface! {
         /// checked with the server's own decoder. [`status::UNSUPPORTED`] for a packet without
         /// a value form, [`status::INVALID_ARGUMENT`] for a value that does not fit it.
         fn encode(plugin: PluginId, state: u32, direction: u32, id: i32, value: Bytes, flags: u32) -> Bytes [host];
+        /// Since 1.5. Registers a plugin channel the plugin receives during configuration
+        /// (`CONFIG_PLUGIN_MESSAGE`, e.g. `scp:handshake/v1`), announced with
+        /// `minecraft:register` in `start_configuration` (at most
+        /// [`network_limits::MAX_CHANNELS`] across play and configuration).
+        fn register_config_channel(plugin: PluginId, channel: Str) [host];
+        /// Since 1.5. Sends a configuration-phase plugin message (`custom_payload`) to a
+        /// connection ([`PacketEvent::connection`], at most 1 MiB) while the connection is in
+        /// configuration. [`status::NOT_FOUND`] for a closed connection,
+        /// [`status::INVALID_ARGUMENT`] for an invalid channel or oversized data,
+        /// [`status::WRONG_PHASE`] outside configuration.
+        fn send_config_plugin_message(plugin: PluginId, connection: u64, channel: Str, data: Bytes) [global];
+        /// Since 1.5. Cleanly disconnects an open connection with `reason` (a disconnect packet
+        /// for its current protocol state, when that state has one) and closes it.
+        /// [`status::NOT_FOUND`] for a closed connection.
+        fn disconnect_connection(plugin: PluginId, connection: u64, reason: Text) [global];
     }
 }
 

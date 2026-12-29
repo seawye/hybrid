@@ -40,8 +40,8 @@ pub use auth::{
     off_io, properties_json, server_hash,
 };
 pub use config::{
-    HttpReceiver, HttpSender, IdleHook, NetConfig, RateLimit, ResourcePackInfo, StatusAnswer,
-    StatusHook, StatusRequest,
+    ConfigHook, ConfigStart, HttpReceiver, HttpSender, IdleHook, NetConfig, RateLimit,
+    ResourcePackInfo, StatusAnswer, StatusHook, StatusRequest,
 };
 pub use configuration::{ConfigurationData, network_tags};
 pub use conn::rand_bytes;

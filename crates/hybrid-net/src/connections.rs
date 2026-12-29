@@ -5,8 +5,11 @@
 
 use crate::outbound::Outbound;
 use crate::player::Injector;
-use hybrid_protocol::types::GameProfile;
+use hybrid_protocol::packets::configuration as cfg;
+use hybrid_protocol::text::Component;
+use hybrid_protocol::types::{GameProfile, Identifier, RawBytes};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use tokio::sync::Notify;
 
@@ -25,6 +28,37 @@ pub enum ConnectionError {
 
 /// The longest body a plugin sends or feeds (Vanilla's limit of an uncompressed packet).
 const MAX_BODY: usize = 1 << 23;
+/// The longest clientbound plugin message in bytes (1 MiB).
+const MAX_PLUGIN_MESSAGE: usize = 1 << 20;
+
+pub(crate) const PHASE_OTHER: u8 = 0;
+pub(crate) const PHASE_CONFIGURATION: u8 = 1;
+pub(crate) const PHASE_PLAY: u8 = 2;
+
+/// A pending plugin-initiated disconnect on a connection.
+#[derive(Debug, Default)]
+pub(crate) struct DisconnectSlot {
+    reason: Mutex<Option<Component>>,
+    pub(crate) notify: Notify,
+}
+
+impl DisconnectSlot {
+    pub(crate) fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    pub(crate) fn set(&self, reason: Component) {
+        *self.reason.lock().unwrap_or_else(PoisonError::into_inner) = Some(reason);
+        self.notify.notify_one();
+    }
+
+    pub(crate) fn take(&self) -> Option<Component> {
+        self.reason
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+}
 
 /// The plugins that keep one connection in configuration.
 #[derive(Debug, Default)]
@@ -57,6 +91,14 @@ impl Holds {
         *self.plugins.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
+    /// The connection enters configuration again: ensures holds are open.
+    pub(crate) fn open(&self) {
+        let mut plugins = self.plugins.lock().unwrap_or_else(PoisonError::into_inner);
+        if plugins.is_none() {
+            *plugins = Some(Vec::new());
+        }
+    }
+
     /// The connection goes back to configuration: `plugin` holds it there.
     pub(crate) fn reopen(&self, plugin: u32) {
         let mut plugins = self.plugins.lock().unwrap_or_else(PoisonError::into_inner);
@@ -66,7 +108,7 @@ impl Holds {
         }
     }
 
-    fn hold(&self, plugin: u32) -> Result<(), ConnectionError> {
+    pub(crate) fn hold(&self, plugin: u32) -> Result<(), ConnectionError> {
         let mut plugins = self.plugins.lock().unwrap_or_else(PoisonError::into_inner);
         let plugins = plugins.as_mut().ok_or(ConnectionError::WrongPhase)?;
         if !plugins.contains(&plugin) {
@@ -137,6 +179,8 @@ struct Entry {
     injector: Injector,
     holds: Arc<Holds>,
     login: Arc<LoginProfile>,
+    phase: Arc<AtomicU8>,
+    disconnect: Arc<DisconnectSlot>,
 }
 
 /// What the open connections hold in memory ([`Connections::memory`]).
@@ -167,6 +211,8 @@ impl Connections {
         injector: Injector,
         holds: Arc<Holds>,
         login: Arc<LoginProfile>,
+        phase: Arc<AtomicU8>,
+        disconnect: Arc<DisconnectSlot>,
     ) {
         self.0
             .lock()
@@ -178,6 +224,8 @@ impl Connections {
                     injector,
                     holds,
                     login,
+                    phase,
+                    disconnect,
                 },
             );
     }
@@ -271,6 +319,39 @@ impl Connections {
             Ok(())
         })
     }
+
+    /// Sends a configuration-phase `custom_payload` on `channel` to `connection`.
+    pub fn send_config_plugin_message(
+        &self,
+        connection: u64,
+        channel: Identifier,
+        data: Vec<u8>,
+    ) -> Result<(), ConnectionError> {
+        if data.len() > MAX_PLUGIN_MESSAGE {
+            return Err(ConnectionError::Invalid);
+        }
+        self.with(connection, |e| {
+            if e.phase.load(Ordering::Acquire) != PHASE_CONFIGURATION {
+                return Err(ConnectionError::WrongPhase);
+            }
+            if e.out.send(&cfg::clientbound::CustomPayload {
+                channel,
+                data: RawBytes(data),
+            }) {
+                Ok(())
+            } else {
+                Err(ConnectionError::NotFound)
+            }
+        })
+    }
+
+    /// Cleanly disconnects `connection` with `reason`.
+    pub fn disconnect(&self, connection: u64, reason: Component) -> Result<(), ConnectionError> {
+        self.with(connection, |e| {
+            e.disconnect.set(reason);
+            Ok(())
+        })
+    }
 }
 
 /// Removes a connection's entry and closes its outbound when dropped, also when the
@@ -285,5 +366,37 @@ impl Drop for Cleanup {
     fn drop(&mut self) {
         self.connections.remove(self.connection);
         self.out.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn holds_and_disconnect_handle_concurrent_release_race() {
+        let holds = Arc::new(Holds::default());
+        holds.open();
+        assert!(holds.hold(1).is_ok());
+        assert!(holds.hold(2).is_ok());
+        assert!(!holds.is_free());
+
+        let h1 = Arc::clone(&holds);
+        let h2 = Arc::clone(&holds);
+        let t1 = std::thread::spawn(move || h1.release(1));
+        let t2 = std::thread::spawn(move || h2.release(2));
+        assert!(t1.join().is_ok());
+        assert!(t2.join().is_ok());
+        assert!(holds.is_free());
+
+        holds.close();
+        assert_eq!(holds.hold(3), Err(ConnectionError::WrongPhase));
+
+        let disconnect = Arc::new(DisconnectSlot::default());
+        let d_other = Arc::clone(&disconnect);
+        let t3 = std::thread::spawn(move || d_other.set(Component::text("rejected")));
+        assert!(t3.join().is_ok());
+        assert!(disconnect.take().is_some());
+        assert!(disconnect.take().is_none());
     }
 }

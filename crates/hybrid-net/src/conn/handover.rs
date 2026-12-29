@@ -234,6 +234,7 @@ impl Conn {
         }
         self.peer.player = profile.id.0;
         self.peer.address = Some(self.addr);
+        self.player_name.clone_from(&profile.name);
         self.out.control(Out::Player(profile.id.0, self.addr));
         if protocol != hybrid_protocol::PROTOCOL_VERSION {
             let Some(adapter) = self

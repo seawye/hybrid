@@ -33,7 +33,7 @@ impl RateLimit {
             r(20.0, 60.0),
             all,
             all,
-            r(50.0, 200.0),
+            r(120.0, 480.0),
         ]
     }
 }
@@ -158,7 +158,10 @@ pub struct NetConfig {
     pub server_links: Vec<hybrid_protocol::packets::common::ServerLink>,
     /// Plugin channels the server receives, announced with `minecraft:register` in
     /// configuration. Default none.
-    pub channels: Vec<&'static str>,
+    pub channels: Vec<String>,
+    /// Hook for configuration-phase plugin negotiation (`ConfigStart`, `ConfigPluginMessage`).
+    /// Default none.
+    pub config_hook: Option<std::sync::Arc<dyn ConfigHook>>,
     /// Codes of conduct by lower-case language (`enable-code-of-conduct`). Default none.
     pub code_of_conduct: std::collections::BTreeMap<String, String>,
     /// The packet tap: where plugins listen on packets. Default: no listeners.
@@ -221,6 +224,40 @@ pub trait StatusHook: Send + Sync + std::fmt::Debug {
     fn answer(&self, request: StatusRequest<'_>, json: &str) -> StatusAnswer;
 }
 
+/// What a [`ConfigHook::on_start`] call sees when a connection enters configuration.
+#[derive(Debug, Clone, Copy)]
+pub struct ConfigStart<'a> {
+    /// The connection number.
+    pub connection: u64,
+    /// The player's authenticated UUID.
+    pub player: u128,
+    /// The player's name.
+    pub name: &'a str,
+    /// The client's remote address.
+    pub address: SocketAddr,
+    /// The client's protocol version.
+    pub protocol: i32,
+    /// Whether the player re-entered configuration from play (`reconfigure`).
+    pub reconfiguring: bool,
+}
+
+/// See [`NetConfig::config_hook`].
+pub trait ConfigHook: Send + Sync + std::fmt::Debug {
+    /// Configuration-phase plugin channels to advertise with `minecraft:register`.
+    fn channels(&self) -> Vec<String>;
+    /// Plugin ids that placed an initial hold by registering configuration channels or listeners.
+    fn initial_holds(&self) -> Vec<u32>;
+    /// Whether any plugin wants `CONFIG_START`.
+    fn wants_start(&self) -> bool;
+    /// Whether any plugin listens to `channel` in configuration (`CONFIG_PLUGIN_MESSAGE`).
+    fn wants_channel(&self, channel: &str) -> bool;
+    /// Called when a connection enters configuration, before `select_known_packs` and
+    /// `finish_configuration`.
+    fn on_start(&self, start: ConfigStart<'_>);
+    /// Called when a client sends a `CustomPayload` in configuration on a registered channel.
+    fn on_plugin_message(&self, connection: u64, player: u128, channel: &str, data: &[u8]);
+}
+
 /// See [`NetConfig::on_idle`].
 #[derive(Clone)]
 pub struct IdleHook(pub std::sync::Arc<dyn Fn() + Send + Sync>);
@@ -274,6 +311,7 @@ impl Default for NetConfig {
             resource_pack: None,
             server_links: Vec::new(),
             channels: Vec::new(),
+            config_hook: None,
             code_of_conduct: std::collections::BTreeMap::new(),
             tap: std::sync::Arc::default(),
             on_idle: None,

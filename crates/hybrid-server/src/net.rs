@@ -439,9 +439,10 @@ impl NetState {
         language: Arc<hybrid_protocol::text::Language>,
         tap: Arc<hybrid_protocol::tap::PacketTap>,
         (io_threads, auto_level): (usize, i32),
-        (on_idle, status_hook): (
+        (on_idle, status_hook, config_hook): (
             Option<hybrid_net::IdleHook>,
             Option<Arc<dyn hybrid_net::StatusHook>>,
+            Option<Arc<dyn hybrid_net::ConfigHook>>,
         ),
         tick_gate: Option<Arc<hybrid_net::TickGate>>,
         handed: Option<hybrid_net::handover::Package>,
@@ -533,6 +534,7 @@ impl NetState {
             tap,
             on_idle,
             status_hook,
+            config_hook,
             tick_gate,
             ..NetConfig::default()
         };
