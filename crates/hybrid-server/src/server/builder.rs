@@ -1120,6 +1120,7 @@ fn start_net(
                 }))
             }),
             Some(crate::plugins::server_ping::hook(&plugin_frame)),
+            Some(crate::plugins::config_hook(&plugin_frame)),
         ),
         // One core: the writers frame and compress after the tick, not in the middle of it.
         budget.scarce().then(Arc::default),

@@ -95,9 +95,10 @@ const ESSENTIALS: &[Essential] = &[
         description: "Preset of all technical settings below: balanced (faster than Vanilla \
                       without changing anything players notice), vanilla (reproduces Vanilla \
                       behaviour as exactly as possible: choose it for exact Vanilla), spigot \
-                      (its defaults), performance (faster, deviates a little from Vanilla) or \
-                      crowd (performance plus crowd mode). default: the profile in \
-                      hybrid.toml (balanced on a new server).",
+                      (its defaults), performance (faster, deviates a little from Vanilla), \
+                      crowd (performance plus crowd mode) or scp (pure-Rust SCP preset with \
+                      Open Bukkit Layer disabled). default: the profile in hybrid.toml (balanced \
+                      on a new server).",
     },
     Essential {
         key: "motd",

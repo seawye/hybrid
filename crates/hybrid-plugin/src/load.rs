@@ -78,6 +78,12 @@ impl<P: Send + 'static, M: Mode<P>> Load<P, M> {
     pub fn channel(&mut self, channel: &str) -> Result<()> {
         raw::network::register_channel(channel)
     }
+
+    /// Registers a configuration-phase plugin message channel (`namespace:path`) advertised
+    /// in `minecraft:register` during initial configuration.
+    pub fn config_channel(&mut self, channel: &str) -> Result<()> {
+        raw::network::register_config_channel(channel)
+    }
 }
 
 /// What a subscription borrows: the load and the kind.

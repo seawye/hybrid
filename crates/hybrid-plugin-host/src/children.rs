@@ -230,6 +230,10 @@ impl Inner {
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|(p, _)| *p != local);
+        self.config_channels
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(p, _)| *p != local);
         self.set_hosted(local, Vec::new());
         let mut permission = self
             .permission

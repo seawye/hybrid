@@ -344,6 +344,30 @@ impl EventKind for PlayerAdvancementRevoke {
     type Event<'a> = AdvancementEvent<'a>;
 }
 
+///  Since 1.38. A connection entered configuration, before `finish_configuration` may
+///  complete (`ConfigStartEvent`). Runs on no
+///  owner (a network thread); handlers may hold configuration, send configuration
+///  plugin messages or disconnect the connection.
+#[derive(Debug)]
+pub enum ConfigStart {}
+
+impl EventKind for ConfigStart {
+    const KIND: u32 = abi::events::event::CONFIG_START;
+    type Event<'a> = ConfigStartEvent<'a>;
+}
+
+///  Since 1.38. A client sent a configuration-phase plugin message on a channel a
+///  plugin registered with `network.register_config_channel`
+///  (`ConfigPluginMessageEvent`). Runs on
+///  no owner (a network thread).
+#[derive(Debug)]
+pub enum ConfigPluginMessage {}
+
+impl EventKind for ConfigPluginMessage {
+    const KIND: u32 = abi::events::event::CONFIG_PLUGIN_MESSAGE;
+    type Event<'a> = ConfigPluginMessageEvent<'a>;
+}
+
 ///  Since 1.3. A player's food level is about to change: eating, exhaustion, the
 ///  Saturation effect, cake (`FoodLevelEvent`); cancellable.
 #[derive(Debug)]

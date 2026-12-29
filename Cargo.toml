@@ -5,6 +5,7 @@ members = [
     "crates/hybrid-plugin-host/tests/plugins/*",
     "examples/*",
     "plugins/hybrid-voice",
+    "plugins/scp-test-plugin",
     "tools/loadbot",
     "tools/microbench",
     "tools/packet-bench",

@@ -2284,6 +2284,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "scp-test-plugin"
+version = "0.1.0-beta.35"
+dependencies = [
+ "hybrid-plugin",
+]
+
+[[package]]
 name = "sctp-proto"
 version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"

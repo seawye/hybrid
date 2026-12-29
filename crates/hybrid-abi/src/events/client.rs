@@ -175,5 +175,35 @@ decl! {
             /// Replaces the error message; an empty text sends none.
             pub message_out: *const TextOut,
         }
+        /// `CONFIG_START`. Since 1.38.
+        pub struct ConfigStartEvent {
+            /// Header (not cancellable).
+            pub header: EventHeader,
+            /// The connection, unique in this server run.
+            pub connection: u64,
+            /// The player's authenticated UUID.
+            pub player: Uuid,
+            /// The player's name.
+            pub name: Str,
+            /// The client's remote address.
+            pub address: Str,
+            /// The client's protocol version.
+            pub protocol: i32,
+            /// Non-zero when the player re-entered configuration from play (`reconfigure`).
+            pub reconfiguring: Bool,
+        }
+        /// `CONFIG_PLUGIN_MESSAGE`. Since 1.38.
+        pub struct ConfigPluginMessageEvent {
+            /// Header (not cancellable).
+            pub header: EventHeader,
+            /// The connection, unique in this server run.
+            pub connection: u64,
+            /// The player's authenticated UUID.
+            pub player: Uuid,
+            /// The channel, e.g. `scp:handshake/v1`.
+            pub channel: Str,
+            /// The payload.
+            pub data: Bytes,
+        }
     }
 }

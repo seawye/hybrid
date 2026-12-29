@@ -101,6 +101,120 @@ impl<'a> AdvancementCriterionEvent<'a> {
     }
 }
 
+///  `CONFIG_START`. Since 1.38.
+///
+/// The record of [`ConfigStart`](super::super::ConfigStart).
+#[derive(Debug)]
+pub struct ConfigStartEvent<'a> {
+    raw: &'a mut abi::events::ConfigStartEvent,
+    lent: crate::event::Lent,
+}
+
+impl<'a> Event<'a> for ConfigStartEvent<'a> {
+    type Raw = abi::events::ConfigStartEvent;
+
+    fn wrap(raw: &'a mut abi::events::ConfigStartEvent, lent: crate::event::Lent) -> Self {
+        Self { raw, lent }
+    }
+
+    fn header(&self) -> &abi::EventHeader {
+        &self.raw.header
+    }
+
+    fn header_mut(&mut self) -> &mut abi::EventHeader {
+        &mut self.raw.header
+    }
+}
+
+impl<'a> ConfigStartEvent<'a> {
+    /// The record as the ABI passes it.
+    pub fn raw(&self) -> &abi::events::ConfigStartEvent {
+        self.raw
+    }
+
+    ///  The connection, unique in this server run.
+    pub fn connection(&self) -> u64 {
+        self.raw.connection
+    }
+
+    ///  The player's authenticated UUID.
+    pub fn player(&self) -> abi::Uuid {
+        self.raw.player
+    }
+
+    ///  The player's name.
+    pub fn name(&self) -> &'a str {
+        self.lent.str(self.raw.name)
+    }
+
+    ///  The client's remote address.
+    pub fn address(&self) -> &'a str {
+        self.lent.str(self.raw.address)
+    }
+
+    ///  The client's protocol version.
+    pub fn protocol(&self) -> i32 {
+        self.raw.protocol
+    }
+
+    ///  Non-zero when the player re-entered configuration from play (`reconfigure`).
+    pub fn reconfiguring(&self) -> bool {
+        self.raw.reconfiguring != 0
+    }
+}
+
+///  `CONFIG_PLUGIN_MESSAGE`. Since 1.38.
+///
+/// The record of [`ConfigPluginMessage`](super::super::ConfigPluginMessage).
+#[derive(Debug)]
+pub struct ConfigPluginMessageEvent<'a> {
+    raw: &'a mut abi::events::ConfigPluginMessageEvent,
+    lent: crate::event::Lent,
+}
+
+impl<'a> Event<'a> for ConfigPluginMessageEvent<'a> {
+    type Raw = abi::events::ConfigPluginMessageEvent;
+
+    fn wrap(raw: &'a mut abi::events::ConfigPluginMessageEvent, lent: crate::event::Lent) -> Self {
+        Self { raw, lent }
+    }
+
+    fn header(&self) -> &abi::EventHeader {
+        &self.raw.header
+    }
+
+    fn header_mut(&mut self) -> &mut abi::EventHeader {
+        &mut self.raw.header
+    }
+}
+
+impl<'a> ConfigPluginMessageEvent<'a> {
+    /// The record as the ABI passes it.
+    pub fn raw(&self) -> &abi::events::ConfigPluginMessageEvent {
+        self.raw
+    }
+
+    ///  The connection, unique in this server run.
+    pub fn connection(&self) -> u64 {
+        self.raw.connection
+    }
+
+    ///  The player's authenticated UUID.
+    pub fn player(&self) -> abi::Uuid {
+        self.raw.player
+    }
+
+    ///  The channel, e.g. `scp:handshake/v1`.
+    pub fn channel(&self) -> &'a str {
+        self.lent.str(self.raw.channel)
+    }
+
+    ///  The payload.
+    pub fn data(&self) -> &'a [u8] {
+        self.lent.bytes(self.raw.data)
+    }
+}
+
 ///  `PLAYER_FOOD_LEVEL_CHANGE`. Since 1.3.
 ///
 /// The record of [`PlayerFoodLevelChange`](super::super::PlayerFoodLevelChange).

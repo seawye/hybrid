@@ -50,7 +50,7 @@
       "default_value": "default",
       "user_viewable": true,
       "user_editable": true,
-      "rules": "required|string|in:default,vanilla,balanced,spigot,performance,crowd",
+      "rules": "required|string|in:default,vanilla,balanced,spigot,performance,crowd,scp",
       "field_type": "text"
     },
     {

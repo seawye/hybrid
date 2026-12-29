@@ -562,6 +562,8 @@ pub(crate) struct Inner {
     failed: CheckedRwLock<Vec<PluginEntry>>,
     /// Plugin message channels: (plugin, channel).
     pub(crate) channels: CheckedRwLock<Vec<(u32, String)>>,
+    /// Configuration-phase plugin message channels: (plugin, channel).
+    pub(crate) config_channels: CheckedRwLock<Vec<(u32, String)>>,
     pub(crate) generator: CheckedMutex<Option<(u32, Shared<abi::slots::GeneratorSpec>)>>,
     /// Named generators (`register_generator`): name, plugin, provider.
     pub(crate) named_generators:
@@ -725,6 +727,7 @@ impl PluginHost {
             hosted: CheckedRwLock::new("host.hosted", Vec::new()),
             failed: CheckedRwLock::new("host.failed", Vec::new()),
             channels: CheckedRwLock::new("host.channels", Vec::new()),
+            config_channels: CheckedRwLock::new("host.config_channels", Vec::new()),
             generator: CheckedMutex::new("host.generator", None),
             named_generators: CheckedMutex::new("host.named_generators", Vec::new()),
             density_functions: CheckedMutex::new("host.density_functions", Vec::new()),
@@ -1286,6 +1289,11 @@ impl PluginHost {
         self.inner.contracts.remove_plugin(old.local);
         self.inner
             .channels
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(p, _)| *p != old.local);
+        self.inner
+            .config_channels
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|(p, _)| *p != old.local);

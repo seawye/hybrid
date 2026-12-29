@@ -79,6 +79,17 @@ impl SerialLock {
 
     /// Blocks until the lock is free, unless that closes a wait cycle.
     fn wait(&self, me: usize) -> Option<(std::sync::MutexGuard<'_, ()>, Duration)> {
+        struct WaitGuard(usize);
+        impl Drop for WaitGuard {
+            fn drop(&mut self) {
+                WAITS
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .0
+                    .retain(|&(thread, _)| thread != self.0);
+            }
+        }
+
         {
             let mut waits = WAITS.lock().unwrap_or_else(PoisonError::into_inner);
             if closes_cycle(&waits.0, self, me) {
@@ -86,14 +97,10 @@ impl SerialLock {
             }
             waits.0.push((me, std::ptr::from_ref(self)));
         }
+        let _wait_guard = WaitGuard(me);
         let start = hybrid_platform::time::now();
         let guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
         let waited = start.elapsed();
-        WAITS
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .0
-            .retain(|&(thread, _)| thread != me);
         Some((guard, waited))
     }
 }
@@ -163,5 +170,50 @@ mod tests {
         if let Some(handle) = thread {
             assert!(handle.join().is_ok());
         }
+    }
+
+    #[test]
+    fn serial_lock_refuses_deadlock_cycle() {
+        use std::sync::Barrier;
+
+        let a = Arc::new(SerialLock::default());
+        let b = Arc::new(SerialLock::default());
+        let ready = Arc::new(Barrier::new(2));
+
+        let a_other = Arc::clone(&a);
+        let b_other = Arc::clone(&b);
+        let ready_other = Arc::clone(&ready);
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = hybrid_platform::thread::named("serial-lock-cycle-test".to_owned())
+            .spawn(move || {
+                let _gb = b_other.lock();
+                ready_other.wait();
+                let got_a = a_other.lock().is_some();
+                let _ = tx.send(got_a);
+            })
+            .ok();
+        assert!(handle.is_some());
+
+        let ga = a.lock();
+        assert!(ga.is_some());
+        ready.wait();
+        hybrid_platform::thread::sleep(Duration::from_millis(10));
+        // At least one side attempting to close the AB-BA wait cycle must refuse cleanly (`None`).
+        let got_b = b.lock().is_some();
+        drop(ga);
+
+        let got_a = rx.recv_timeout(Duration::from_secs(5)).ok();
+        assert!(got_a.is_some());
+        assert!(
+            !(got_a.unwrap_or(true) && got_b),
+            "AB-BA wait cycle must refuse at least one side instead of deadlocking"
+        );
+        if let Some(handle) = handle {
+            assert!(handle.join().is_ok());
+        }
+        // After the contention clears, both locks are usable again and WAITS is clean.
+        assert!(a.lock().is_some());
+        assert!(b.lock().is_some());
     }
 }

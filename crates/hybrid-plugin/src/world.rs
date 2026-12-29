@@ -435,6 +435,14 @@ impl<'c> WorldMut<'c> {
         raw::worlds::raytrace(self.ctx, self.world, &spec)
     }
 
+    /// Whether there is an unobstructed block-only line of sight between `a` and `b`.
+    pub fn has_line_of_sight(&self, a: Vec3, b: Vec3) -> Result<bool> {
+        Ok(self
+            .raytrace(a, b, abi::worlds::raytrace_flag::BLOCKS, Uuid::NIL)?
+            .kind
+            == abi::worlds::ray_hit::MISS)
+    }
+
     /// Whether a chunk is loaded (and how far: [`abi::chunks::chunk_state`]).
     pub fn chunk_state(&self, x: i32, z: i32) -> Result<u32> {
         raw::chunks::state(self.ctx, self.world, x, z)

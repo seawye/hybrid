@@ -6336,6 +6336,33 @@ static SoulStatus conf_call_Network_encode(ConfCall *c, const void *table) {
     return conf_done(c, t->encode(c->plugin, a1, a2, a3, a4, a5, out));
 }
 
+static SoulStatus conf_call_Network_register_config_channel(ConfCall *c, const void *table) {
+    const SoulNetwork *t = (const SoulNetwork *)table;
+    SoulStr a1;
+    a1 = conf_str(c);
+    return conf_done(c, t->register_config_channel(c->plugin, a1));
+}
+
+static SoulStatus conf_call_Network_send_config_plugin_message(ConfCall *c, const void *table) {
+    const SoulNetwork *t = (const SoulNetwork *)table;
+    uint64_t a1;
+    a1 = (uint64_t)conf_uint(c, sizeof(uint64_t));
+    SoulStr a2;
+    a2 = conf_str(c);
+    SoulBytes a3;
+    a3 = conf_bytes(c);
+    return conf_done(c, t->send_config_plugin_message(c->plugin, a1, a2, a3));
+}
+
+static SoulStatus conf_call_Network_disconnect_connection(ConfCall *c, const void *table) {
+    const SoulNetwork *t = (const SoulNetwork *)table;
+    uint64_t a1;
+    a1 = (uint64_t)conf_uint(c, sizeof(uint64_t));
+    SoulText a2;
+    a2 = conf_text(c);
+    return conf_done(c, t->disconnect_connection(c->plugin, a1, a2));
+}
+
 static SoulStatus conf_call_Slots_generator(ConfCall *c, const void *table) {
     const SoulSlots *t = (const SoulSlots *)table;
     const SoulGeneratorSpec *a1;
@@ -7674,7 +7701,7 @@ static const ConfInterface conf_interfaces[CONF_INTERFACES] = {
     {"hybrid.services", SOUL_SERVICES_MAJOR, SOUL_SERVICES_MINOR, sizeof(SoulServices), CONF_TIER_COMMON},
 };
 
-#define CONF_FUNCTIONS 596
+#define CONF_FUNCTIONS 599
 static const ConfFunction conf_functions[CONF_FUNCTIONS] = {
     {0, "data_dir", offsetof(SoulLifecycle, data_dir), CONF_TIER_CORE, CONF_OWNER_HOST, CONF_F_STR_OUT, conf_call_Lifecycle_data_dir},
     {0, "plugins", offsetof(SoulLifecycle, plugins), CONF_TIER_CORE, CONF_OWNER_HOST, CONF_F_LIST_OUT, conf_call_Lifecycle_plugins},
@@ -8151,6 +8178,9 @@ static const ConfFunction conf_functions[CONF_FUNCTIONS] = {
     {20, "set_login_profile", offsetof(SoulNetwork, set_login_profile), CONF_TIER_COMMON, CONF_OWNER_GLOBAL, CONF_F_STR_IN, conf_call_Network_set_login_profile},
     {20, "decode", offsetof(SoulNetwork, decode), CONF_TIER_COMMON, CONF_OWNER_HOST, CONF_F_BYTES_OUT, conf_call_Network_decode},
     {20, "encode", offsetof(SoulNetwork, encode), CONF_TIER_COMMON, CONF_OWNER_HOST, CONF_F_BYTES_OUT, conf_call_Network_encode},
+    {20, "register_config_channel", offsetof(SoulNetwork, register_config_channel), CONF_TIER_COMMON, CONF_OWNER_HOST, CONF_F_STR_IN, conf_call_Network_register_config_channel},
+    {20, "send_config_plugin_message", offsetof(SoulNetwork, send_config_plugin_message), CONF_TIER_COMMON, CONF_OWNER_GLOBAL, CONF_F_STR_IN, conf_call_Network_send_config_plugin_message},
+    {20, "disconnect_connection", offsetof(SoulNetwork, disconnect_connection), CONF_TIER_COMMON, CONF_OWNER_GLOBAL, CONF_F_STR_IN, conf_call_Network_disconnect_connection},
     {21, "generator", offsetof(SoulSlots, generator), CONF_TIER_COMMON, CONF_OWNER_HOST, 0, conf_call_Slots_generator},
     {21, "populator", offsetof(SoulSlots, populator), CONF_TIER_COMMON, CONF_OWNER_HOST, 0, conf_call_Slots_populator},
     {21, "permissions", offsetof(SoulSlots, permissions), CONF_TIER_COMMON, CONF_OWNER_HOST, 0, conf_call_Slots_permissions},

@@ -130,6 +130,7 @@ pub use data::registry_changes;
 pub use hosting::VanillaJar;
 pub use items::Stacks;
 pub use last_tick::player_values;
+pub use network::config_hook;
 pub use openbukkit::LAYER_ID as OPENBUKKIT_ID;
 pub use openbukkit::jars_allowed as bukkit_jars_allowed;
 pub use openbukkit::java_binary;
@@ -153,7 +154,9 @@ pub fn load<T>(
     let rules = &config.server.plugins;
     let mut skip = Vec::new();
     if rules.enabled {
-        if openbukkit::jars_allowed(&dir.join("plugins"), &config.server.openbukkit) {
+        if config.server.openbukkit.enabled
+            && openbukkit::jars_allowed(&dir.join("plugins"), &config.server.openbukkit)
+        {
             openbukkit::prepare(&dir.join("plugins"), &config.server.openbukkit);
         } else {
             skip.push(openbukkit::LAYER_ID.to_owned());

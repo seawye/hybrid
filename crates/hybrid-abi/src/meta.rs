@@ -228,6 +228,8 @@ pub const EVENT_RECORDS: &[EventRecord] = &[
         "AdvancementCriterionEvent",
     ),
     record(event::PLAYER_ADVANCEMENT_REVOKE, "AdvancementEvent"),
+    record(event::CONFIG_START, "ConfigStartEvent"),
+    record(event::CONFIG_PLUGIN_MESSAGE, "ConfigPluginMessageEvent"),
     record(event::PLAYER_FOOD_LEVEL_CHANGE, "FoodLevelEvent"),
     record(event::PLAYER_BUCKET, "BucketEvent"),
     record(event::PLAYER_LOCALE_CHANGE, "LocaleChangeEvent"),

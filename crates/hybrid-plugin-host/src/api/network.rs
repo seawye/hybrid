@@ -45,27 +45,34 @@ pub(crate) fn valid_channel(channel: &str) -> bool {
             .is_some_and(|(ns, path)| valid(ns, b"") && valid(path, b"/"))
 }
 
+fn insert_channel(
+    list: &crate::lockcheck::CheckedRwLock<Vec<(u32, String)>>,
+    plugin: u32,
+    channel: &str,
+) -> Result<()> {
+    if !valid_channel(channel) {
+        return Err(Error::invalid(format!("{channel:?} is no channel name")));
+    }
+    let mut channels = list.write().unwrap_or_else(PoisonError::into_inner);
+    let mine = channels.iter().filter(|(p, _)| *p == plugin).count();
+    if mine >= network_limits::MAX_CHANNELS as usize {
+        return Err(Error::new(status::INVALID_ARGUMENT, "too many channels"));
+    }
+    if !channels.iter().any(|(p, c)| *p == plugin && c == channel) {
+        channels.push((plugin, channel.to_owned()));
+    }
+    Ok(())
+}
+
 impl Inner {
     /// Registers a plugin channel of `plugin` (any phase).
     pub(crate) fn register_channel(&self, plugin: &Plugin, channel: &str) -> Result<()> {
-        if !valid_channel(channel) {
-            return Err(Error::invalid(format!("{channel:?} is no channel name")));
-        }
-        let mut channels = self
-            .channels
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
-        let mine = channels.iter().filter(|(p, _)| *p == plugin.local).count();
-        if mine >= network_limits::MAX_CHANNELS as usize {
-            return Err(Error::new(status::INVALID_ARGUMENT, "too many channels"));
-        }
-        if !channels
-            .iter()
-            .any(|(p, c)| *p == plugin.local && c == channel)
-        {
-            channels.push((plugin.local, channel.to_owned()));
-        }
-        Ok(())
+        insert_channel(&self.channels, plugin.local, channel)
+    }
+
+    /// Registers a configuration-phase plugin channel of `plugin`.
+    pub(crate) fn register_config_channel(&self, plugin: &Plugin, channel: &str) -> Result<()> {
+        insert_channel(&self.config_channels, plugin.local, channel)
     }
 
     /// Opens a transaction of `plugin` with a player and sends its ping; its id.
@@ -137,6 +144,10 @@ impl NetworkHost for HostCall<'_> {
 
     fn register_channel(&self, channel: &str) -> Result<()> {
         self.inner.register_channel(self.plugin, channel)
+    }
+
+    fn register_config_channel(&self, channel: &str) -> Result<()> {
+        self.inner.register_config_channel(self.plugin, channel)
     }
 
     fn decode(&self, state: u32, direction: u32, body: &[u8], flags: u32) -> Result<Vec<u8>> {

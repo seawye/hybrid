@@ -1,0 +1,5 @@
+id = "scp-test-plugin"
+name = "SCP Test Plugin"
+version = "0.1.0"
+api = "1.0"
+library = "scp_test_plugin"

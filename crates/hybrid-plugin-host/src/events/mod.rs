@@ -6,6 +6,7 @@ use std::cell::Cell;
 use std::ffi::c_void;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::PoisonError;
+use std::sync::atomic::Ordering;
 
 use hybrid_abi::events::{self as ev, event};
 use hybrid_abi::{self as abi, Status, status};
@@ -185,6 +186,139 @@ impl PluginHost {
                     c,
                     event::PLAYER_PLUGIN_MESSAGE,
                     ev::PluginMessageEvent {
+                        player: id(player),
+                        channel: abi::Str::new(channel),
+                        data: abi::Bytes::new(data),
+                    }
+                );
+            },
+        );
+    }
+
+    /// Unique registered configuration plugin channels across all enabled plugins.
+    pub fn config_channels(&self) -> Vec<String> {
+        let channels = self
+            .inner
+            .config_channels
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut out = Vec::with_capacity(channels.len());
+        for (local, channel) in channels.iter() {
+            if self
+                .inner
+                .plugin(*local)
+                .is_some_and(|p| p.enabled.load(Ordering::Acquire))
+                && !out.contains(channel)
+            {
+                out.push(channel.clone());
+            }
+        }
+        out
+    }
+
+    /// Plugin numbers (`abi_id`, matching [`crate::api::Caller::number`]) that hold new
+    /// connections in configuration until explicitly released.
+    pub fn config_hold_plugins(&self) -> Vec<u32> {
+        let mut locals: Vec<u32> = self
+            .inner
+            .config_channels
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|(plugin, _)| *plugin)
+            .collect();
+        if let Some(slot) = Slot::of(event::CONFIG_PLUGIN_MESSAGE)
+            && let Some(list) = self.inner.events.list(slot)
+        {
+            for sub in list.iter() {
+                if !locals.contains(&sub.plugin) {
+                    locals.push(sub.plugin);
+                }
+            }
+        }
+        let mut abi_ids = Vec::with_capacity(locals.len());
+        for local in locals {
+            if let Some(plugin) = self.inner.plugin(local)
+                && plugin.enabled.load(Ordering::Acquire)
+                && !abi_ids.contains(&plugin.abi_id)
+            {
+                abi_ids.push(plugin.abi_id);
+            }
+        }
+        abi_ids
+    }
+
+    /// Whether a plugin listens to [`event::CONFIG_START`].
+    pub fn wants_config_start(&self) -> bool {
+        self.wants(event::CONFIG_START)
+    }
+
+    /// Whether a plugin listens to [`event::CONFIG_PLUGIN_MESSAGE`] on `channel`.
+    pub fn wants_config_channel(&self, channel: &str) -> bool {
+        self.wants(event::CONFIG_PLUGIN_MESSAGE)
+            && self
+                .inner
+                .config_channels
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter()
+                .any(|(_, c)| c == channel)
+    }
+
+    /// A connection entered or re-entered configuration (`CONFIG_START`).
+    pub fn config_start(
+        &self,
+        connection: u64,
+        player: u128,
+        name: &str,
+        address: &str,
+        protocol: i32,
+        reconfiguring: bool,
+    ) {
+        let kind = event::CONFIG_START;
+        if !self.wants(kind) {
+            return;
+        }
+        self.inner.fire_kind(
+            kind,
+            None,
+            false,
+            &mut |c: &mut bool, _: &mut Conv, h: bus::Handlers<'_>| {
+                record!(
+                    h,
+                    c,
+                    kind,
+                    ev::ConfigStartEvent {
+                        connection,
+                        player: id(player),
+                        name: abi::Str::new(name),
+                        address: abi::Str::new(address),
+                        protocol,
+                        reconfiguring: u32::from(reconfiguring),
+                    }
+                );
+            },
+        );
+    }
+
+    /// A client sent a configuration-phase plugin message on a registered channel
+    /// (`CONFIG_PLUGIN_MESSAGE`).
+    pub fn config_plugin_message(&self, connection: u64, player: u128, channel: &str, data: &[u8]) {
+        let kind = event::CONFIG_PLUGIN_MESSAGE;
+        if !self.wants_config_channel(channel) {
+            return;
+        }
+        self.inner.fire_kind(
+            kind,
+            None,
+            false,
+            &mut |c: &mut bool, _: &mut Conv, h: bus::Handlers<'_>| {
+                record!(
+                    h,
+                    c,
+                    kind,
+                    ev::ConfigPluginMessageEvent {
+                        connection,
                         player: id(player),
                         channel: abi::Str::new(channel),
                         data: abi::Bytes::new(data),

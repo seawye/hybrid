@@ -95,6 +95,16 @@ decl! {
             /// Since 1.7. A done advancement was revoked from a player, after its last
             /// criterion ([`AdvancementEvent`](crate::events::AdvancementEvent)).
             PLAYER_ADVANCEMENT_REVOKE = 0x142,
+            /// Since 1.38. A connection entered configuration, before `finish_configuration` may
+            /// complete ([`ConfigStartEvent`](crate::events::ConfigStartEvent)). Runs on no
+            /// owner (a network thread); handlers may hold configuration, send configuration
+            /// plugin messages or disconnect the connection.
+            CONFIG_START = 0x143,
+            /// Since 1.38. A client sent a configuration-phase plugin message on a channel a
+            /// plugin registered with `network.register_config_channel`
+            /// ([`ConfigPluginMessageEvent`](crate::events::ConfigPluginMessageEvent)). Runs on
+            /// no owner (a network thread).
+            CONFIG_PLUGIN_MESSAGE = 0x144,
             /// Since 1.3. A player's food level is about to change: eating, exhaustion, the
             /// Saturation effect, cake ([`FoodLevelEvent`](crate::events::FoodLevelEvent)); cancellable.
             PLAYER_FOOD_LEVEL_CHANGE = 0x123,
@@ -785,7 +795,8 @@ decl! {
             /// Since 1.10. For a `serialized` plugin: the handler of an event that runs on no
             /// owner ([`event::PLAYER_PRE_LOGIN`]; since 1.13 also [`event::VOICE_CONNECTED`],
             /// [`event::VOICE_DISCONNECTED`] and [`event::VOICE_SPEAK`]; since 1.24 also
-            /// [`event::STRUCTURE_GENERATE`]) runs without the
+            /// [`event::STRUCTURE_GENERATE`]; since 1.38 also [`event::CONFIG_START`] and
+            /// [`event::CONFIG_PLUGIN_MESSAGE`]) runs without the
             /// plugin's lock, at the same time as its other calls; it and what it touches must
             /// be thread-safe. No effect on other kinds.
             CONCURRENT = 4,
