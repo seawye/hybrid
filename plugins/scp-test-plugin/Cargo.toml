@@ -1,0 +1,20 @@
+[package]
+name = "scp-test-plugin"
+description = "Integration verification plugin covering all 14 Hybrid plugin API areas and SCP Configuration-phase handshake."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+hybrid-plugin.workspace = true
+
+[lints]
+workspace = true

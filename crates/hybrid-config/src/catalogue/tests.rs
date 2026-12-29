@@ -220,4 +220,18 @@ fn locator_bar_interval_by_profile() {
     assert_eq!(interval(Profile::Balanced), 5);
     assert_eq!(interval(Profile::Performance), 5);
     assert_eq!(interval(Profile::Crowd), 10);
+    assert_eq!(interval(Profile::Scp), 5);
+}
+
+#[test]
+fn scp_profile_disables_openbukkit() {
+    let scp = ServerRules::for_profile(Profile::Scp);
+    assert!(!scp.openbukkit.enabled);
+    assert!(!scp.openbukkit.auto_setup);
+    assert!(!scp.openbukkit.auto_update);
+
+    let balanced = ServerRules::for_profile(Profile::Balanced);
+    assert!(balanced.openbukkit.enabled);
+    assert!(balanced.openbukkit.auto_setup);
+    assert!(balanced.openbukkit.auto_update);
 }

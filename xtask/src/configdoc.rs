@@ -121,6 +121,11 @@ pub fn render() -> String {
                  one place: far players move less smoothly, each player sees only the nearest \
                  players, the locator bar updates less often."
             }
+            Profile::Scp => {
+                "Pure-Rust SCP server preset: keeps `balanced` defaults while disabling \
+                 `plugins.openbukkit` (`enabled`, `auto-setup`, `auto-update` are `false`) so \
+                 no Java/Bukkit layer starts."
+            }
         };
         let _ = writeln!(out, "| `{}` | {what} |", profile.name());
     }

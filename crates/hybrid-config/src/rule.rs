@@ -40,6 +40,9 @@ pub enum Profile {
     /// `performance` plus crowd mode (`performance.crowd`): far players move less smoothly and
     /// each player sees only the nearest players, so thousands fit into one place.
     Crowd,
+    /// Pure-Rust SCP server preset: disables the Open Bukkit Layer Java runtime and auto-setup
+    /// while keeping balanced gameplay and performance defaults.
+    Scp,
 }
 
 /// Profile names that were renamed or removed, with the profile that has their values now.
@@ -54,12 +57,13 @@ pub const RETIRED_PROFILES: &[(&str, Profile)] = &[
 
 impl Profile {
     /// All profiles, in documentation order.
-    pub const ALL: [Profile; 5] = [
+    pub const ALL: [Profile; 6] = [
         Profile::Vanilla,
         Profile::Balanced,
         Profile::Spigot,
         Profile::Performance,
         Profile::Crowd,
+        Profile::Scp,
     ];
 
     /// The name used in `hybrid.toml`.
@@ -70,6 +74,7 @@ impl Profile {
             Profile::Spigot => "spigot",
             Profile::Performance => "performance",
             Profile::Crowd => "crowd",
+            Profile::Scp => "scp",
         }
     }
 
@@ -83,6 +88,7 @@ impl Profile {
                 "balanced plus Hybrid's strongest optimizations, deviates a little from Vanilla"
             }
             Profile::Crowd => "performance plus crowd mode for very many players in one place",
+            Profile::Scp => "pure-Rust SCP server preset without Open Bukkit Layer Java auto-setup",
         }
     }
 
@@ -1026,6 +1032,7 @@ macro_rules! rules {
                             $(, spigot = $spigot:expr)?
                             $(, performance = $performance:expr)?
                             $(, crowd = $crowd:expr)?
+                            $(, scp = $scp:expr)?
                         ;
                     )*
                 }
@@ -1109,6 +1116,10 @@ macro_rules! rules {
                                             $($performance)? ;
                                             $crate::__rules_pick!($($balanced)? ; $vanilla)
                                         )
+                                    ),
+                                    $crate::Profile::Scp => $crate::__rules_pick!(
+                                        $($scp)? ;
+                                        $crate::__rules_pick!($($balanced)? ; $vanilla)
                                     ),
                                 },
                             )*

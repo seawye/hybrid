@@ -687,6 +687,10 @@ rules! {
         /// `paper-plugin.yml`). They run on the Open Bukkit Layer, a native plugin
         /// that hosts a Java virtual machine; without such jars nothing of it exists.
         openbukkit: OpenBukkitRules = "plugins.openbukkit" {
+            /// Enable the Open Bukkit Layer for loading Paper and Spigot `.jar` plugins. Off for
+            /// pure-Rust deployments such as the `scp` profile: no Bukkit layer or Java runtime
+            /// starts even if jars are present.
+            enabled: bool = "enabled", Setting, restart = true, vanilla = true, scp = false;
             /// When `plugins/` holds Paper or Spigot plugins and the layer is not installed,
             /// download the layer release made for this Hybrid version into
             /// `plugins/openbukkit/` and, without a runtime of the Java release the layer needs or
@@ -694,13 +698,13 @@ rules! {
             /// (both checked by SHA-256); a
             /// runtime there that is older than that is replaced. Off (offline servers): the log
             /// says what to download and where to put it.
-            auto_setup: bool = "auto-setup", Setting, restart = true, vanilla = true;
+            auto_setup: bool = "auto-setup", Setting, restart = true, vanilla = true, scp = false;
             /// When the installed layer (`plugins/openbukkit/`) is older than the release made for
             /// this Hybrid version, replace it at startup with that release (checked by
             /// SHA-256; the Java runtime and the layer's `config.toml` stay). Off for a layer you
             /// installed or built yourself: it is then never replaced. Downloads also need
             /// `auto-setup`.
-            auto_update: bool = "auto-update", Setting, restart = true, vanilla = true;
+            auto_update: bool = "auto-update", Setting, restart = true, vanilla = true, scp = false;
             /// Allowed Paper and Spigot plugin jars by SHA-256, comma-separated (`hex` or
             /// `name=hex`). Empty: every Bukkit jar in `plugins/` loads, and the first one
             /// makes the server install and start the layer with its Java runtime. Set: the
