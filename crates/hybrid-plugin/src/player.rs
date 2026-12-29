@@ -206,6 +206,42 @@ impl Player {
         raw::players::position(self.0)
     }
 
+    /// Eye position and look orientation as a [`Location`].
+    pub fn eye_location(&self) -> Result<Location> {
+        let p = self.position()?;
+        Ok(Location {
+            world: p.world,
+            pos: p.eye,
+            yaw: p.yaw,
+            pitch: p.pitch,
+        })
+    }
+
+    /// Ray traces along the player's current look vector up to `max_distance` blocks
+    /// (`flags` from [`abi::worlds::raytrace_flag`]), ignoring the player itself.
+    pub fn looking_at(
+        &self,
+        world: &crate::WorldMut<'_>,
+        max_distance: f64,
+        flags: u32,
+    ) -> Result<abi::worlds::RayHit> {
+        let p = self.position()?;
+        let x_rot = f64::from(p.pitch).to_radians();
+        let y_rot = f64::from(-p.yaw).to_radians();
+        let cos_x = x_rot.cos();
+        let dir = Vec3 {
+            x: y_rot.sin() * cos_x,
+            y: -x_rot.sin(),
+            z: y_rot.cos() * cos_x,
+        };
+        let to = Vec3 {
+            x: p.eye.x + dir.x * max_distance,
+            y: p.eye.y + dir.y * max_distance,
+            z: p.eye.z + dir.z * max_distance,
+        };
+        world.raytrace(p.eye, to, flags, self.0)
+    }
+
     /// [`Player::position`] of every online player in a world, in one call.
     pub fn positions() -> Result<Vec<PlayerPosition>> {
         raw::values(raw::players::positions)

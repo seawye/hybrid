@@ -114,6 +114,11 @@ impl<'c> EntityMut<'c> {
         raw::entities::set_attribute_base(self.ctx, self.uuid, attribute.raw(), base)
     }
 
+    /// Sets the `minecraft:scale` attribute's base value.
+    pub fn set_scale(&self, scale: f64) -> Result<()> {
+        self.set_attribute_base(Key::named(crate::keys::attribute::SCALE)?, scale)
+    }
+
     /// Adds a modifier to an attribute (`operation` from [`abi::entities::attribute_op`]).
     pub fn add_modifier(
         &self,
