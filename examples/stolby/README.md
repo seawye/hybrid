@@ -16,7 +16,10 @@ and look for `Stolby lobby ready at 0 212 0`. The plugin builds its own map.
 
 ## Play
 
-The first overworld hosts a quartz and prismarine lobby at (0, 212, 0).
+The void overworld hosts a cherry garden and four pavilions at (0, 212, 0).
+The included quiet data pack filters Vanilla advancements, including toasts.
+The plugin suppresses join, quit and death announcements in chat. A boss bar
+shows waiting players, countdown, time to the next item and players alive.
 With three players ready the 15 second countdown begins. A shortage cancels
 the countdown. Each participant starts at Y 260 on one pillar, facing the
 center. Pillar positions use equal angular intervals rounded to the block grid.
@@ -39,7 +42,8 @@ blocks. Avoid fluids, fire, spawn eggs, growth, teleportation items or
 mechanisms that modify blocks beyond their placement position. Automatic
 rollback tracks pillars and player placements, not arbitrary world edits.
 
-The reserved arena is X and Z −24 through 24, Y 242 through 278 inclusive.
+The three arenas are centered at X = 256, 512 and 768, Z = 0. Each reserves
+a 24-block radius along each axis, Y 242 through 278 inclusive.
 After an interrupted match, the presence of `plugins/Stolby/active` triggers
 a bounded sweep of this entire volume. Keep it empty between matches.
 

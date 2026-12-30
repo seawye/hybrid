@@ -17,7 +17,7 @@ if (!(Test-Path $plugin)) { throw 'Run build.ps1 first.' }
 $plugins = Join-Path $Destination 'plugins'
 New-Item -ItemType Directory -Force -Path (Join-Path $plugins 'Stolby') | Out-Null
 Copy-Item -LiteralPath "$BinaryDir/hybrid.exe","$BinaryDir/THIRD-PARTY-LICENSES","$PSScriptRoot/../../LICENSE","$PSScriptRoot/../../NOTICE" -Destination $Destination
-Copy-Item "$PSScriptRoot/server/*" -Destination $Destination
+Copy-Item "$PSScriptRoot/server/*" -Recurse -Destination $Destination
 Copy-Item -LiteralPath $plugin -Destination $plugins
 Copy-Item -LiteralPath "$PSScriptRoot/resources/config.yml" -Destination "$plugins/Stolby"
 tar.exe -xf $Layer -C $plugins

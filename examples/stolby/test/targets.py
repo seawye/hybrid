@@ -83,6 +83,7 @@ class Target(Client):
             if abs(self.vx) + abs(self.vz) < 0.001:
                 self.vx = self.vz = 0
             self.send(30, struct.pack(">dddB", self.x, self.y, self.z, landed))
+            self.send(13)  # client_tick_end
             if self.y < 238:
                 self.active = False
 

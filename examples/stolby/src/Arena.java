@@ -14,17 +14,26 @@ final class Arena {
     private final Path marker;
     private final Set<Location> changes = new LinkedHashSet<>();
     private int cursor;
-    private int prepared;
+    private int center = 256;
+    private boolean planned;
     private final Deque<Runnable> lobbyBlocks = new ArrayDeque<>();
 
     Arena(World world, Path marker) {
         this.world = world;
         this.marker = marker;
         cursor = Files.exists(marker) ? 0 : VOLUME;
+        if (cursor == 0) {
+            try {
+                int saved = Integer.parseInt(Files.readString(marker).trim());
+                if (saved == 256 || saved == 512 || saved == 768) center = saved;
+            } catch (IOException | NumberFormatException ignored) {
+                // An interrupted marker write precedes the first block placement.
+            }
+        }
     }
 
     Location lobby() { return new Location(world, 0.5, 212, 0.5); }
-    Location watch() { return new Location(world, 0.5, 268, 0.5, 0, 36); }
+    Location watch() { return new Location(world, center + 0.5, 268, 0.5, 0, 36); }
 
     private void write(int x, int y, int z, Material type) {
         Block b = world.getBlockAt(x, y, z);
@@ -36,48 +45,66 @@ final class Arena {
     }
 
     boolean prepare() {
-        if (prepared < 4) {
-            world.getChunkAt((prepared & 1)-1, (prepared >> 1)-1).load();
-            if (++prepared == 4) buildLobby();
-            return false;
+        if (!planned) {
+            planned = true;
+            Lobby.build(this::set);
+            for (var style : MapStyle.values()) buildScenery(style);
         }
-        for (int i = 0; i < 96 && !lobbyBlocks.isEmpty(); i++) lobbyBlocks.remove().run();
+        long start = System.nanoTime();
+        for (int i = 0; i < 640 && !lobbyBlocks.isEmpty(); i++) {
+            lobbyBlocks.remove().run();
+            if (i % 16 == 0 && System.nanoTime() - start > 14_000_000L) break;
+        }
         if (!lobbyBlocks.isEmpty()) return false;
         world.setSpawnLocation(0, 212, 0);
         return true;
     }
 
-    // Compass rose with a luminous rim and four suspended gateways.
-    void buildLobby() {
-        for (int x = -8; x <= 8; x++) for (int z = -8; z <= 8; z++) {
-            int r = x*x + z*z;
-            if (r > 68) continue;
-            int a = Math.min(Math.abs(x), Math.abs(z));
-            Material m = r >= 56 ? Material.DARK_PRISMARINE :
-                r >= 47 ? Material.SEA_LANTERN :
-                a == 0 ? Material.WARPED_PLANKS :
-                Math.abs(x) == Math.abs(z) ? Material.PRISMARINE_BRICKS :
-                Material.SMOOTH_QUARTZ;
-            set(x, 211, z, r <= 1 ? Material.GOLD_BLOCK : m);
-            if (r >= 56) set(x, 212, z, Material.CYAN_STAINED_GLASS);
-            if (r < 34) set(x, 210, z, Material.PRISMARINE_BRICKS);
-            if (r < 14) set(x, 209, z, Material.DARK_PRISMARINE);
-        }
-        for (int dx : new int[]{-1, 1}) for (int dz : new int[]{-1, 1}) {
-            for (int y = 208; y <= 216; y++) {
-                Material m = y == 208 || y == 216 ? Material.SEA_LANTERN : Material.QUARTZ_PILLAR;
-                set(dx * 2, y, dz * 7, m);
-                set(dx * 7, y, dz * 2, m);
+    // The islands frame the arena beyond its playable boundary.
+    private void buildScenery(MapStyle style) {
+        int origin = (style.ordinal()+1)*256;
+        for (int i = 0; i < 8; i++) {
+            double angle = Math.PI * i / 4;
+            int x = origin + (int)Math.round(49*Math.cos(angle));
+            int z = (int)Math.round(49*Math.sin(angle));
+            int y = 251 + (i%3)*5;
+            boolean large = i%2==0;
+            int radius = large ? 4 : 3;
+            for (int dx=-radius; dx<=radius; dx++) for (int dz=-radius; dz<=radius; dz++) {
+                int r = dx*dx+dz*dz;
+                if (r>radius*radius+1) continue;
+                int depth = (int)((radius-Math.sqrt(r))*1.65);
+                set(x+dx,y,z+dz,r>=radius*radius-2 ? style.trim : style.body);
+                for (int h=1;h<=depth;h++) set(x+dx,y-h,z+dz,h==depth ? style.trim : style.body);
             }
-            for (int i = 0; i <= 2; i++) {
-                set(dx*i, 217, dz*7, Material.DARK_PRISMARINE);
-                set(dx*7, 217, dz*i, Material.DARK_PRISMARINE);
+            set(x,y-2*radius,z,style.lamp);
+            for (int d : new int[]{-1,1}) {
+                for (int h=1;h<=(large?6:3);h++) {
+                    set(x+d*2,y+h,z, h%3==0 ? style.lamp : style.trim);
+                    if (large) set(x,y+h,z+d*2, h%3==0 ? style.lamp : style.trim);
+                }
+            }
+            int top=y+(large?9:6);
+            Material gem = switch(style) {
+                case REEF -> Material.CYAN_STAINED_GLASS;
+                case FORGE -> Material.ORANGE_STAINED_GLASS;
+                case AURORA -> Material.MAGENTA_STAINED_GLASS;
+            };
+            for(int a=-2;a<=2;a++) for(int b=-2;b<=2;b++) for(int c=-2;c<=2;c++) {
+                int dist=Math.abs(a)+Math.abs(b)+Math.abs(c);
+                if(dist<=2) set(x+a,top+b,z+c,dist==2 ? gem : style.lamp);
             }
         }
     }
 
+    void warm(MapStyle style) {
+        int middle = (style.ordinal()+1)*16;
+        for(int x=-1;x<=0;x++) for(int z=-1;z<=0;z++)
+            world.getChunkAt(middle+x,z).load();
+    }
+
     boolean inside(Location p) {
-        return world.equals(p.getWorld()) && Math.abs(p.getBlockX()) <= EDGE &&
+        return world.equals(p.getWorld()) && Math.abs(p.getBlockX()-center) <= EDGE &&
             Math.abs(p.getBlockZ()) <= EDGE && p.getBlockY() >= LOW && p.getBlockY() <= HIGH;
     }
 
@@ -99,13 +126,14 @@ final class Arena {
     }
 
     List<Location> build(int count, MapStyle style) throws IOException {
-        Files.writeString(marker, "Round in progress");
+        center = (style.ordinal()+1)*256;
+        Files.writeString(marker, Integer.toString(center));
         var result = new ArrayList<Location>();
         Material[] colors = {Material.CYAN_CONCRETE, Material.ORANGE_CONCRETE,
             Material.PURPLE_CONCRETE, Material.LIME_CONCRETE, Material.RED_CONCRETE,
             Material.BLUE_CONCRETE, Material.YELLOW_CONCRETE, Material.PINK_CONCRETE};
         for (var point : Round.pillars(count, style.radius)) {
-            int x = point.x(), z = point.z();
+            int x = center + point.x(), z = point.z();
             for (int y = LOW; y < 260; y++) {
                 var b = world.getBlockAt(x, y, z);
                 record(b);
@@ -114,7 +142,7 @@ final class Arena {
                     y % 4 == 1 ? style.trim : style.body, false);
             }
             var spawn = new Location(world, x+0.5, 260, z+0.5);
-            spawn.setYaw((float)Math.toDegrees(Math.atan2(x, -z)));
+            spawn.setYaw((float)Math.toDegrees(Math.atan2(x-center, -z)));
             result.add(spawn);
         }
         return result;
@@ -125,8 +153,9 @@ final class Arena {
         while (cursor < VOLUME && budget-- > 0) {
             int x = cursor % WIDTH - EDGE, z = cursor / WIDTH % WIDTH - EDGE;
             int y = LOW + cursor / (WIDTH*WIDTH);
-            if (y == LOW && (x == -EDGE || x % 16 == 0) && (z == -EDGE || z % 16 == 0)) world.getChunkAt(x >> 4, z >> 4).load();
-            write(x, y, z, Material.AIR);
+            if (y == LOW && (x == -EDGE || x % 16 == 0) && (z == -EDGE || z % 16 == 0))
+                world.getChunkAt((center+x) >> 4, z >> 4).load();
+            write(center+x, y, z, Material.AIR);
             cursor++;
         }
         if (cursor < VOLUME) return false;

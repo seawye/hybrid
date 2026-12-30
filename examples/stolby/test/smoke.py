@@ -75,6 +75,8 @@ class Client:
                 self.send(7 if kind == 15 else kind, data)
         while True:
             kind, data = await self.read()
+            if kind == 125 and self.name.startswith("TowerBot"):
+                assert b"multiplayer.player.joined" not in data and b"multiplayer.player.left" not in data
             self.observe(kind, data)
             if kind == 74:  # Player position, small teleport ids in this short test.
                 assert data[0] < 128
@@ -121,11 +123,11 @@ async def exercise(port, count, process, folder, log):
         return all(c.positions and c.positions[-1][1] == y for c in clients)
 
     try:
-        for radius in (9, 11, 13):
+        for index, radius in enumerate((9, 11, 13), 1):
             await until(lambda: at(260))
             coords = {c.positions[-1] for c in clients}
             assert len(coords) == count
-            assert all(abs(math.hypot(x-0.5, z-0.5) - radius) < 0.72 for x, _, z in coords)
+            assert all(abs(math.hypot(x-256*index-0.5, z-0.5) - radius) < 0.72 for x, _, z in coords)
             print(f"{count} distinct spawns at Y 260, radius {radius}", flush=True)
             await until(lambda: all(c.loot for c in clients))
             x, _, z = map(math.floor, clients[0].positions[-1])
@@ -147,13 +149,18 @@ async def exercise(port, count, process, folder, log):
             await until(lambda: "spectator-ok" in log())
             command(*(f"tp {c.name} 0 234 0" for c in clients[2:]))
             await until(lambda: at(212) and not (folder / "active").exists())
+            # With the lobby outside view distance these chunks may already be unloaded.
+            command(f"forceload add {x} {z} {x+1} {z}")
+            await asyncio.sleep(1)
             command("stolby top", "tps", f"execute if block {x} 259 {z} minecraft:air run say clean-{radius}",
                     f"execute if block {x+1} 259 {z} minecraft:air run say bridge-clean-{radius}")
             await until(lambda: f"] clean-{radius}" in log() and f"] bridge-clean-{radius}" in log())
+            command(f"forceload remove {x} {z} {x+1} {z}")
             assert "TowerBot1" in (folder / "wins.tsv").read_text()
             for client in clients:
                 client.loot = 0
         assert (folder / "wins.tsv").read_text().strip().endswith("\t3")
+        assert "Loaded 0 advancements" in log()
         assert "/ERROR]" not in log()
     finally:
         for task in tasks:
@@ -174,6 +181,7 @@ async def run(source, count, root):
         shutil.copy2(source / name, root / name)
     shutil.copytree(source / "plugins/openbukkit", root / "plugins/openbukkit",
                     ignore=shutil.ignore_patterns("cache", "class-path.txt"))
+    shutil.copytree(source / "stolby_sky/datapacks", root / "stolby_sky/datapacks")
     folder = root / "plugins/Stolby"
     folder.mkdir()
     shutil.copy2(source / "plugins/Stolby.jar", root / "plugins/Stolby.jar")

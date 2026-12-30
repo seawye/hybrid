@@ -2,6 +2,7 @@ package stolby;
 
 import org.bukkit.*;
 import org.bukkit.command.*;
+import org.bukkit.boss.*;
 import org.bukkit.entity.*;
 import org.bukkit.event.*;
 import org.bukkit.event.block.*;
@@ -26,6 +27,40 @@ public final class Stolby extends JavaPlugin implements Listener {
     private Scores scores;
     private boolean cleaning = true;
     private boolean ready;
+    private BossBar bar;
+    private String mapTitle = "";
+    private String label(String key, String fallback) {
+        return ChatColor.translateAlternateColorCodes('&', getConfig().getString("ui."+key, fallback));
+    }
+    private void hud() {
+        int players = Bukkit.getOnlinePlayers().size();
+        if (players == 0) return;
+        double fraction;
+        String line;
+        switch (round.phase) {
+            case WAITING -> {
+                fraction = players/(double)minimum;
+                line = label("wait", "&bWaiting") + "  &f" + players + " &8/ &f" + minimum;
+            }
+            case COUNTDOWN -> {
+                fraction = round.seconds/(double)countdown;
+                line = label("count", "&eReady") + "  &f" + round.seconds;
+            }
+            case RUNNING -> {
+                int drop = interval - round.elapsed % interval;
+                fraction = drop/(double)interval;
+                line = "&b" + mapTitle + "  &8┃  &f" + round.alive.size() + " " + label("alive","alive")
+                    + "  &8┃  &e" + label("drop","Drop") + " " + drop + "  &8┃  &f"
+                    + round.seconds/60 + ":" + (round.seconds%60<10?"0":"") + round.seconds%60;
+            }
+            default -> {
+                fraction = round.seconds/(double)intermission;
+                line = label("next","&bNext") + "  &f" + round.seconds;
+            }
+        }
+        bar.setTitle(ChatColor.translateAlternateColorCodes('&', line));
+        bar.setProgress(Math.max(0.0, Math.min(1.0, fraction)));
+    }
     private static final int STEP = 4;
 
     @Override public void onEnable() {
@@ -52,6 +87,7 @@ public final class Stolby extends JavaPlugin implements Listener {
     }
 
     @Override public void onDisable() {
+        if (bar != null) bar.removeAll();
         if (scores != null) saveScores();
         if (arena != null && round.phase == RUNNING) {
             round.end(intermission);
@@ -93,15 +129,21 @@ public final class Stolby extends JavaPlugin implements Listener {
     }
 
     private void join(Player p) {
-        if (!p.isOnline() || !ready) return;
+        if (!p.isOnline()) return;
+        if (!ready) {
+            p.setGameMode(GameMode.SPECTATOR);
+            p.teleport(new Location(Bukkit.getWorlds().get(0), 0.5, 228, 0.5, 0, 70));
+            return;
+        }
+        bar.addPlayer(p);
+        hud();
         if (round.phase == RUNNING) {
             if (round.alive.contains(p.getUniqueId())) return;
             reset(p, GameMode.SPECTATOR, arena.watch());
             p.sendMessage(msg("watching"));
         } else {
             reset(p, GameMode.ADVENTURE, arena.lobby());
-            p.sendMessage(msg("welcome"));
-            p.sendMessage(msg("wait","count",Bukkit.getOnlinePlayers().size(),"min",minimum));
+            p.sendTitle(label("title","&bStolby"), label("subtitle","/stolby top"), 8, 55, 12);
         }
     }
 
@@ -113,6 +155,7 @@ public final class Stolby extends JavaPlugin implements Listener {
         if (!ready) {
             // Distribute cold chunk loads across callbacks before accepting a match.
             if (!arena.prepare()) return;
+            bar = Bukkit.createBossBar("", BarColor.BLUE, BarStyle.SOLID);
             ready = true;
             for (Player p : Bukkit.getOnlinePlayers()) join(p);
             getLogger().info("Stolby lobby ready at 0 212 0");
@@ -131,6 +174,10 @@ public final class Stolby extends JavaPlugin implements Listener {
         ticks += STEP;
         if (ticks < 20) return;
         ticks = 0;
+        try { advance(); } finally { hud(); }
+    }
+
+    private void advance() {
         switch (round.phase) {
             case BREAK -> {
                 if (--round.seconds == 0) round.phase = WAITING;
@@ -153,8 +200,8 @@ public final class Stolby extends JavaPlugin implements Listener {
         for (Player p : Bukkit.getOnlinePlayers()) {
             if (p.isDead()) continue;
             Location here = p.getLocation();
-            if (here.getY() < 205 || here.getY() > 222 || Math.abs(here.getX()) > 12 ||
-                    Math.abs(here.getZ()) > 12) p.teleport(arena.lobby());
+            if (here.getY() < 205 || here.getY() > 236 || Math.abs(here.getX()) > 23 ||
+                    Math.abs(here.getZ()) > 23) p.teleport(arena.lobby());
             ready.add(p);
         }
         if (ready.size() < minimum) {
@@ -165,12 +212,13 @@ public final class Stolby extends JavaPlugin implements Listener {
         if (round.phase == WAITING) {
             round.phase = COUNTDOWN;
             round.seconds = countdown;
+            arena.warm(maps.get(nextMap));
         } else if (--round.seconds == 0) {
             start(ready);
             return;
         }
-        if (round.seconds == countdown || round.seconds % 5 == 0 || round.seconds < 5)
-            announce("countdown", "time", round.seconds);
+        if (round.seconds <= 3)
+            for (Player p : ready) p.sendTitle(ChatColor.GOLD + Integer.toString(round.seconds), "", 0, 16, 4);
     }
 
     private void start(List<Player> players) {
@@ -192,7 +240,9 @@ public final class Stolby extends JavaPlugin implements Listener {
             if (i < count) reset(players.get(i), GameMode.SURVIVAL, positions.get(i));
             else join(players.get(i));
         }
-        announce("started","time",interval,"map",getConfig().getString("titles."+style.name(),style.name()));
+        mapTitle = getConfig().getString("titles."+style.name(),style.name());
+        for (Player p : players)
+            p.sendTitle(ChatColor.AQUA + mapTitle, label("fight","Fight!"), 4, 35, 8);
     }
 
     private void give(Player p) {
@@ -230,7 +280,10 @@ public final class Stolby extends JavaPlugin implements Listener {
         }
         cleaning = true;
         for (Player p : Bukkit.getOnlinePlayers()) reset(p, GameMode.ADVENTURE, arena.lobby());
-        announce("restart","time",intermission);
+        for (Player p : Bukkit.getOnlinePlayers())
+            p.sendTitle(winner == null ? label("draw","Draw") : label("victory","Winner"),
+                        winner == null ? "" : ChatColor.WHITE + names.get(winner), 6, 55, 12);
+        hud();
     }
 
     @EventHandler public void onMobSpawn(CreatureSpawnEvent e) {
@@ -238,13 +291,15 @@ public final class Stolby extends JavaPlugin implements Listener {
     }
 
     @EventHandler public void onJoin(PlayerJoinEvent e) {
+        e.setJoinMessage(null);
         Player p = e.getPlayer();
         Bukkit.getScheduler().runTask(this, () -> join(p));
     }
 
     @EventHandler public void onQuit(PlayerQuitEvent e) {
+        e.setQuitMessage(null);
         UUID id = e.getPlayer().getUniqueId();
-        if (round.remove(id)) announce("out","player",names.get(id),"count",round.alive.size());
+        round.remove(id);
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -263,6 +318,7 @@ public final class Stolby extends JavaPlugin implements Listener {
     }
 
     @EventHandler public void onDeath(PlayerDeathEvent e) {
+        e.setDeathMessage(null);
         e.getDrops().clear();
         e.setDroppedExp(0);
         eliminate(e.getEntity().getUniqueId());

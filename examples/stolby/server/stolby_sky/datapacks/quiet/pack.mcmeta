@@ -1,0 +1,4 @@
+{
+  "pack": {"description":"Stolby | Quiet sky arenas","min_format":[129,0],"max_format":[129,0]},
+  "filter":{"block":[{"namespace":"^minecraft$","path":"^advancement/"}]}
+}
