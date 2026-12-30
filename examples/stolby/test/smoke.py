@@ -103,9 +103,15 @@ class Client:
 
 async def exercise(port, count, process, folder, log):
     clients = [Client(i + 1) for i in range(count)]
-    tasks = [asyncio.create_task(c.connect(port)) for c in clients]
+    # The listener caps simultaneous handshakes per IP. Connect in small waves
+    # without relaxing any server limits.
+    async def join(i, client):
+        await asyncio.sleep(i // 5)
+        await client.connect(port)
 
-    async def until(condition, timeout=20):
+    tasks = [asyncio.create_task(join(i, c)) for i, c in enumerate(clients)]
+
+    async def until(condition, timeout=40):
         for _ in range(timeout * 10):
             for task in tasks:
                 if task.done():
@@ -179,14 +185,22 @@ async def run(source, count, root):
         port = sock.getsockname()[1]
     for name in ("hybrid.exe", "hybrid.toml", "server.properties", "eula.txt"):
         shutil.copy2(source / name, root / name)
-    shutil.copytree(source / "plugins/openbukkit", root / "plugins/openbukkit",
+    def extended(path):
+        # Nested Maven coordinates exceed MAX_PATH under a deep checkout.
+        absolute = str(path.resolve())
+        if os.name == "nt" and not absolute.startswith("\\\\"):
+            return "\\\\?\\" + absolute
+        return absolute
+
+    shutil.copytree(extended(source / "plugins/openbukkit"), extended(root / "plugins/openbukkit"),
                     ignore=shutil.ignore_patterns("cache", "class-path.txt"))
     shutil.copytree(source / "stolby_sky/datapacks", root / "stolby_sky/datapacks")
     folder = root / "plugins/Stolby"
     folder.mkdir()
     shutil.copy2(source / "plugins/Stolby.jar", root / "plugins/Stolby.jar")
     cfg = (Path(__file__).resolve().parents[1] / "resources/config.yml").read_text(encoding="utf8")
-    (folder / "config.yml").write_text(cfg.replace("countdown: 10", "countdown: 3")
+    countdown = max(3, count // 5 + 4) if count > 5 else 3
+    (folder / "config.yml").write_text(cfg.replace("countdown: 10", f"countdown: {countdown}")
                                      .replace("intermission: 5", "intermission: 2").replace("give-interval: 30", "give-interval: 5"), encoding="utf8")
     cache = root / "cache/vanilla"
     cache.mkdir(parents=True)
@@ -224,5 +238,7 @@ async def run(source, count, root):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(dir=Path(sys.argv[1]).resolve().parent) as tmp:
+    # Use the system temp root. Generated vanilla data contains very long paths
+    # that exceed MAX_PATH during cleanup under a deeply nested checkout.
+    with tempfile.TemporaryDirectory() as tmp:
         asyncio.run(run(Path(sys.argv[1]).resolve(), int(sys.argv[2]), Path(tmp)))

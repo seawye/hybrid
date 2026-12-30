@@ -2,3 +2,15 @@ profile = "performance"
 [plugins.openbukkit]
 auto-setup = false
 auto-update = false
+
+[performance.budget]
+memory = 200
+[performance.hardware]
+fixed-savings = true
+[performance.memory]
+release-when-empty = 12
+[performance.chunks]
+max-jobs = 8
+unload-delay = 20
+[performance.overload]
+min-view-distance = 4

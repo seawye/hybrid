@@ -1,0 +1,10 @@
+name: HybridProbe
+main: Probe
+version: '1.0'
+api-version: '1.21'
+commands:
+  hybench:
+    permission: probe.local
+permissions:
+  probe.local:
+    default: op

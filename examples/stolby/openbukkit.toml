@@ -1,3 +1,5 @@
 [jvm]
-max-heap = 512
+max-heap = 192
 class-cache = false
+gc = "serial"
+options = "-XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=48m -Xms16m"

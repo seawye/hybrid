@@ -6,8 +6,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $BinaryDir = (Resolve-Path -LiteralPath $BinaryDir).Path
 $Layer = (Resolve-Path -LiteralPath $Layer).Path
-if ((Get-FileHash -LiteralPath $Layer).Hash -ne '3A961B22553AEDB0FD8E5F2D6071C62DF753370698C4CC8B5C3D408B9CBBA7E2') {
-    throw 'Expected the published Hybrid Bukkit Layer 0.1.43 for x86_64 Windows.'
+if ((Get-FileHash -LiteralPath $Layer).Hash -notin @('681D8B5B9828279822D0B61092FED7E24140D72A71C58F55A499347BE2F6C8A1', '3A961B22553AEDB0FD8E5F2D6071C62DF753370698C4CC8B5C3D408B9CBBA7E2')) {
+    throw 'Expected pinned Hybrid Bukkit Layer 0.1.46 (7c5831c) or legacy 0.1.43 for x86_64 Windows.'
 }
 if ((Test-Path -LiteralPath $Destination) -and (Get-ChildItem -LiteralPath $Destination -Force)) {
     throw 'Use a new or empty directory. No existing server will be overwritten.'
