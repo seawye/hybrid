@@ -23,7 +23,7 @@ shows waiting players, countdown, time to the next item and players alive.
 With three players ready the 10 second countdown begins. A shortage cancels
 the countdown. Each participant starts at Y 260 on one pillar, facing the
 center. Pillar positions use equal angular intervals rounded to the block grid.
-Remaining players receive loot every five seconds. Bows include four arrows.
+Remaining players receive loot every 30 seconds. Bows include four arrows.
 Snowballs and eggs knock players back and take one heart by default. Placing TNT starts a three second fuse. A lethal hit, leaving the play area
 or disconnecting eliminates a player. Late arrivals spectate until the next
 round. A single survivor gets one win. No survivors or multiple survivors

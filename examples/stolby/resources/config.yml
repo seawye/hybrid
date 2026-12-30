@@ -7,7 +7,7 @@ titles:
   FORGE: Кузница
   AURORA: Сияние
 countdown: 10
-give-interval: 5
+give-interval: 30
 round-seconds: 300
 intermission: 5
 # Урон в единицах здоровья. 2 = одно сердце.

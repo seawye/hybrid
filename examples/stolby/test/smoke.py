@@ -187,7 +187,7 @@ async def run(source, count, root):
     shutil.copy2(source / "plugins/Stolby.jar", root / "plugins/Stolby.jar")
     cfg = (Path(__file__).resolve().parents[1] / "resources/config.yml").read_text(encoding="utf8")
     (folder / "config.yml").write_text(cfg.replace("countdown: 10", "countdown: 3")
-                                     .replace("intermission: 5", "intermission: 2"), encoding="utf8")
+                                     .replace("intermission: 5", "intermission: 2").replace("give-interval: 30", "give-interval: 5"), encoding="utf8")
     cache = root / "cache/vanilla"
     cache.mkdir(parents=True)
     for jar in (source / "cache/vanilla").glob("server-*.jar"):
