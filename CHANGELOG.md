@@ -20,7 +20,7 @@ version shows its section.
 
 ### Plugins
 
-- Bundles the Open Bukkit Layer 0.1.46.
+- Bundles Hybrid Bukkit Layer 0.1.43 for Windows and Linux x86_64. The upstream 0.1.46 library lacks the Hybrid entry points.
 - Scheduled plugin tasks can access player inventories across worlds.
   Asynchronous tasks can now read the latest item stack after a player joins.
   After a player reconnects, plugins can no longer use old inventory references to read
