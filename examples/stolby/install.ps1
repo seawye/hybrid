@@ -23,3 +23,6 @@ Copy-Item -LiteralPath "$PSScriptRoot/resources/config.yml" -Destination "$plugi
 tar.exe -xf $Layer -C $plugins
 if ($LASTEXITCODE) { throw 'Cannot extract the layer.' }
 Copy-Item -LiteralPath "$PSScriptRoot/openbukkit.toml" -Destination "$plugins/openbukkit/config.toml"
+$practice = Join-Path $Destination 'practice'
+New-Item -ItemType Directory -Force -Path $practice | Out-Null
+Copy-Item -LiteralPath "$PSScriptRoot/test/smoke.py","$PSScriptRoot/test/targets.py" -Destination $practice

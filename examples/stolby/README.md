@@ -87,3 +87,10 @@ the runtime into a temporary sibling directory, starts a fresh loopback
 world on a separate port, shortens the countdown and intermission, and
 checks three rounds. It never connects to the production port. A short
 parent path avoids the legacy Windows path limit.
+
+### Practice
+
+Start the local server first, then open Start-Bots.cmd to add two practice
+targets on localhost. Stop-Bots.cmd disconnects them. They simulate gravity
+and knockback on the pillar tops and do not aim or attack. They occupy
+normal slots and can win rounds. Python 3.11+ is needed for practice only.

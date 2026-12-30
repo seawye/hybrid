@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import uuid
+import zlib
 
 
 def varint(n):
@@ -24,9 +25,12 @@ class Client:
         self.positions = []
         self.loot = 0
         self.loaded = False
+        self.compression = False
 
     def send(self, packet_id, body=b""):
         packet = varint(packet_id) + body
+        if self.compression:
+            packet = b"\0" + packet  # all our replies are smaller than the default 256 bytes
         self.writer.write(varint(len(packet)) + packet)
 
     async def read(self):
@@ -39,15 +43,28 @@ class Client:
         if not 0 < size <= 8_388_608:
             raise ValueError("Unexpected packet length")
         packet = await self.reader.readexactly(size)
+        if self.compression:
+            if packet[0] == 0:
+                packet = packet[1:]
+            else:
+                offset = next(i + 1 for i, b in enumerate(packet[:5]) if b < 128)
+                packet = zlib.decompressobj().decompress(packet[offset:], 8_388_608)
         return packet[0], packet[1:]
+
+    def observe(self, kind, data):
+        pass
 
     async def connect(self, port):
         self.reader, self.writer = await asyncio.open_connection("127.0.0.1", port)
         self.send(0, varint(779) + b"\x09localhost" + struct.pack(">HB", port, 2))
         self.send(0, varint(len(self.name)) + self.name.encode() + uuid.uuid4().bytes)
         kind, data = await self.read()
+        compressed = kind == 3
+        if compressed:
+            kind, data = await self.read()
         assert kind == 2, (kind, data[:120])
         self.send(3)
+        self.compression = compressed
         while True:
             kind, data = await self.read()
             assert kind != 2, data[:120]
@@ -58,6 +75,7 @@ class Client:
                 self.send(7 if kind == 15 else kind, data)
         while True:
             kind, data = await self.read()
+            self.observe(kind, data)
             if kind == 74:  # Player position, small teleport ids in this short test.
                 assert data[0] < 128
                 self.positions.append(struct.unpack(">ddd", data[1:25]))
