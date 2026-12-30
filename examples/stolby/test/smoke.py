@@ -127,7 +127,7 @@ async def exercise(port, count, process, folder, log):
             await until(lambda: at(260))
             coords = {c.positions[-1] for c in clients}
             assert len(coords) == count
-            assert all(abs(math.hypot(x-256*index-0.5, z-0.5) - radius) < 0.72 for x, _, z in coords)
+            assert all(abs(math.hypot(x-256*index-0.5, z-0.5) - max(radius, count*0.58)) < 0.72 for x, _, z in coords)
             print(f"{count} distinct spawns at Y 260, radius {radius}", flush=True)
             await until(lambda: all(c.loot for c in clients))
             x, _, z = map(math.floor, clients[0].positions[-1])
@@ -172,7 +172,7 @@ async def exercise(port, count, process, folder, log):
 
 
 async def run(source, count, root):
-    assert 3 <= count <= 16
+    assert 3 <= count <= 50
     assert "eula=true" in (source / "eula.txt").read_text()
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -186,8 +186,8 @@ async def run(source, count, root):
     folder.mkdir()
     shutil.copy2(source / "plugins/Stolby.jar", root / "plugins/Stolby.jar")
     cfg = (Path(__file__).resolve().parents[1] / "resources/config.yml").read_text(encoding="utf8")
-    (folder / "config.yml").write_text(cfg.replace("countdown: 15", "countdown: 3")
-                                     .replace("intermission: 7", "intermission: 2"), encoding="utf8")
+    (folder / "config.yml").write_text(cfg.replace("countdown: 10", "countdown: 3")
+                                     .replace("intermission: 5", "intermission: 2"), encoding="utf8")
     cache = root / "cache/vanilla"
     cache.mkdir(parents=True)
     for jar in (source / "cache/vanilla").glob("server-*.jar"):

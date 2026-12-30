@@ -8,7 +8,7 @@ import java.nio.file.*;
 import java.io.IOException;
 
 final class Arena {
-    private static final int LOW = 242, HIGH = 278, EDGE = 24, WIDTH = EDGE*2+1;
+    private static final int LOW = 242, HIGH = 278, EDGE = 32, WIDTH = EDGE*2+1;
     private static final int VOLUME = WIDTH*WIDTH*(HIGH-LOW+1);
     private final World world;
     private final Path marker;
@@ -37,7 +37,11 @@ final class Arena {
 
     private void write(int x, int y, int z, Material type) {
         Block b = world.getBlockAt(x, y, z);
-        if (b.getType() != type) b.setType(type, false);
+        if (type == Material.CHERRY_LEAVES || type == Material.AZALEA_LEAVES) {
+            var leaves = (org.bukkit.block.data.type.Leaves) type.createBlockData();
+            leaves.setPersistent(true);
+            b.setBlockData(leaves, false);
+        } else if (b.getType() != type) b.setType(type, false);
     }
 
     private void set(int x, int y, int z, Material type) {
@@ -65,8 +69,8 @@ final class Arena {
         int origin = (style.ordinal()+1)*256;
         for (int i = 0; i < 8; i++) {
             double angle = Math.PI * i / 4;
-            int x = origin + (int)Math.round(49*Math.cos(angle));
-            int z = (int)Math.round(49*Math.sin(angle));
+            int x = origin + (int)Math.round(55*Math.cos(angle));
+            int z = (int)Math.round(55*Math.sin(angle));
             int y = 251 + (i%3)*5;
             boolean large = i%2==0;
             int radius = large ? 4 : 3;

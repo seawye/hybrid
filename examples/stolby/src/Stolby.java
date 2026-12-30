@@ -21,6 +21,8 @@ public final class Stolby extends JavaPlugin implements Listener {
     private final Map<UUID, String> names = new HashMap<>();
     private int minimum, countdown, interval, duration, intermission, ticks;
     private Loot loot;
+    private double impactDamage, push, lift;
+    private long match;
     private List<Arena.MapStyle> maps;
     private int nextMap;
     private Arena arena;
@@ -65,7 +67,10 @@ public final class Stolby extends JavaPlugin implements Listener {
 
     @Override public void onEnable() {
         saveDefaultConfig();
-        minimum = setting("minimum", 3, 32);
+        impactDamage = Math.clamp(getConfig().getDouble("projectiles.damage", 2), 0, 20);
+        push = Math.clamp(getConfig().getDouble("projectiles.horizontal", 0.81), 0, 3);
+        lift = Math.clamp(getConfig().getDouble("projectiles.vertical", 0.35), 0, 1);
+        minimum = setting("minimum", 3, 50);
         countdown = setting("countdown", 1, 3600);
         interval = setting("give-interval", 1, 3600);
         duration = setting("round-seconds", interval+1, 86400);
@@ -143,6 +148,7 @@ public final class Stolby extends JavaPlugin implements Listener {
             p.sendMessage(msg("watching"));
         } else {
             reset(p, GameMode.ADVENTURE, arena.lobby());
+            p.playSound(p.getLocation(), Sound.BLOCK_NOTE_BLOCK_CHIME, 0.45f, 1.3f);
             p.sendTitle(label("title","&bStolby"), label("subtitle","/stolby top"), 8, 55, 12);
         }
     }
@@ -223,7 +229,7 @@ public final class Stolby extends JavaPlugin implements Listener {
 
     private void start(List<Player> players) {
         Collections.shuffle(players);
-        int count = Math.min(32, players.size());
+        int count = Math.min(50, players.size());
         List<Location> positions;
         var style = maps.get(nextMap);
         try { positions = arena.build(count, style); }
@@ -235,14 +241,17 @@ public final class Stolby extends JavaPlugin implements Listener {
         nextMap = (nextMap + 1) % maps.size();
         names.clear();
         for (int i=0; i<count; i++) names.put(players.get(i).getUniqueId(), players.get(i).getName());
+        match++;
         round.start(names.keySet(), duration);
         for (int i=0; i<players.size(); i++) {
             if (i < count) reset(players.get(i), GameMode.SURVIVAL, positions.get(i));
             else join(players.get(i));
         }
         mapTitle = getConfig().getString("titles."+style.name(),style.name());
-        for (Player p : players)
+        for (Player p : players) {
             p.sendTitle(ChatColor.AQUA + mapTitle, label("fight","Fight!"), 4, 35, 8);
+            p.playSound(p.getLocation(), Sound.ENTITY_ENDER_DRAGON_FLAP, 0.5f, 1.35f);
+        }
     }
 
     private void give(Player p) {
@@ -286,8 +295,38 @@ public final class Stolby extends JavaPlugin implements Listener {
         hud();
     }
 
+    @EventHandler public void keepLeaves(LeavesDecayEvent e) {
+        e.setCancelled(true);
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onImpact(ProjectileHitEvent e) {
+        var shot = e.getEntity();
+        if (shot.getType() != EntityType.SNOWBALL && shot.getType() != EntityType.EGG) return;
+        if (!(e.getHitEntity() instanceof Player victim) || !round.alive.contains(victim.getUniqueId())) return;
+        Vector direction = shot.getVelocity().setY(0);
+        if (direction.lengthSquared() < 0.0001)
+            direction = victim.getLocation().toVector().subtract(shot.getLocation().toVector()).setY(0);
+        if (direction.lengthSquared() < 0.0001) direction = new Vector(1,0,0);
+        Vector impulse = direction.normalize().multiply(push).setY(lift);
+        UUID id = victim.getUniqueId();
+        long current = match;
+        Bukkit.getScheduler().runTask(this, () -> {
+            if (current != match || !round.alive.contains(id)) return;
+            Player p = Bukkit.getPlayer(id);
+            if (p == null || p.isDead()) return;
+            if (p.getHealth() <= impactDamage) {
+                eliminate(id);
+                return;
+            }
+            p.setHealth(p.getHealth() - impactDamage);
+            p.setVelocity(impulse);
+            p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_HURT, 0.65f, 1.12f);
+        });
+    }
+
     @EventHandler public void onMobSpawn(CreatureSpawnEvent e) {
-        if (e.getSpawnReason() == CreatureSpawnEvent.SpawnReason.NATURAL) e.setCancelled(true);
+        if (e.getSpawnReason() == CreatureSpawnEvent.SpawnReason.NATURAL || e.getEntityType() == EntityType.CHICKEN) e.setCancelled(true);
     }
 
     @EventHandler public void onJoin(PlayerJoinEvent e) {
@@ -305,6 +344,12 @@ public final class Stolby extends JavaPlugin implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onDamage(EntityDamageEvent e) {
         if (!(e.getEntity() instanceof Player p)) return;
+        if (e instanceof EntityDamageByEntityEvent projectile &&
+                (projectile.getDamager().getType() == EntityType.SNOWBALL ||
+                 projectile.getDamager().getType() == EntityType.EGG)) {
+            e.setCancelled(true);
+            return;
+        }
         if (e instanceof EntityDamageByEntityEvent hit && hit.getDamager() instanceof Player attacker
                 && !round.alive.contains(attacker.getUniqueId())) {
             e.setCancelled(true);

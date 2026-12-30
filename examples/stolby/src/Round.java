@@ -11,7 +11,7 @@ final class Round {
     int elapsed;
 
     static List<Pos> pillars(int count, int baseRadius) {
-        if (count < 3 || count > 32) throw new IllegalArgumentException("3..32 players");
+        if (count < 3 || count > 50) throw new IllegalArgumentException("3..50 players");
         double radius = Math.max(baseRadius, count * 0.58);
         var points = new ArrayList<Pos>();
         for (int i = 0; i < count; i++) {
@@ -25,7 +25,7 @@ final class Round {
     void start(Collection<UUID> players, int duration) {
         alive.clear();
         alive.addAll(players);
-        if (alive.size() < 3 || alive.size() > 32) throw new IllegalArgumentException();
+        if (alive.size() < 3 || alive.size() > 50) throw new IllegalArgumentException();
         phase = Phase.RUNNING;
         elapsed = 0;
         seconds = duration;

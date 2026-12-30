@@ -3,13 +3,18 @@ minimum: 3
 # Порядок арен. Можно оставить одну или повторить любимую.
 maps: [REEF, FORGE, AURORA]
 titles:
-  REEF: Морской риф
+  REEF: Риф
   FORGE: Кузница
-  AURORA: Северное сияние
-countdown: 15
+  AURORA: Сияние
+countdown: 10
 give-interval: 5
 round-seconds: 300
-intermission: 7
+intermission: 5
+# Урон в единицах здоровья. 2 = одно сердце.
+projectiles:
+  damage: 2.0
+  horizontal: 0.81
+  vertical: 0.35
 # Материал количество вес [тип зелья]. У лука есть 4 стрелы.
 items:
   - 'OAK_PLANKS 12 12'
@@ -20,7 +25,8 @@ items:
   - 'IRON_AXE 1 2'
   - 'IRON_PICKAXE 1 3'
   - 'BOW 1 4'
-  - 'SNOWBALL 8 5'
+  - 'SNOWBALL 6 6'
+  - 'EGG 6 6'
   - 'TNT 1 4'
   - 'GOLDEN_APPLE 1 2'
   - 'COOKED_BEEF 3 4'
@@ -30,23 +36,23 @@ items:
   - 'IRON_CHESTPLATE 1 2'
 ui:
   title: '&b&lСТОЛБЫ'
-  subtitle: '&fНебесные острова  &8•  &e/stolby top'
+  subtitle: '&f&7Рейтинг &8· &f/stolby top'
   wait: '&b&lСТОЛБЫ  &8┃  &fОжидание игроков'
-  count: '&e&lСТАРТ ЧЕРЕЗ'
+  count: '&e&lДо старта'
   alive: 'в игре'
-  drop: 'Предмет через'
+  drop: 'До выдачи'
   next: '&bСледующий раунд через'
-  fight: '&fОстанься последним на столбах!'
+  fight: '&f&eВ бой!'
   draw: '&eНичья'
   victory: '&6&lПОБЕДИТЕЛЬ'
 messages:
   prefix: '&3&lСТОЛБЫ &8» &f'
   cancelled: 'Не хватает игроков. Отсчёт остановлен.'
-  watching: '&7Ты наблюдаешь. В следующем раунде сыграешь автоматически.'
+  watching: '&7Ты в зрителях до конца раунда.'
   out: '&c{player} &fвыбыл. Осталось &b{count}'
-  warning: '&eОсталось {time} сек. &fПри нескольких выживших — ничья.'
-  winner: '&6★ {player} &fпобедил! Всего побед &6{wins}'
-  draw: '&eНичья! Победа никому не засчитана.'
+  warning: '&eДо конца &f{time} с'
+  winner: '&6★ {player} &fзабирает раунд &8· &6{wins} &fпобед'
+  draw: '&eВремя вышло. Ничья.'
   stats: 'Твои победы &6{wins} &8• &b/stolby top'
   leaderboard: '&6Топ-10 по победам'
   row: '&e#{rank} &f{player} &8— &6{wins}'

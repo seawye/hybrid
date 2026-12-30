@@ -5,7 +5,7 @@ import java.util.*;
 
 public class Checks {
     public static void main(String[] args) throws Exception {
-        for (int radius : new int[]{9,11,13}) for (int n=3;n<=32;n++) {
+        for (int radius : new int[]{9,11,13}) for (int n=3;n<=50;n++) {
             var points = Round.pillars(n, radius);
             assert new HashSet<>(points).size()==n;
             for (int i=0;i<n;i++) {
