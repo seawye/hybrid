@@ -1,0 +1,49 @@
+# Выделенный мир. Плагин заменяет содержимое инвентарей.
+minimum: 3
+# Порядок арен. Можно оставить одну или повторить любимую.
+maps: [REEF, FORGE, AURORA]
+titles:
+  REEF: Морской риф
+  FORGE: Кузница
+  AURORA: Северное сияние
+countdown: 15
+give-interval: 5
+round-seconds: 300
+intermission: 7
+# Материал количество вес [тип зелья]. У лука есть 4 стрелы.
+items:
+  - 'OAK_PLANKS 12 12'
+  - 'COBBLESTONE 10 10'
+  - 'WHITE_WOOL 12 10'
+  - 'SLIME_BLOCK 4 2'
+  - 'STONE_SWORD 1 4'
+  - 'IRON_AXE 1 2'
+  - 'IRON_PICKAXE 1 3'
+  - 'BOW 1 4'
+  - 'SNOWBALL 8 5'
+  - 'TNT 1 4'
+  - 'GOLDEN_APPLE 1 2'
+  - 'COOKED_BEEF 3 4'
+  - 'POTION 1 3 SWIFTNESS'
+  - 'SPLASH_POTION 1 3 HEALING'
+  - 'SPLASH_POTION 1 2 SLOWNESS'
+  - 'IRON_CHESTPLATE 1 2'
+messages:
+  prefix: '&3&lСТОЛБЫ &8» &f'
+  welcome: 'Победи всех на высоте! &b/stolby &7— победы, &b/stolby top &7— рейтинг.'
+  wait: 'Ждём игроков &b{count}/{min}'
+  countdown: 'До старта &e{time} сек.'
+  cancelled: 'Не хватает игроков. Отсчёт остановлен.'
+  started: '&b{map} &8• &aВ бой! &fПредметы каждые &e{time} сек. &fТНТ зажигается сразу.'
+  watching: '&7Ты наблюдаешь. В следующем раунде сыграешь автоматически.'
+  out: '&c{player} &fвыбыл. Осталось &b{count}'
+  warning: '&eОсталось {time} сек. &fПри нескольких выживших — ничья.'
+  winner: '&6★ {player} &fпобедил! Всего побед &6{wins}'
+  draw: '&eНичья! Победа никому не засчитана.'
+  restart: 'Следующий отсчёт через &e{time} сек.'
+  stats: 'Твои победы &6{wins} &8• &b/stolby top'
+  leaderboard: '&6Топ-10 по победам'
+  row: '&e#{rank} &f{player} &8— &6{wins}'
+  empty: '&7Пока нет победителей.'
+  invalid: 'Используй /stolby или /stolby top'
+  full: '&7Нет места. Предмет упал рядом с тобой.'

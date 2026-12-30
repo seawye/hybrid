@@ -1,0 +1,9 @@
+name: Stolby
+version: 1.0.0
+main: stolby.Stolby
+api-version: '1.21'
+commands:
+  stolby:
+    description: Статистика побед и рейтинг
+    usage: /stolby [top]
+    aliases: [pillars]

@@ -1,0 +1,3 @@
+[jvm]
+max-heap = 512
+class-cache = false

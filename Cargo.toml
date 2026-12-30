@@ -12,7 +12,7 @@ members = [
     "xtask",
 ]
 # A plugin in C, built with a C compiler.
-exclude = ["examples/c-plugin"]
+exclude = ["examples/c-plugin", "examples/stolby"]
 default-members = ["crates/*"]
 
 [workspace.package]
