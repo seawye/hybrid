@@ -744,6 +744,9 @@ impl PluginGenerator {
                 .collect()
         };
         let Some(built_in) = self.built_in_for(TERRAIN_BUILT_IN) else {
+            // Vanilla normally upscales the biome cells at the start of terrain.
+            // A plugin may replace all terrain steps or leave the world empty.
+            upscale_plugin_biomes(targets, neighbours, self.world.seed);
             if !plugin.is_empty() {
                 self.terrain(targets, &plugin, &structures);
             }
@@ -779,6 +782,18 @@ impl PluginGenerator {
                 self.terrain_hook(chunk, ids, boxes);
             }
         });
+    }
+}
+
+/// Materialize noise biomes before the standalone plugin path reads the block sections.
+fn upscale_plugin_biomes(targets: &mut [ProtoChunk], neighbours: &Neighbours<'_>, seed: i64) {
+    use hybrid_chunk::biome_zoom;
+    let mut zoom_seed = None;
+    for target in targets {
+        if target.noise_biomes.is_some() {
+            let seed = *zoom_seed.get_or_insert_with(|| biome_zoom::obfuscate_seed(seed));
+            biome_zoom::retrogen(target, seed, |pos| neighbours.get(pos));
+        }
     }
 }
 
@@ -1314,6 +1329,39 @@ fn valid_biome(biome: u32, count: usize) -> Option<u16> {
 mod tests {
     use super::*;
     use hybrid_nbt::Compound;
+
+    #[test]
+    fn standalone_terrain_reads_provider_biomes_instead_of_world_default() {
+        use hybrid_data::block::ids;
+        hybrid_chunk::facts::install_vanilla(&[], &[], 2);
+        let world = WorldInfo {
+            dimension: String::new(),
+            dir: std::path::PathBuf::new(),
+            min_y: -16,
+            height: 32,
+            seed: 914,
+            has_sky_light: false,
+            biomes: Arc::from(["minecraft:plains".to_owned(), "minecraft:desert".to_owned()]),
+            default_biome: 0,
+            air: ids::AIR.default_state().0,
+        };
+        let mut chunk = ProtoChunk::empty(ChunkPos::new(-1, 0), &world);
+        let area = Area::new(0, &world);
+        let desert = vec![1; area.biomes_len()];
+        area.write_noise(&mut chunk, &desert, world.biomes.len());
+        let mut cells = vec![0; area.biomes_len()];
+        area.read(&chunk.chunk, 0, 0, None, &mut cells);
+        assert_ne!(cells, desert);
+        upscale_plugin_biomes(
+            std::slice::from_mut(&mut chunk),
+            &Neighbours::new(&mut []),
+            world.seed,
+        );
+        area.read(&chunk.chunk, 0, 0, None, &mut cells);
+        assert_eq!(cells, desert);
+        assert_eq!(chunk.chunk.biome_sections()[1].biome(15, 15, 15), 1);
+        assert!(chunk.noise_biomes.is_some());
+    }
 
     #[test]
     fn populate_calls_take_targets_whose_areas_do_not_overlap() {

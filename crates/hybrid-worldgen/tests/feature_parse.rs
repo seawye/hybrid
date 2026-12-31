@@ -108,3 +108,65 @@ fn flat_with_air_layers_builds() {
     )
     .expect("flat generator with air layers");
 }
+
+#[test]
+fn flat_layers_require_noise_but_plugin_hooks_always_run() {
+    use hybrid_data::block::{BlockState, ids};
+    use hybrid_worldgen::{TerrainStep, TerrainSteps};
+    let packs = common::packs();
+    let settings = FlatSettings::from_json(&json!({
+        "biome": "minecraft:plains",
+        "layers": [{"block": "minecraft:bedrock", "height": 1}],
+    }))
+    .expect("flat settings");
+    let terrain = TerrainGenerator::flat_with_templates(
+        packs,
+        &settings,
+        -64,
+        384,
+        true,
+        12345,
+        std::sync::Arc::new(hybrid_worldgen::template::StructureTemplateManager::new(
+            packs,
+        )),
+    )
+    .expect("flat generator");
+    let mut chunk = terrain.new_chunk(ChunkPos::new(0, 0));
+    terrain.generate_biomes(std::slice::from_mut(&mut chunk));
+    for (noise, surface, carvers) in [
+        (false, true, false),
+        (false, false, true),
+        (true, false, false),
+    ] {
+        let mut job = TerrainJob {
+            chunk: chunk.clone(),
+            neighbours: NeighbourBiomes::collect(|_, _| &chunk),
+            structures: ReferencedStarts::empty(),
+            blender: None,
+        };
+        let mut steps = Vec::new();
+        terrain.generate_terrain_steps(
+            std::slice::from_mut(&mut job),
+            TerrainSteps {
+                noise,
+                surface,
+                carvers,
+            },
+            &mut |step, _| steps.push(step),
+        );
+        assert_eq!(
+            steps,
+            [
+                TerrainStep::Noise,
+                TerrainStep::Surface,
+                TerrainStep::Carvers
+            ]
+        );
+        let expected = if noise {
+            ids::BEDROCK.default_state()
+        } else {
+            BlockState::AIR
+        };
+        assert_eq!(job.chunk.block(0, -64, 0), expected);
+    }
+}

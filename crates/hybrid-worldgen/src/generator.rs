@@ -1019,7 +1019,8 @@ impl TerrainGenerator {
         if let Some(flat) = &self.flat {
             for job in batch {
                 self.upscale_biomes(&mut job.chunk, &job.neighbours);
-                if steps.any() {
+                // Paper delegates flat terrain to the built-in generator only for noise.
+                if steps.noise {
                     flat.place_layers(&mut job.chunk);
                 }
                 for step in [
