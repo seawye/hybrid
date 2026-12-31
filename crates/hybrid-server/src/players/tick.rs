@@ -1379,6 +1379,35 @@ pub(crate) fn broadcast_inventories_rest(level: &mut Level) {
     });
 }
 
+/// Resolve targeted updates in dense player order. Single-player updates need just one
+/// lookup. For a batch of pickups mark each row once, even when a player took many items.
+/// The locator can refer to a player on loan, so also verify the id in the dense store.
+fn menu_rows(
+    players: &[EntityId],
+    only: Option<&[EntityId]>,
+    lookup: &dyn Fn(EntityId) -> Option<u32>,
+) -> impl Iterator<Item = usize> + use<> {
+    let row_of = |id| {
+        let row = lookup(id)? as usize;
+        (players.get(row) == Some(&id)).then_some(row)
+    };
+    let mut marked = Vec::new();
+    let rows = match (only, players) {
+        (None, _) => 0..players.len(),
+        (Some([]), _) | (_, []) => 0..0,
+        (Some(ids), [player]) => 0..usize::from(ids.contains(player)),
+        (Some([id]), _) => row_of(*id).map_or(0..0, |row| row..row + 1),
+        (Some(ids), _) => {
+            marked.resize(players.len(), false);
+            for row in ids.iter().copied().filter_map(row_of) {
+                marked[row] = true;
+            }
+            0..players.len()
+        }
+    };
+    rows.filter(move |&row| marked.is_empty() || marked[row])
+}
+
 /// Runs `container` on the open container menu of the players in `only` (all without), the
 /// inventory menu's `broadcastChanges` for those without one.
 fn broadcast_menus(
@@ -1387,16 +1416,14 @@ fn broadcast_menus(
     container: impl Fn(&mut hybrid_game::menu::ContainerView<'_>, &dyn hybrid_game::player::PacketSink),
 ) {
     let mut players = level.entities.lend_players();
-    for row in 0..players.len() {
+    let rows = menu_rows(players.rows().0, only, &|id| level.entities.player_row(id));
+    for row in rows {
         let Some(&id) = players.rows().0.get(row) else {
             continue;
         };
         let Ok(index) = u32::try_from(row) else {
             continue;
         };
-        if only.is_some_and(|ids| !ids.contains(&id)) {
-            continue;
-        }
         let Some(pos) = level.entities.store.get(id).map(|e| e.pos()) else {
             continue;
         };
@@ -1421,3 +1448,37 @@ fn broadcast_menus(
 
 #[cfg(test)]
 mod pickup_tests;
+
+#[test]
+fn menu_rows_match_dense_scan_for_targeted_and_full_updates() {
+    use hybrid_base::slot_map::{RawKey, SlotKey};
+    let [a, b, c, missing, lent] = [1, 2, 3, 4, 5]
+        .map(|i| EntityId::from_raw(RawKey::from_bits(1 << 32 | i).expect("live key")));
+    let players = [c, a, b];
+    let no_lookup = |_| panic!("no locator needed for a single player");
+    assert!(menu_rows(&[a], Some(&[a, a]), &no_lookup).eq([0]));
+    assert!(menu_rows(&[a], Some(&[b]), &no_lookup).next().is_none());
+    let lookup = |id| match id {
+        id if id == c => Some(0),
+        id if id == a => Some(1),
+        id if id == b || id == lent => Some(2),
+        _ => None,
+    };
+    for only in [
+        None,
+        Some(&[][..]),
+        Some(&[a]),
+        Some(&[missing]),
+        Some(&[lent]),
+        Some(&[b, missing, c, b, c]),
+        Some(&[a, a, lent]),
+    ] {
+        let expected = (0..players.len())
+            .filter(|&row| only.is_none_or(|ids| ids.contains(&players[row])))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            menu_rows(&players, only, &lookup).collect::<Vec<_>>(),
+            expected
+        );
+    }
+}
