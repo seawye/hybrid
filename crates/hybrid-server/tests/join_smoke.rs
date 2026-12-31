@@ -309,14 +309,20 @@ fn two_players_join_see_each_other_and_rejoin() {
     let (x, y, z) = join(&mut a);
     // The F3 debug ping is echoed with the same payload.
     let time = 0x0123_4567_89ab_cdef;
-    a.send(&hybrid_protocol::packets::play::serverbound::PingRequest { time });
-    a.until("pong_response", |p| match p {
-        ClientboundPlay::PongResponse(r) => {
-            assert_eq!(r.time, time);
-            Some(())
-        }
-        _ => None,
-    });
+    // Multiple pings in the same tick may share a flush. None may be lost or reordered.
+    let times = [time, time + 1, time + 2];
+    for time in times {
+        a.send(&hybrid_protocol::packets::play::serverbound::PingRequest { time });
+    }
+    for expected in times {
+        a.until("pong_response", |p| match p {
+            ClientboundPlay::PongResponse(r) => {
+                assert_eq!(r.time, expected);
+                Some(())
+            }
+            _ => None,
+        });
+    }
     let mut b = connect(&opener, "Bob");
     b.idle = Some(join(&mut b));
 
