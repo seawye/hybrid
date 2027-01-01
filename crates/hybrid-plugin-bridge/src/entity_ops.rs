@@ -77,17 +77,26 @@ pub(super) fn teleport(
     }
     let world = w.0.id();
     let id = any_entity(w.0.entities(), entity)?;
-    let target =
-        hybrid_command_exec::local_target(w.0.entities(), world, id).ok_or(status::NOT_FOUND)?;
     if to.world == u32::from(world.0) {
+        // Same-world movement only needs the kind. Building a selector target
+        // would also resolve names and item text for every animated display.
+        let is_player =
+            w.0.entities()
+                .store
+                .get(id)
+                .ok_or(status::NOT_FOUND)?
+                .kind()
+                == hybrid_data::entity::ids::PLAYER;
         let level = w.0.level_mut();
-        let moved = if target.is_player() {
+        let moved = if is_player {
             exec::teleport_local_player(level, id, pos, to.yaw, to.pitch, relatives, keep_vehicle)
         } else {
             exec::teleport_entity(level, id, pos, to.yaw, to.pitch, relatives, keep_vehicle)
         };
         return moved.then_some(()).ok_or(status::ERROR);
     }
+    let target =
+        hybrid_command_exec::local_target(w.0.entities(), world, id).ok_or(status::NOT_FOUND)?;
     let destination = exec::plugin_world(&w.1.parts(), to.world).ok_or(status::INVALID_ARGUMENT)?;
     if !target.is_player() {
         return Err(status::UNSUPPORTED);
