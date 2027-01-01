@@ -3,7 +3,7 @@
 //!
 //! A connection starts out writing whatever is queued as soon as it can. Once its owner calls
 //! [`Outbound::flush`] (a world at the end of each tick), the writer waits for the flushes
-//! instead: one wake-up and one write per tick, not one per packet.
+//! instead. Play pings can request an extra flush between ticks.
 
 use crate::compression::{self, AutoLevel};
 use crate::oversized::{self, Oversized};
@@ -312,6 +312,15 @@ impl Outbound {
         self.flushes.deferred.store(true, Ordering::Relaxed);
         if self.queued.load(Ordering::Relaxed) > 0 {
             self.flushes.wake();
+        }
+    }
+
+    /// Keep pongs in the ordinary FIFO. Notify retains one pending wake per writer,
+    /// and the tick gate also merges wakes. A time-based cooldown can strand a
+    /// second ping after the first batch has already drained.
+    pub(crate) fn send_pong(&self, time: i64) {
+        if self.send(&hybrid_protocol::packets::play::clientbound::PongResponse { time }) {
+            self.flush();
         }
     }
 

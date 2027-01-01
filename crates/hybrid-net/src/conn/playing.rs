@@ -103,9 +103,6 @@ impl Conn {
             g.joined();
         }
         let mut seq: u64 = 0;
-        // A play ping is handled here, independently of the world. Avoid holding
-        // its response until the next tick, but coalesce bursts on this connection.
-        let mut next_ping_flush = Instant::now();
         // What the client said about the plugins' packs before: their event needs the player.
         for (id, action) in self.packs.take_answers() {
             seq = seq.wrapping_add(1);
@@ -144,16 +141,7 @@ impl Conn {
                 ServerboundPlay::KeepAlive(k) => self.keepalive_answer(k.id)?,
                 // `handlePingRequest` answers on the network thread, like Vanilla.
                 ServerboundPlay::PingRequest(p) => {
-                    let sent = self
-                        .out
-                        .send(&play::clientbound::PongResponse { time: p.time });
-                    let now = Instant::now();
-                    if sent && now >= next_ping_flush {
-                        // Use the ordinary writer and tick gate, preserving FIFO order,
-                        // packet listeners and backpressure. Only the wakeup is limited.
-                        self.out.flush();
-                        next_ping_flush = now + std::time::Duration::from_millis(50);
-                    }
+                    self.out.send_pong(p.time);
                 }
                 ServerboundPlay::Unhandled { .. } => {}
                 packet => {

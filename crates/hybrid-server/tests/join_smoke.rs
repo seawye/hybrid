@@ -227,8 +227,37 @@ fn join(player: &mut Player) -> (f64, f64, f64) {
         matches!(first, ClientboundPlay::Login(_)),
         "first play packet is not login: {first:?}"
     );
-    let mut roots = Vec::new();
+    let mut held = false;
     let teleport = player.until("player_position", |p| match p {
+        ClientboundPlay::SetHeldSlot(_) => {
+            held = true;
+            None
+        }
+        ClientboundPlay::PlayerPosition(t) => Some(t.clone()),
+        _ => None,
+    });
+    assert!(held, "selected slot should precede the initial teleport");
+    let pos = teleport.change.position;
+    player.send(&AcceptTeleportation {
+        id: teleport.teleport_id,
+        x: pos.x,
+        y: pos.y,
+        z: pos.z,
+        y_rot: teleport.change.y_rot,
+        x_rot: teleport.change.x_rot,
+    });
+    let mut radius = false;
+    let mut simulation = false;
+    let mut roots = Vec::new();
+    player.until("commands", |p| match p {
+        ClientboundPlay::SetChunkCacheRadius(_) => {
+            radius = true;
+            None
+        }
+        ClientboundPlay::SetSimulationDistance(_) => {
+            simulation = true;
+            None
+        }
         ClientboundPlay::Commands(tree) => {
             let nodes = &tree.0.nodes;
             let root = usize::try_from(tree.0.root).ok().and_then(|i| nodes.get(i));
@@ -243,21 +272,15 @@ fn join(player: &mut Player) -> (f64, f64, f64) {
                         .collect()
                 })
                 .unwrap_or_default();
-            None
+            Some(())
         }
-        ClientboundPlay::PlayerPosition(t) => Some(t.clone()),
         _ => None,
     });
+    assert!(
+        radius && simulation,
+        "synchronize distances before commands"
+    );
     player.commands = roots;
-    let pos = teleport.change.position;
-    player.send(&AcceptTeleportation {
-        id: teleport.teleport_id,
-        x: pos.x,
-        y: pos.y,
-        z: pos.z,
-        y_rot: teleport.change.y_rot,
-        x_rot: teleport.change.x_rot,
-    });
     player.until("chunks", |p| {
         matches!(p, ClientboundPlay::LevelChunkWithLight(_)).then_some(())
     });
@@ -310,18 +333,19 @@ fn two_players_join_see_each_other_and_rejoin() {
     // The F3 debug ping is echoed with the same payload.
     let time = 0x0123_4567_89ab_cdef;
     // Multiple pings in the same tick may share a flush. None may be lost or reordered.
-    let times = [time, time + 1, time + 2];
-    for time in times {
-        a.send(&hybrid_protocol::packets::play::serverbound::PingRequest { time });
-    }
-    for expected in times {
-        a.until("pong_response", |p| match p {
-            ClientboundPlay::PongResponse(r) => {
-                assert_eq!(r.time, expected);
-                Some(())
-            }
-            _ => None,
-        });
+    for times in [&[time, time + 1, time + 2][..], &[time + 3][..]] {
+        for &time in times {
+            a.send(&hybrid_protocol::packets::play::serverbound::PingRequest { time });
+        }
+        for &expected in times {
+            a.until("pong_response", |p| match p {
+                ClientboundPlay::PongResponse(r) => {
+                    assert_eq!(r.time, expected);
+                    Some(())
+                }
+                _ => None,
+            });
+        }
     }
     let mut b = connect(&opener, "Bob");
     b.idle = Some(join(&mut b));

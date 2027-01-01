@@ -1,6 +1,33 @@
 use super::*;
 use hybrid_protocol::tap::{Interceptor, Mask};
 
+#[test]
+fn pong_wakes_again_after_drain_and_shares_a_gated_wake() {
+    use std::task::{Context, Waker};
+
+    let gate = Arc::new(TickGate::default());
+    let (out, mut rx, _) = Outbound::new(8 << 20, 1, Some(Arc::clone(&gate)), false);
+    out.flush();
+    let has_wake = || {
+        let mut wake = std::pin::pin!(out.flushes.notify.notified());
+        wake.as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_ready()
+    };
+    for time in [1, 2] {
+        out.send_pong(time);
+        assert!(has_wake());
+        assert!(matches!(rx.try_recv(), Ok(Out::Body(_))));
+    }
+    gate.hold();
+    out.send_pong(3);
+    out.send_pong(4);
+    assert!(!has_wake());
+    gate.release();
+    assert!(has_wake());
+    assert!(!has_wake());
+}
+
 /// A peer that stops reading makes the write fail after the timeout instead of hanging;
 /// one that reads gets everything.
 #[test]
