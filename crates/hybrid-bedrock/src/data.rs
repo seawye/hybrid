@@ -284,7 +284,7 @@ const SOUND_LIKE_BLOCK: &[(&str, &str)] = &[
     ("brittle_ice", "glass"),
     ("ice_crystal", "glass"),
     ("icicle", "glass"),
-    ("chiseled_hybrid", "stone"),
+    ("chiseled_soulshale", "stone"),
 ];
 
 /// Block sound actions: Java's and the one of the other block played for it.
@@ -478,7 +478,7 @@ const SINCE_26_70: &[&str] = &[
     "block.brittle_ice.",
     "block.ice_crystal.",
     "block.icicle.",
-    "block.chiseled_hybrid.",
+    "block.chiseled_soulshale.",
     "entity.ice_ball.",
     "mob.frostbite.",
     "mob.drowned.converted_to_zombie",
