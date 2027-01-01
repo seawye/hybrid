@@ -3,9 +3,9 @@
 
 #![no_main]
 
-use libfuzzer_sys::fuzz_target;
 use hybrid_protocol::State;
 use hybrid_protocol::frame::FrameDecoder;
+use libfuzzer_sys::fuzz_target;
 
 const STATES: [State; 5] = [
     State::Handshake,

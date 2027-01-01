@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       golden_regen:
-        description: Space separated scenario names to record again from Vanilla
+        description: Space separated Vanilla scenarios or stale to refresh outdated records
         required: false
         type: string
         default: ""
@@ -21,8 +21,9 @@ env:
 jobs:
   sync:
     name: Format, sync Cargo.lock/eggs/docs, run xtask lints & tests
+    if: github.ref_type == 'branch'
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -44,7 +45,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.8.2
 
       - name: Format workspace
-        run: cargo fmt --all
+        run: |
+          cargo fmt --all
+          cargo fmt --manifest-path fuzz/Cargo.toml
 
       - name: Sync Cargo.lock for workspace dependencies
         run: cargo update --workspace
@@ -67,7 +70,10 @@ jobs:
         env:
           GOLDEN_REGEN: ${{ inputs.golden_regen }}
         run: |
-          read -r -a names <<< "$GOLDEN_REGEN"
+          names=()
+          if [[ "$GOLDEN_REGEN" != "stale" ]]; then
+            read -r -a names <<< "$GOLDEN_REGEN"
+          fi
           cargo xtask golden regen "${names[@]}"
 
       - name: Regenerate Pterodactyl eggs and configuration docs
@@ -91,5 +97,5 @@ jobs:
             echo "No generated files changed."
           else
             git commit -m "chore: format, sync Cargo.lock, regenerate eggs and config docs"
-            git push origin HEAD:main
+            git push origin "HEAD:refs/heads/$GITHUB_REF_NAME"
           fi
