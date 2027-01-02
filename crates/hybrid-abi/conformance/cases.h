@@ -360,6 +360,7 @@ static void conf_fill_AnimationSpec(ConfCall *c, SoulAnimationSpec *r);
 static void conf_fill_AnvilState(ConfCall *c, SoulAnvilState *r);
 static void conf_fill_AttributeModifier(ConfCall *c, SoulAttributeModifier *r);
 static void conf_fill_BarSpec(ConfCall *c, SoulBarSpec *r);
+static void conf_fill_BinarySpawnSpec(ConfCall *c, SoulBinarySpawnSpec *r);
 static void conf_fill_BiomeSearch(ConfCall *c, SoulBiomeSearch *r);
 static void conf_fill_BlockActionSpec(ConfCall *c, SoulBlockActionSpec *r);
 static void conf_fill_BlockBox(ConfCall *c, SoulBlockBox *r);
@@ -496,6 +497,18 @@ static void conf_fill_BarSpec(ConfCall *c, SoulBarSpec *r) {
     r->color = (uint32_t)conf_uint(c, sizeof(uint32_t));
     r->style = (uint32_t)conf_uint(c, sizeof(uint32_t));
     r->flags = (uint32_t)conf_uint(c, sizeof(uint32_t));
+}
+static void conf_fill_BinarySpawnSpec(ConfCall *c, SoulBinarySpawnSpec *r) {
+    memset(r, 0, sizeof *r);
+    r->size = (uint32_t)sizeof *r;
+    r->kind = conf_key(c);
+    r->pos = conf_vec3(c);
+    r->yaw = (float)conf_float(c);
+    r->pitch = (float)conf_float(c);
+    r->uuid = conf_uuid(c);
+    r->flags = (uint32_t)conf_uint(c, sizeof(uint32_t));
+    r->teleport_duration = (int32_t)conf_int(c, sizeof(int32_t));
+    r->block_state = conf_state(c);
 }
 static void conf_fill_BiomeSearch(ConfCall *c, SoulBiomeSearch *r) {
     memset(r, 0, sizeof *r);
@@ -3516,6 +3529,20 @@ static SoulStatus conf_call_Entities_all_into(ConfCall *c, const void *table) {
     uint32_t *out = &o.v;
     conf_out(c, out, sizeof o.v, o.canary, CONF_OUT_VALUE);
     return conf_done(c, t->all_into(conf_ctx(c), a1, a2, a3, out));
+}
+
+static SoulStatus conf_call_Entities_spawn_binary(ConfCall *c, const void *table) {
+    const SoulEntities *t = (const SoulEntities *)table;
+    SoulWorldHandle a1;
+    a1 = conf_world(c);
+    const SoulBinarySpawnSpec *a2;
+    { SoulBinarySpawnSpec *p3 = (SoulBinarySpawnSpec *)conf_alloc(c, sizeof *p3);
+    conf_fill_BinarySpawnSpec(c, &(*p3));
+    a2 = p3; }
+    struct { SoulUuid v; uint8_t canary[CONF_CANARY]; } o;
+    SoulUuid *out = &o.v;
+    conf_out(c, out, sizeof o.v, o.canary, CONF_OUT_VALUE);
+    return conf_done(c, t->spawn_binary(conf_ctx(c), a1, a2, out));
 }
 
 static SoulStatus conf_call_Ai_target(ConfCall *c, const void *table) {
@@ -7674,7 +7701,7 @@ static const ConfInterface conf_interfaces[CONF_INTERFACES] = {
     {"hybrid.services", SOUL_SERVICES_MAJOR, SOUL_SERVICES_MINOR, sizeof(SoulServices), CONF_TIER_COMMON},
 };
 
-#define CONF_FUNCTIONS 596
+#define CONF_FUNCTIONS 597
 static const ConfFunction conf_functions[CONF_FUNCTIONS] = {
     {0, "data_dir", offsetof(SoulLifecycle, data_dir), CONF_TIER_CORE, CONF_OWNER_HOST, CONF_F_STR_OUT, conf_call_Lifecycle_data_dir},
     {0, "plugins", offsetof(SoulLifecycle, plugins), CONF_TIER_CORE, CONF_OWNER_HOST, CONF_F_LIST_OUT, conf_call_Lifecycle_plugins},
@@ -7905,6 +7932,7 @@ static const ConfFunction conf_functions[CONF_FUNCTIONS] = {
     {8, "prepared_data", offsetof(SoulEntities, prepared_data), CONF_TIER_COMMON, CONF_OWNER_GLOBAL, CONF_F_STR_OUT, conf_call_Entities_prepared_data},
     {8, "in_box_into", offsetof(SoulEntities, in_box_into), CONF_TIER_COMMON, CONF_OWNER_READ, CONF_F_CTX | CONF_F_WORLD_IN | CONF_F_SUBJECT_WORLD, conf_call_Entities_in_box_into},
     {8, "all_into", offsetof(SoulEntities, all_into), CONF_TIER_COMMON, CONF_OWNER_READ, CONF_F_CTX | CONF_F_WORLD_IN | CONF_F_SUBJECT_WORLD, conf_call_Entities_all_into},
+    {8, "spawn_binary", offsetof(SoulEntities, spawn_binary), CONF_TIER_COMMON, CONF_OWNER_WRITE, CONF_F_CTX | CONF_F_WORLD_IN | CONF_F_SUBJECT_WORLD, conf_call_Entities_spawn_binary},
     {9, "target", offsetof(SoulAi, target), CONF_TIER_COMMON, CONF_OWNER_READ, CONF_F_CTX, conf_call_Ai_target},
     {9, "set_target", offsetof(SoulAi, set_target), CONF_TIER_COMMON, CONF_OWNER_WRITE, CONF_F_CTX, conf_call_Ai_set_target},
     {9, "navigate", offsetof(SoulAi, navigate), CONF_TIER_COMMON, CONF_OWNER_WRITE, CONF_F_CTX, conf_call_Ai_navigate},

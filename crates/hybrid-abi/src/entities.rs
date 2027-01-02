@@ -6,6 +6,15 @@ use super::prelude::*;
 decl! {
     types {}
     consts {
+        /// Since 1.23. Initial settings for [`BinarySpawnSpec`].
+        pub mod spawn_flag: u32 {
+            /// Only visible to players explicitly shown the entity.
+            HIDDEN_BY_DEFAULT = 1,
+            /// Disable gravity.
+            NO_GRAVITY = 2,
+            /// Do not save this entity with its chunk.
+            NOT_PERSISTENT = 4,
+        }
         /// Properties of entities for `get` and `set` (players too; the `PLAYER_*` ones only
         /// players). Flags are [`value_tag::BOOL`], counts [`value_tag::INT`], the others
         /// [`value_tag::FLOAT`] unless they say otherwise; `set` converts numbers.
@@ -978,6 +987,27 @@ decl! {
             /// Data as `/summon` takes it (SNBT); empty for none.
             pub nbt: Str,
         }
+        /// Since 1.23. Initial entity data without SNBT.
+        pub struct BinarySpawnSpec {
+            /// Size of this record in bytes.
+            pub size: u32,
+            /// Entity type key.
+            pub kind: Key,
+            /// Spawn position.
+            pub pos: Vec3,
+            /// Yaw in degrees.
+            pub yaw: f32,
+            /// Pitch in degrees.
+            pub pitch: f32,
+            /// Entity UUID or [`Uuid::NIL`] for a fresh UUID.
+            pub uuid: Uuid,
+            /// Bits of [`spawn_flag`]. Unknown bits are rejected.
+            pub flags: u32,
+            /// Display interpolation ticks (0 through 59), zero for other types.
+            pub teleport_duration: i32,
+            /// Numeric state for a block display, zero otherwise.
+            pub block_state: BlockState,
+        }
         /// An entity as `in_box` reports it.
         pub struct EntityInfo {
             /// Its UUID.
@@ -1043,7 +1073,7 @@ output_by_pointer!(AttributeValue);
 
 interface! {
     /// Entities on their owner.
-    pub interface Entities = "hybrid.entities" (1, 22), export hybrid_entities {
+    pub interface Entities = "hybrid.entities" (1, 23), export hybrid_entities {
         /// Where the entity is.
         fn location(ctx: Ctx, entity: Uuid) -> Location [read(entity)];
         /// Its type.
@@ -1180,6 +1210,8 @@ interface! {
         /// ones being moved between worlds) of one type ([`key::NONE`]: any), as
         /// `in_box_into` writes them.
         fn all_into(ctx: Ctx, world: WorldHandle, kind: Key, found: ItemsMut<EntityInfo>) -> u32 [read(world)];
+        /// Since 1.23. Like `spawn`, using typed initial data without parsing SNBT.
+        fn spawn_binary(ctx: Ctx, world: WorldHandle, spec: In<BinarySpawnSpec>) -> Uuid [write(world)];
     }
 }
 

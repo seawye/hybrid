@@ -1,4 +1,7 @@
-abi 1.22
+abi 1.23
+const spawn_flag::HIDDEN_BY_DEFAULT: u32 = 1
+const spawn_flag::NO_GRAVITY: u32 = 2
+const spawn_flag::NOT_PERSISTENT: u32 = 4
 const prop::HEALTH: u32 = 1
 const prop::MAX_HEALTH: u32 = 2
 const prop::ABSORPTION: u32 = 3
@@ -334,6 +337,16 @@ struct SpawnSpec size=56 align=8
   yaw: f32 @32
   pitch: f32 @36
   nbt: Str @40
+struct BinarySpawnSpec size=72 align=8
+  size: u32 @0
+  kind: Key @4
+  pos: Vec3 @8
+  yaw: f32 @32
+  pitch: f32 @36
+  uuid: Uuid @40
+  flags: u32 @56
+  teleport_duration: i32 @60
+  block_state: BlockState @64
 struct EntityInfo size=56 align=8
   uuid: Uuid @0
   pos: Vec3 @16
@@ -360,7 +373,7 @@ struct ActionSpec size=64 align=8
   target: Uuid @16
   pos: BlockPos @32
   data: Str @48
-struct Entities size=424 align=8
+struct Entities size=432 align=8
   location(ctx:Ctx,entity:Uuid)->Location [read(entity)] @8
   kind(ctx:Ctx,entity:Uuid)->Key [read(entity)] @16
   teleport(ctx:Ctx,entity:Uuid,to:In<Location>) [write(entity)] @24
@@ -413,3 +426,4 @@ struct Entities size=424 align=8
   prepared_data(plugin:PluginId,draft:u64)->Str [global] @400
   in_box_into(ctx:Ctx,world:WorldHandle,area:Aabb,kind:Key,found:ItemsMut<EntityInfo>)->u32 [read(world)] @408
   all_into(ctx:Ctx,world:WorldHandle,kind:Key,found:ItemsMut<EntityInfo>)->u32 [read(world)] @416
+  spawn_binary(ctx:Ctx,world:WorldHandle,spec:In<BinarySpawnSpec>)->Uuid [write(world)] @424

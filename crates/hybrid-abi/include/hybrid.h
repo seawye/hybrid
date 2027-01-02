@@ -261,6 +261,7 @@ typedef struct SoulServerStats SoulServerStats;
 typedef struct SoulAccessEntry SoulAccessEntry;
 typedef struct SoulDamageSpec SoulDamageSpec;
 typedef struct SoulSpawnSpec SoulSpawnSpec;
+typedef struct SoulBinarySpawnSpec SoulBinarySpawnSpec;
 typedef struct SoulEntityInfo SoulEntityInfo;
 typedef struct SoulAttributeValue SoulAttributeValue;
 typedef struct SoulAttributeModifier SoulAttributeModifier;
@@ -8351,6 +8352,48 @@ struct SoulSpawnSpec {
 };
 
 /**
+ * Since 1.23. Initial entity data without SNBT.
+ */
+struct SoulBinarySpawnSpec {
+    /**
+     * Size of this record in bytes.
+     */
+    uint32_t size;
+    /**
+     * Entity type key.
+     */
+    SoulKey kind;
+    /**
+     * Spawn position.
+     */
+    SoulVec3 pos;
+    /**
+     * Yaw in degrees.
+     */
+    float yaw;
+    /**
+     * Pitch in degrees.
+     */
+    float pitch;
+    /**
+     * Entity UUID or `Uuid::NIL` for a fresh UUID.
+     */
+    SoulUuid uuid;
+    /**
+     * Bits of `spawn_flag`. Unknown bits are rejected.
+     */
+    uint32_t flags;
+    /**
+     * Display interpolation ticks (0 through 59), zero for other types.
+     */
+    int32_t teleport_duration;
+    /**
+     * Numeric state for a block display, zero otherwise.
+     */
+    SoulBlockState block_state;
+};
+
+/**
  * An entity as `in_box` reports it.
  */
 struct SoulEntityInfo {
@@ -13008,7 +13051,7 @@ struct SoulServer {
 /* Tier: common. */
 #define SOUL_ENTITIES_NAME "hybrid.entities"
 #define SOUL_ENTITIES_MAJOR 1
-#define SOUL_ENTITIES_MINOR 22
+#define SOUL_ENTITIES_MINOR 23
 struct SoulEntities {
     uint32_t size;
     uint16_t major;
@@ -13253,6 +13296,10 @@ struct SoulEntities {
      * `in_box_into` writes them.
      */
     SoulStatus (*all_into)(SoulContext *ctx, SoulWorldHandle world, SoulKey kind, SoulItemsMut_EntityInfo found, uint32_t *out);
+    /**
+     * Since 1.23. Like `spawn`, using typed initial data without parsing SNBT.
+     */
+    SoulStatus (*spawn_binary)(SoulContext *ctx, SoulWorldHandle world, const SoulBinarySpawnSpec *spec, SoulUuid *out);
 };
 
 /**
@@ -16807,6 +16854,13 @@ struct SoulServices {
 #define SOUL_ACCESS_LIST_BAN 2u
 #define SOUL_ACCESS_LIST_IP_BAN 3u
 #define SOUL_ACCESS_LIST_WHITELIST_ON 4u
+
+/**
+ * Since 1.23. Initial settings for `BinarySpawnSpec`.
+ */
+#define SOUL_SPAWN_FLAG_HIDDEN_BY_DEFAULT 1u
+#define SOUL_SPAWN_FLAG_NO_GRAVITY 2u
+#define SOUL_SPAWN_FLAG_NOT_PERSISTENT 4u
 
 /**
  * Properties of entities for `get` and `set` (players too; the `PLAYER_*` ones only

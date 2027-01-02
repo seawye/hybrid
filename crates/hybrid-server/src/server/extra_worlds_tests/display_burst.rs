@@ -1,8 +1,8 @@
 use super::*;
 use crate::plugins::PluginWorld;
-use hybrid_abi::entities::SpawnSpec;
+use hybrid_abi::entities::{BinarySpawnSpec, SpawnSpec, spawn_flag};
 use hybrid_game::player::PacketSink;
-use hybrid_plugin_host::api::{EntitiesWrite, Owned, keys};
+use hybrid_plugin_host::api::{EntitiesRead, EntitiesWrite, Owned, PlayersWrite, keys};
 use hybrid_protocol::packets::play::clientbound::AddEntity;
 use hybrid_protocol::{Packet, SharedPacket};
 use std::sync::Arc;
@@ -114,6 +114,63 @@ fn plugin_display_burst() {
     }
     server.step_once();
     assert_eq!(sink.0.load(Ordering::Relaxed), 512 * 8);
+
+    let Worlds::Sequential(worlds) = &mut server.worlds else {
+        unreachable!()
+    };
+    let w = worlds[0].as_mut().unwrap();
+    let mut plugin = PluginWorld(w, &*server.frame);
+    let stone = hybrid_data::block::ids::STONE.default_state();
+    let mut spec = BinarySpawnSpec {
+        size: hybrid_abi::size_of::<BinarySpawnSpec>(),
+        kind,
+        pos: Vec3 {
+            x: 4.0,
+            y: 84.0,
+            z: 12.0,
+        },
+        yaw: 0.0,
+        pitch: 0.0,
+        uuid: Uuid::NIL,
+        flags: spawn_flag::NO_GRAVITY | spawn_flag::HIDDEN_BY_DEFAULT | spawn_flag::NOT_PERSISTENT,
+        teleport_duration: 4,
+        block_state: u32::from(stone.0),
+    };
+    sink.0.store(0, Ordering::Relaxed);
+    ids.clear();
+    let begin = Instant::now();
+    for i in 0..512 {
+        spec.pos.x = 4.0 + f64::from(i % 8);
+        spec.pos.y = 84.0 + f64::from(i / 8 % 8);
+        ids.push(
+            EntitiesWrite::spawn_binary(&mut plugin, world, &spec)
+                .unwrap()
+                .to_u128(),
+        );
+    }
+    println!("512 hidden binary display spawns: {:?}", begin.elapsed());
+    let display = Uuid::from_u128(ids[0]);
+    let data = EntitiesRead::nbt(&plugin, display).unwrap();
+    let data = hybrid_nbt::snbt::parse_compound(&data).unwrap();
+    assert_eq!(
+        data.get("teleport_duration"),
+        Some(&hybrid_nbt::Tag::Int(4))
+    );
+    assert_eq!(
+        data.get("block_state")
+            .and_then(hybrid_game::level::block_entity::read_state_codec),
+        Some(stone)
+    );
+    PlayersWrite::set_entity_hidden(&mut plugin, Uuid::from_u128(1), display, false).unwrap();
+    let entities = &w.level().entities;
+    let first = entities.store.by_uuid(ids[0]).unwrap();
+    let flags = entities.store.get(first).unwrap().flags();
+    assert!(flags.contains(hybrid_world::entity::EntityFlags::HIDDEN_BY_DEFAULT));
+    assert!(flags.contains(hybrid_world::entity::EntityFlags::NO_GRAVITY));
+    assert!(!entities.paper(first).unwrap().saved);
+    assert_eq!(sink.0.load(Ordering::Relaxed), 0);
+    server.step_once();
+    assert_eq!(sink.0.load(Ordering::Relaxed), 1);
     server.shutdown();
     let _ = fs::remove_dir_all(dir);
 }

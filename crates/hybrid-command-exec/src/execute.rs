@@ -1116,6 +1116,11 @@ fn plugin_data(
     if reason != hybrid_abi::events::spawn_reason::PLUGIN {
         return;
     }
+    if nbt.get_bool_or("Hybrid.HiddenByDefault", false)
+        && let Some(mut entity) = entities.store.get_mut(id)
+    {
+        entity.set_flags(hybrid_world::entity::EntityFlags::HIDDEN_BY_DEFAULT, true);
+    }
     if !nbt.get_bool_or("Bukkit.persist", true) {
         entities.change_paper(id, |state| state.saved = false);
     }
