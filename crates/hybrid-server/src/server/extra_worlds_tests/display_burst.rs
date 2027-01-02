@@ -4,7 +4,7 @@ use hybrid_abi::entities::{BinarySpawnSpec, SpawnSpec, spawn_flag};
 use hybrid_game::player::PacketSink;
 use hybrid_plugin_host::api::{EntitiesRead, EntitiesWrite, Owned, PlayersWrite, keys};
 use hybrid_protocol::packets::play::clientbound::AddEntity;
-use hybrid_protocol::{Packet, SharedPacket};
+use hybrid_protocol::{Decode, Packet, Reader, SharedPacket};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -13,7 +13,12 @@ struct Spawns(AtomicUsize);
 
 impl Spawns {
     fn observe(&self, body: &[u8]) -> bool {
-        if hybrid_protocol::tap::packet_id(body) == Some(AddEntity::ID) {
+        // Other entities (including viewers) can enter tracking on the same tick.
+        let mut reader = Reader::new(body);
+        if reader.varint().unwrap() == AddEntity::ID
+            && AddEntity::decode(&mut reader).unwrap().entity_type
+                == i32::from(hybrid_data::entity::ids::BLOCK_DISPLAY.0)
+        {
             self.0.fetch_add(1, Ordering::Relaxed);
         }
         true
