@@ -15,6 +15,10 @@ use std::sync::Arc;
 /// Everything the configuration phase sends besides per-connection packets.
 #[derive(Debug, Clone)]
 pub struct ConfigurationData {
+    sync: Option<(
+        hybrid_protocol::packets::configuration::serverbound::CustomPayload,
+        Arc<SharedPacket>,
+    )>,
     pub(crate) offered_packs: Vec<KnownPack>,
     pub(crate) features: Arc<SharedPacket>,
     pub(crate) select_known_packs: Arc<SharedPacket>,
@@ -36,6 +40,7 @@ impl ConfigurationData {
     ) -> Self {
         let shared = |body: Vec<u8>| Arc::new(SharedPacket::new(body));
         Self {
+            sync: None,
             select_known_packs: shared(encode_body(&SelectKnownPacks {
                 packs: offered_packs.clone(),
             })),
@@ -51,6 +56,27 @@ impl ConfigurationData {
                 .collect(),
             tags: shared(encode_body(tags)),
         }
+    }
+
+    /// Offer a single snapshot to clients requesting this exact Hybrid registry.
+    /// Replaces any previous snapshot. Vanilla registry packets stay unchanged.
+    pub fn with_content_registry(
+        mut self,
+        registry: &hybrid_data::content::ContentRegistry,
+    ) -> hybrid_protocol::Result<Self> {
+        use hybrid_protocol::registry_sync;
+        let request = registry_sync::request(registry.base())?;
+        let packet = registry_sync::response(registry)?;
+        self.sync = Some((request, Arc::new(SharedPacket::new(encode_body(&packet)))));
+        Ok(self)
+    }
+
+    pub(crate) fn registry_response(
+        &self,
+        request: &hybrid_protocol::packets::configuration::serverbound::CustomPayload,
+    ) -> Option<&Arc<SharedPacket>> {
+        let (expected, packet) = self.sync.as_ref()?;
+        (request == expected).then_some(packet)
     }
 
     /// The same data with other tags (`/reload`).
@@ -202,4 +228,33 @@ pub fn network_tags(packs: &LoadedPacks) -> Vec<RegistryTags> {
         });
     }
     tags
+}
+
+#[cfg(test)]
+mod sync_tests {
+    use super::*;
+    use hybrid_data::content::ContentRegistry;
+    use hybrid_data::registry::{BLOCK, ITEM};
+    use hybrid_protocol::registry_sync::request;
+
+    #[test]
+    fn server_requires_explicit_snapshot_and_exact_request() {
+        let tags = UpdateTags { registries: vec![] };
+        let data = ConfigurationData::new(vec![], vec![], &[], &[], &tags);
+        let mut query = request(&BLOCK).unwrap();
+        assert!(data.registry_response(&query).is_none());
+        let registry = ContentRegistry::restore(&BLOCK, ["mod:ore"]).unwrap();
+        let enabled = data
+            .with_content_registry(&registry)
+            .unwrap()
+            .with_tags(&tags);
+        assert!(enabled.registry_response(&query).is_some());
+        assert!(
+            enabled
+                .registry_response(&request(&ITEM).unwrap())
+                .is_none()
+        );
+        query.data.0.push(1);
+        assert!(enabled.registry_response(&query).is_none());
+    }
 }

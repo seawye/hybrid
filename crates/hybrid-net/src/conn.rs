@@ -1173,6 +1173,7 @@ impl Conn {
             Some(self.shared.config.configuration_timeout),
         );
         let data = self.shared.configuration();
+        let mut registry_sent = false;
         let mut task = if again {
             self.next_task(Task::ResourcePack, &info)
         } else {
@@ -1219,6 +1220,14 @@ impl Conn {
                 }
                 ServerboundConfiguration::KeepAlive(k) => self.keepalive_answer(k.id)?,
                 ServerboundConfiguration::CustomPayload(p) => {
+                    if task == Task::KnownPacks
+                        && !registry_sent
+                        && self.adapter.is_none()
+                        && let Some(packet) = data.registry_response(&p)
+                    {
+                        self.out.send_shared(packet);
+                        registry_sent = true;
+                    }
                     if p.channel.as_str() == "minecraft:brand"
                         && let Ok(brand) =
                             hybrid_protocol::codec::Reader::new(&p.data.0).string(128)

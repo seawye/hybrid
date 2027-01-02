@@ -234,12 +234,43 @@ impl<S: Read + Write> TestClient<S> {
     /// Runs the configuration phase like a Vanilla client: answers known packs, keepalives and
     /// pings, and acknowledges the finish, ending in the play state.
     pub fn configure(&mut self) -> ClientResult<()> {
+        self.configure_inner(None).map(|_| ())
+    }
+
+    /// Request one Hybrid mapping before answering known packs. Servers without
+    /// the extension complete configuration normally and return no mapping.
+    pub fn configure_with_registry(
+        &mut self,
+        base: &'static hybrid_data::registry::Registry,
+    ) -> ClientResult<Option<hybrid_data::content::ContentRegistry>> {
+        self.configure_inner(Some(base))
+    }
+
+    fn configure_inner(
+        &mut self,
+        base: Option<&'static hybrid_data::registry::Registry>,
+    ) -> ClientResult<Option<hybrid_data::content::ContentRegistry>> {
+        use crate::registry_sync;
+        let mut mapping = None;
+        if let Some(base) = base {
+            self.send(&registry_sync::request(base)?)?;
+        }
         self.send(&csb::ClientInformation(
             crate::packets::common::ClientInfo::default(),
         ))?;
         loop {
             let packet = ClientboundConfiguration::decode(&self.recv_raw()?)?;
             match packet {
+                ClientboundConfiguration::CustomPayload(p)
+                    if base.is_some() && p.channel.as_str() == registry_sync::CHANNEL =>
+                {
+                    if mapping.is_some() {
+                        return Err(ClientError::Unexpected("duplicate registry mapping"));
+                    }
+                    if let Some(base) = base {
+                        mapping = Some(registry_sync::decode(base, &p)?);
+                    }
+                }
                 ClientboundConfiguration::SelectKnownPacks(p) => {
                     self.send(&csb::SelectKnownPacks { packs: p.packs })?;
                 }
@@ -265,7 +296,7 @@ impl<S: Read + Write> TestClient<S> {
                 ClientboundConfiguration::FinishConfiguration(_) => {
                     self.send(&csb::FinishConfiguration)?;
                     self.state = State::Play;
-                    return Ok(());
+                    return Ok(mapping);
                 }
                 ClientboundConfiguration::CookieRequest(c) => {
                     self.send(&csb::CookieResponse {
