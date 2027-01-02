@@ -250,12 +250,23 @@ impl From<&abi::inventories::Holder> for Subject {
     }
 }
 
+/// Membership in the connected component at callback entry.
+pub type RegionFilter = Box<dyn Fn(BlockPos) -> bool>;
+
 /// What a world tells about itself for the owner checks.
 pub trait Owned {
     /// The world's handle.
     fn handle(&self) -> WorldHandle;
     /// Whether this world owns `subject` now.
     fn owns(&self, subject: &Subject) -> bool;
+    /// Per-world scheduling has no additional block restriction.
+    fn region_filter(&self, _anchor: BlockPos) -> Option<RegionFilter> {
+        None
+    }
+    /// Resolve live positions on each access, including after a teleport.
+    fn entity_position(&self, _id: Uuid) -> Option<BlockPos> {
+        None
+    }
     /// The answer of a `[write]` function this world does not implement: `UNSUPPORTED`; a
     /// view that cannot write (a read-only view of a ticking world) answers `WRONG_OWNER`.
     fn missing_write(&self) -> Error {
@@ -439,6 +450,41 @@ fn with_context(raw: abi::Ctx, f: impl FnOnce(&mut CallCtx<'_, '_>) -> Result<()
     f(&mut ctx)
 }
 
+fn check_region(
+    contains: &dyn Fn(BlockPos) -> bool,
+    subject: &Subject,
+    write: bool,
+    position: impl FnOnce(Uuid) -> Option<BlockPos>,
+) -> Result<()> {
+    let allowed = match *subject {
+        Subject::Block(_, pos) => contains(pos),
+        Subject::Entity(id) => position(id).is_some_and(contains),
+        Subject::World(_) => !write,
+        Subject::Any => true,
+    };
+    allowed.then_some(()).ok_or_else(Error::wrong_owner)
+}
+
+#[test]
+fn region_access_follows_entity_and_refuses_foreign_writes() {
+    let pos = |x| BlockPos { x, y: 0, z: 0 };
+    let here = |p: BlockPos| p.x < 0;
+    let entity = Subject::Entity(Uuid::from_u128(1));
+    assert!(check_region(&here, &entity, true, |_| Some(pos(-1))).is_ok());
+    for subject in [
+        entity,
+        Subject::Block(WorldHandle::NONE, pos(1)),
+        Subject::World(WorldHandle::NONE),
+    ] {
+        assert_eq!(
+            check_region(&here, &subject, true, |_| Some(pos(1)))
+                .unwrap_err()
+                .code,
+            abi::status::WRONG_OWNER
+        );
+    }
+}
+
 /// Runs `f` on the world of a context that owns `subject`.
 pub(crate) fn on_owner<R>(
     ctx: &mut CallCtx<'_, '_>,
@@ -447,6 +493,15 @@ pub(crate) fn on_owner<R>(
     f: impl FnOnce(&mut dyn World) -> Result<R>,
 ) -> Result<R> {
     if let Some(world) = ctx.world.as_deref_mut() {
+        if let Some(filter) = &ctx.filter {
+            if !world.owns(subject) {
+                return Err(Error::wrong_owner());
+            }
+            check_region(filter.as_ref(), subject, write, |id| {
+                world.entity_position(id)
+            })?;
+            return f(world);
+        }
         if world.owns(subject) {
             return f(world);
         }

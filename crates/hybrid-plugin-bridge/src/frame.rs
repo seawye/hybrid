@@ -245,6 +245,8 @@ impl dyn PluginFrame {
 /// A world as its owner lends it to a plugin call, implemented by the server's world: the
 /// world's game state ([`WorldPorts`]) plus what only plugins need.
 pub trait PluginPorts: WorldPorts {
+    /// Snapshot only for regional plugin callbacks at the world barrier.
+    fn region_partition(&self) -> Option<hybrid_world::regions::ThreadedRegionizer>;
     /// Break a loaded block with this world's player, returning the removal result.
     fn break_as_player(&mut self, player: u128, pos: hybrid_base::BlockPos) -> bool;
     /// The server's frame.

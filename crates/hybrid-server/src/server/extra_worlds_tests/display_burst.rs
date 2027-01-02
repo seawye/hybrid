@@ -45,9 +45,18 @@ impl PacketSink for Spawns {
 #[test]
 fn plugin_display_burst() {
     let (dir, mut server) = start("display-burst", "");
-    let sink = Arc::new(Spawns::default());
-    let _clients: Vec<_> = (1..=8)
-        .map(|uuid| {
+    let sinks: Vec<_> = (0..8).map(|_| Arc::new(Spawns::default())).collect();
+    let count = || {
+        sinks
+            .iter()
+            .map(|s| s.0.load(Ordering::Relaxed))
+            .sum::<usize>()
+    };
+    let reset = || sinks.iter().for_each(|s| s.0.store(0, Ordering::Relaxed));
+    let _clients: Vec<_> = sinks
+        .iter()
+        .zip(1..=8)
+        .map(|(sink, uuid)| {
             server.join_new_at(
                 &format!("Viewer{uuid}"),
                 uuid,
@@ -84,7 +93,7 @@ fn plugin_display_burst() {
     let mut plugin = PluginWorld(w, &*server.frame);
     let world = plugin.handle();
     let kind = keys::intern("minecraft:block_display").unwrap();
-    sink.0.store(0, Ordering::Relaxed);
+    reset();
     let begin = Instant::now();
     let mut ids = Vec::with_capacity(512);
     for i in 0..512 {
@@ -109,16 +118,16 @@ fn plugin_display_burst() {
         );
     }
     println!("512 plugin display spawns: {:?}", begin.elapsed());
-    assert_eq!(sink.0.load(Ordering::Relaxed), 0);
+    assert_eq!(count(), 0);
     let entities = &w.level_mut().entities;
     let first = entities.store.by_uuid(ids[0]).unwrap();
     // A dependent effect forces one early spawn. A second lookup cannot resend it.
     for _ in 0..2 {
         assert_eq!(entities.pair_now(first).unwrap().len(), 8);
-        assert_eq!(sink.0.load(Ordering::Relaxed), 8);
+        assert_eq!(count(), 8);
     }
     server.step_once();
-    assert_eq!(sink.0.load(Ordering::Relaxed), 512 * 8);
+    assert_eq!(count(), 512 * 8);
 
     let Worlds::Sequential(worlds) = &mut server.worlds else {
         unreachable!()
@@ -141,19 +150,23 @@ fn plugin_display_burst() {
         teleport_duration: 4,
         block_state: u32::from(stone.0),
     };
-    sink.0.store(0, Ordering::Relaxed);
+    reset();
     ids.clear();
     let begin = Instant::now();
     for i in 0..512 {
         spec.pos.x = 4.0 + f64::from(i % 8);
         spec.pos.y = 84.0 + f64::from(i / 8 % 8);
-        ids.push(
-            EntitiesWrite::spawn_binary(&mut plugin, world, &spec)
-                .unwrap()
-                .to_u128(),
-        );
+        let display = EntitiesWrite::spawn_binary(&mut plugin, world, &spec).unwrap();
+        let viewer = Uuid::from_u128(u128::try_from(i / 64 + 1).unwrap());
+        PlayersWrite::set_entity_hidden(&mut plugin, viewer, display, false).unwrap();
+        ids.push(display.to_u128());
     }
-    println!("512 hidden binary display spawns: {:?}", begin.elapsed());
+    let elapsed = begin.elapsed();
+    println!("512 binary display spawns and shows: {elapsed:?}");
+    // Only enforce a wall-clock budget on optimized builds.
+    if !cfg!(debug_assertions) {
+        assert!(elapsed < Duration::from_millis(30), "{elapsed:?}");
+    }
     let display = Uuid::from_u128(ids[0]);
     let data = EntitiesRead::nbt(&plugin, display).unwrap();
     let data = hybrid_nbt::snbt::parse_compound(&data).unwrap();
@@ -166,16 +179,17 @@ fn plugin_display_burst() {
             .and_then(hybrid_game::level::read_state_codec),
         Some(stone)
     );
-    PlayersWrite::set_entity_hidden(&mut plugin, Uuid::from_u128(1), display, false).unwrap();
     let entities = &w.level().entities;
     let first = entities.store.by_uuid(ids[0]).unwrap();
     let flags = entities.store.get(first).unwrap().flags();
     assert!(flags.contains(hybrid_world::entity::EntityFlags::HIDDEN_BY_DEFAULT));
     assert!(flags.contains(hybrid_world::entity::EntityFlags::NO_GRAVITY));
     assert!(!entities.paper(first).unwrap().saved);
-    assert_eq!(sink.0.load(Ordering::Relaxed), 0);
+    assert_eq!(count(), 0);
     server.step_once();
-    assert_eq!(sink.0.load(Ordering::Relaxed), 1);
+    for sink in &sinks {
+        assert_eq!(sink.0.load(Ordering::Relaxed), 64);
+    }
     server.shutdown();
     let _ = fs::remove_dir_all(dir);
 }

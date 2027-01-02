@@ -10,6 +10,8 @@ use crate::{GlobalWorlds, Plugin};
 /// What a callback may touch: when the call runs on a world's owner, that world; when it runs
 /// on the global owner, every loaded world.
 pub(crate) struct CallCtx<'w, 'p> {
+    pub(crate) region: Option<abi::BlockPos>,
+    pub(crate) filter: Option<crate::api::RegionFilter>,
     pub(crate) world: Option<&'w mut dyn crate::api::World>,
     /// Every loaded world, for a callback of the global owner.
     pub(crate) worlds: Option<&'w mut dyn GlobalWorlds>,
@@ -22,6 +24,8 @@ pub(crate) struct CallCtx<'w, 'p> {
 impl<'w, 'p> CallCtx<'w, 'p> {
     pub(crate) fn new(world: Option<&'w mut dyn crate::api::World>, plugin: &'p Plugin) -> Self {
         CallCtx {
+            region: None,
+            filter: None,
             world,
             worlds: None,
             exclusive: false,
@@ -33,6 +37,8 @@ impl<'w, 'p> CallCtx<'w, 'p> {
     /// A context of the global owner, with every loaded world.
     pub(crate) fn global(worlds: &'w mut dyn GlobalWorlds, plugin: &'p Plugin) -> Self {
         CallCtx {
+            region: None,
+            filter: None,
             world: None,
             worlds: Some(worlds),
             exclusive: true,
@@ -48,6 +54,8 @@ impl<'w, 'p> CallCtx<'w, 'p> {
             CallCtx::global(worlds, plugin)
         } else {
             CallCtx {
+                region: None,
+                filter: None,
                 world: None,
                 worlds: None,
                 exclusive: false,

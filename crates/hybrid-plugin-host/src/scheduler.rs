@@ -74,6 +74,7 @@ struct Task {
     period: u64,
     /// The entity an entity task follows.
     entity: Option<u128>,
+    region: Option<abi::BlockPos>,
     /// Runs on a background thread (waits on the global queue while delayed).
     background: bool,
     run: abi::scheduler::TaskFn,
@@ -113,6 +114,7 @@ pub(crate) struct Request {
     queue: Queue,
     generation: Option<u32>,
     entity: Option<u128>,
+    region: Option<abi::BlockPos>,
     background: bool,
     delay: u64,
     period: u64,
@@ -153,6 +155,7 @@ impl Request {
                 queue,
                 generation: None,
                 entity: None,
+                region: None,
                 background: false,
                 delay: 0,
                 period: 0,
@@ -192,6 +195,7 @@ impl Request {
             queue,
             generation,
             entity,
+            region: (owner.kind == abi::owner::REGION).then_some(owner.pos),
             background: owner.kind == abi::owner::BACKGROUND,
             delay: spec.delay_ticks,
             period: spec.period_ticks,
@@ -417,6 +421,7 @@ impl Tasks {
             plugin: plugin.local,
             period: request.period,
             entity: request.entity,
+            region: request.region,
             background: request.background,
             run: request.run,
             retired: request.retired,
@@ -742,6 +747,7 @@ impl Tasks {
             plugin: plugin.local,
             period: 0,
             entity: None,
+            region: None,
             background: false,
             run: spec.run,
             retired: None,
@@ -842,6 +848,16 @@ fn run_with(
         return status::NOT_FOUND;
     };
     let mut ctx = CallCtx::new(world, &plugin);
+    if let Some(pos) = task.region
+        && let Some(owner) = ctx.world.as_deref()
+        && let Some(filter) = owner.region_filter(pos)
+    {
+        if !filter(pos) {
+            return status::WRONG_OWNER;
+        }
+        ctx.region = Some(pos);
+        ctx.filter = Some(filter);
+    }
     call_task(&plugin, task, f, &mut ctx)
 }
 
@@ -894,6 +910,14 @@ pub(crate) fn current(ctx: &mut CallCtx<'_, '_>) -> abi::Owner {
         entity: abi::Uuid::from_u128(0),
     };
     if let Some(world) = ctx.world.as_deref_mut() {
+        if let Some(pos) = ctx.region {
+            return abi::Owner {
+                kind: abi::owner::REGION,
+                world: world.handle(),
+                pos,
+                ..none
+            };
+        }
         return abi::Owner {
             kind: abi::owner::WORLD,
             world: world.handle(),
@@ -948,12 +972,28 @@ mod tests {
         }
     }
 
+    #[test]
+    fn region_task_preserves_anchor_and_generation() {
+        let host = crate::PluginHost::empty();
+        let mut s = spec(abi::owner::REGION, 1, 2);
+        s.owner.world = abi::WorldHandle {
+            index: 3,
+            generation: 7,
+        };
+        s.owner.pos.x = -513;
+        let request = Request::new(&host.inner, &s, 0).unwrap();
+        assert_eq!(request.region.unwrap().x, -513);
+        assert_eq!(request.generation, Some(7));
+        assert_eq!(request.queue, Queue::World(3));
+    }
+
     fn task(id: u64) -> Task {
         Task {
             id,
             plugin: u32::MAX,
             period: 0,
             entity: None,
+            region: None,
             background: false,
             run: no_task,
             retired: None,

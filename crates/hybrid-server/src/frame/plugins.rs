@@ -248,6 +248,11 @@ impl PluginFrame for Frame {
 }
 
 impl PluginPorts for ServerWorld {
+    fn region_partition(&self) -> Option<hybrid_world::regions::ThreadedRegionizer> {
+        self.regional()
+            .then(|| hybrid_world::regions::ThreadedRegionizer::snapshot(self.chunks()))
+    }
+
     fn break_as_player(&mut self, player: u128, pos: hybrid_base::BlockPos) -> bool {
         let Some(id) = self.level().entities.player_by_uuid(player) else {
             return false;
