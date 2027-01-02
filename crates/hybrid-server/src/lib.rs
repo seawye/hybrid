@@ -87,7 +87,7 @@ pub use systems::{CommandStorage, swap_command_storage};
 pub use tick_rate::TickRateManager;
 pub use updates::{PluginBuild, plugin_build};
 pub use watchdog::{Heartbeat, WatchState, Watchdog};
-pub use world::{ServerWorld, TickContext, WorldId, WorldTask};
+pub use world::{ServerWorld, TickContext, WorldId, WorldRegions, WorldTask};
 pub use world_format::{convert_world, export_world, upgrade_world};
 /// The world simulation rules of a configuration on a level's settings, for scenario worlds
 /// that run another profile than `vanilla` (the fluid fuzzer, #372).

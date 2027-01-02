@@ -10,5 +10,6 @@
 
 pub mod chunks;
 pub mod entity;
+pub mod regions;
 pub mod ticks;
 pub mod tracking;

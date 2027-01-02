@@ -64,6 +64,8 @@ mod profile;
 mod raids;
 mod recording;
 mod refresh;
+mod regions;
+pub use regions::WorldRegions;
 pub(crate) mod remote_kill;
 mod save;
 mod tickets;
