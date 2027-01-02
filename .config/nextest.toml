@@ -14,6 +14,11 @@ retries = 0
 slow-timeout = { period = "60s", terminate-after = 5 }
 failure-output = "immediate-final"
 
+# Keep the plugin burst timing visible without printing every successful test.
+[[profile.ci.overrides]]
+filter = 'package(hybrid-server) & test(plugin_display_burst)'
+success-output = "immediate"
+
 # The bundled plugins build from their own repositories against a pinned Hybrid revision: on
 # a cold cache that compiles a second copy of the engine crates (over 12 minutes on a loaded box,
 # a second when warm), so these tests get more time than the rest.

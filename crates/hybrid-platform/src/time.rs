@@ -17,6 +17,7 @@ use crate::Current;
 /// Request millisecond wakeups only for the lifetime of the active tick loop.
 /// On Windows every successful request needs a matching release, even on unwind.
 #[must_use]
+#[derive(Debug)]
 pub struct TickTimer {
     #[cfg(windows)]
     active: bool,

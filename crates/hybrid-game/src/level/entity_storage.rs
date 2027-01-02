@@ -433,9 +433,15 @@ impl Level {
     pub fn load_plugin_display(&mut self, nbt: Compound, seed: Option<i64>) -> bool {
         let paused = self.entities.pairing_paused();
         self.entities.pause_pairing(true);
-        let loaded = self.load_entity_seeded(nbt, seed);
+        // The command path already rejected duplicate UUIDs and checked for
+        // passengers. Avoid the temporary recursive load list for this one id.
+        debug_assert!(nbt.get("Passengers").is_none());
+        let loaded = self.load_single(nbt, seed, true);
         self.entities.pause_pairing(paused);
-        loaded
+        if let Some(Some(id)) = loaded {
+            self.discard_duplicate_uuids(&[id]);
+        }
+        loaded.is_some()
     }
 
     /// `EntityType.loadEntityRecursive` + `tryAddFreshEntityWithPassengers` of a new entity
@@ -579,6 +585,41 @@ impl Level {
             _ => Vec::new(),
         };
         let next = self.next_entity_seed.take();
+        let Some(vehicle) = self.load_single(nbt, next, fresh)? else {
+            return Some(None);
+        };
+        loaded.push(vehicle);
+        for tag in passengers {
+            let Tag::Compound(c) = tag else {
+                continue;
+            };
+            let passenger = match self.load_with_passengers(c, loaded, strict, fresh) {
+                Some(passenger) => passenger,
+                None if strict => return None,
+                None => None,
+            };
+            if let Some(passenger) = passenger {
+                self.entities.add_passenger(passenger, vehicle, false);
+                if let Some(mut e) = self.entities.store.get_mut(passenger) {
+                    e.set_flags(EntityFlags::PASSENGER, true);
+                }
+            }
+        }
+        Some(Some(vehicle))
+    }
+
+    /// Shared constructor for a root or passenger. An unsupported type fails the
+    /// load, while an intentionally skipped entity has no id.
+    #[allow(
+        clippy::option_option,
+        reason = "same three outcomes as load_with_passengers"
+    )]
+    fn load_single(
+        &mut self,
+        nbt: Compound,
+        next: Option<i64>,
+        fresh: bool,
+    ) -> Option<Option<EntityId>> {
         let seed = next.unwrap_or_else(|| {
             nbt.get_uuid("UUID").map_or(0, |uuid| uuid as i64) ^ self.game_time()
         });
@@ -602,23 +643,6 @@ impl Level {
         };
         if let Some(raw) = raw {
             self.entity_nbt.insert(vehicle, raw);
-        }
-        loaded.push(vehicle);
-        for tag in passengers {
-            let Tag::Compound(c) = tag else {
-                continue;
-            };
-            let passenger = match self.load_with_passengers(c, loaded, strict, fresh) {
-                Some(passenger) => passenger,
-                None if strict => return None,
-                None => None,
-            };
-            if let Some(passenger) = passenger {
-                self.entities.add_passenger(passenger, vehicle, false);
-                if let Some(mut e) = self.entities.store.get_mut(passenger) {
-                    e.set_flags(EntityFlags::PASSENGER, true);
-                }
-            }
         }
         Some(Some(vehicle))
     }
