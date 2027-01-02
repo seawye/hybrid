@@ -105,7 +105,7 @@ pub use locate::{
 pub use particles::LevelParticles;
 pub use place::PlaceArea;
 pub use structure_refs::{SAVED_DATA as STRUCTURE_REFS_SAVED_DATA, StructureReferences};
-pub use tiles::{Fork, MIN_CHUNKS, Phases, TileCosts, TileRun, inline_fork};
+pub use tiles::{Fork, MIN_CHUNKS, Phases, RegionalTiles, TileCosts, TileRun, inline_fork};
 pub use timings::{BlockCost, BlockTimings};
 
 pub use generation::Generation;

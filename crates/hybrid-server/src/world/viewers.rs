@@ -134,7 +134,10 @@ impl ServerWorld {
         adopt(tracker, &input, &adopted, &mut self.entity_updates);
         self.fan_out
             .paired_at_entry(entities, adopted.iter().map(|(id, _)| id));
-        tracker.update(&input, &mut self.entity_updates);
+        let regions = (self.rules.threading.mode == hybrid_config::ThreadingMode::Regional
+            && compute.phase_threads() > 1)
+            .then(|| hybrid_world::regions::ThreadedRegionizer::snapshot(&self.level.chunks));
+        tracker.update_regions(&input, &mut self.entity_updates, regions.as_ref());
         self.level.entities.store.clear_changes();
         self.send_tracked(compute, global);
         self.survival.deliver_later(&mut self.level, global, frame);

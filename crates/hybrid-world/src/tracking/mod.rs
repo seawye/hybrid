@@ -27,6 +27,17 @@ pub trait EntityTracker: Send + Sync {
     /// tick). `out` is empty on entry.
     fn update(&mut self, input: &TrackerInput<'_>, out: &mut TrackerOutput);
 
+    /// Dispatch independent visibility work by destination region. Trackers without a
+    /// regional scheduler retain the ordinary update path.
+    fn update_regions(
+        &mut self,
+        input: &TrackerInput<'_>,
+        out: &mut TrackerOutput,
+        _regions: Option<&crate::regions::ThreadedRegionizer>,
+    ) {
+        self.update(input, out);
+    }
+
     /// Movement and data updates of the tracked entities (`ChunkMap.sendEntityChanges` →
     /// `ServerEntity.sendChanges`), after the entities ticked and the entities added since
     /// paired ([`EntityTracker::pair_changes`]). `out` is empty on entry.

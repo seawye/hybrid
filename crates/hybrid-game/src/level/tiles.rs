@@ -73,6 +73,8 @@ pub struct TileRun<'a> {
     pub threads: usize,
     /// The tiles' measured costs; without them every busy tile costs the same.
     pub costs: Option<&'a TileCosts>,
+    /// Optional connected components of the full chunks at the phase barrier.
+    pub regions: Option<&'a RegionalTiles>,
 }
 
 impl std::fmt::Debug for TileRun<'_> {
@@ -82,6 +84,42 @@ impl std::fmt::Debug for TileRun<'_> {
             .field("min_chunks", &self.min_chunks)
             .field("threads", &self.threads)
             .finish_non_exhaustive()
+    }
+}
+
+/// Region assignments at the existing tile granularity. A large tile can
+/// straddle two components. Keep that phase on its ordinary planner so the
+/// tile random streams, spawning caps and commit order stay unchanged.
+#[derive(Debug, Default)]
+pub struct RegionalTiles(FxHashMap<TilePos, Option<hybrid_world::regions::RegionId>>);
+
+impl RegionalTiles {
+    /// Capture assignments while no chunk can enter or leave the full set.
+    pub fn snapshot(chunks: &hybrid_world::chunks::Chunks, size: i32) -> Self {
+        let regions = hybrid_world::regions::ThreadedRegionizer::snapshot(chunks);
+        let mut result = Self::default();
+        if regions.region_count() > 1 {
+            chunks.for_each_full(&mut |chunk| {
+                let owner = regions.owner(chunk);
+                let entry = result
+                    .0
+                    .entry(TilePos::of(chunk, size.max(1)))
+                    .or_insert(owner);
+                if *entry != owner {
+                    *entry = None;
+                }
+            });
+        }
+        result
+    }
+
+    fn jobs(&self, tiles: &[TilePos]) -> Option<Vec<Vec<usize>>> {
+        let mut groups = FxHashMap::<_, Vec<usize>>::default();
+        for (i, tile) in tiles.iter().enumerate() {
+            let owner = self.0.get(tile).copied().flatten()?;
+            groups.entry(owner).or_default().push(i);
+        }
+        (groups.len() > 1).then(|| groups.into_values().collect())
     }
 }
 
@@ -240,6 +278,7 @@ impl<'a> TileRun<'a> {
             fork,
             threads: 1,
             costs: None,
+            regions: None,
         }
     }
 
@@ -360,7 +399,10 @@ impl<'a> TileRun<'a> {
             }
             None => vec![1; positions.len()],
         };
-        let jobs = plan(&positions, &cost, self.threads);
+        let jobs = self
+            .regions
+            .and_then(|r| r.jobs(&positions))
+            .unwrap_or_else(|| plan(&positions, &cost, self.threads));
         let input: Vec<Slot<T>> = tiles.into_iter().map(|t| Mutex::new(Some(t.1))).collect();
         let output: Vec<Slot<(R, u64)>> = input.iter().map(|_| Mutex::new(None)).collect();
         (self.fork)(jobs.len(), &|j| {
@@ -722,6 +764,42 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn regional_jobs_keep_tiles_together_and_fall_back_on_ambiguity() {
+        use hybrid_world::regions::RegionId;
+        let a = TilePos { x: 0, z: 0 };
+        let b = TilePos { x: 5, z: 0 };
+        let c = TilePos { x: 1, z: 0 };
+        let mut regions = RegionalTiles::default();
+        regions.0.insert(a, Some(RegionId { x: 0, z: 0 }));
+        regions.0.insert(c, Some(RegionId { x: 0, z: 0 }));
+        regions.0.insert(b, Some(RegionId { x: 10, z: 0 }));
+        let mut jobs = regions.jobs(&[a, b, c]).unwrap_or_default();
+        jobs.sort_unstable();
+        assert_eq!(jobs, vec![vec![0, 2], vec![1]]);
+        let fork = |n, job: &(dyn Fn(usize) + Sync)| {
+            assert_eq!(n, 2);
+            let ready = std::sync::Barrier::new(n);
+            threaded_fork(n, &|i| {
+                ready.wait();
+                job(i);
+            });
+        };
+        let mut run = run(&fork);
+        run.regions = Some(&regions);
+        let replies = run.map(
+            Phase::RandomTicks,
+            vec![(a, 0), (b, 1), (c, 2)],
+            |_, index| (index, std::thread::current().id()),
+        );
+        let results: Vec<_> = replies.into_iter().map(|reply| reply.changes).collect();
+        assert_eq!(results.iter().map(|r| r.0).collect::<Vec<_>>(), [0, 1, 2]);
+        assert_eq!(results[0].1, results[2].1);
+        assert_ne!(results[0].1, results[1].1);
+        regions.0.insert(c, None);
+        assert!(regions.jobs(&[a, b, c]).is_none());
     }
 
     #[test]

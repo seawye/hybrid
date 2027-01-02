@@ -365,7 +365,17 @@ impl ServerWorld {
             let compute = ctx.compute;
             let fork = move |n: usize, job: &(dyn Fn(usize) + Sync)| compute.for_each(n, job);
             let parallel = &self.rules.parallel_chunk_ticks;
-            let tiles = (parallel.enabled && compute.phase_threads() > 1).then(|| TileRun {
+            let tiled = parallel.enabled && compute.phase_threads() > 1;
+            let regions = (tiled
+                && self.rules.threading.mode == hybrid_config::ThreadingMode::Regional)
+                .then(|| {
+                    hybrid_game::level::RegionalTiles::snapshot(
+                        &level.chunks,
+                        i32::from(parallel.tile_size),
+                    )
+                });
+            let tiles = tiled.then(|| TileRun {
+                regions: regions.as_ref(),
                 size: i32::from(parallel.tile_size),
                 min_chunks: hybrid_game::level::MIN_CHUNKS,
                 fork: &fork,

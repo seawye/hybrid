@@ -471,7 +471,11 @@ impl ChunkTracker {
     /// client: `ChunkMap.move` updates the moved player's own entity with every player
     /// (`updatePlayers`), whether or not its section changed
     /// ([`TrackerSettings::move_rechecks_viewers`]).
-    fn find_section_changes(&mut self, input: &TrackerInput<'_>) {
+    fn find_section_changes(
+        &mut self,
+        input: &TrackerInput<'_>,
+        regions: Option<&crate::regions::ThreadedRegionizer>,
+    ) {
         let core = input.entities.columns();
         let ChunkTracker {
             settings,
@@ -509,30 +513,43 @@ impl ChunkTracker {
         {
             let (tracked, viewers, nearby, crowd) =
                 (&*tracked, &*viewers, &*nearby, crowd.as_deref());
-            map_parts(
-                input,
-                changed.len() * viewers.len(),
-                changed,
-                changes,
-                |rows, out| {
-                    let mut near_set = SlotSet::default();
-                    let mut candidates = Vec::new();
-                    for &row in rows {
-                        section_changes(
-                            input,
-                            settings,
-                            tracked,
-                            viewers,
-                            nearby,
-                            crowd,
-                            row as usize,
-                            &mut near_set,
-                            &mut candidates,
-                            out,
-                        );
-                    }
-                },
-            );
+            let check = |rows: &[u32], out: &mut Vec<(u32, u32)>| {
+                let mut near_set = SlotSet::default();
+                let mut candidates = Vec::new();
+                for &row in rows {
+                    section_changes(
+                        input,
+                        settings,
+                        tracked,
+                        viewers,
+                        nearby,
+                        crowd,
+                        row as usize,
+                        &mut near_set,
+                        &mut candidates,
+                        out,
+                    );
+                }
+            };
+            if let Some(regions) = regions.filter(|r| r.region_count() > 1) {
+                // Entity rows include players. Route changes directly to the current
+                // destination, even after a teleport or a split of the old region.
+                transfer_checks(
+                    input.fork,
+                    changed,
+                    |row| regions.owner(core.section[row as usize].chunk()),
+                    changes,
+                    check,
+                );
+            } else {
+                map_parts(
+                    input,
+                    changed.len() * viewers.len(),
+                    changed,
+                    changes,
+                    check,
+                );
+            }
         }
     }
 }
@@ -825,6 +842,15 @@ impl EntityTracker for ChunkTracker {
     }
 
     fn update(&mut self, input: &TrackerInput<'_>, out: &mut TrackerOutput) {
+        self.update_regions(input, out, None);
+    }
+
+    fn update_regions(
+        &mut self,
+        input: &TrackerInput<'_>,
+        out: &mut TrackerOutput,
+        regions: Option<&crate::regions::ThreadedRegionizer>,
+    ) {
         let store = input.entities;
         let core = input.entities.columns();
         self.stamp = self.stamp.wrapping_add(1);
@@ -842,7 +868,7 @@ impl EntityTracker for ChunkTracker {
         }
         self.admit_new(input, out);
         fill_order(&self.entity_map, &self.tracked, input, &mut self.order);
-        self.find_section_changes(input);
+        self.find_section_changes(input, regions);
 
         let ChunkTracker {
             settings,
@@ -1085,6 +1111,53 @@ fn apply_rechecks(
                 let row = entry.row as usize;
                 pairing.update_one(entry, row, viewer, out);
             }
+        }
+    }
+}
+
+/// Queue section changes at the barrier, once per destination. A transfer carries
+/// only a row borrowed for this update. The store retains ownership of the entity
+/// and its connection. Unloaded destinations stay on the world thread.
+fn transfer_checks(
+    fork: &super::Fork<'_>,
+    rows: &[u32],
+    destination: impl Fn(u32) -> Option<crate::regions::RegionId>,
+    out: &mut Vec<(u32, u32)>,
+    check: impl Fn(&[u32], &mut Vec<(u32, u32)>) + Sync,
+) {
+    let mut queues = FxHashMap::<_, Vec<u32>>::default();
+    let mut local = Vec::new();
+    for &row in rows {
+        if let Some(owner) = destination(row) {
+            queues.entry(owner).or_default().push(row);
+        } else {
+            local.push(row);
+        }
+    }
+    let jobs: Vec<_> = queues
+        .into_values()
+        .map(|queue| (queue, Mutex::new(Vec::new())))
+        .collect();
+    fork(jobs.len(), &|i| {
+        let (queue, reply) = &jobs[i];
+        let mut changes = Vec::new();
+        check(queue, &mut changes);
+        *reply.lock().unwrap_or_else(PoisonError::into_inner) = changes;
+    });
+    // Scatter by row, then drain in the original entity order. Viewer order
+    // within a row is preserved, including removals at the source.
+    let mut by_row = FxHashMap::<_, Vec<_>>::default();
+    let mut changes = Vec::new();
+    check(&local, &mut changes);
+    for (row, slot) in changes.into_iter().chain(
+        jobs.into_iter()
+            .flat_map(|(_, reply)| reply.into_inner().unwrap_or_else(PoisonError::into_inner)),
+    ) {
+        by_row.entry(row).or_default().push((row, slot));
+    }
+    for row in rows {
+        if let Some(mut pairs) = by_row.remove(row) {
+            out.append(&mut pairs);
         }
     }
 }

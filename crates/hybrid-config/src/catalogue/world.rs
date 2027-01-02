@@ -1,7 +1,7 @@
 //! The rules of one world ([`WorldRules`]).
 
 use crate::rule::{
-    AntiXrayMode, ColdChunks, DisabledOr, FullRingShape, GeneratorEngine, VanillaOr,
+    AntiXrayMode, ColdChunks, DisabledOr, FullRingShape, GeneratorEngine, ThreadingMode, VanillaOr,
 };
 use crate::rules;
 
@@ -10,6 +10,13 @@ use super::defaults::{anti_xray_hidden_blocks, anti_xray_replacement_blocks};
 rules! {
     /// Rules of one world. Overridable per world in `[worlds."<dimension>"]`.
     pub struct WorldRules {
+        /// Scheduling inside one world.
+        threading: ThreadingRules = "threading" {
+            /// "regional" distributes entity visibility checks and enabled parallel chunk
+            /// ticks by connected region. Commits and plugin callbacks stay on the world
+            /// thread. "per-world" retains the ordinary phase scheduler.
+            mode: ThreadingMode = "mode", Performance, vanilla = ThreadingMode::PerWorld;
+        }
         /// Deterministic Vanilla mechanics that are commonly called exploits (decision D1).
         /// `true` keeps Vanilla's behaviour.
         exploits: ExploitRules = "exploits" {

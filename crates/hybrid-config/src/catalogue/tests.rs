@@ -2,6 +2,21 @@ use super::*;
 use crate::rule::{AntiXrayMode, GeneratorEngine};
 use crate::{Profile, RuleSet};
 
+#[test]
+fn regional_scheduling_is_opt_in() {
+    use crate::{RuleValue, ThreadingMode};
+    for profile in Profile::ALL {
+        assert_eq!(
+            WorldRules::for_profile(profile).threading.mode,
+            ThreadingMode::PerWorld
+        );
+    }
+    for mode in [ThreadingMode::PerWorld, ThreadingMode::Regional] {
+        assert_eq!(ThreadingMode::from_toml(&mode.to_toml()), Ok(mode));
+    }
+    assert!(ThreadingMode::from_toml(&toml::Value::Boolean(true)).is_err());
+}
+
 /// Every profile keeps the tick-exact redstone wire: Alternate Current changes what piston
 /// doors, comparator circuits and update-order races end in, so it is opt-in only.
 #[test]

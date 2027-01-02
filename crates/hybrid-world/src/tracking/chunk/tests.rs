@@ -16,6 +16,37 @@ fn reverse_fork(n: usize, job: &(dyn Fn(usize) + Sync)) {
     }
 }
 
+#[test]
+fn transfers_join_in_original_order_with_unloaded_destinations() {
+    use crate::regions::RegionId;
+    let mut out = Vec::new();
+    let rows = [3, 1, 2, 0];
+    transfer_checks(
+        &|n, job| {
+            assert_eq!(n, 2);
+            reverse_fork(n, job);
+        },
+        &rows,
+        |row| match row {
+            0 => None,
+            1 => Some(RegionId { x: -2, z: 0 }),
+            _ => Some(RegionId { x: 2, z: 0 }),
+        },
+        &mut out,
+        |queue, changes| {
+            for &row in queue {
+                changes.extend([(row, 4), (row, 1)]);
+            }
+        },
+    );
+    assert_eq!(
+        out,
+        rows.into_iter()
+            .flat_map(|row| [(row, 4), (row, 1)])
+            .collect::<Vec<_>>()
+    );
+}
+
 /// A small deterministic generator (no draws from any Vanilla random).
 fn next(seed: &mut u64) -> f64 {
     *seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);

@@ -25,6 +25,11 @@ impl std::fmt::Debug for WorldRegions<'_> {
 }
 
 impl ServerWorld {
+    /// Whether independent tick work is scheduled by region in this world.
+    pub(crate) fn regional(&self) -> bool {
+        self.rules.threading.mode == hybrid_config::ThreadingMode::Regional
+    }
+
     /// Plan regions only when requested. A world without a registered generation
     /// cannot resolve plugin owners.
     pub fn regions(&self) -> Option<WorldRegions<'_>> {

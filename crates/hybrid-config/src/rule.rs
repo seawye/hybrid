@@ -889,6 +889,38 @@ impl RuleValue for Vec<String> {
     }
 }
 
+/// Intra-world scheduling policy.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ThreadingMode {
+    /// Preserve the world's ordinary phase scheduling.
+    #[default]
+    PerWorld,
+    /// Group independent tick work by connected full chunks.
+    Regional,
+}
+
+impl RuleValue for ThreadingMode {
+    const SHAPE: ValueShape = ValueShape::one_of(&["per-world", "regional"]);
+
+    fn from_toml(value: &toml::Value) -> Result<Self, String> {
+        match value.as_str().map(str::trim) {
+            Some("per-world") => Ok(Self::PerWorld),
+            Some("regional") => Ok(Self::Regional),
+            _ => Err(format!("expected per-world or regional, found {value}")),
+        }
+    }
+
+    fn to_toml(&self) -> toml::Value {
+        toml::Value::String(
+            match self {
+                Self::PerWorld => "per-world",
+                Self::Regional => "regional",
+            }
+            .to_owned(),
+        )
+    }
+}
+
 /// How hidden blocks are kept from clients (`anticheat.anti-xray.engine-mode`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum AntiXrayMode {
