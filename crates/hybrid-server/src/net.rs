@@ -311,7 +311,7 @@ pub(crate) fn prepare(
                 (is_flat, world_gen.sea_level_of(packs.as_ref(), dimension)),
                 spawn,
             );
-            WorldPlayers::new(level, player_store.clone())
+            WorldPlayers::new(level, player_store.clone(), config.profile)
         })
         .collect();
     let chat_type = |name: &str| {

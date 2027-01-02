@@ -231,17 +231,6 @@ impl WorldPlayers {
         body: &mut Body,
         info: &JoinInfo<'_>,
     ) {
-        info.sink.send(&SetHeldSlot {
-            slot: i32::try_from(player.inventory.selected).unwrap_or(0),
-        });
-        let recipes = Arc::clone(
-            &global
-                .world
-                .recipes_packet
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        );
-        info.sink.send_shared(&recipes);
         let source = crate::commands::CommandSource::new(
             frame.shared(),
             crate::commands::SourceKind::Player {
@@ -255,14 +244,50 @@ impl WorldPlayers {
             info.rot,
             None,
         );
-        info.sink.send(&crate::commands::permission_event(
-            info.network_id,
-            source.level,
-        ));
-        let game = global.world.game();
-        let (settings, book) = player.recipe_book.initial(Some(&game), &game.recipes.book);
-        info.sink.send(&settings);
-        info.sink.send(&book);
+
+        let send_recipes = |player: &PlayerData| {
+            info.sink.send(&SetHeldSlot {
+                slot: i32::try_from(player.inventory.selected).unwrap_or(0),
+            });
+            let recipes = Arc::clone(
+                &global
+                    .world
+                    .recipes_packet
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            );
+            info.sink.send_shared(&recipes);
+        };
+        let send_book = |player: &PlayerData| {
+            let game = global.world.game();
+            let (settings, book) = player.recipe_book.initial(Some(&game), &game.recipes.book);
+            info.sink.send(&settings);
+            info.sink.send(&book);
+        };
+        let send_level = || {
+            player::send_level_info(
+                info.sink.as_ref(),
+                &self.level,
+                info.state,
+                &crate::survival::full_time_sync(&global.world.level),
+                info.weather,
+            );
+        };
+        if self.purpur_join {
+            send_recipes(player);
+            info.sink.send(&crate::commands::permission_event(
+                info.network_id,
+                source.level,
+            ));
+            send_book(player);
+        } else {
+            crate::commands::send_permissions(
+                &global.parts(),
+                info.sink.as_ref(),
+                info.network_id,
+                &source,
+            );
+        }
         crate::client_views::send_scoreboard(&**frame, info.sink.as_ref(), info.uuid);
         // `CustomBossEvents.onPlayerConnect`.
         let mut bars = Vec::new();
@@ -273,6 +298,9 @@ impl WorldPlayers {
             .player_connected(info.uuid, &mut bars);
         for (_, packet) in bars {
             info.sink.send_shared(&packet);
+        }
+        if !self.purpur_join {
+            announce_join(global, info);
         }
         let connection = &mut player.connection;
         connection
@@ -286,42 +314,10 @@ impl WorldPlayers {
                 .map_or_else(|e| Arc::clone(&e.into_inner()), |d| Arc::clone(&d));
             info.sink.send_shared(&data);
         }
-        player::send_level_info(
-            info.sink.as_ref(),
-            &self.level,
-            info.state,
-            &crate::survival::full_time_sync(&global.world.level),
-            info.weather,
-        );
-        send_join_inventory(&mut player.inventory, info.sink.as_ref());
-        // With join listeners the message goes out after them (they may change it).
-        if let Some(pause) = info.resumed {
-            let name = info.name;
-            log::info!(
-                "{name} is back after the restart ({:.1}s)",
-                pause.as_secs_f64()
-            );
-            info.sink
-                .send(&hybrid_protocol::packets::play::clientbound::SystemChat {
-                    content: crate::operator::restart::resumed_message(pause),
-                    overlay: false,
-                });
-        }
-        if info.resumed.is_none()
-            && !global
-                .plugin
-                .plugins
-                .wants(hybrid_abi::events::event::PLAYER_JOIN)
-        {
-            global.roster.players.broadcast_system(
-                player::joined_message(crate::scoreboard::display_name(
-                    &global.parts(),
-                    info.name,
-                    info.uuid,
-                )),
-                false,
-                None,
-            );
+        if self.purpur_join {
+            send_level();
+            send_join_inventory(&mut player.inventory, info.sink.as_ref());
+            announce_join(global, info);
         }
         // The tab list: everyone to the new player (itself included), the new player to everyone else.
         let entries = global.roster.players.info_entries_for(Uuid(info.uuid));
@@ -332,26 +328,30 @@ impl WorldPlayers {
                 .players
                 .broadcast_info(&player::player_info_add([own]), Some(Uuid(info.uuid)));
         }
+        if !self.purpur_join {
+            send_level();
+        }
         crate::client_views::joined(&**frame, info.sink.as_ref(), info.uuid);
-        info.sink.send(&SetChunkCacheRadius {
-            radius: self.level.view_distance,
-        });
-        info.sink.send(&SetSimulationDistance {
-            distance: self.level.simulation_distance,
-        });
+        if self.purpur_join {
+            info.sink.send(&SetChunkCacheRadius {
+                radius: self.level.view_distance,
+            });
+            info.sink.send(&SetSimulationDistance {
+                distance: self.level.simulation_distance,
+            });
+        }
         connection
             .chunks
             .update_view(info.center, info.view_distance, info.sink.as_ref());
-        // Purpur repeats level and menu state after installing the chunk view.
-        player::send_level_info(
-            info.sink.as_ref(),
-            &self.level,
-            info.state,
-            &crate::survival::full_time_sync(&global.world.level),
-            info.weather,
-        );
-        crate::commands::send_post_effects(player);
-        send_join_inventory(&mut player.inventory, info.sink.as_ref());
+        if self.purpur_join {
+            send_level();
+            crate::commands::send_post_effects(player);
+            send_join_inventory(&mut player.inventory, info.sink.as_ref());
+        } else {
+            send_recipes(player);
+            send_book(player);
+            player.inventory.send_all(info.sink.as_ref());
+        }
         for (last, slot) in player.last_equipment.iter_mut().zip(EQUIPMENT_SLOTS) {
             *last = player.inventory.equipment(slot).clone();
         }
@@ -366,8 +366,12 @@ impl WorldPlayers {
         ) {
             info.sink.send(&update);
         }
-        info.sink
-            .send(&crate::commands::tree_packet(&global.parts(), &source));
+        if self.purpur_join {
+            info.sink
+                .send(&crate::commands::tree_packet(&global.parts(), &source));
+        } else if !player.post_effects.is_empty() {
+            crate::commands::send_post_effects(player);
+        }
     }
 
     /// Handles the queued packets of all players (Vanilla handles them between ticks), applies
@@ -1217,4 +1221,36 @@ fn send_join_inventory(inventory: &mut PlayerInventory, sink: &dyn PacketSink) {
         slot: 0,
         item: inventory.craft_result.clone(),
     });
+}
+
+fn announce_join(global: &Global, info: &JoinInfo<'_>) {
+    // With join listeners the message goes out after them (they may change it).
+    if let Some(pause) = info.resumed {
+        let name = info.name;
+        log::info!(
+            "{name} is back after the restart ({:.1}s)",
+            pause.as_secs_f64()
+        );
+        info.sink
+            .send(&hybrid_protocol::packets::play::clientbound::SystemChat {
+                content: crate::operator::restart::resumed_message(pause),
+                overlay: false,
+            });
+    }
+    if info.resumed.is_none()
+        && !global
+            .plugin
+            .plugins
+            .wants(hybrid_abi::events::event::PLAYER_JOIN)
+    {
+        global.roster.players.broadcast_system(
+            player::joined_message(crate::scoreboard::display_name(
+                &global.parts(),
+                info.name,
+                info.uuid,
+            )),
+            false,
+            None,
+        );
+    }
 }

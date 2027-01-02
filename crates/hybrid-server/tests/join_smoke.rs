@@ -213,7 +213,60 @@ fn connect(opener: &VirtualOpener, name: &str) -> Player {
 
 #[path = "join_smoke/sequence.rs"]
 mod sequence;
-use sequence::join;
+
+/// Configuration and the join sequence; returns the teleport position.
+fn join(player: &mut Player) -> (f64, f64, f64) {
+    player.client.configure().unwrap();
+    // Like Vanilla, no keepalive right after a protocol switch: the client answers it before
+    // its outbound protocol is switched and disconnects (#135).
+    assert!(
+        !player.client.received.contains(&"keep_alive"),
+        "keepalive during configuration"
+    );
+    // `login` comes first: the client has no level before it and fails on other play packets,
+    // also on broadcasts that reach a player already listed (#199).
+    let first = player.recv();
+    assert!(
+        matches!(first, ClientboundPlay::Login(_)),
+        "first play packet is not login: {first:?}"
+    );
+    let mut roots = Vec::new();
+    let teleport = player.until("player_position", |p| match p {
+        ClientboundPlay::Commands(tree) => {
+            let nodes = &tree.0.nodes;
+            let root = usize::try_from(tree.0.root).ok().and_then(|i| nodes.get(i));
+            roots = root
+                .map(|r| {
+                    r.children
+                        .iter()
+                        .filter_map(|&c| match nodes.get(usize::try_from(c).ok()?)?.kind {
+                            NodeKind::Literal(ref name) => Some(name.clone()),
+                            _ => None,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            None
+        }
+        ClientboundPlay::PlayerPosition(t) => Some(t.clone()),
+        _ => None,
+    });
+    player.commands = roots;
+    let pos = teleport.change.position;
+    player.send(&AcceptTeleportation {
+        id: teleport.teleport_id,
+        x: pos.x,
+        y: pos.y,
+        z: pos.z,
+        y_rot: teleport.change.y_rot,
+        x_rot: teleport.change.x_rot,
+    });
+    player.until("chunks", |p| {
+        matches!(p, ClientboundPlay::LevelChunkWithLight(_)).then_some(())
+    });
+    player.send(&PlayerLoaded);
+    (pos.x, pos.y, pos.z)
+}
 
 /// `Some(())` for a system message with the translation key `key`.
 fn system_key(packet: &ClientboundPlay, key: &str) -> Option<()> {

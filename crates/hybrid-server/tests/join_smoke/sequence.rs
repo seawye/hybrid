@@ -2,8 +2,7 @@
 
 use super::*;
 
-/// Configuration and the join sequence; returns the teleport position.
-pub(super) fn join(player: &mut Player) -> (f64, f64, f64) {
+fn check_join(player: &mut Player) {
     player.client.configure().unwrap();
     // Like Vanilla, no keepalive right after a protocol switch: the client answers it before
     // its outbound protocol is switched and disconnects (#135).
@@ -118,5 +117,22 @@ pub(super) fn join(player: &mut Player) -> (f64, f64, f64) {
         matches!(p, ClientboundPlay::LevelChunkWithLight(_)).then_some(())
     });
     player.send(&PlayerLoaded);
-    (pos.x, pos.y, pos.z)
+}
+
+#[test]
+fn purpur_login_packet_order() {
+    let dir = std::env::temp_dir().join(format!("hybrid-purpur-join-{}", std::process::id()));
+    write_world(&dir).unwrap();
+    std::fs::write(dir.join("hybrid.toml"), "profile = \"balanced\"\n").unwrap();
+    let mut builder = ServerBuilder::new(&dir);
+    builder.vanilla_pack(VanillaPack::None).network(false);
+    let server = builder.start().expect("server starts");
+    let opener = server.virtual_opener().expect("network");
+    let handle = server.handle();
+    let thread = std::thread::spawn(move || server.run());
+    let mut player = connect(&opener, "Alice");
+    check_join(&mut player);
+    handle.stop();
+    thread.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
 }

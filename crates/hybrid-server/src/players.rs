@@ -485,6 +485,8 @@ pub(crate) fn joined_message(
 
 /// The players' side of a world.
 pub(crate) struct WorldPlayers {
+    /// Purpur synchronizes the inventory and level twice during play login.
+    purpur_join: bool,
     pub(crate) level: LevelInfo,
     pub(crate) store: PlayerDataStore,
     view_distance: i32,
@@ -528,8 +530,13 @@ fn chunk_of(pos: Vec3) -> ChunkPos {
 }
 
 impl WorldPlayers {
-    pub(crate) fn new(level: LevelInfo, store: PlayerDataStore) -> WorldPlayers {
+    pub(crate) fn new(
+        level: LevelInfo,
+        store: PlayerDataStore,
+        profile: hybrid_config::Profile,
+    ) -> WorldPlayers {
         WorldPlayers {
+            purpur_join: profile != hybrid_config::Profile::Vanilla,
             view_distance: level.view_distance,
             level,
             store,

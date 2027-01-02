@@ -401,7 +401,11 @@ impl Server {
             ),
             spawn,
         );
-        let players = crate::players::WorldPlayers::new(level, self.player_store.clone());
+        let players = crate::players::WorldPlayers::new(
+            level,
+            self.player_store.clone(),
+            self.config.profile,
+        );
         let build = crate::worlds::WorldPlace {
             dir,
             seed: world_gen.seed,
