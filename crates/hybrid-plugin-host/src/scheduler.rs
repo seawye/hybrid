@@ -690,6 +690,7 @@ impl Tasks {
 
     pub(crate) fn run_world(&self, inner: &Inner, world: &mut dyn crate::api::World, tick: u64) {
         let id = world.handle().index;
+        let mut topology = None;
         for task in self.take_due(Queue::World(id), tick) {
             if let Some(entity) = task.entity
                 && !world.owns(&Subject::Entity(abi::Uuid::from_u128(entity)))
@@ -711,7 +712,27 @@ impl Tasks {
                 }
                 continue;
             }
-            let ran = run_with(inner, &task, task.run, Some(&mut *world));
+            // Resolve the destination only after earlier callbacks have committed
+            // teleports. A repeat follows the live entity on every dispatch.
+            let mut scope = None;
+            if (task.region.is_some() || task.entity.is_some())
+                && let Some(map) = topology.get_or_insert_with(|| world.region_map())
+            {
+                let anchor = task
+                    .region
+                    .or_else(|| world.entity_position(abi::Uuid::from_u128(task.entity?)));
+                let Some(pair) = anchor.and_then(|pos| scope_at(map, pos)) else {
+                    // No active destination yet. Keep one-shots queued as well.
+                    if self.was_cancelled(task.id) {
+                        drop_task(inner, &task);
+                    } else {
+                        self.push(Queue::World(id), tick.saturating_add(1), task);
+                    }
+                    continue;
+                };
+                scope = Some(pair);
+            }
+            let ran = run_scoped(inner, &task, task.run, Some(&mut *world), scope);
             self.finish(inner, task, Queue::World(id), tick, ran);
         }
     }
@@ -844,17 +865,29 @@ fn run_with(
     f: abi::scheduler::TaskFn,
     world: Option<&mut dyn crate::api::World>,
 ) -> Status {
+    run_scoped(inner, task, f, world, None)
+}
+
+type Scope = (abi::BlockPos, crate::api::RegionFilter);
+
+fn scope_at(map: &crate::api::RegionMap, pos: abi::BlockPos) -> Option<Scope> {
+    let target = map(pos)?;
+    let map = std::rc::Rc::clone(map);
+    Some((pos, Box::new(move |p| map(p) == Some(target))))
+}
+
+fn run_scoped(
+    inner: &Inner,
+    task: &Task,
+    f: abi::scheduler::TaskFn,
+    world: Option<&mut dyn crate::api::World>,
+    scope: Option<Scope>,
+) -> Status {
     let Some(plugin) = inner.plugin(task.plugin) else {
         return status::NOT_FOUND;
     };
     let mut ctx = CallCtx::new(world, &plugin);
-    if let Some(pos) = task.region
-        && let Some(owner) = ctx.world.as_deref()
-        && let Some(filter) = owner.region_filter(pos)
-    {
-        if !filter(pos) {
-            return status::WRONG_OWNER;
-        }
+    if let Some((pos, filter)) = scope {
         ctx.region = Some(pos);
         ctx.filter = Some(filter);
     }
@@ -985,6 +1018,20 @@ mod tests {
         assert_eq!(request.region.unwrap().x, -513);
         assert_eq!(request.generation, Some(7));
         assert_eq!(request.queue, Queue::World(3));
+    }
+
+    #[test]
+    fn transfer_rebinds_work_and_waits_for_a_loaded_destination() {
+        let map: crate::api::RegionMap =
+            std::rc::Rc::new(|p| (p.x != 0).then_some((p.x.signum(), 0)));
+        let at = |x| abi::BlockPos { x, y: 0, z: 0 };
+        let (_, before) = scope_at(&map, at(-16)).unwrap();
+        assert!(before(at(-1)));
+        assert!(!before(at(16)));
+        assert!(scope_at(&map, at(0)).is_none());
+        let (_, after) = scope_at(&map, at(16)).unwrap();
+        assert!(after(at(17)));
+        assert!(!after(at(-16)));
     }
 
     fn task(id: u64) -> Task {

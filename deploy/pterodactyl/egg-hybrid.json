@@ -3184,6 +3184,16 @@
       "field_type": "text"
     },
     {
+      "name": "Threading: Mode",
+      "description": "\"regional\" distributes entity visibility checks and enabled parallel chunk ticks by connected region. Commits and plugin callbacks stay on the world thread. \"per-world\" retains the ordinary phase scheduler. Applies to every world. default: hybrid.toml decides, else the profile (balanced profile: per-world). hybrid.toml: threading.mode.",
+      "env_variable": "HYBRID_THREADING__MODE",
+      "default_value": "default",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|in:default,per-world,regional",
+      "field_type": "text"
+    },
+    {
       "name": "Writing: Book Page Max Bytes",
       "description": "Most bytes (UTF-8) of one page a player saves in a writable book; a longer page refuses the whole edit. Applies to every world. Range: 0 to 1048576. Empty: hybrid.toml decides, else the profile (balanced profile: 2560). hybrid.toml: writing.book-page-max-bytes.",
       "env_variable": "HYBRID_WRITING__BOOK_PAGE_MAX_BYTES",

@@ -250,6 +250,9 @@ impl From<&abi::inventories::Holder> for Subject {
     }
 }
 
+/// One map shared by the tasks of a world barrier, queried with live positions.
+pub type RegionMap = std::rc::Rc<dyn Fn(BlockPos) -> Option<(i32, i32)>>;
+
 /// Membership in the connected component at callback entry.
 pub type RegionFilter = Box<dyn Fn(BlockPos) -> bool>;
 
@@ -260,7 +263,7 @@ pub trait Owned {
     /// Whether this world owns `subject` now.
     fn owns(&self, subject: &Subject) -> bool;
     /// Per-world scheduling has no additional block restriction.
-    fn region_filter(&self, _anchor: BlockPos) -> Option<RegionFilter> {
+    fn region_map(&self) -> Option<RegionMap> {
         None
     }
     /// Resolve live positions on each access, including after a teleport.

@@ -173,11 +173,11 @@ fn plugin_display_burst() {
     assert!(!entities.paper(first).unwrap().saved);
     assert_eq!(count(), 0);
     server.step_once();
-    for (sink, expected) in sinks.iter().zip(ids.chunks_exact_mut(64)) {
+    for (sink, expected) in sinks.iter().zip(ids.as_chunks_mut::<64>().0) {
         let mut seen = sink.1.lock().unwrap();
         seen.sort_unstable();
         expected.sort_unstable();
-        assert_eq!(seen.as_slice(), expected);
+        assert_eq!(seen.as_slice(), expected.as_slice());
     }
     server.shutdown();
     let _ = fs::remove_dir_all(dir);

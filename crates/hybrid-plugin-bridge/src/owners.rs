@@ -42,16 +42,11 @@ pub(super) fn world_of(
 }
 
 impl Owned for PluginWorld<'_> {
-    fn region_filter(
-        &self,
-        anchor: hybrid_abi::BlockPos,
-    ) -> Option<hybrid_plugin_host::api::RegionFilter> {
+    fn region_map(&self) -> Option<hybrid_plugin_host::api::RegionMap> {
         let regions = self.0.region_partition()?;
-        let chunk =
-            |pos: hybrid_abi::BlockPos| hybrid_base::BlockPos::new(pos.x, pos.y, pos.z).chunk();
-        let target = regions.owner(chunk(anchor));
-        Some(Box::new(move |pos| {
-            target.is_some() && regions.owner(chunk(pos)) == target
+        Some(std::rc::Rc::new(move |pos| {
+            let chunk = hybrid_base::BlockPos::new(pos.x, pos.y, pos.z).chunk();
+            regions.owner(chunk).map(|id| (id.x, id.z))
         }))
     }
 
