@@ -29,6 +29,7 @@ pub mod backup;
 pub mod blocking;
 pub mod chunk_nbt;
 pub mod compression;
+pub mod content;
 pub mod entities;
 pub mod files;
 pub mod format;
