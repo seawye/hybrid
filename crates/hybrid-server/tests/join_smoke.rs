@@ -227,28 +227,20 @@ fn join(player: &mut Player) -> (f64, f64, f64) {
         matches!(first, ClientboundPlay::Login(_)),
         "first play packet is not login: {first:?}"
     );
-    let mut roots = Vec::new();
-    let teleport = player.until("player_position", |p| match p {
-        ClientboundPlay::Commands(tree) => {
-            let nodes = &tree.0.nodes;
-            let root = usize::try_from(tree.0.root).ok().and_then(|i| nodes.get(i));
-            roots = root
-                .map(|r| {
-                    r.children
-                        .iter()
-                        .filter_map(|&c| match nodes.get(usize::try_from(c).ok()?)?.kind {
-                            NodeKind::Literal(ref name) => Some(name.clone()),
-                            _ => None,
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            None
+    let packet_name = |packet: &ClientboundPlay| match packet {
+        ClientboundPlay::Unhandled { id } => {
+            hybrid_protocol::ids::play::clientbound::NAMES[usize::try_from(*id).unwrap()]
         }
-        ClientboundPlay::PlayerPosition(t) => Some(t.clone()),
-        _ => None,
+        _ => packet.name(),
+    };
+    let mut order = Vec::new();
+    let teleport = player.until("player_position", |p| {
+        order.push(packet_name(p));
+        match p {
+            ClientboundPlay::PlayerPosition(t) => Some(t.clone()),
+            _ => None,
+        }
     });
-    player.commands = roots;
     let pos = teleport.change.position;
     player.send(&AcceptTeleportation {
         id: teleport.teleport_id,
@@ -258,6 +250,77 @@ fn join(player: &mut Player) -> (f64, f64, f64) {
         y_rot: teleport.change.y_rot,
         x_rot: teleport.change.x_rot,
     });
+    let mut content = None;
+    player.commands = player.until("commands", |p| {
+        order.push(packet_name(p));
+        match p {
+            ClientboundPlay::ContainerSetContent(c) => {
+                content = Some((c.state_id, c.items[0].clone()));
+                None
+            }
+            ClientboundPlay::ContainerSetSlot(slot) => {
+                let (state, result) = content.take().expect("full menu before result");
+                assert_eq!(
+                    (slot.container_id, slot.slot, slot.state_id),
+                    (0, 0, state + 1)
+                );
+                assert_eq!(slot.item, result);
+                None
+            }
+            ClientboundPlay::Commands(tree) => {
+                let nodes = &tree.0.nodes;
+                let root = usize::try_from(tree.0.root).ok().and_then(|i| nodes.get(i));
+                Some(
+                    root.map(|r| {
+                        r.children
+                            .iter()
+                            .filter_map(|&c| match nodes.get(usize::try_from(c).ok()?)?.kind {
+                                NodeKind::Literal(ref name) => Some(name.clone()),
+                                _ => None,
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                )
+            }
+            ClientboundPlay::LevelChunkWithLight(_) => panic!("chunk before command tree"),
+            _ => None,
+        }
+    });
+    // Stable landmarks of Purpur #2670, excluding weather and other players' broadcasts.
+    let expected = [
+        "change_difficulty",
+        "player_abilities",
+        "set_held_slot",
+        "update_recipes",
+        "entity_event",
+        "recipe_book_settings",
+        "recipe_book_add",
+        "player_position",
+        "server_data",
+        "initialize_border",
+        "set_time",
+        "set_default_spawn_position",
+        "ticking_state",
+        "ticking_step",
+        "container_set_content",
+        "container_set_slot",
+        "player_info_update",
+        "set_chunk_cache_radius",
+        "set_simulation_distance",
+        "set_chunk_cache_center",
+        "initialize_border",
+        "set_time",
+        "set_default_spawn_position",
+        "ticking_state",
+        "ticking_step",
+        "post_effects",
+        "container_set_content",
+        "container_set_slot",
+        "commands",
+    ];
+    order.retain(|packet| expected.contains(packet));
+    assert_eq!(order, expected);
     player.until("chunks", |p| {
         matches!(p, ClientboundPlay::LevelChunkWithLight(_)).then_some(())
     });

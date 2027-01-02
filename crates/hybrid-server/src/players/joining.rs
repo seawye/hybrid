@@ -26,7 +26,9 @@ use hybrid_game::stats::{Stat, StatType, StatsCounter, custom};
 use hybrid_game::survival::Survival;
 use hybrid_nbt::Tag;
 use hybrid_protocol::SharedPacket;
-use hybrid_protocol::packets::play::clientbound::{SetHeldSlot, SwingAnimation};
+use hybrid_protocol::packets::play::clientbound::{
+    ContainerSetSlot, SetChunkCacheRadius, SetHeldSlot, SetSimulationDistance, SwingAnimation,
+};
 use hybrid_protocol::packets::play::serverbound::Hand;
 use hybrid_protocol::text::style;
 use hybrid_world::entity::{Dimensions, EntityFlags, EntityId, Rotation};
@@ -220,9 +222,7 @@ impl WorldPlayers {
         player::send_abilities(info.sink.as_ref(), &player.survival);
     }
 
-    /// The rest of `placeNewPlayer` ([`WorldPlayers::join`]) after the login: commands,
-    /// scoreboard, boss bars, the join message, the position, tab list, level info, chunks,
-    /// recipes and inventory.
+    /// Finish placing the player and synchronize their initial view.
     fn send_join(
         &self,
         global: &Global,
@@ -231,6 +231,17 @@ impl WorldPlayers {
         body: &mut Body,
         info: &JoinInfo<'_>,
     ) {
+        info.sink.send(&SetHeldSlot {
+            slot: i32::try_from(player.inventory.selected).unwrap_or(0),
+        });
+        let recipes = Arc::clone(
+            &global
+                .world
+                .recipes_packet
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        info.sink.send_shared(&recipes);
         let source = crate::commands::CommandSource::new(
             frame.shared(),
             crate::commands::SourceKind::Player {
@@ -244,12 +255,14 @@ impl WorldPlayers {
             info.rot,
             None,
         );
-        crate::commands::send_permissions(
-            &global.parts(),
-            info.sink.as_ref(),
+        info.sink.send(&crate::commands::permission_event(
             info.network_id,
-            &source,
-        );
+            source.level,
+        ));
+        let game = global.world.game();
+        let (settings, book) = player.recipe_book.initial(Some(&game), &game.recipes.book);
+        info.sink.send(&settings);
+        info.sink.send(&book);
         crate::client_views::send_scoreboard(&**frame, info.sink.as_ref(), info.uuid);
         // `CustomBossEvents.onPlayerConnect`.
         let mut bars = Vec::new();
@@ -261,6 +274,26 @@ impl WorldPlayers {
         for (_, packet) in bars {
             info.sink.send_shared(&packet);
         }
+        let connection = &mut player.connection;
+        connection
+            .movement
+            .teleport(body, info.pos, info.rot.0, info.rot.1, info.sink.as_ref());
+        if !info.transferred {
+            let data = global
+                .edge
+                .server_data
+                .read()
+                .map_or_else(|e| Arc::clone(&e.into_inner()), |d| Arc::clone(&d));
+            info.sink.send_shared(&data);
+        }
+        player::send_level_info(
+            info.sink.as_ref(),
+            &self.level,
+            info.state,
+            &crate::survival::full_time_sync(&global.world.level),
+            info.weather,
+        );
+        send_join_inventory(&mut player.inventory, info.sink.as_ref());
         // With join listeners the message goes out after them (they may change it).
         if let Some(pause) = info.resumed {
             let name = info.name;
@@ -290,18 +323,6 @@ impl WorldPlayers {
                 None,
             );
         }
-        let connection = &mut player.connection;
-        connection
-            .movement
-            .teleport(body, info.pos, info.rot.0, info.rot.1, info.sink.as_ref());
-        if !info.transferred {
-            let data = global
-                .edge
-                .server_data
-                .read()
-                .map_or_else(|e| Arc::clone(&e.into_inner()), |d| Arc::clone(&d));
-            info.sink.send_shared(&data);
-        }
         // The tab list: everyone to the new player (itself included), the new player to everyone else.
         let entries = global.roster.players.info_entries_for(Uuid(info.uuid));
         info.sink.send(&player::player_info_add(&entries));
@@ -311,6 +332,17 @@ impl WorldPlayers {
                 .players
                 .broadcast_info(&player::player_info_add([own]), Some(Uuid(info.uuid)));
         }
+        crate::client_views::joined(&**frame, info.sink.as_ref(), info.uuid);
+        info.sink.send(&SetChunkCacheRadius {
+            radius: self.level.view_distance,
+        });
+        info.sink.send(&SetSimulationDistance {
+            distance: self.level.simulation_distance,
+        });
+        connection
+            .chunks
+            .update_view(info.center, info.view_distance, info.sink.as_ref());
+        // Purpur repeats level and menu state after installing the chunk view.
         player::send_level_info(
             info.sink.as_ref(),
             &self.level,
@@ -318,27 +350,8 @@ impl WorldPlayers {
             &crate::survival::full_time_sync(&global.world.level),
             info.weather,
         );
-        crate::client_views::joined(&**frame, info.sink.as_ref(), info.uuid);
-        connection
-            .chunks
-            .update_view(info.center, info.view_distance, info.sink.as_ref());
-        // `placeNewPlayer`: the selected slot, then `initInventoryMenu`.
-        info.sink.send(&SetHeldSlot {
-            slot: i32::try_from(player.inventory.selected).unwrap_or(0),
-        });
-        let recipes = Arc::clone(
-            &global
-                .world
-                .recipes_packet
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        );
-        info.sink.send_shared(&recipes);
-        let game = global.world.game();
-        let (settings, book) = player.recipe_book.initial(Some(&game), &game.recipes.book);
-        info.sink.send(&settings);
-        info.sink.send(&book);
-        player.inventory.send_all(info.sink.as_ref());
+        crate::commands::send_post_effects(player);
+        send_join_inventory(&mut player.inventory, info.sink.as_ref());
         for (last, slot) in player.last_equipment.iter_mut().zip(EQUIPMENT_SLOTS) {
             *last = player.inventory.equipment(slot).clone();
         }
@@ -353,10 +366,8 @@ impl WorldPlayers {
         ) {
             info.sink.send(&update);
         }
-        // `sendPostEffects` of the first tick (an empty list changes nothing on the client).
-        if !player.post_effects.is_empty() {
-            crate::commands::send_post_effects(player);
-        }
+        info.sink
+            .send(&crate::commands::tree_packet(&global.parts(), &source));
     }
 
     /// Handles the queued packets of all players (Vanilla handles them between ticks), applies
@@ -1195,4 +1206,15 @@ fn load_saved_extras(
         global.systems.game.waypoints().insert(uuid, icon);
     }
     (previous_game_mode, tags, persistent, motion)
+}
+
+/// Purpur's inventory synchronizer follows full content with the crafting result.
+fn send_join_inventory(inventory: &mut PlayerInventory, sink: &dyn PacketSink) {
+    inventory.send_all(sink);
+    sink.send(&ContainerSetSlot {
+        container_id: 0,
+        state_id: inventory.menu.next_state_id(),
+        slot: 0,
+        item: inventory.craft_result.clone(),
+    });
 }
