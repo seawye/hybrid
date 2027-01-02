@@ -198,7 +198,7 @@ jobs:
   # growing memory) turns the night red instead of slipping through one lucky run. Then a first
   # and a second start in the runner's headless Chrome with the tab's own storage (OPFS): their
   # times to "Done" are printed and a start over its limit (xtask/src/web.rs) turns it red.
-  # Last the runtime's browser end-to-end test (xtask/src/web_e2e.rs).
+  # The browser tunnel E2E also needs a deploy key for the private relay.
   web-smoke:
     needs: revision
     name: Web shell smoke runs
@@ -242,9 +242,24 @@ jobs:
       - run: cargo xtask web --smoke "$RUNNER_TEMP/web-server" --runs 5
       - if: ${{ !cancelled() }}
         run: cargo xtask web --smoke-browser google-chrome
+      - name: Web runtime tests
+        if: ${{ !cancelled() }}
+        run: node --test crates/hybrid-web/web/test/runtime.test.mjs
+      - name: Check private relay availability
+        id: relay
+        if: ${{ !cancelled() }}
+        env:
+          HAS_KEY: ${{ secrets.RELAY_DEPLOY_KEY != '' }}
+        run: |
+          echo "configured=$HAS_KEY" >> "$GITHUB_OUTPUT"
+          if [[ "$HAS_KEY" != true ]]; then
+            echo "::warning::Private relay E2E unavailable without RELAY_DEPLOY_KEY"
+            echo "Skipped tunnel E2E (no private relay deploy key)." >> "$GITHUB_STEP_SUMMARY"
+          fi
       # The runtime end to end: a server started through the runtime API in headless Chrome,
       # its tunnel on a local relay, a bot joining through it, the export/import round trip.
-      - if: ${{ !cancelled() }}
+      - if: ${{ !cancelled() && steps.relay.outputs.configured == 'true' }}
+        id: checkout-relay
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: seawye/hybrid-relay
@@ -257,14 +272,18 @@ jobs:
         id: versions
         run: |
           git rev-parse HEAD > "$RUNNER_TEMP/revisions"
-          git -C relay rev-parse HEAD >> "$RUNNER_TEMP/revisions"
-          echo "relay=$(git -C relay rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          relay=unavailable
+          if [[ -e relay/.git ]]; then
+            relay=$(git -C relay rev-parse HEAD)
+          fi
+          echo "$relay" >> "$RUNNER_TEMP/revisions"
+          echo "relay=$relay" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: revisions-${{ needs.revision.outputs.sha }}-${{ steps.versions.outputs.relay }}-${{ inputs.fuzz_seconds || 300 }}-${{ inputs.parity_minutes || 40 }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/revisions
           if-no-files-found: error
-      - if: ${{ !cancelled() }}
+      - if: ${{ !cancelled() && steps.checkout-relay.outcome == 'success' }}
         name: Web runtime end to end
         # Built outside this checkout: inside it, cargo takes the relay for a member of this
         # workspace and refuses to build it.
