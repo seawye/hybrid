@@ -14,6 +14,43 @@ use jiff::tz::TimeZone;
 
 use crate::Current;
 
+/// Request millisecond wakeups only for the lifetime of the active tick loop.
+/// On Windows every successful request needs a matching release, even on unwind.
+#[must_use]
+pub struct TickTimer {
+    #[cfg(windows)]
+    active: bool,
+}
+
+/// Other platforms use their usual monotonic timeout resolution.
+pub fn tick_timer() -> TickTimer {
+    TickTimer {
+        #[cfg(windows)]
+        // SAFETY: winmm takes a period in milliseconds and no pointers.
+        active: unsafe { windows_sys::Win32::Media::timeBeginPeriod(1) == 0 },
+    }
+}
+
+impl Drop for TickTimer {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        if self.active {
+            // SAFETY: balances the successful request with the same period.
+            unsafe { windows_sys::Win32::Media::timeEndPeriod(1) };
+        }
+    }
+}
+
+/// Windows rounds relative waits up to milliseconds. Leave the last millisecond
+/// for polling the clock and incoming work. Other hosts block until the deadline.
+pub const fn tick_timeout(remaining_ns: u64) -> Duration {
+    if cfg!(windows) {
+        Duration::from_nanos(remaining_ns.saturating_sub(1_000_000))
+    } else {
+        Duration::from_nanos(remaining_ns)
+    }
+}
+
 /// The clocks of a backend.
 pub trait Clock {
     /// The monotonic clock.
@@ -79,6 +116,18 @@ fn offset_in(zone: &TimeZone, secs: i64) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tick_wait_never_wraps_at_the_deadline() {
+        assert_eq!(tick_timeout(0), Duration::ZERO);
+        let tail = if cfg!(windows) { 1_000_000 } else { 0 };
+        assert_eq!(tick_timeout(tail), Duration::ZERO);
+        assert_eq!(tick_timeout(tail + 1), Duration::from_nanos(1));
+        assert_eq!(
+            tick_timeout(50_000_000).as_nanos(),
+            u128::from(50_000_000 - tail)
+        );
+    }
 
     #[test]
     fn offsets_follow_the_zone_rules() {

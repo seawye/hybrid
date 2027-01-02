@@ -438,6 +438,7 @@ impl Server {
 
     /// The ticks of [`Server::run`] until the server stops.
     fn tick_loop(&mut self) {
+        let _timer = hybrid_platform::time::tick_timer();
         let clock = self.global.ticking.clock;
         let mut last_overload_warning = self.next_tick;
         while self.running {
@@ -1151,13 +1152,19 @@ impl Server {
                     if now >= self.next_tick {
                         break;
                     }
-                    let received = self
-                        .receiver
-                        .recv_timeout(Duration::from_nanos(self.next_tick - now));
+                    let timeout = hybrid_platform::time::tick_timeout(self.next_tick - now);
+                    // Keep the tail interruptible by shutdown and between-tick tasks.
+                    let received = if timeout.is_zero() {
+                        std::hint::spin_loop();
+                        Err(RecvTimeoutError::Timeout)
+                    } else {
+                        self.receiver.recv_timeout(timeout)
+                    };
                     idle = idle.saturating_add(clock.now().saturating_sub(now));
                     match received {
                         Ok(msg) => self.dispatch(msg),
-                        Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
+                        Err(RecvTimeoutError::Timeout) => {}
+                        Err(RecvTimeoutError::Disconnected) => break,
                     }
                 }
             }
