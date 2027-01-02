@@ -1,6 +1,6 @@
-//! First start in a Bukkit, Spigot or Paper server folder (#364).
+//! First start in a Bukkit, Spigot, Paper or Purpur server folder (#364).
 //!
-//! When `hybrid.toml` is missing and the folder holds `bukkit.yml`, `spigot.yml` or Paper's
+//! When `hybrid.toml` is missing and the folder holds `bukkit.yml`, `spigot.yml`, `purpur.yml` or Paper's
 //! `config/paper-*.yml`, the `hybrid.toml` written on the first start carries what that
 //! server was configured to do: the profile `balanced` (or `spigot`), every setting of
 //! `bukkit.yml`, `spigot.yml`, `config/paper-global.yml`, `config/paper-world-defaults.yml`
@@ -39,6 +39,8 @@ use crate::{
 const BUKKIT_YML: &str = "bukkit.yml";
 /// `spigot.yml`.
 const SPIGOT_YML: &str = "spigot.yml";
+/// Purpur's server and world settings.
+const PURPUR_YML: &str = "purpur.yml";
 /// Paper's server-wide configuration.
 const PAPER_GLOBAL: &str = "config/paper-global.yml";
 /// Paper's defaults of every world.
@@ -55,14 +57,20 @@ pub const BACKUP_DIR: &str = "hybrid-migration";
 /// The first line of the `bukkit.yml` the Open Bukkit Layer writes into a Hybrid server folder.
 const OWN_BUKKIT_YML: &str = "Hybrid's own settings are in";
 
-/// Whether `dir` is the folder of a Bukkit, Spigot or Paper server. The `bukkit.yml` the Bukkit
+/// Whether `dir` is the folder of a Bukkit, Spigot, Paper or Purpur server. The `bukkit.yml` the Bukkit
 /// layer writes into Hybrid's own folder does not count (#712).
 pub fn is_bukkit_folder(dir: &Path) -> bool {
     let own_bukkit_yml = fs::read_to_string(dir.join(BUKKIT_YML))
         .is_ok_and(|text| text.lines().take(3).any(|l| l.contains(OWN_BUKKIT_YML)));
-    [SPIGOT_YML, PAPER_GLOBAL, PAPER_WORLD_DEFAULTS, "paper.yml"]
-        .iter()
-        .any(|f| dir.join(f).is_file())
+    [
+        PURPUR_YML,
+        SPIGOT_YML,
+        PAPER_GLOBAL,
+        PAPER_WORLD_DEFAULTS,
+        "paper.yml",
+    ]
+    .iter()
+    .any(|f| dir.join(f).is_file())
         || (!own_bukkit_yml && dir.join(BUKKIT_YML).is_file())
 }
 
@@ -75,7 +83,7 @@ pub struct Migration {
     pub log: Vec<String>,
 }
 
-/// The `hybrid.toml` of the Bukkit, Spigot or Paper server in `dir`; `None` if `dir` is no
+/// The `hybrid.toml` of the Bukkit, Spigot, Paper or Purpur server in `dir`; `None` if `dir` is no
 /// such folder.
 pub fn migrate(dir: &Path, properties: &ServerProperties) -> Option<Migration> {
     if !is_bukkit_folder(dir) {
@@ -97,7 +105,8 @@ pub fn migrate(dir: &Path, properties: &ServerProperties) -> Option<Migration> {
     let paper = dir.join(PAPER_GLOBAL).is_file()
         || dir.join(PAPER_WORLD_DEFAULTS).is_file()
         || dir.join("paper.yml").is_file();
-    let profile = if paper {
+    let purpur = dir.join(PURPUR_YML).is_file();
+    let profile = if purpur || paper {
         Profile::Balanced
     } else {
         Profile::Spigot
@@ -106,6 +115,7 @@ pub fn migrate(dir: &Path, properties: &ServerProperties) -> Option<Migration> {
     let mut m = Migrator::new(profile);
     let bukkit = read(BUKKIT_YML);
     let spigot = read(SPIGOT_YML);
+    let purpur_settings = read(PURPUR_YML);
     let paper_global = read(PAPER_GLOBAL);
     let paper_defaults = read(PAPER_WORLD_DEFAULTS);
 
@@ -200,6 +210,7 @@ pub fn migrate(dir: &Path, properties: &ServerProperties) -> Option<Migration> {
     for (file, yml) in [
         (BUKKIT_YML, &bukkit),
         (SPIGOT_YML, &spigot),
+        (PURPUR_YML, &purpur_settings),
         (PAPER_GLOBAL, &paper_global),
         (PAPER_WORLD_DEFAULTS, &paper_defaults),
     ] {
@@ -211,7 +222,21 @@ pub fn migrate(dir: &Path, properties: &ServerProperties) -> Option<Migration> {
     // The Nether and the End stay where they are, whatever the profile's layout (#712).
     let layout = keep_layout(&mut m, dir, level);
 
-    let kind = if paper { "Paper" } else { "Spigot" };
+    let kind = if purpur {
+        // Pin new worlds to Anvil even if the balanced preset changes in future.
+        m.global.insert(
+            "storage.world-format".to_owned(),
+            Entry {
+                value: toml::Value::String("anvil".to_owned()),
+                source: "purpur.yml (Purpur world compatibility)".to_owned(),
+            },
+        );
+        "Purpur"
+    } else if paper {
+        "Paper"
+    } else {
+        "Spigot"
+    };
     let mut text = crate::hybrid_toml(profile, &m.global_overrides(), &intro(kind));
     m.render_worlds(&mut text, &extra);
     // A migration never stops the server: an unloadable result falls back to the default.
@@ -325,7 +350,7 @@ fn intro(kind: &str) -> String {
     format!(
         "#\n\
          # Written on the first start in a {kind} server folder: the profile and the keys set\n\
-         # below come from bukkit.yml, spigot.yml and Paper's config/ files (each with its\n\
+         # below come from the server's YAML files (each with its\n\
          # source); they are only read, never changed. Settings without a Hybrid equivalent\n\
          # are listed in the log of the first start.\n"
     )

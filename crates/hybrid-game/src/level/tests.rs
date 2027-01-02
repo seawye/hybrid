@@ -1079,7 +1079,7 @@ fn foreign_entity_keys_round_trip() {
     let nbt = hybrid_nbt::snbt::parse_compound(
         "{id:\"minecraft:zombie\",Pos:[4.5d,-60.0d,4.5d],\"Paper.SpawnReason\":\"NATURAL\",\
          \"Bukkit.Aware\":0b,\"Paper.ShouldBurnInDay\":0b,\"Spigot.ticksLived\":42,\
-         WorldUUIDMost:5L,WorldUUIDLeast:6L}",
+         \"Purpur.Custom\":{flags:[I;1,2]},WorldUUIDMost:5L,WorldUUIDLeast:6L}",
     )
     .expect("snbt");
     assert!(level.load_entity(nbt.clone()));
@@ -1091,6 +1091,7 @@ fn foreign_entity_keys_round_trip() {
         .expect("zombie");
     let saved = level.save_entity(zombie).expect("saved");
     for key in [
+        "Purpur.Custom",
         "Paper.SpawnReason",
         "Bukkit.Aware",
         "Paper.ShouldBurnInDay",

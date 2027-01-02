@@ -1046,6 +1046,23 @@ mod tests {
     }
 
     #[test]
+    fn purpur_player_data_survives_play_time_update() {
+        let mut root = PlayerData::default().to_nbt();
+        for key in ["Purpur.Custom", "Paper.Custom", "BukkitValues", PAPER] {
+            root.insert(key, Compound::new().with("plugin:key", 7_i64));
+        }
+        let mut data = PlayerData::from_nbt(root.clone());
+        let times = PlayTimes::at_join(Some(&data), 500);
+        data.write_play_times(PlayTimeKeys::Paper, &times, "Steve", 900);
+        let saved = data.to_nbt();
+        for key in ["Purpur.Custom", "Paper.Custom", "BukkitValues"] {
+            assert_eq!(saved.get(key), root.get(key), "{key}");
+        }
+        let paper = saved.get(PAPER).and_then(Tag::as_compound).unwrap();
+        assert_eq!(paper.get("plugin:key"), Some(&Tag::Long(7)));
+    }
+
+    #[test]
     fn play_times_in_bukkit_keys() {
         let mut data = PlayerData::default();
         let mut bukkit = Compound::new();

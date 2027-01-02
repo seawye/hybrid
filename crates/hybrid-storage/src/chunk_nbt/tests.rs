@@ -268,6 +268,21 @@ fn biome_retrogen_reads_noise_biomes_of_zoomed_neighbours() {
     assert!(zoom(&full) == expected, "a full neighbour");
 }
 
+#[test]
+fn purpur_chunk_data_survives_anvil_round_trip() {
+    let chunks = golden();
+    let codec = codec(&chunks);
+    let (pos, _, root) = &chunks[0];
+    let mut root = root.clone();
+    for key in ["Purpur.Custom", "Paper.Custom", "ChunkBukkitValues"] {
+        root.insert(key, Compound::new().with("plugin:key", 7_i64));
+    }
+    let saved = codec.write(&codec.read(*pos, &root).unwrap()).unwrap();
+    for key in ["Purpur.Custom", "Paper.Custom", "ChunkBukkitValues"] {
+        assert_eq!(saved.get(key), root.get(key), "{key}");
+    }
+}
+
 /// Tags inside a section that are not decoded are kept, and a decoded chunk encodes the
 /// same after another round trip.
 #[test]

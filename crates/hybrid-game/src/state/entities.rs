@@ -200,6 +200,7 @@ pub const PERSISTENT_DATA: &str = "BukkitValues";
 /// a world goes back to Paper or the mod's server with them (#461).
 pub fn foreign_entity_key(key: &str) -> bool {
     key.starts_with("Paper.")
+        || key.starts_with("Purpur.")
         || key.starts_with("Bukkit.")
         || key.starts_with("Spigot.")
         || key == "WorldUUIDMost"

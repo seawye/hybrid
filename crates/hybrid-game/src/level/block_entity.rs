@@ -72,6 +72,7 @@ pub fn foreign_key(key: &str) -> bool {
     key == "PublicBukkitValues"
         || key.starts_with("Bukkit.")
         || key.starts_with("Paper.")
+        || key.starts_with("Purpur.")
         || key.starts_with("Spigot.")
         || crate::state::entities::mod_data_key(key)
 }

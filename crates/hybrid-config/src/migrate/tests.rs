@@ -18,6 +18,35 @@ fn write(dir: &Path, file: &str, text: &str) {
 }
 
 #[test]
+fn purpur_alone_selects_balanced_and_pins_anvil_once() {
+    let dir = folder("purpur");
+    let original = "settings:\n  unknown-setting: true\n";
+    write(&dir, PURPUR_YML, original);
+    assert!(is_bukkit_folder(&dir));
+    let config = Config::load(&dir).unwrap();
+    assert_eq!(config.profile, Profile::Balanced);
+    assert_eq!(
+        config.server.storage.world_format,
+        crate::WorldFormat::Anvil
+    );
+    let text = fs::read_to_string(dir.join(crate::HYBRID_FILE)).unwrap();
+    assert!(text.contains("Purpur server folder"));
+    assert!(text.contains("\nworld-format = \"anvil\""));
+    assert_eq!(fs::read_to_string(dir.join(PURPUR_YML)).unwrap(), original);
+    write(
+        &dir,
+        crate::HYBRID_FILE,
+        "[storage]\nworld-format = \"hybrid\"\n",
+    );
+    let config = Config::load(&dir).unwrap();
+    assert_eq!(
+        config.server.storage.world_format,
+        crate::WorldFormat::Hybrid
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn yaml_reads_what_bukkit_and_paper_write() {
     let yml = Yaml::parse(
         "# comment\n_version: 31\nanti-xray:\n  enabled: false # off\n  hidden-blocks:\n  - copper_ore\n  - 'gold_ore'\n  \

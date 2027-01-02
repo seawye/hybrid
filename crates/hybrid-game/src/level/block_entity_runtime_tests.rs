@@ -57,14 +57,13 @@ fn loading_block_entity_data_keeps_runtime_state() {
         let mut bukkit = hybrid_nbt::Compound::new();
         bukkit.insert("plugin:key", hybrid_nbt::Tag::Int(1));
         nbt.insert("PublicBukkitValues", hybrid_nbt::Tag::Compound(bukkit));
+        nbt.insert("Purpur.Custom", 42);
+        nbt.insert("Paper.Custom", 7);
         assert!(level.load_block_entity_nbt(pos, &nbt));
-        assert!(
-            level
-                .block_entity_nbt(pos)
-                .expect("saved")
-                .get("PublicBukkitValues")
-                .is_some()
-        );
+        let saved = level.block_entity_nbt(pos).expect("saved");
+        for key in ["PublicBukkitValues", "Purpur.Custom", "Paper.Custom"] {
+            assert_eq!(saved.get(key), nbt.get(key), "{key}");
+        }
     }
     assert!(matches!(level.block_entities.get(bell),
         Some(E::Bell(b)) if b.shaking && b.ticks == 7 && b.resonating && b.resonation_ticks == 12));
