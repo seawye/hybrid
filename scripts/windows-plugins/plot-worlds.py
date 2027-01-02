@@ -125,6 +125,8 @@ if CDB.exists() and not warm:
 
 if not wait("Done (", 900):
     problems.append("the server did not start")
+elif "Cannot install the Open Bukkit Layer:" in console():
+    problems.append("Open Bukkit Layer installation failed during startup")
 elif warm:
     if not wait("class cache written", 600):
         problems.append("the JVM class cache was not written")

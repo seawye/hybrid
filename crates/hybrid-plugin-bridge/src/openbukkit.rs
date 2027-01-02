@@ -32,7 +32,7 @@ pub const FORMER_LAYER_ID: &str = "bukkit";
 /// `plugins/`).
 const FORMER_LAYER_KEPT: &str = ".cache/bukkit-former-layer";
 /// Where the layer releases are published.
-const RELEASES: &str = "https://github.com/seawye/hybrid-bukkit-layer/releases";
+const RELEASES: &str = "https://github.com/hthoene/open-bukkit-layer/releases";
 /// Oldest Java release the pinned layer runs on (an operator's Java of at least this is used as
 /// it is): the pin's `java` line, which carries `java` of the layer's plugin.toml.
 const JAVA: u32 = pinned_java(PINS.as_bytes());

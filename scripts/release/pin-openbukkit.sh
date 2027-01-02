@@ -13,7 +13,7 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 pin="$root/crates/hybrid-plugin-bridge/openbukkit.txt"
 
 version="${1:?usage: $0 <version> [<owner/repository>]}"
-repo="${2:-seawye/hybrid-bukkit-layer}"
+repo="${2:-hthoene/open-bukkit-layer}"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] || { echo "not a version: $version" >&2; exit 1; }
 
 tmp="$(mktemp -d)"
