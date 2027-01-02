@@ -1079,6 +1079,9 @@ fn foreign_entity_keys_round_trip() {
     let nbt = hybrid_nbt::snbt::parse_compound(
         "{id:\"minecraft:zombie\",Pos:[4.5d,-60.0d,4.5d],\"Paper.SpawnReason\":\"NATURAL\",\
          \"Bukkit.Aware\":0b,\"Paper.ShouldBurnInDay\":0b,\"Spigot.ticksLived\":42,\
+         \"Purpur.FireImmune\":1b,\"Purpur.ShouldBurnInDay\":0b,\
+         \"Paper.Origin\":[1.25d,64.0d,-9.5d],\"Paper.OriginWorld\":[I;1,-2,3,4],\
+         \"Paper.FromMobSpawner\":1b,\"Paper.FrozenTicks\":27,\
          \"Purpur.Custom\":{flags:[I;1,2]},WorldUUIDMost:5L,WorldUUIDLeast:6L}",
     )
     .expect("snbt");
@@ -1092,6 +1095,12 @@ fn foreign_entity_keys_round_trip() {
     let saved = level.save_entity(zombie).expect("saved");
     for key in [
         "Purpur.Custom",
+        "Purpur.FireImmune",
+        "Purpur.ShouldBurnInDay",
+        "Paper.Origin",
+        "Paper.OriginWorld",
+        "Paper.FromMobSpawner",
+        "Paper.FrozenTicks",
         "Paper.SpawnReason",
         "Bukkit.Aware",
         "Paper.ShouldBurnInDay",

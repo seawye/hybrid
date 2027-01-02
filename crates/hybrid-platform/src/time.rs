@@ -26,8 +26,7 @@ pub struct TickTimer {
 pub fn tick_timer() -> TickTimer {
     TickTimer {
         #[cfg(windows)]
-        // SAFETY: winmm takes a period in milliseconds and no pointers.
-        active: unsafe { windows_sys::Win32::Media::timeBeginPeriod(1) == 0 },
+        active: millisecond_period(true),
     }
 }
 
@@ -35,10 +34,22 @@ impl Drop for TickTimer {
     fn drop(&mut self) {
         #[cfg(windows)]
         if self.active {
-            // SAFETY: balances the successful request with the same period.
-            unsafe { windows_sys::Win32::Media::timeEndPeriod(1) };
+            millisecond_period(false);
         }
     }
+}
+
+#[cfg(windows)]
+fn millisecond_period(enable: bool) -> bool {
+    use windows_sys::Win32::Media::{timeBeginPeriod, timeEndPeriod};
+    let change = if enable {
+        timeBeginPeriod
+    } else {
+        timeEndPeriod
+    };
+    // SAFETY: both winmm calls take the same period and no pointers. Drop
+    // releases only successfully acquired requests, exactly once.
+    unsafe { change(1) == 0 }
 }
 
 /// Windows rounds relative waits up to milliseconds. Leave the last millisecond

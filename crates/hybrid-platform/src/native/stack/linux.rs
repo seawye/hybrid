@@ -63,9 +63,7 @@ fn signal() -> c_int {
 
 /// The calling thread's id (async-signal-safe).
 fn gettid() -> i32 {
-    // SAFETY: `gettid` takes no arguments and cannot fail.
-    let tid = unsafe { libc::syscall(libc::SYS_gettid) };
-    i32::try_from(tid).unwrap_or(0)
+    nix::unistd::gettid().as_raw()
 }
 
 pub(super) fn current() -> StackThread {

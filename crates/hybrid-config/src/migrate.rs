@@ -102,17 +102,8 @@ pub fn migrate(dir: &Path, properties: &ServerProperties) -> Option<Migration> {
         }
         Some(Yaml::parse(&text))
     };
-    let paper = dir.join(PAPER_GLOBAL).is_file()
-        || dir.join(PAPER_WORLD_DEFAULTS).is_file()
-        || dir.join("paper.yml").is_file();
-    let purpur = dir.join(PURPUR_YML).is_file();
-    let profile = if purpur || paper {
-        Profile::Balanced
-    } else {
-        Profile::Spigot
-    };
+    let (kind, profile, mut m) = source_preset(dir);
     let level = properties.level_name.as_str();
-    let mut m = Migrator::new(profile);
     let bukkit = read(BUKKIT_YML);
     let spigot = read(SPIGOT_YML);
     let purpur_settings = read(PURPUR_YML);
@@ -222,21 +213,6 @@ pub fn migrate(dir: &Path, properties: &ServerProperties) -> Option<Migration> {
     // The Nether and the End stay where they are, whatever the profile's layout (#712).
     let layout = keep_layout(&mut m, dir, level);
 
-    let kind = if purpur {
-        // Pin new worlds to Anvil even if the balanced preset changes in future.
-        m.global.insert(
-            "storage.world-format".to_owned(),
-            Entry {
-                value: toml::Value::String("anvil".to_owned()),
-                source: "purpur.yml (Purpur world compatibility)".to_owned(),
-            },
-        );
-        "Purpur"
-    } else if paper {
-        "Paper"
-    } else {
-        "Spigot"
-    };
     let mut text = crate::hybrid_toml(profile, &m.global_overrides(), &intro(kind));
     m.render_worlds(&mut text, &extra);
     // A migration never stops the server: an unloadable result falls back to the default.
@@ -260,6 +236,36 @@ pub fn migrate(dir: &Path, properties: &ServerProperties) -> Option<Migration> {
 
     let log = success_log(m, kind, profile, dir, level, layout, broken.take());
     Some(Migration { toml: text, log })
+}
+
+/// Choose the source preset before applying file-specific overrides.
+fn source_preset(dir: &Path) -> (&'static str, Profile, Migrator) {
+    let paper = dir.join(PAPER_GLOBAL).is_file()
+        || dir.join(PAPER_WORLD_DEFAULTS).is_file()
+        || dir.join("paper.yml").is_file();
+    let purpur = dir.join(PURPUR_YML).is_file();
+    let profile = if purpur || paper {
+        Profile::Balanced
+    } else {
+        Profile::Spigot
+    };
+    let mut m = Migrator::new(profile);
+    let kind = if purpur {
+        // Pin new worlds to Anvil even if the balanced preset changes in future.
+        m.global.insert(
+            "storage.world-format".to_owned(),
+            Entry {
+                value: toml::Value::String("anvil".to_owned()),
+                source: "purpur.yml (Purpur world compatibility)".to_owned(),
+            },
+        );
+        "Purpur"
+    } else if paper {
+        "Paper"
+    } else {
+        "Spigot"
+    };
+    (kind, profile, m)
 }
 
 /// Sets `storage.layout` to the layout found in `dir`; whether it is Spigot's.

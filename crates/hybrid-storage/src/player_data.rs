@@ -1048,6 +1048,7 @@ mod tests {
     #[test]
     fn purpur_player_data_survives_play_time_update() {
         let mut root = PlayerData::default().to_nbt();
+        root.insert("Purpur.Afk", Tag::Byte(1));
         for key in ["Purpur.Custom", "Paper.Custom", "BukkitValues", PAPER] {
             root.insert(key, Compound::new().with("plugin:key", 7_i64));
         }
@@ -1055,6 +1056,7 @@ mod tests {
         let times = PlayTimes::at_join(Some(&data), 500);
         data.write_play_times(PlayTimeKeys::Paper, &times, "Steve", 900);
         let saved = data.to_nbt();
+        assert_eq!(saved.get("Purpur.Afk"), Some(&Tag::Byte(1)));
         for key in ["Purpur.Custom", "Paper.Custom", "BukkitValues"] {
             assert_eq!(saved.get(key), root.get(key), "{key}");
         }
