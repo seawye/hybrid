@@ -497,115 +497,120 @@ impl<C: Copy> Dispatcher<C> {
     /// [`Self::parse_child`] leaves a context unchanged when the child fails.
     fn parse_nodes(
         &self,
-        node: NodeId,
+        mut node: NodeId,
         original: &StringReader<'_>,
-        so_far: Context<C>,
+        mut prefix: Context<C>,
         source: &dyn Source,
         depth: usize,
     ) -> Partial<C> {
-        let mut errors = Vec::new();
-        // The first of the potentials with the lowest (input left, has errors), as Brigadier's
-        // stable sort picks it.
-        let len = original.string().len();
-        let key = |p: &Partial<C>| (p.cursor < len, !p.errors.is_empty());
-        let mut best: Option<Partial<C>> = None;
-        let mut consider = |p: Partial<C>| {
-            if best.as_ref().is_none_or(|b| key(&p) < key(b)) {
-                best = Some(p);
-            }
-        };
-        let (literal, children) = self.relevant(node, original);
-        let single;
-        let (candidates, last) = match literal {
-            Some(c) => {
-                single = [c];
-                (&single[..], Some(0))
-            }
-            None => (
-                children,
-                children.iter().rposition(|c| self.is_argument(*c)),
-            ),
-        };
-        let mut so_far = Some(so_far);
-        for (i, &child) in candidates.iter().enumerate() {
-            if literal.is_none() && !self.is_argument(child) {
-                continue;
-            }
-            let Some(child_node) = self.node(child) else {
-                continue;
-            };
-            if !source.meets(&child_node.requirement) {
-                continue;
-            }
-            // A redirect past the depth limit is an error after a successful parse, which
-            // needs `so_far` afterwards.
-            let take = last == Some(i)
-                && !(child_node.redirect.is_some() && depth >= self.limits.max_redirect_depth);
-            let mut context = match (take, so_far.take()) {
-                (true, Some(c)) => c,
-                (_, kept) => {
-                    let Some(kept) = kept else { continue };
-                    let copy = kept.branch();
-                    so_far = Some(kept);
-                    copy
+        // Only a redirect creates another command context. Walk unambiguous
+        // segments in place so long execute chains do not grow the stack per word.
+        let mut original = original.clone();
+        'segment: loop {
+            let mut errors = Vec::new();
+            // The first of the potentials with the lowest (input left, has errors), as Brigadier's
+            // stable sort picks it.
+            let len = original.string().len();
+            let key = |p: &Partial<C>| (p.cursor < len, !p.errors.is_empty());
+            let mut best: Option<Partial<C>> = None;
+            let mut consider = |p: Partial<C>| {
+                if best.as_ref().is_none_or(|b| key(&p) < key(b)) {
+                    best = Some(p);
                 }
             };
-            let mut reader = original.clone();
-            if let Err(e) = self.parse_child(child, &mut reader, &mut context, source) {
-                errors.push((child, e));
-                if so_far.is_none() {
-                    so_far = Some(context);
+            let (literal, children) = self.relevant(node, &original);
+            let single;
+            let (candidates, last) = match literal {
+                Some(c) => {
+                    single = [c];
+                    (&single[..], Some(0))
                 }
-                continue;
-            }
-            context.command = child_node.command;
-            let need = if child_node.redirect.is_none() { 2 } else { 1 };
-            if reader.can_read_n(need) {
-                reader.skip();
-                if let Some(redirect) = child_node.redirect {
-                    if depth >= self.limits.max_redirect_depth {
-                        errors.push((child, CommandError::unknown_command(&reader)));
-                        continue;
+                None => (
+                    children,
+                    children.iter().rposition(|c| self.is_argument(*c)),
+                ),
+            };
+            let mut so_far = Some(prefix);
+            for (i, &child) in candidates.iter().enumerate() {
+                if literal.is_none() && !self.is_argument(child) {
+                    continue;
+                }
+                let Some(child_node) = self.node(child) else {
+                    continue;
+                };
+                if !source.meets(&child_node.requirement) {
+                    continue;
+                }
+                // A redirect past the depth limit is an error after a successful parse, which
+                // needs `so_far` afterwards.
+                let take = last == Some(i)
+                    && !(child_node.redirect.is_some() && depth >= self.limits.max_redirect_depth);
+                let mut context = match (take, so_far.take()) {
+                    (true, Some(c)) => c,
+                    (_, kept) => {
+                        let Some(kept) = kept else { continue };
+                        let copy = kept.branch();
+                        so_far = Some(kept);
+                        copy
                     }
-                    context.modifier = child_node.modifier;
-                    context.forks = child_node.forks;
-                    let child_context = Context::new(redirect, reader.cursor());
-                    let parse = self.parse_nodes(
-                        redirect,
-                        &reader,
-                        child_context,
-                        source,
-                        depth.saturating_add(1),
-                    );
-                    context.child = Some(Box::new(parse.context));
-                    return Partial {
-                        context,
-                        cursor: parse.cursor,
-                        errors: parse.errors,
-                    };
+                };
+                let mut reader = original.clone();
+                if let Err(e) = self.parse_child(child, &mut reader, &mut context, source) {
+                    errors.push((child, e));
+                    if so_far.is_none() {
+                        so_far = Some(context);
+                    }
+                    continue;
                 }
-                consider(self.parse_nodes(
-                    child,
-                    &reader,
-                    context,
-                    source,
-                    depth.saturating_add(1),
-                ));
-            } else {
-                consider(Partial {
-                    context,
-                    cursor: reader.cursor(),
-                    errors: Vec::new(),
-                });
+                context.command = child_node.command;
+                let need = if child_node.redirect.is_none() { 2 } else { 1 };
+                if reader.can_read_n(need) {
+                    reader.skip();
+                    if let Some(redirect) = child_node.redirect {
+                        if depth >= self.limits.max_redirect_depth {
+                            errors.push((child, CommandError::unknown_command(&reader)));
+                            continue;
+                        }
+                        context.modifier = child_node.modifier;
+                        context.forks = child_node.forks;
+                        let child_context = Context::new(redirect, reader.cursor());
+                        let parse = self.parse_nodes(
+                            redirect,
+                            &reader,
+                            child_context,
+                            source,
+                            depth.saturating_add(1),
+                        );
+                        context.child = Some(Box::new(parse.context));
+                        return Partial {
+                            context,
+                            cursor: parse.cursor,
+                            errors: parse.errors,
+                        };
+                    }
+                    if take && i == 0 {
+                        node = child;
+                        original = reader;
+                        prefix = context;
+                        continue 'segment;
+                    }
+                    consider(self.parse_nodes(child, &reader, context, source, depth));
+                } else {
+                    consider(Partial {
+                        context,
+                        cursor: reader.cursor(),
+                        errors: Vec::new(),
+                    });
+                }
             }
-        }
-        if let Some(best) = best {
-            return best;
-        }
-        Partial {
-            context: so_far.unwrap_or_else(|| Context::new(node, original.cursor())),
-            cursor: original.cursor(),
-            errors,
+            if let Some(best) = best {
+                return best;
+            }
+            return Partial {
+                context: so_far.unwrap_or_else(|| Context::new(node, original.cursor())),
+                cursor: original.cursor(),
+                errors,
+            };
         }
     }
 }
@@ -616,4 +621,45 @@ fn separator(reader: &StringReader<'_>) -> Result<(), CommandError> {
         return Err(CommandError::new("command.expected.separator", vec![]).at(reader));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod redirect_tests {
+    use super::*;
+    use crate::tree::literal;
+
+    struct Console;
+    impl Source for Console {
+        fn online_player_names(&self) -> Vec<String> {
+            Vec::new()
+        }
+        fn permission_level(&self) -> u8 {
+            4
+        }
+    }
+
+    #[test]
+    fn execute_counts_redirects_instead_of_words() {
+        let mut dispatcher = Dispatcher::<u32>::new();
+        let execute = dispatcher.register(literal("execute"));
+        dispatcher.add_child(
+            execute,
+            literal("if").then(literal("score").then(literal("holder").then(
+                literal("objective").then(literal("matches").then(literal("0").redirect(execute))),
+            ))),
+        );
+        dispatcher.add_child(execute, literal("done").executes(1));
+        let command = |n| {
+            format!(
+                "execute {}done",
+                "if score holder objective matches 0 ".repeat(n)
+            )
+        };
+        assert!(dispatcher.parse_command(&command(31), &Console).is_ok());
+        let mut limits = dispatcher.limits().clone();
+        limits.max_redirect_depth = 2;
+        dispatcher.set_limits(limits);
+        assert!(dispatcher.parse_command(&command(2), &Console).is_ok());
+        assert!(dispatcher.parse_command(&command(3), &Console).is_err());
+    }
 }
