@@ -174,7 +174,7 @@ impl BlockState {
         if self.is_valid() {
             usize::from(self.0)
         } else {
-            usize::from(ids::BARRIER.default_state().0)
+            usize::from(ids::BEDROCK.default_state().0)
         }
     }
 
@@ -329,10 +329,10 @@ impl BlockState {
 #[test]
 fn extension_states_use_safe_facts_without_becoming_vanilla() {
     let state = BlockState(u16::try_from(STATE_COUNT).unwrap());
-    let fallback = ids::BARRIER.default_state();
+    let fallback = ids::BEDROCK.default_state();
     assert!(!state.is_valid());
     assert_ne!(state, fallback);
-    assert_eq!(state.block(), ids::BARRIER);
+    assert_eq!(state.block(), ids::BEDROCK);
     assert_eq!(state.flags(), fallback.flags());
     assert_eq!(state.properties().count(), 0);
 }
