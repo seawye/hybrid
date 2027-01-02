@@ -963,7 +963,8 @@ pub fn upgrade_world(
                 return Err(journal::conflict(&copy));
             }
             fs::copy(&job.source, &copy)?;
-            fs::File::open(&copy)?.sync_all()?;
+            // Windows requires a writable handle to flush the copied file.
+            fs::OpenOptions::new().write(true).open(&copy)?.sync_all()?;
             files::sync_parent(&copy)?;
         }
         fs::rename(&job.target, &job.source)?;

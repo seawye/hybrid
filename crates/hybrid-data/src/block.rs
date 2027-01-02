@@ -168,13 +168,20 @@ impl BlockState {
 
     #[inline]
     fn index(self) -> usize {
-        usize::from(self.0)
+        // Extended pallet entries retain their numeric identity in storage.
+        // Until a mod supplies behavior, read inert solid facts rather than
+        // indexing past the generated Vanilla tables.
+        if self.is_valid() {
+            usize::from(self.0)
+        } else {
+            usize::from(ids::BARRIER.default_state().0)
+        }
     }
 
-    /// Whether the id is a valid state id.
+    /// Whether the id is in the built-in state registry.
     #[inline]
     pub fn is_valid(self) -> bool {
-        self.index() < STATE_COUNT
+        usize::from(self.0) < STATE_COUNT
     }
 
     #[inline]
@@ -317,4 +324,15 @@ impl BlockState {
             (prop.name, v)
         })
     }
+}
+
+#[test]
+fn extension_states_use_safe_facts_without_becoming_vanilla() {
+    let state = BlockState(u16::try_from(STATE_COUNT).unwrap());
+    let fallback = ids::BARRIER.default_state();
+    assert!(!state.is_valid());
+    assert_ne!(state, fallback);
+    assert_eq!(state.block(), ids::BARRIER);
+    assert_eq!(state.flags(), fallback.flags());
+    assert_eq!(state.properties().count(), 0);
 }

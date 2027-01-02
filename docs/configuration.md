@@ -390,6 +390,12 @@ These can also be set per dimension in a section with the same keys, e.g.
 view-distance = 8
 ```
 
+#### `[threading]`
+
+| Key | Kind | Restart | `vanilla` | `balanced` | `spigot` | `performance` | `crowd` | Description |
+|---|---|---|---|---|---|---|---|---|
+| `mode` | performance |  | `"per-world"` | `"per-world"` | `"per-world"` | `"per-world"` | `"per-world"` | "regional" distributes entity visibility checks and enabled parallel chunk ticks by connected region. Commits and plugin callbacks stay on the world thread. "per-world" retains the ordinary phase scheduler. Values: `"per-world"`, `"regional"`. Environment: `HYBRID_THREADING__MODE`. |
+
 #### `[exploits]`
 
 | Key | Kind | Restart | `vanilla` | `balanced` | `spigot` | `performance` | `crowd` | Description |

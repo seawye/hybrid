@@ -9,17 +9,19 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Default)]
-struct Spawns(AtomicUsize);
+struct Spawns(AtomicUsize, std::sync::Mutex<Vec<u128>>);
 
 impl Spawns {
     fn observe(&self, body: &[u8]) -> bool {
         // Other entities (including viewers) can enter tracking on the same tick.
         let mut reader = Reader::new(body);
-        if reader.varint().unwrap() == AddEntity::ID
-            && AddEntity::decode(&mut reader).unwrap().entity_type
-                == i32::from(hybrid_data::entity::ids::BLOCK_DISPLAY.0)
-        {
+        if reader.varint().unwrap() != AddEntity::ID {
+            return true;
+        }
+        let packet = AddEntity::decode(&mut reader).unwrap();
+        if packet.entity_type == i32::from(hybrid_data::entity::ids::BLOCK_DISPLAY.0) {
             self.0.fetch_add(1, Ordering::Relaxed);
+            self.1.lock().unwrap().push(packet.uuid.0);
         }
         true
     }
@@ -66,26 +68,7 @@ fn plugin_display_burst() {
             )
         })
         .collect();
-    let deadline = Instant::now() + WAIT;
-    loop {
-        server.step_once();
-        let Worlds::Sequential(worlds) = &server.worlds else {
-            unreachable!()
-        };
-        let entities = &worlds[0].as_ref().unwrap().level().entities;
-        if entities.all_players().count() == 8
-            && entities.all_players().all(|(_, p)| {
-                p.connection.chunks.view().is_some()
-                    && !p
-                        .connection
-                        .chunks
-                        .is_pending(hybrid_base::ChunkPos::new(0, 0))
-            })
-        {
-            break;
-        }
-        assert!(Instant::now() < deadline);
-    }
+    wait_for_viewers(&mut server);
     let Worlds::Sequential(worlds) = &mut server.worlds else {
         unreachable!()
     };
@@ -152,6 +135,9 @@ fn plugin_display_burst() {
     };
     reset();
     ids.clear();
+    for sink in &sinks {
+        sink.1.lock().unwrap().clear();
+    }
     let begin = Instant::now();
     for i in 0..512 {
         spec.pos.x = 4.0 + f64::from(i % 8);
@@ -187,9 +173,35 @@ fn plugin_display_burst() {
     assert!(!entities.paper(first).unwrap().saved);
     assert_eq!(count(), 0);
     server.step_once();
-    for sink in &sinks {
-        assert_eq!(sink.0.load(Ordering::Relaxed), 64);
+    for (sink, expected) in sinks.iter().zip(ids.chunks_exact_mut(64)) {
+        let mut seen = sink.1.lock().unwrap();
+        seen.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(seen.as_slice(), expected);
     }
     server.shutdown();
     let _ = fs::remove_dir_all(dir);
+}
+
+fn wait_for_viewers(server: &mut Server) {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        server.step_once();
+        let Worlds::Sequential(worlds) = &server.worlds else {
+            unreachable!()
+        };
+        let entities = &worlds[0].as_ref().unwrap().level().entities;
+        if entities.all_players().count() == 8
+            && entities.all_players().all(|(_, p)| {
+                p.connection.chunks.view().is_some()
+                    && !p
+                        .connection
+                        .chunks
+                        .is_pending(hybrid_base::ChunkPos::new(0, 0))
+            })
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+    }
 }
