@@ -749,9 +749,8 @@ fn summon_one(
         return Err(failed());
     }
     // Armor stands, mannequins and mobs take their seed when their data is created.
-    let decor = hybrid_game::mob::Kind::by_name(id)
-        .is_some_and(|k| k.family() == hybrid_game::mob::Family::Decor);
-    let own_seed = decor || hybrid_game::mob::Kind::by_name(id).is_some();
+    let mob_kind = hybrid_game::mob::Kind::by_name(id);
+    let own_seed = mob_kind.is_some();
     // The seed a fresh UUID's new entity took (its own random).
     let mut fresh_seed = None;
     let mut fresh_uuid = || {
@@ -777,9 +776,7 @@ fn summon_one(
     if select::find_uuid(&env.level.entities, uuid).is_some() {
         return Err(duplicate());
     }
-    if let Some(mob) = hybrid_game::mob::Kind::by_name(id)
-        .filter(|k| k.family() != hybrid_game::mob::Family::Decor)
-    {
+    if let Some(mob) = mob_kind.filter(|k| k.family() != hybrid_game::mob::Family::Decor) {
         // Mobs with behaviour: `finalizeSpawn` with the command reason.
         let table = env.global.systems.game.mob_spawns.get().map(Arc::as_ref);
         let difficulty = env.global.world.level.difficulty();
@@ -814,9 +811,7 @@ fn summon_one(
         applied?;
         return select::local(&env.level.entities, env.world, id).ok_or_else(failed);
     }
-    if hybrid_game::mob::Kind::by_name(id)
-        .is_some_and(|k| k.family() == hybrid_game::mob::Family::Decor)
-    {
+    if mob_kind.is_some() {
         let given_uuid = nbt.get_uuid("UUID").is_some();
         let id = load_decor(env.level, kind, given_uuid.then_some(uuid), pos, nbt)?;
         return spawned(env, id, reason, nbt);
@@ -973,7 +968,18 @@ fn summon_with_data(
             || hybrid_game::mob::is_missile_kind(kind)
             || hybrid_game::decoration::is_decor_kind(kind)
     });
-    if !env.level.load_entity_seeded(full, seed) {
+    let loaded = if reason == hybrid_abi::events::spawn_reason::PLUGIN
+        && matches!(
+            kind,
+            ids::BLOCK_DISPLAY | ids::ITEM_DISPLAY | ids::TEXT_DISPLAY
+        )
+        && nbt.get("Passengers").is_none()
+    {
+        env.level.load_plugin_display(full, seed)
+    } else {
+        env.level.load_entity_seeded(full, seed)
+    };
+    if !loaded {
         return Err(failed());
     }
     let entities = &mut env.level.entities;
@@ -1127,11 +1133,16 @@ fn spawned(
 ) -> Result<Target, CommandError> {
     plugin_data(&mut env.level.entities, id, reason, nbt);
     let failed = || CommandError::new("commands.summon.failed", vec![]);
-    let made = select::local(&env.level.entities, env.world, id).ok_or_else(failed)?;
+    // Only commands report the original target on cancellation.
+    let made = if reason == hybrid_abi::events::spawn_reason::COMMAND {
+        Some(select::local(&env.level.entities, env.world, id).ok_or_else(failed)?)
+    } else {
+        None
+    };
     if env.level.spawned(id, reason, 0) {
         return select::local(&env.level.entities, env.world, id).ok_or_else(failed);
     }
-    cancelled(made, reason)
+    cancelled(made.ok_or_else(failed)?, reason)
 }
 
 /// A summoned entity whose spawn a plugin cancelled: Paper's `tryAddFreshEntityWithPassengers`

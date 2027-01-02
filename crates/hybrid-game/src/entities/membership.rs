@@ -58,6 +58,10 @@ impl Entities {
         self.membership.paused = paused;
     }
 
+    pub(crate) fn pairing_paused(&self) -> bool {
+        self.membership.paused
+    }
+
     /// `onTrackingStart` of the entity `id` that just entered.
     pub(super) fn entered(&mut self, id: EntityId) {
         let Some(pos) = self.store.get(id).map(|e| e.pos()) else {
@@ -123,7 +127,20 @@ impl Entities {
                         sent: AtomicBool::new(false),
                     },
                 );
-                self.pair_now(id);
+                // A plugin can still set visibility and metadata in this tick. Let
+                // the tracker batch the final display with its other updates. Keep
+                // the pending entry so effects can force an ordered spawn first.
+                if reason != crate::hooks::codes::spawn_reason::PLUGIN
+                    || !self.store.get(id).is_some_and(|e| {
+                        use hybrid_data::entity::ids;
+                        matches!(
+                            e.kind(),
+                            ids::BLOCK_DISPLAY | ids::ITEM_DISPLAY | ids::TEXT_DISPLAY
+                        )
+                    })
+                {
+                    self.pair_now(id);
+                }
             }
             None => {
                 self.membership.pending.remove(&id);
@@ -230,7 +247,7 @@ impl Entities {
             return Vec::new();
         }
         let pending = std::mem::take(&mut self.membership.pending);
-        let mut out = Vec::with_capacity(self.membership.pending.len());
+        let mut out = Vec::with_capacity(pending.len());
         for (id, pending) in pending {
             if self.store.contains(id) {
                 out.push((id, pending.pairing, pending.sent.into_inner()));

@@ -13,6 +13,9 @@ use std::path::Path;
 use super::*;
 use crate::dimensions::Environment;
 
+#[path = "extra_worlds_tests/display_burst.rs"]
+mod display_burst;
+
 /// How long a test waits for work on other threads (world loads, chunks for a move): long
 /// enough for an unoptimised build on a machine that runs many test binaries at once.
 const WAIT: Duration = Duration::from_secs(180);

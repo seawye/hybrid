@@ -427,6 +427,17 @@ impl Level {
         loaded
     }
 
+    /// Load a single plugin display before its spawn event. The constructor runs
+    /// before base NBT is applied. Avoid encoding that incomplete pairing because
+    /// `added_fresh` builds the entry again after the event.
+    pub fn load_plugin_display(&mut self, nbt: Compound, seed: Option<i64>) -> bool {
+        let paused = self.entities.pairing_paused();
+        self.entities.pause_pairing(true);
+        let loaded = self.load_entity_seeded(nbt, seed);
+        self.entities.pause_pairing(paused);
+        loaded
+    }
+
     /// `EntityType.loadEntityRecursive` + `tryAddFreshEntityWithPassengers` of a new entity
     /// (a spawner's entity besides mobs) whose constructor took `seed` from the entity seed
     /// stream and whose data has its `UUID`: the plugins' spawn event fires with `reason`.
