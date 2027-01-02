@@ -229,7 +229,9 @@ fn join(player: &mut Player) -> (f64, f64, f64) {
     );
     let packet_name = |packet: &ClientboundPlay| match packet {
         ClientboundPlay::Unhandled { id } => {
-            hybrid_protocol::ids::play::clientbound::NAMES[usize::try_from(*id).unwrap()]
+            let name =
+                hybrid_protocol::ids::play::clientbound::NAMES[usize::try_from(*id).unwrap()];
+            name.strip_prefix("minecraft:").unwrap_or(name)
         }
         _ => packet.name(),
     };
