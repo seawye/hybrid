@@ -429,7 +429,7 @@ impl InboundReceiver {
                     out.push(packet);
                 }
             } else {
-                index += 1;
+                index = index.saturating_add(1);
             }
         }
         out

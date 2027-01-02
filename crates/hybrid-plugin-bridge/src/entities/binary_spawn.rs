@@ -48,10 +48,7 @@ pub(super) fn binary_spawn_data(
         let state = crate::blocks::plugin_state(spec.block_state)
             .filter(|_| kind == BLOCK_DISPLAY)
             .ok_or_else(|| Error::invalid("invalid block display state"))?;
-        nbt.insert(
-            "block_state",
-            hybrid_game::level::block_entity::write_state_codec(state),
-        );
+        nbt.insert("block_state", hybrid_game::level::write_state_codec(state));
     }
     Ok((kind, pos, nbt))
 }
