@@ -39,9 +39,12 @@ pub fn parse_block_state(json: &Value) -> Result<BlockState, Error> {
             let value = value
                 .as_str()
                 .ok_or_else(|| Error::new(format!("{name}: property {key} is not a string")))?;
-            state = state
-                .with_by_name(key, value)
-                .ok_or_else(|| Error::new(format!("{name}: invalid property {key}={value}")))?;
+            // Vanilla's `BlockState.CODEC` (`StateHolder`) ignores unknown or invalid property
+            // entries instead of aborting datapack worldgen load (e.g. Terralith's `blackstone`
+            // with `axis=y`).
+            if let Some(next) = state.with_by_name(key, value) {
+                state = next;
+            }
         }
     }
     Ok(state)
@@ -84,4 +87,20 @@ pub fn parse_block_set(packs: &LoadedPacks, json: &Value) -> Result<BlockSet, Er
         other => return Err(Error::new(format!("invalid block set {other}"))),
     }
     Ok(set)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn parse_block_state_ignores_unknown_properties() {
+        let parsed = parse_block_state(&json!({
+            "Name": "minecraft:blackstone",
+            "Properties": { "axis": "y" }
+        }))
+        .expect("unknown properties should be ignored like Vanilla BlockState.CODEC");
+        assert_eq!(parsed, default_state("minecraft:blackstone"));
+    }
 }
