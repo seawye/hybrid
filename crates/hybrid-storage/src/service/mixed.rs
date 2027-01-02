@@ -218,8 +218,17 @@ impl RegionStoreProvider {
         }
         let dir = world.dir.join("unreadable");
         let blocked = Arc::clone(&store.inner.blocked);
-        let anvil = || AnvilCodec::new(world, compression);
-        let own = || OwnCodec::new(world, level).with_upgrades(upgrades);
+        let content = crate::content::WorldContent::for_dimension(world)?;
+        let anvil = || {
+            let mut codec = AnvilCodec::new(world, compression);
+            codec.codec.content = content.clone();
+            codec
+        };
+        let own = || {
+            let mut codec = OwnCodec::new(world, level).with_upgrades(upgrades);
+            codec.content = content.clone();
+            codec
+        };
         let codec: Arc<dyn ChunkCodec> = match (routes, self.format) {
             (Some(routes), _) => Arc::new(
                 KeepUnreadable::new(

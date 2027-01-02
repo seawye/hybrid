@@ -86,7 +86,7 @@ const BLOCK_PALETTE: u8 = 0;
 const BIOME_PALETTE: u8 = 1;
 
 /// Decoded palette entries of one chunk by kind and payload bytes.
-/// Palette entries already decoded in this chunk, and the unknown block names met (logged once
+/// Palette entries already decoded in this chunk, and the unknown block names met (reported once
 /// the chunk is known to be read in its stored version, not before an upgrade).
 #[derive(Default)]
 struct PaletteCache<'b> {
@@ -219,6 +219,7 @@ fn nbt_err(e: hybrid_nbt::Error) -> io::Error {
 #[derive(Debug)]
 pub struct Codec {
     info: WorldInfo,
+    pub(crate) content: Arc<crate::content::WorldContent>,
     biome_ids: FxHashMap<String, u16>,
 }
 
@@ -233,6 +234,7 @@ impl Codec {
             .collect();
         Codec {
             info: info.clone(),
+            content: Arc::default(),
             biome_ids,
         }
     }
@@ -402,8 +404,8 @@ impl Codec {
         if upgrade && crate::datafix::is_old(version) {
             return Err(ReadError::Old);
         }
-        for name in &cache.unknown_blocks {
-            log::warn!("Unknown block {name:?} replaced by air");
+        if let Some(name) = cache.unknown_blocks.first() {
+            return Err(invalid(format!("unregistered block {name:?}")).into());
         }
         if let Some(e) = section_error {
             return Err(e.into());
@@ -551,18 +553,22 @@ impl Codec {
                     }
                 }
                 (b"biomes", TagType::Compound) => match self.palette(c, cache, BIOME_PALETTE)? {
-                    Ok((palette, data)) => match from_anvil::<BlockBiomes>(&palette, data, 0) {
-                        Ok(container) => biomes = Some(container),
-                        Err(e) => failed = Some(e),
-                    },
+                    Ok((palette, data)) => {
+                        match from_anvil::<BlockBiomes>(&palette, data, 0, facts::biome_count()) {
+                            Ok(container) => biomes = Some(container),
+                            Err(e) => failed = Some(e),
+                        }
+                    }
                     Err(e) => failed = Some(e),
                 },
                 (b"noise_biomes", TagType::Compound) => {
                     match self.palette(c, cache, BIOME_PALETTE)? {
-                        Ok((palette, data)) => match from_anvil::<Biomes>(&palette, data, 0) {
-                            Ok(container) => parts.noise_biomes = Some(container),
-                            Err(e) => failed = Some(e),
-                        },
+                        Ok((palette, data)) => {
+                            match from_anvil::<Biomes>(&palette, data, 0, facts::biome_count()) {
+                                Ok(container) => parts.noise_biomes = Some(container),
+                                Err(e) => failed = Some(e),
+                            }
+                        }
                         Err(e) => failed = Some(e),
                     }
                 }
@@ -582,7 +588,7 @@ impl Codec {
         if failed.is_none() && (blocks.is_some() || biomes.is_some()) {
             let biomes = biomes.unwrap_or_else(|| PalettedContainer::new(self.info.default_biome));
             if let Some((palette, data)) = blocks {
-                match blocks_section(&palette, data, biomes) {
+                match blocks_section(self.content.state_count(), &palette, data, biomes) {
                     Ok(section) => parts.section = Some(section),
                     Err(e) => failed = Some(e),
                 }
@@ -623,6 +629,9 @@ impl Codec {
                         } else {
                             let id = if kind == BLOCK_PALETTE {
                                 Self::block_state(element, raw)?.unwrap_or_else(|name| {
+                                    if let Some(id) = self.content.extension_state(&name) {
+                                        return id;
+                                    }
                                     cache.unknown_blocks.push(name);
                                     self.info.air
                                 })
@@ -801,7 +810,19 @@ impl Codec {
                 .and_then(|i| chunk.chunk.sections().get(i))
             {
                 let (palette, data) = to_anvil(blocks.blocks(), 4);
-                let palette: Vec<Tag> = palette.into_iter().map(block_state_tag).collect();
+                let palette: Vec<Tag> = palette
+                    .into_iter()
+                    .map(|id| {
+                        if BlockState(id).is_valid() {
+                            Ok(block_state_tag(id))
+                        } else {
+                            self.content
+                                .extension_name(id)
+                                .map(Tag::from)
+                                .ok_or_else(|| invalid(format!("unregistered state {id}")))
+                        }
+                    })
+                    .collect::<io::Result<_>>()?;
                 section.insert("block_states", palette_compound(palette, data));
                 let (palette, data) = to_anvil(blocks.biomes(), 0);
                 section.insert("biomes", palette_compound(self.biome_names(palette), data));
@@ -1187,6 +1208,7 @@ fn words_to_longs(words: &[Word]) -> Vec<i64> {
 /// A section from an Anvil block palette and its packed indices. Data stored with the bits
 /// Vanilla also uses in memory (the common case) is validated and counted in one pass.
 fn blocks_section(
+    count: u32,
     palette: &[u16],
     data: Option<&[u8]>,
     biomes: PalettedContainer<BlockBiomes>,
@@ -1198,11 +1220,11 @@ fn blocks_section(
         if BlockStates::indirect_bits(facts::ceil_log2(len).max(1)) == Some(bits)
             && words.len() == bits::words_for(BlockStates::ENTRIES, bits)
         {
-            return Section::from_parts(bits, palette, words, biomes)
+            return Section::from_parts_with_count(bits, palette, words, biomes, count)
                 .map_err(|e| invalid(format!("{e:?}")));
         }
     }
-    let blocks = from_anvil::<BlockStates>(palette, data, 4)?;
+    let blocks = from_anvil::<BlockStates>(palette, data, 4, count)?;
     Ok(Section::from_containers(blocks, biomes))
 }
 
@@ -1212,6 +1234,7 @@ fn from_anvil<S: Strategy>(
     palette: &[u16],
     data: Option<&[u8]>,
     min_bits: u8,
+    count: u32,
 ) -> io::Result<PalettedContainer<S>> {
     let decode = |e| invalid(format!("{e:?}"));
     match palette {
@@ -1255,7 +1278,7 @@ fn from_anvil<S: Strategy>(
     } else {
         let mut value = value;
         let packed = bits::pack(S::ENTRIES, S::global_bits(), |i| u32::from(value(i)));
-        PalettedContainer::from_parts(S::global_bits(), &[], &packed)
+        PalettedContainer::from_parts_with_count(S::global_bits(), &[], &packed, count)
     };
     if bad {
         return Err(invalid("palette index out of range"));

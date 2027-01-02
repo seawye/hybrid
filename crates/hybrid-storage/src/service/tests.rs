@@ -20,6 +20,97 @@ fn temp_dir(name: &str) -> PathBuf {
     dir
 }
 
+#[test]
+fn mod_content_survives_region_reopen() {
+    use crate::content::{WorldContent, load, save};
+    use hybrid_data::registry::{BLOCK, ENTITY_TYPE};
+    use hybrid_nbt::Compound;
+    for format in [WorldFormat::Anvil, WorldFormat::Hybrid] {
+        let root = temp_dir(&format!("content-{}", format.name()));
+        let mut info = crate::chunk_nbt::tests::codec(&[]).info().clone();
+        info.dir = crate::dimension_dir(&root, &info.dimension);
+        let mut blocks = load(&root, &BLOCK).unwrap();
+        blocks.register(["mod:ore"]).unwrap();
+        save(&root, &blocks).unwrap();
+        let mut entities = load(&root, &ENTITY_TYPE).unwrap();
+        entities.register(["mod:bird"]).unwrap();
+        save(&root, &entities).unwrap();
+        let content = WorldContent::load(&root).unwrap();
+        let state = content.extension_state("mod:ore").unwrap();
+        assert_eq!(usize::from(state), hybrid_data::block::STATE_COUNT);
+        let kind = entities.id("mod:bird").unwrap();
+        assert_eq!(kind as usize, ENTITY_TYPE.len());
+        let pos = ChunkPos::new(1, 2);
+        let dim = DimensionId(0);
+        let key = RecordKey::entities(dim, pos);
+        let mut chunk = hybrid_chunk::ProtoChunk::empty(pos, &info);
+        chunk.chunk.set_block(1, 0, 2, state);
+        chunk.entities.push(
+            content
+                .entity_nbt(kind, Compound::new().with("Age", 42_i32))
+                .unwrap(),
+        );
+        let provider = RegionStoreProvider {
+            format,
+            pool: IoPool::new(1).unwrap(),
+            settings: StoreSettings::default(),
+        };
+        let open = || {
+            provider
+                .paired(
+                    &info,
+                    Compression::None,
+                    3,
+                    crate::upgrade::Upgrades::none(),
+                )
+                .unwrap()
+        };
+        {
+            let (store, codec) = open();
+            blocking::save(&*store, &*codec, dim, &[&chunk])
+                .pop()
+                .unwrap()
+                .unwrap();
+            let (meta, bytes) = codec.encode_entities(&chunk).unwrap();
+            assert!(matches!(
+                blocking::run(&*store, vec![StoreOp::Put { key, meta, bytes }]).pop(),
+                Some(StoreResult::Done)
+            ));
+            blocking::commit(&*store).unwrap();
+        }
+        blocks.register(["another:ore"]).unwrap();
+        save(&root, &blocks).unwrap();
+        {
+            let (store, codec) = open();
+            let back = blocking::load(&*store, &*codec, dim, &[pos])
+                .pop()
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            assert_eq!(back.chunk.block(1, 0, 2), Some(state));
+            let Some(StoreResult::Record(meta, bytes)) =
+                blocking::run(&*store, vec![StoreOp::Get(key)]).pop()
+            else {
+                panic!("missing entity record")
+            };
+            let saved = codec.decode_entities(pos, &meta, &bytes).unwrap().value;
+            assert_eq!(saved, chunk.entities);
+            let tag =
+                hybrid_nbt::read::read_network(&mut &saved[0][..], &mut hybrid_nbt::Budget::file())
+                    .unwrap()
+                    .unwrap();
+            assert_eq!(
+                WorldContent::load(&root)
+                    .unwrap()
+                    .entity_kind(tag.as_compound().unwrap()),
+                Some(kind)
+            );
+        }
+        provider.pool.shutdown();
+        hybrid_platform::fs::remove_dir_all(root).unwrap();
+    }
+}
+
 fn key(pos: ChunkPos) -> RecordKey {
     RecordKey::chunk(DimensionId(0), pos)
 }

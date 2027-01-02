@@ -71,6 +71,7 @@ fn invalid(pos: ChunkPos, message: impl std::fmt::Display) -> io::Error {
 /// The own-format chunk codec of one world.
 #[derive(Debug)]
 pub struct OwnCodec {
+    pub(crate) content: Arc<crate::content::WorldContent>,
     info: WorldInfo,
     biome_ids: FxHashMap<String, u16>,
     level: i32,
@@ -82,6 +83,7 @@ impl OwnCodec {
     pub fn new(info: &WorldInfo, level: i32) -> Self {
         OwnCodec {
             info: info.clone(),
+            content: Arc::default(),
             biome_ids: info
                 .biomes
                 .iter()
@@ -336,7 +338,15 @@ impl OwnCodec {
             identity,
             default_biome: info.default_biome,
         };
-        let (sections, old_noise) = read_sections(&mut r, pos, count, version, &biome_ids, ids)?;
+        let (sections, old_noise) = read_sections(
+            &mut r,
+            pos,
+            count,
+            version,
+            &biome_ids,
+            ids,
+            self.content.state_count(),
+        )?;
         let noise_biomes = read_noise_biomes(&mut r, count, version, old_noise, &biome_ids)?;
         let light = read_light(&mut r, pos, count)?;
         let chunk = Chunk::from_stored(min_section, sections, light, stored);
@@ -454,6 +464,7 @@ fn read_sections(
     version: u8,
     biome_ids: &BiomeIds<'_>,
     ids: Option<&IdRemap>,
+    state_count: u32,
 ) -> io::Result<RecordSections> {
     let mut sections = Vec::with_capacity(count);
     let mut palette = Vec::with_capacity(256);
@@ -489,7 +500,7 @@ fn read_sections(
             PalettedContainer::new(biome_ids.default_biome)
         };
         let section = match ids {
-            None => Section::from_parts(bits, &palette, data, biomes),
+            None => Section::from_parts_with_count(bits, &palette, data, biomes, state_count),
             Some(ids) => remap_section(pos, ids, bits, &mut palette, data, biomes)?,
         }
         .map_err(|e| invalid(pos, e))?;
@@ -866,6 +877,16 @@ impl ChunkCodec for OwnCodec {
     }
 
     fn encode(&self, chunk: &ProtoChunk) -> io::Result<(RecordMeta, Arc<[u8]>)> {
+        let limit = self.content.state_count();
+        for section in chunk.chunk.sections() {
+            let mut bad = false;
+            section
+                .blocks()
+                .for_each_in_palette(|id| bad |= u32::from(id) >= limit);
+            if bad {
+                return Err(invalid(chunk.pos, "unregistered block state"));
+            }
+        }
         thread_local! {
             static RAW: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
         }

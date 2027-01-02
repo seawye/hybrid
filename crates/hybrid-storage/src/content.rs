@@ -83,6 +83,95 @@ pub fn save(world: &Path, registry: &ContentRegistry) -> io::Result<()> {
     files::write_gzip_nbt(&path(world, base), &root, true)
 }
 
+/// Immutable mappings shared by the region codecs of a dimension.
+/// Each extension currently represents one state. Block IDs and state IDs
+/// have different Vanilla prefixes, but identical extension ordinals.
+#[derive(Debug)]
+pub struct WorldContent {
+    blocks: ContentRegistry,
+    entities: ContentRegistry,
+}
+
+use hybrid_chunk::slots::WorldInfo;
+use hybrid_data::{
+    block::STATE_COUNT,
+    registry::{BLOCK, ENTITY_TYPE},
+};
+
+impl Default for WorldContent {
+    fn default() -> Self {
+        Self {
+            blocks: ContentRegistry::new(&BLOCK),
+            entities: ContentRegistry::new(&ENTITY_TYPE),
+        }
+    }
+}
+
+impl WorldContent {
+    pub fn load(world: &Path) -> io::Result<Self> {
+        let result = Self {
+            blocks: load(world, &BLOCK)?,
+            entities: load(world, &ENTITY_TYPE)?,
+        };
+        if result.state_count()
+            > 1 << hybrid_chunk::facts::ceil_log2(
+                u32::try_from(STATE_COUNT).map_err(io::Error::other)?,
+            )
+        {
+            return Err(invalid("block extensions exceed direct palette width"));
+        }
+        Ok(result)
+    }
+
+    pub(crate) fn for_dimension(info: &WorldInfo) -> io::Result<std::sync::Arc<Self>> {
+        let suffix = crate::dimension_dir(Path::new(""), &info.dimension);
+        let mut root = info.dir.as_path();
+        if root.ends_with(&suffix) {
+            for _ in suffix.components() {
+                root = root
+                    .parent()
+                    .ok_or_else(|| invalid("invalid dimension directory"))?;
+            }
+        }
+        Self::load(root).map(std::sync::Arc::new)
+    }
+
+    pub(crate) fn state_count(&self) -> u32 {
+        u32::try_from(STATE_COUNT.saturating_add(self.blocks.extensions().len()))
+            .unwrap_or(u32::MAX)
+    }
+
+    pub fn extension_state(&self, name: &str) -> Option<u16> {
+        let offset = usize::try_from(self.blocks.id(name)?)
+            .ok()?
+            .checked_sub(BLOCK.len())?;
+        u16::try_from(STATE_COUNT.checked_add(offset)?).ok()
+    }
+
+    pub(crate) fn extension_name(&self, state: u16) -> Option<&str> {
+        let offset = usize::from(state).checked_sub(STATE_COUNT)?;
+        self.blocks.name(u32::try_from(BLOCK.len() + offset).ok()?)
+    }
+
+    /// Resolve a stored entity without rewriting its payload or discarding unknown tags.
+    pub fn entity_kind(&self, entity: &Compound) -> Option<u32> {
+        self.entities.id(entity.get("id")?.as_str()?)
+    }
+
+    pub fn entity_nbt(&self, kind: u32, mut entity: Compound) -> io::Result<std::sync::Arc<[u8]>> {
+        entity.insert(
+            "id",
+            self.entities
+                .name(kind)
+                .ok_or_else(|| invalid("unknown entity ID"))?,
+        );
+        let mut bytes = Vec::new();
+        hybrid_nbt::write::write_network_compound(&entity, &mut bytes)
+            .map_err(|_| invalid("invalid entity data"))?;
+        Ok(bytes.into())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

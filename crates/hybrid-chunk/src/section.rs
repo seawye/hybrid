@@ -115,8 +115,20 @@ impl Section {
         data: &[crate::bits::Word],
         biomes: PalettedContainer<BlockBiomes>,
     ) -> Result<Self, DecodeError> {
+        Self::from_parts_with_count(bits, palette, data, biomes, facts::block_state_count())
+    }
+
+    /// A stored section with the world's extended block state limit.
+    pub fn from_parts_with_count(
+        bits: u8,
+        palette: &[u16],
+        data: &[crate::bits::Word],
+        biomes: PalettedContainer<BlockBiomes>,
+        count: u32,
+    ) -> Result<Self, DecodeError> {
         let mut counts = [0u32; 256];
-        let blocks = PalettedContainer::from_parts_counted(bits, palette, data, &mut counts)?;
+        let blocks =
+            PalettedContainer::from_parts_counted(bits, palette, data, &mut counts, count)?;
         let mut section = Self {
             blocks,
             biomes,

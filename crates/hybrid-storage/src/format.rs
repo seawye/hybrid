@@ -1030,16 +1030,23 @@ fn run_jobs(
 ) -> io::Result<ConvertStats> {
     let codecs: Vec<Codecs> = dimensions
         .iter()
-        .map(|info| Codecs {
-            anvil: AnvilCodec::new(info, settings.anvil_compression),
-            own: OwnCodec::new(info, settings.level).with_upgrades(upgrades.clone()),
-            light: settings
-                .light
-                .as_ref()
-                .filter(|_| from == WorldFormat::Anvil && to == WorldFormat::Hybrid)
-                .map(|light| (light.0)(info)),
+        .map(|info| {
+            let content = crate::content::WorldContent::for_dimension(info)?;
+            let mut anvil = AnvilCodec::new(info, settings.anvil_compression);
+            anvil.codec.content = content.clone();
+            let mut own = OwnCodec::new(info, settings.level).with_upgrades(upgrades.clone());
+            own.content = content;
+            Ok(Codecs {
+                anvil,
+                own,
+                light: settings
+                    .light
+                    .as_ref()
+                    .filter(|_| from == WorldFormat::Anvil && to == WorldFormat::Hybrid)
+                    .map(|light| (light.0)(info)),
+            })
         })
-        .collect();
+        .collect::<io::Result<_>>()?;
     let mut order: Vec<(u64, usize)> = jobs
         .iter()
         .enumerate()

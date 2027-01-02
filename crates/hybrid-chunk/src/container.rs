@@ -249,7 +249,17 @@ impl<S: Strategy> PalettedContainer<S> {
     /// count of the stored data; 0 means `Single(palette[0])`; `palette` is ignored when `bits` is
     /// the global bit count above the indirect range.
     pub fn from_parts(bits: u8, palette: &[u16], data: &[Word]) -> Result<Self, DecodeError> {
-        Self::from_parts_counted(bits, palette, data, &mut [0; 256])
+        Self::from_parts_with_count(bits, palette, data, S::global_count())
+    }
+
+    /// Validate saved IDs against a world-local registry with the same direct width.
+    pub fn from_parts_with_count(
+        bits: u8,
+        palette: &[u16],
+        data: &[Word],
+        count: u32,
+    ) -> Result<Self, DecodeError> {
+        Self::from_parts_counted(bits, palette, data, &mut [0; 256], count)
     }
 
     /// [`from_parts`](Self::from_parts) that also counts how often each palette index occurs
@@ -259,8 +269,11 @@ impl<S: Strategy> PalettedContainer<S> {
         palette: &[u16],
         data: &[Word],
         counts: &mut [u32; 256],
+        global: u32,
     ) -> Result<Self, DecodeError> {
-        let global = S::global_count();
+        if global > 1 << S::global_bits() {
+            return Err(DecodeError::InvalidValue(global));
+        }
         let check_value = |value: u16| {
             if u32::from(value) < global {
                 Ok(value)
