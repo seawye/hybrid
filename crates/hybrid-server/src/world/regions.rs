@@ -14,6 +14,16 @@ pub struct WorldRegions<'world> {
     regions: ThreadedRegionizer,
 }
 
+impl std::fmt::Debug for WorldRegions<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WorldRegions")
+            .field("world", &self.world.id())
+            .field("generation", &self.generation)
+            .field("region_count", &self.regions.region_count())
+            .finish()
+    }
+}
+
 impl ServerWorld {
     /// Plan regions only when requested. A world without a registered generation
     /// cannot resolve plugin owners.

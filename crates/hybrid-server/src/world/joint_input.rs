@@ -11,7 +11,7 @@ use crate::global::Global;
 use crate::players::{JointInput, Leave, Leaving};
 
 impl ServerWorld {
-    /// Only the chat portion of handle_packets_between_ticks. Running a full input
+    /// Only the chat portion of `handle_packets_between_ticks`. Running a full input
     /// phase per command would also advance movement and action budgets.
     pub(crate) fn command_input(&mut self, global: &Global, uuid: u128) {
         let Some(id) = self.level.entities.player_by_uuid(uuid) else {

@@ -158,7 +158,7 @@ fn plugin_display_burst() {
     );
     assert_eq!(
         data.get("block_state")
-            .and_then(hybrid_game::level::block_entity::read_state_codec),
+            .and_then(hybrid_game::level::read_state_codec),
         Some(stone)
     );
     PlayersWrite::set_entity_hidden(&mut plugin, Uuid::from_u128(1), display, false).unwrap();
