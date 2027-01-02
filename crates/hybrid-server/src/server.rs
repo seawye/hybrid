@@ -73,6 +73,7 @@ enum ServerMsg {
     /// Plugin tasks wait to run between ticks (`task_flag::BETWEEN_TICKS`), like Vanilla's
     /// `server.execute`.
     PluginTasks,
+    Command(Uuid, Arc<std::sync::atomic::AtomicBool>),
 }
 
 enum Route {
@@ -949,6 +950,7 @@ impl Server {
             .and_then(|d| self.global.world.dimensions.world(d))
             .unwrap_or(WorldId(0));
         players.add(crate::players::player_entry(&arrival, world, from));
+        self.wake_for_commands(&arrival);
         let global = Arc::clone(&self.global);
         self.run_in_world(
             world,
@@ -1204,32 +1206,6 @@ impl Server {
         }
     }
 
-    /// Handles a message outside the world phase.
-    fn dispatch(&mut self, msg: ServerMsg) {
-        match msg {
-            ServerMsg::Stop => self.running = false,
-            ServerMsg::Console(_) | ServerMsg::Global(_) => self.global_queue.push_back(msg),
-            ServerMsg::WorldTask(id, task) => self.run_in_world(id, task),
-            ServerMsg::WorldCrashed(id) => self.world_crashed(id),
-            ServerMsg::WorldTicked(id, _) => {
-                log::warn!("Unexpected tick completion of world {}", id.0);
-            }
-            ServerMsg::Arrivals => self.accept_joins(),
-            ServerMsg::PluginTasks => self.run_plugin_tasks_between_ticks(),
-        }
-    }
-
-    /// Runs the plugin tasks waiting to run between ticks, with every world lent to the
-    /// exclusive ones; nothing when none wait.
-    fn run_plugin_tasks_between_ticks(&mut self) {
-        if !self.global.plugin.plugins.between_ticks_pending() {
-            return;
-        }
-        let global = Arc::clone(&self.global);
-        let mut worlds = lent::LentWorlds::new(self);
-        global.plugin.plugins.run_between_ticks(&mut worlds);
-    }
-
     fn world_crashed(&mut self, id: WorldId) {
         log::error!(
             "The thread of world {} crashed; stopping the server",
@@ -1449,6 +1425,9 @@ use idle::START_RELEASE_TICKS;
 
 #[path = "server/lent.rs"]
 mod lent;
+
+#[path = "server/between_ticks.rs"]
+mod between_ticks;
 
 #[path = "server/settings.rs"]
 mod settings;

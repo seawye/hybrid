@@ -12,6 +12,14 @@ use crate::chat::JointRequest;
 use crate::players::{JointInput, Leave};
 
 impl LentWorlds<'_> {
+    /// Process pending requests too, including commands a concurrent world tick
+    /// already decoded and deferred for a listener.
+    pub(in crate::server) fn command_input(&mut self, index: usize, uuid: u128) {
+        let global = Arc::clone(&self.global);
+        self.visit_world(index, |w| w.command_input(&global, uuid));
+        self.joint_requests(uuid);
+    }
+
     /// Runs what world `index` queued for the server's part of the joint input phase.
     pub(super) fn run_joint(&mut self, index: usize) {
         while let Some(input) = self

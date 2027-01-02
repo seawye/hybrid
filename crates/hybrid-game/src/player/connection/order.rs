@@ -145,6 +145,22 @@ impl Connection {
             return;
         }
         let taken = std::mem::take(&mut self.taken);
+        self.taken = self.process_chat(taken, chat);
+    }
+
+    /// Run the chat portion of input without taking the movement batch for this tick.
+    pub fn chat_between_ticks(&mut self, budget: usize, chat: ChatContext<'_>) {
+        if self.taken_ahead.is_some() || self.kick_ahead.is_some() || self.waiting {
+            return;
+        }
+        let taken = self.inbound.take_chat(budget, is_chat);
+        let rest = self.process_chat(taken, chat);
+        if !rest.is_empty() {
+            self.inbound.put_back(rest.into_iter());
+        }
+    }
+
+    fn process_chat(&mut self, taken: Vec<Inbound>, chat: ChatContext<'_>) -> Vec<Inbound> {
         let mut rest = Vec::with_capacity(taken.len());
         for inbound in taken {
             if self.kick_ahead.is_some() || !is_chat(&inbound.packet) {
@@ -167,7 +183,7 @@ impl Connection {
                 self.kick_ahead = Some(kick);
             }
         }
-        self.taken = rest;
+        rest
     }
 
     /// The packets of this tick that waited for the queued entity actions, once the world ran

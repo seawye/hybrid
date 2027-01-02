@@ -1136,6 +1136,9 @@ fn rcon_sees_commands_in_other_dimensions() {
     }
 }
 
+#[path = "extra_worlds_tests/command_latency.rs"]
+mod command_latency;
+
 #[test]
 fn load_test_can_read_each_tick_before_the_next_one() {
     let (dir, mut server) = start("tick-log", "");

@@ -297,6 +297,21 @@ pub fn inbound_queue(max: usize) -> (InboundSender, InboundReceiver) {
     )
 }
 
+struct CommandWake(Arc<dyn Fn() + Send + Sync>);
+
+impl std::fmt::Debug for CommandWake {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CommandWake")
+    }
+}
+
+fn command(packet: &ServerboundPlay) -> bool {
+    matches!(
+        packet,
+        ServerboundPlay::ChatCommand(_) | ServerboundPlay::ChatCommandSigned(_)
+    )
+}
+
 /// The packets waiting in an [`inbound_queue`] and which side is gone.
 #[derive(Debug, Default)]
 struct InboundState {
@@ -304,6 +319,7 @@ struct InboundState {
     position_dropped: bool,
     sender_gone: bool,
     receiver_gone: bool,
+    wake: Option<CommandWake>,
 }
 
 /// Capacity an empty queue keeps after a burst; larger ones are released.
@@ -351,7 +367,16 @@ impl InboundSender {
             {
                 queue.position_dropped = false;
             }
+            let wake = queue
+                .wake
+                .as_ref()
+                .filter(|_| command(&inbound.packet))
+                .map(|w| Arc::clone(&w.0));
             queue.packets.push_back(inbound);
+            drop(queue);
+            if let Some(wake) = wake {
+                wake();
+            }
             Offer::Queued
         }
     }
@@ -380,6 +405,36 @@ pub struct InboundReceiver {
 }
 
 impl InboundReceiver {
+    /// Notify the server after a command is queued, including one that raced login.
+    pub fn on_command(&self, wake: impl Fn() + Send + Sync + 'static) {
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
+        let mut queue = lock(&self.queue);
+        queue.wake = Some(CommandWake(Arc::clone(&wake)));
+        let pending = queue.packets.iter().any(|p| command(&p.packet));
+        drop(queue);
+        if pending {
+            wake();
+        }
+    }
+
+    /// Take only chat packets in the next batch. Movement and its drop marker stay
+    /// with the tick, even if several commands arrive during one wait.
+    pub fn take_chat(&self, max: usize, chat: fn(&ServerboundPlay) -> bool) -> Vec<Inbound> {
+        let mut queue = lock(&self.queue);
+        let mut out = Vec::new();
+        let mut index = 0;
+        for _ in 0..max.min(queue.packets.len()) {
+            if queue.packets.get(index).is_some_and(|i| chat(&i.packet)) {
+                if let Some(packet) = queue.packets.remove(index) {
+                    out.push(packet);
+                }
+            } else {
+                index += 1;
+            }
+        }
+        out
+    }
+
     /// The next packet, like [`std::sync::mpsc::Receiver::try_recv`].
     pub fn try_recv(&self) -> Result<Inbound, TryRecvError> {
         let mut queue = lock(&self.queue);

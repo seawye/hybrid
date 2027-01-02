@@ -11,6 +11,25 @@ use crate::global::Global;
 use crate::players::{JointInput, Leave, Leaving};
 
 impl ServerWorld {
+    /// Only the chat portion of handle_packets_between_ticks. Running a full input
+    /// phase per command would also advance movement and action budgets.
+    pub(crate) fn command_input(&mut self, global: &Global, uuid: u128) {
+        let Some(id) = self.level.entities.player_by_uuid(uuid) else {
+            return;
+        };
+        let Some(player) = self.level.entities.player_mut(id) else {
+            return;
+        };
+        player.connection.chat_between_ticks(
+            crate::players::PACKETS_PER_TICK,
+            hybrid_game::player::ChatContext {
+                uuid,
+                name: &player.profile.name,
+                settings: &global.roster.chat,
+            },
+        );
+    }
+
     /// The next input the world queued for the server's part of the joint input phase.
     pub(crate) fn take_joint(&mut self) -> Option<JointInput> {
         self.players.take_joint()

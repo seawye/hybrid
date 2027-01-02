@@ -592,6 +592,13 @@ impl PlayerList {
             .collect()
     }
 
+    /// Wake writers after commands and between-tick callbacks, outside the roster lock.
+    pub fn flush(&self) {
+        for (sink, _) in self.receivers(None) {
+            sink.flush();
+        }
+    }
+
     fn receivers(&self, except: Option<Uuid>) -> Vec<Receiver> {
         self.lock()
             .iter()
