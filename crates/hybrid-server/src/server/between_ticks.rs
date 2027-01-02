@@ -50,7 +50,10 @@ impl Server {
 
     fn command_between_ticks(&mut self, uuid: Uuid) {
         use hybrid_plugin_host::GlobalWorlds;
-        if self.plugin_reload.is_some() {
+        // The session recorder drains input on the source world before travel.
+        // An early command can move a player before the recorder captures the
+        // command, leaving the replay in the previous dimension.
+        if self.plugin_reload.is_some() || self.global.diagnostics.session.is_on() {
             return;
         }
         let global = Arc::clone(&self.global);
